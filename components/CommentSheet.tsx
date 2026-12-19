@@ -15,7 +15,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -48,6 +48,7 @@ import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { GiftSheet } from '@/components/gift/GiftSheet';
 import { uploadCommentPicture, withPictureToken } from '@/lib/commentMedia';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import { fetchComments } from '@/lib/commentApi';
 import type { PickedMedia } from '@/lib/uploads';
 import { go } from '@/utils/navigation';
 import { confirm } from '@/utils/confirm';
@@ -101,6 +102,9 @@ export function CommentSheet({
   const keyboardPad = useKeyboardPadding();
   const { notice, show } = useNotice();
   const [sort, setSort] = useState<CommentSort>('top');
+  // Comments saved on the Worker (including AI character replies) are loaded
+  // when the sheet opens. The local store only holds seeds and this device's rows.
+  const [serverComments, setServerComments] = useState<Comment[]>([]);
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
   const [menuFor, setMenuFor] = useState<Comment | null>(null);
@@ -109,11 +113,51 @@ export function CommentSheet({
   const [sending, setSending] = useState(false);
   const [blockTarget, setBlockTarget] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!visible || !postId) return;
+    let active = true;
+    void fetchComments(postId).then((rows) => {
+      if (!active) return;
+      const loaded: Comment[] = [];
+      for (const row of rows) {
+        const id = typeof row.id === 'string' ? row.id : '';
+        const username = typeof row.username === 'string' ? row.username : '';
+        const text = typeof row.body === 'string' ? row.body : '';
+        if (!id || !username || !text) continue;
+        loaded.push({
+          id,
+          postId,
+          parentId: null,
+          username,
+          text,
+          isVerified: Boolean(Number(row.is_verified ?? 0)),
+          createdAt: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
+          likedBy: [],
+          pinned: false,
+          hidden: false,
+          reported: false,
+        });
+      }
+      setServerComments(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, [postId, visible]);
+
   const isPostOwner = postAuthor === me;
-  const total = countFor(comments, postId);
+  const allComments = useMemo(() => {
+    const ids = new Set(comments.map((comment) => comment.id));
+    const signatures = new Set(comments.map((comment) => `${comment.username}|${comment.text}`));
+    const remote = serverComments.filter(
+      (comment) => !ids.has(comment.id) && !signatures.has(`${comment.username}|${comment.text}`)
+    );
+    return [...remote, ...comments];
+  }, [comments, serverComments]);
+  const total = countFor(allComments, postId);
 
   const { rows, hiddenByFilter } = useMemo(() => {
-    const top = topLevelFor(comments, postId, sort);
+    const top = topLevelFor(allComments, postId, sort);
     const hideOffensive = settings.hideOffensive || globalHideOffensive;
     const kept: Comment[] = [];
     let hidden = 0;
@@ -140,7 +184,7 @@ export function CommentSheet({
       kept.push(row);
     }
     return { rows: kept, hiddenByFilter: hidden };
-  }, [blockedUsers, blockedWords, comments, globalHideOffensive, goneAccounts, postId, publicStatuses, settings.filterReported, settings.hideOffensive, sort]);
+  }, [allComments, blockedUsers, blockedWords, globalHideOffensive, goneAccounts, postId, publicStatuses, settings.filterReported, settings.hideOffensive, sort]);
 
   /**
    * Posts the comment. A picked picture goes to R2 first, and the comment text
@@ -185,6 +229,7 @@ export function CommentSheet({
     });
     if (!ok) return;
     deleteComment(comment.id);
+    setServerComments((list) => list.filter((row) => row.id !== comment.id));
     show('Comment deleted');
   };
 
@@ -218,7 +263,7 @@ export function CommentSheet({
           avatar={users[item.username]?.avatar}
           myAvatar={users[me]?.avatar}
           liked={item.likedBy.includes(me)}
-          replies={repliesFor(comments, item.id).filter(
+          replies={repliesFor(allComments, item.id).filter(
             (reply) =>
               !goneAccounts[reply.username] &&
               publicStatuses[reply.username]?.status !== 'suspended'

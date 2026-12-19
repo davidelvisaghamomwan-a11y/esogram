@@ -68,6 +68,7 @@ import { mergeHomeCharacterPosts } from '@/lib/homeCharacterFeed';
 import { nextFeedImageUris, nextFeedVideoToPrepare } from '@/lib/media/feedPlayback';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { useFeedStore } from '@/store/feedStore';
+import { useStaffStore } from '@/store/staffStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useDmStore } from '@/store/dmStore';
 import { registerForPushToken } from '@/lib/notificationApi';
@@ -100,6 +101,11 @@ const Home = () => {
   const hiddenPostIds = useFeedStore((state) => state.hiddenIds);
   const pendingDeleteIds = useFeedStore((state) => state.pendingDeleteIds);
   const captionEdits = useFeedStore((state) => state.captions);
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
+  useEffect(() => {
+    void checkStaff();
+  }, [checkStaff]);
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const suggestionOwnerId = users[me]?.id;
@@ -644,6 +650,30 @@ const Home = () => {
     [showNote, t.home]
   );
 
+  // Staff can remove an AI character post from Home for everyone.
+  const handleDeleteAiPost = useCallback(
+    (post) => {
+      Alert.alert('Delete this post?', 'This post will be removed for everyone.', [
+        { text: t.home.cancel, style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const deleted = await deletePostOptimistically(post.id);
+            if (deleted) {
+              setAiPosts((current) => current.filter((item) => item.id !== post.id));
+              setPosts((current) => current.filter((item) => item.id !== post.id));
+              showNote('Post deleted by moderator');
+            } else {
+              showNote(t.home.deleteFailed);
+            }
+          },
+        },
+      ]);
+    },
+    [showNote, t.home]
+  );
+
   const handleOpenStory = useCallback(
     // The viewer route takes the name as a path segment, not a query.
     (story) => router.push(`/story/${encodeURIComponent(story.author.username)}`),
@@ -1036,7 +1066,12 @@ const Home = () => {
         renderItem={({ item, index }) => (
           <View>
             {item.type === 'ai' ? (
-              <AiCharacterPostCard post={item.post} author={item.author} />
+              <AiCharacterPostCard
+                post={item.post}
+                author={item.author}
+                canDelete={staffAccess === true}
+                onDelete={handleDeleteAiPost}
+              />
             ) : (
               <PostCard
                 post={item.post}

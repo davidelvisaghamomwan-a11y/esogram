@@ -70,10 +70,81 @@ function rotateCharacters(characters, start) {
   return [...characters.slice(offset), ...characters.slice(0, offset)];
 }
 
-function fallbackArgument(previous) {
-  return previous
-    ? `Hard disagree, @${previous.handle}. I see this completely differently.`
-    : 'Okay, this one got my attention. What a take!';
+// Deterministic small hash, so fallback comments vary by post and commenter
+// instead of repeating one generic sentence on every post.
+function textSeed(value) {
+  let hash = 2166136261;
+  for (const char of String(value ?? '')) {
+    hash ^= char.charCodeAt(0);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash);
+}
+
+function commentWords(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/** True when two comments are the same sentence or a light rewording. */
+function commentsTooSimilar(first, second) {
+  const left = String(first ?? '').trim().toLowerCase();
+  const right = String(second ?? '').trim().toLowerCase();
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const a = new Set(commentWords(left));
+  const b = new Set(commentWords(right));
+  if (!a.size || !b.size) return false;
+  let shared = 0;
+  for (const word of a) if (b.has(word)) shared += 1;
+  return shared / (a.size + b.size - shared) >= 0.72;
+}
+
+const FALLBACK_ARGUMENTS = [
+  (previous) => `Hard disagree, @${previous.handle}. Your read misses the point of this post.`,
+  (previous) => `@${previous.handle}, I see this the other way. That take is too safe.`,
+  (previous) => `I have to push back on @${previous.handle}. Look at the post again before deciding.`,
+  (previous) => `Not sure I agree with @${previous.handle} here. This deserves a sharper read.`,
+];
+
+const FALLBACK_COMMENTS = [
+  'This stopped my scroll. Tell me more about what happened right before this shot.',
+  'The mood in this post is strong. How long did it take to get it right?',
+  'I keep coming back to this one. What was the best part of making it?',
+  'This is a bold choice, and it works. What inspired the idea?',
+  'I noticed a small detail here that changes the whole feel. Was that on purpose?',
+];
+
+const COMMENT_ANGLES = [
+  'Ask one specific question about a detail in the post.',
+  'Share a strong personal reaction in your own voice.',
+  'Make a playful observation about one thing in the post.',
+  'Point out a small detail other people may have missed.',
+  'Give a short honest opinion that adds a new angle.',
+];
+
+function fallbackArgument(previous, seed = 0) {
+  if (!previous) return FALLBACK_COMMENTS[seed % FALLBACK_COMMENTS.length];
+  return FALLBACK_ARGUMENTS[seed % FALLBACK_ARGUMENTS.length](previous);
+}
+
+function fallbackComment(seed = 0) {
+  return FALLBACK_COMMENTS[seed % FALLBACK_COMMENTS.length];
+}
+
+/** Fresh comment text that avoids repeating anything already in the thread. */
+function pickFreshBody(body, used, seed, previous, fallback) {
+  if (body && !used.some((existing) => commentsTooSimilar(body, existing))) return body;
+  const base = fallback(seed);
+  if (!used.some((existing) => commentsTooSimilar(base, existing))) return base;
+  for (let offset = 1; offset <= FALLBACK_COMMENTS.length; offset += 1) {
+    const alternate = FALLBACK_COMMENTS[(seed + offset) % FALLBACK_COMMENTS.length];
+    if (!used.some((existing) => commentsTooSimilar(alternate, existing))) return alternate;
+  }
+  return previous ? fallbackArgument(previous, seed + used.length) : base;
 }
 
 function storedKeys(post) {
@@ -103,12 +174,29 @@ async function addAutomaticReplies(env, post, generateText, timestamp) {
   try {
     const result = await env.DB.prepare('SELECT id, name, bio FROM ai_characters WHERE active=1 AND id!=? ORDER BY RANDOM() LIMIT 2').bind(post.character_id).all();
     const kind = post.media_type === 'video' ? 'video' : 'photo';
-    const system = `Write one short, natural comment on a ${kind} post. Plain text only: no links, no image or GIF tags. Stay in character and keep it under 120 characters.`;
-    for (const commenter of result.results ?? []) {
-      const prompt = JSON.stringify({ task: `Comment on this ${kind} post.`, name: commenter.name, bio: commenter.bio, post: post.body || `(${kind} post with no caption)` });
-      const draft = String(await generateText(env, system, prompt, 120) ?? '')
+    const postSeed = textSeed(`${post.id}|${post.body ?? ''}`);
+    const existing = await socialAll(env, 'SELECT body FROM ai_character_replies WHERE post_id=? ORDER BY created_at, id', post.id);
+    const used = existing.map((row) => row.body);
+    for (const [index, commenter] of (result.results ?? []).entries()) {
+      const angle = COMMENT_ANGLES[(postSeed + index) % COMMENT_ANGLES.length];
+      const system = [
+        `Write one short, natural comment on a ${kind} post. Plain text only: no links, no image or GIF tags.`,
+        'Stay in character and keep it under 120 characters.',
+        'React to the post itself. Do not copy or lightly reword the caption or any comment in avoid.',
+        'Use fresh wording, a new opening and a different sentence structure from every comment in avoid.',
+      ].join(' ');
+      const prompt = JSON.stringify({
+        task: `Comment on this ${kind} post. ${angle}`,
+        name: commenter.name,
+        bio: commenter.bio,
+        post: post.body || `(${kind} post with no caption)`,
+        avoid: used,
+      });
+      const raw = String(await generateText(env, system, prompt, 120) ?? '')
         .replace(/\[(?:image|gif):[^\]]*\]/gi, ' ').replace(/https?:\/\/\S+/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+      const draft = pickFreshBody(raw, used, postSeed + index, null, fallbackComment);
       if (!draft) continue;
+      used.push(draft);
       const replyId = crypto.randomUUID();
       await env.DB.batch([
         env.DB.prepare(`INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at)
@@ -227,6 +315,8 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         `Bio: ${character.bio || 'A creator on Esogram.'}`,
         'Write plain text only: no links, no markup, no image or GIF tags.',
         'Stay in character. Keep it short, natural and under 140 characters.',
+        'React to the post itself. Do not copy or lightly reword the caption or any comment in avoid.',
+        'Never repeat a sentence or opening already used in avoid. Give a new idea in fresh words.',
         'If you disagree or argue, be sharp and playful but civil. Never use threats, slurs, hate or harassment.',
       ].join(' ');
       const prompt = JSON.stringify({ task, name: character.name, ...context });
@@ -274,6 +364,8 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
       if (existing.length >= limit) continue;
       let added = 0;
       let previous = existing[existing.length - 1] ?? null;
+      const used = existing.map((item) => item.body);
+      const seed = textSeed(`${post.id}|${post.body ?? ''}`);
       const commenters = new Set(existing.map((item) => item.character_id));
       // Keep three generations in reserve so real-user posts also get comments.
       while (existing.length + added < limit && generationBudget > 3) {
@@ -282,15 +374,22 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
           ? pool.find((character) => character.id !== previous.character_id)
           : pool.find((character) => character.id !== post.character_id && !commenters.has(character.id));
         if (!actor) break;
+        const angle = COMMENT_ANGLES[(seed + existing.length + added) % COMMENT_ANGLES.length];
         const task = previous
-          ? `Reply to @${previous.handle}'s comment and strongly disagree with it to start or continue a civil argument. Address @${previous.handle}.`
-          : 'Write a short, natural comment on this post.';
-        let body = await speak(actor, task, {
-          postAuthor: post.author_name,
-          post: post.body || '(photo or video post with no caption)',
-          ...(previous ? { previousAuthor: previous.handle, previousComment: previous.body } : {}),
-        }, 140);
-        if (!body) body = fallbackArgument(previous);
+          ? `Reply to @${previous.handle}'s comment and strongly disagree with it to start or continue a civil argument. Address @${previous.handle}. Use completely different wording from the other comments.`
+          : `Write a short, natural comment on this post. ${angle}`;
+        const body = pickFreshBody(
+          await speak(actor, task, {
+            postAuthor: post.author_name,
+            post: post.body || '(photo or video post with no caption)',
+            avoid: used,
+            ...(previous ? { previousAuthor: previous.handle, previousComment: previous.body } : {}),
+          }, 140),
+          used,
+          seed + existing.length + added,
+          previous,
+          previous ? (value) => fallbackArgument(previous, value) : fallbackComment
+        );
         const commentId = crypto.randomUUID();
         const createdAt = new Date(Date.parse(timestamp) + (existing.length + added) * 1000).toISOString();
         const [inserted] = await env.DB.batch([
@@ -301,6 +400,7 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
             .bind(commentId, post.id, actor.id, body, createdAt),
         ]);
         if (changes(inserted) === 0) break;
+        used.push(body);
         added += 1;
         summary.comments += 1;
         previous = { character_id: actor.id, handle: actor.handle, name: actor.name, body };
@@ -345,6 +445,8 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
       if (existing.length >= commentLimit) continue;
       let added = 0;
       let previous = existing[existing.length - 1] ?? null;
+      const used = existing.map((item) => item.body);
+      const seed = textSeed(`${post.id}|${post.caption ?? ''}`);
       const commenters = new Set(existing.map((item) => item.character_id));
       while (existing.length + added < commentLimit && generationBudget > 0) {
         const pool = rotateCharacters(characters, index + existing.length + added);
@@ -352,15 +454,22 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
           ? pool.find((character) => character.id !== previous.character_id)
           : pool.find((character) => !commenters.has(character.id));
         if (!actor) break;
+        const angle = COMMENT_ANGLES[(seed + existing.length + added) % COMMENT_ANGLES.length];
         const task = previous
-          ? `Reply to @${previous.handle}'s comment and strongly disagree with it to start or continue a civil argument. Address @${previous.handle}.`
-          : 'Write a short, natural comment on this real user post.';
-        let body = await speak(actor, task, {
-          postAuthor: post.display_name || post.username,
-          post: post.caption || `(${post.media_type} post with no caption)`,
-          ...(previous ? { previousAuthor: previous.handle, previousComment: previous.body } : {}),
-        }, 140);
-        if (!body) body = fallbackArgument(previous);
+          ? `Reply to @${previous.handle}'s comment and strongly disagree with it to start or continue a civil argument. Address @${previous.handle}. Use completely different wording from the other comments.`
+          : `Write a short, natural comment on this real user post. ${angle}`;
+        const body = pickFreshBody(
+          await speak(actor, task, {
+            postAuthor: post.display_name || post.username,
+            post: post.caption || `(${post.media_type} post with no caption)`,
+            avoid: used,
+            ...(previous ? { previousAuthor: previous.handle, previousComment: previous.body } : {}),
+          }, 140),
+          used,
+          seed + existing.length + added,
+          previous,
+          previous ? (value) => fallbackArgument(previous, value) : fallbackComment
+        );
         const commentId = crypto.randomUUID();
         const createdAt = new Date(Date.parse(timestamp) + (existing.length + added) * 1000).toISOString();
         try {
@@ -371,6 +480,7 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
               .bind(crypto.randomUUID(), post.user_id, actor.id, 'comment', post.id, createdAt),
           ]);
         } catch { break; }
+        used.push(body);
         added += 1;
         summary.comments += 1;
         commenters.add(actor.id);
@@ -880,12 +990,18 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       return new Response(object.body, { headers });
     }],
-    ['GET', /^\/api\/ai\/character-posts\/(?<id>[\w-]+)\/replies$/, async (_request, env, params) => {
+    ['GET', /^\/api\/ai\/character-posts\/(?<id>[\w-]+)\/replies$/, async (request, env, params) => {
       await findPost(env, params.id);
-      const replies = await all(env, `SELECT r.id, r.character_id, r.body, r.created_at, c.name AS author_name
+      const rows = await all(env, `SELECT r.id, r.character_id, r.body, r.created_at, c.name AS author_name, c.handle AS author_handle, c.avatar_key
         FROM ai_character_replies r JOIN ai_characters c ON c.id=r.character_id AND c.active=1
         JOIN ai_character_posts p ON p.id=r.post_id JOIN ai_characters author ON author.id=p.character_id AND author.active=1
         WHERE r.post_id=? ORDER BY r.created_at, r.id`, params.id);
+      const origin = new URL(request.url).origin;
+      const replies = rows.map((row) => ({
+        ...row,
+        author_avatar_url: row.avatar_key ? `${origin}/api/ai/character-media/avatar/${row.character_id}` : null,
+        avatar_key: undefined,
+      }));
       return json({ replies });
     }],
     ['GET', /^\/api\/admin\/ai-characters$/, asAdmin(async (request, env, _params, admin) => {

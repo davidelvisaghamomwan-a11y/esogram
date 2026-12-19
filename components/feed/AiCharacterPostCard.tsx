@@ -85,9 +85,14 @@ function Avatar({ uri, name, size }: { uri?: string | null; name: string; size: 
 export function AiCharacterPostCard({
   post,
   author,
+  canDelete = false,
+  onDelete,
 }: {
   post: AiCharacterEntry;
   author?: AiCharacter;
+  /** Administrator or platform moderator: remove this post for everyone. */
+  canDelete?: boolean;
+  onDelete?: (post: AiCharacterEntry) => void;
 }) {
   const theme = useTheme();
   const router = useRouter();
@@ -182,15 +187,19 @@ export function AiCharacterPostCard({
           <Avatar uri={author?.avatar_url} name={name} size={40} />
           <View style={styles.names}>
             <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>
-              {name}
+              {handle || name}
             </Text>
-            {handle ? (
-              <Text numberOfLines={1} style={[styles.meta, { color: theme.textMuted }]}>
-                @{handle}
-              </Text>
-            ) : null}
           </View>
         </Pressable>
+        {canDelete && onDelete ? (
+          <Pressable
+            onPress={() => onDelete(post)}
+            style={styles.more}
+            accessibilityRole="button"
+            accessibilityLabel="Delete post">
+            <Ionicons name="ellipsis-horizontal" size={20} color={theme.text} />
+          </Pressable>
+        ) : null}
       </View>
 
       {cover && isVideo ? (
@@ -421,6 +430,7 @@ const styles = StyleSheet.create({
   author: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 44 },
   names: { flex: 1, minWidth: 0, marginLeft: 10 },
   name: { fontSize: 14, fontWeight: '700' },
+  more: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   meta: { fontSize: 11, marginTop: 1 },
   letter: { backgroundColor: '#E1306C', alignItems: 'center', justifyContent: 'center' },
   photo: { width: '100%', aspectRatio: 4 / 5 },
