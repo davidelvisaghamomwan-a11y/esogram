@@ -520,7 +520,7 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
       }
       return json({ character: characterUrl(request, { ...character, avatar_key: key }) }, 201);
     })],
-    ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\\w-]+)\/import-instagram$/, asAdmin(async (request, env, params) => {
+    ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/import-instagram$/, asAdmin(async (request, env, params) => {
       const input = await bodyOf(request);
       const character = await one(env, 'SELECT id, avatar_key FROM ai_characters WHERE id=?', params.id);
       if (!character) throw missing();
