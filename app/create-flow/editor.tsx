@@ -1,6 +1,7 @@
 /** Create flow - Editor route (/create-flow/editor). Uses the TikTok-style editor. */
 import { router, Stack, type Href } from 'expo-router';
 import { useEffect, useMemo, useRef } from 'react';
+import { Modal } from 'react-native';
 import { clearEditorHandoff, peekEditorHandoff, type EditorHandoff } from '@/src/navigation/createFlow';
 import TikTokStyleEditor from '@/src/screens/TikTokStyleEditor/TikTokStyleEditor';
 import { useEditorStore } from '@/src/store/editorStore';
@@ -29,18 +30,23 @@ export default function CreateFlowEditorRoute() {
   const assets = useMemo<MediaAsset[]>(() => handoff.assets ?? [], [handoff]);
   const speed = handoff.speed ?? 1;
 
+  const close = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/home' as Href);
+  };
+
   return (
     <>
       <Stack.Screen options={{ headerShown: false }} />
-      <TikTokStyleEditor
-      assets={assets}
-      initialSpeed={speed}
-      onClose={() => {
-        if (router.canGoBack()) router.back();
-        else router.replace('/home' as Href);
-      }}
-      onPosted={() => router.replace('/home' as Href)}
-    />
+      {/* Full screen, in its own window: nothing from the tabs or the Home header can draw over it. */}
+      <Modal visible animationType="slide" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={close}>
+        <TikTokStyleEditor
+          assets={assets}
+          initialSpeed={speed}
+          onClose={close}
+          onPosted={() => router.replace('/home' as Href)}
+        />
+      </Modal>
     </>
   );
 }

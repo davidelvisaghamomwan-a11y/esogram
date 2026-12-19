@@ -1206,7 +1206,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
 
   return (
     <View style={styles.root}>
-      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 40, backgroundColor: '#FF00FF', zIndex: 9999, elevation: 9999, justifyContent: 'center', paddingLeft: 8 }}><Text style={{ color: '#000000', fontWeight: '700' }}>DEBUG EDITOR</Text></View>
       {/* The preview: the picture or the video, the filter, then the overlays. */}
       <View style={StyleSheet.absoluteFill}>
         {clip.type === 'photo' ? (
@@ -1322,12 +1321,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
             <Pressable accessibilityRole="button" accessibilityLabel="Save draft" onPress={saveDraft} disabled={busy} style={styles.iconButton}>
               <Text style={styles.iconLabel}>⤓</Text>
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Publish" onPress={goNext} disabled={busy} style={styles.publishButton}>
-              <Text style={styles.postLabel}>Publish</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Next" onPress={goNext} disabled={busy} style={styles.publishButton}>
+              <Text style={styles.postLabel}>Next</Text>
             </Pressable>
           </View>
         ) : (
-          <View style={styles.topSpacer} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Publish" onPress={post} disabled={busy} style={styles.publishButton}>
+            <Text style={styles.postLabel}>Publish</Text>
+          </Pressable>
         )}
       </View>
       ) : null}
@@ -2234,7 +2235,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     railIcon: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     railGlyph: { color: colors.overlayText, fontSize: 18, fontWeight: '700', textShadowColor: colors.overlayScrim, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
     sliderRow: { gap: 6 },
-    textScreen: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.background, paddingTop: 48, paddingHorizontal: 16, paddingBottom: 16, justifyContent: 'space-between' },
+    textScreen: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.background, paddingTop: inset.top + 8, paddingHorizontal: 16, paddingBottom: inset.bottom + 16, justifyContent: 'space-between' },
     textScreenTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     textDone: { minHeight: TOUCH, justifyContent: 'center', paddingHorizontal: 12 },
     textScreenInput: { fontSize: 28, fontWeight: '700', textAlign: 'center', minHeight: 120 },
@@ -2246,8 +2247,8 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     toolDisabled: { opacity: 0.4 },
     toolLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
     bottomStack: { backgroundColor: colors.overlaySurface, paddingBottom: inset.bottom },
-    contentPanel: { height: 64, flexGrow: 0 },
-    contentRow: { height: 64, alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+    contentPanel: { minHeight: 64, flexGrow: 0 },
+    contentRow: { minHeight: 64, alignItems: 'center', gap: 8, paddingHorizontal: 12 },
     trimReadout: { color: colors.overlayText, fontSize: 13, fontWeight: '600' },
     timelineWrap: { height: 90 },
     gridRow: { flexDirection: 'row', flexWrap: 'wrap' },
