@@ -338,7 +338,7 @@ export default function AiCharactersScreen() {
               <View style={styles.actions}>
                 {instagramMedia.slice(0, 12).map((media, index) => <View key={`${media.id}-${index}`} style={{ width: 88, gap: 3 }}>
                   <Image source={{ uri: media.thumbnail || media.url }} accessibilityLabel={`Imported Instagram ${media.type} preview`} style={{ width: 88, height: 88, borderRadius: 8, backgroundColor: theme.surface }} />
-                  <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11 }}>{media.mediaType === 'reel' ? 'Reel' : media.type === 'video' ? 'Video' : 'Photo'}</Text>
+                  <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11 }}>{media.type === 'video' ? (media.mediaType === 'reel' ? 'Reel video' : 'Video') : media.mediaType === 'reel' ? 'Reel cover' : 'Photo'}</Text>
                 </View>)}
               </View>
               {instagramMedia.length > 12 ? <Text style={{ color: theme.textMuted }}>Showing 12 of {instagramMedia.length} imported media references.</Text> : null}
