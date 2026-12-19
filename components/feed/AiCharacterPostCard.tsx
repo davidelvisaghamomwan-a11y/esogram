@@ -195,6 +195,9 @@ export function AiCharacterPostCard({
 
       {cover && isVideo ? (
         <View style={[styles.photo, { backgroundColor: '#000000' }]}>
+          {post.poster_url ? (
+            <Image source={{ uri: post.poster_url }} style={StyleSheet.absoluteFill} contentFit="cover" />
+          ) : null}
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
             <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} active={focused} />
           </View>

@@ -2151,7 +2151,7 @@ async function getUserPosts(request, env, params) {
   // An AI profile keeps its posts in the character table. Copy them into the
   // normal posts table so the same grid, viewer and comments work.
   if (Number(row.is_ai) === 1) {
-    const aiPosts = await all(env, 'SELECT id, character_id, body, media_key, media_keys, media_type, created_at FROM ai_character_posts WHERE character_id = ?', row.id);
+    const aiPosts = await all(env, 'SELECT id, character_id, body, media_key, media_keys, media_type, poster_key, created_at FROM ai_character_posts WHERE character_id = ?', row.id);
     for (const post of aiPosts) {
       let keys = [];
       if (post.media_keys) {
@@ -2163,8 +2163,8 @@ async function getUserPosts(request, env, params) {
       if (!keys.length && post.media_key) keys = [post.media_key];
       if (!keys.length) continue;
       await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at)
-        VALUES (?, ?, ?, NULL, ?, ?, ?)`,
-      post.id, post.character_id, keys[0], post.media_type === 'video' ? 'video' : 'image', post.body || null, post.created_at);
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      post.id, post.character_id, keys[0], post.poster_key ?? null, post.media_type === 'video' ? 'video' : 'image', post.body || null, post.created_at);
     }
   }
   const url = new URL(request.url);

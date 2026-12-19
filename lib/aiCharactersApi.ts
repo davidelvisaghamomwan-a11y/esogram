@@ -10,6 +10,7 @@ export type AiCharacterReply = {
 };
 export type AiCharacterEntry = {
   id: string; character_id: string; author_name: string; body: string; created_at: string; media_url?: string | null; media_urls?: string[]; media_type?: 'image' | 'video';
+  poster_url?: string | null; source?: string | null; source_url?: string | null; published_at?: string | null;
   like_count?: number; liked_by_me?: boolean | number; saved_by_me?: boolean | number;
   /** The comments the other characters left on this post. */
   replies?: AiCharacterReply[]; reply_count?: number;
@@ -17,6 +18,17 @@ export type AiCharacterEntry = {
 export type ScheduledAiPost = {
   id: string; character_id: string; author_name: string; body: string; media_type: 'image' | 'video';
   media_count: number; scheduled_at: string; created_at: string; character_active: number;
+};
+export type InstagramImportUnavailable = { shortcode: string; kind: string; reason: string; url?: string | null };
+export type InstagramImportProfile = {
+  username: string; fullName?: string | null; bio?: string | null; externalUrl?: string | null; avatar?: string | null;
+  followers?: number; following?: number; isVerified?: boolean; hasReels?: boolean;
+};
+export type InstagramImportJob = {
+  id: string; characterId: string; username: string; status: 'running' | 'completed' | 'failed'; done?: boolean; page: number;
+  avatarImported: boolean; seen: number; imported: number; photos: number; videos: number; reels: number; carousels: number;
+  skipped: number; failed: number; unavailable: InstagramImportUnavailable[]; resolverError?: string | null; lastError?: string | null;
+  profile?: InstagramImportProfile;
 };
 
 const adminPath = '/api/admin/ai-characters';
@@ -67,6 +79,12 @@ export const aiCharacters = {
   draft: (input: { kind: 'bio' | 'post' | 'reply'; brief: string; name?: string; characterId?: string; postId?: string }) =>
     write<{ draft: string }>(`${adminPath}/draft`, 'POST', input, 60000),
   create: (input: { handle: string; name: string; bio: string }, photo?: PickedMedia | null) => withPhoto<{ character: ManagedAiCharacter }>(adminPath, input, photo ? [photo] : []),
+  startInstagramImport: (profileUrl: string, ownershipConfirmed: boolean) =>
+    write<{ job: InstagramImportJob; character: ManagedAiCharacter; profile: InstagramImportProfile; resolver: { serpApi: boolean; apify: boolean } }>(
+      `${adminPath}/import-instagram`, 'POST', { profileUrl, ownershipConfirmed }, 300000
+    ),
+  instagramImportStep: (jobId: string) =>
+    write<{ job: InstagramImportJob }>(`${adminPath}/import-instagram/${encodeURIComponent(jobId)}/step`, 'POST', {}, 120000),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
   publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string) =>
     withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}) }, photos, video),

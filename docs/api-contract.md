@@ -630,7 +630,34 @@ signed-in user.
 
 It answers `503` when the key is missing, `404` for an unknown profile and `429`
 when SerpApi is busy. SerpApi caches the same username for one hour, and a
-cached answer costs no credit.
+cached answer costs no credit. This lookup only previews profile details and
+cover images; it does not save media.
+
+### Instagram profile import (AI Character Studio, admin only)
+
+The import creates or reuses an AI character and downloads the accessible public
+profile content into R2 and D1. It works in steps so large profiles do not hit
+Worker limits.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/admin/ai-characters/import-instagram` | Body `{ profileUrl, ownershipConfirmed: true, maxPages? }`. `profileUrl` may be a full `instagram.com/<handle>` link, `@handle` or handle. Creates/reuses the character, saves the avatar, stores the first page of posts in the job and answers `201 { job, character, profile, resolver }`. `maxPages` is 1-100 (default 100). |
+| POST | `/api/admin/ai-characters/import-instagram/<jobId>/step` | Processes the next page of posts (SerpApi `next_page_token` pagination) and answers `{ job }`. Repeat while `job.status === 'running'`; completed jobs answer immediately. |
+| GET | `/api/admin/ai-characters/import-instagram/<jobId>` | Current job progress and counts. |
+
+Job counts: `seen`, `imported`, `photos`, `carousels`, `videos`, `reels`,
+`skipped` (unavailable media), `failed`, `avatarImported`, plus `unavailable[]`
+with `{ shortcode, kind, reason, url }`. Nothing is generated in place of
+missing media.
+
+Media sources: SerpApi supplies profile details and cover images. Full carousel
+slides and video/Reel files are fetched when the Worker has an optional
+`APIFY_TOKEN` secret (Apify `apify/instagram-scraper`, posts mode). Without it,
+photos and avatars import, while video/Reel files and multi-slide carousels are
+reported as `video_file_unavailable` or `carousel_slides_unavailable`.
+Imported posts keep captions, source shortcode and URL, source position and the
+original date when the provider supplies one. Re-importing the same profile does
+not duplicate posts.
 
 <!-- coderabbit-ai-generated:v1 -->
 
