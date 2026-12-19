@@ -34,6 +34,7 @@ import { useFeedViewStore } from '@/store/feedViewStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { TOUCH_TARGET, useLayout, WEB_ASIDE_BREAKPOINT, WEB_ASIDE_WIDTH, WEB_COMPACT_NAV_WIDTH, WEB_FEED_WIDTH, WEB_NAV_BREAKPOINT, WEB_NAV_WIDTH, WEB_WIDE_NAV_BREAKPOINT } from '@/lib/layout';
 import { Icon } from '@/components/Icon';
+import { Ionicons } from '@expo/vector-icons';
 import { PostCard } from '@/components/PostCard';
 import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
@@ -845,8 +846,8 @@ const Home = () => {
           accessibilityRole="button"
           accessibilityLabel={`Choose the feed. Now: ${viewName}`}>
           {/* Original Esogram wordmark, styled with the app's registered headline face. */}
-          <Text style={[styles.feedTitle, { color: theme.text, fontFamily: fontsLoaded ? fonts2026.brand : undefined }]} numberOfLines={1}>
-            Esogram
+          <Text style={[styles.feedTitle, { color: theme.text, fontFamily: undefined, fontStyle: 'normal', fontSize: 24 }]} numberOfLines={1}>
+            {viewName}
           </Text>
           <Image
             source={require('@/assets/images/down-arrow.png')}
@@ -855,18 +856,11 @@ const Home = () => {
         </Pressable>
         <View style={styles.headerActions}>
           <Pressable
-            onPress={openCamera}
-            style={styles.iconButton}
-            accessibilityRole="button"
-            accessibilityLabel="Open camera">
-            <Icon name="create" size={25} color={theme.text} />
-          </Pressable>
-          <Pressable
             onPress={() => router.push('/notifications')}
             style={styles.iconButton}
             accessibilityRole="button"
             accessibilityLabel="Notifications">
-            <Icon name="heart" size={26} color={theme.text} />
+            <Ionicons name="heart-outline" size={28} color={theme.text} />
           </Pressable>
           <Pressable
             onPress={() => router.push('/direct/inbox')}
@@ -875,7 +869,7 @@ const Home = () => {
             accessibilityLabel={
               unreadMessages > 0 ? `Messages, ${unreadMessages} unread` : 'Messages'
             }>
-            <Icon name="share" size={24} color={theme.text} />
+            <Ionicons name="paper-plane-outline" size={28} color={theme.text} />
             {unreadMessages > 0 ? (
               <View style={[styles.badge, { backgroundColor: theme.dmUnread }]}>
                 <Text style={[styles.badgeText, { color: theme.onAccent }]}>
@@ -1210,6 +1204,7 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: TOUCH_TARGET,
     gap: 4,
     marginRight: 8,
   },
