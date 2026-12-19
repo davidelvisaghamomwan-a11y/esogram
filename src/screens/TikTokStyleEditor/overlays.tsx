@@ -88,6 +88,8 @@ export function isOverTrash(absoluteX: number, absoluteY: number, width: number,
 export type DraggableOverlayProps = Transform & {
   selected: boolean;
   disabled: boolean;
+  /** Frame size the x and y shares belong to. Defaults to the window. */
+  unit?: { width: number; height: number };
   onSelect: () => void;
   /** Called once when a drag, pinch or twist ends, with the new committed transform. */
   onCommit: (next: Required<Transform>) => void;
@@ -102,7 +104,7 @@ export type DraggableOverlayProps = Transform & {
  * store when they end, so the timeline is not re-rendered on every frame.
  */
 export function DraggableOverlay(props: DraggableOverlayProps) {
-  const { width, height } = useWindowDimensions();
+  const window = useWindowDimensions();
   const propsRef = useRef(props);
   propsRef.current = props;
 
@@ -123,13 +125,15 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
     twist.value = 0;
     current.onDragChange(false);
     const moved = tx !== 0 || ty !== 0;
-    if (moved && isOverTrash(fx, fy, width, height)) {
+    if (moved && isOverTrash(fx, fy, window.width, window.height)) {
       current.onDelete();
       return;
     }
+    const unitWidth = current.unit?.width ?? window.width;
+    const unitHeight = current.unit?.height ?? window.height;
     current.onCommit({
-      x: current.x + tx / width,
-      y: current.y + ty / height,
+      x: current.x + tx / unitWidth,
+      y: current.y + ty / unitHeight,
       scale: (current.scale ?? 1) * pinchFactor,
       rotation: (current.rotation ?? 0) + twistDelta,
     });

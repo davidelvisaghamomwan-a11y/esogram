@@ -13,7 +13,7 @@
  * with its filter, text and stickers and captured as one image.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -78,6 +78,24 @@ const TEXT_FONTS: TextFont[] = ['Classic', 'Modern', 'Bold', 'Typewriter'];
 const SOLID_WHITE = '#FFFFFF';
 const SOLID_BLACK = '#000000';
 const CHIP_GREY = '#EFEFEF';
+
+/** Photo post shapes: the whole photo by default, or square, portrait feed or tall story. */
+type PhotoRatio = '1:1' | '4:5' | '9:16';
+type PhotoSize = PhotoRatio | 'original';
+const PHOTO_RATIOS: { id: PhotoRatio; value: number }[] = [
+  { id: '1:1', value: 1 },
+  { id: '4:5', value: 4 / 5 },
+  { id: '9:16', value: 9 / 16 },
+];
+const PHOTO_SIZE_OPTIONS: { id: PhotoSize; label: string }[] = [
+  { id: 'original', label: 'Original' },
+  { id: '1:1', label: '1:1' },
+  { id: '4:5', label: '4:5' },
+  { id: '9:16', label: '9:16' },
+];
+/** Photo zoom and position inside its frame. x and y are shares of the frame size. */
+type PhotoTransform = { scale: number; x: number; y: number };
+const DEFAULT_PHOTO_TRANSFORM: PhotoTransform = { scale: 1, x: 0, y: 0 };
 
 const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#5AC8FA', '#007AFF', '#5856D6', '#FF2D55'];
 /** A press at least this long is a hold: releasing it stops the recording. */
@@ -278,6 +296,7 @@ function StaticFrame({
   strokes,
   captions,
   effect,
+  imageTransform = DEFAULT_PHOTO_TRANSFORM,
   width,
   height,
 }: {
@@ -288,12 +307,26 @@ function StaticFrame({
   strokes: DrawStroke[];
   captions: CaptionItem[];
   effect?: { id: string; name: string } | null;
+  imageTransform?: PhotoTransform;
   width: number;
   height: number;
 }) {
   return (
     <View style={{ width, height, backgroundColor: '#000' }}>
-      <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+      <Image
+        source={{ uri }}
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            transform: [
+              { translateX: imageTransform.x * width },
+              { translateY: imageTransform.y * height },
+              { scale: imageTransform.scale },
+            ],
+          },
+        ]}
+        contentFit="cover"
+      />
       {layer ? <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} /> : null}
       <DrawingLayer strokes={strokes} width={width} height={height} />
       {effect ? <EffectOverlay effect={effect} rounded={0} /> : null}
@@ -359,7 +392,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const captureView = useRef<View>(null);
   const photoCaptureView = useRef<View>(null);
   const [captureNode, setCaptureNode] = useState<ReactNode>(null);
-  const [photoNode, setPhotoNode] = useState<ReactNode>(null);
+  const [photoNode, setPhotoNode] = useState<{ node: ReactNode; width: number; height: number } | null>(null);
+  const [photoRatio, setPhotoRatio] = useState<PhotoSize>('original');
+  const [photoTransforms, setPhotoTransforms] = useState<Record<string, PhotoTransform>>({});
   const [playing, setPlaying] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [caption, setCaption] = useState('');
@@ -429,6 +464,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   // Start a fresh timeline from the picked media; the store is shared app-wide.
   useEffect(() => {
     if (picked.length) useEditorStore.getState().initEditor(picked, picked[0].type === 'photo' ? 'post' : 'reel', { speed: initialSpeed });
+    setPhotoTransforms({});
     return () => abortRef.current?.abort();
     // initialSpeed is only the starting value; changing it later must not reset the timeline.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -443,6 +479,92 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const layer = filterLayer(filter, filterIntensity);
   // The chosen reel effect, or null for None. Drawn over the picture or video and baked into the export.
   const activeEffect = effectId === 'normal' ? null : findReelEffect(effectId);
+
+  // Photo canvas: the whole photo by default, or the chosen shape (1:1, 4:5 or 9:16).
+  const photoOriginalRatio = clip?.width && clip?.height ? clip.width / clip.height : 4 / 5;
+  const photoRatioValue =
+    photoRatio === 'original' ? photoOriginalRatio : PHOTO_RATIOS.find((item) => item.id === photoRatio)?.value ?? 4 / 5;
+  const photoBottomAllowance = step === 'post' ? 230 : 150;
+  const photoStageHeight = Math.max(160, screenHeight - (56 + insetTop) - (photoBottomAllowance + insetBottom));
+  const photoFrameWidth = Math.min(screenWidth, photoStageHeight * photoRatioValue);
+  const photoFrameHeight = photoFrameWidth / photoRatioValue;
+  const activePhotoTransform = (clip && photoTransforms[clip.id]) || DEFAULT_PHOTO_TRANSFORM;
+  const drawWidth = clip?.type === 'photo' ? photoFrameWidth : screenWidth;
+  const drawHeight = clip?.type === 'photo' ? photoFrameHeight : screenHeight;
+
+  // Two-finger pinch and move on a photo: resize and place the picture inside its frame.
+  const photoPan = useRef({
+    width: 0,
+    height: 0,
+    busy: false,
+    clipId: '',
+    transform: DEFAULT_PHOTO_TRANSFORM,
+    scale: 1,
+    x: 0,
+    y: 0,
+    dist: 0,
+    mx: 0,
+    my: 0,
+  });
+  photoPan.current.width = photoFrameWidth;
+  photoPan.current.height = photoFrameHeight;
+  photoPan.current.busy = busy;
+  photoPan.current.clipId = clip?.id ?? '';
+  photoPan.current.transform = activePhotoTransform;
+
+  const photoPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: (event) => event.nativeEvent.touches.length >= 2 && !photoPan.current.busy,
+        onMoveShouldSetPanResponder: (event) => event.nativeEvent.touches.length >= 2 && !photoPan.current.busy,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: () => {
+          photoPan.current.scale = photoPan.current.transform.scale;
+          photoPan.current.x = photoPan.current.transform.x;
+          photoPan.current.y = photoPan.current.transform.y;
+          photoPan.current.dist = 0;
+        },
+        onPanResponderMove: (event) => {
+          const state = photoPan.current;
+          const touches = event.nativeEvent.touches;
+          if (touches.length < 2) return;
+          const a = touches[0];
+          const b = touches[1];
+          const dist = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+          const mx = (a.pageX + b.pageX) / 2;
+          const my = (a.pageY + b.pageY) / 2;
+          if (state.dist === 0) {
+            // First move of the pinch: remember where the two fingers started.
+            state.dist = dist || 1;
+            state.mx = mx;
+            state.my = my;
+            return;
+          }
+          const scale = Math.min(6, Math.max(1, state.scale * (dist / state.dist)));
+          // Keep the picture covering the whole frame: no empty background at the edges.
+          const max = (scale - 1) / 2;
+          const x = Math.min(max, Math.max(-max, state.x + (mx - state.mx) / Math.max(1, state.width)));
+          const y = Math.min(max, Math.max(-max, state.y + (my - state.my) / Math.max(1, state.height)));
+          const next = { scale, x, y };
+          state.transform = next;
+          state.scale = scale;
+          state.x = x;
+          state.y = y;
+          state.dist = dist || 1;
+          state.mx = mx;
+          state.my = my;
+          const id = state.clipId;
+          if (id) setPhotoTransforms((previous) => ({ ...previous, [id]: next }));
+        },
+        onPanResponderRelease: () => {
+          photoPan.current.dist = 0;
+        },
+        onPanResponderTerminate: () => {
+          photoPan.current.dist = 0;
+        },
+      }),
+    []
+  );
 
   // A photo slide shows its overlays for the whole slide; a video shows them at the playhead.
   const isVisible = useCallback(
@@ -537,10 +659,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     return { uri, start, end };
   }, []);
 
-  // Draws one photo slide off-screen at screen size and captures it as an image file.
+  // Draws one photo slide off-screen at the frame size and captures it as an image file.
   const capturePhoto = useCallback(
-    async (node: ReactNode): Promise<string> => {
-      setPhotoNode(node);
+    async (node: ReactNode, renderWidth: number, renderHeight: number, outWidth: number, outHeight: number): Promise<string> => {
+      setPhotoNode({ node, width: renderWidth, height: renderHeight });
       // Give the picture a moment to decode before the capture reads it.
       await delay(250);
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -548,13 +670,13 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       const uri = await captureRef(photoCaptureView.current, {
         format: 'png',
         result: 'tmpfile',
-        width: PHOTO_EXPORT_WIDTH,
-        height: Math.round((PHOTO_EXPORT_WIDTH * screenHeight) / screenWidth),
+        width: outWidth,
+        height: outHeight,
       });
       setPhotoNode(null);
       return uri;
     },
-    [screenHeight, screenWidth]
+    []
   );
 
   // Draws the cover (picture or frame, with its text) at 1080 x 1920 for a video.
@@ -594,8 +716,15 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         const frames: CreateMedia[] = [];
         if (cover) {
           setProgress({ value: 0, label: 'Drawing cover' });
-          const coverUri = await capturePhoto(<CoverArt uri={cover.uri} text={coverText} color={coverColor} width={screenWidth} height={screenHeight} />);
-          frames.push({ uri: coverUri, type: 'image', width: PHOTO_EXPORT_WIDTH, height: Math.round((PHOTO_EXPORT_WIDTH * screenHeight) / screenWidth) });
+          const coverHeight = Math.round((PHOTO_EXPORT_WIDTH * screenHeight) / screenWidth);
+          const coverUri = await capturePhoto(
+            <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={screenWidth} height={screenHeight} />,
+            screenWidth,
+            screenHeight,
+            PHOTO_EXPORT_WIDTH,
+            coverHeight
+          );
+          frames.push({ uri: coverUri, type: 'image', width: PHOTO_EXPORT_WIDTH, height: coverHeight });
         }
         for (let index = 0; index < state.clips.length; index += 1) {
           if (controller.signal.aborted) return;
@@ -603,6 +732,16 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           const slideClip = state.clips[index];
           const span = photoSlideSpan(state.clips, index, state.speed);
           if (!span) throw new Error('A photo slide has no timing. Try again.');
+          // Photo posts keep their shape: the whole photo by default, or 1:1, 4:5 or 9:16 at 1080 px wide.
+          const slideRatio =
+            photoRatio === 'original' && slideClip.width && slideClip.height
+              ? slideClip.width / slideClip.height
+              : photoRatioValue;
+          const exportWidth = PHOTO_EXPORT_WIDTH;
+          const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / slideRatio);
+          // Draw the slide at the same frame size the preview uses, so overlays, drawing and zoom match it.
+          const slideFrameWidth = Math.min(screenWidth, photoStageHeight * slideRatio);
+          const slideFrameHeight = slideFrameWidth / slideRatio;
           const uri = await capturePhoto(
             <StaticFrame
               uri={slideClip.uri}
@@ -612,16 +751,16 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               stickers={overlaysIn(state.stickers, span)}
               captions={overlaysIn(captions, span).filter((item) => item.text.trim())}
               effect={activeEffect}
-              width={screenWidth}
-              height={screenHeight}
-            />
+              imageTransform={photoTransforms[slideClip.id] ?? DEFAULT_PHOTO_TRANSFORM}
+              width={slideFrameWidth}
+              height={slideFrameHeight}
+            />,
+            slideFrameWidth,
+            slideFrameHeight,
+            exportWidth,
+            exportHeight
           );
-          frames.push({
-            uri,
-            type: 'image',
-            width: PHOTO_EXPORT_WIDTH,
-            height: Math.round((PHOTO_EXPORT_WIDTH * screenHeight) / screenWidth),
-          });
+          frames.push({ uri, type: 'image', width: exportWidth, height: exportHeight });
         }
         if (controller.signal.aborted) return;
         await publishSinglePhotoPost({
@@ -629,7 +768,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           caption,
           tags: [],
           location: null,
-          music: null,
+          music: music
+            ? { id: music.id, title: music.title, artist: music.artist, startTime: music.startTime, trackDuration: music.trackDuration }
+            : null,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
           editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId }),
@@ -771,7 +912,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId]);
+  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, photoRatio, photoRatioValue, photoStageHeight, photoTransforms, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -1093,25 +1234,25 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
 
   const onDrawStart = useCallback(
     (event: GestureResponderEvent) => {
-      const stroke: DrawStroke = { color: brushColor, size: brushSize, points: [normalisedPoint(event, screenWidth, screenHeight)] };
+      const stroke: DrawStroke = { color: brushColor, size: brushSize, points: [normalisedPoint(event, drawWidth, drawHeight)] };
       activeStroke.current = stroke;
       setLiveStroke(stroke);
     },
-    [brushColor, brushSize, screenHeight, screenWidth]
+    [brushColor, brushSize, drawHeight, drawWidth]
   );
 
   const onDrawMove = useCallback(
     (event: GestureResponderEvent) => {
       const stroke = activeStroke.current;
       if (!stroke) return;
-      const point = normalisedPoint(event, screenWidth, screenHeight);
+      const point = normalisedPoint(event, drawWidth, drawHeight);
       const last = stroke.points[stroke.points.length - 1];
       // Skip tiny moves so a long stroke stays a short list of points.
-      if (Math.hypot((point[0] - last[0]) * screenWidth, (point[1] - last[1]) * screenHeight) < 4) return;
+      if (Math.hypot((point[0] - last[0]) * drawWidth, (point[1] - last[1]) * drawHeight) < 4) return;
       stroke.points = [...stroke.points, point];
       setLiveStroke({ ...stroke });
     },
-    [screenHeight, screenWidth]
+    [drawHeight, drawWidth]
   );
 
   const onDrawEnd = useCallback(() => {
@@ -1209,13 +1350,66 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const visibleStickers = stickers.filter(isVisible);
   const clipName = (type: string) => (type === 'photo' ? 'Photo' : 'Clip');
 
+  // Filter, effect, drawings, captions, text and stickers for one frame size.
+  const overlayLayers = (frameWidth: number, frameHeight: number) => (
+    <>
+      {layer ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} />
+      ) : null}
+      {activeEffect ? <EffectOverlay effect={activeEffect} rounded={0} /> : null}
+      <DrawingLayer strokes={liveStroke ? [...strokes, liveStroke] : strokes} width={frameWidth} height={frameHeight} />
+      <CaptionLayer captions={visibleCaptions} width={frameWidth} />
+      {visibleTexts.map((item) => (
+        <DraggableOverlay
+          key={item.id}
+          x={item.x}
+          y={item.y}
+          scale={item.scale}
+          rotation={item.rotation}
+          selected={selection?.id === item.id}
+          disabled={busy}
+          unit={{ width: frameWidth, height: frameHeight }}
+          onSelect={() => {
+            setSelection({ kind: 'text', id: item.id });
+            setTextEditing(true);
+          }}
+          onCommit={(next) => setOverlayTransform('text', item.id, next)}
+          onDelete={() => {
+            removeText(item.id);
+            setSelection(null);
+          }}
+          onDragChange={setDragging}>
+          <TextOverlayNode item={item} selected={selection?.id === item.id} />
+        </DraggableOverlay>
+      ))}
+      {visibleStickers.map((item) => (
+        <DraggableOverlay
+          key={item.id}
+          x={item.x}
+          y={item.y}
+          scale={item.scale}
+          rotation={item.rotation}
+          selected={selection?.id === item.id}
+          disabled={busy}
+          unit={{ width: frameWidth, height: frameHeight }}
+          onSelect={() => setSelection({ kind: 'sticker', id: item.id })}
+          onCommit={(next) => setOverlayTransform('sticker', item.id, next)}
+          onDelete={() => {
+            removeSticker(item.id);
+            setSelection(null);
+          }}
+          onDragChange={setDragging}>
+          <StickerOverlayNode item={item} selected={selection?.id === item.id} />
+        </DraggableOverlay>
+      ))}
+    </>
+  );
+
   return (
     <View style={styles.root}>
-      {/* The preview: the picture or the video, the filter, then the overlays. */}
-      <View style={StyleSheet.absoluteFill}>
-        {clip.type === 'photo' ? (
-          <Image source={{ uri: clip.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
-        ) : (
+      {/* The video preview: the video, the filter, then the overlays. */}
+      {clip.type === 'video' ? (
+        <View style={StyleSheet.absoluteFill}>
           <Pressable accessibilityRole="button" onPress={togglePlay} style={StyleSheet.absoluteFill}>
             <Video
               ref={videoRef}
@@ -1227,56 +1421,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               onPlaybackStatusUpdate={onPlaybackStatus}
             />
           </Pressable>
-        )}
-        {layer ? (
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} />
-        ) : null}
-        {activeEffect ? <EffectOverlay effect={activeEffect} rounded={0} /> : null}
-        <DrawingLayer strokes={liveStroke ? [...strokes, liveStroke] : strokes} width={screenWidth} height={screenHeight} />
-        <CaptionLayer captions={visibleCaptions} width={screenWidth} />
-
-        {visibleTexts.map((item) => (
-          <DraggableOverlay
-            key={item.id}
-            x={item.x}
-            y={item.y}
-            scale={item.scale}
-            rotation={item.rotation}
-            selected={selection?.id === item.id}
-            disabled={busy}
-            onSelect={() => {
-              setSelection({ kind: 'text', id: item.id });
-              setTextEditing(true);
-            }}
-            onCommit={(next) => setOverlayTransform('text', item.id, next)}
-            onDelete={() => {
-              removeText(item.id);
-              setSelection(null);
-            }}
-            onDragChange={setDragging}>
-            <TextOverlayNode item={item} selected={selection?.id === item.id} />
-          </DraggableOverlay>
-        ))}
-        {visibleStickers.map((item) => (
-          <DraggableOverlay
-            key={item.id}
-            x={item.x}
-            y={item.y}
-            scale={item.scale}
-            rotation={item.rotation}
-            selected={selection?.id === item.id}
-            disabled={busy}
-            onSelect={() => setSelection({ kind: 'sticker', id: item.id })}
-            onCommit={(next) => setOverlayTransform('sticker', item.id, next)}
-            onDelete={() => {
-              removeSticker(item.id);
-              setSelection(null);
-            }}
-            onDragChange={setDragging}>
-            <StickerOverlayNode item={item} selected={selection?.id === item.id} />
-          </DraggableOverlay>
-        ))}
-      </View>
+          {overlayLayers(screenWidth, screenHeight)}
+        </View>
+      ) : null}
 
       {/* Off-screen layers used only while overlays or photos are captured for posting. */}
       {captureNode ? (
@@ -1286,8 +1433,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       ) : null}
       {photoNode ? (
         <View pointerEvents="none" style={styles.photoCaptureLayer}>
-          <View ref={photoCaptureView} collapsable={false} style={{ width: screenWidth, height: screenHeight }}>
-            {photoNode}
+          <View ref={photoCaptureView} collapsable={false} style={{ width: photoNode.width, height: photoNode.height }}>
+            {photoNode.node}
           </View>
         </View>
       ) : null}
@@ -1338,6 +1485,42 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       </View>
       ) : null}
 
+      {/* Photo canvas: the chosen shape (1:1, 4:5, 9:16). Pinch with two fingers to resize and move the picture. */}
+      {clip.type === 'photo' ? (
+        <View style={styles.photoStage} pointerEvents="box-none">
+          <View
+            style={[styles.photoFrame, { width: photoFrameWidth, height: photoFrameHeight }]}
+            {...photoPanResponder.panHandlers}>
+            <Image
+              source={{ uri: clip.uri }}
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  transform: [
+                    { translateX: activePhotoTransform.x * photoFrameWidth },
+                    { translateY: activePhotoTransform.y * photoFrameHeight },
+                    { scale: activePhotoTransform.scale },
+                  ],
+                },
+              ]}
+              contentFit="cover"
+            />
+            {overlayLayers(photoFrameWidth, photoFrameHeight)}
+            {drawing ? (
+              <View
+                style={StyleSheet.absoluteFill}
+                onStartShouldSetResponder={() => true}
+                onMoveShouldSetResponder={() => true}
+                onResponderGrant={onDrawStart}
+                onResponderMove={onDrawMove}
+                onResponderRelease={onDrawEnd}
+                onResponderTerminate={onDrawEnd}
+              />
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
       {/* Right tool rail (edit step only). */}
       {step === 'edit' && !drawing ? (
         <View style={[styles.rightTools, { top: 68 + insetTop }]}>
@@ -1366,18 +1549,21 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       </Modal>
 
       {/* Bottom panel: editing tools on the edit step, caption and audience on the post step. */}
+      {drawing && clip.type === 'video' ? (
+        <View
+          style={StyleSheet.absoluteFill}
+          onStartShouldSetResponder={() => true}
+          onMoveShouldSetResponder={() => true}
+          onResponderGrant={onDrawStart}
+          onResponderMove={onDrawMove}
+          onResponderRelease={onDrawEnd}
+          onResponderTerminate={onDrawEnd}
+        />
+      ) : null}
+
+      {/* Bottom panel: editing tools on the edit step, caption and audience on the post step. */}
       {drawing ? (
-        <>
-          <View
-            style={StyleSheet.absoluteFill}
-            onStartShouldSetResponder={() => true}
-            onMoveShouldSetResponder={() => true}
-            onResponderGrant={onDrawStart}
-            onResponderMove={onDrawMove}
-            onResponderRelease={onDrawEnd}
-            onResponderTerminate={onDrawEnd}
-          />
-          <View style={styles.drawBar}>
+          <View style={clip.type === 'photo' ? styles.drawBarFlow : styles.drawBar}>
             <View style={styles.swatchRow}>
               {TEXT_COLORS.map((color) => (
                 <Pressable
@@ -1400,8 +1586,69 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               <ToolButton label="Done" onPress={() => setDrawing(false)} />
             </View>
           </View>
-        </>
       ) : step === 'edit' ? (
+        clip.type === 'photo' ? (
+        <View style={styles.photoBar}>
+          {selection ? (
+            <View style={styles.trimRow}>
+              <ToolButton label="Remove overlay" disabled={busy} onPress={removeSelected} />
+              <ToolButton label="Done" disabled={busy} onPress={() => setSelection(null)} />
+            </View>
+          ) : null}
+          {panel === 'stickers' ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+              {STICKER_EMOJI.map((emoji) => (
+                <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={`Add sticker ${emoji}`} onPress={() => onAddSticker(emoji)} disabled={busy} style={styles.emojiButton}>
+                  <Text style={styles.emojiLabel}>{emoji}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : null}
+          {clips.length > 1 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+              {clips.map((item, index) => (
+                <Pressable
+                  key={`${item.uri}-${index}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: index === currentClip }}
+                  onPress={() => setCurrentClip(index)}
+                  disabled={busy}
+                  style={[styles.clipChip, index === currentClip && styles.chipSelected]}>
+                  <Text style={[styles.chipLabel, index === currentClip && styles.chipLabelSelected]}>
+                    {clipName(item.type)} {index + 1}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : null}
+          <View style={styles.ratioRow}>
+            {PHOTO_SIZE_OPTIONS.map((item) => {
+              const selected = photoRatio === item.id;
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Photo size ${item.label}`}
+                  accessibilityState={{ selected }}
+                  onPress={() => setPhotoRatio(item.id)}
+                  disabled={busy}
+                  style={[styles.ratioChip, selected && styles.ratioChipSelected]}>
+                  <Text style={[styles.ratioChipLabel, selected && styles.ratioChipLabelSelected]}>{item.label}</Text>
+                </Pressable>
+              );
+            })}
+            <Text style={styles.hint}>Pinch with two fingers to resize</Text>
+          </View>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          {notice ? <Text style={styles.hint}>{notice}</Text> : null}
+          {busy ? (
+            <View style={styles.progressRow}>
+              <ActivityIndicator color={colors.text} />
+              <Text style={styles.progressLabel}>{progress?.label} {Math.round(progress?.value ?? 0)}%</Text>
+            </View>
+          ) : null}
+        </View>
+        ) : (
         <View style={styles.bottomPanel}>
         {selection ? (
           <View style={styles.trimRow}>
@@ -1468,8 +1715,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           </View>
         ) : null}
         </View>
+        )
       ) : (
-        <View style={styles.bottomPanel}>
+        <View style={clip.type === 'photo' ? styles.postPanelFlow : styles.bottomPanel}>
         <TextInput
           value={caption}
           onChangeText={setCaption}
@@ -1530,7 +1778,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
 
       {/* Edit tabs with the timeline above them: Visual, Sticker, Trans, Split, Time. */}
       {/* Bottom stack in normal flow: tab content (64 px), tabs (48 px), timeline (90 px), then safe-area padding. */}
-      {step === 'edit' && !drawing && clips.length > 0 ? (
+      {step === 'edit' && !drawing && clips.length > 0 && clip.type === 'video' ? (
         <View style={styles.bottomStack}>
           {clip.type === 'video' ? (
           <>
@@ -1918,7 +2166,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
                 </Pressable>
               ))}
             </View>
-            {clips[0]?.type === 'photo' ? <Text style={styles.hint}>Music is added to videos only. Photo posts have no soundtrack.</Text> : null}
             {soundError ? <Text style={styles.error}>{soundError}</Text> : null}
             <ScrollView style={styles.soundList} contentContainerStyle={styles.soundListContent}>
               {soundLoading ? <ActivityIndicator color={colors.text} /> : null}
@@ -2169,7 +2416,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     topBar: { height: 56 + inset.top, paddingTop: inset.top, paddingHorizontal: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     topSpacer: { width: TOUCH, height: TOUCH },
     topActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    publishButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+    publishButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     postRow: { flexDirection: 'row', gap: 8 },
     postHalf: { flex: 1 },
     storyButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
@@ -2180,6 +2427,21 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 80, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: colors.scrim },
     postWide: { minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     drawBar: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 10, backgroundColor: colors.scrim },
+    drawBarFlow: { padding: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: colors.scrim },
+    photoStage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+    // Web: stop the browser's own pinch zoom so the two-finger gesture only resizes the photo.
+    photoFrame: {
+      overflow: 'hidden',
+      backgroundColor: colors.mediaBackground,
+      ...(Platform.OS === 'web' ? ({ touchAction: 'none' } as unknown as { touchAction: string }) : {}),
+    },
+    postPanelFlow: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: colors.scrim },
+    photoBar: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10 + inset.bottom, gap: 8, backgroundColor: colors.background },
+    ratioRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+    ratioChip: { minHeight: 36, minWidth: TOUCH, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+    ratioChipSelected: { backgroundColor: colors.accent },
+    ratioChipLabel: { color: colors.text, fontSize: 13, fontWeight: '700' },
+    ratioChipLabelSelected: { color: colors.onAccent },
     swatchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'center' },
     swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: colors.overlaySurface },
     swatchSelected: { borderWidth: 3, borderColor: colors.accent },
@@ -2246,7 +2508,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     postBusy: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
     rightTools: { position: 'absolute', right: 12, gap: 12, alignItems: 'flex-end' },
     railRow: { alignItems: 'center', gap: 2 },
-    railLabel: { color: colors.overlayText, fontSize: 11, fontWeight: '600', textShadowColor: colors.overlayScrim, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
+    railLabel: { color: colors.overlayText, fontSize: 11, fontWeight: '600', backgroundColor: colors.overlaySurface, paddingHorizontal: 6, borderRadius: radius.pill, overflow: 'hidden', textShadowColor: colors.overlayScrim, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
     railIcon: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     railGlyph: { color: colors.overlayText, fontSize: 18, fontWeight: '700', textShadowColor: colors.overlayScrim, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
     sliderRow: { gap: 6 },

@@ -273,6 +273,8 @@ function makeClip(asset: MediaAsset): EditorClip {
     id: nextId('clip'),
     uri: asset.uri,
     type: asset.type,
+    width: asset.width,
+    height: asset.height,
     sourceDuration: length,
     start,
     end,

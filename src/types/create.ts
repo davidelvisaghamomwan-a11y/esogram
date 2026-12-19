@@ -40,6 +40,9 @@ export type EditorClip = {
   type: MediaKind;
   /** Full length of the source file in seconds. */
   sourceDuration: number;
+  /** Natural size of the source file in pixels, when known. */
+  width?: number;
+  height?: number;
   start: number;
   end: number;
 };
