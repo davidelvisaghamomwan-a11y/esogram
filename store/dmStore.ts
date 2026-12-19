@@ -1,3 +1,5 @@
+import { dismissReadPushNotifications } from '@/lib/pushPresentation';
+import { useNotificationStore } from '@/store/notificationStore';
 import { freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
 import { auth } from '@/lib/firebase';
 /**
@@ -15,6 +17,7 @@ import { auth } from '@/lib/firebase';
  * `message:read`, `typing`) do the same work through `lib/dm/realtime.ts`.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 import { saveThreadPrefs, sendVoiceNote } from '@/lib/chatApi';
 import {
@@ -298,7 +301,10 @@ export const useDmStore = create<DmState>()((set, get) => ({
           if (!fromCache) backgroundThreads.delete(row.id);
           if (index >= 0) {
             if (fromCache) continue;
-            threads[index] = { ...threads[index], lastActivity: at };
+            threads[index] = {
+              ...threads[index], lastActivity: at,
+              unread: state.activeThreadId === row.id ? 0 : row.unread_count ?? threads[index].unread,
+            };
             continue;
           }
           if (fromCache) backgroundThreads.add(row.id);
@@ -308,7 +314,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
             members: [handle, peer],
             createdAt: row.created_at,
             lastActivity: at,
-            unread: 0,
+            unread: Math.max(0, row.unread_count ?? 0),
             pinned: false,
             muted: false,
             archived: false,
@@ -334,7 +340,13 @@ export const useDmStore = create<DmState>()((set, get) => ({
     const rows = await pending;
     if (!rows || auth?.currentUser?.uid !== owner) return;
     backgroundMessages.delete(threadId);
-    if (get().activeThreadId === threadId) void markThreadRead(threadId, rows.filter((row) => !row.is_mine).map((row) => row.id));
+    if (get().activeThreadId === threadId && (Platform.OS === 'web' || AppState.currentState === 'active')) {
+      void markThreadRead(threadId, rows.filter((row) => !row.is_mine).map((row) => row.id)).then(async (read) => {
+        if (!read || auth?.currentUser?.uid !== owner) return;
+        await dismissReadPushNotifications({ threadId });
+        if (auth?.currentUser?.uid === owner) void useNotificationStore.getState().refresh();
+      });
+    }
     applyMessages(rows);
 
     function applyMessages(rows: NonNullable<Awaited<ReturnType<typeof fetchThreadMessages>>>) {

@@ -235,6 +235,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   type TEXT NOT NULL,
   post_id TEXT,
   story_id TEXT,
+  thread_id TEXT,
   created_at TEXT NOT NULL,
   read_at TEXT
 );
@@ -266,6 +267,12 @@ CREATE TABLE IF NOT EXISTS message_reads (
   message_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   read_at TEXT NOT NULL,
+  PRIMARY KEY (message_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS private_message_reads (
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   PRIMARY KEY (message_id, user_id)
 );
 
@@ -435,8 +442,12 @@ CREATE TABLE IF NOT EXISTS push_tokens (
   token TEXT NOT NULL,
   platform TEXT,
   created_at TEXT NOT NULL,
+  session_id TEXT,
   PRIMARY KEY (user_id, token)
 );
+
+CREATE INDEX IF NOT EXISTS idx_push_tokens_token ON push_tokens (token);
+CREATE INDEX IF NOT EXISTS idx_push_tokens_session ON push_tokens (session_id);
 
 CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_user ON posts (user_id, created_at DESC);

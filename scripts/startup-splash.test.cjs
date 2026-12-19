@@ -88,6 +88,7 @@ function rootTree(platform, session, fontsReady) {
     useRef: value => ({ current: value }), Animated: { Value: class {}, View: 'AnimatedView' },
     useBrandFont: () => fontsReady, useIconFont: () => fontsReady, useEffect: () => {},
     Platform: { OS: platform }, useDeepLinks: () => {}, usePathname: () => '/',
+    usePushLifecycle: () => {},
     useSuspendedStore: selector => selector({ status: 'active', suspendedInfo: null, preview: false }),
     useAccountDeleteStore: selector => selector({ info: null }),
     isAccountDeletionBlocking: () => false, isAccountFlowRoute: () => false,

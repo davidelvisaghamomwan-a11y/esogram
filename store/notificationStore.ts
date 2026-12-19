@@ -18,6 +18,7 @@ import { auth } from '@/lib/firebase';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { useProfileStore } from '@/store/profileStore';
 import { fetchNotificationPage, setAppBadge } from '@/lib/notificationApi';
+import { dismissReadPushNotifications } from '@/lib/pushPresentation';
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
   actorAvatar,
@@ -235,8 +236,10 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
   },
 
   refresh: async () => {
+    const owner = auth?.currentUser?.uid;
     set({ refreshing: true });
     const remote = await fetchNotificationPage(1);
+    if (auth?.currentUser?.uid !== owner) return;
     // A failed call keeps the rows already on screen.
     const fresh = remote
       ? remote
@@ -279,6 +282,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     }));
     syncBadge(get());
     persist(get());
+    void dismissReadPushNotifications({ id });
     markNotificationRead(id).catch(() => {
       // The local read state holds while the route is missing.
     });
@@ -292,6 +296,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     }));
     syncBadge(get());
     persist(get());
+    void dismissReadPushNotifications({ all: true });
     markAllNotificationsRead().catch(() => {});
   },
 

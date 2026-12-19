@@ -168,6 +168,7 @@ export type NotificationRow = {
   type: string;
   post_id?: string | null;
   story_id?: string | null;
+  thread_id?: string | null;
   post_thumbnail?: string | null;
   created_at: string;
   read_at?: string | null;
@@ -230,6 +231,7 @@ export function notificationFromRow(row: NotificationRow): AppNotification {
     read: Boolean(row.read_at),
     postId: row.post_id ?? undefined,
     storyId: row.story_id ?? undefined,
+    threadId: row.thread_id ?? undefined,
     thumbnail: ['tag', 'story_mention', 'caption_mention'].includes(type) ? row.post_thumbnail ?? undefined : row.actor?.avatar_url ?? undefined,
   };
 }

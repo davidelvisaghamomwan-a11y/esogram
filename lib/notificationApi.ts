@@ -15,6 +15,7 @@ import { getAndroidFcmToken } from '@/lib/tagMessaging';
 import { Platform } from 'react-native';
 import { ApiError, apiRequest } from './api';
 import { isApiConfigured } from './config';
+import { auth } from './firebase';
 import type { NotificationRow, NotificationSettingsState } from './notificationData';
 
 type Result = 'stored' | 'unsupported';
@@ -98,66 +99,65 @@ export async function muteNotificationUser(username: string) {
 }
 
 /** POST /api/me/push-token — one row per device; a repeat call replaces it. */
-export async function savePushToken(token: string) {
-  return send('/api/me/push-token', {
+export async function savePushToken(token: string, owner = auth?.currentUser?.uid): Promise<Result> {
+  if (!isApiConfigured || !owner || auth?.currentUser?.uid !== owner) return 'unsupported';
+  const user = auth.currentUser;
+  const idToken = await user.getIdToken();
+  if (auth.currentUser?.uid !== owner) return 'unsupported';
+  // Keep the token tied to the account that registered it. The API also
+  // validates the device session, and rejects a session from another owner.
+  await apiRequest('/api/me/push-token', {
     method: 'POST',
+    headers: { Authorization: `Bearer ${idToken}` },
     body: JSON.stringify({ token, platform: Platform.OS }),
-  });
+  }, 10000, false, true);
+  return 'stored';
 }
 
 /* -------------------------------------------------------------------------- */
 /* Device                                                                     */
 /* -------------------------------------------------------------------------- */
 
-let handlerReady = false;
-let permission: boolean | null = null;
+let handlerSetup: Promise<void> | undefined;
 
 /**
  * Installs the foreground handler once. Called from `app/_layout.tsx`, so a
  * banner is shown even when the app is on the feed, not only on this screen.
  */
 export async function configureNotificationHandler(): Promise<void> {
-  if (Platform.OS === 'web' || handlerReady) return;
-  handlerReady = true;
-  try {
+  if (Platform.OS === 'web') return;
+  handlerSetup ??= (async () => {
     const Notifications = await import('expo-notifications');
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
-        shouldShowBanner: true,
-        shouldShowList: true,
-        shouldPlaySound: true,
-        shouldSetBadge: true,
+        shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: true,
       }),
     });
     if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('default', {
-        name: 'Notifications',
-        importance: Notifications.AndroidImportance.DEFAULT,
-        vibrationPattern: [0, 250, 250, 250],
-      });
+      for (const [id, name] of [['default', 'Activity'], ['messages', 'Messages']]) {
+        await Notifications.setNotificationChannelAsync(id, {
+          name, importance: Notifications.AndroidImportance.HIGH,
+          vibrationPattern: [0, 250, 250, 250], sound: 'default', showBadge: true,
+        });
+      }
     }
-  } catch {
-    // Expo Go on web or a missing native module: in-app notifications still work.
-  }
+  })().catch(() => { handlerSetup = undefined; });
+  await handlerSetup;
 }
 
-/** Asks for permission once. False on web, Expo Go Android and when denied. */
-export async function ensureNotificationPermission(): Promise<boolean> {
+/** Permission can change in system settings while the app is away. */
+export async function ensureNotificationPermission(prompt = true): Promise<boolean> {
   if (Platform.OS === 'web') return false;
-  if (permission !== null) return permission;
   await configureNotificationHandler();
   try {
     const Notifications = await import('expo-notifications');
     const current = await Notifications.getPermissionsAsync();
-    const status =
-      current.granted || current.ios?.status === 4
-        ? current
-        : await Notifications.requestPermissionsAsync();
-    permission = Boolean(status.granted);
+    if (current.granted || current.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL) return true;
+    if (!prompt || !current.canAskAgain) return false;
+    return (await Notifications.requestPermissionsAsync()).granted;
   } catch {
-    permission = false;
+    return false;
   }
-  return permission;
 }
 
 /**
@@ -167,30 +167,26 @@ export async function ensureNotificationPermission(): Promise<boolean> {
  * the Firebase service account. iOS keeps the Expo token, which Expo relays to
  * APNs. Web has no push. Both are stored by POST /api/me/push-token.
  */
-export async function registerForPushToken(): Promise<string | null> {
-  if (Platform.OS === 'web') return null;
-  const allowed = await ensureNotificationPermission();
-  if (!allowed) return null;
+export async function registerForPushToken(prompt = true): Promise<string | null> {
+  const owner = auth?.currentUser?.uid;
+  if (Platform.OS === 'web' || !owner) return null;
+  const allowed = await ensureNotificationPermission(prompt);
+  if (!allowed || auth?.currentUser?.uid !== owner) return null;
   try {
     const Notifications = await import('expo-notifications');
     if (Platform.OS === 'android') {
       const fcmToken = await getAndroidFcmToken();
       const native = fcmToken ? null : await Notifications.getDevicePushTokenAsync();
       const nativeToken = fcmToken || (typeof native?.data === 'string' ? native.data : '');
-      if (nativeToken) {
-        await savePushToken(nativeToken).catch(() => {});
-        return nativeToken;
-      }
+      if (nativeToken && await savePushToken(nativeToken, owner) === 'stored') return nativeToken;
+      return null;
     }
     const projectId =
       Constants.expoConfig?.extra?.eas?.projectId ??
       (Constants as unknown as { easConfig?: { projectId?: string } }).easConfig?.projectId;
     if (!projectId) return null;
     const token = await Notifications.getExpoPushTokenAsync({ projectId });
-    if (token?.data) {
-      await savePushToken(token.data).catch(() => {});
-      return token.data;
-    }
+    if (token?.data && await savePushToken(token.data, owner) === 'stored') return token.data;
     return null;
   } catch {
     // Expo Go on Android: remote push is unavailable until a dev build.
