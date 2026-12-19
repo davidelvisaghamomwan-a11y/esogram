@@ -84,7 +84,10 @@ async function initializeSdk(ads: AdsModule): Promise<void> {
 }
 
 async function gatherForAccount(ads: AdsModule, uid: string): Promise<void> {
-  if (consentRefresh) return consentRefresh;
+  if (consentRefresh) {
+    await consentRefresh;
+    return gatherForAccount(ads, uid);
+  }
   consentRefresh = (async () => {
     const consent = ads.AdsConsent;
     if (!consent?.gatherConsent) return;
