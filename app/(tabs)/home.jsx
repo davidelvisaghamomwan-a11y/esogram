@@ -834,6 +834,7 @@ const Home = () => {
     <SafeAreaView
       style={[styles.screen, { backgroundColor: theme.background }]}
       edges={['top']}>
+      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 40, backgroundColor: '#00FF00', zIndex: 9999, elevation: 9999, justifyContent: 'center', paddingLeft: 8 }}><Text style={{ color: '#000000', fontWeight: '700' }}>DEBUG HOME</Text></View>
       {!desktopWeb ? <View
         style={[
           styles.header,

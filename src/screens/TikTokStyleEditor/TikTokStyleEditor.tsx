@@ -1206,6 +1206,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
 
   return (
     <View style={styles.root}>
+      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 40, backgroundColor: '#FF00FF', zIndex: 9999, elevation: 9999, justifyContent: 'center', paddingLeft: 8 }}><Text style={{ color: '#000000', fontWeight: '700' }}>DEBUG EDITOR</Text></View>
       {/* The preview: the picture or the video, the filter, then the overlays. */}
       <View style={StyleSheet.absoluteFill}>
         {clip.type === 'photo' ? (
