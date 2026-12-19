@@ -354,16 +354,44 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
 
   /* ------------------------------- Canvas --------------------------------- */
 
-  /** Picks any photo or video and shows it full screen. */
+  /** Picks photos or videos. Post can pick up to 10 photos for a carousel. */
   const openGallery = async () => {
+    const multiple = cameraMode === 'Post';
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images', 'videos'],
         quality: 1,
-        allowsMultipleSelection: false,
+        allowsMultipleSelection: multiple,
+        selectionLimit: multiple ? 10 : 1,
+        orderedSelection: multiple,
       });
-      if (result.canceled || !result.assets?.[0]) return;
-      const asset = result.assets[0];
+      if (result.canceled || !result.assets?.length) return;
+      const assets = result.assets;
+      const hasVideo = assets.some((asset) => asset.type === 'video');
+      const hasPhoto = assets.some((asset) => asset.type !== 'video');
+      if (assets.length > 1) {
+        if (hasVideo && hasPhoto) {
+          setHint('Choose only photos or only videos.');
+          return;
+        }
+        const pickedAssets: MediaAsset[] = assets.map((asset, index) => ({
+          id: `camera-${Date.now()}-${index}`,
+          uri: asset.uri,
+          type: hasVideo ? 'video' : 'photo',
+          width: asset.width || 1080,
+          height: asset.height || 1920,
+          duration: Math.max(0, (asset.duration ?? 0) / 1000),
+          creationTime: Date.now(),
+          isLog: false,
+        }));
+        navigation.replace('Editor', {
+          assets: pickedAssets,
+          type: hasVideo ? 'reel' : 'post',
+          direct: true,
+        });
+        return;
+      }
+      const asset = assets[0];
       const picked: CanvasMedia = {
         uri: asset.uri,
         type: asset.type === 'video' ? 'video' : 'photo',
