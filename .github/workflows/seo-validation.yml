@@ -1,6 +1,7 @@
 name: Validate Esogram SEO export
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
     paths:
@@ -21,6 +22,7 @@ on:
       - 'app/**'
       - 'public/**'
       - 'scripts/verify-seo-export.mjs'
+      - 'scripts/inject-seo-metadata.mjs'
       - 'app.config.js'
       - 'app.json'
       - 'package.json'
