@@ -2,6 +2,9 @@ import { apiRequest } from '@/lib/api';
 import { Platform } from 'react-native';
 import type { PickedMedia } from '@/lib/uploads';
 
+export type InstagramImportedMedia = { type: 'image' | 'video'; url: string; thumbnail?: string | null; width?: number | null; height?: number | null };
+export type InstagramImportedPost = { id: string; shortcode: string; url?: string | null; mediaType: 'image' | 'video' | 'reel'; image?: string | null; video?: string | null; media: InstagramImportedMedia[]; caption?: string | null; productType?: string | null };
+
 export type AiCharacter = { id: string; handle: string; name: string; bio: string; avatar_url?: string | null };
 export type ManagedAiCharacter = AiCharacter & { active: 0 | 1 };
 export type AiCharacterReply = {
