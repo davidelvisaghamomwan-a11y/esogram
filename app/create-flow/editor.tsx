@@ -1,5 +1,5 @@
 /** Create flow - Editor route (/create-flow/editor). Uses the TikTok-style editor. */
-import { router, type Href } from 'expo-router';
+import { router, Stack, type Href } from 'expo-router';
 import { useEffect, useMemo, useRef } from 'react';
 import { clearEditorHandoff, peekEditorHandoff, type EditorHandoff } from '@/src/navigation/createFlow';
 import TikTokStyleEditor from '@/src/screens/TikTokStyleEditor/TikTokStyleEditor';
@@ -30,7 +30,9 @@ export default function CreateFlowEditorRoute() {
   const speed = handoff.speed ?? 1;
 
   return (
-    <TikTokStyleEditor
+    <>
+      <Stack.Screen options={{ headerShown: false }} />
+      <TikTokStyleEditor
       assets={assets}
       initialSpeed={speed}
       onClose={() => {
@@ -39,5 +41,6 @@ export default function CreateFlowEditorRoute() {
       }}
       onPosted={() => router.replace('/home' as Href)}
     />
+    </>
   );
 }

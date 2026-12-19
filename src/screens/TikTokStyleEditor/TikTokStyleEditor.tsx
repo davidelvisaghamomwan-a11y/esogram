@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Audio, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
 import * as ImagePicker from 'expo-image-picker';
@@ -317,7 +318,8 @@ function delay(ms: number) {
 
 export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, onPosted }: TikTokStyleEditorProps) {
   const colors = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
+  const styles = useMemo(() => makeStyles(colors, { top: insetTop, bottom: insetBottom }), [colors, insetTop, insetBottom]);
   // All picked media: several videos for a reel, or one or more photos for a photo post.
   const picked = useMemo(() => assets, [assets]);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
@@ -1287,7 +1289,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
 
       {/* Top bar: close (back on the post step), Add sound, duration on the post step. */}
       {!drawing ? (
-      <View style={styles.topBar}>
+      <View style={styles.topBar} pointerEvents="box-none">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={step === 'edit' ? 'Close editor' : 'Back to editing'}
@@ -1331,7 +1333,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
 
       {/* Right tool rail (edit step only). */}
       {step === 'edit' && !drawing ? (
-        <View style={styles.rightTools}>
+        <View style={[styles.rightTools, { top: 68 + insetTop }]}>
           <RailButton label="Text" icon="Aa" accessibilityLabel="Add text" disabled={busy} onPress={onAddText} />
           <RailButton label="Stickers" icon="☺" accessibilityLabel="Add sticker" selected={panel === 'stickers'} disabled={busy} onPress={() => setPanel(panel === 'stickers' ? null : 'stickers')} />
           <RailButton label="Filters" icon="◎" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
@@ -1340,27 +1342,17 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         </View>
       ) : null}
 
-      {/* More: Draw, Cover, Voiceover, Captions and Speed. Tap outside the sheet to close it. */}
+      {/* More: Draw, Cover, Voiceover, Captions and Speed in a 4-column grid. Tap outside the sheet to close it. */}
       <Modal visible={moreOpen && step === 'edit' && !drawing} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)}>
         <View style={styles.sheetScrim}>
           <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Close more tools" onPress={() => setMoreOpen(false)} />
           <View style={styles.soundSheet}>
-            <View style={styles.visualPanel}>
-              <ToolButton label="Draw" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
-              <ToolButton label="Cover" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCoverOpen(true); }} />
-              <ToolButton
-                label="Voiceover"
-                disabled={busy}
-                onPress={() => {
-                  setMoreOpen(false);
-                  setPanel(null);
-                  setSelection(null);
-                  voiceSnapshot.current = { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume };
-                  setVoiceOpen(true);
-                }}
-              />
-              <ToolButton label="Captions" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
-              {clip.type === 'video' ? <ToolButton label={`Speed ${speed}x`} disabled={busy} onPress={cycleSpeed} /> : null}
+            <View style={styles.gridRow}>
+              <GridTool styles={styles} label="Draw" icon="✎" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
+              <GridTool styles={styles} label="Cover" icon="▣" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCoverOpen(true); }} />
+              <GridTool styles={styles} label="Voiceover" icon="●" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); voiceSnapshot.current = { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume }; setVoiceOpen(true); }} />
+              <GridTool styles={styles} label="Captions" icon="CC" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
+              {clip.type === 'video' ? <GridTool styles={styles} label={`Speed ${speed}x`} icon="⏱" disabled={busy} onPress={cycleSpeed} /> : null}
             </View>
           </View>
         </View>
@@ -1403,7 +1395,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           </View>
         </>
       ) : step === 'edit' ? (
-        <View style={[styles.bottomPanel, styles.bottomPanelAboveBar]}>
+        <View style={styles.bottomPanel}>
         {selection ? (
           <View style={styles.trimRow}>
             <ToolButton label="Remove overlay" disabled={busy} onPress={removeSelected} />
@@ -1530,13 +1522,15 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       )}
 
       {/* Edit tabs with the timeline above them: Visual, Sticker, Trans, Split, Time. */}
-      {/* Edit tabs sit directly above the 90 px timeline: Trim, Split, Trans, Time. */}
+      {/* Bottom stack in normal flow: tab content (64 px), tabs (48 px), timeline (90 px), then safe-area padding. */}
       {step === 'edit' && !drawing && clips.length > 0 ? (
-        <View style={[styles.bottomPanel, styles.bottomPanelAboveBar]}>
-          {editTab === 'trim' ? (
-            <View style={styles.visualPanel}>
-              {clip.type === 'video' ? (
+        <View style={styles.bottomStack}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.contentPanel} contentContainerStyle={styles.contentRow}>
+            {editTab === 'trim' ? (
+              clip.type === 'video' ? (
                 <>
+                  <Text style={styles.trimReadout}>Start {trimStart.toFixed(1)}s</Text>
+                  <Text style={styles.trimReadout}>End {trimEnd.toFixed(1)}s</Text>
                   <ToolButton label="Start −" disabled={busy || clip.start + MIN_CLIP_SECONDS >= clip.end} onPress={() => nudgeTrim('start', 1)} />
                   <ToolButton label="Start +" disabled={busy || trimStart <= 0} onPress={() => nudgeTrim('start', -1)} />
                   <ToolButton label="End −" disabled={busy || trimEnd - MIN_CLIP_SECONDS <= trimStart} onPress={() => nudgeTrim('end', -1)} />
@@ -1544,35 +1538,32 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
                 </>
               ) : (
                 <Text style={styles.hint}>Trim works on videos.</Text>
-              )}
-            </View>
-          ) : editTab === 'split' ? (
-            <View style={styles.visualPanel}>
-              <ToolButton label="Split at playhead" disabled={busy || clip.type !== 'video'} onPress={split} />
-              <ToolButton label="Duplicate" disabled={busy} onPress={onDuplicateClip} />
-              <ToolButton label="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
-            </View>
-          ) : editTab === 'trans' ? (
-            clips.length < 2 ? (
-              <Text style={styles.hint}>Add another clip for transitions.</Text>
+              )
+            ) : editTab === 'split' ? (
+              <>
+                <ToolButton label="Split at playhead" disabled={busy || clip.type !== 'video'} onPress={split} />
+                <ToolButton label="Duplicate" disabled={busy} onPress={onDuplicateClip} />
+                <ToolButton label="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
+              </>
+            ) : editTab === 'trans' ? (
+              clips.length < 2 ? (
+                <Text style={styles.hint}>Add another clip for transitions.</Text>
+              ) : (
+                <>
+                  {TRANSITIONS.map((item) => (
+                    <ToolButton key={item.id} label={item.label} disabled={busy} selected={transitionId === item.id} onPress={() => setTransitionId(item.id)} />
+                  ))}
+                </>
+              )
             ) : (
-              <View style={styles.visualPanel}>
-                {TRANSITIONS.map((item) => (
-                  <ToolButton key={item.id} label={item.label} disabled={busy} selected={transitionId === item.id} onPress={() => setTransitionId(item.id)} />
+              <>
+                <Text style={styles.trimReadout}>Duration {totalSeconds.toFixed(1)}s</Text>
+                {TIME_SPEEDS.map((value) => (
+                  <ToolButton key={value} label={`${value}x`} disabled={busy} selected={speed === value} onPress={() => setSpeed(value)} />
                 ))}
-                <Text style={styles.hint}>Fade, Slide, Zoom and Blur are not built yet.</Text>
-              </View>
-            )
-          ) : (
-            <View style={styles.visualPanel}>
-              {TIME_SPEEDS.map((value) => (
-                <ToolButton key={value} label={`${value}x`} disabled={busy} selected={speed === value} onPress={() => setSpeed(value)} />
-              ))}
-              <Text style={styles.hint}>
-                Duration {totalSeconds.toFixed(1)}s. Speed applies to the whole timeline. Per-clip speed and reverse are not built yet.
-              </Text>
-            </View>
-          )}
+              </>
+            )}
+          </ScrollView>
           <View style={styles.editTabRow}>
             {EDIT_TABS.map((tab) => {
               const selected = editTab === tab.id;
@@ -1590,7 +1581,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               );
             })}
           </View>
-          <TimelineStrip clips={clips} speed={speed} total={totalSeconds} playhead={playhead} />
+          <View style={styles.timelineWrap}>
+            <TimelineStrip clips={clips} speed={speed} total={totalSeconds} playhead={playhead} />
+          </View>
         </View>
       ) : null}
 
@@ -2103,6 +2096,29 @@ function RailButton({
   );
 }
 
+function GridTool({
+  styles,
+  label,
+  icon,
+  onPress,
+  disabled,
+}: {
+  styles: EditorStyles;
+  label: string;
+  icon: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={disabled} style={styles.gridItem}>
+      <View style={styles.gridCircle}>
+        <Text style={styles.gridIcon}>{icon}</Text>
+      </View>
+      <Text style={styles.gridLabel}>{label}</Text>
+    </Pressable>
+  );
+}
+
 function ToolButton({
   label,
   onPress,
@@ -2131,13 +2147,15 @@ function ToolButton({
   );
 }
 
-function makeStyles(colors: ThemeColors) {
+type EditorStyles = ReturnType<typeof makeStyles>;
+
+function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } = { top: 0, bottom: 0 }) {
   return StyleSheet.create({
-    root: { flex: 1, backgroundColor: colors.background },
+    root: { flex: 1, backgroundColor: colors.background, justifyContent: 'space-between' },
     message: { color: colors.text, textAlign: 'center', marginTop: 120, fontSize: 16 },
     textButton: { alignSelf: 'center', marginTop: 16, minHeight: TOUCH, justifyContent: 'center' },
     textButtonLabel: { color: colors.accent, fontSize: 16, fontWeight: '600' },
-    topBar: { position: 'absolute', top: 48, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    topBar: { height: 56 + inset.top, paddingTop: inset.top, paddingHorizontal: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     topSpacer: { width: TOUCH, height: TOUCH },
     topActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     publishButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
@@ -2147,7 +2165,7 @@ function makeStyles(colors: ThemeColors) {
     storyLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
     soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     soundLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
-    bottomPanelAboveBar: { bottom: 0 },
+
     bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 80, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: colors.scrim },
     postWide: { minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     drawBar: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 10, backgroundColor: colors.scrim },
@@ -2160,7 +2178,7 @@ function makeStyles(colors: ThemeColors) {
     filterThumb: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, overflow: 'hidden', backgroundColor: colors.overlayFill, borderWidth: 3, borderColor: 'transparent' },
     filterThumbSelected: { borderColor: colors.accent },
     filterName: { color: colors.textMuted, fontSize: 12 },
-    soundSheet: { maxHeight: '80%', padding: 16, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.surface },
+    soundSheet: { maxHeight: '80%', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 + inset.bottom, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.surface },
     soundList: { flexShrink: 1 },
     soundListContent: { gap: 8 },
     soundRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 6, borderRadius: radius.md },
@@ -2179,11 +2197,11 @@ function makeStyles(colors: ThemeColors) {
     timelineClipLabel: { color: colors.textMuted, fontSize: 11 },
     timelinePlayhead: { position: 'absolute', top: 0, bottom: 0, width: 3, backgroundColor: colors.accent },
     visualPanel: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    editTabRow: { flexDirection: 'row', justifyContent: 'space-around' },
-    editTab: { minHeight: TOUCH, minWidth: TOUCH, paddingHorizontal: 12, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-    editTabSelected: { backgroundColor: colors.overlaySurface },
-    editTabLabel: { color: colors.textMuted, fontSize: 14, fontWeight: '600' },
-    editTabLabelSelected: { color: colors.text },
+    editTabRow: { height: 48, flexDirection: 'row' },
+    editTab: { flex: 1, height: 48, alignItems: 'center', justifyContent: 'center' },
+    editTabSelected: { borderBottomWidth: 2, borderBottomColor: colors.accent },
+    editTabLabel: { color: colors.overlayMuted, fontSize: 13, fontWeight: '600' },
+    editTabLabelSelected: { color: colors.overlayText },
     keepRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: TOUCH },
     checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: colors.text, alignItems: 'center', justifyContent: 'center' },
     checkBoxOn: { backgroundColor: colors.accent, borderColor: colors.accent },
@@ -2209,11 +2227,11 @@ function makeStyles(colors: ThemeColors) {
     postButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     postLabel: { color: colors.text, fontSize: 15, fontWeight: '700' },
     postBusy: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    rightTools: { position: 'absolute', right: 12, top: 120, gap: 12, alignItems: 'flex-end' },
+    rightTools: { position: 'absolute', right: 12, gap: 12, alignItems: 'flex-end' },
     railRow: { alignItems: 'center', gap: 2 },
-    railLabel: { color: colors.text, fontSize: 11, fontWeight: '600' },
+    railLabel: { color: colors.overlayText, fontSize: 11, fontWeight: '600', textShadowColor: colors.overlayScrim, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
     railIcon: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
-    railGlyph: { color: colors.text, fontSize: 18, fontWeight: '700' },
+    railGlyph: { color: colors.overlayText, fontSize: 18, fontWeight: '700', textShadowColor: colors.overlayScrim, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
     sliderRow: { gap: 6 },
     textScreen: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.background, paddingTop: 48, paddingHorizontal: 16, paddingBottom: 16, justifyContent: 'space-between' },
     textScreenTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
@@ -2226,7 +2244,17 @@ function makeStyles(colors: ThemeColors) {
     tool: { minWidth: TOUCH, minHeight: TOUCH, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     toolDisabled: { opacity: 0.4 },
     toolLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
-    bottomPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 10, backgroundColor: colors.scrim },
+    bottomStack: { backgroundColor: colors.overlaySurface, paddingBottom: inset.bottom },
+    contentPanel: { height: 64, flexGrow: 0 },
+    contentRow: { height: 64, alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+    trimReadout: { color: colors.overlayText, fontSize: 13, fontWeight: '600' },
+    timelineWrap: { height: 90 },
+    gridRow: { flexDirection: 'row', flexWrap: 'wrap' },
+    gridItem: { width: '25%', alignItems: 'center', paddingVertical: 8 },
+    gridCircle: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.overlayFill, alignItems: 'center', justifyContent: 'center' },
+    gridIcon: { color: colors.text, fontSize: 18, fontWeight: '700' },
+    gridLabel: { color: colors.text, fontSize: 12, fontWeight: '600', marginTop: 6 },
+    bottomPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: colors.scrim },
     strip: { gap: 8, alignItems: 'center' },
     emojiButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.overlayFill },
     emojiLabel: { fontSize: 26 },
