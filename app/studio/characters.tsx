@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
@@ -559,13 +560,22 @@ function CharacterPhotos({ post, color, border }: { post: AiCharacterEntry; colo
   if (!images.length) return null;
   const current = Math.min(index, images.length - 1);
   return <View>
-    <Image source={{ uri: images[current] }} accessibilityLabel={`Photo ${current + 1} of ${images.length} by ${post.author_name}`} style={styles.postPhoto} resizeMode="contain" />
+    {post.media_type === 'video'
+      ? <CharacterVideo uri={images[current]} title={post.author_name} />
+      : <Image source={{ uri: images[current] }} accessibilityLabel={`Photo ${current + 1} of ${images.length} by ${post.author_name}`} style={styles.postPhoto} resizeMode="contain" />}
     {images.length > 1 ? <View style={styles.photoControls}>
       <Pressable accessibilityRole="button" accessibilityLabel="Previous photo" disabled={current === 0} onPress={() => setIndex(current - 1)} style={[styles.button, { borderColor: border, opacity: current === 0 ? 0.4 : 1 }]}><Text style={{ color }}>Previous</Text></Pressable>
       <Text style={{ color }}>{current + 1} / {images.length}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Next photo" disabled={current === images.length - 1} onPress={() => setIndex(current + 1)} style={[styles.button, { borderColor: border, opacity: current === images.length - 1 ? 0.4 : 1 }]}><Text style={{ color }}>Next</Text></Pressable>
     </View> : null}
   </View>;
+}
+
+function CharacterVideo({ uri, title }: { uri: string; title: string }) {
+  const player = useVideoPlayer(uri, (instance) => {
+    instance.loop = false;
+  });
+  return <VideoView player={player} style={styles.postPhoto} nativeControls contentFit="contain" accessibilityLabel={`Video by ${title}`} />;
 }
 
 const styles = StyleSheet.create({
