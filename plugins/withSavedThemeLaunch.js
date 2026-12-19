@@ -24,6 +24,8 @@ function withAndroidThemeStyles(config) {
       // Never let Android's DayNight theme follow the phone setting.
       appTheme.$.parent = 'Theme.AppCompat.Light.NoActionBar';
       setStyleItem(appTheme, 'android:windowBackground', '@android:color/transparent');
+      setStyleItem(appTheme, 'android:windowActionBar', 'false');
+      setStyleItem(appTheme, 'android:windowNoTitle', 'true');
       setStyleItem(appTheme, 'android:statusBarColor', '@android:color/transparent');
       setStyleItem(appTheme, 'android:navigationBarColor', '@android:color/transparent');
       setStyleItem(appTheme, 'android:windowLightStatusBar', 'true');
@@ -39,6 +41,8 @@ function withAndroidThemeStyles(config) {
       setStyleItem(splashTheme, 'windowSplashScreenAnimatedIcon', '@drawable/esogram_splash_icon');
       setStyleItem(splashTheme, 'windowSplashScreenAnimationDuration', '0');
       setStyleItem(splashTheme, 'android:windowBackground', '@android:color/transparent');
+      setStyleItem(splashTheme, 'android:windowActionBar', 'false');
+      setStyleItem(splashTheme, 'android:windowNoTitle', 'true');
       setStyleItem(splashTheme, 'android:statusBarColor', '@android:color/transparent');
       setStyleItem(splashTheme, 'android:navigationBarColor', '@android:color/transparent');
       setStyleItem(splashTheme, 'android:windowLightStatusBar', 'true');
@@ -108,10 +112,9 @@ ${MARKER_END}
 
 `;
       source = source.replace(/(\s*override fun onCreate\()/, `\n${helper}$1`);
-      source = source.replace(
-        /([ \t]*override fun onCreate\([^)]*\)\s*\{\n)/,
-        '$1    esogramApplySavedTheme()\n'
-      );
+      // Run after super.onCreate: touching the window before Expo installs the
+      // splash screen creates the decor view with the splash theme, which has a
+      // native ActionBar (it stays as a black "Esogram" top bar over the app).
       source = source.replace(
         /([ \t]*super\.onCreate\([^)]*\)\n)/,
         '$1    esogramApplySavedTheme()\n'
