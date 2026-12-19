@@ -102,6 +102,9 @@ type Progress = { value: number; label: string };
 type Selection = { kind: 'text' | 'sticker'; id: string } | null;
 type Panel = 'stickers' | 'filters' | 'effects' | null;
 
+/** Playback speeds offered in the Time tab. The store keeps one speed for the whole timeline. */
+const TIME_SPEEDS = [0.3, 0.5, 1, 2, 3];
+
 /** Transitions that really change the preview and the export. Only None exists so far. */
 const TRANSITIONS: { id: string; label: string }[] = [{ id: 'none', label: 'None' }];
 
@@ -1550,6 +1553,15 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
                   <ToolButton label="End +" disabled={busy || trimEnd >= clip.sourceDuration} onPress={() => nudgeTrim('end', 1)} />
                 </>
               ) : null}
+            </View>
+          ) : editTab === 'time' ? (
+            <View style={styles.visualPanel}>
+              {TIME_SPEEDS.map((value) => (
+                <ToolButton key={value} label={`${value}x`} disabled={busy} selected={speed === value} onPress={() => setSpeed(value)} />
+              ))}
+              <Text style={styles.hint}>
+                Duration {totalSeconds.toFixed(1)}s. Speed applies to the whole timeline. Per-clip speed and reverse are not built yet.
+              </Text>
             </View>
           ) : (
             <Text style={styles.hint}>{EDIT_TABS.find((tab) => tab.id === editTab)?.label} tools are coming next.</Text>
