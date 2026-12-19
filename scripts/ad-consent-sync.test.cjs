@@ -15,8 +15,8 @@ const source = transpile(fs.readFileSync('lib/ads/mobileAds.ts', 'utf8'));
 const expectedSyncId = (uid) =>
   crypto.createHash('sha256').update(`com.esogram.ump-consent-sync.v1:${uid}`).digest('hex');
 
-function setup({ uid = 'firebase-uid-a', canRequestAds = true, gather, loggedOut = false } = {}) {
-  const calls = { gather: [], reset: 0, initialize: 0, showPrivacyForm: 0 };
+function setup({ uid = 'firebase-uid-a', canRequestAds = true, gather, privacy, loggedOut = false } = {}) {
+  const calls = { gather: [], reset: 0, requiredForms: 0, initialize: 0, showPrivacyForm: 0 };
   const state = { canRequestAds };
   let listener = null;
   let currentUid = loggedOut ? null : uid;
@@ -31,9 +31,13 @@ function setup({ uid = 'firebase-uid-a', canRequestAds = true, gather, loggedOut
     },
   };
   const consent = {
-    async gatherConsent(options) {
+    async requestInfoUpdate(options) {
       calls.gather.push(options);
       if (gather) return gather(options);
+      return { canRequestAds: state.canRequestAds };
+    },
+    async loadAndShowConsentFormIfRequired() {
+      calls.requiredForms++;
       return { canRequestAds: state.canRequestAds };
     },
     async getConsentInfo() {
@@ -41,6 +45,7 @@ function setup({ uid = 'firebase-uid-a', canRequestAds = true, gather, loggedOut
     },
     async showPrivacyOptionsForm() {
       calls.showPrivacyForm += 1;
+      await privacy?.();
     },
     reset() {
       calls.reset += 1;
@@ -137,14 +142,14 @@ test('logged-out start requests no consent and no ads; a later sign-in starts th
   assert.equal(api.getAdConsentAllowed(), true);
 });
 
-test('sign-out blocks ads and clears the device consent state', async () => {
+test('sign-out blocks ads and avoids the test-only UMP reset', async () => {
   const { api, calls, emit } = setup({ uid: 'firebase-uid-a' });
   assert.equal(await api.initializeMobileAds(), true);
   assert.equal(api.getAdConsentAllowed(), true);
 
   emit(null);
   assert.equal(api.getAdConsentAllowed(), false);
-  assert.equal(calls.reset, 1);
+  assert.equal(calls.reset, 0);
   assert.equal(calls.gather.length, 1);
 });
 
@@ -165,7 +170,7 @@ test('account switch blocks ads until the new account consent arrives', async ()
 
   emit('firebase-uid-b');
   assert.equal(api.getAdConsentAllowed(), false, 'ads must be off while the switch runs');
-  assert.equal(calls.reset, 1);
+  assert.equal(calls.reset, 0);
   await wait();
   assert.equal(calls.gather.length, 2);
   assert.equal(calls.gather[1].consentSyncId, expectedSyncId('firebase-uid-b'));
@@ -249,8 +254,8 @@ test('privacy options form stays closed for ads when signed out', async () => {
   const { api, calls, emit } = setup({ uid: 'firebase-uid-a' });
   await api.initializeMobileAds();
   emit(null);
-  await api.showAdPrivacyOptions();
-  assert.equal(calls.showPrivacyForm, 1);
+  await assert.rejects(api.showAdPrivacyOptions(), /Sign in/);
+  assert.equal(calls.showPrivacyForm, 0);
   assert.equal(api.getAdConsentAllowed(), false);
 });
 
@@ -274,4 +279,40 @@ test('web stub has no ads and a clear privacy message', async () => {
   assert.equal(mod.exports.hasNativeAds(), false);
   assert.equal(mod.exports.getAdConsentAllowed(), false);
   await assert.rejects(() => mod.exports.showAdPrivacyOptions(), /Ad privacy controls/);
+});
+
+test('logout during an update prevents the obsolete form from opening', async () => {
+  const gate = Promise.withResolvers();
+  const { api, calls, emit } = setup({ gather: () => gate.promise });
+  const startup = api.initializeMobileAds();
+  await wait();
+  assert.equal(calls.gather.length, 1);
+  emit(null);
+  gate.resolve({ canRequestAds: true });
+  await startup;
+  assert.equal(calls.requiredForms, 0);
+  assert.equal(api.getAdConsentAllowed(), false);
+});
+
+test('a stale privacy form cannot enable ads for an offline next account', async () => {
+  const gate = Promise.withResolvers();
+  const { api, calls, emit } = setup({
+    privacy: () => gate.promise,
+    gather: async ({ consentSyncId }) => {
+      if (consentSyncId === expectedSyncId('b')) throw new Error('offline');
+    },
+  });
+  await api.initializeMobileAds();
+  const form = api.showAdPrivacyOptions();
+  await wait();
+  await api.showAdPrivacyOptions();
+  assert.equal(calls.showPrivacyForm, 1);
+  assert.equal(api.getAdConsentAllowed(), false);
+  emit('b');
+  gate.resolve();
+  await form;
+  await wait();
+  await assert.rejects(api.showAdPrivacyOptions(), /offline/);
+  assert.equal(calls.showPrivacyForm, 1);
+  assert.equal(api.getAdConsentAllowed(), false);
 });

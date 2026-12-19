@@ -1,47 +1,31 @@
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:6ad30036c0f2138737919f4954f9a783c814aa0e332d81c969e07938d269b71d -->
+
 # Advertising consent and cross-device consent sync
 
-Status: implemented in `lib/ads/mobileAds.ts`; the AdMob console switch below is the
-only external step.
+Google UMP handles European advertising choices. Cross-device reuse needs an
+eligible consent group and a valid decision. Verify with two phones before release.
 
 ## How it works
 
-1. **Firebase first.** `initializeMobileAds()` runs once at app start
-   (`app/_layout.tsx`). It waits for `auth.authStateReady()` before any ad call.
-   A logged-out session never calls UMP, never initializes the Mobile Ads SDK and
-   never shows ads.
-2. **Account-linked sync ID.** For a signed-in Firebase account the app computes
-   `SHA-256("com.esogram.ump-consent-sync.v1:" + uid)` with `expo-crypto`
-   (`createConsentSyncId`). The result is 64 lowercase hex characters, which
-   matches Google's UMP format (`^[0-9a-zA-Z+.=/\_$,{}]{22,150}$`, or a UUID).
-   - Same account on every phone → same ID.
-   - Different accounts → different IDs.
-   - The raw Firebase UID, email address and any other direct identifier are
-     never sent to Google. Only the hash goes to `AdsConsent.gatherConsent({ consentSyncId })`.
-3. **UMP decides.** `gatherConsent` calls `requestInfoUpdate` with the sync ID and
-   then `loadAndShowConsentFormIfRequired`. Google shows the European regulations
-   form only when the country needs it and no valid decision exists for that sync
-   ID. A consent decision already stored on Google for the same ID is applied
-   without asking again, including on a new phone.
-4. **Ads only after permission.** The Mobile Ads SDK is initialized only when UMP
-   returns `canRequestAds: true`. Ad components (`AdBanner`, `AdMobNativeCard`,
-   `InterstitialHost`, `RewardedAdModal`, the rewarded screen in `app/ads/watch.tsx`)
-   also check `useAdConsentAllowed()` and hide themselves while consent is missing,
-   during an account switch and after sign-out. No consent form is drawn inside
-   the feed; UMP shows its own form.
-5. **Account switch and sign-out.** `auth.onAuthStateChanged` detects a new account.
-   The old account's ads are blocked at once, `AdsConsent.reset()` clears the
-   device's local UMP consent storage so the next account cannot inherit the old
-   decision, and the next account fetches its own decision with its own sync ID.
-   A late UMP result for the previous account is ignored. Sign-out turns ads off
-   and requests nothing.
-6. **Offline safety.** If `gatherConsent` fails (no network, UMP error), ads stay
-   blocked for that account. The app never keeps its own "consented" flag and
-   never reuses another account's local decision.
-7. **Settings.** `app/settings/privacy.tsx` → **Advertising privacy → Ad privacy
-   choices** calls `AdsConsent.showPrivacyOptionsForm()`. That lets a user review,
-   change or withdraw the choice. Afterwards the app re-reads `getConsentInfo()`
-   and turns ads off immediately when `canRequestAds` is false, or when nobody is
-   signed in. On web the button shows a message; no native ad SDK exists there.
+At startup Firebase restores the session. The app sends only the 64-character
+hex SHA-256 digest of `com.esogram.ump-consent-sync.v1:` plus the Firebase UID
+as `consentSyncId` to UMP. It sends neither raw UID nor email in this request.
+The hash is stable across phones and independent of the sign-in provider.
+
+The app serializes native interactions. It checks the session between
+`requestInfoUpdate` and `loadAndShowConsentFormIfRequired` so a stale update
+cannot open a new form. The feed does not request consent. Logout and account
+changes immediately block ads and invalidate pending results, even on re-login
+to the same account. An already displayed native form may remain until dismissed.
+[Google reserves reset for tests](https://developers.google.com/admob/android/privacy).
+An offline or failed update leaves ads blocked.
+
+**Settings → Privacy → Advertising privacy → Ad privacy choices** refreshes
+the signed-in account before presenting Google's form. Ad requests pause until
+the resulting status is read. UMP's `canRequestAds` controls eligibility; it is
+not permission to personalize. Withdrawal may still allow limited ads.
 
 ## SDK requirement
 
@@ -68,27 +52,16 @@ The installed 17.6.1 native modules forward `consentSyncId` on both platforms
 
 ## Required AdMob configuration (external step)
 
-Google's consent sync is a **beta** feature that only works when it is turned on
-for the app in AdMob. Do this once in the AdMob account that owns
-`ca-app-pub-7512724792621012~4786067904`:
+1. Publish a European regulations message for each participating app using
+   UMP (in-ad-unit deployment is ineligible). Android app ID:
+   `ca-app-pub-7512724792621012~4786067904`.
+2. In AdMob → Privacy & messaging → European regulations → Settings →
+   Consent syncing → Add apps, select the eligible Esogram apps and Confirm.
+3. For iOS set `EXPO_PUBLIC_ADMOB_IOS_APP_ID` to the registered iOS AdMob
+   app ID before native build and rebuild. The fallback is Google's sample ID.
 
-1. Open **Privacy & Messaging** (also called *Privacy & messaging* in some
-   accounts) → **European regulations**.
-2. Enable **Consent syncing** (beta) for the Esogram Android app (and the iOS app
-   if it is published). This option is offered only for eligible apps. If a
-   group is shown, add every app that should share the same consent decision.
-3. Publish a **European regulations message** (GDPR) and attach it to the app.
-   Add US state regulations messages if ads are shown in those states.
-4. Keep the AdMob app ID in `app.json` and the production ad unit IDs in
-   `config/ads.ts` unchanged.
-
-Without step 2, UMP still shows the normal consent form per device, but Google
-does not store or fetch the decision across devices by `consentSyncId`, so a
-second phone may ask again. That is an account-console setting, not a code issue.
-To test EEA behaviour on a device without being in the EEA, pass UMP debug
-settings (`debugGeography: AdsConsentDebugGeography.EEA`,
-`testDeviceIdentifiers`) from a debug-only call; production code does not set
-them.
+Sources: [AdMob consent groups](https://support.google.com/admob/answer/16472823)
+and [UMP integration](https://developers.google.com/admob/android/privacy/sync-consent).
 
 ## What is not implemented
 
@@ -105,7 +78,7 @@ them.
 Automated: `node --test scripts/ad-consent-sync.test.cjs` (run in the
 `Esogram CI` and `Android APK` workflows). It checks the stable SHA-256 sync ID,
 that the raw UID is never sent, different IDs per account, logged-out behaviour,
-sign-out reset, account switching, late-result safety, offline blocking, the
+sign-out isolation, account switching, late-result safety, offline blocking, the
 privacy options form and the web stub.
 
 Manual, needs two Android phones and the AdMob console switch:
@@ -117,6 +90,7 @@ Manual, needs two Android phones and the AdMob console switch:
 3. On phone B, sign out and sign in as account Y. Expect: account Y's own form
    (or its own stored choice); no ads before it answers.
 4. In **Settings → Privacy → Advertising privacy**, open **Ad privacy choices**
-   and withdraw consent. Expect ads to stop at once and to stay off after restart.
-5. Repeat steps 1–2 with the AdMob consent sync switch off. Expect the form on
-   phone B again (confirms the console switch is the only missing piece).
+   and withdraw consent. Verify the saved choice after restart and confirm ad eligibility follows UMP.
+
+
+<!-- /coderabbit-ai-generated:v1 -->

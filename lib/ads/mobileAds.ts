@@ -2,9 +2,8 @@
  * The AdMob native SDK behind one small, safe door.
  *
  * Ads are account-gated: wait for Firebase to restore the signed-in session,
- * then pass a one-way SHA-256 identifier to Google's UMP consent sync. A new
- * phone signed into the same Esogram account therefore retrieves the account's
- * prior European consent decision before asking the user again.
+ * then pass a one-way SHA-256 identifier to Google's UMP consent sync. Reuse on a new
+ * phone depends on AdMob consent group membership and decision validity.
  *
  * No raw Firebase UID, email address, or other direct identifier is sent to
  * Google. Logged-out sessions do not request ads or show a consent form, and
@@ -17,10 +16,10 @@ type ConsentInfo = { canRequestAds?: boolean };
 type ConsentOptions = { consentSyncId?: string };
 
 type AdsConsentApi = {
-  gatherConsent?: (options?: ConsentOptions) => Promise<ConsentInfo>;
+  requestInfoUpdate: (options: ConsentOptions) => Promise<ConsentInfo>;
+  loadAndShowConsentFormIfRequired: () => Promise<ConsentInfo>;
   getConsentInfo?: () => Promise<ConsentInfo>;
-  showPrivacyOptionsForm?: () => Promise<unknown>;
-  reset?: () => void;
+  showPrivacyOptionsForm: () => Promise<unknown>;
 };
 
 type AdsModule = {
@@ -66,7 +65,21 @@ let authUnsubscribe: (() => void) | null = null;
 /** The account whose consent the current session is allowed to use. */
 let lastConsentUid: string | null = null;
 let sdkInitialized = false;
-let consentRefresh: Promise<void> | null = null;
+// UMP has one native store and presenter. Serialize updates and forms, even
+// across logout and immediate re-login to the same Firebase account.
+let session = 0;
+let umpQueue = Promise.resolve();
+let privacyPending = false;
+
+function isCurrent(uid: string, generation: number): boolean {
+  return generation === session && uid === lastConsentUid && uid === auth?.currentUser?.uid;
+}
+
+function runUmp(action: () => Promise<void>): Promise<void> {
+  const result = umpQueue.then(action);
+  umpQueue = result.catch(() => {});
+  return result;
+}
 
 /** True only after UMP says ads may be requested for the signed-in account. */
 let adsAllowed = false;
@@ -104,7 +117,9 @@ export function resetMobileAdsForTests(): void {
   initialization = null;
   lastConsentUid = null;
   sdkInitialized = false;
-  consentRefresh = null;
+  session++;
+  umpQueue = Promise.resolve();
+  privacyPending = false;
   setAdsAllowed(false);
 }
 
@@ -126,47 +141,21 @@ async function initializeSdk(ads: AdsModule): Promise<void> {
   sdkInitialized = true;
 }
 
-function clearConsentState(ads: AdsModule): void {
-  setAdsAllowed(false);
-  const consent = ads.AdsConsent;
-  if (!consent?.reset) return;
-  try {
-    // UMP stores consent on the device. Clearing it on sign-out and account
-    // switches stops the next account from inheriting this account's decision;
-    // the next signed-in account fetches its own decision with its sync ID.
-    consent.reset();
-  } catch {
-    // A reset failure must not keep the previous account's ads allowed.
-  }
-}
-
-async function gatherForAccount(ads: AdsModule, uid: string): Promise<void> {
-  if (consentRefresh) {
-    await consentRefresh;
-    return gatherForAccount(ads, uid);
-  }
-  consentRefresh = (async () => {
+function gatherForAccount(ads: AdsModule, uid: string): Promise<void> {
+  const generation = session;
+  return runUmp(async () => {
     const consent = ads.AdsConsent;
-    if (!consent?.gatherConsent) return;
-    if (lastConsentUid !== uid) return;
+    if (!consent || !isCurrent(uid, generation)) return;
     const consentSyncId = await createConsentSyncId(uid);
-    let canRequestAds = false;
-    try {
-      const result = await consent.gatherConsent({ consentSyncId });
-      canRequestAds = Boolean(result?.canRequestAds);
-    } catch {
-      // Offline or failed update: never reuse another account's local decision.
-      // Only a consent result already checked for this same account may allow ads.
-      canRequestAds = false;
-    }
-    // The session may have switched accounts or signed out while UMP was busy.
-    if (lastConsentUid !== uid) return;
-    setAdsAllowed(canRequestAds);
-    if (canRequestAds) await initializeSdk(ads);
-  })().finally(() => {
-    consentRefresh = null;
+    if (!isCurrent(uid, generation)) return;
+    await consent.requestInfoUpdate({ consentSyncId });
+    // Unlike gatherConsent(), check for account changes before presenting UI.
+    if (!isCurrent(uid, generation)) return;
+    const info = await consent.loadAndShowConsentFormIfRequired();
+    if (!isCurrent(uid, generation) || !info.canRequestAds) return;
+    await initializeSdk(ads);
+    if (isCurrent(uid, generation)) setAdsAllowed(true);
   });
-  return consentRefresh;
 }
 
 /**
@@ -196,7 +185,8 @@ export async function initializeMobileAds(): Promise<boolean> {
         const nextUid = user?.uid ?? null;
         if (nextUid === lastConsentUid) return;
         lastConsentUid = nextUid;
-        clearConsentState(ads);
+        session++;
+        setAdsAllowed(false);
         if (nextUid) void gatherForAccount(ads, nextUid).catch(() => {});
       });
     }
@@ -222,13 +212,32 @@ export async function showAdPrivacyOptions(): Promise<void> {
   if (!ads || !consent?.showPrivacyOptionsForm) {
     throw new Error('Ad privacy controls are unavailable on this device.');
   }
-  await consent.showPrivacyOptionsForm();
-  const updated = await consent.getConsentInfo?.();
-  const uid = auth?.currentUser?.uid ?? null;
-  // Withdrawing consent, or signing out, must stop ad requests immediately.
-  const allowed = Boolean(updated?.canRequestAds) && Boolean(uid) && uid === lastConsentUid;
-  setAdsAllowed(allowed);
-  if (allowed) await initializeSdk(ads);
+  const uid = lastConsentUid;
+  const generation = session;
+  if (!uid || !isCurrent(uid, generation)) {
+    throw new Error('Sign in to manage advertising privacy.');
+  }
+  if (privacyPending) return;
+  privacyPending = true;
+  try {
+    await runUmp(async () => {
+      if (!isCurrent(uid, generation)) return;
+      setAdsAllowed(false);
+      // Refresh explicitly so Settings can recover after an offline launch.
+      const consentSyncId = await createConsentSyncId(uid);
+      if (!isCurrent(uid, generation)) return;
+      await consent.requestInfoUpdate({ consentSyncId });
+      if (!isCurrent(uid, generation)) return;
+      await consent.showPrivacyOptionsForm();
+      if (!isCurrent(uid, generation)) return;
+      const updated = await consent.getConsentInfo?.();
+      if (!isCurrent(uid, generation) || !updated?.canRequestAds) return;
+      await initializeSdk(ads);
+      if (isCurrent(uid, generation)) setAdsAllowed(true);
+    });
+  } finally {
+    privacyPending = false;
+  }
 }
 
 export function hasNativeAds(): boolean {
