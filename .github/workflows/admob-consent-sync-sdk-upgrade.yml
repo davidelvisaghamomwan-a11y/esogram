@@ -1,0 +1,58 @@
+name: Upgrade Expo for AdMob consent sync
+
+on:
+  push:
+    branches:
+      - feature/admob-cross-device-consent-sync
+
+permissions:
+  contents: write
+
+concurrency:
+  group: admob-consent-sync-sdk-upgrade
+  cancel-in-progress: false
+
+jobs:
+  upgrade-and-validate:
+    name: Upgrade Expo SDK and validate native project
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/admob-cross-device-consent-sync
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.1'
+          cache: npm
+
+      - name: Upgrade to Expo SDK 57 and UMP sync-capable AdMob SDK
+        run: |
+          npm install --save-exact --no-audit --no-fund expo@57.0.17 react@19.2.3 react-native@0.86.3 react-native-google-mobile-ads@17.6.1
+          npx expo install --fix
+          npm install --no-audit --no-fund
+
+      - name: Check Expo dependency compatibility
+        run: npx expo-doctor@latest
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Generate Android native project
+        run: npx expo prebuild --platform android --no-install --clean
+
+      - name: Commit the generated dependency lockfile
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          if git diff --cached --quiet; then
+            echo "Dependency manifests are already current."
+            exit 0
+          fi
+          git commit -m "Upgrade Expo SDK and AdMob consent sync dependencies"
+          git push origin HEAD:feature/admob-cross-device-consent-sync
