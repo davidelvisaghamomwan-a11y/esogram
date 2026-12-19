@@ -3,6 +3,12 @@ export const AI_CHARACTER_SCHEMA = [
     id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_instagram_imports (
+    id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE,
+    source_url TEXT NOT NULL, source_shortcode TEXT, source_media_type TEXT NOT NULL,
+    media_key TEXT NOT NULL, caption TEXT, imported_at TEXT NOT NULL,
+    UNIQUE(character_id, source_url, media_key)
+  )`,
   `CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image', created_at TEXT NOT NULL
@@ -196,6 +202,25 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
     const key = `${namespace}/${id()}/${id()}.mp4`;
     await env.FILES.put(key, bytes, { httpMetadata: { contentType: file.type } });
     return key;
+  };
+  const fetchInstagramAsset = async (sourceUrl, expected) => {
+    let parsed;
+    try { parsed = new URL(sourceUrl); } catch { throw invalid('Instagram returned an invalid media URL.'); }
+    const host = parsed.hostname.toLowerCase();
+    const allowed = host === 'instagram.com' || host.endsWith('.instagram.com') || host === 'cdninstagram.com' || host.endsWith('.cdninstagram.com') || host === 'fbcdn.net' || host.endsWith('.fbcdn.net');
+    if (parsed.protocol !== 'https:' || !allowed || parsed.username || parsed.password) throw invalid('Only secure Instagram-hosted media can be imported.');
+    const response = await fetch(parsed.toString(), { redirect: 'manual', headers: { 'User-Agent': 'Esogram/1.0 media-import' } });
+    if (!response.ok || response.status >= 300) throw new HttpError(502, 'instagram_media_unavailable', 'Instagram media could not be fetched. Re-import the public profile.');
+    const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
+    if (!(expected === 'image' ? imageTypes.includes(type) : videoTypes.includes(type))) throw new HttpError(415, 'instagram_media_type', 'Instagram returned an unsupported media format.');
+    const declared = Number(response.headers.get('content-length') || 0);
+    const limit = expected === 'image' ? 8 * 1024 * 1024 : 80 * 1024 * 1024;
+    if (declared > limit) throw new HttpError(413, 'instagram_media_too_large', 'An imported media item is too large.');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!bytes.length || bytes.length > limit) throw new HttpError(413, 'instagram_media_too_large', 'An imported media item is too large.');
+    return { bytes, type };
   };
   const cleanupPhoto = async (env, key) => {
     if (key) await env.FILES.delete(key).catch(() => {});
