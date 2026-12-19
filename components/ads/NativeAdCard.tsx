@@ -28,6 +28,7 @@ import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { useAdStore } from '@/store/adStore';
 import { useTheme } from '@/lib/theme';
 import { AdBadge, SponsoredLabel } from './AdBadge';
+import { AdMobNativeCard } from './AdMobNativeCard';
 
 type Props = {
   ad?: DeliveredAd | null;
@@ -67,7 +68,7 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
   // One impression per mount. The Worker dedupes nothing here: a scroll past
   // is a real view, as on Instagram.
   useEffect(() => {
-    if (recorded.current || closed) return;
+    if (recorded.current || closed || !ad) return;
     if (hiddenAds.includes(unit) || mutedAdvertisers.includes(advertiser)) return;
     recorded.current = true;
     if (ad) void recordAdEvent(ad.id, 'impression', placement.toUpperCase()).catch(() => {});
@@ -76,6 +77,7 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
 
   if (closed) return null;
   if (hiddenAds.includes(unit) || mutedAdvertisers.includes(advertiser)) return null;
+  if (!ad) return <AdMobNativeCard placement={placement} onHidden={onHidden} />;
 
   const close = () => {
     setClosed(true);
