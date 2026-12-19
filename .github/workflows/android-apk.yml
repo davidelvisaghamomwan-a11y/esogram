@@ -73,6 +73,8 @@ jobs:
         if: github.event_name == 'pull_request' && github.head_ref == 'feature/admob-cross-device-consent-sync'
         run: |
           npm install --save-exact --no-audit --no-fund expo@57.0.17 react@19.2.3 react-native@0.86.3 react-native-google-mobile-ads@17.6.1
+          npm pkg delete 'dependencies.@config-plugins/react-native-webrtc'
+          npm install --no-audit --no-fund
           npx expo install --fix
           npm install --no-audit --no-fund
           npx expo-doctor@latest
