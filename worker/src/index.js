@@ -1594,48 +1594,75 @@ async function instagramProfile(request, env) {
     }))
     .filter((link) => link.url.startsWith('http'))
     .slice(0, 5);
-  const normalizeMedia = (item, fallbackType = 'image') => {
+  const extractPublicVideoUrl = async (shortcode, isReel) => {
+    if (!/^[A-Za-z0-9_-]{5,20}$/.test(String(shortcode || ''))) return null;
+    const path = isReel ? 'reel' : 'p';
+    try {
+      const response = await fetch(`https://www.instagram.com/${path}/${shortcode}/embed/captioned/`, {
+        headers: { accept: 'text/html', 'user-agent': 'Mozilla/5.0 (compatible; Esogram/1.0)' },
+      });
+      if (!response.ok) return null;
+      const html = (await response.text()).slice(0, 2_000_000);
+      const candidates = [
+        html.match(/<meta[^>]+property=["']og:video(?::url)?["'][^>]+content=["']([^"']+)/i)?.[1],
+        html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:video(?::url)?["']/i)?.[1],
+        html.match(/"video_url"\s*:\s*"([^"]+)"/i)?.[1],
+        html.match(/"video_versions"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"/i)?.[1],
+      ].filter(Boolean);
+      for (const candidate of candidates) {
+        const decoded = String(candidate).replace(/\\u0026/g, '&').replace(/\\\//g, '/').replace(/&amp;/g, '&');
+        try {
+          const url = new URL(decoded);
+          const host = url.hostname.toLowerCase();
+          if (url.protocol === 'https:' && (host.endsWith('.cdninstagram.com') || host.endsWith('.fbcdn.net') || host === 'cdninstagram.com' || host === 'fbcdn.net')) return url.toString();
+        } catch { /* Try the next public embed field. */ }
+      }
+    } catch { /* Public embed extraction is best-effort; retain the cover image. */ }
+    return null;
+  };
+  const normalizeMedia = async (item, fallbackType = 'image', shortcode = '', isReel = false) => {
     const video = Boolean(item?.is_video || item?.video_url || item?.video_versions?.length);
     const image = picture(item);
     const firstVideo = Array.isArray(item?.video_versions) ? item.video_versions[0] : null;
-    const videoUrl = item?.video_url
+    let videoUrl = item?.video_url
       || (typeof firstVideo === 'string' ? firstVideo : firstVideo?.url || firstVideo?.url_list?.[0])
       || null;
+    if (video && !(typeof videoUrl === 'string' && /^https:\/\//i.test(videoUrl))) {
+      videoUrl = await extractPublicVideoUrl(shortcode || item?.shortcode, isReel || item?.product_type === 'clips');
+    }
     const hasPlayableVideo = video && typeof videoUrl === 'string' && /^https:\/\//i.test(videoUrl);
     const url = hasPlayableVideo ? videoUrl : image;
     if (typeof url !== 'string' || !/^https:\/\//i.test(url)) return null;
     return {
-      // Do not label a Reel cover JPEG as a playable video.
+      // A cover remains an image unless a real downloadable MP4 was found.
       type: hasPlayableVideo ? 'video' : fallbackType,
       url,
       thumbnail: image,
-      width: Number(item?.original_width ?? item?.width ?? 0) || null,
-      height: Number(item?.original_height ?? item?.height ?? 0) || null,
+      width: Number(item?.original_width ?? item?.dimensions?.width ?? item?.width ?? 0) || null,
+      height: Number(item?.original_height ?? item?.dimensions?.height ?? item?.height ?? 0) || null,
     };
   };
-  const posts = (Array.isArray(profile.posts) ? profile.posts : []).slice(0, 30).map((post) => {
+  const posts = await Promise.all((Array.isArray(profile.posts) ? profile.posts : []).slice(0, 30).map(async (post) => {
     const children = Array.isArray(post.carousel_media) ? post.carousel_media
       : Array.isArray(post.carousel) ? post.carousel
       : Array.isArray(post.sidecar_to_children) ? post.sidecar_to_children
       : Array.isArray(post.sidecar?.children) ? post.sidecar.children : [];
-    const media = (children.length ? children : [post])
-      .map((item) => normalizeMedia(item))
-      .filter(Boolean)
-      .slice(0, 10);
-    const isReel = post.product_type === 'clips' || post.product_type === 'reels'
-      || Boolean(post.is_reel);
+    const isReel = post.product_type === 'clips' || post.product_type === 'reels' || Boolean(post.is_reel);
+    const media = (await Promise.all((children.length ? children : [post]).slice(0, 10)
+      .map((item) => normalizeMedia(item, 'image', post.shortcode, isReel))))
+      .filter(Boolean);
     return {
       id: String(post.id ?? ''),
       shortcode: String(post.shortcode ?? ''),
       url: post.shortcode ? `https://www.instagram.com/${isReel ? 'reel' : 'p'}/${post.shortcode}/` : null,
-      mediaType: media.some((item) => item.type === 'video') ? (isReel ? 'reel' : 'video') : 'image',
+      mediaType: isReel ? 'reel' : media.some((item) => item.type === 'video') ? 'video' : 'image',
       image: picture(post),
       video: media.find((item) => item.type === 'video')?.url ?? null,
       media,
       caption: String(typeof post.caption === 'string' ? post.caption : post.caption?.text ?? post.media_captions?.[0] ?? post.accessibility_caption ?? '').trim() || null,
       productType: post.product_type ?? null,
     };
-  });
+  }));
 
   return json({
     profile: {
