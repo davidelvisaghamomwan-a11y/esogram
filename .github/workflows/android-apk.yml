@@ -65,6 +65,26 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
 
+      # This PR alone upgrades Expo/RN to the native baseline required by
+      # react-native-google-mobile-ads 17.5+ (UMP consentSyncId). The generated
+      # package lock is committed back to the feature branch so subsequent
+      # builds use deterministic npm ci installs.
+      - name: Upgrade Expo and AdMob for account-linked consent sync
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/admob-cross-device-consent-sync'
+        run: |
+          npm install --save-exact --no-audit --no-fund expo@57.0.17 react@19.2.3 react-native@0.86.3 react-native-google-mobile-ads@17.6.1
+          npx expo install --fix
+          npm install --no-audit --no-fund
+          npx expo-doctor@latest
+          npx tsc --noEmit
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Upgrade Expo SDK and AdMob consent sync dependencies"
+            git push origin "HEAD:$GITHUB_HEAD_REF"
+          fi
+
       - name: Verify expo-video Media3 1.9.0 patch
         run: |
           node --test scripts/android/patch-expo-video-media3.test.mjs
