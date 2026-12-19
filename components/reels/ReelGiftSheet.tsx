@@ -332,7 +332,7 @@ const styles = StyleSheet.create({
     textShadowRadius: 6,
   },
   dialogRoot: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 28,

@@ -23,8 +23,7 @@
  * Back without Schedule cancels and leaves the old value.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { useIsFocused } from '@react-navigation/native';
+import { router, useIsFocused } from 'expo-router';
 import { useEffect } from 'react';
 import { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -383,7 +382,7 @@ const styles = StyleSheet.create({
   },
   scheduleButtonText: { color: WHITE, fontSize: 18, fontFamily: fonts2026.sansSemiBold },
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
-  modalBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+  modalBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.45)' },
   modalPanel: {
     backgroundColor: WHITE,
     borderTopLeftRadius: 20,

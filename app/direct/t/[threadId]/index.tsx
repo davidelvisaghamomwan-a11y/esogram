@@ -1213,7 +1213,7 @@ const styles = StyleSheet.create({
   viewerAction: { alignItems: 'center', gap: 4, paddingHorizontal: 18 },
   viewerActionText: { color: '#FFFFFF', fontSize: 11 },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: {
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,

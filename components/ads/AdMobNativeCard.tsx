@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AD_COLORS, AD_UNITS } from '@/config/ads';
 import { getMobileAds } from '@/lib/ads/mobileAds';
+import { useAdConsentAllowed } from '@/lib/ads/useAdConsentAllowed';
 import { useAdStore } from '@/store/adStore';
 import { useTheme } from '@/lib/theme';
 
@@ -22,6 +23,7 @@ export function AdMobNativeCard({ placement, onHidden }: Props) {
   const adsRemoved = useAdStore((state) => state.adsRemoved);
   const isPremium = useAdStore((state) => state.isPremium);
   const hideAd = useAdStore((state) => state.hideAd);
+  const consentAllowed = useAdConsentAllowed();
   const unitId = placement === 'reels' ? AD_UNITS.nativeReels : AD_UNITS.nativeFeed;
   const [nativeAd, setNativeAd] = useState<NativeAdObject | null>(null);
   const [failed, setFailed] = useState(false);
@@ -37,6 +39,10 @@ export function AdMobNativeCard({ placement, onHidden }: Props) {
   useEffect(() => {
     let active = true;
     if (adsRemoved || isPremium || hiddenAds.includes(unitId)) return;
+    if (!consentAllowed) {
+      setNativeAd(null);
+      return;
+    }
     if (!NativeAd?.createForAdRequest) {
       setFailed(true);
       return;
@@ -55,7 +61,7 @@ export function AdMobNativeCard({ placement, onHidden }: Props) {
     return () => {
       active = false;
     };
-  }, [NativeAd, adsRemoved, hiddenAds, isPremium, unitId]);
+  }, [NativeAd, adsRemoved, consentAllowed, hiddenAds, isPremium, unitId]);
 
   useEffect(() => () => nativeAd?.destroy?.(), [nativeAd]);
 

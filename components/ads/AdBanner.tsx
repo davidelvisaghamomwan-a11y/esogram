@@ -12,6 +12,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AD_COLORS, AD_SIZES, AD_UNITS } from '@/config/ads';
 import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { getMobileAds } from '@/lib/ads/mobileAds';
+import { useAdConsentAllowed } from '@/lib/ads/useAdConsentAllowed';
 import { useAdStore } from '@/store/adStore';
 import { useTheme } from '@/lib/theme';
 import { AdBadge } from './AdBadge';
@@ -30,6 +31,7 @@ export function AdBanner({ placement }: Props) {
   const isPremium = useAdStore((state) => state.isPremium);
   const hiddenAds = useAdStore((state) => state.hiddenAds);
   const hideAd = useAdStore((state) => state.hideAd);
+  const consentAllowed = useAdConsentAllowed();
   const unitId = UNIT_FOR[placement];
   const recorded = useRef(false);
   const [dismissed, setDismissed] = useState(false);
@@ -56,6 +58,9 @@ export function AdBanner({ placement }: Props) {
     | undefined;
 
   if (!allowed) return null;
+  // A native build waits for UMP consent. Without the native SDK the labelled
+  // placeholder stays so layout can still be previewed on web and Expo Go.
+  if (Banner && ads?.BannerAdSize?.BANNER && !consentAllowed) return null;
 
   return (
     <View

@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AD_COLORS, PLACEMENTS, type AdReward } from '@/config/ads';
 import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { getMobileAds } from '@/lib/ads/mobileAds';
+import { useAdConsentAllowed } from '@/lib/ads/useAdConsentAllowed';
 
 type Props = {
   visible: boolean;
@@ -26,6 +27,7 @@ const CLOSE_AT = PLACEMENTS.rewardedCloseAfterSec;
 
 export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props) {
   const insets = useSafeAreaInsets();
+  const consentAllowed = useAdConsentAllowed();
   const [elapsed, setElapsed] = useState(0);
   const [earned, setEarned] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -78,7 +80,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
 
   // A native build plays Google's rewarded ad instead of the demo clock.
   useEffect(() => {
-    if (!visible || !reward) return;
+    if (!visible || !reward || !consentAllowed) return;
     const ads = getMobileAds();
     const Rewarded = ads?.RewardedAd;
     const events = ads?.RewardedAdEventType;
@@ -93,7 +95,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
       offLoaded();
       offReward();
     };
-  }, [reward, visible]);
+  }, [consentAllowed, reward, visible]);
 
   if (!reward) return null;
 

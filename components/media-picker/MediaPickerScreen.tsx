@@ -27,7 +27,7 @@
  * toggle and the carousel counter.
  */
 import { Ionicons } from '@expo/vector-icons';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -1322,7 +1322,7 @@ const styles = StyleSheet.create({
   },
   templateBannerText: { flex: 1, fontSize: 12, fontWeight: '600' },
   gridFooter: { fontSize: 12, paddingVertical: 12, textAlign: 'center' },
-  loading: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  loading: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   errorBar: { position: 'absolute', left: 12, right: 12, bottom: 84, backgroundColor: 'rgba(255,48,64,0.92)', borderRadius: 8, padding: 10 },
   errorText: { color: '#FFFFFF', fontSize: 12, textAlign: 'center' },
   bottomBar: {

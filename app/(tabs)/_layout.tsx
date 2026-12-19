@@ -34,6 +34,7 @@
 import { Tabs } from 'expo-router';
 import { Platform } from 'react-native';
 import { BottomTabBar } from '@/components/BottomTabBar';
+import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { WEB_NAV_BREAKPOINT } from '@/lib/layout';
 import { useLayoutDimensions } from '@/lib/layoutViewport';
 

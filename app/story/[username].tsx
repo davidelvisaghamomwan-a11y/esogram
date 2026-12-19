@@ -15,11 +15,10 @@
  * animation, so a video and a photo share the same bar.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '@/lib/theme';
 import { storyLocationPath } from '@/lib/storyLocation';
 import * as Clipboard from 'expo-clipboard';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useIsFocused } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
   Animated,
@@ -1045,7 +1044,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tapRow: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     flexDirection: 'row',
   },
   tapLeft: {
@@ -1055,10 +1054,10 @@ const styles = StyleSheet.create({
     flex: 0.6,
   },
   stickers: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   filterTint: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   textLayer: {
     position: 'absolute',
@@ -1066,7 +1065,7 @@ const styles = StyleSheet.create({
     transform: [{ translateX: '-50%' }, { translateY: '-50%' }],
   },
   textStory: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 34,

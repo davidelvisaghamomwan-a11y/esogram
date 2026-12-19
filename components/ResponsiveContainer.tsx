@@ -67,5 +67,5 @@ export function ResponsiveContainer({
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   column: { flex: 1, width: '100%', alignSelf: 'center' },
-  filler: { ...StyleSheet.absoluteFillObject, zIndex: -1 },
+  filler: { ...StyleSheet.absoluteFill, zIndex: -1 },
 });

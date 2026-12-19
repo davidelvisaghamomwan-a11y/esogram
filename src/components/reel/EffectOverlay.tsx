@@ -161,7 +161,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
   },
   glowCenter: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },

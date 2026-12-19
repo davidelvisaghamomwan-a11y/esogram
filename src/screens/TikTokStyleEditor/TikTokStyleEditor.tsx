@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Audio, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
@@ -261,7 +261,7 @@ function CaptionNode({ caption, width }: { caption: CaptionItem; width: number }
     <View
       pointerEvents="none"
       style={{
-        ...StyleSheet.absoluteFillObject,
+        ...StyleSheet.absoluteFill,
         justifyContent: justify,
         alignItems: 'center',
         paddingTop: caption.position === 'top' ? '12%' : 0,
@@ -3145,7 +3145,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     railIcon: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     railGlyph: { color: colors.overlayText, fontSize: 18, fontWeight: '700', textShadowColor: colors.overlayScrim, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
     sliderRow: { gap: 6 },
-    textScreen: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.background, paddingTop: inset.top + 8, paddingHorizontal: 16, paddingBottom: inset.bottom + 16, justifyContent: 'space-between' },
+    textScreen: { ...StyleSheet.absoluteFill, backgroundColor: colors.background, paddingTop: inset.top + 8, paddingHorizontal: 16, paddingBottom: inset.bottom + 16, justifyContent: 'space-between' },
     textScreenTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     textDone: { minHeight: TOUCH, justifyContent: 'center', paddingHorizontal: 12 },
     textScreenInput: { fontSize: 28, fontWeight: '700', textAlign: 'center', minHeight: 120 },

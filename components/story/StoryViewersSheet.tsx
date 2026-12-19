@@ -754,7 +754,7 @@ export function StorySheetBackdrop({ onClose }: { onClose: () => void }) {
 
 const createStyles = (C: { background: string; surface: string; text: string; secondary: string; blue: string; onAccent: string; followingBg: string; heart: string; border: string; green: string }) => StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.35)' },
   routeBackdrop: { flex: 1, backgroundColor: C.background },
   sheet: {
     height: '70%',
@@ -869,7 +869,7 @@ const createStyles = (C: { background: string; surface: string; text: string; se
   lockedButton: { marginTop: 8, backgroundColor: C.blue, borderRadius: 9, paddingHorizontal: 18, paddingVertical: 9 },
   lockedButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
   actionRoot: { flex: 1, justifyContent: 'flex-end' },
-  actionBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.4)' },
+  actionBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.4)' },
   actionCard: { backgroundColor: C.background, borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingTop: 6 },
   handleDark: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: C.border, marginBottom: 6 },
   actionTitle: { fontSize: 13, fontWeight: '700', color: C.secondary, textAlign: 'center', paddingVertical: 8 },

@@ -471,7 +471,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts2026.sans,
   },
   busyOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.35)',

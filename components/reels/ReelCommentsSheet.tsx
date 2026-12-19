@@ -279,7 +279,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)' },
   sheet: {
     maxHeight: '56%',
     backgroundColor: '#121212',

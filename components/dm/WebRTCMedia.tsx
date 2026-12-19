@@ -200,10 +200,10 @@ export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, onRe
 }
 
 const styles = StyleSheet.create({
-  stage: { ...StyleSheet.absoluteFillObject, zIndex: 2 },
-  remote: { ...StyleSheet.absoluteFillObject },
+  stage: { ...StyleSheet.absoluteFill, zIndex: 2 },
+  remote: { ...StyleSheet.absoluteFill },
   local: { position: 'absolute', right: 18, top: 54, width: 112, height: 164, borderRadius: 14, overflow: 'hidden' },
-  audio: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  audio: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   text: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
   notice: { padding: 16, alignItems: 'center' },
   audioSink: { position: 'absolute', width: 1, height: 1, opacity: 0 },

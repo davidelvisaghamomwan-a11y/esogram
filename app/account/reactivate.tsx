@@ -239,7 +239,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   avatarRing: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: 46,
     borderWidth: 1,
     borderColor: DELETED_COLORS.border,

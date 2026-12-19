@@ -22,7 +22,7 @@ import {
 } from 'expo-camera';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -924,7 +924,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   countdownWrap: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 25,
@@ -984,7 +984,7 @@ const styles = StyleSheet.create({
     textShadowRadius: 3,
   },
   greenScreenFrame: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     margin: 10,
     borderWidth: 3,
     borderColor: 'rgba(0, 255, 110, 0.9)',
@@ -998,7 +998,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   guideWrap: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     paddingBottom: 100,

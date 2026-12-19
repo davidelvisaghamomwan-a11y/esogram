@@ -193,7 +193,7 @@ const styles = StyleSheet.create({
     textShadowRadius: 3,
   },
   selectedBorder: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderWidth: 2,
     borderColor: '#0095F6',
   },

@@ -119,7 +119,7 @@ const react = {
 };
 const { useVideoVisibility } = load('lib/hooks/useVideoVisibility.ts', {
   react,
-  '@react-navigation/native': { useIsFocused: () => focused },
+  'expo-router': { useIsFocused: () => focused },
   'react-native': { AppState: { currentState: 'active', addEventListener: (_type, fn) => { onAppState = fn; return { remove() {} }; } } },
   '@/store/feedVideoStore': { useFeedVideoStore: (select) => select({ setPlaying }) },
 });

@@ -491,7 +491,7 @@ function RecordedClip({ uri }: { uri: string }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject },
+  backdrop: { ...StyleSheet.absoluteFill },
   sheet: { borderTopLeftRadius: 18, borderTopRightRadius: 18, maxHeight: '92%' },
   header: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
   icon: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },

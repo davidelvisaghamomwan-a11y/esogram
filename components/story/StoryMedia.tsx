@@ -192,7 +192,7 @@ function useStorySource(media: string | number | undefined): VideoSource {
 
 const styles = StyleSheet.create({
   fill: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     width: '100%',
     height: '100%',
     backgroundColor: STORY.background,
@@ -207,11 +207,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   black: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: STORY.background,
   },
   playOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,

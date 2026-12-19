@@ -93,7 +93,7 @@ export function AlbumSheet({ visible, onClose, albums, selectedAlbumId, tokens, 
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
-  backdrop: { ...StyleSheet.absoluteFillObject },
+  backdrop: { ...StyleSheet.absoluteFill },
   sheet: {
     maxHeight: '70%',
     borderTopLeftRadius: 18,

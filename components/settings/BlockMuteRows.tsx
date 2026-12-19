@@ -332,7 +332,7 @@ const styles = StyleSheet.create({
   avatarWrap: { width: 44, height: 44 },
   avatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#EFEFEF' },
   avatarVeil: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: 22,
     backgroundColor: 'rgba(255,255,255,0.38)',
   },

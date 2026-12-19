@@ -104,7 +104,7 @@ const styles = StyleSheet.create({
   content: { padding: SPACE.lg, gap: SPACE.md },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
   cell: { width: '32.6%', aspectRatio: 3 / 4, borderRadius: 4, overflow: 'hidden', justifyContent: 'flex-end' },
-  image: { ...StyleSheet.absoluteFillObject },
+  image: { ...StyleSheet.absoluteFill },
   label: {
     paddingHorizontal: SPACE.xs,
     paddingVertical: SPACE.xxs,

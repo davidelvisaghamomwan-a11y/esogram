@@ -336,7 +336,7 @@ export function SendGiftSheet({
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject },
+  backdrop: { ...StyleSheet.absoluteFill },
   sheet: {
     maxHeight: '88%',
     borderTopLeftRadius: 20,
@@ -430,8 +430,8 @@ const styles = StyleSheet.create({
   backLink: { alignSelf: 'center', paddingVertical: 12, paddingHorizontal: 16 },
   backText: { fontSize: 14, fontWeight: '600' },
 
-  confirmRoot: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
-  confirmBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+  confirmRoot: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  confirmBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.45)' },
   confirmCard: { width: '82%', maxWidth: 340, borderRadius: 14, overflow: 'hidden' },
   confirmTitle: {
     fontSize: 16,

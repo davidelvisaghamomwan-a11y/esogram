@@ -190,7 +190,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACE.sm,
     overflow: 'hidden',
   },
-  pollBarWrap: { ...StyleSheet.absoluteFillObject, justifyContent: 'center' },
+  pollBarWrap: { ...StyleSheet.absoluteFill, justifyContent: 'center' },
   pollBar: { height: '100%' },
   postFoot: { flexDirection: 'row', alignItems: 'center', gap: SPACE.xs },
   share: { marginLeft: 'auto', padding: SPACE.xs },

@@ -294,7 +294,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   dark: { backgroundColor: '#000000' },
   light: { backgroundColor: '#FFFFFF' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.55)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.55)' },
   top: { alignItems: 'center', paddingTop: 10, gap: 4 },
   topLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 1 },
   encrypted: { fontSize: 11 },

@@ -22,8 +22,7 @@
  * without Done cancels.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { useIsFocused } from '@react-navigation/native';
+import { router, useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

@@ -107,7 +107,7 @@ const styles = StyleSheet.create({
   wrap: { flex: 1, alignSelf: 'stretch', overflow: 'hidden', backgroundColor: '#EFEFEF' },
   skeleton: { backgroundColor: '#DBDBDB' },
   error: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,

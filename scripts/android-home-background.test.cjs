@@ -4,7 +4,11 @@ const test = require('node:test');
 const ts = require('typescript');
 
 function transpile(source) {
-  return ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  // Keep the CommonJS default-import shape the hand-written mocks expect;
+  // TypeScript 6 turns esModuleInterop on unless it is set here.
+  return ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: false },
+  }).outputText;
 }
 
 const code = transpile(fs.readFileSync('lib/androidHomeBackground.ts', 'utf8'));

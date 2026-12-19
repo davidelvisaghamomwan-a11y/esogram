@@ -297,7 +297,7 @@ function Tool({
 const styles = StyleSheet.create({
   root: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   box: { overflow: 'hidden', backgroundColor: '#000000' },
-  fill: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
+  fill: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
   center: { alignItems: 'center', justifyContent: 'center' },
   bottomLeft: {
     position: 'absolute',

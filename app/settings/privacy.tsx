@@ -22,6 +22,7 @@ import {
 } from '@/components/settings/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
+import { showAdPrivacyOptions } from '@/lib/ads/mobileAds';
 
 export default function PrivacySettingsScreen() {
   const me = useProfileStore((state) => state.me);
@@ -37,6 +38,15 @@ export default function PrivacySettingsScreen() {
   const privateStore = usePrivateStore();
   const accountType = useSettingsStore((state) => state.accountType);
   const pending = privateStore.followRequests.length;
+
+  const openAdPrivacyOptions = () => {
+    void showAdPrivacyOptions().catch((error) => {
+      Alert.alert(
+        'Ad privacy settings',
+        error instanceof Error ? error.message : 'Your ad privacy choices could not be opened.'
+      );
+    });
+  };
   const business = accountType !== 'personal';
 
   /**
@@ -226,6 +236,16 @@ export default function PrivacySettingsScreen() {
         text="A private account shows a lock on the profile. People must send a follow request to see your posts."
         icon="lock-closed-outline"
       />
+
+      <SectionHeader title="Advertising privacy" />
+      <SettingsGroup footer="You can review, change or withdraw your Google advertising consent here. Your choice is checked by Google when Esogram starts; the form only appears when Google requires it.">
+        <SettingsRow
+          title="Ad privacy choices"
+          subtitle="Review or change your European advertising consent"
+          icon="shield-checkmark-outline"
+          onPress={openAdPrivacyOptions}
+        />
+      </SettingsGroup>
 
       <View style={styles.spacer} />
       <Notice message={notice} />

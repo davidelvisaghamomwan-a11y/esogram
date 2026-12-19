@@ -144,7 +144,7 @@ export function SwipeToDelete({
 const styles = StyleSheet.create({
   wrap: { overflow: 'hidden' },
   deleteLayer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'flex-end',
     justifyContent: 'center',
   },

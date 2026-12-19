@@ -32,6 +32,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AD_UNITS } from '@/config/ads';
 import { Confetti } from '@/components/verified/Confetti';
 import { getMobileAds, hasNativeAds } from '@/lib/ads/mobileAds';
+import { useAdConsentAllowed } from '@/lib/ads/useAdConsentAllowed';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import {
@@ -409,7 +410,8 @@ function AdPlayer({
   const [left, setLeft] = useState(AD_SECONDS);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const done = useRef(false);
-  const native = hasNativeAds();
+  const consentAllowed = useAdConsentAllowed();
+  const native = hasNativeAds() && consentAllowed;
 
   const finish = useCallback(() => {
     if (done.current) return;
@@ -431,6 +433,7 @@ function AdPlayer({
   }, [finish, left]);
 
   useEffect(() => {
+    if (!consentAllowed) return;
     const ads = getMobileAds();
     const Rewarded = ads?.RewardedAd;
     const events = ads?.RewardedAdEventType;
@@ -443,7 +446,7 @@ function AdPlayer({
       offLoaded();
       offReward();
     };
-  }, [finish]);
+  }, [consentAllowed, finish]);
 
   const askLeave = () => {
     if (done.current) {
@@ -563,7 +566,7 @@ const styles = StyleSheet.create({
     aspectRatio: 1.45,
     justifyContent: 'space-between',
   },
-  adImage: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
+  adImage: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
   adTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -672,7 +675,7 @@ const styles = StyleSheet.create({
   footNote: { fontSize: 12, textAlign: 'center', marginTop: 4 },
 
   infoRoot: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0, 0, 0, 0.4)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0, 0, 0, 0.4)' },
   infoCard: { width: '100%', maxWidth: 360, borderRadius: 18, padding: 20, gap: 12 },
   infoTitle: { fontSize: 20, fontWeight: '700' },
   infoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
@@ -686,7 +689,7 @@ const styles = StyleSheet.create({
   },
   infoButtonText: { fontSize: 16, fontWeight: '700' },
 
-  playerRoot: { ...StyleSheet.absoluteFillObject, zIndex: 30 },
+  playerRoot: { ...StyleSheet.absoluteFill, zIndex: 30 },
   playerTop: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -696,7 +699,7 @@ const styles = StyleSheet.create({
   playerIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   playerTimer: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', minWidth: 44, textAlign: 'right' },
   playerStage: { flex: 1, overflow: 'hidden' },
-  playerImage: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
+  playerImage: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
   playerTitle: { fontSize: 18, fontWeight: '700', textAlign: 'center' },
   playerHint: { fontSize: 13, textAlign: 'center' },
   playerBottom: { paddingHorizontal: 24, paddingTop: 8, gap: 12, alignItems: 'center' },
@@ -711,7 +714,7 @@ const styles = StyleSheet.create({
   },
 
   confirmRoot: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 28,

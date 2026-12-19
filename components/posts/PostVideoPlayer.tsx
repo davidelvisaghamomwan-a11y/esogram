@@ -408,7 +408,7 @@ export function PostVideoPlayer({
           style={{ width, height }}
           contentFit="cover"
           nativeControls={false}
-          allowsFullscreen={false}
+          fullscreenOptions={{ enable: false }}
         />
       </Animated.View>
 
@@ -517,7 +517,7 @@ export function PostVideoPlayer({
 const styles = StyleSheet.create({
   poster: { position: 'absolute', left: 0, top: 0 },
   centered: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,

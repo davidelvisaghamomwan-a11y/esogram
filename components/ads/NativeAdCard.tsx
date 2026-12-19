@@ -7,11 +7,10 @@
  * shows when no paid campaign is live, so the slot never renders empty.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useIsFocused } from '@react-navigation/native';
 import { Image } from 'expo-image';
 import { useOnScreen } from '@/lib/hooks/useOnScreen';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import { useRouter } from 'expo-router';
+import { useRouter, useIsFocused } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert,

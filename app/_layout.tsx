@@ -809,7 +809,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   guardCover: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     zIndex: 30,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',

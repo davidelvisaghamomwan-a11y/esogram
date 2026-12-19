@@ -5,7 +5,6 @@
  * voiceover -> caption (reused /create/caption) -> POST /reels -> /reel/:id.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useIsFocused } from '@react-navigation/native';
 import { useEvent } from 'expo';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -14,7 +13,7 @@ import {
   setAudioModeAsync,
   useAudioRecorder,
 } from 'expo-audio';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useIsFocused } from 'expo-router';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useEffect, useMemo, useState } from 'react';
@@ -1123,7 +1122,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#262626',
   },
   coverCheck: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.35)',
     alignItems: 'center',
     justifyContent: 'center',

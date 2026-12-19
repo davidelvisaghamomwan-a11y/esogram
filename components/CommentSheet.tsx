@@ -538,7 +538,7 @@ export function useComment(id: string | undefined) {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: { overflow: 'hidden' },
   sheetModal: {
     maxHeight: '56%',
