@@ -54,6 +54,8 @@ export type EditorDataSource = {
   effect: { id: string; name: string } | null;
   /** The transition between clips. Only 'none' exists so far. */
   transition: string;
+  /** The clips in order: what each one is and which part of its source is used, in seconds. */
+  clips: { type: string; start: number; end: number; sourceDuration: number }[];
 };
 
 /** Four decimals are plenty for a 1080 px frame and keep the saved JSON small. */
@@ -75,6 +77,12 @@ export function buildEditorData(state: EditorDataSource): Record<string, unknown
     captions: state.captions,
     effect: state.effect ? { id: state.effect.id, name: state.effect.name } : null,
     transition: state.transition,
+    clips: state.clips.map((clip) => ({
+      type: clip.type,
+      start: clip.start,
+      end: clip.end,
+      source_duration: clip.sourceDuration,
+    })),
     drawings: state.drawings.map((stroke) => ({
       color: stroke.color,
       size: stroke.size,

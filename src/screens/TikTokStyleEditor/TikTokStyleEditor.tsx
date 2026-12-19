@@ -339,6 +339,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const updateText = useEditorStore((state) => state.updateText);
   const removeText = useEditorStore((state) => state.removeText);
   const addSticker = useEditorStore((state) => state.addSticker);
+  const duplicateClip = useEditorStore((state) => state.duplicateClip);
   const setStickerSpan = useEditorStore((state) => state.setStickerSpan);
   const removeSticker = useEditorStore((state) => state.removeSticker);
   const setOverlayTransform = useEditorStore((state) => state.setOverlayTransform);
@@ -486,6 +487,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const remove = useCallback(() => {
     setError(discardClip(currentClip) ? null : 'A timeline needs at least one clip.');
   }, [currentClip, discardClip]);
+
+  const onDuplicateClip = useCallback(() => {
+    setError(duplicateClip(currentClip) ? null : 'Could not duplicate the clip.');
+  }, [currentClip, duplicateClip]);
 
   const onAddText = useCallback(() => {
     setPanel(null);
@@ -1532,6 +1537,20 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
                 </Pressable>
               ))}
             </ScrollView>
+          ) : editTab === 'split' ? (
+            <View style={styles.visualPanel}>
+              <ToolButton label="Split at playhead" disabled={busy || clip.type !== 'video'} onPress={split} />
+              <ToolButton label="Duplicate" disabled={busy} onPress={onDuplicateClip} />
+              <ToolButton label="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
+              {clip.type === 'video' ? (
+                <>
+                  <ToolButton label="Start −" disabled={busy || clip.start + MIN_CLIP_SECONDS >= clip.end} onPress={() => nudgeTrim('start', 1)} />
+                  <ToolButton label="Start +" disabled={busy || trimStart <= 0} onPress={() => nudgeTrim('start', -1)} />
+                  <ToolButton label="End −" disabled={busy || trimEnd - MIN_CLIP_SECONDS <= trimStart} onPress={() => nudgeTrim('end', -1)} />
+                  <ToolButton label="End +" disabled={busy || trimEnd >= clip.sourceDuration} onPress={() => nudgeTrim('end', 1)} />
+                </>
+              ) : null}
+            </View>
           ) : (
             <Text style={styles.hint}>{EDIT_TABS.find((tab) => tab.id === editTab)?.label} tools are coming next.</Text>
           )}
