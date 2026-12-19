@@ -102,6 +102,9 @@ type Progress = { value: number; label: string };
 type Selection = { kind: 'text' | 'sticker'; id: string } | null;
 type Panel = 'stickers' | 'filters' | 'effects' | null;
 
+/** Transitions that really change the preview and the export. Only None exists so far. */
+const TRANSITIONS: { id: string; label: string }[] = [{ id: 'none', label: 'None' }];
+
 /** The edit tabs under the timeline, in TikTok's order. Only Visual has tools so far. */
 type EditTab = 'visual' | 'sticker' | 'trans' | 'split' | 'time';
 const EDIT_TABS: { id: EditTab; label: string }[] = [
@@ -367,6 +370,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const [filterTab, setFilterTab] = useState<FilterTab>('Portrait');
   const [effectId, setEffectId] = useState('normal');
   const [editTab, setEditTab] = useState<EditTab>('visual');
+  const [transitionId, setTransitionId] = useState('none');
   const [coverOpen, setCoverOpen] = useState(false);
   const [cover, setCover] = useState<CoverChoice>(null);
   const [coverFrames, setCoverFrames] = useState<{ uri: string; time: number }[]>([]);
@@ -613,7 +617,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           music: null,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
-          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect }),
+          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId }),
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -736,7 +740,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         videoVolume: voiceover && !keepOriginalSound ? 0 : videoVolume,
         voiceover,
         audience,
-        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect }),
+        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId }),
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
@@ -752,7 +756,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound]);
+  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -1115,14 +1119,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         media: picked.map((asset) => ({ uri: asset.uri, type: asset.type, width: asset.width, height: asset.height, duration: asset.duration })),
         caption,
         audience,
-        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect }),
+        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId }),
       };
       await AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
       setNotice('Draft saved on this device.');
     } catch {
       setError('Could not save the draft.');
     }
-  }, [audience, caption, music, musicVolume, picked, strokes, videoVolume, voiceover, captions, activeEffect]);
+  }, [audience, caption, music, musicVolume, picked, strokes, videoVolume, voiceover, captions, activeEffect, transitionId]);
 
   // Your Story posts the first photo as it was picked: no text, stickers or filter yet.
   const postStory = useCallback(async () => {
@@ -1503,6 +1507,23 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               <ToolButton label="Effects" disabled={busy} selected={panel === 'effects'} onPress={() => setPanel(panel === 'effects' ? null : 'effects')} />
               {clip.type === 'video' ? <ToolButton label={`Speed ${speed}x`} disabled={busy} onPress={cycleSpeed} /> : null}
             </View>
+          ) : editTab === 'trans' ? (
+            clips.length < 2 ? (
+              <Text style={styles.hint}>Add another clip for transitions.</Text>
+            ) : (
+              <View style={styles.visualPanel}>
+                {TRANSITIONS.map((item) => (
+                  <ToolButton
+                    key={item.id}
+                    label={item.label}
+                    disabled={busy}
+                    selected={transitionId === item.id}
+                    onPress={() => setTransitionId(item.id)}
+                  />
+                ))}
+                <Text style={styles.hint}>Fade, Slide, Zoom and Blur are not built yet.</Text>
+              </View>
+            )
           ) : editTab === 'sticker' ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
               {STICKER_EMOJI.map((emoji) => (

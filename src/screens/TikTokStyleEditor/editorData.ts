@@ -52,6 +52,8 @@ export type EditorDataSource = {
   captions: CaptionItem[];
   /** The chosen effect, or null for none. */
   effect: { id: string; name: string } | null;
+  /** The transition between clips. Only 'none' exists so far. */
+  transition: string;
 };
 
 /** Four decimals are plenty for a 1080 px frame and keep the saved JSON small. */
@@ -72,6 +74,7 @@ export function buildEditorData(state: EditorDataSource): Record<string, unknown
     video_volume: state.videoVolume,
     captions: state.captions,
     effect: state.effect ? { id: state.effect.id, name: state.effect.name } : null,
+    transition: state.transition,
     drawings: state.drawings.map((stroke) => ({
       color: stroke.color,
       size: stroke.size,
