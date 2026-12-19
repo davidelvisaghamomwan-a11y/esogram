@@ -157,11 +157,14 @@ export async function initializeMobileAds(): Promise<boolean> {
 
 /** Opens Google's UMP privacy controls from Esogram Settings. */
 export async function showAdPrivacyOptions(): Promise<void> {
-  const consent = getMobileAds()?.AdsConsent;
-  if (!consent?.showPrivacyOptionsForm) {
+  const ads = getMobileAds();
+  const consent = ads?.AdsConsent;
+  if (!ads || !consent?.showPrivacyOptionsForm) {
     throw new Error('Ad privacy controls are unavailable on this device.');
   }
   await consent.showPrivacyOptionsForm();
+  const updated = await consent.getConsentInfo?.();
+  if (updated?.canRequestAds) await initializeSdk(ads);
 }
 
 export function hasNativeAds(): boolean {
