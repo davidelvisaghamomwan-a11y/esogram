@@ -131,7 +131,7 @@ const Home = () => {
     () => new Set(mutedAccounts.filter((row) => row.muteStory).map((row) => row.username)),
     [mutedAccounts]
   );
-  // The logo chevron opens the feed menu: For You, Following, Followers or Favorites.
+  // The header chevron opens the feed menu: Following or Favorites, plus For you when another view is active.
   // Unread messages badge on the DM button, like the one on the inbox rows.
   const threads = useDmStore((state) => state.threads);
   const unreadMessages = useMemo(
@@ -818,7 +818,7 @@ const Home = () => {
         ? 'Followers'
         : feedView === 'favorites'
           ? 'Favorites'
-          : 'For You';
+          : 'For you';
   const emptyText = feedError
     ? `Could not load the feed. ${feedError}`
     : feedView === 'following'
@@ -885,18 +885,6 @@ const Home = () => {
         <Text style={[styles.note, { color: theme.textMuted, borderBottomColor: theme.border }]}>
           {note}
         </Text>
-      ) : null}
-
-      {feedView !== 'forYou' ? (
-        <View style={[styles.viewBar, { borderBottomColor: theme.border }]}>
-          <Text style={[styles.viewName, { color: theme.text }]}>{viewName}</Text>
-          <Pressable
-            onPress={() => setFeedView('forYou')}
-            accessibilityRole="button"
-            accessibilityLabel="Show For You posts">
-            <Text style={[styles.viewAll, { color: theme.accent }]}>Show For You</Text>
-          </Pressable>
-        </View>
       ) : null}
 
       <View style={desktopWeb ? styles.webFeedRow : styles.feedRow}>
@@ -1119,14 +1107,13 @@ const Home = () => {
           <View
             style={[
               styles.menuSheet,
-              { backgroundColor: theme.background, borderColor: theme.border },
+              { backgroundColor: theme.elevated, borderColor: theme.borderStrong, shadowColor: theme.mediaBackground },
               desktopWeb && { left: desktopMenuLeft },
             ]}>
             {[
-              { key: 'forYou', title: 'For You', body: 'Posts from people you follow, your followers and suggestions' },
-              { key: 'following', title: 'Following', body: 'Posts from the accounts you follow' },
-              { key: 'followers', title: 'Followers', body: 'Posts from the accounts that follow you' },
-              { key: 'favorites', title: 'Favorites', body: 'Posts from your favorite accounts' },
+              ...(feedView !== 'forYou' ? [{ key: 'forYou', title: 'For you', icon: 'compass-outline' }] : []),
+              { key: 'following', title: 'Following', icon: feedView === 'following' ? 'people' : 'people-outline' },
+              { key: 'favorites', title: 'Favorites', icon: feedView === 'favorites' ? 'star' : 'star-outline' },
             ].map((option) => {
               const active = feedView === option.key;
               return (
@@ -1136,16 +1123,12 @@ const Home = () => {
                     setFeedView(option.key);
                     setFeedMenuOpen(false);
                   }}
-                  style={[styles.menuRow, { borderBottomColor: theme.border }]}
+                  style={styles.menuRow}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: active }}>
-                  <View style={styles.menuText}>
-                    <Text style={[styles.menuTitle, { color: theme.text }]}>{option.title}</Text>
-                    <Text style={[styles.menuBody, { color: theme.textMuted }]}>{option.body}</Text>
-                  </View>
-                  {active ? (
-                    <Text style={[styles.menuCheck, { color: theme.accent }]}>✓</Text>
-                  ) : null}
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`${option.title} feed`}>
+                  <Text style={[styles.menuTitle, { color: theme.text }, active && styles.menuTitleActive]}>{option.title}</Text>
+                  <Ionicons name={option.icon} size={24} color={theme.text} />
                 </Pressable>
               );
             })}
@@ -1221,40 +1204,32 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  viewBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  viewName: { fontSize: 15, fontWeight: '800' },
-  viewAll: { fontSize: 13, fontWeight: '700' },
   menuBackdrop: { flex: 1 },
   menuSheet: {
     position: 'absolute',
     top: 58,
     left: 12,
-    width: 280,
+    width: 290,
     maxWidth: '86%',
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
+    paddingVertical: 6,
+    shadowOpacity: 0.35,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 14,
   },
   menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    minHeight: 60,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'space-between',
+    minHeight: 52,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
   },
-  menuText: { flex: 1, gap: 2 },
-  menuTitle: { fontSize: 15, fontWeight: '700' },
-  menuBody: { fontSize: 12 },
-  menuCheck: { fontSize: 18, fontWeight: '800' },
+  menuTitle: { fontSize: 17, fontWeight: '500' },
+  menuTitleActive: { fontWeight: '700' },
   list: {
     flex: 1,
   },
