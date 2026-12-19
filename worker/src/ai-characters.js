@@ -551,7 +551,8 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
           continue;
         }
         const sourcePost = item.sourceUrl.slice(0, 2048);
-        const alreadyImported = await one(env, 'SELECT id FROM ai_character_instagram_imports WHERE character_id=? AND source_url=? AND source_media_index=?', params.id, sourcePost, mediaIndex);
+        const sourceMediaIndex = Number.isSafeInteger(item.sourceMediaIndex) && item.sourceMediaIndex >= 0 ? item.sourceMediaIndex : mediaIndex;
+        const alreadyImported = await one(env, 'SELECT id FROM ai_character_instagram_imports WHERE character_id=? AND source_url=? AND source_media_index=?', params.id, sourcePost, sourceMediaIndex);
         if (alreadyImported) continue;
         let key = null;
         let postId = null;
@@ -565,7 +566,7 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
           const mediaType = item.type === 'video' ? 'video' : 'image';
           const timestamp = now();
           const saved = await run(env, `INSERT OR IGNORE INTO ai_character_instagram_imports (id, character_id, source_url, source_shortcode, source_media_index, source_media_type, media_key, caption, imported_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id(), params.id, sourcePost, String(item.shortcode || '').slice(0,100), mediaIndex, mediaType, key, caption, timestamp);
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id(), params.id, sourcePost, String(item.shortcode || '').slice(0,100), sourceMediaIndex, mediaType, key, caption, timestamp);
           if (!changed(saved)) {
             await cleanupPhoto(env, key);
             continue;
@@ -577,7 +578,7 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
           imported++;
         } catch (error) {
           if (importRowCreated) {
-            await run(env, 'DELETE FROM ai_character_instagram_imports WHERE character_id=? AND source_url=? AND source_media_index=?', params.id, sourcePost, mediaIndex).catch(() => {});
+            await run(env, 'DELETE FROM ai_character_instagram_imports WHERE character_id=? AND source_url=? AND source_media_index=?', params.id, sourcePost, sourceMediaIndex).catch(() => {});
             if (postId) await run(env, 'DELETE FROM ai_character_posts WHERE id=?', postId).catch(() => {});
             if (postId) await run(env, 'DELETE FROM posts WHERE id=?', postId).catch(() => {});
           }
