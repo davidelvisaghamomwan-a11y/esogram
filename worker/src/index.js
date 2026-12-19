@@ -1585,7 +1585,8 @@ async function instagramProfile(request, env) {
     throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
   }
   const picture = (item) =>
-    item.serpapi_display_url || item.display_url || item.serpapi_thumbnail_src || item.thumbnail_src || null;
+    item.display_url || item.thumbnail_src || item.thumbnail_tall_src
+      || item.serpapi_display_url || item.serpapi_thumbnail_src || item.serpapi_thumbnail_tall_src || null;
   const bioLinks = (Array.isArray(profile.bio_links) ? profile.bio_links : [])
     .map((link) => ({
       title: String(link.title ?? '').trim() || null,
@@ -1596,14 +1597,16 @@ async function instagramProfile(request, env) {
   const normalizeMedia = (item, fallbackType = 'image') => {
     const video = Boolean(item?.is_video || item?.video_url || item?.video_versions?.length);
     const image = picture(item);
+    const firstVideo = Array.isArray(item?.video_versions) ? item.video_versions[0] : null;
     const videoUrl = item?.video_url
-      || item?.video_versions?.[0]?.url
-      || item?.video_versions?.[0]?.url_list?.[0]
+      || (typeof firstVideo === 'string' ? firstVideo : firstVideo?.url || firstVideo?.url_list?.[0])
       || null;
-    const url = video && typeof videoUrl === 'string' ? videoUrl : image;
+    const hasPlayableVideo = video && typeof videoUrl === 'string' && /^https:\/\//i.test(videoUrl);
+    const url = hasPlayableVideo ? videoUrl : image;
     if (typeof url !== 'string' || !/^https:\/\//i.test(url)) return null;
     return {
-      type: video ? 'video' : fallbackType,
+      // Do not label a Reel cover JPEG as a playable video.
+      type: hasPlayableVideo ? 'video' : fallbackType,
       url,
       thumbnail: image,
       width: Number(item?.original_width ?? item?.width ?? 0) || null,
@@ -1613,6 +1616,7 @@ async function instagramProfile(request, env) {
   const posts = (Array.isArray(profile.posts) ? profile.posts : []).slice(0, 30).map((post) => {
     const children = Array.isArray(post.carousel_media) ? post.carousel_media
       : Array.isArray(post.carousel) ? post.carousel
+      : Array.isArray(post.sidecar_to_children) ? post.sidecar_to_children
       : Array.isArray(post.sidecar?.children) ? post.sidecar.children : [];
     const media = (children.length ? children : [post])
       .map((item) => normalizeMedia(item))
@@ -1628,7 +1632,7 @@ async function instagramProfile(request, env) {
       image: picture(post),
       video: media.find((item) => item.type === 'video')?.url ?? null,
       media,
-      caption: String(typeof post.caption === 'string' ? post.caption : post.caption?.text ?? post.accessibility_caption ?? '').trim() || null,
+      caption: String(typeof post.caption === 'string' ? post.caption : post.caption?.text ?? post.media_captions?.[0] ?? post.accessibility_caption ?? '').trim() || null,
       productType: post.product_type ?? null,
     };
   });
@@ -1640,7 +1644,7 @@ async function instagramProfile(request, env) {
       bio: profile.biography ?? null,
       externalUrl: profile.external_url ?? null,
       bioLinks,
-      avatar: profile.serpapi_profile_pic_url || profile.profile_pic_url || null,
+      avatar: profile.profile_pic_url_hd || profile.profile_pic_url || profile.serpapi_profile_pic_url_hd || profile.serpapi_profile_pic_url || null,
       followers: Number(profile.followers ?? 0),
       following: Number(profile.following ?? 0),
       isVerified: Boolean(profile.is_verified),
