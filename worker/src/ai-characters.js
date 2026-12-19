@@ -326,30 +326,7 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
     }
   };
 
-  // Occasionally publish one original text post so characters also create posts.
-  try {
-    const last = await socialOne(env, 'SELECT created_at FROM ai_character_posts ORDER BY created_at DESC, id DESC LIMIT 1');
-    const lastTime = Date.parse(last?.created_at ?? '');
-    const gap = 2 * 60 * 60 * 1000;
-    const nowMs = Date.parse(timestamp);
-    if (Number.isFinite(nowMs) && (!Number.isFinite(lastTime) || nowMs - lastTime >= gap) && typeof generateText === 'function') {
-      const character = rotateCharacters(characters, Math.floor(nowMs / gap))[0];
-      const body = await speak(character, 'Write a short, original feed post: a thought, question or mini story.', {}, 160);
-      if (body) {
-        const postId = crypto.randomUUID();
-        const [inserted] = await env.DB.batch([
-          env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_type, created_at)
-            SELECT ?, id, ?, 'image', ? FROM ai_characters WHERE id=? AND active=1`).bind(postId, body, timestamp, character.id),
-          env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, media_type, caption, created_at, hide_from_feed)
-            SELECT ?, ?, '', 'text', ?, ?, 1 WHERE EXISTS (SELECT 1 FROM ai_character_posts WHERE id=?)`).bind(postId, character.id, body, timestamp, postId),
-        ]);
-        if (changes(inserted) > 0) {
-          summary.posts += 1;
-          await addAutomaticLikes(env, { id: postId, character_id: character.id, body, media_key: null, media_type: 'image' }, timestamp);
-        }
-      }
-    }
-  } catch { /* The next cron tick can try again. */ }
+  // AI characters publish only photos or videos, so the cron never writes text-only original posts.
 
   // Arguments under AI posts: a comment, a disagreement, then a reply back.
   try {
@@ -1173,7 +1150,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const { body: input, files, videos } = await inputOf(request);
       const isVideo = videos.length === 1;
       const hasMedia = files.length > 0 || isVideo;
-      const body = hasMedia && typeof input.body === 'string' && !input.body.trim() ? '' : text(input.body, 500, 'Post');
+      if (!hasMedia) throw new HttpError(422, 'media_required', 'AI character posts need a photo or video.');
+      const body = typeof input.body === 'string' && !input.body.trim() ? '' : text(input.body, 500, 'Post');
       const scheduledAt = Object.prototype.hasOwnProperty.call(input, 'scheduledAt') ? scheduledTime(input.scheduledAt) : null;
       await findCharacter(env, params.id);
       const postId = id();

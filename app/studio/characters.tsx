@@ -588,7 +588,7 @@ export default function AiCharactersScreen() {
                       setNotice(scheduleEnabled ? 'Post scheduled.' : 'Post published.');
                       goTab('posts');
                     }
-                  }), !draft.trim() && (Boolean(open) || (photos.length === 0 && !video)))}
+                  }), open ? !draft.trim() : photos.length === 0 && !video)}
                 </>
               ) : <Text style={{ color: theme.textMuted }}>Choose an active character{open ? ' other than the post author' : ''}.</Text>}
             </View>
