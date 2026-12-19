@@ -169,10 +169,10 @@ export default function AiCharactersScreen() {
     } while (nextPageToken);
     if (!profile?.username) throw new Error('Instagram did not return a usable profile.');
     setInstagramProfile(profile);
-    setInstagramMedia(allPosts.flatMap((post) => (post.media ?? []).map((media) => ({ ...media, id: post.id, shortcode: post.shortcode, postUrl: post.url, mediaType: post.mediaType, caption: post.caption }))).map((media, index) => ({ ...media, sourceMediaIndex: index })));
+    setInstagramMedia(allPosts.flatMap((post) => (post.media ?? []).map((media, mediaIndex) => ({ ...media, id: post.id, shortcode: post.shortcode, postUrl: post.url, mediaType: post.mediaType, caption: post.caption, sourceMediaIndex: mediaIndex }))));
     setName(profile.fullName?.trim() || profile.username);
     setHandle(profile.username.toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 30));
-    const captions = (result.posts ?? []).map((post) => post.caption?.trim()).filter(Boolean).slice(0, 20);
+    const captions = allPosts.map((post) => post.caption?.trim()).filter(Boolean).slice(0, 20);
     const profileBrief = [
       'Create an original AI character inspired by publicly accessible profile information. Do not claim to be the real account owner, copy existing captions, or reproduce individual posts. Do not claim to be the real account owner, copy existing captions, or reproduce individual posts.',
       `Instagram profile: @${profile.username}`,
