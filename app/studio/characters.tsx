@@ -342,10 +342,10 @@ export default function AiCharactersScreen() {
               const { character } = await aiCharacters.create({ name, handle, bio }, avatar);
               let importSummary = '';
               if (instagramProfile && instagramOwnershipConfirmed) {
-                const importable = instagramMedia.flatMap((entry) => entry.media.map((asset) => ({
-                  type: asset.type, url: asset.url, sourceUrl: entry.url || `https://www.instagram.com/p/${entry.shortcode}/`,
+                const importable = instagramMedia.map((entry) => ({
+                  type: entry.type, url: entry.url, sourceUrl: entry.url || `https://www.instagram.com/p/${entry.shortcode}/`,
                   shortcode: entry.shortcode, caption: entry.caption, mediaType: entry.mediaType,
-                }))).slice(0, 30);
+                })).filter((entry) => typeof entry.url === 'string').slice(0, 30);
                 const result = await aiCharacters.importInstagram(character.id, {
                   permissionConfirmed: true, avatarUrl: instagramProfile.avatar, media: importable,
                 });
