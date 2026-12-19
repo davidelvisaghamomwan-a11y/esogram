@@ -33,6 +33,7 @@ export default function AiCharactersScreen() {
   const [concept, setConcept] = useState('');
   const [instagramUrl, setInstagramUrl] = useState('');
   const [instagramProfile, setInstagramProfile] = useState<{ username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean } | null>(null);
+  const [instagramMedia, setInstagramMedia] = useState<{ id: string; shortcode: string; url?: string | null; mediaType: 'image' | 'video' | 'reel'; image?: string | null; video?: string | null; media: { type: 'image' | 'video'; url: string; thumbnail?: string | null }[]; caption?: string | null }[]>([]);
   const [instagramOwnershipConfirmed, setInstagramOwnershipConfirmed] = useState(false);
   const [brief, setBrief] = useState('');
   const [draft, setDraft] = useState('');
@@ -126,10 +127,11 @@ export default function AiCharactersScreen() {
     const username = match?.[1]?.replace(/^@+/, '');
     if (!username) throw new Error('Enter a valid Instagram profile link.');
     if (!instagramOwnershipConfirmed) throw new Error('Confirm that you own this profile or have permission to create its AI representation.');
-    const result = await apiRequest<{ profile: { username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean }; posts: { caption?: string | null; mediaType?: string }[] }>(`/api/instagram/profile?username=${encodeURIComponent(username)}`);
+    const result = await apiRequest<{ profile: { username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean }; posts: { id: string; shortcode: string; url?: string | null; caption?: string | null; mediaType: 'image' | 'video' | 'reel'; image?: string | null; video?: string | null; media: { type: 'image' | 'video'; url: string; thumbnail?: string | null }[] }[] }>(`/api/instagram/profile?username=${encodeURIComponent(username)}`);
     const profile = result.profile;
     if (!profile?.username) throw new Error('Instagram did not return a usable profile.');
     setInstagramProfile(profile);
+    setInstagramMedia((result.posts ?? []).filter((post) => Array.isArray(post.media) && post.media.length).flatMap((post) => post.media.map((media) => ({ ...media, id: post.id, shortcode: post.shortcode, url: post.url, mediaType: post.mediaType, caption: post.caption }))));
     setName(profile.fullName?.trim() || profile.username);
     setHandle(profile.username.toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 30));
     const captions = (result.posts ?? []).map((post) => post.caption?.trim()).filter(Boolean).slice(0, 20);
@@ -308,13 +310,24 @@ export default function AiCharactersScreen() {
             <Text style={[styles.heading, { color: theme.text }]}>Admin controls</Text>
             <Text style={[styles.heading, { color: theme.text }]}>Import an Instagram profile</Text>
             <Text style={{ color: theme.textMuted }}>Import public profile details and recent captions as creative references. Full private data and publishing access require the account owner&apos;s official Meta authorization.</Text>
-            {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); }, 300)}
+            {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setInstagramMedia([]); }, 300)}
             <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
               <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
               <Text style={[styles.grow, { color: theme.textMuted }]}>I own this account or have permission to create its AI representation.</Text>
             </Pressable>
             {button('Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
-            {instagramProfile ? <Text style={{ color: theme.textMuted }}>Imported @{instagramProfile.username}{instagramProfile.isPrivate ? ' · Private profile: only limited information may be available' : ''}. The profile owner must separately authorize any Instagram publishing connection.</Text> : null}
+            {instagramProfile ? <View style={{ gap: 8 }}>
+              <Text style={{ color: theme.textMuted }}>Imported @{instagramProfile.username}{instagramProfile.isPrivate ? ' · Private profile: only limited information may be available' : ''}. The profile owner must separately authorize any Instagram publishing connection.</Text>
+              {instagramProfile.avatar ? <Image source={{ uri: instagramProfile.avatar }} accessibilityLabel="Imported Instagram profile picture preview" style={styles.avatarPreview} /> : null}
+              <Text style={{ color: theme.text, fontWeight: '600' }}>Public media found: {instagramMedia.length} items across photos, carousels, videos and Reels</Text>
+              <View style={styles.actions}>
+                {instagramMedia.slice(0, 12).map((media, index) => <View key={`${media.id}-${index}`} style={{ width: 88, gap: 3 }}>
+                  <Image source={{ uri: media.thumbnail || media.url }} accessibilityLabel={`Imported Instagram ${media.type} preview`} style={{ width: 88, height: 88, borderRadius: 8, backgroundColor: theme.surface }} />
+                  <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11 }}>{media.mediaType === 'reel' ? 'Reel' : media.type === 'video' ? 'Video' : 'Photo'}</Text>
+                </View>)}
+              </View>
+              {instagramMedia.length > 12 ? <Text style={{ color: theme.textMuted }}>Showing 12 of {instagramMedia.length} imported media references.</Text> : null}
+            </View> : null}
 
             <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
             {input('Character name', name, setName, 60)}
