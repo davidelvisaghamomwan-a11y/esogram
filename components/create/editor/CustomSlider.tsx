@@ -27,6 +27,10 @@ type Props = {
   sharedValue?: SharedValue<number>;
   /** True for adjustments: fill starts at the centre and 0 is a detent. */
   bipolar?: boolean;
+  /** Optional colour overrides for light sheets. */
+  trackColor?: string;
+  fillColor?: string;
+  thumbColor?: string;
 };
 
 export function CustomSlider({
@@ -36,6 +40,9 @@ export function CustomSlider({
   onChangeEnd,
   sharedValue,
   bipolar = false,
+  trackColor,
+  fillColor,
+  thumbColor,
 }: Props) {
   const localValue = useSharedValue(value);
   const progress = sharedValue ?? localValue;
@@ -96,10 +103,10 @@ export function CustomSlider({
           onLayout={(event) => {
             trackWidth.value = event.nativeEvent.layout.width;
           }}>
-          <View style={styles.track} />
-          <Animated.View style={[styles.fill, fillStyle]} />
+          <View style={[styles.track, trackColor ? { backgroundColor: trackColor } : null]} />
+          <Animated.View style={[styles.fill, fillColor ? { backgroundColor: fillColor } : null, fillStyle]} />
           {bipolar ? <View style={styles.detent} pointerEvents="none" /> : null}
-          <Animated.View style={[styles.thumb, thumbStyle]} />
+          <Animated.View style={[styles.thumb, thumbColor ? { backgroundColor: thumbColor } : null, thumbStyle]} />
         </View>
       </GestureDetector>
     </View>

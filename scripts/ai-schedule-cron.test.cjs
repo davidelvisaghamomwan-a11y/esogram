@@ -12,17 +12,18 @@ function find(node) {
 }
 find(file);
 assert.ok(method);
-function handler(setup, archive, publish) {
-  return new Function('ensureSchema', 'archiveExpiredStories', 'publishDueAiCharacterPosts', 'openaiText', `return ({ ${method} }).scheduled;`)(setup, archive, publish, () => {});
+function handler(setup, archive, publish, social) {
+  return new Function('ensureSchema', 'archiveExpiredStories', 'publishDueAiCharacterPosts', 'runAiCharacterSocialActivity', 'openaiText', `return ({ ${method} }).scheduled;`)(setup, archive, publish, social, () => {});
 }
-test('the five-minute cron runs both jobs even if either one fails', async () => {
+test('the five-minute cron runs every job even if one fails', async () => {
   assert.match(fs.readFileSync('worker/wrangler.toml', 'utf8'), /crons\s*=\s*\["\*\/5 \* \* \* \*"\]/);
-  for (const failed of ['none', 'archive', 'character']) {
+  for (const failed of ['none', 'archive', 'character', 'social']) {
     const calls = [];
     const run = handler(async () => calls.push('schema'), async () => { calls.push('archive'); if (failed === 'archive') throw Error('archive failed'); },
-      async () => { calls.push('character'); if (failed === 'character') throw Error('character failed'); });
+      async () => { calls.push('character'); if (failed === 'character') throw Error('character failed'); },
+      async () => { calls.push('social'); if (failed === 'social') throw Error('social failed'); });
     if (failed === 'none') await run({}, {});
     else await assert.rejects(() => run({}, {}), new RegExp(`${failed} failed`));
-    assert.deepEqual(calls, ['schema', 'archive', 'character']);
+    assert.deepEqual(calls, ['schema', 'archive', 'character', 'social']);
   }
 });

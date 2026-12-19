@@ -5,17 +5,20 @@
  * Edit step: a top bar (close, Add sound), a vertical tool rail on the right
  * (Text, Sticker, Filter, Speed, Split, Delete), a bottom panel (text and sticker
  * editing, the filter and sticker pickers, the clip strip, trim), a bottom bar
- * (Your Story, Save, Next) and a trash zone at the bottom centre while an overlay
- * is being dragged. Post step (Next): caption, audience and Post.
+ * (Save, Next) and a trash zone at the bottom centre while an overlay is being
+ * dragged. Post step (Next): caption, audience and Post to feed. Story mode
+ * shows Your Story and Close Friends instead of feed posting.
  *
  * Videos post through publishVideoReel; a timeline with edits is rendered first.
  * Photos and carousels post through publishSinglePhotoPost: each slide is drawn
  * with its filter, text and stickers and captured as one image.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import * as MediaLibrary from 'expo-media-library';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Audio, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
@@ -24,11 +27,12 @@ import * as VideoThumbnails from 'expo-video-thumbnails';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
 import { buildEditorData, type CaptionItem, type DrawStroke, type MusicChoice } from './editorData';
-import { fetchGlobalTracks, MUSIC_UNAVAILABLE, type AudioTrack } from '@/lib/globalMusic';
+import { fetchGlobalTracks, formatTrackTime, MUSIC_UNAVAILABLE, type AudioTrack } from '@/lib/globalMusic';
 import { getAudiusStreamUrl } from '@/lib/audius';
 import { useMusicStore } from '@/store/musicStore';
 import { publishVideoReel } from '@/lib/media/publishReel';
 import { preparePostMedia } from '@/lib/media/postPhoto';
+import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { uploadMedia, validateMedia } from '@/lib/uploads';
 import { createStory } from '@/lib/storyApi';
@@ -78,6 +82,9 @@ const TEXT_FONTS: TextFont[] = ['Classic', 'Modern', 'Bold', 'Typewriter'];
 const SOLID_WHITE = '#FFFFFF';
 const SOLID_BLACK = '#000000';
 const CHIP_GREY = '#EFEFEF';
+const SHEET_MUTED = '#6B6B6B';
+/** How long a photo with music becomes when it is downloaded as a video. */
+const PHOTO_MUSIC_EXPORT_MS = 5000;
 
 /** Photo post shapes: the whole photo by default, or square, portrait feed or tall story. */
 type PhotoRatio = '1:1' | '4:5' | '9:16';
@@ -105,19 +112,23 @@ const CAPTURE_WIDTH = 360;
 const CAPTURE_HEIGHT = 640;
 /** Photos are posted at this width; the height follows the screen's shape. */
 const PHOTO_EXPORT_WIDTH = 1080;
-/** Where Save draft keeps the last draft on this device. */
-const DRAFT_KEY = 'esogram.editor-draft';
 /** A voiceover is at most a minute, and never longer than the video. */
 const VOICE_MAX_SECONDS = 60;
-const SOUND_TABS: { id: 'forYou' | 'favorites'; label: string }[] = [
-  { id: 'forYou', label: 'For you' },
+type SoundTab = 'hot' | 'forYou' | 'favorites' | 'recent';
+const SOUND_TABS: { id: SoundTab; label: string }[] = [
+  { id: 'hot', label: 'Hot' },
+  { id: 'forYou', label: 'For You' },
   { id: 'favorites', label: 'Favorites' },
+  { id: 'recent', label: 'Recent' },
 ];
 
 export type TikTokStyleEditorProps = {
   assets: MediaAsset[];
   /** Speed chosen on the camera (0.5, 1 or 2). Used only when the timeline starts. */
   initialSpeed?: number;
+  /** Story mode: shows Your Story and Close Friends instead of feed posting. */
+  storyMode?: boolean;
+  initialAudience?: PostAudience;
   onClose: () => void;
   onPosted: () => void;
 };
@@ -354,7 +365,7 @@ function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, onPosted }: TikTokStyleEditorProps) {
+export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode = false, initialAudience = 'EVERYONE', onClose, onPosted }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors, { top: insetTop, bottom: insetBottom }), [colors, insetTop, insetBottom]);
@@ -395,10 +406,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const [photoNode, setPhotoNode] = useState<{ node: ReactNode; width: number; height: number } | null>(null);
   const [photoRatio, setPhotoRatio] = useState<PhotoSize>('original');
   const [photoTransforms, setPhotoTransforms] = useState<Record<string, PhotoTransform>>({});
+  const [photoPinching, setPhotoPinching] = useState(false);
   const [playing, setPlaying] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [caption, setCaption] = useState('');
-  const [audience, setAudience] = useState<PostAudience>('EVERYONE');
+  const [audience, setAudience] = useState<PostAudience>(initialAudience);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
@@ -422,7 +434,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const [coverFrames, setCoverFrames] = useState<{ uri: string; time: number }[]>([]);
   const [coverText, setCoverText] = useState('');
   const [coverColor, setCoverColor] = useState(TEXT_COLORS[0]);
-  const [soundTab, setSoundTab] = useState<'forYou' | 'favorites'>('forYou');
+  const [soundTab, setSoundTab] = useState<SoundTab>('forYou');
+  const [soundView, setSoundView] = useState<'list' | 'volume'>('list');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [soundQuery, setSoundQuery] = useState('');
   const [soundRows, setSoundRows] = useState<AudioTrack[]>([]);
   const [soundLoading, setSoundLoading] = useState(false);
@@ -434,6 +448,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const previewSound = useRef<Audio.Sound | null>(null);
   const savedIds = useMusicStore((state) => state.savedIds);
   const savedTracks = useMusicStore((state) => state.savedTracks);
+  const recentIds = useMusicStore((state) => state.recentIds);
+  const recentTracksMap = useMusicStore((state) => state.recentTracks);
   const libraryTracks = useMusicStore((state) => state.tracks);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [captionsOpen, setCaptionsOpen] = useState(false);
@@ -481,90 +497,107 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const activeEffect = effectId === 'normal' ? null : findReelEffect(effectId);
 
   // Photo canvas: the whole photo by default, or the chosen shape (1:1, 4:5 or 9:16).
-  const photoOriginalRatio = clip?.width && clip?.height ? clip.width / clip.height : 4 / 5;
-  const photoRatioValue =
-    photoRatio === 'original' ? photoOriginalRatio : PHOTO_RATIOS.find((item) => item.id === photoRatio)?.value ?? 4 / 5;
   const photoBottomAllowance = step === 'post' ? 230 : 150;
   const photoStageHeight = Math.max(160, screenHeight - (56 + insetTop) - (photoBottomAllowance + insetBottom));
-  const photoFrameWidth = Math.min(screenWidth, photoStageHeight * photoRatioValue);
-  const photoFrameHeight = photoFrameWidth / photoRatioValue;
+  const photoRatioForClip = useCallback(
+    (item: EditorClip) => {
+      if (photoRatio === 'original' && item.width && item.height) return item.width / item.height;
+      return PHOTO_RATIOS.find((entry) => entry.id === photoRatio)?.value ?? 4 / 5;
+    },
+    [photoRatio]
+  );
+  const photoFrameForClip = useCallback(
+    (item: EditorClip) => {
+      const ratio = photoRatioForClip(item);
+      const width = Math.min(screenWidth, photoStageHeight * ratio);
+      return { width, height: width / ratio, ratio };
+    },
+    [photoRatioForClip, photoStageHeight, screenWidth]
+  );
+  const photoActiveRatio = clip ? photoRatioForClip(clip) : 4 / 5;
+  const photoRatioValue = PHOTO_RATIOS.find((item) => item.id === photoRatio)?.value ?? photoActiveRatio;
+  const photoFrameWidth = Math.min(screenWidth, photoStageHeight * photoActiveRatio);
+  const photoFrameHeight = photoFrameWidth / photoActiveRatio;
   const activePhotoTransform = (clip && photoTransforms[clip.id]) || DEFAULT_PHOTO_TRANSFORM;
   const drawWidth = clip?.type === 'photo' ? photoFrameWidth : screenWidth;
   const drawHeight = clip?.type === 'photo' ? photoFrameHeight : screenHeight;
+  const photoCarouselRef = useRef<ScrollView>(null);
+  const lastCarouselIndex = useRef(-1);
+
+  useEffect(() => {
+    if (lastCarouselIndex.current === currentClip) return;
+    lastCarouselIndex.current = currentClip;
+    const timer = setTimeout(() => {
+      photoCarouselRef.current?.scrollTo({ x: currentClip * screenWidth, animated: true });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [currentClip, screenWidth]);
 
   // Two-finger pinch and move on a photo: resize and place the picture inside its frame.
-  const photoPan = useRef({
+  const photoGestureMeta = useRef({
+    clipId: '',
     width: 0,
     height: 0,
-    busy: false,
-    clipId: '',
     transform: DEFAULT_PHOTO_TRANSFORM,
-    scale: 1,
-    x: 0,
-    y: 0,
-    dist: 0,
-    mx: 0,
-    my: 0,
+    busy: false,
+    drawing: false,
   });
-  photoPan.current.width = photoFrameWidth;
-  photoPan.current.height = photoFrameHeight;
-  photoPan.current.busy = busy;
-  photoPan.current.clipId = clip?.id ?? '';
-  photoPan.current.transform = activePhotoTransform;
-
-  const photoPanResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: (event) => event.nativeEvent.touches.length >= 2 && !photoPan.current.busy,
-        onMoveShouldSetPanResponder: (event) => event.nativeEvent.touches.length >= 2 && !photoPan.current.busy,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: () => {
-          photoPan.current.scale = photoPan.current.transform.scale;
-          photoPan.current.x = photoPan.current.transform.x;
-          photoPan.current.y = photoPan.current.transform.y;
-          photoPan.current.dist = 0;
-        },
-        onPanResponderMove: (event) => {
-          const state = photoPan.current;
-          const touches = event.nativeEvent.touches;
-          if (touches.length < 2) return;
-          const a = touches[0];
-          const b = touches[1];
-          const dist = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
-          const mx = (a.pageX + b.pageX) / 2;
-          const my = (a.pageY + b.pageY) / 2;
-          if (state.dist === 0) {
-            // First move of the pinch: remember where the two fingers started.
-            state.dist = dist || 1;
-            state.mx = mx;
-            state.my = my;
-            return;
-          }
-          const scale = Math.min(6, Math.max(1, state.scale * (dist / state.dist)));
-          // Keep the picture covering the whole frame: no empty background at the edges.
-          const max = (scale - 1) / 2;
-          const x = Math.min(max, Math.max(-max, state.x + (mx - state.mx) / Math.max(1, state.width)));
-          const y = Math.min(max, Math.max(-max, state.y + (my - state.my) / Math.max(1, state.height)));
-          const next = { scale, x, y };
-          state.transform = next;
-          state.scale = scale;
-          state.x = x;
-          state.y = y;
-          state.dist = dist || 1;
-          state.mx = mx;
-          state.my = my;
-          const id = state.clipId;
-          if (id) setPhotoTransforms((previous) => ({ ...previous, [id]: next }));
-        },
-        onPanResponderRelease: () => {
-          photoPan.current.dist = 0;
-        },
-        onPanResponderTerminate: () => {
-          photoPan.current.dist = 0;
-        },
-      }),
-    []
-  );
+  photoGestureMeta.current = {
+    clipId: clip?.id ?? '',
+    width: photoFrameWidth,
+    height: photoFrameHeight,
+    transform: activePhotoTransform,
+    busy,
+    drawing,
+  };
+  const pinchStart = useRef(DEFAULT_PHOTO_TRANSFORM);
+  const panStart = useRef(DEFAULT_PHOTO_TRANSFORM);
+  const photoZoomGesture = useMemo(() => {
+    const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+    const applyTransform = (next: PhotoTransform) => {
+      const meta = photoGestureMeta.current;
+      if (!meta.clipId || meta.busy || meta.drawing) return;
+      meta.transform = next;
+      const id = meta.clipId;
+      setPhotoTransforms((previous) => ({ ...previous, [id]: next }));
+    };
+    const pinch = Gesture.Pinch()
+      .runOnJS(true)
+      .onBegin(() => {
+        pinchStart.current = { ...photoGestureMeta.current.transform };
+      })
+      .onUpdate((event) => {
+        const meta = photoGestureMeta.current;
+        if (meta.busy || meta.drawing) return;
+        const base = pinchStart.current;
+        const scale = clamp(base.scale * event.scale, 1, 6);
+        const max = (scale - 1) / 2;
+        applyTransform({
+          scale,
+          x: clamp(base.x, -max, max),
+          y: clamp(base.y, -max, max),
+        });
+      });
+    const pan = Gesture.Pan()
+      .runOnJS(true)
+      .minPointers(2)
+      .maxPointers(2)
+      .onBegin(() => {
+        panStart.current = { ...photoGestureMeta.current.transform };
+      })
+      .onUpdate((event) => {
+        const meta = photoGestureMeta.current;
+        if (meta.busy || meta.drawing) return;
+        const base = panStart.current;
+        const max = (meta.transform.scale - 1) / 2;
+        applyTransform({
+          scale: meta.transform.scale,
+          x: clamp(base.x + event.translationX / Math.max(1, meta.width), -max, max),
+          y: clamp(base.y + event.translationY / Math.max(1, meta.height), -max, max),
+        });
+      });
+    return Gesture.Simultaneous(pinch, pan);
+  }, []);
 
   // A photo slide shows its overlays for the whole slide; a video shows them at the playhead.
   const isVisible = useCallback(
@@ -695,6 +728,153 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     [voiceDurationSec, voiceUri, voiceVolume]
   );
 
+  // Draws one edited photo slide with its filter, texts, stickers, captions, effect and zoom.
+  const captureEditedPhoto = useCallback(
+    async (
+      slideClip: EditorClip,
+      span: { start: number; end: number },
+      state: ReturnType<typeof useEditorStore.getState>,
+      frameWidth: number,
+      frameHeight: number,
+      outWidth: number,
+      outHeight: number
+    ) => {
+      const stateLayer = filterLayer(state.filter, state.filterIntensity);
+      return capturePhoto(
+        <StaticFrame
+          uri={slideClip.uri}
+          layer={stateLayer}
+          strokes={strokes}
+          texts={overlaysIn(state.texts, span).filter((item) => item.text.trim())}
+          stickers={overlaysIn(state.stickers, span)}
+          captions={overlaysIn(captions, span).filter((item) => item.text.trim())}
+          effect={activeEffect}
+          imageTransform={photoTransforms[slideClip.id] ?? DEFAULT_PHOTO_TRANSFORM}
+          width={frameWidth}
+          height={frameHeight}
+        />,
+        frameWidth,
+        frameHeight,
+        outWidth,
+        outHeight
+      );
+    },
+    [activeEffect, captions, capturePhoto, photoTransforms, strokes]
+  );
+
+  // Renders a video with its edits (filter, text, stickers, drawings, speed, trim) into one file.
+  const exportEditedVideo = useCallback(
+    async (
+      state: ReturnType<typeof useEditorStore.getState>,
+      controller: AbortController,
+      report: (value: number, label: string) => void
+    ): Promise<CreateMedia> => {
+      const original = state.clips[0];
+      const total = timelineDuration(state.clips, state.speed);
+      const stateLayer = filterLayer(state.filter, state.filterIntensity);
+      const textLayers = state.texts.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
+      const stickerLayers = state.stickers.filter((item) => item.end > item.start && item.start < total);
+      const captionLayers = captions.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
+      const edited =
+        textLayers.length > 0 ||
+        stickerLayers.length > 0 ||
+        captionLayers.length > 0 ||
+        activeEffect !== null ||
+        stateLayer !== null ||
+        strokes.length > 0 ||
+        state.clips.length > 1 ||
+        state.speed !== 1 ||
+        state.clips.some((item) => item.start > 0.01 || item.end < item.sourceDuration - 0.01);
+      let media: CreateMedia = {
+        uri: original.uri,
+        type: 'video',
+        width: picked[0]?.width ?? 0,
+        height: picked[0]?.height ?? 0,
+        duration: original.sourceDuration,
+      };
+      if (!edited) return media;
+      makeTimelineExportPlan(state, []);
+      const layers: { start: number; end: number; node: ReactNode }[] = [
+        ...textLayers.map((item) => ({
+          start: item.start,
+          end: item.end,
+          node: (
+            <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
+              <TextOverlayNode item={item} />
+            </OverlayPlacement>
+          ),
+        })),
+        ...(activeEffect
+          ? [
+              {
+                start: 0,
+                end: total,
+                node: (
+                  <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
+                    <EffectOverlay effect={activeEffect} rounded={0} />
+                  </View>
+                ),
+              },
+            ]
+          : []),
+        ...captionLayers.map((item) => ({
+          start: item.start,
+          end: item.end,
+          node: (
+            <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
+              <CaptionLayer captions={[item]} width={CAPTURE_WIDTH} />
+            </View>
+          ),
+        })),
+        ...stickerLayers.map((item) => ({
+          start: item.start,
+          end: item.end,
+          node: (
+            <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
+              <StickerOverlayNode item={item} />
+            </OverlayPlacement>
+          ),
+        })),
+      ];
+      if (stateLayer) {
+        layers.push({
+          start: 0,
+          end: total,
+          node: <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT, backgroundColor: withAlpha(stateLayer.color, stateLayer.opacity) }} />,
+        });
+      }
+      if (strokes.length > 0) {
+        layers.push({
+          start: 0,
+          end: total,
+          node: (
+            <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
+              <DrawingLayer strokes={strokes} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />
+            </View>
+          ),
+        });
+      }
+      const overlays: TimelineOverlay[] = [];
+      for (let index = 0; index < layers.length; index += 1) {
+        if (controller.signal.aborted) throw new Error('cancelled');
+        report(Math.round((index / Math.max(1, layers.length)) * 10), 'Drawing overlays');
+        overlays.push(await captureOverlay(layers[index].node, layers[index].start, layers[index].end));
+      }
+      report(12, 'Rendering timeline');
+      const rendered = await renderEditorTimeline(state, overlays);
+      media = {
+        uri: rendered.uri,
+        type: 'video',
+        width: rendered.width,
+        height: rendered.height,
+        duration: rendered.durationSec,
+        editedExport: true,
+      };
+      return media;
+    },
+    [activeEffect, captions, captureOverlay, picked, strokes]
+  );
+
   const post = useCallback(async () => {
     if (!picked.length || busy) return;
     const controller = new AbortController();
@@ -742,24 +922,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           // Draw the slide at the same frame size the preview uses, so overlays, drawing and zoom match it.
           const slideFrameWidth = Math.min(screenWidth, photoStageHeight * slideRatio);
           const slideFrameHeight = slideFrameWidth / slideRatio;
-          const uri = await capturePhoto(
-            <StaticFrame
-              uri={slideClip.uri}
-              layer={stateLayer}
-              strokes={strokes}
-              texts={overlaysIn(state.texts, span).filter((item) => item.text.trim())}
-              stickers={overlaysIn(state.stickers, span)}
-              captions={overlaysIn(captions, span).filter((item) => item.text.trim())}
-              effect={activeEffect}
-              imageTransform={photoTransforms[slideClip.id] ?? DEFAULT_PHOTO_TRANSFORM}
-              width={slideFrameWidth}
-              height={slideFrameHeight}
-            />,
-            slideFrameWidth,
-            slideFrameHeight,
-            exportWidth,
-            exportHeight
-          );
+          const uri = await captureEditedPhoto(slideClip, span, state, slideFrameWidth, slideFrameHeight, exportWidth, exportHeight);
           frames.push({ uri, type: 'image', width: exportWidth, height: exportHeight });
         }
         if (controller.signal.aborted) return;
@@ -771,6 +934,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           music: music
             ? { id: music.id, title: music.title, artist: music.artist, startTime: music.startTime, trackDuration: music.trackDuration }
             : null,
+          videoVolume,
+          musicVolume,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
           editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId }),
@@ -912,7 +1077,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, photoRatio, photoRatioValue, photoStageHeight, photoTransforms, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId]);
+  }, [audience, busy, cover, coverColor, coverText, captureEditedPhoto, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, photoRatio, photoRatioValue, photoStageHeight, photoTransforms, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -974,6 +1139,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       }
       await stopPreview();
       try {
+        const videoPlayer = videoRef.current;
+        if (videoPlayer) void videoPlayer.pauseAsync().catch(() => {});
         await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
         const { sound } = await Audio.Sound.createAsync({ uri: getAudiusStreamUrl(track.id) }, { shouldPlay: true });
         previewSound.current = sound;
@@ -991,14 +1158,24 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const closeSounds = useCallback(() => {
     void stopPreview();
     setSoundOpen(false);
+    setSoundView('list');
+    setSearchOpen(false);
+    setSoundQuery('');
   }, [stopPreview]);
 
   const chooseSound = useCallback(
     (track: AudioTrack) => {
       void stopPreview();
       setMusic({ id: track.id, title: track.title, artist: track.artist, startTime: 0, trackDuration: track.durationSec });
-      useMusicStore.getState().remember(track.id);
+      const store = useMusicStore.getState();
+      useMusicStore.setState({
+        tracks: store.tracks.some((item) => item.id === track.id) ? store.tracks : [track, ...store.tracks],
+      });
+      store.remember(track.id, track);
       setSoundOpen(false);
+      setSoundView('list');
+      setSearchOpen(false);
+      setSoundQuery('');
     },
     [stopPreview]
   );
@@ -1008,30 +1185,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     setMusic(null);
   }, [stopPreview]);
 
-  // Trending tracks, or search results, load while the sheet is open on For you.
   useEffect(() => {
-    if (!soundOpen || soundTab !== 'forYou') return;
-    let active = true;
-    const query = soundQuery.trim();
-    setSoundLoading(true);
-    setSoundError(null);
-    const timer = setTimeout(() => {
-      fetchGlobalTracks(query)
-        .then((rows) => {
-          if (active) setSoundRows(rows);
-        })
-        .catch(() => {
-          if (active) setSoundError(MUSIC_UNAVAILABLE);
-        })
-        .finally(() => {
-          if (active) setSoundLoading(false);
-        });
-    }, query ? 350 : 0);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [soundOpen, soundTab, soundQuery]);
+    if (!soundOpen) return;
+    const player = videoRef.current;
+    if (player) void player.pauseAsync().catch(() => {});
+  }, [soundOpen, soundView]);
 
   const favoriteTracks = useMemo(
     () =>
@@ -1041,13 +1199,78 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     [libraryTracks, savedIds, savedTracks]
   );
 
+  const recentTracks = useMemo(
+    () =>
+      recentIds
+        .map((id) => recentTracksMap[id] ?? libraryTracks.find((track) => track.id === id) ?? savedTracks[id])
+        .filter((track): track is AudioTrack => Boolean(track)),
+    [libraryTracks, recentIds, recentTracksMap, savedTracks]
+  );
+
+  // Hot is worldwide trending. For You mixes picks related to recent and saved
+  // artists with trending tracks. Search runs live for the typed words.
+  useEffect(() => {
+    if (!soundOpen || soundView !== 'list') return;
+    if (soundTab === 'favorites' || soundTab === 'recent') {
+      setSoundRows([]);
+      setSoundLoading(false);
+      setSoundError(null);
+      return;
+    }
+    let active = true;
+    const query = soundQuery.trim();
+    if (searchOpen && !query) {
+      setSoundRows([]);
+      setSoundLoading(false);
+      setSoundError(null);
+      return;
+    }
+    setSoundLoading(true);
+    setSoundError(null);
+    const timer = setTimeout(() => {
+      const load = async () => {
+        if (searchOpen) return fetchGlobalTracks(query);
+        const trending = await fetchGlobalTracks();
+        if (soundTab === 'hot') return trending;
+        const artists = Array.from(
+          new Set([...recentTracks, ...favoriteTracks].map((track) => track.artist).filter(Boolean))
+        ).slice(0, 2);
+        if (!artists.length) return trending;
+        const related = await Promise.all(
+          artists.map((artist) => fetchGlobalTracks(artist).catch(() => [] as AudioTrack[]))
+        );
+        const seen = new Set<string>();
+        const merged: AudioTrack[] = [];
+        for (const track of [...related.flat(), ...trending]) {
+          if (seen.has(track.id)) continue;
+          seen.add(track.id);
+          merged.push(track);
+        }
+        return merged;
+      };
+      load()
+        .then((rows) => {
+          if (active) setSoundRows(rows);
+        })
+        .catch(() => {
+          if (active) setSoundError(MUSIC_UNAVAILABLE);
+        })
+        .finally(() => {
+          if (active) setSoundLoading(false);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [favoriteTracks, recentTracks, searchOpen, soundOpen, soundQuery, soundTab, soundView]);
+
   const visibleRows = useMemo(() => {
-    if (soundTab === 'forYou') return soundRows;
-    const query = soundQuery.trim().toLowerCase();
-    return favoriteTracks.filter(
-      (track) => !query || track.title.toLowerCase().includes(query) || track.artist.toLowerCase().includes(query)
-    );
-  }, [favoriteTracks, soundQuery, soundRows, soundTab]);
+    if (searchOpen) return soundQuery.trim() ? soundRows : [];
+    if (soundTab === 'favorites') return favoriteTracks;
+    if (soundTab === 'recent') return recentTracks;
+    return soundRows;
+  }, [favoriteTracks, recentTracks, searchOpen, soundQuery, soundRows, soundTab]);
 
   const voiceCap = Math.max(1, Math.min(VOICE_MAX_SECONDS, totalSeconds));
 
@@ -1265,52 +1488,201 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const undoStroke = useCallback(() => setStrokes((previous) => previous.slice(0, -1)), []);
   const clearStrokes = useCallback(() => setStrokes([]), []);
 
-  const saveDraft = useCallback(async () => {
+  const saveFilesToDevice = useCallback(async (files: string[]) => {
+    if (!files.length) return;
+    if (Platform.OS === 'web') {
+      for (const file of files) {
+        const link = document.createElement('a');
+        link.href = file;
+        link.download = `esogram-edit-${Date.now()}.${file.includes('.mp4') ? 'mp4' : 'png'}`;
+        link.click();
+      }
+      return;
+    }
+    const permission = await MediaLibrary.requestPermissionsAsync(true);
+    if (!permission.granted) throw new Error('Allow photo access to download.');
+    for (const file of files) await MediaLibrary.saveToLibraryAsync(file);
+  }, []);
+
+  // Download the edited photo(s) or video with all edits and the chosen music.
+  const downloadEdited = useCallback(async () => {
+    if (!picked.length || busy) return;
     setError(null);
     setNotice(null);
+    const controller = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = controller;
+    setProgress({ value: 0, label: 'Exporting' });
+    setPhotoNode(null);
+    setCaptureNode(null);
     try {
-      const draft = {
-        version: 1,
-        savedAt: new Date().toISOString(),
-        media: picked.map((asset) => ({ uri: asset.uri, type: asset.type, width: asset.width, height: asset.height, duration: asset.duration })),
-        caption,
-        audience,
-        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId }),
-      };
-      await AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-      setNotice('Draft saved on this device.');
-    } catch {
-      setError('Could not save the draft.');
+      const state = useEditorStore.getState();
+      const allPhotos = state.clips.every((item) => item.type === 'photo');
+      const allVideos = state.clips.every((item) => item.type === 'video');
+      if (!allPhotos && !allVideos) throw new Error('Use only photos or only videos in one post.');
+      const files: string[] = [];
+      if (allPhotos) {
+        if (cover) {
+          setProgress({ value: 0, label: 'Drawing cover' });
+          const coverHeight = Math.round((PHOTO_EXPORT_WIDTH * screenHeight) / screenWidth);
+          const coverUri = await capturePhoto(
+            <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={screenWidth} height={screenHeight} />,
+            screenWidth,
+            screenHeight,
+            PHOTO_EXPORT_WIDTH,
+            coverHeight
+          );
+          files.push(coverUri);
+        }
+        for (let index = 0; index < state.clips.length; index += 1) {
+          if (controller.signal.aborted) return;
+          setProgress({ value: Math.round((index / state.clips.length) * 70), label: 'Drawing photos' });
+          const slideClip = state.clips[index];
+          const span = photoSlideSpan(state.clips, index, state.speed);
+          if (!span) throw new Error('A photo slide has no timing. Try again.');
+          const frame = photoFrameForClip(slideClip);
+          const exportWidth = PHOTO_EXPORT_WIDTH;
+          const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / frame.ratio);
+          const uri = await captureEditedPhoto(
+            slideClip,
+            span,
+            state,
+            frame.width,
+            frame.height,
+            exportWidth,
+            exportHeight
+          );
+          let output = uri;
+          if (music && Platform.OS === 'android') {
+            const startMs = Math.max(0, Math.round(music.startTime * 1000));
+            const remainingMs = music.trackDuration ? Math.max(0, music.trackDuration * 1000 - startMs) : PHOTO_MUSIC_EXPORT_MS;
+            const musicDurationMs = Math.min(PHOTO_MUSIC_EXPORT_MS, remainingMs);
+            if (musicDurationMs > 0) {
+              setProgress({ value: 72, label: 'Adding music' });
+              const mixed = await mixVideoAudio(uri, music.id, {
+                sourceIsPhoto: true,
+                videoDurationMs: PHOTO_MUSIC_EXPORT_MS,
+                musicStartMs: startMs,
+                musicDurationMs,
+                videoVolume: 0,
+                musicVolume,
+              });
+              output = mixed.uri;
+            }
+          }
+          files.push(output);
+        }
+        if (controller.signal.aborted) return;
+        setProgress({ value: 88, label: 'Saving download' });
+        await saveFilesToDevice(files);
+        setProgress(null);
+        const note = music && Platform.OS !== 'android' ? ' Music is attached to the post, not the photo file.' : '';
+        setNotice(allPhotos ? `${files.length === 1 ? 'Photo' : `${files.length} photos`} saved to your gallery.${note}` : 'Edited video saved to your gallery.');
+        return;
+      }
+      setProgress({ value: 0, label: 'Exporting video' });
+      const exported = await exportEditedVideo(state, controller, (value, label) => setProgress({ value, label }));
+      if (controller.signal.aborted) return;
+      let output = exported.uri;
+      if (music) {
+        setProgress({ value: 75, label: 'Adding music' });
+        const videoDurationMs = Math.max(1, Math.round((exported.duration ?? state.clips[0].sourceDuration) * 1000));
+        const musicStartMs = Math.max(0, Math.round(music.startTime * 1000));
+        const remainingMs = music.trackDuration == null ? videoDurationMs : Math.max(0, music.trackDuration * 1000 - musicStartMs);
+        const musicDurationMs = Math.min(videoDurationMs, remainingMs);
+        if (musicDurationMs <= 0) throw new Error('The selected music clip is outside the track duration. Choose the track again.');
+        const mixed = await mixVideoAudio(output, music.id, {
+          videoDurationMs,
+          musicStartMs,
+          musicDurationMs,
+          videoVolume,
+          musicVolume,
+        });
+        output = mixed.uri;
+      }
+      files.push(output);
+      setProgress({ value: 88, label: 'Saving download' });
+      await saveFilesToDevice(files);
+      setProgress(null);
+      setNotice('Edited video saved to your gallery.');
+    } catch (cause) {
+      setProgress(null);
+      if (controller.signal.aborted) return;
+      setError(cause instanceof Error ? cause.message : 'Could not download this edit. Try again.');
+    } finally {
+      setPhotoNode(null);
+      setCaptureNode(null);
+      abortRef.current = null;
     }
-  }, [audience, caption, music, musicVolume, picked, strokes, videoVolume, voiceover, captions, activeEffect, transitionId]);
+  }, [busy, captureEditedPhoto, capturePhoto, cover, coverColor, coverText, exportEditedVideo, music, musicVolume, photoFrameForClip, picked.length, saveFilesToDevice, screenHeight, screenWidth, videoVolume]);
 
-  // Your Story posts the first photo as it was picked: no text, stickers or filter yet.
-  const postStory = useCallback(async () => {
+  // Story posts the edited current photo, or the edited video, with its music and mix levels.
+  const postStory = useCallback(async (targetAudience: PostAudience = audience) => {
     setError(null);
     setNotice(null);
     const first = picked[0];
-    if (!first || first.type !== 'photo') {
-      setError('Only a photo can go to your story for now.');
+    if (!first) {
+      setError('Choose a photo or video first.');
       return;
     }
     const controller = new AbortController();
     abortRef.current?.abort();
     abortRef.current = controller;
-    setProgress({ value: 10, label: 'Preparing photo' });
+    setProgress({ value: 5, label: 'Preparing story' });
     try {
-      const prepared = await preparePostMedia({ uri: first.uri, type: 'image', width: first.width, height: first.height, duration: 0 });
-      const invalid = validateMedia(prepared);
-      if (invalid) throw new Error('Choose a photo under 8 MB.');
-      setProgress({ value: 40, label: 'Uploading photo' });
-      const optimized = await optimizeMedia(prepared, DEFAULT_QUALITY, { signal: controller.signal });
+      const state = useEditorStore.getState();
+      const allPhotos = state.clips.every((item) => item.type === 'photo');
+      let mediaType: 'IMAGE' | 'VIDEO' = allPhotos ? 'IMAGE' : 'VIDEO';
+      let preparedMedia: Awaited<ReturnType<typeof preparePostMedia>>;
+      let storyDuration = 5;
+      if (allPhotos) {
+        const index = Math.max(0, Math.min(state.clips.length - 1, state.currentClip));
+        const slideClip = state.clips[index];
+        const span = photoSlideSpan(state.clips, index, state.speed);
+        if (!slideClip || !span) throw new Error('Choose a photo to post to your story.');
+        setProgress({ value: 10, label: 'Drawing photo' });
+        const frame = photoFrameForClip(slideClip);
+        const exportWidth = PHOTO_EXPORT_WIDTH;
+        const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / frame.ratio);
+        const uri = await captureEditedPhoto(slideClip, span, state, frame.width, frame.height, exportWidth, exportHeight);
+        preparedMedia = await preparePostMedia({ uri, type: 'image', width: exportWidth, height: exportHeight, duration: 0 });
+      } else {
+        const exported = await exportEditedVideo(state, controller, (value, label) => setProgress({ value, label }));
+        if (controller.signal.aborted) return;
+        preparedMedia = await preparePostMedia(exported);
+        mediaType = 'VIDEO';
+        storyDuration = Math.max(1, Math.min(15, Math.round(exported.duration ?? 15)));
+      }
+      const invalid = validateMedia(preparedMedia);
+      if (invalid) {
+        throw new Error(
+          invalid === 'tooLong' ? 'Videos must be 60 seconds or shorter.' : invalid === 'tooLarge' ? 'Choose a file under 8 MB / 60 MB.' : 'This file is not supported.'
+        );
+      }
+      setProgress({ value: 40, label: 'Uploading story' });
+      const optimized = await optimizeMedia(preparedMedia, DEFAULT_QUALITY, { signal: controller.signal });
       const uploaded = await uploadMedia(optimized.media, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setProgress({ value: 90, label: 'Publishing story' });
+      const musicStart = music ? Math.max(0, music.startTime) : 0;
       const row = await createStory({
-        media_type: 'IMAGE',
+        media_type: mediaType,
         media_key: uploaded.key,
         media_url: uploaded.url,
-        audience: audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
+        duration: storyDuration,
+        audience: targetAudience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
+        video_volume: videoVolume,
+        music_volume: musicVolume,
+        music: music
+          ? {
+              trackId: music.id,
+              title: music.title,
+              artist: music.artist,
+              startAt: musicStart,
+              startTime: musicStart,
+              duration: Math.max(1, Math.min(15, Math.max(1, (music.trackDuration ?? 15) - musicStart))),
+            }
+          : null,
       });
       if (!row) throw new Error('Could not post your story.');
       setProgress(null);
@@ -1320,9 +1692,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       if (controller.signal.aborted) return;
       setError(cause instanceof Error ? cause.message : 'Could not post your story.');
     } finally {
+      setCaptureNode(null);
+      setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, onPosted, picked]);
+  }, [audience, captureEditedPhoto, exportEditedVideo, music, musicVolume, onPosted, photoFrameForClip, picked, videoVolume]);
 
   const goNext = useCallback(() => {
     setError(null);
@@ -1349,6 +1723,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const maxSoundStart = music ? Math.max(0, (music.trackDuration ?? 0) - totalSeconds) : 0;
   const visibleStickers = stickers.filter(isVisible);
   const clipName = (type: string) => (type === 'photo' ? 'Photo' : 'Clip');
+  const syncPhotoCarousel = (offsetX: number) => {
+    const next = Math.round(offsetX / Math.max(1, screenWidth));
+    const clamped = Math.max(0, Math.min(clips.length - 1, next));
+    if (clamped !== currentClip) {
+      lastCarouselIndex.current = clamped;
+      setCurrentClip(clamped);
+    }
+  };
 
   // Filter, effect, drawings, captions, text and stickers for one frame size.
   const overlayLayers = (frameWidth: number, frameHeight: number) => (
@@ -1454,7 +1836,12 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={music ? `Change sound, ${music.title}` : 'Add sound'}
-            onPress={() => setSoundOpen(true)}
+            onPress={() => {
+              setSoundView('list');
+              setSearchOpen(false);
+              setSoundQuery('');
+              setSoundOpen(true);
+            }}
             disabled={busy}
             style={styles.soundButton}>
             <Text style={styles.soundLabel} numberOfLines={1}>
@@ -1470,12 +1857,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         )}
         {step === 'edit' ? (
           <View style={styles.topActions}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Save draft" onPress={saveDraft} disabled={busy} style={styles.iconButton}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Download edited media" onPress={() => void downloadEdited()} disabled={busy} style={styles.iconButton}>
               <Text style={styles.iconLabel}>⤓</Text>
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Next" onPress={goNext} disabled={busy} style={styles.publishButton}>
-              <Text style={styles.topPrimaryLabel}>Next</Text>
-            </Pressable>
+            {!storyMode ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Next" onPress={goNext} disabled={busy} style={styles.publishButton}>
+                <Text style={styles.topPrimaryLabel}>Next</Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : (
           <Pressable accessibilityRole="button" accessibilityLabel="Publish" onPress={post} disabled={busy} style={styles.publishButton}>
@@ -1485,39 +1874,96 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       </View>
       ) : null}
 
-      {/* Photo canvas: the chosen shape (1:1, 4:5, 9:16). Pinch with two fingers to resize and move the picture. */}
+      {/* Photo carousel: swipe left and right between picked photos. Pinch with two fingers to resize the active photo. */}
       {clip.type === 'photo' ? (
         <View style={styles.photoStage} pointerEvents="box-none">
-          <View
-            style={[styles.photoFrame, { width: photoFrameWidth, height: photoFrameHeight }]}
-            {...photoPanResponder.panHandlers}>
-            <Image
-              source={{ uri: clip.uri }}
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  transform: [
-                    { translateX: activePhotoTransform.x * photoFrameWidth },
-                    { translateY: activePhotoTransform.y * photoFrameHeight },
-                    { scale: activePhotoTransform.scale },
-                  ],
-                },
-              ]}
-              contentFit="cover"
-            />
-            {overlayLayers(photoFrameWidth, photoFrameHeight)}
-            {drawing ? (
-              <View
-                style={StyleSheet.absoluteFill}
-                onStartShouldSetResponder={() => true}
-                onMoveShouldSetResponder={() => true}
-                onResponderGrant={onDrawStart}
-                onResponderMove={onDrawMove}
-                onResponderRelease={onDrawEnd}
-                onResponderTerminate={onDrawEnd}
-              />
-            ) : null}
-          </View>
+          <ScrollView
+            ref={photoCarouselRef}
+            horizontal
+            pagingEnabled
+            nestedScrollEnabled
+            directionalLockEnabled
+            showsHorizontalScrollIndicator={false}
+            scrollEnabled={!photoPinching && !drawing && !busy && clips.length > 1}
+            scrollEventThrottle={16}
+            onMomentumScrollEnd={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
+            onScrollEndDrag={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
+            style={{ width: screenWidth }}>
+            {clips.map((item, index) => {
+              if (item.type !== 'photo') return null;
+              const frame = photoFrameForClip(item);
+              const span = photoSlideSpan(clips, index, speed);
+              const active = index === currentClip;
+              const transform = photoTransforms[item.id] ?? DEFAULT_PHOTO_TRANSFORM;
+              const pageFrame = active ? (
+                <View
+                  style={[styles.photoFrame, { width: frame.width, height: frame.height }]}
+                  onTouchStart={(event) => {
+                    if (event.nativeEvent.touches.length >= 2) setPhotoPinching(true);
+                  }}
+                  onTouchEnd={(event) => {
+                    if (event.nativeEvent.touches.length < 2) setPhotoPinching(false);
+                  }}
+                  onTouchCancel={() => setPhotoPinching(false)}>
+                  <Image
+                    source={{ uri: item.uri }}
+                    style={[
+                      StyleSheet.absoluteFill,
+                      {
+                        transform: [
+                          { translateX: transform.x * frame.width },
+                          { translateY: transform.y * frame.height },
+                          { scale: transform.scale },
+                        ],
+                      },
+                    ]}
+                    contentFit="cover"
+                  />
+                  {overlayLayers(frame.width, frame.height)}
+                  {drawing ? (
+                    <View
+                      style={StyleSheet.absoluteFill}
+                      onStartShouldSetResponder={() => true}
+                      onMoveShouldSetResponder={() => true}
+                      onResponderGrant={onDrawStart}
+                      onResponderMove={onDrawMove}
+                      onResponderRelease={onDrawEnd}
+                      onResponderTerminate={onDrawEnd}
+                    />
+                  ) : null}
+                </View>
+              ) : (
+                <View style={[styles.photoFrame, { width: frame.width, height: frame.height }]}>
+                  {span ? (
+                    <StaticFrame
+                      uri={item.uri}
+                      layer={layer}
+                      strokes={strokes}
+                      texts={overlaysIn(texts, span).filter((entry) => entry.text.trim())}
+                      stickers={overlaysIn(stickers, span)}
+                      captions={overlaysIn(captions, span).filter((entry) => entry.text.trim())}
+                      effect={activeEffect}
+                      imageTransform={transform}
+                      width={frame.width}
+                      height={frame.height}
+                    />
+                  ) : null}
+                </View>
+              );
+              return (
+                <View key={`${item.id}-${index}`} style={[styles.photoPage, { width: screenWidth, height: photoStageHeight }]}>
+                  {active ? <GestureDetector gesture={photoZoomGesture}>{pageFrame}</GestureDetector> : pageFrame}
+                </View>
+              );
+            })}
+          </ScrollView>
+          {clips.length > 1 ? (
+            <View pointerEvents="none" style={styles.carouselDots}>
+              {clips.map((item, index) => (
+                <View key={`dot-${item.id}-${index}`} style={[styles.carouselDot, index === currentClip && styles.carouselDotActive]} />
+              ))}
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -1586,9 +2032,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               <ToolButton label="Done" onPress={() => setDrawing(false)} />
             </View>
           </View>
-      ) : step === 'edit' ? (
+      ) : step === 'edit' || storyMode ? (
         clip.type === 'photo' ? (
-        <View style={styles.photoBar}>
+        <View style={[styles.photoBar, storyMode && styles.photoBarStory]}>
           {selection ? (
             <View style={styles.trimRow}>
               <ToolButton label="Remove overlay" disabled={busy} onPress={removeSelected} />
@@ -1604,23 +2050,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               ))}
             </ScrollView>
           ) : null}
-          {clips.length > 1 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-              {clips.map((item, index) => (
-                <Pressable
-                  key={`${item.uri}-${index}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: index === currentClip }}
-                  onPress={() => setCurrentClip(index)}
-                  disabled={busy}
-                  style={[styles.clipChip, index === currentClip && styles.chipSelected]}>
-                  <Text style={[styles.chipLabel, index === currentClip && styles.chipLabelSelected]}>
-                    {clipName(item.type)} {index + 1}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-          ) : null}
+          {clips.length > 1 ? <Text style={styles.hint}>Swipe left or right to change photo</Text> : null}
           <View style={styles.ratioRow}>
             {PHOTO_SIZE_OPTIONS.map((item) => {
               const selected = photoRatio === item.id;
@@ -1766,9 +2196,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
             </View>
           ) : null}
           <View style={styles.postRow}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Your Story" onPress={postStory} disabled={busy} style={styles.storyButton}>
-              <Text style={styles.storyLabel}>Your Story</Text>
-            </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Post to feed" onPress={post} disabled={busy} style={[styles.postWide, styles.postHalf]}>
               <Text style={styles.postWideLabel}>Post to feed</Text>
             </Pressable>
@@ -1779,7 +2206,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       {/* Edit tabs with the timeline above them: Visual, Sticker, Trans, Split, Time. */}
       {/* Bottom stack in normal flow: tab content (64 px), tabs (48 px), timeline (90 px), then safe-area padding. */}
       {step === 'edit' && !drawing && clips.length > 0 && clip.type === 'video' ? (
-        <View style={styles.bottomStack}>
+        <View style={[styles.bottomStack, storyMode && styles.bottomStackStory]}>
           {clip.type === 'video' ? (
           <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.contentPanel} contentContainerStyle={styles.contentRow}>
@@ -2134,100 +2561,227 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         </View>
       ) : null}
 
-      {/* Sounds sheet: the Audius catalogue (For you, search) and saved tracks (Favorites). */}
+      {/* Music sheet: white background, black writing, tabs and a volume page. */}
       <Modal visible={soundOpen} transparent animationType="slide" onRequestClose={closeSounds}>
-        <View style={styles.sheetScrim}>
-          <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Close sounds" onPress={closeSounds} />
-          <View style={styles.soundSheet}>
-            <View style={styles.filterHeader}>
-              <Pressable accessibilityRole="button" accessibilityLabel="Close sounds" onPress={closeSounds} style={styles.iconButton}>
-                <Text style={styles.iconLabel}>✕</Text>
-              </Pressable>
-              <Text style={styles.sheetTitle}>Sounds</Text>
-              <View style={{ width: TOUCH }} />
-            </View>
-            <TextInput
-              value={soundQuery}
-              onChangeText={setSoundQuery}
-              placeholder="Search sounds"
-              placeholderTextColor={colors.textMuted}
-              autoCorrect={false}
-              style={styles.caption}
-            />
-            <View style={styles.audienceRow}>
-              {SOUND_TABS.map((tab) => (
-                <Pressable
-                  key={tab.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: soundTab === tab.id }}
-                  onPress={() => setSoundTab(tab.id)}
-                  style={[styles.chip, soundTab === tab.id && styles.chipSelected]}>
-                  <Text style={[styles.chipLabel, soundTab === tab.id && styles.chipLabelSelected]}>{tab.label}</Text>
-                </Pressable>
-              ))}
-            </View>
-            {soundError ? <Text style={styles.error}>{soundError}</Text> : null}
-            <ScrollView style={styles.soundList} contentContainerStyle={styles.soundListContent}>
-              {soundLoading ? <ActivityIndicator color={colors.text} /> : null}
-              {!soundLoading && visibleRows.length === 0 ? (
-                <Text style={styles.hint}>{soundTab === 'favorites' ? 'No favourites yet.' : 'No sounds found.'}</Text>
-              ) : null}
-              {visibleRows.map((track) => {
-                const playing = previewId === track.id;
-                const favourite = savedIds.includes(track.id);
-                const chosen = music?.id === track.id;
-                return (
-                  <View key={`${soundTab}-${track.id}`} style={[styles.soundRow, chosen && styles.chipSelected]}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`${playing ? 'Pause' : 'Play'} ${track.title}`}
-                      onPress={() => void togglePreview(track)}
-                      style={styles.iconButton}>
-                      <Text style={styles.iconLabel}>{playing ? '❚❚' : '▶'}</Text>
-                    </Pressable>
-                    <View style={styles.soundText}>
-                      <Text style={styles.chipLabel} numberOfLines={1}>{track.title}</Text>
-                      <Text style={styles.hint} numberOfLines={1}>{track.artist}</Text>
-                    </View>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={favourite ? `Remove ${track.title} from favourites` : `Add ${track.title} to favourites`}
-                      onPress={() => useMusicStore.getState().toggleSave(track.id, track)}
-                      style={styles.iconButton}>
-                      <Text style={styles.iconLabel}>{favourite ? '■' : '□'}</Text>
-                    </Pressable>
-                    <ToolButton label="Use" disabled={busy} onPress={() => chooseSound(track)} />
-                  </View>
-                );
-              })}
-            </ScrollView>
-            {music ? (
-              <View style={styles.soundSelected}>
-                <View style={styles.filterHeader}>
-                  <Text style={styles.sectionLabel} numberOfLines={1}>Selected: {music.title}</Text>
-                  <ToolButton label="Remove" onPress={removeSound} />
+        <View style={styles.musicScrim}>
+          <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Close music" onPress={closeSounds} />
+          <View style={styles.musicSheet}>
+            <View style={styles.musicHandle} />
+            {soundView === 'list' ? (
+              <>
+                <View style={styles.musicHeaderRow}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.musicTabsScroll} contentContainerStyle={styles.musicTabRow}>
+                    {SOUND_TABS.map((tab) => {
+                      const active = !searchOpen && soundTab === tab.id;
+                      return (
+                        <Pressable
+                          key={tab.id}
+                          accessibilityRole="tab"
+                          accessibilityState={{ selected: active }}
+                          onPress={() => {
+                            setSearchOpen(false);
+                            setSoundQuery('');
+                            setSoundTab(tab.id);
+                          }}
+                          style={styles.musicTab}>
+                          <Text style={[styles.musicTabLabel, active && styles.musicTabLabelActive]}>{tab.label}</Text>
+                          {active ? <View style={styles.musicTabUnderline} /> : null}
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={searchOpen ? 'Close search' : 'Search music'}
+                    onPress={() => {
+                      setSearchOpen((value) => !value);
+                      setSoundQuery('');
+                    }}
+                    style={styles.musicSearchButton}>
+                    <Ionicons name={searchOpen ? 'close' : 'search'} size={25} color={SOLID_BLACK} />
+                  </Pressable>
                 </View>
-                {maxSoundStart > 0 ? (
-                  <View style={styles.sliderRow}>
-                    <Text style={styles.sectionLabel}>Start {music.startTime.toFixed(1)}s</Text>
+                {searchOpen ? (
+                  <View style={styles.musicSearchBar}>
+                    <Ionicons name="search" size={18} color={SHEET_MUTED} />
+                    <TextInput
+                      value={soundQuery}
+                      onChangeText={setSoundQuery}
+                      placeholder="Search music and artists"
+                      placeholderTextColor={SHEET_MUTED}
+                      autoFocus
+                      autoCorrect={false}
+                      returnKeyType="search"
+                      style={styles.musicSearchInput}
+                    />
+                  </View>
+                ) : null}
+                {soundError ? <Text style={styles.musicError}>{soundError}</Text> : null}
+                <ScrollView
+                  style={styles.musicList}
+                  contentContainerStyle={styles.musicListContent}
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator>
+                  {soundLoading ? <ActivityIndicator color={SOLID_BLACK} style={styles.musicLoader} /> : null}
+                  {!soundLoading && visibleRows.length === 0 ? (
+                    <Text style={styles.musicEmpty}>
+                      {searchOpen
+                        ? soundQuery.trim()
+                          ? 'No sounds found.'
+                          : 'Type a song or artist to search.'
+                        : soundTab === 'favorites'
+                          ? 'No saved music yet.'
+                          : soundTab === 'recent'
+                            ? 'No recent music yet.'
+                            : 'No music found.'}
+                    </Text>
+                  ) : null}
+                  {visibleRows.map((track) => {
+                    const playing = previewId === track.id;
+                    const favourite = savedIds.includes(track.id);
+                    const chosen = music?.id === track.id;
+                    return (
+                      <View key={`${searchOpen ? 'search' : soundTab}-${track.id}`} style={[styles.musicRow, chosen && styles.musicRowChosen]}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Use ${track.title}`}
+                          onPress={() => chooseSound(track)}
+                          style={styles.musicArtworkButton}>
+                          {track.artworkUrl ? (
+                            <Image source={{ uri: track.artworkUrl }} style={styles.musicArtwork} contentFit="cover" />
+                          ) : (
+                            <View style={[styles.musicArtwork, styles.musicArtworkFallback]}>
+                              <Ionicons name="musical-note" size={22} color={SOLID_BLACK} />
+                            </View>
+                          )}
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`${playing ? 'Pause' : 'Play'} ${track.title}`}
+                          onPress={() => void togglePreview(track)}
+                          style={styles.musicInfo}>
+                          <View style={styles.musicTitleRow}>
+                            {playing ? <Ionicons name="stats-chart" size={14} color={SOLID_BLACK} /> : null}
+                            <Text style={styles.musicTitle} numberOfLines={1}>{track.title}</Text>
+                          </View>
+                          <Text style={styles.musicMeta} numberOfLines={1}>
+                            {track.artist} · {formatTrackTime(track.durationSec)}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={favourite ? `Remove ${track.title} from favorites` : `Save ${track.title} to favorites`}
+                          onPress={() => useMusicStore.getState().toggleSave(track.id, track)}
+                          style={styles.musicSaveButton}>
+                          <Ionicons name={favourite ? 'bookmark' : 'bookmark-outline'} size={24} color={SOLID_BLACK} />
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            ) : (
+              <ScrollView style={styles.musicList} contentContainerStyle={styles.volumePage} showsVerticalScrollIndicator>
+                <View style={styles.volumeHeader}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Back to sounds"
+                    onPress={() => setSoundView('list')}
+                    style={styles.musicSearchButton}>
+                    <Ionicons name="chevron-back" size={25} color={SOLID_BLACK} />
+                  </Pressable>
+                  <Text style={styles.volumeTitle}>Volume</Text>
+                  <View style={{ width: TOUCH }} />
+                </View>
+                {music ? (
+                  <View style={styles.volumeSelected}>
+                    <Text style={styles.musicTitle} numberOfLines={1}>{music.title}</Text>
+                    <Text style={styles.musicMeta} numberOfLines={1}>{music.artist}</Text>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Remove music" onPress={removeSound} style={styles.musicRemove}>
+                      <Text style={styles.musicRemoveText}>Remove music</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <Text style={styles.musicEmpty}>Choose a song to set its volume.</Text>
+                )}
+                <View style={styles.volumeRow}>
+                  <View style={styles.volumeLabelRow}>
+                    <Ionicons name="videocam" size={20} color={SOLID_BLACK} />
+                    <Text style={styles.volumeLabel}>Background video volume</Text>
+                    <Text style={styles.volumeValue}>{Math.round(videoVolume * 100)}%</Text>
+                  </View>
+                  <CustomSlider
+                    value={videoVolume * 100}
+                    min={0}
+                    max={100}
+                    trackColor={CHIP_GREY}
+                    fillColor={SOLID_BLACK}
+                    thumbColor={SOLID_BLACK}
+                    onChangeEnd={(value) => setVideoVolume(Math.round(value) / 100)}
+                  />
+                  {clip.type === 'photo' ? (
+                    <Text style={styles.volumeHint}>Photos have no background sound. This level is saved for reels and video stories.</Text>
+                  ) : null}
+                </View>
+                <View style={styles.volumeRow}>
+                  <View style={styles.volumeLabelRow}>
+                    <Ionicons name="musical-notes" size={20} color={SOLID_BLACK} />
+                    <Text style={styles.volumeLabel}>Music volume</Text>
+                    <Text style={styles.volumeValue}>{Math.round(musicVolume * 100)}%</Text>
+                  </View>
+                  <CustomSlider
+                    value={musicVolume * 100}
+                    min={0}
+                    max={100}
+                    trackColor={CHIP_GREY}
+                    fillColor={SOLID_BLACK}
+                    thumbColor={SOLID_BLACK}
+                    onChangeEnd={(value) => setMusicVolume(Math.round(value) / 100)}
+                  />
+                  <Text style={styles.volumeHint}>Lower one volume and raise the other to set the mix.</Text>
+                </View>
+                {music && maxSoundStart > 0 ? (
+                  <View style={styles.volumeRow}>
+                    <View style={styles.volumeLabelRow}>
+                      <Text style={styles.volumeLabel}>Music start</Text>
+                      <Text style={styles.volumeValue}>{music.startTime.toFixed(1)}s</Text>
+                    </View>
                     <CustomSlider
                       value={music.startTime}
                       min={0}
                       max={maxSoundStart}
+                      trackColor={CHIP_GREY}
+                      fillColor={SOLID_BLACK}
+                      thumbColor={SOLID_BLACK}
                       onChangeEnd={(value) => setMusic((current) => (current ? { ...current, startTime: Math.round(value * 10) / 10 } : current))}
                     />
                   </View>
                 ) : null}
-                <View style={styles.sliderRow}>
-                  <Text style={styles.sectionLabel}>Music volume {Math.round(musicVolume * 100)}</Text>
-                  <CustomSlider value={musicVolume * 100} min={0} max={100} onChangeEnd={(value) => setMusicVolume(Math.round(value) / 100)} />
-                </View>
-                <View style={styles.sliderRow}>
-                  <Text style={styles.sectionLabel}>Original volume {Math.round(videoVolume * 100)}</Text>
-                  <CustomSlider value={videoVolume * 100} min={0} max={100} onChangeEnd={(value) => setVideoVolume(Math.round(value) / 100)} />
-                </View>
-              </View>
-            ) : null}
+              </ScrollView>
+            )}
+            <View style={styles.musicFooter}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Sound"
+                accessibilityState={{ selected: soundView === 'list' }}
+                onPress={() => setSoundView('list')}
+                style={styles.musicFooterButton}>
+                <Ionicons name="musical-notes" size={25} color={SOLID_BLACK} />
+                <Text style={[styles.musicFooterLabel, soundView === 'list' && styles.musicFooterLabelActive]}>Sound</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Volume"
+                accessibilityState={{ selected: soundView === 'volume' }}
+                onPress={() => {
+                  void stopPreview();
+                  setSoundView('volume');
+                }}
+                style={styles.musicFooterButton}>
+                <Ionicons name="volume-high" size={25} color={SOLID_BLACK} />
+                <Text style={[styles.musicFooterLabel, soundView === 'volume' && styles.musicFooterLabelActive]}>Volume</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>
@@ -2283,6 +2837,32 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               />
             ))}
           </ScrollView>
+        </View>
+      ) : null}
+
+      {/* Story-only share buttons: Your Story and Close Friends. Never shown in the feed editor. */}
+      {storyMode && step === 'edit' && !drawing ? (
+        <View style={styles.storyShareBar}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Your Story"
+            onPress={() => void postStory('EVERYONE')}
+            disabled={busy}
+            style={styles.yourStoryButton}>
+            <Ionicons name="person-add-outline" size={20} color={colors.onAccent} />
+            <Text style={styles.yourStoryLabel}>Your Story</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close Friends"
+            onPress={() => void postStory('CLOSE_FRIENDS')}
+            disabled={busy}
+            style={styles.closeFriendsButton}>
+            <View style={styles.starCircle}>
+              <Ionicons name="star" size={15} color="#2ECC71" />
+            </View>
+            <Text style={styles.closeFriendsLabel}>Close Friends</Text>
+          </Pressable>
         </View>
       ) : null}
 
@@ -2419,8 +2999,14 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     publishButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     postRow: { flexDirection: 'row', gap: 8 },
     postHalf: { flex: 1 },
-    storyButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
-    storyLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '600' },
+    photoBarStory: { paddingBottom: 10 },
+    bottomStackStory: { paddingBottom: 0 },
+    storyShareBar: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingTop: 8, paddingBottom: inset.bottom + 10, backgroundColor: colors.background },
+    yourStoryButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+    yourStoryLabel: { color: colors.onAccent, fontSize: 16, fontWeight: '700' },
+    closeFriendsButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+    closeFriendsLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
+    starCircle: { width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     soundLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '600' },
 
@@ -2428,7 +3014,11 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     postWide: { minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     drawBar: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 10, backgroundColor: colors.scrim },
     drawBarFlow: { padding: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: colors.scrim },
-    photoStage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+    photoStage: { flex: 1, alignItems: 'center', justifyContent: 'center', width: '100%' },
+    photoPage: { alignItems: 'center', justifyContent: 'center' },
+    carouselDots: { position: 'absolute', bottom: 10, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 6 },
+    carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.55)' },
+    carouselDotActive: { backgroundColor: colors.accent },
     // Web: stop the browser's own pinch zoom so the two-finger gesture only resizes the photo.
     photoFrame: {
       overflow: 'hidden',
@@ -2452,6 +3042,49 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     filterThumbSelected: { borderColor: colors.accent },
     filterName: { color: colors.textMuted, fontSize: 12 },
     soundSheet: { maxHeight: '80%', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 + inset.bottom, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.surface },
+    musicScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
+    musicSheet: { height: '64%', maxHeight: '72%', minHeight: 360, borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: SOLID_WHITE, paddingTop: 8, overflow: 'hidden' },
+    musicHandle: { alignSelf: 'center', width: 44, height: 4, borderRadius: 2, backgroundColor: '#D1D1D1', marginBottom: 4 },
+    musicHeaderRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: CHIP_GREY },
+    musicTabsScroll: { flex: 1 },
+    musicTabRow: { paddingHorizontal: 16, alignItems: 'center', gap: 18 },
+    musicTab: { minHeight: TOUCH, paddingHorizontal: 2, justifyContent: 'center', alignItems: 'center' },
+    musicTabLabel: { color: SHEET_MUTED, fontSize: 17, fontWeight: '600' },
+    musicTabLabelActive: { color: SOLID_BLACK, fontWeight: '800' },
+    musicTabUnderline: { position: 'absolute', bottom: 4, height: 3, width: '100%', borderRadius: 2, backgroundColor: SOLID_BLACK },
+    musicSearchButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
+    musicSearchBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 12, minHeight: 44, borderRadius: 12, backgroundColor: CHIP_GREY },
+    musicSearchInput: { flex: 1, minHeight: 44, color: SOLID_BLACK, fontSize: 15 },
+    musicError: { color: '#D92D20', fontSize: 13, paddingHorizontal: 16, paddingTop: 8 },
+    musicLoader: { marginTop: 24 },
+    musicList: { flex: 1 },
+    musicListContent: { paddingBottom: 12 },
+    musicEmpty: { color: SHEET_MUTED, fontSize: 14, textAlign: 'center', padding: 24 },
+    musicRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8, minHeight: 64 },
+    musicRowChosen: { backgroundColor: '#F5F5F5' },
+    musicArtworkButton: { width: 52, height: 52, borderRadius: 8, overflow: 'hidden' },
+    musicArtwork: { width: 52, height: 52, borderRadius: 8, backgroundColor: CHIP_GREY },
+    musicArtworkFallback: { alignItems: 'center', justifyContent: 'center' },
+    musicInfo: { flex: 1, minHeight: TOUCH, justifyContent: 'center', gap: 3 },
+    musicTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    musicTitle: { flexShrink: 1, color: SOLID_BLACK, fontSize: 16, fontWeight: '700' },
+    musicMeta: { color: SHEET_MUTED, fontSize: 13 },
+    musicSaveButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
+    musicFooter: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: CHIP_GREY, backgroundColor: SOLID_WHITE, paddingBottom: inset.bottom + 4 },
+    musicFooterButton: { flex: 1, minHeight: TOUCH + 8, alignItems: 'center', justifyContent: 'center', gap: 4 },
+    musicFooterLabel: { color: SHEET_MUTED, fontSize: 13, fontWeight: '600' },
+    musicFooterLabelActive: { color: SOLID_BLACK, fontWeight: '800' },
+    volumePage: { paddingHorizontal: 16, paddingBottom: 24, gap: 18 },
+    volumeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    volumeTitle: { color: SOLID_BLACK, fontSize: 18, fontWeight: '800' },
+    volumeSelected: { backgroundColor: CHIP_GREY, borderRadius: radius.md, padding: 14, gap: 4 },
+    musicRemove: { alignSelf: 'flex-start', minHeight: TOUCH, justifyContent: 'center' },
+    musicRemoveText: { color: SOLID_BLACK, fontSize: 14, fontWeight: '700', textDecorationLine: 'underline' },
+    volumeRow: { gap: 8 },
+    volumeLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    volumeLabel: { flex: 1, color: SOLID_BLACK, fontSize: 15, fontWeight: '700' },
+    volumeValue: { color: SOLID_BLACK, fontSize: 14, fontWeight: '700' },
+    volumeHint: { color: SHEET_MUTED, fontSize: 12, lineHeight: 17 },
     soundList: { flexShrink: 1 },
     soundListContent: { gap: 8 },
     soundRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 6, borderRadius: radius.md },

@@ -20,11 +20,13 @@ type MusicState = {
   recentIds: string[];
   /** Track details kept for saved bookmarks so they show without a live fetch. */
   savedTracks: Record<string, AudioTrack>;
+  /** Track details for recently used music, newest first. */
+  recentTracks: Record<string, AudioTrack>;
   status: 'idle' | 'loading' | 'ready';
   byId: (id: string) => AudioTrack | undefined;
   searchTracks: (query: string) => Promise<AudioTrack[]>;
   toggleSave: (id: string, track?: AudioTrack) => void;
-  remember: (id: string) => void;
+  remember: (id: string, track?: AudioTrack) => void;
   hydrate: () => Promise<void>;
 };
 
@@ -32,6 +34,7 @@ type Library = {
   savedIds?: unknown;
   recentIds?: unknown;
   savedTracks?: unknown;
+  recentTracks?: unknown;
 };
 
 function toSavedTracks(value: unknown): Record<string, AudioTrack> | null {
@@ -54,10 +57,10 @@ function toSavedTracks(value: unknown): Record<string, AudioTrack> | null {
   return rows;
 }
 
-function persist(savedIds: string[], recentIds: string[], savedTracks: Record<string, AudioTrack>) {
-  AsyncStorage.setItem(storageKey(), JSON.stringify({ savedIds, recentIds, savedTracks })).catch(() => {});
+function persist(savedIds: string[], recentIds: string[], savedTracks: Record<string, AudioTrack>, recentTracks: Record<string, AudioTrack> = {}) {
+  AsyncStorage.setItem(storageKey(), JSON.stringify({ savedIds, recentIds, savedTracks, recentTracks })).catch(() => {});
   if (!auth?.currentUser?.uid) return;
-  void saveSetting('musicLibrary', { savedIds, recentIds, savedTracks }).catch(() => {});
+  void saveSetting('musicLibrary', { savedIds, recentIds, savedTracks, recentTracks }).catch(() => {});
 }
 
 /** New rows first; a track that already exists keeps one copy. */
@@ -77,6 +80,7 @@ export const useMusicStore = create<MusicState>((set, get) => ({
   savedIds: [],
   recentIds: [],
   savedTracks: {},
+  recentTracks: {},
   status: 'idle',
 
   hydrate: async () => {
@@ -102,15 +106,17 @@ export const useMusicStore = create<MusicState>((set, get) => ({
     const savedIds = hasRemote ? remoteLibrary!.savedIds as string[] : Array.isArray(local.savedIds) ? local.savedIds as string[] : [];
     const recentIds = hasRemote ? remoteLibrary!.recentIds as string[] : Array.isArray(local.recentIds) ? local.recentIds as string[] : [];
     const savedTracks = (hasRemote ? toSavedTracks(remoteLibrary!.savedTracks) : null) ?? toSavedTracks(local.savedTracks) ?? {};
-    if (uid && (!hasRemote || !toSavedTracks(remoteLibrary?.savedTracks))) {
-      void saveSetting('musicLibrary', { savedIds, recentIds, savedTracks }).catch(() => {});
+    const recentTracks = (hasRemote ? toSavedTracks(remoteLibrary!.recentTracks) : null) ?? toSavedTracks(local.recentTracks) ?? {};
+    if (uid && (!hasRemote || !toSavedTracks(remoteLibrary?.savedTracks) || !toSavedTracks(remoteLibrary?.recentTracks))) {
+      void saveSetting('musicLibrary', { savedIds, recentIds, savedTracks, recentTracks }).catch(() => {});
     }
     // Saved bookmarks show even when the live catalogue is slow or offline.
     set((state) => ({
       savedIds,
       recentIds,
       savedTracks,
-      tracks: mergeTracks(state.tracks, Object.values(savedTracks)),
+      recentTracks,
+      tracks: mergeTracks(state.tracks, [...Object.values(recentTracks), ...Object.values(savedTracks)]),
       status: 'ready',
     }));
     await trendingPromise;
@@ -140,19 +146,26 @@ export const useMusicStore = create<MusicState>((set, get) => ({
       savedTracks,
       tracks: !wasSaved && track ? mergeTracks(state.tracks, [track]) : state.tracks,
     });
-    persist(savedIds, state.recentIds, savedTracks);
+    persist(savedIds, state.recentIds, savedTracks, state.recentTracks);
   },
 
-  remember: (id) => {
-    const recentIds = [id, ...get().recentIds.filter((item) => item !== id)].slice(0, 8);
-    set({ recentIds });
-    persist(get().savedIds, recentIds, get().savedTracks);
+  remember: (id, track) => {
+    const state = get();
+    const recentIds = [id, ...state.recentIds.filter((item) => item !== id)].slice(0, 8);
+    const stored = track ?? state.recentTracks[id] ?? state.savedTracks[id] ?? state.tracks.find((item) => item.id === id);
+    const recentTracks = { ...state.recentTracks };
+    if (stored) recentTracks[id] = stored;
+    for (const key of Object.keys(recentTracks)) {
+      if (!recentIds.includes(key)) delete recentTracks[key];
+    }
+    set({ recentIds, recentTracks });
+    persist(state.savedIds, recentIds, state.savedTracks, recentTracks);
   },
 }));
 
 if (auth) {
   onAuthStateChanged(auth, (user) => {
-    useMusicStore.setState({ savedIds: [], recentIds: [], savedTracks: {}, status: 'idle' });
+    useMusicStore.setState({ savedIds: [], recentIds: [], savedTracks: {}, recentTracks: {}, status: 'idle' });
     if (user) void useMusicStore.getState().hydrate();
   });
 }

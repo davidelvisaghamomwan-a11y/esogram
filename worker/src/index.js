@@ -1,4 +1,4 @@
-import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts } from './ai-characters.js';
+import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
@@ -813,6 +813,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.editor_data, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
+         (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
          EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me`;
 // Each post carries its own audience. The author always sees their own post;
@@ -1127,6 +1128,7 @@ async function mapPosts(request, env, rows, viewerId) {
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
     allow_downloads: row.allow_downloads === null || row.allow_downloads === undefined ? 1 : Number(row.allow_downloads),
     like_count: Number(row.like_count ?? 0),
+    view_count: Number(row.view_count ?? 0),
     liked_by_me: Boolean(row.liked_by_me),
     saved_by_me: Boolean(row.saved_by_me),
     comments: comments.get(row.id) ?? [],
@@ -8123,6 +8125,7 @@ const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.captio
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
          (SELECT COUNT(*) FROM saves s WHERE s.post_id = p.id) AS save_count,
+         (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
          EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
     FROM posts p JOIN users u ON u.id = p.user_id
@@ -8154,7 +8157,7 @@ function mapReel(request, row) {
     comments: Number(row.comment_count ?? 0),
     saves: Number(row.save_count ?? 0),
     shares: 0,
-    views: 0,
+    views: Number(row.view_count ?? 0),
     liked_by_me: Boolean(row.liked_by_me),
     saved_by_me: Boolean(row.saved_by_me),
   };
@@ -10805,11 +10808,19 @@ async function requireAiCharacterAdmin(request, env) {
   if (!isAdmin && !isModerator) {
     throw new HttpError(403, 'staff_required', 'AI Character Studio is available only to Esogram administrators and moderators.');
   }
-  return requireUser(request, env);
+  return { ...(await requireUser(request, env)), is_admin: isAdmin };
+}
+
+async function requirePlatformAdmin(request, env) {
+  const admin = await requireAiCharacterAdmin(request, env);
+  if (!admin.is_admin) {
+    throw new HttpError(403, 'admin_required', 'Only the Esogram administrator can delete AI character profiles.');
+  }
+  return admin;
 }
 
 const ROUTES = [
-  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, generateImage: openaiCharacterImage }),
+  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, requirePlatformAdmin, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, generateImage: openaiCharacterImage }),
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
   ['GET', /^\/api\/filters\/favorites$/, favoriteFiltersRoute],
@@ -11190,7 +11201,11 @@ const ROUTES = [
 export default {
   async scheduled(_event, env) {
     await ensureSchema(env);
-    const results = await Promise.allSettled([archiveExpiredStories(env), publishDueAiCharacterPosts(env, undefined, openaiText)]);
+    const results = await Promise.allSettled([
+      archiveExpiredStories(env),
+      publishDueAiCharacterPosts(env, undefined, openaiText),
+      runAiCharacterSocialActivity(env, undefined, openaiText),
+    ]);
     const failure = results.find((result) => result.status === 'rejected');
     if (failure) throw failure.reason;
   },

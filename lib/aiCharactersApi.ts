@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import type { PickedMedia } from '@/lib/uploads';
 
 export type AiCharacter = { id: string; handle: string; name: string; bio: string; avatar_url?: string | null };
-export type ManagedAiCharacter = AiCharacter & { active: 0 | 1 };
+export type ManagedAiCharacter = AiCharacter & { active: 0 | 1; post_count?: number };
 export type AiCharacterReply = {
   id: string; post_id: string; character_id: string; body: string; created_at: string;
   author_name: string; author_handle?: string; author_avatar_url?: string | null;
@@ -68,7 +68,7 @@ export const aiCharacters = {
     );
     return { character, posts: (page.posts ?? []).filter((post) => post.media_url || post.media_urls?.length) };
   },
-  manage: () => apiRequest<{ characters: ManagedAiCharacter[] }>(adminPath),
+  manage: () => apiRequest<{ characters: ManagedAiCharacter[]; is_admin?: boolean }>(adminPath),
   posts: (character?: string, before?: string) => apiRequest<{ posts: AiCharacterEntry[]; next: string | null }>(
     `${publicPosts}?character=${encodeURIComponent(character ?? '')}&before=${encodeURIComponent(before ?? '')}`
   ),
@@ -86,6 +86,7 @@ export const aiCharacters = {
   instagramImportStep: (jobId: string) =>
     write<{ job: InstagramImportJob }>(`${adminPath}/import-instagram/${encodeURIComponent(jobId)}/step`, 'POST', {}, 120000),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
+  remove: (character: string) => write<{ ok: boolean; deleted: string }>(`${adminPath}/${encodeURIComponent(character)}`, 'DELETE'),
   publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string) =>
     withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}) }, photos, video),
   generateAndSchedule: (character: string, body: string, prompt: string, scheduledAt: string) =>

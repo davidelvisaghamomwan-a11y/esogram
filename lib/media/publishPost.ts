@@ -38,6 +38,9 @@ export type PublishPostInput = {
   tags: CreateTag[];
   location: CreateLocation | null;
   music: CreateMusic | null;
+  /** Editor mix levels, 0 to 1. */
+  videoVolume?: number;
+  musicVolume?: number;
   audience: CreateAudience;
   settings?: CreateSettings;
   /** Editor settings saved with the post (filter, drawing, cover text). */
@@ -157,8 +160,8 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
       taggedUsers: tags.map((tag) => ({ username: tag.username, x: tag.x, y: tag.y })),
       locationId: location?.id ?? undefined,
-      videoVolume: 1,
-      musicVolume: 1,
+      videoVolume: input.videoVolume ?? 1,
+      musicVolume: input.musicVolume ?? 1,
       editorData: input.editorData ?? null,
       audience: AUDIENCE_VALUE[audience],
       hideFromFeed: settings?.hideFromFeed ?? false,

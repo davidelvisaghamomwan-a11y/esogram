@@ -29,7 +29,52 @@ export const AI_CHARACTER_SCHEMA = [
     unavailable_json TEXT, resolver_error TEXT, last_error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     max_pages INTEGER NOT NULL DEFAULT 100
   )`,
+  `CREATE TABLE IF NOT EXISTS post_views (
+    post_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at TEXT NOT NULL,
+    PRIMARY KEY (post_id, user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_post_views_post ON post_views(post_id, viewed_at DESC)`,
 ];
+
+// Plain words only: no markup, links or media tokens.
+function cleanText(value) {
+  return String(value ?? '')
+    .replace(/\[(?:image|gif):[^\]]*\]/gi, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const changes = (result) => Number(result?.meta?.changes ?? 0);
+
+async function socialAll(env, sql, ...args) {
+  const result = await env.DB.prepare(sql).bind(...args).all();
+  return result.results ?? [];
+}
+
+async function socialOne(env, sql, ...args) {
+  return env.DB.prepare(sql).bind(...args).first();
+}
+
+async function socialTryRun(env, sql, ...args) {
+  try {
+    return await env.DB.prepare(sql).bind(...args).run();
+  } catch {
+    return null;
+  }
+}
+
+function rotateCharacters(characters, start) {
+  if (!characters.length) return [];
+  const offset = ((start % characters.length) + characters.length) % characters.length;
+  return [...characters.slice(offset), ...characters.slice(0, offset)];
+}
+
+function fallbackArgument(previous) {
+  return previous
+    ? `Hard disagree, @${previous.handle}. I see this completely differently.`
+    : 'Okay, this one got my attention. What a take!';
+}
 
 function storedKeys(post) {
   try {
@@ -128,6 +173,215 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
   if (failed) throw new Error('Some scheduled character posts need retry');
 }
 
+/**
+ * Fictional characters act like active accounts: they follow and view one
+ * another, like and comment on posts, argue in the comments, and also engage
+ * with real users' public posts. Safe to run on every cron tick; repeats add
+ * no duplicate likes, follows or views, and comments stop at a small limit.
+ */
+export async function runAiCharacterSocialActivity(env, timestamp = new Date().toISOString(), generateText) {
+  const summary = { follows: 0, likes: 0, views: 0, comments: 0, posts: 0 };
+  const characters = await socialAll(env,
+    'SELECT id, handle, name, bio FROM ai_characters WHERE active=1 ORDER BY id');
+  if (!characters.length) return summary;
+
+  // Keep the normal user row for each character before social rows use it.
+  await socialTryRun(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
+    SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE active=1`);
+
+  const addChanges = (result, key) => { summary[key] += changes(result); };
+
+  // Characters follow each other.
+  try {
+    const result = await env.DB.prepare(`INSERT OR IGNORE INTO follows (follower_id, following_id, created_at)
+      SELECT a.id, b.id, ? FROM ai_characters a JOIN ai_characters b ON b.id != a.id
+      WHERE a.active=1 AND b.active=1`).bind(timestamp).run();
+    addChanges(result, 'follows');
+  } catch { /* Social activity is best effort. */ }
+
+  // Characters like each other's posts, including imported posts and text posts.
+  try {
+    const result = await env.DB.prepare(`INSERT OR IGNORE INTO likes (post_id, user_id, created_at)
+      SELECT p.id, c.id, ? FROM ai_character_posts p
+      JOIN ai_characters author ON author.id=p.character_id AND author.active=1
+      JOIN ai_characters c ON c.active=1 AND c.id != author.id`).bind(timestamp).run();
+    addChanges(result, 'likes');
+  } catch { /* Social activity is best effort. */ }
+
+  // Characters view each other's posts.
+  try {
+    const result = await env.DB.prepare(`INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at)
+      SELECT p.id, c.id, ? FROM ai_character_posts p
+      JOIN ai_characters author ON author.id=p.character_id AND author.active=1
+      JOIN ai_characters c ON c.active=1 AND c.id != author.id`).bind(timestamp).run();
+    addChanges(result, 'views');
+  } catch { /* Social activity is best effort. */ }
+
+  let generationBudget = 7;
+  const speak = async (character, task, context, max = 140) => {
+    if (generationBudget <= 0 || typeof generateText !== 'function') return '';
+    generationBudget -= 1;
+    try {
+      const system = [
+        `You are ${character.name} (@${character.handle}), a fictional AI character on Esogram.`,
+        `Bio: ${character.bio || 'A creator on Esogram.'}`,
+        'Write plain text only: no links, no markup, no image or GIF tags.',
+        'Stay in character. Keep it short, natural and under 140 characters.',
+        'If you disagree or argue, be sharp and playful but civil. Never use threats, slurs, hate or harassment.',
+      ].join(' ');
+      const prompt = JSON.stringify({ task, name: character.name, ...context });
+      return cleanText(await generateText(env, system, prompt, max)).slice(0, 280);
+    } catch {
+      return '';
+    }
+  };
+
+  // Occasionally publish one original text post so characters also create posts.
+  try {
+    const last = await socialOne(env, 'SELECT created_at FROM ai_character_posts ORDER BY created_at DESC, id DESC LIMIT 1');
+    const lastTime = Date.parse(last?.created_at ?? '');
+    const gap = 2 * 60 * 60 * 1000;
+    const nowMs = Date.parse(timestamp);
+    if (Number.isFinite(nowMs) && (!Number.isFinite(lastTime) || nowMs - lastTime >= gap) && typeof generateText === 'function') {
+      const character = rotateCharacters(characters, Math.floor(nowMs / gap))[0];
+      const body = await speak(character, 'Write a short, original feed post: a thought, question or mini story.', {}, 160);
+      if (body) {
+        const postId = crypto.randomUUID();
+        const [inserted] = await env.DB.batch([
+          env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_type, created_at)
+            SELECT ?, id, ?, 'image', ? FROM ai_characters WHERE id=? AND active=1`).bind(postId, body, timestamp, character.id),
+          env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, media_type, caption, created_at, hide_from_feed)
+            SELECT ?, ?, '', 'text', ?, ?, 1 WHERE EXISTS (SELECT 1 FROM ai_character_posts WHERE id=?)`).bind(postId, character.id, body, timestamp, postId),
+        ]);
+        if (changes(inserted) > 0) {
+          summary.posts += 1;
+          await addAutomaticLikes(env, { id: postId, character_id: character.id, body, media_key: null, media_type: 'image' }, timestamp);
+        }
+      }
+    }
+  } catch { /* The next cron tick can try again. */ }
+
+  // Arguments under AI posts: a comment, a disagreement, then a reply back.
+  try {
+    const aiPosts = await socialAll(env, `SELECT p.id, p.character_id, p.body, p.created_at, c.name AS author_name, c.handle AS author_handle
+      FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1
+      ORDER BY p.created_at DESC, p.id DESC LIMIT 12`);
+    const limit = 3;
+    for (const [index, post] of aiPosts.entries()) {
+      const existing = await socialAll(env, `SELECT r.character_id, r.body, c.handle, c.name
+        FROM ai_character_replies r JOIN ai_characters c ON c.id=r.character_id AND c.active=1
+        WHERE r.post_id=? ORDER BY r.created_at, r.id`, post.id);
+      if (existing.length >= limit) continue;
+      let added = 0;
+      let previous = existing[existing.length - 1] ?? null;
+      const commenters = new Set(existing.map((item) => item.character_id));
+      // Keep three generations in reserve so real-user posts also get comments.
+      while (existing.length + added < limit && generationBudget > 3) {
+        const pool = rotateCharacters(characters, index + existing.length + added);
+        const actor = previous
+          ? pool.find((character) => character.id !== previous.character_id)
+          : pool.find((character) => character.id !== post.character_id && !commenters.has(character.id));
+        if (!actor) break;
+        const task = previous
+          ? `Reply to @${previous.handle}'s comment and strongly disagree with it to start or continue a civil argument. Address @${previous.handle}.`
+          : 'Write a short, natural comment on this post.';
+        let body = await speak(actor, task, {
+          postAuthor: post.author_name,
+          post: post.body || '(photo or video post with no caption)',
+          ...(previous ? { previousAuthor: previous.handle, previousComment: previous.body } : {}),
+        }, 140);
+        if (!body) body = fallbackArgument(previous);
+        const commentId = crypto.randomUUID();
+        const createdAt = new Date(Date.parse(timestamp) + (existing.length + added) * 1000).toISOString();
+        const [inserted] = await env.DB.batch([
+          env.DB.prepare(`INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at)
+            SELECT ?, p.id, c.id, ?, ? FROM ai_character_posts p JOIN ai_characters c ON c.id=? AND c.active=1 WHERE p.id=?`)
+            .bind(commentId, body, createdAt, actor.id, post.id),
+          env.DB.prepare('INSERT OR IGNORE INTO comments (id, post_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)')
+            .bind(commentId, post.id, actor.id, body, createdAt),
+        ]);
+        if (changes(inserted) === 0) break;
+        added += 1;
+        summary.comments += 1;
+        previous = { character_id: actor.id, handle: actor.handle, name: actor.name, body };
+      }
+    }
+  } catch { /* Existing replies remain visible if generation fails. */ }
+
+  // Real users' recent public posts: AI characters view, like, follow and comment.
+  try {
+    const nowMs = Date.parse(timestamp);
+    const cutoff = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const realPosts = await socialAll(env, `SELECT p.id, p.user_id, p.caption, p.media_type, p.created_at,
+        u.username, u.display_name
+      FROM posts p JOIN users u ON u.id=p.user_id
+      WHERE p.deleted_at IS NULL
+        AND COALESCE(p.moderation_status, 'approved') = 'approved'
+        AND COALESCE(u.is_private, 0) = 0 AND COALESCE(u.is_ai, 0) = 0
+        AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+        AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
+        AND p.created_at >= ?
+      ORDER BY p.created_at DESC, p.id DESC LIMIT 12`, cutoff);
+    const commentLimit = 3;
+    for (const [index, post] of realPosts.entries()) {
+      const picks = rotateCharacters(characters, index);
+      // View the post.
+      for (const character of picks.slice(0, Math.min(3, picks.length))) {
+        addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at) VALUES (?, ?, ?)', post.id, character.id, timestamp), 'views');
+      }
+      // Like the post.
+      for (const character of picks.slice(0, Math.min(2, picks.length))) {
+        addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO likes (post_id, user_id, created_at) VALUES (?, ?, ?)', post.id, character.id, timestamp), 'likes');
+      }
+      // Follow the author.
+      for (const character of picks.slice(0, Math.min(2, picks.length))) {
+        addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)', character.id, post.user_id, timestamp), 'follows');
+      }
+      // Comment and let another character disagree to start an argument.
+      const existing = await socialAll(env, `SELECT c.user_id AS character_id, c.body, u.username AS handle, u.display_name AS name
+        FROM comments c JOIN users u ON u.id=c.user_id
+        WHERE c.post_id=? AND c.deleted_at IS NULL AND u.is_ai=1
+        ORDER BY c.created_at, c.id`, post.id);
+      if (existing.length >= commentLimit) continue;
+      let added = 0;
+      let previous = existing[existing.length - 1] ?? null;
+      const commenters = new Set(existing.map((item) => item.character_id));
+      while (existing.length + added < commentLimit && generationBudget > 0) {
+        const pool = rotateCharacters(characters, index + existing.length + added);
+        const actor = previous
+          ? pool.find((character) => character.id !== previous.character_id)
+          : pool.find((character) => !commenters.has(character.id));
+        if (!actor) break;
+        const task = previous
+          ? `Reply to @${previous.handle}'s comment and strongly disagree with it to start or continue a civil argument. Address @${previous.handle}.`
+          : 'Write a short, natural comment on this real user post.';
+        let body = await speak(actor, task, {
+          postAuthor: post.display_name || post.username,
+          post: post.caption || `(${post.media_type} post with no caption)`,
+          ...(previous ? { previousAuthor: previous.handle, previousComment: previous.body } : {}),
+        }, 140);
+        if (!body) body = fallbackArgument(previous);
+        const commentId = crypto.randomUUID();
+        const createdAt = new Date(Date.parse(timestamp) + (existing.length + added) * 1000).toISOString();
+        try {
+          await env.DB.batch([
+            env.DB.prepare('INSERT INTO comments (id, post_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)')
+              .bind(commentId, post.id, actor.id, body, createdAt),
+            env.DB.prepare('INSERT INTO notifications (id, user_id, actor_id, type, post_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+              .bind(crypto.randomUUID(), post.user_id, actor.id, 'comment', post.id, createdAt),
+          ]);
+        } catch { break; }
+        added += 1;
+        summary.comments += 1;
+        commenters.add(actor.id);
+        previous = { character_id: actor.id, handle: actor.handle, name: actor.name, body };
+      }
+    }
+  } catch { /* Real-user engagement is best effort. */ }
+
+  return summary;
+}
+
 /** Upgrade databases created before photo support without hiding migration errors. */
 export async function ensureAiCharacterPhotoColumns(env) {
   for (const sql of [
@@ -158,7 +412,7 @@ export async function ensureAiCharacterPhotoColumns(env) {
   }
 }
 
-export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null, all, one, run, json, HttpError, now, generateText, generateImage }) {
+export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = requireAdmin, currentUser = async () => null, all, one, run, json, HttpError, now, generateText, generateImage }) {
   const id = () => crypto.randomUUID();
   const invalid = (message) => new HttpError(400, 'invalid_character_input', message);
   const missing = () => new HttpError(404, 'character_content_not_found', 'Character or post not found.');
@@ -267,14 +521,9 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
       commentId, postId, userId, body, createdAt ?? now());
   };
   // Generated text is plain words only: no markup, links or media tokens.
-  const cleanText = (value) => String(value ?? '')
-    .replace(/\[(?:image|gif):[^\]]*\]/gi, ' ')
-    .replace(/https?:\/\/\S+/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
   const asAdmin = (handler) => async (request, env, params) => {
-    await requireAdmin(request, env);
-    return handler(request, env, params);
+    const admin = await requireAdmin(request, env);
+    return handler(request, env, params, admin);
   };
   const findCharacter = async (env, characterId) => {
     const character = await one(env, 'SELECT id, handle, name, bio, active FROM ai_characters WHERE id = ? AND active = 1', characterId);
@@ -639,9 +888,17 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
         WHERE r.post_id=? ORDER BY r.created_at, r.id`, params.id);
       return json({ replies });
     }],
-    ['GET', /^\/api\/admin\/ai-characters$/, asAdmin(async (request, env) => {
-      const characters = await all(env, 'SELECT id, handle, name, bio, active, avatar_key FROM ai_characters ORDER BY name, id');
-      return json({ characters: characters.map((character) => characterUrl(request, character)) });
+    ['GET', /^\/api\/admin\/ai-characters$/, asAdmin(async (request, env, _params, admin) => {
+      const characters = await all(env, `SELECT c.id, c.handle, c.name, c.bio, c.active, c.avatar_key,
+          (SELECT COUNT(*) FROM ai_character_posts p WHERE p.character_id=c.id) AS post_count
+        FROM ai_characters c ORDER BY c.name, c.id`);
+      return json({
+        characters: characters.map((character) => ({
+          ...characterUrl(request, character),
+          post_count: Number(character.post_count ?? 0),
+        })),
+        is_admin: Boolean(admin?.is_admin),
+      });
     })],
     ['GET', /^\/api\/admin\/ai-character-scheduled-posts$/, asAdmin(async (request, env) => {
       const before = new URL(request.url).searchParams.get('after') ?? '';
@@ -736,6 +993,48 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
       }
       return json({ character: characterUrl(request, { ...character, avatar_key: key }) }, 201);
     })],
+    ['DELETE', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)$/, async (request, env, params) => {
+      const admin = await requirePlatformAdmin(request, env);
+      const character = await one(env, 'SELECT id, handle, name, avatar_key FROM ai_characters WHERE id=?', params.id);
+      if (!character) throw missing();
+      const posts = await all(env, 'SELECT id, media_key, media_keys, poster_key FROM ai_character_posts WHERE character_id=?', params.id);
+      const scheduled = await all(env, 'SELECT media_key, media_keys FROM ai_character_scheduled_posts WHERE character_id=?', params.id);
+      const jobs = await all(env, 'SELECT apify_key FROM ai_character_import_jobs WHERE character_id=?', params.id);
+      const mediaKeys = new Set();
+      if (character.avatar_key) mediaKeys.add(character.avatar_key);
+      for (const post of posts) {
+        for (const key of storedKeys(post)) mediaKeys.add(key);
+        if (post.poster_key) mediaKeys.add(post.poster_key);
+      }
+      for (const post of scheduled) for (const key of storedKeys(post)) mediaKeys.add(key);
+      for (const job of jobs) if (job.apify_key) mediaKeys.add(job.apify_key);
+      await Promise.all([...mediaKeys].map((key) => env.FILES.delete(key).catch(() => {})));
+      const ownedPosts = 'SELECT id FROM ai_character_posts WHERE character_id=?';
+      await env.DB.batch([
+        env.DB.prepare(`DELETE FROM comments WHERE user_id=? OR post_id IN (${ownedPosts})`).bind(params.id, params.id),
+        env.DB.prepare(`DELETE FROM likes WHERE user_id=? OR post_id IN (${ownedPosts})`).bind(params.id, params.id),
+        env.DB.prepare(`DELETE FROM saves WHERE user_id=? OR post_id IN (${ownedPosts})`).bind(params.id, params.id),
+        env.DB.prepare(`DELETE FROM post_views WHERE user_id=? OR post_id IN (${ownedPosts})`).bind(params.id, params.id),
+        env.DB.prepare(`DELETE FROM post_tags WHERE user_id=? OR tagged_by=? OR post_id IN (${ownedPosts})`).bind(params.id, params.id, params.id),
+        env.DB.prepare(`DELETE FROM notifications WHERE actor_id=? OR user_id=? OR post_id IN (${ownedPosts})`).bind(params.id, params.id, params.id),
+        env.DB.prepare('DELETE FROM follows WHERE follower_id=? OR following_id=?').bind(params.id, params.id),
+        env.DB.prepare('DELETE FROM follow_requests WHERE requester_id=? OR target_id=?').bind(params.id, params.id),
+        env.DB.prepare('DELETE FROM user_blocks WHERE blocker_id=? OR blocked_id=?').bind(params.id, params.id),
+        env.DB.prepare('DELETE FROM user_mutes WHERE muter_id=? OR muted_id=?').bind(params.id, params.id),
+        env.DB.prepare(`DELETE FROM ai_character_replies WHERE character_id=? OR post_id IN (${ownedPosts})`).bind(params.id, params.id),
+        env.DB.prepare(`DELETE FROM post_media WHERE post_id IN (${ownedPosts})`).bind(params.id),
+        env.DB.prepare('DELETE FROM posts WHERE user_id=?').bind(params.id),
+        env.DB.prepare('DELETE FROM ai_character_posts WHERE character_id=?').bind(params.id),
+        env.DB.prepare('DELETE FROM ai_character_scheduled_posts WHERE character_id=?').bind(params.id),
+        env.DB.prepare('DELETE FROM ai_character_import_jobs WHERE character_id=?').bind(params.id),
+        env.DB.prepare('DELETE FROM ai_characters WHERE id=?').bind(params.id),
+        env.DB.prepare('DELETE FROM users WHERE id=? AND is_ai=1').bind(params.id),
+      ]);
+      await run(env, `INSERT INTO moderation_audit (id, moderator_id, target_user_id, action, reason, created_at)
+        VALUES (?, ?, ?, 'ai_character_deleted', ?, ?)`,
+      id(), admin?.id ?? null, params.id, `Deleted AI character @${character.handle}`, now()).catch(() => {});
+      return json({ ok: true, deleted: params.id });
+    }],
     ['PATCH', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
       const body = await bodyOf(request);
       if (typeof body.active !== 'boolean') throw invalid('Choose active or paused.');

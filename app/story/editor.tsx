@@ -1,2 +1,2 @@
-/** Story editor route; the screen is shared with the create flow. */
-export { default } from '@/src/screens/StoryEditor';
+/** Story editor route; uses the same TikTok-style editor as the plus button, in story mode. */
+export { default } from '@/src/screens/StoryEditorCanvas';

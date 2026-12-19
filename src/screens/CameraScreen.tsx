@@ -411,6 +411,15 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   /** Next: open the editor with the canvas media for music, volume and share. */
   const goEditor = () => {
     if (!canvasMedia) return;
+    if (cameraMode === 'Story') {
+      const query = [
+        `uri=${encodeURIComponent(canvasMedia.uri)}`,
+        `kind=${canvasMedia.type}`,
+        `duration=${Math.round((canvasMedia.type === 'video' ? canvasMedia.duration || 15 : 5) * 1000)}`,
+      ].join('&');
+      router.replace(`/story/editor?${query}` as never);
+      return;
+    }
     const asset: MediaAsset = {
       id: `camera-${Date.now()}`,
       uri: canvasMedia.uri,
@@ -718,13 +727,15 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           <View style={styles.canvasActions}>
             <Text style={styles.canvasHint}>Ready to edit · add music and set volume next</Text>
             <View style={styles.canvasButtons}>
-              <TouchableOpacity
-                style={styles.removeBtn}
-                onPress={() => void goStory()}
-                accessibilityRole="button"
-                accessibilityLabel="Your Story, publish now">
-                <Text style={styles.removeText}>Your Story</Text>
-              </TouchableOpacity>
+              {cameraMode === 'Story' ? (
+                <TouchableOpacity
+                  style={styles.removeBtn}
+                  onPress={() => void goStory()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Your Story, publish now">
+                  <Text style={styles.removeText}>Your Story</Text>
+                </TouchableOpacity>
+              ) : null}
               <TouchableOpacity
                 style={styles.nextBtn}
                 onPress={goEditor}
