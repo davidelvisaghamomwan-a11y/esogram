@@ -122,6 +122,21 @@ export default function AiCharactersScreen() {
         style={[styles.input, multiline && styles.multiline, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]} />
     );
   }
+  function instagramImportPayload() {
+    return instagramMedia.map((entry) => ({
+      type: entry.type, url: entry.url,
+      sourceUrl: entry.postUrl || `https://www.instagram.com/${entry.mediaType === 'reel' ? 'reel' : 'p'}/${entry.shortcode}/`,
+      shortcode: entry.shortcode, caption: entry.caption, mediaType: entry.mediaType,
+    })).filter((entry) => typeof entry.url === 'string').slice(0, 30);
+  }
+  async function importInstagramIntoCharacter(characterId: string, characterName: string) {
+    if (!instagramProfile || !instagramOwnershipConfirmed) throw new Error('Import a public profile and confirm you have permission first.');
+    const result = await aiCharacters.importInstagram(characterId, {
+      permissionConfirmed: true, avatarUrl: instagramProfile.avatar, media: instagramImportPayload(),
+    });
+    setNotice(`Imported ${result.imported} photo/video item(s)${result.avatarImported ? ' and the profile picture' : ''} into ${characterName}.${result.failed ? ` ${result.failed} item(s) could not be imported.` : ''}`);
+    await load(filter);
+  }
   async function importInstagramProfile() {
     const match = instagramUrl.trim().match(/(?:instagram\.com\/)([A-Za-z0-9._]{1,30})/i);
     const username = match?.[1]?.replace(/^@+/, '');
@@ -342,14 +357,13 @@ export default function AiCharactersScreen() {
               const { character } = await aiCharacters.create({ name, handle, bio }, avatar);
               let importSummary = '';
               if (instagramProfile && instagramOwnershipConfirmed) {
-                const importable = instagramMedia.map((entry) => ({
-                  type: entry.type, url: entry.url, sourceUrl: entry.postUrl || `https://www.instagram.com/p/${entry.shortcode}/`,
-                  shortcode: entry.shortcode, caption: entry.caption, mediaType: entry.mediaType,
-                })).filter((entry) => typeof entry.url === 'string').slice(0, 30);
                 const result = await aiCharacters.importInstagram(character.id, {
-                  permissionConfirmed: true, avatarUrl: instagramProfile.avatar, media: importable,
+                  permissionConfirmed: true, avatarUrl: instagramProfile.avatar, media: instagramImportPayload(),
                 });
-                importSummary = ` Instagram import stored ${result.imported} media items${result.avatarImported ? ' and the profile picture' : ''} in Esogram.`;
+                importSummary = ` Instagram import stored ${result.imported} media items${result.avatarImported ? ' and the profile picture' : ''} in Esogram.${result.failed ? ` ${result.failed} item(s) failed.` : ''}`;
+                if (instagramMedia.length > 0 && result.imported === 0 && !result.avatarImported) {
+                  throw new Error(`The character was created, but Instagram media import failed. ${result.failures?.[0]?.message || 'No media could be stored.'}`);
+                }
               }
               setInstagramProfile(null); setInstagramMedia([]); setInstagramUrl(''); setInstagramOwnershipConfirmed(false);
               setName(''); setBio(''); setHandle(''); setConcept(''); setAvatar(null);
@@ -361,6 +375,7 @@ export default function AiCharactersScreen() {
             {managed.map((character) => (
               <View key={character.id} style={styles.row}>
                 <Text style={[styles.grow, { color: theme.text }]}>{character.name} · {character.active ? 'Active' : 'Paused'}</Text>
+                {instagramProfile ? <View>{button(`Import into ${character.name}`, () => void perform(() => importInstagramIntoCharacter(character.id, character.name)), !instagramOwnershipConfirmed || !character.active)}</View> : null}
                 {button(character.active ? `Pause ${character.name}` : `Resume ${character.name}`, () => void perform(async () => {
                   await aiCharacters.setActive(character.id, !character.active);
                   if (actor === character.id) resetComposer();
