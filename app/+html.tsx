@@ -60,8 +60,7 @@ export default function Root({ children }: { children: ReactNode }) {
         <meta property="og:title" content="Esogram — Share More. Connect Better." />
         <meta property="og:description" content={description} />
         <meta property="og:url" content="https://esogram.com/" />
-        <meta property="og:image" content="https://esogram.com/og-image.png" />
-        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:card" content="summary" />
         <meta name="twitter:title" content="Esogram — Share More. Connect Better." />
         <meta name="twitter:description" content={description} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
