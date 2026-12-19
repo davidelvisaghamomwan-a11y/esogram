@@ -44,15 +44,50 @@ export function getMobileAds(): AdsModule | null {
 }
 
 /** Starts the SDK once. Safe to call on every mount. */
+let initialization: Promise<boolean> | null = null;
+
+/** Collect the current EEA/UK consent choice before the SDK requests ads. */
 export async function initializeMobileAds(): Promise<boolean> {
-  const ads = getMobileAds();
-  if (!ads?.default) return false;
-  try {
-    await ads.default().initialize();
-    return true;
-  } catch {
-    return false;
-  }
+  if (initialization) return initialization;
+  initialization = (async () => {
+    const ads = getMobileAds() as (AdsModule & {
+      AdsConsent?: {
+        gatherConsent?: () => Promise<{ canRequestAds?: boolean }>;
+        getConsentInfo?: () => Promise<{ canRequestAds?: boolean }>;
+      };
+    }) | null;
+    if (!ads?.default) return false;
+
+    const consent = ads.AdsConsent;
+    let canRequestAds = false;
+    try {
+      if (consent?.gatherConsent) {
+        const result = await consent.gatherConsent();
+        canRequestAds = Boolean(result?.canRequestAds);
+      } else if (consent?.getConsentInfo) {
+        const result = await consent.getConsentInfo();
+        canRequestAds = Boolean(result?.canRequestAds);
+      }
+    } catch {
+      // UMP can fail to refresh while offline. A valid prior-session choice
+      // may still permit ads, but never bypass the consent gate.
+      try {
+        const previous = await consent?.getConsentInfo?.();
+        canRequestAds = Boolean(previous?.canRequestAds);
+      } catch {
+        canRequestAds = false;
+      }
+    }
+    if (!canRequestAds) return false;
+
+    try {
+      await ads.default().initialize();
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  return initialization;
 }
 
 export function hasNativeAds(): boolean {
