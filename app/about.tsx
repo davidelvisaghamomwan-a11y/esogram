@@ -29,7 +29,7 @@ export default function AboutEsogram() {
         ))}
 
         <View style={styles.ownerCard}>
-          <Text style={styles.ownerLabel}>FOUNDER & OWNER</Text>
+          <Text style={styles.ownerLabel}>OWNER</Text>
           <Text style={styles.ownerName}>David Elvis Aghamomwan</Text>
           <Text style={styles.detail}>
             Esogram is owned by David Elvis Aghamomwan.
