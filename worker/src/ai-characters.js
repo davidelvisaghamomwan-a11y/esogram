@@ -1150,9 +1150,9 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const { body: input, files, videos } = await inputOf(request);
       const isVideo = videos.length === 1;
       const hasMedia = files.length > 0 || isVideo;
-      if (!hasMedia) throw new HttpError(422, 'media_required', 'AI character posts need a photo or video.');
       const body = typeof input.body === 'string' && !input.body.trim() ? '' : text(input.body, 500, 'Post');
       const scheduledAt = Object.prototype.hasOwnProperty.call(input, 'scheduledAt') ? scheduledTime(input.scheduledAt) : null;
+      if (!hasMedia) throw new HttpError(422, 'media_required', 'AI character posts need a photo or video.');
       await findCharacter(env, params.id);
       const postId = id();
       const keys = [];

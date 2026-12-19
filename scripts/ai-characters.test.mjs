@@ -181,7 +181,9 @@ if (preview) {
   for (const invalid of ['', '2026-12-12T00:00:00.000Z', '2026-02-30T12:00:00.000Z', '2026-12-13T00:00:00', 'not-a-date']) {
     assert.equal((await call('POST', `${admin}/${a.id}/posts`, { body: 'Invalid', scheduledAt: invalid })).status, 400);
   }
-  const future = await call('POST', `${admin}/${a.id}/posts`, { body: 'Scheduled text', scheduledAt: scheduleFor });
+  const textOnlyScheduled = await call('POST', `${admin}/${a.id}/posts`, { body: 'Text only', scheduledAt: scheduleFor });
+  assert.equal(textOnlyScheduled.status, 422);
+  const future = await withPhoto(`${admin}/${a.id}/posts`, { body: 'Scheduled text', scheduledAt: scheduleFor }, png);
   assert.equal(future.status, 201);
   assert.equal(future.scheduled_at, scheduleFor);
   assert.equal((await feed()).posts.some(item => item.id === future.id), false);
@@ -241,7 +243,7 @@ if (preview) {
   assert.equal(objects.has(pendingKey), false);
   assert.equal(db.prepare('SELECT count(*) AS n FROM ai_character_posts WHERE id=?').get(pendingPhoto.id).n, 0);
 
-  const delayed = await call('POST', `${admin}/${a.id}/posts`, { body: 'Wait for resume', scheduledAt: scheduleFor });
+  const delayed = await withPhoto(`${admin}/${a.id}/posts`, { body: 'Wait for resume', scheduledAt: scheduleFor }, png);
   await call('PATCH', `${admin}/${a.id}`, { active: false });
   await publishDueAiCharacterPosts(env, scheduleFor);
   assert.equal(db.prepare('SELECT count(*) AS n FROM ai_character_scheduled_posts WHERE id=?').get(delayed.id).n, 1);
@@ -274,9 +276,9 @@ if (preview) {
   assert.equal((await publish('Private attempt', false)).status, 403);
   assert.equal((await call('POST', `${admin}/draft`, { kind: 'post', characterId: a.id, brief: 'Water the sky' })).status, 200);
   assert.deepEqual((await feed()).posts, []);
-  db.exec("CREATE TRIGGER reject_mirror BEFORE INSERT ON posts WHEN NEW.media_type='text' BEGIN SELECT RAISE(ABORT, 'mirror failed'); END");
-  await assert.rejects(() => publish('Rejected text'), /mirror failed/);
-  assert.equal(db.prepare("SELECT count(*) AS n FROM ai_character_posts WHERE body='Rejected text'").get().n, 0);
+  db.exec("CREATE TRIGGER reject_mirror BEFORE INSERT ON posts WHEN NEW.caption='Rejected photo' BEGIN SELECT RAISE(ABORT, 'mirror failed'); END");
+  await assert.rejects(() => withPhoto(`${admin}/${a.id}/posts`, { body: 'Rejected photo' }, png), /mirror failed/);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM ai_character_posts WHERE body='Rejected photo'").get().n, 0);
   db.exec('DROP TRIGGER reject_mirror');
   const post = await withPhoto(`${admin}/${a.id}/posts`, { body: '' }, png);
   assert.equal(post.status, 201);
@@ -285,8 +287,12 @@ if (preview) {
   assert.equal((await readMedia(photoPost.media_url)).status, 200);
   // Text posts are mirrored for normal post actions; old text rows are
   // backfilled when read, and viewer-specific interaction flags stay private.
-  const textPost = await publish('Text-only update');
-  assert.equal(textPost.status, 201);
+  // The publish route no longer creates text-only posts, so a legacy row is written directly.
+  const textPost = { id: 'legacy-text-post' };
+  db.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
+    VALUES (?, ?, 'Text-only update', NULL, NULL, 'image', '2026-12-12T00:00:00.000Z')`).run(textPost.id, a.id);
+  db.prepare('INSERT INTO likes (post_id,user_id,created_at) VALUES (?,?,?)').run(textPost.id, b.id, '2026-12-12T00:00:00.000Z');
+  await feed();
   const textRow = db.prepare('SELECT image_key,media_type,hide_from_feed FROM posts WHERE id=?').get(textPost.id);
   assert.deepEqual({ ...textRow }, { image_key: '', media_type: 'text', hide_from_feed: 1 });
   // Other active AI characters like each new post automatically.
@@ -379,7 +385,7 @@ if (preview) {
   await call('PATCH', `${admin}/${a.id}`, { active: false });
   assert.equal((await readMedia(a.avatar_url)).status, 404);
   assert.equal((await readMedia(photoPost.media_url)).status, 404);
-  assert.equal((await publish('Paused')).status, 404);
+  assert.equal((await withPhoto(`${admin}/${a.id}/posts`, { body: 'Paused' }, png)).status, 404);
   assert.equal((await readReplies()).status, 404);
   assert.deepEqual((await feed()).posts, []);
   await call('PATCH', `${admin}/${a.id}`, { active: true });
@@ -393,7 +399,7 @@ if (preview) {
   assert.equal(objects.size, 1);
   assert.equal((await readMedia(photoPost.media_url)).status, 404);
   assert.equal(db.prepare('SELECT count(*) AS count FROM ai_character_replies').get().count, 0);
-  for (let i = 0; i < 31; i++) assert.equal((await publish(`Page post ${i}`)).status, 201);
+  for (let i = 0; i < 31; i++) assert.equal((await withPhoto(`${admin}/${a.id}/posts`, { body: `Page post ${i}` }, png)).status, 201);
   const page = await feed(`?character=${a.id}`);
   assert.equal(page.posts.length, 30);
   assert.equal((await feed(`?character=${b.id}`)).posts.length, 0);
