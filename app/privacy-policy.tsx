@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
   intro: { color: '#454b5a', fontSize: 16, lineHeight: 26 },
   document: { width: '100%', maxWidth: 880, backgroundColor: '#ffffff', borderRadius: 18, paddingHorizontal: 22, paddingVertical: 26, borderWidth: 1, borderColor: '#e8eaf0' },
   section: { marginBottom: 24 },
-  heading: { color: '#202333', fontSize: 18, lineHeight: 25, fontWeight: '750', marginBottom: 9 },
+  heading: { color: '#202333', fontSize: 18, lineHeight: 25, fontWeight: '700', marginBottom: 9 },
   paragraph: { color: '#4b5262', fontSize: 14, lineHeight: 23, marginBottom: 10 },
   footer: { borderTopWidth: 1, borderTopColor: '#eceef3', paddingTop: 18, marginTop: 2 },
   footerText: { color: '#7b8291', fontSize: 12, marginBottom: 6 },
