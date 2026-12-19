@@ -109,12 +109,11 @@ const TIME_SPEEDS = [0.3, 0.5, 1, 2, 3];
 const TRANSITIONS: { id: string; label: string }[] = [{ id: 'none', label: 'None' }];
 
 /** The edit tabs under the timeline, in TikTok's order. Only Visual has tools so far. */
-type EditTab = 'visual' | 'sticker' | 'trans' | 'split' | 'time';
+type EditTab = 'trim' | 'split' | 'trans' | 'time';
 const EDIT_TABS: { id: EditTab; label: string }[] = [
-  { id: 'visual', label: 'Visual' },
-  { id: 'sticker', label: 'Sticker' },
-  { id: 'trans', label: 'Trans' },
+  { id: 'trim', label: 'Trim' },
   { id: 'split', label: 'Split' },
+  { id: 'trans', label: 'Trans' },
   { id: 'time', label: 'Time' },
 ];
 type Layer = { color: string; opacity: number } | null;
@@ -373,7 +372,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const activeStroke = useRef<DrawStroke | null>(null);
   const [filterTab, setFilterTab] = useState<FilterTab>('Portrait');
   const [effectId, setEffectId] = useState('normal');
-  const [editTab, setEditTab] = useState<EditTab>('visual');
+  const [editTab, setEditTab] = useState<EditTab>('trim');
+  const [moreOpen, setMoreOpen] = useState(false);
   const [transitionId, setTransitionId] = useState('none');
   const [coverOpen, setCoverOpen] = useState(false);
   const [cover, setCover] = useState<CoverChoice>(null);
@@ -1314,7 +1314,18 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         ) : (
           <Text style={styles.duration}>{totalSeconds.toFixed(1)}s</Text>
         )}
-        <View style={styles.topSpacer} />
+        {step === 'edit' ? (
+          <View style={styles.topActions}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Save draft" onPress={saveDraft} disabled={busy} style={styles.iconButton}>
+              <Text style={styles.iconLabel}>⤓</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Publish" onPress={goNext} disabled={busy} style={styles.publishButton}>
+              <Text style={styles.postLabel}>Publish</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.topSpacer} />
+        )}
       </View>
       ) : null}
 
@@ -1325,27 +1336,35 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <RailButton label="Stickers" icon="☺" accessibilityLabel="Add sticker" selected={panel === 'stickers'} disabled={busy} onPress={() => setPanel(panel === 'stickers' ? null : 'stickers')} />
           <RailButton label="Filters" icon="◎" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
           <RailButton label="Effects" icon="✦" accessibilityLabel="Effects" selected={panel === 'effects'} disabled={busy} onPress={() => setPanel(panel === 'effects' ? null : 'effects')} />
-          <RailButton label="Draw" icon="✎" accessibilityLabel="Draw" selected={drawing} disabled={busy} onPress={startDrawing} />
-          <RailButton label="Cover" icon="▣" accessibilityLabel="Cover" selected={coverOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setCoverOpen(true); }} />
-          <RailButton
-            label="Voiceover"
-            icon="🎙"
-            accessibilityLabel="Voiceover"
-            selected={voiceOpen}
-            disabled={busy}
-            onPress={() => {
-              setPanel(null);
-              setSelection(null);
-              voiceSnapshot.current = { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume };
-              setVoiceOpen(true);
-            }}
-          />
-          <RailButton label="Captions" icon="CC" accessibilityLabel="Captions" selected={captionsOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
-          {clip.type === 'video' ? <RailButton label="Speed" icon={`${speed}x`} accessibilityLabel="Playback speed" disabled={busy} onPress={cycleSpeed} /> : null}
-          {clip.type === 'video' ? <RailButton label="Split" icon="⌇" accessibilityLabel="Split clip" disabled={busy} onPress={split} /> : null}
-          <RailButton label="Delete" icon="🗑" accessibilityLabel="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
+          <RailButton label="More" icon="⋯" accessibilityLabel="More tools" selected={moreOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setMoreOpen(true); }} />
         </View>
       ) : null}
+
+      {/* More: Draw, Cover, Voiceover, Captions and Speed. Tap outside the sheet to close it. */}
+      <Modal visible={moreOpen && step === 'edit' && !drawing} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)}>
+        <View style={styles.sheetScrim}>
+          <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Close more tools" onPress={() => setMoreOpen(false)} />
+          <View style={styles.soundSheet}>
+            <View style={styles.visualPanel}>
+              <ToolButton label="Draw" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
+              <ToolButton label="Cover" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCoverOpen(true); }} />
+              <ToolButton
+                label="Voiceover"
+                disabled={busy}
+                onPress={() => {
+                  setMoreOpen(false);
+                  setPanel(null);
+                  setSelection(null);
+                  voiceSnapshot.current = { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume };
+                  setVoiceOpen(true);
+                }}
+              />
+              <ToolButton label="Captions" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
+              {clip.type === 'video' ? <ToolButton label={`Speed ${speed}x`} disabled={busy} onPress={cycleSpeed} /> : null}
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Bottom panel: editing tools on the edit step, caption and audience on the post step. */}
       {drawing ? (
@@ -1499,52 +1518,23 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               </Text>
             </View>
           ) : null}
-          <Pressable accessibilityRole="button" accessibilityLabel="Post to feed" onPress={post} disabled={busy} style={styles.postWide}>
-            <Text style={styles.postLabel}>Post to feed</Text>
-          </Pressable>
+          <View style={styles.postRow}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Your Story" onPress={postStory} disabled={busy} style={styles.storyButton}>
+              <Text style={styles.storyLabel}>Your Story</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Post to feed" onPress={post} disabled={busy} style={[styles.postWide, styles.postHalf]}>
+              <Text style={styles.postLabel}>Post to feed</Text>
+            </Pressable>
+          </View>
         </View>
       )}
 
       {/* Edit tabs with the timeline above them: Visual, Sticker, Trans, Split, Time. */}
+      {/* Edit tabs sit directly above the 90 px timeline: Trim, Split, Trans, Time. */}
       {step === 'edit' && !drawing && clips.length > 0 ? (
         <View style={[styles.bottomPanel, styles.bottomPanelAboveBar]}>
-          <TimelineStrip clips={clips} speed={speed} total={totalSeconds} playhead={playhead} />
-          {editTab === 'visual' ? (
+          {editTab === 'trim' ? (
             <View style={styles.visualPanel}>
-              <ToolButton label="Filters" disabled={busy} selected={panel === 'filters'} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
-              <ToolButton label="Effects" disabled={busy} selected={panel === 'effects'} onPress={() => setPanel(panel === 'effects' ? null : 'effects')} />
-              {clip.type === 'video' ? <ToolButton label={`Speed ${speed}x`} disabled={busy} onPress={cycleSpeed} /> : null}
-            </View>
-          ) : editTab === 'trans' ? (
-            clips.length < 2 ? (
-              <Text style={styles.hint}>Add another clip for transitions.</Text>
-            ) : (
-              <View style={styles.visualPanel}>
-                {TRANSITIONS.map((item) => (
-                  <ToolButton
-                    key={item.id}
-                    label={item.label}
-                    disabled={busy}
-                    selected={transitionId === item.id}
-                    onPress={() => setTransitionId(item.id)}
-                  />
-                ))}
-                <Text style={styles.hint}>Fade, Slide, Zoom and Blur are not built yet.</Text>
-              </View>
-            )
-          ) : editTab === 'sticker' ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-              {STICKER_EMOJI.map((emoji) => (
-                <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={`Add sticker ${emoji}`} onPress={() => onAddSticker(emoji)} disabled={busy} style={styles.emojiButton}>
-                  <Text style={styles.emojiLabel}>{emoji}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-          ) : editTab === 'split' ? (
-            <View style={styles.visualPanel}>
-              <ToolButton label="Split at playhead" disabled={busy || clip.type !== 'video'} onPress={split} />
-              <ToolButton label="Duplicate" disabled={busy} onPress={onDuplicateClip} />
-              <ToolButton label="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
               {clip.type === 'video' ? (
                 <>
                   <ToolButton label="Start −" disabled={busy || clip.start + MIN_CLIP_SECONDS >= clip.end} onPress={() => nudgeTrim('start', 1)} />
@@ -1552,9 +1542,28 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
                   <ToolButton label="End −" disabled={busy || trimEnd - MIN_CLIP_SECONDS <= trimStart} onPress={() => nudgeTrim('end', -1)} />
                   <ToolButton label="End +" disabled={busy || trimEnd >= clip.sourceDuration} onPress={() => nudgeTrim('end', 1)} />
                 </>
-              ) : null}
+              ) : (
+                <Text style={styles.hint}>Trim works on videos.</Text>
+              )}
             </View>
-          ) : editTab === 'time' ? (
+          ) : editTab === 'split' ? (
+            <View style={styles.visualPanel}>
+              <ToolButton label="Split at playhead" disabled={busy || clip.type !== 'video'} onPress={split} />
+              <ToolButton label="Duplicate" disabled={busy} onPress={onDuplicateClip} />
+              <ToolButton label="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
+            </View>
+          ) : editTab === 'trans' ? (
+            clips.length < 2 ? (
+              <Text style={styles.hint}>Add another clip for transitions.</Text>
+            ) : (
+              <View style={styles.visualPanel}>
+                {TRANSITIONS.map((item) => (
+                  <ToolButton key={item.id} label={item.label} disabled={busy} selected={transitionId === item.id} onPress={() => setTransitionId(item.id)} />
+                ))}
+                <Text style={styles.hint}>Fade, Slide, Zoom and Blur are not built yet.</Text>
+              </View>
+            )
+          ) : (
             <View style={styles.visualPanel}>
               {TIME_SPEEDS.map((value) => (
                 <ToolButton key={value} label={`${value}x`} disabled={busy} selected={speed === value} onPress={() => setSpeed(value)} />
@@ -1563,8 +1572,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
                 Duration {totalSeconds.toFixed(1)}s. Speed applies to the whole timeline. Per-clip speed and reverse are not built yet.
               </Text>
             </View>
-          ) : (
-            <Text style={styles.hint}>{EDIT_TABS.find((tab) => tab.id === editTab)?.label} tools are coming next.</Text>
           )}
           <View style={styles.editTabRow}>
             {EDIT_TABS.map((tab) => {
@@ -1583,15 +1590,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               );
             })}
           </View>
-        </View>
-      ) : null}
-
-      {/* Bottom bar (edit step): Your Story, Save, Next. */}
-      {step === 'edit' && !drawing ? (
-        <View style={styles.bottomBar}>
-          <ToolButton label="Your Story" disabled={busy} onPress={postStory} />
-          <ToolButton label="Save" disabled={busy} onPress={saveDraft} />
-          <ToolButton label="Next" disabled={busy} onPress={goNext} />
+          <TimelineStrip clips={clips} speed={speed} total={totalSeconds} playhead={playhead} />
         </View>
       ) : null}
 
@@ -1791,6 +1790,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
             ))}
           </View>
         </View>
+      ) : null}
+
+      {/* Tapping outside an open panel (stickers, filters or effects) closes it. */}
+      {panel !== null && step === 'edit' && !drawing ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Close panel" style={StyleSheet.absoluteFill} onPress={() => setPanel(null)} />
       ) : null}
 
       {/* Effects sheet: the reel effects; each tile previews live and None removes the effect. */}
@@ -2091,10 +2095,10 @@ function RailButton({
       onPress={onPress}
       disabled={disabled}
       style={[styles.railRow, disabled && styles.toolDisabled]}>
-      <Text style={styles.railLabel}>{label}</Text>
       <View style={[styles.railIcon, selected && styles.chipSelected]}>
         <Text style={styles.railGlyph}>{icon}</Text>
       </View>
+      <Text style={styles.railLabel}>{label}</Text>
     </Pressable>
   );
 }
@@ -2135,9 +2139,15 @@ function makeStyles(colors: ThemeColors) {
     textButtonLabel: { color: colors.accent, fontSize: 16, fontWeight: '600' },
     topBar: { position: 'absolute', top: 48, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     topSpacer: { width: TOUCH, height: TOUCH },
+    topActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    publishButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+    postRow: { flexDirection: 'row', gap: 8 },
+    postHalf: { flex: 1 },
+    storyButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
+    storyLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
     soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     soundLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
-    bottomPanelAboveBar: { bottom: 80 },
+    bottomPanelAboveBar: { bottom: 0 },
     bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 80, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: colors.scrim },
     postWide: { minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     drawBar: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 10, backgroundColor: colors.scrim },
@@ -2164,7 +2174,7 @@ function makeStyles(colors: ThemeColors) {
     recordButtonActive: { borderWidth: 4, borderColor: colors.text },
     recordLabel: { color: colors.text, fontSize: 24 },
     captionEditor: { gap: 12, paddingBottom: 24 },
-    timelineTrack: { height: 44, flexDirection: 'row', borderRadius: 8, overflow: 'hidden', backgroundColor: colors.overlayFill },
+    timelineTrack: { height: 90, flexDirection: 'row', borderRadius: 8, overflow: 'hidden', backgroundColor: colors.overlayFill },
     timelineClip: { height: '100%', justifyContent: 'center', paddingHorizontal: 6, borderRightWidth: 2, borderRightColor: colors.background, backgroundColor: colors.overlaySurface },
     timelineClipLabel: { color: colors.textMuted, fontSize: 11 },
     timelinePlayhead: { position: 'absolute', top: 0, bottom: 0, width: 3, backgroundColor: colors.accent },
@@ -2200,8 +2210,8 @@ function makeStyles(colors: ThemeColors) {
     postLabel: { color: colors.text, fontSize: 15, fontWeight: '700' },
     postBusy: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
     rightTools: { position: 'absolute', right: 12, top: 120, gap: 12, alignItems: 'flex-end' },
-    railRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    railLabel: { color: colors.text, fontSize: 13, fontWeight: '600' },
+    railRow: { alignItems: 'center', gap: 2 },
+    railLabel: { color: colors.text, fontSize: 11, fontWeight: '600' },
     railIcon: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     railGlyph: { color: colors.text, fontSize: 18, fontWeight: '700' },
     sliderRow: { gap: 6 },
