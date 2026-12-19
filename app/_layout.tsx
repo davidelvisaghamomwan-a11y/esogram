@@ -15,12 +15,10 @@ import { SplashScreen } from "@/components/SplashScreen";
 import { useBrandFont } from "@/lib/brandFont";
 import { useIconFont } from "@/lib/iconFont";
 import { parseDeepLink } from "@/utils/deepLink";
-import { routeForPushData } from "@/utils/notificationDeepLink";
 import { startDmRealtime } from "@/lib/dm/realtime";
 import { startNotificationRealtime } from "@/lib/notifications/realtime";
 import { startStoryRealtime } from "@/lib/story/realtime";
-import { configureNotificationHandler, registerForPushToken, savePushToken } from "@/lib/notificationApi";
-import { startTagMessaging } from "@/lib/tagMessaging";
+import { usePushLifecycle } from "@/hooks/usePushLifecycle";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { useNotificationStore } from "@/store/notificationStore";
 import { NotificationToast } from "@/components/notifications/NotificationToast";
@@ -585,6 +583,7 @@ function RootNavigator() {
   const deletionInfo = useAccountDeleteStore((state) => state.info);
   const deletionBlocked = isAccountDeletionBlocking(deletionInfo);
   const inAccountFlow = isAccountFlowRoute(pathname);
+  usePushLifecycle(pathname, suspendedBlocked || deletionBlocked);
   useEffect(() => {
     if (suspendedBlocked || !deletionBlocked || inAccountFlow) return;
     router.replace(accountStatusRoute(deletionInfo) as Href);
@@ -618,8 +617,7 @@ function RootNavigator() {
     const stopStories = startStoryRealtime();
     const stopCalls = startCallRealtime();
 
-    // Read the stored badge before Activity is opened, install the foreground
-    // handler once, then ask for a push token (safe on Expo Go and on web).
+    // Read the stored badge before Activity is opened.
     void useNotificationStore.getState().hydrate();
     // Restore viewer rows saved on this device, then let the sheets build the
     // rest from the seed. Owner-only: the store refuses other people's stories.
@@ -658,52 +656,11 @@ function RootNavigator() {
     // No remote status check here: a Worker without the new routes would wipe
     // a real local restriction.
     void useAccountDeleteStore.getState().hydrate();
-    void configureNotificationHandler().then(() => registerForPushToken());
-
-    let subscription: { remove: () => void } | undefined;
-    let lastPush = { route: '', at: 0 };
-    const openPush = (data: Record<string, unknown>) => {
-      const route = routeForPushData(data);
-      if (!route) return;
-      if (lastPush.route === route && Date.now() - lastPush.at < 2000) return;
-      lastPush = { route, at: Date.now() };
-      router.push(route as Href);
-    };
-    const stopTagMessaging = startTagMessaging(openPush, (token) => { void savePushToken(token).catch(() => {}); });
-
-    if (Platform.OS !== "web") {
-      void import("expo-notifications")
-        .then((Notifications) => {
-          try {
-            subscription = Notifications.addNotificationResponseReceivedListener((response) => {
-              const data = (response.notification.request.content.data ?? {}) as Record<
-                string,
-                unknown
-              >;
-              openPush(data);
-            });
-            // A cold start from a tap: the response is waiting here.
-            Notifications.getLastNotificationResponseAsync()
-              .then((response) => {
-                if (!response) return;
-                const data = (response.notification.request.content.data ?? {}) as Record<
-                  string,
-                  unknown
-                >;
-                openPush(data);
-              })
-              .catch(() => {});
-          } catch {}
-        })
-        .catch(() => {});
-    }
     return () => {
-      stopTagMessaging();
       stopDm();
       stopNotifications();
       stopStories();
       stopCalls();
-      subscription?.remove();
     };
   }, []);
 

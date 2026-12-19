@@ -90,6 +90,20 @@ export function routeForNotification(notification: AppNotification): string {
 export function routeForPushData(data: Record<string, unknown> | null | undefined): string | null {
   if (!data) return null;
 
+  // Current push payloads use symbolic destinations, never paths from data.
+  const id = typeof data.id === 'string' && data.id ? encodeURIComponent(data.id) : '';
+  switch (data.screen) {
+    case 'chat': if (id) return `/direct/t/${id}`; break;
+    case 'post': if (id) return `/post/${id}`; break;
+    case 'comments': if (id) return `/post/${id}/comments`; break;
+    case 'profile': if (id) return `/profile/${id}`; break;
+    case 'story': if (id) return `/story/${id}`; break;
+    case 'tag': return id ? `/tag-approval?postId=${id}` : '/tag-approval';
+    case 'follow_requests': return '/notifications/follow-requests';
+    case 'activity': return '/notifications';
+  }
+
+
   if (data.type === 'tag') return typeof data.postId === 'string' && data.postId
     ? `/tag-approval?postId=${encodeURIComponent(data.postId)}` : '/tag-approval';
   if (data.type === 'story_mention') return typeof data.storyId === 'string' && data.storyId

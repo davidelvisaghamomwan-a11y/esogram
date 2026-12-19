@@ -1,0 +1,149 @@
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Platform } from 'react-native';
+import { router, useRootNavigationState, type Href } from 'expo-router';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import {
+  configureNotificationHandler, ensureNotificationPermission, markNotificationRead,
+  registerForPushToken, savePushToken, setAppBadge,
+} from '@/lib/notificationApi';
+import { dismissReadPushNotifications } from '@/lib/pushPresentation';
+import { startTagMessaging } from '@/lib/tagMessaging';
+import { useDmStore } from '@/store/dmStore';
+import { useNotificationStore } from '@/store/notificationStore';
+import { routeForPushData } from '@/utils/notificationDeepLink';
+
+type PushData = Record<string, unknown>;
+
+export function usePushLifecycle(pathname: string, blocked: boolean) {
+  const navigationReady = Boolean(useRootNavigationState()?.key);
+  const [owner, setOwner] = useState<string | null>(null);
+  const [pending, setPending] = useState<PushData[]>([]);
+  const handled = useRef(new Map<string, number>());
+  const registerOnEntry = useRef<(() => void) | null>(null);
+  const isAuthPath = pathname === '/' || pathname === '/login' || pathname === '/finish-signup';
+
+  useEffect(() => {
+    if (!auth || Platform.OS === 'web') return;
+    const instance = auth;
+    let active = true;
+    let activeOwner: string | null = null;
+    let lastCheck = 0;
+    let inFlight = false;
+    let retryAfter = false;
+    let needsPermissionPrompt = false;
+    let subscription: { remove(): void } | undefined;
+    let receiveSubscription: { remove(): void } | undefined;
+
+    const refresh = () => {
+      if (!active || AppState.currentState !== 'active' || !activeOwner || instance.currentUser?.uid !== activeOwner) return;
+      const activity = useNotificationStore.getState();
+      if (activity.status === 'idle') void activity.hydrate();
+      else if (activity.status === 'ready' && !activity.refreshing) void activity.refresh();
+      const dm = useDmStore.getState();
+      void dm.syncThreads();
+      if (dm.activeThreadId) void dm.loadMessages(dm.activeThreadId);
+    };
+    const register = async () => {
+      if (!active || !activeOwner || instance.currentUser?.uid !== activeOwner) return;
+      if (inFlight) { retryAfter = true; return; }
+      inFlight = true;
+      const prompt = needsPermissionPrompt;
+      needsPermissionPrompt = false;
+      try { await registerForPushToken(prompt); }
+      finally {
+        inFlight = false;
+        if (retryAfter) { retryAfter = false; void register(); }
+      }
+    };
+
+    registerOnEntry.current = () => { void register(); };
+
+    const stopAuth = onAuthStateChanged(instance, (user) => {
+      if (!active) return;
+      const previous = activeOwner;
+      activeOwner = user?.uid ?? null;
+      setOwner(activeOwner);
+      if (previous && previous !== activeOwner) {
+        setPending([]);
+        void dismissReadPushNotifications({ all: true });
+        void setAppBadge(0);
+      }
+      if (!user) return;
+      needsPermissionPrompt = true;
+      lastCheck = Date.now();
+      void register();
+      refresh();
+    });
+
+    const open = (data: PushData) => {
+      if (active && routeForPushData(data)) setPending((queue) => [...queue.slice(-7), data]);
+    };
+    const stopFcm = startTagMessaging(open, (token) => {
+      const uid = activeOwner;
+      if (uid) void ensureNotificationPermission(false).then((allowed) => {
+        if (allowed && active && activeOwner === uid) return savePushToken(token, uid);
+      }).catch(() => {});
+    });
+    void configureNotificationHandler();
+    void import('expo-notifications').then(async (Notifications) => {
+      if (!active) return;
+      const handleResponse = (response: Awaited<ReturnType<typeof Notifications.getLastNotificationResponseAsync>>) => {
+        if (!active || !response || response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
+        open(response.notification.request.content.data ?? {});
+        void Notifications.clearLastNotificationResponseAsync().catch(() => {});
+      };
+      subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
+      receiveSubscription = Notifications.addNotificationReceivedListener(refresh);
+      handleResponse(await Notifications.getLastNotificationResponseAsync());
+    }).catch(() => {});
+
+    const state = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') return;
+      refresh();
+      if (Date.now() - lastCheck < 1500) return;
+      lastCheck = Date.now();
+      void register();
+    });
+    return () => {
+      active = false;
+      registerOnEntry.current = null;
+      stopAuth();
+      stopFcm();
+      state.remove();
+      subscription?.remove();
+      receiveSubscription?.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (owner && navigationReady && !blocked && !isAuthPath) registerOnEntry.current?.();
+  }, [blocked, isAuthPath, navigationReady, owner]);
+
+  useEffect(() => {
+    // The login/index screen replaces itself with Home during session restore.
+    // Wait until that completes so it cannot overwrite a killed-state tap.
+    if (!owner || !navigationReady || blocked || isAuthPath || !pending.length) return;
+    const [data] = pending;
+    setPending((queue) => queue.filter((item) => item !== data));
+    if (data.recipientUid && data.recipientUid !== owner) return;
+    const route = routeForPushData(data);
+    if (!route) return;
+    const now = Date.now();
+    const eventId = typeof data.eventId === 'string' ? data.eventId : data.notificationId;
+    const key = typeof eventId === 'string' && eventId ? eventId : route;
+    const previous = handled.current.get(key);
+    for (const [id, at] of handled.current) if (now - at > 3000) handled.current.delete(id);
+    if (previous !== undefined && now - previous < 3000) return;
+    handled.current.set(key, now);
+    if (typeof eventId === 'string' && eventId) {
+      const id = eventId;
+      const activity = useNotificationStore.getState();
+      if (activity.notifications.some((row) => row.id === id)) activity.markAsRead(id);
+      else void markNotificationRead(id).then(() => {
+        if (auth?.currentUser?.uid === owner) return useNotificationStore.getState().refresh();
+      }).catch(() => {});
+    }
+    router.push(route as Href);
+  }, [blocked, isAuthPath, navigationReady, owner, pending]);
+}
