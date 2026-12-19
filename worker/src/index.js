@@ -1577,6 +1577,13 @@ async function instagramProfile(request, env) {
   endpoint.searchParams.set('engine', 'instagram_profile');
   endpoint.searchParams.set('profile_id', raw);
   endpoint.searchParams.set('api_key', env.SERPAPI_API_KEY);
+  // Avoid a cached profile response with missing or stale timeline data.
+  endpoint.searchParams.set('no_cache', 'true');
+  const pageToken = String(new URL(request.url).searchParams.get('next_page_token') ?? '').trim();
+  if (pageToken) {
+    if (pageToken.length > 4096) throw new HttpError(400, 'invalid_instagram_page_token', 'The Instagram page token is invalid.');
+    endpoint.searchParams.set('next_page_token', pageToken);
+  }
 
   let status = 0;
   let payload = null;
@@ -1602,15 +1609,34 @@ async function instagramProfile(request, env) {
     throw new HttpError(502, 'instagram_search_failed', failure || 'Instagram search failed');
   }
 
-  const profile = payload.profile_results ?? {};
-  if (!profile.username) {
+  const profile = payload.profile_results ?? payload.profile ?? payload.user ?? payload.data?.profile_results ?? payload.data?.user ?? {};
+  const asPostArray = (value) => {
+    if (Array.isArray(value)) return value;
+    if (Array.isArray(value?.edges)) return value.edges.map((edge) => edge?.node ?? edge).filter(Boolean);
+    if (Array.isArray(value?.nodes)) return value.nodes.filter(Boolean);
+    return [];
+  };
+  // SerpApi has changed the surrounding response shape over time. Accept its
+  // documented profile_results.posts plus common wrapped/legacy equivalents.
+  const rawPosts = [
+    profile.posts, profile.latest_posts, profile.recent_posts, profile.user_posts,
+    profile.timeline_media, profile.edge_owner_to_timeline_media,
+    payload.posts, payload.latest_posts, payload.profile_posts,
+  ].map(asPostArray).find((items) => items.length > 0) ?? [];
+  if (!profile.username && !pageToken) {
     throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found');
   }
   if (profile.is_private === true) {
     throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
   }
-  const picture = (item) =>
-    item.serpapi_display_url || item.display_url || item.serpapi_thumbnail_src || item.thumbnail_src || null;
+  const picture = (item) => {
+    const candidates = item?.image_versions2?.candidates ?? item?.image_versions?.candidates ?? [];
+    const resources = item?.display_resources ?? item?.thumbnail_resources ?? [];
+    return item?.display_url || item?.thumbnail_src || item?.thumbnail_tall_src
+      || item?.serpapi_display_url || item?.serpapi_thumbnail_src || item?.serpapi_thumbnail_tall_src
+      || candidates[0]?.url || resources.at?.(-1)?.src || resources[0]?.src
+      || item?.image?.url || item?.images?.standard_resolution?.url || null;
+  };
   const bioLinks = (Array.isArray(profile.bio_links) ? profile.bio_links : [])
     .map((link) => ({
       title: String(link.title ?? '').trim() || null,
@@ -1618,24 +1644,89 @@ async function instagramProfile(request, env) {
     }))
     .filter((link) => link.url.startsWith('http'))
     .slice(0, 5);
-  const posts = (Array.isArray(profile.posts) ? profile.posts : []).slice(0, 30).map((post) => ({
-    id: String(post.id ?? ''),
-    shortcode: String(post.shortcode ?? ''),
-    url: post.shortcode ? `https://www.instagram.com/p/${post.shortcode}/` : null,
-    mediaType: post.is_video ? 'video' : 'image',
-    image: picture(post),
-    caption: String(typeof post.caption === 'string' ? post.caption : post.caption?.text ?? post.accessibility_caption ?? '').trim() || null,
-    productType: post.product_type ?? null,
+  const extractPublicVideoUrl = async (shortcode, isReel) => {
+    if (!/^[A-Za-z0-9_-]{5,20}$/.test(String(shortcode || ''))) return null;
+    const path = isReel ? 'reel' : 'p';
+    try {
+      const response = await fetch(`https://www.instagram.com/${path}/${shortcode}/embed/captioned/`, {
+        headers: { accept: 'text/html', 'user-agent': 'Mozilla/5.0 (compatible; Esogram/1.0)' },
+      });
+      if (!response.ok) return null;
+      const html = (await response.text()).slice(0, 2_000_000);
+      const candidates = [
+        html.match(/<meta[^>]+property=["']og:video(?::url)?["'][^>]+content=["']([^"']+)/i)?.[1],
+        html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:video(?::url)?["']/i)?.[1],
+        html.match(/"video_url"\s*:\s*"([^"]+)"/i)?.[1],
+        html.match(/"video_versions"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"/i)?.[1],
+      ].filter(Boolean);
+      for (const candidate of candidates) {
+        const decoded = String(candidate).replace(/\\u0026/g, '&').replace(/\\\//g, '/').replace(/&amp;/g, '&');
+        try {
+          const url = new URL(decoded);
+          const host = url.hostname.toLowerCase();
+          if (url.protocol === 'https:' && (host.endsWith('.cdninstagram.com') || host.endsWith('.fbcdn.net') || host === 'cdninstagram.com' || host === 'fbcdn.net')) return url.toString();
+        } catch { /* Try the next public embed field. */ }
+      }
+    } catch { /* Public embed extraction is best-effort; retain the cover image. */ }
+    return null;
+  };
+  const normalizeMedia = async (item, fallbackType = 'image', shortcode = '', isReel = false) => {
+    const video = Boolean(item?.is_video || item?.video_url || item?.video_versions?.length || item?.media_type === 'VIDEO' || item?.media_type === 2);
+    const image = picture(item);
+    const firstVideo = Array.isArray(item?.video_versions) ? item.video_versions[0] : null;
+    let videoUrl = item?.video_url
+      || (typeof firstVideo === 'string' ? firstVideo : firstVideo?.url || firstVideo?.url_list?.[0])
+      || null;
+    if (video && !(typeof videoUrl === 'string' && /^https:\/\//i.test(videoUrl))) {
+      videoUrl = await extractPublicVideoUrl(shortcode || item?.shortcode, isReel || item?.product_type === 'clips');
+    }
+    const hasPlayableVideo = video && typeof videoUrl === 'string' && /^https:\/\//i.test(videoUrl);
+    // Never import a video/Reel cover as if it were the actual video.
+    if (video && !hasPlayableVideo) return null;
+    const url = hasPlayableVideo ? videoUrl : image;
+    if (typeof url !== 'string' || !/^https:\/\//i.test(url)) return null;
+    return {
+      type: hasPlayableVideo ? 'video' : fallbackType,
+      url,
+      thumbnail: image,
+      width: Number(item?.original_width ?? item?.dimensions?.width ?? item?.width ?? 0) || null,
+      height: Number(item?.original_height ?? item?.dimensions?.height ?? item?.height ?? 0) || null,
+    };
+  };
+  const posts = await Promise.all(rawPosts.map(async (post) => {
+    const children = Array.isArray(post.carousel_media) ? post.carousel_media
+      : Array.isArray(post.carousel) ? post.carousel
+      : Array.isArray(post.sidecar_to_children) ? post.sidecar_to_children
+      : Array.isArray(post.sidecar?.children) ? post.sidecar.children
+      : Array.isArray(post.children) ? post.children
+      : Array.isArray(post.media) ? post.media
+      : Array.isArray(post.edge_sidecar_to_children?.edges) ? post.edge_sidecar_to_children.edges.map((edge) => edge?.node ?? edge).filter(Boolean)
+      : [];
+    const isReel = post.product_type === 'clips' || post.product_type === 'reels' || Boolean(post.is_reel);
+    const media = (await Promise.all((children.length ? children : [post])
+      .map((item) => normalizeMedia(item, 'image', post.shortcode, isReel))))
+      .filter(Boolean);
+    return {
+      id: String(post.id ?? ''),
+      shortcode: String(post.shortcode ?? ''),
+      url: post.shortcode ? `https://www.instagram.com/${isReel ? 'reel' : 'p'}/${post.shortcode}/` : null,
+      mediaType: isReel ? 'reel' : media.some((item) => item.type === 'video') ? 'video' : 'image',
+      image: picture(post),
+      video: media.find((item) => item.type === 'video')?.url ?? null,
+      media,
+      caption: String(typeof post.caption === 'string' ? post.caption : post.caption?.text ?? post.media_captions?.[0] ?? post.accessibility_caption ?? '').trim() || null,
+      productType: post.product_type ?? null,
+    };
   }));
 
   return json({
     profile: {
-      username: String(profile.username),
+      username: String(profile.username || raw),
       fullName: profile.full_name ?? null,
       bio: profile.biography ?? null,
       externalUrl: profile.external_url ?? null,
       bioLinks,
-      avatar: profile.serpapi_profile_pic_url || profile.profile_pic_url || null,
+      avatar: profile.profile_pic_url_hd || profile.profile_pic_url || profile.serpapi_profile_pic_url_hd || profile.serpapi_profile_pic_url || null,
       followers: Number(profile.followers ?? 0),
       following: Number(profile.following ?? 0),
       isVerified: Boolean(profile.is_verified),
@@ -1644,6 +1735,7 @@ async function instagramProfile(request, env) {
       hasReels: Boolean(profile.has_reels),
     },
     posts,
+    nextPageToken: payload.serpapi_pagination?.next_page_token ?? null,
   });
 }
 

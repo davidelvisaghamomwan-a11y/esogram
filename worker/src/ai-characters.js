@@ -3,6 +3,12 @@ export const AI_CHARACTER_SCHEMA = [
     id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_instagram_imports (
+    id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE,
+    source_url TEXT NOT NULL, source_shortcode TEXT, source_media_index INTEGER NOT NULL DEFAULT 0, source_media_type TEXT NOT NULL,
+    media_key TEXT NOT NULL, caption TEXT, imported_at TEXT NOT NULL,
+    UNIQUE(character_id, source_url, source_media_index)
+  )`,
   `CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image', created_at TEXT NOT NULL
@@ -196,6 +202,30 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
     const key = `${namespace}/${id()}/${id()}.mp4`;
     await env.FILES.put(key, bytes, { httpMetadata: { contentType: file.type } });
     return key;
+  };
+  const fetchInstagramAsset = async (sourceUrl, expected) => {
+    let parsed;
+    try { parsed = new URL(sourceUrl); } catch { throw invalid('Instagram returned an invalid media URL.'); }
+    const host = parsed.hostname.toLowerCase();
+    const instagramCdn = host === 'instagram.com' || host.endsWith('.instagram.com')
+      || host === 'cdninstagram.com' || host.endsWith('.cdninstagram.com')
+      || host === 'fbcdn.net' || host.endsWith('.fbcdn.net');
+    const serpApiImageProxy = host === 'serpapi.com' && parsed.pathname.startsWith('/images/url/');
+    if (parsed.protocol !== 'https:' || (!instagramCdn && !(expected === 'image' && serpApiImageProxy)) || parsed.username || parsed.password) {
+      throw invalid('Only secure Instagram media or SerpApi image-proxy URLs can be imported.');
+    }
+    const response = await fetch(parsed.toString(), { redirect: 'manual', headers: { 'User-Agent': 'Esogram/1.0 media-import' } });
+    if (!response.ok || response.status >= 300) throw new HttpError(502, 'instagram_media_unavailable', 'Instagram media could not be fetched. Re-import the public profile.');
+    const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const imageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    const videoTypes = ['video/mp4', 'video/quicktime', 'video/webm'];
+    if (!(expected === 'image' ? imageTypes.includes(type) : videoTypes.includes(type))) throw new HttpError(415, 'instagram_media_type', 'Instagram returned an unsupported media format.');
+    const declared = Number(response.headers.get('content-length') || 0);
+    const limit = expected === 'image' ? 8 * 1024 * 1024 : 80 * 1024 * 1024;
+    if (declared > limit) throw new HttpError(413, 'instagram_media_too_large', 'An imported media item is too large.');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!bytes.length || bytes.length > limit) throw new HttpError(413, 'instagram_media_too_large', 'An imported media item is too large.');
+    return { bytes, type };
   };
   const cleanupPhoto = async (env, key) => {
     if (key) await env.FILES.delete(key).catch(() => {});
@@ -489,6 +519,74 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
         throw error;
       }
       return json({ character: characterUrl(request, { ...character, avatar_key: key }) }, 201);
+    })],
+    ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/import-instagram$/, asAdmin(async (request, env, params) => {
+      const input = await bodyOf(request);
+      const character = await one(env, 'SELECT id, avatar_key FROM ai_characters WHERE id=?', params.id);
+      if (!character) throw missing();
+      if (input.permissionConfirmed !== true) throw new HttpError(403, 'instagram_permission_required', 'Confirm you have permission to import this public Instagram profile.');
+      const media = Array.isArray(input.media) ? input.media.slice(0, 30) : [];
+      const avatarUrl = typeof input.avatarUrl === 'string' ? input.avatarUrl : null;
+      const failures = [];
+      let avatarImported = false;
+      if (avatarUrl) {
+        let avatarKey = null;
+        try {
+          const asset = await fetchInstagramAsset(avatarUrl, 'image');
+          avatarKey = `ai-character/${params.id}/instagram-avatar-${id()}`;
+          await env.FILES.put(avatarKey, asset.bytes, { httpMetadata: { contentType: asset.type } });
+          await run(env, 'UPDATE ai_characters SET avatar_key=? WHERE id=?', avatarKey, params.id);
+          await run(env, 'UPDATE users SET avatar_key=? WHERE id=? AND is_ai=1', avatarKey, params.id);
+          if (character.avatar_key) await cleanupPhoto(env, character.avatar_key);
+          avatarImported = true;
+        } catch (error) {
+          if (avatarKey) await cleanupPhoto(env, avatarKey);
+          failures.push({ index: -1, message: error instanceof Error ? error.message : 'Profile picture could not be imported.' });
+        }
+      }
+      let imported = 0;
+      for (const [mediaIndex, item] of media.entries()) {
+        if (!item || !['image','video'].includes(item.type) || typeof item.url !== 'string' || typeof item.sourceUrl !== 'string') {
+          failures.push({ index: mediaIndex, message: 'Unsupported Instagram media item.' });
+          continue;
+        }
+        const sourcePost = item.sourceUrl.slice(0, 2048);
+        const sourceMediaIndex = Number.isSafeInteger(item.sourceMediaIndex) && item.sourceMediaIndex >= 0 ? item.sourceMediaIndex : mediaIndex;
+        const alreadyImported = await one(env, 'SELECT id FROM ai_character_instagram_imports WHERE character_id=? AND source_url=? AND source_media_index=?', params.id, sourcePost, sourceMediaIndex);
+        if (alreadyImported) continue;
+        let key = null;
+        let postId = null;
+        let importRowCreated = false;
+        try {
+          const asset = await fetchInstagramAsset(item.url, item.type);
+          key = `ai-character/${params.id}/instagram-${id()}`;
+          await env.FILES.put(key, asset.bytes, { httpMetadata: { contentType: asset.type } });
+          postId = id();
+          const caption = typeof item.caption === 'string' ? item.caption.trim().slice(0, 500) : '';
+          const mediaType = item.type === 'video' ? 'video' : 'image';
+          const timestamp = now();
+          const saved = await run(env, `INSERT OR IGNORE INTO ai_character_instagram_imports (id, character_id, source_url, source_shortcode, source_media_index, source_media_type, media_key, caption, imported_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id(), params.id, sourcePost, String(item.shortcode || '').slice(0,100), sourceMediaIndex, mediaType, key, caption, timestamp);
+          if (!changed(saved)) {
+            await cleanupPhoto(env, key);
+            continue;
+          }
+          importRowCreated = true;
+          await run(env, `INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            postId, params.id, caption, key, JSON.stringify([key]), mediaType, timestamp);
+          await mirrorPost(env, { id: postId, character_id: params.id, created_at: timestamp }, [key], caption, mediaType === 'video');
+          imported++;
+        } catch (error) {
+          if (importRowCreated) {
+            await run(env, 'DELETE FROM ai_character_instagram_imports WHERE character_id=? AND source_url=? AND source_media_index=?', params.id, sourcePost, sourceMediaIndex).catch(() => {});
+            if (postId) await run(env, 'DELETE FROM ai_character_posts WHERE id=?', postId).catch(() => {});
+            if (postId) await run(env, 'DELETE FROM posts WHERE id=?', postId).catch(() => {});
+          }
+          if (key) await cleanupPhoto(env, key);
+          failures.push({ index: mediaIndex, message: error instanceof Error ? error.message : 'This media item could not be imported.' });
+        }
+      }
+      return json({ imported, avatarImported, failed: failures.length, failures: failures.slice(0, 30) });
     })],
     ['PATCH', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
       const body = await bodyOf(request);

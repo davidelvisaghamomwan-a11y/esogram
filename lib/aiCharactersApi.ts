@@ -2,6 +2,9 @@ import { apiRequest } from '@/lib/api';
 import { Platform } from 'react-native';
 import type { PickedMedia } from '@/lib/uploads';
 
+export type InstagramImportedMedia = { type: 'image' | 'video'; url: string; thumbnail?: string | null; width?: number | null; height?: number | null };
+export type InstagramImportedPost = { id: string; shortcode: string; url?: string | null; mediaType: 'image' | 'video' | 'reel'; image?: string | null; video?: string | null; media: InstagramImportedMedia[]; caption?: string | null; productType?: string | null };
+
 export type AiCharacter = { id: string; handle: string; name: string; bio: string; avatar_url?: string | null };
 export type ManagedAiCharacter = AiCharacter & { active: 0 | 1 };
 export type AiCharacterReply = {
@@ -67,6 +70,8 @@ export const aiCharacters = {
   draft: (input: { kind: 'bio' | 'post' | 'reply'; brief: string; name?: string; characterId?: string; postId?: string }) =>
     write<{ draft: string }>(`${adminPath}/draft`, 'POST', input, 60000),
   create: (input: { handle: string; name: string; bio: string }, photo?: PickedMedia | null) => withPhoto<{ character: ManagedAiCharacter }>(adminPath, input, photo ? [photo] : []),
+  importInstagram: (character: string, input: { permissionConfirmed: boolean; avatarUrl?: string | null; media: Array<{ type: 'image' | 'video'; url: string; sourceUrl: string; shortcode: string; caption?: string | null; mediaType?: 'image' | 'video' | 'reel'; sourceMediaIndex: number }> }) =>
+    write<{ imported: number; avatarImported: boolean; failed: number; failures?: { index: number; message: string }[] }>(`${adminPath}/${encodeURIComponent(character)}/import-instagram`, 'POST', input, 180000),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
   publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string) =>
     withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}) }, photos, video),

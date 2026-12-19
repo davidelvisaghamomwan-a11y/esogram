@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
@@ -33,6 +34,7 @@ export default function AiCharactersScreen() {
   const [concept, setConcept] = useState('');
   const [instagramUrl, setInstagramUrl] = useState('');
   const [instagramProfile, setInstagramProfile] = useState<{ username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean } | null>(null);
+  const [instagramMedia, setInstagramMedia] = useState<{ id: string; shortcode: string; postUrl?: string | null; mediaType: 'image' | 'video' | 'reel'; type: 'image' | 'video'; url: string; thumbnail?: string | null; caption?: string | null; sourceMediaIndex: number }[]>([]);
   const [instagramOwnershipConfirmed, setInstagramOwnershipConfirmed] = useState(false);
   const [brief, setBrief] = useState('');
   const [draft, setDraft] = useState('');
@@ -121,18 +123,57 @@ export default function AiCharactersScreen() {
         style={[styles.input, multiline && styles.multiline, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]} />
     );
   }
+  function instagramImportPayload() {
+    return instagramMedia.map((entry) => ({
+      type: entry.type, url: entry.url,
+      sourceUrl: entry.postUrl || `https://www.instagram.com/${entry.mediaType === 'reel' ? 'reel' : 'p'}/${entry.shortcode}/`,
+      shortcode: entry.shortcode, caption: entry.caption, mediaType: entry.mediaType, sourceMediaIndex: entry.sourceMediaIndex,
+    })).filter((entry) => typeof entry.url === 'string');
+  }
+  async function importAllInstagramMedia(characterId: string) {
+    const media = instagramImportPayload();
+    let imported = 0, failed = 0, avatarImported = false;
+    const failures: { index: number; message: string }[] = [];
+    const batches = media.length ? Array.from({ length: Math.ceil(media.length / 30) }, (_, index) => media.slice(index * 30, (index + 1) * 30)) : [[]];
+    for (const [batchIndex, batch] of batches.entries()) {
+      const result = await aiCharacters.importInstagram(characterId, { permissionConfirmed: true, avatarUrl: batchIndex === 0 ? instagramProfile?.avatar : null, media: batch });
+      imported += result.imported; failed += result.failed; avatarImported = avatarImported || result.avatarImported;
+      if (result.failures?.length) failures.push(...result.failures.map((item) => ({ ...item, index: item.index < 0 ? -1 : item.index + batchIndex * 30 })));
+    }
+    return { imported, failed, avatarImported, failures };
+  }
+  async function importInstagramIntoCharacter(characterId: string, characterName: string) {
+    if (!instagramProfile || !instagramOwnershipConfirmed) throw new Error('Import a public profile and confirm you have permission first.');
+    const result = await importAllInstagramMedia(characterId);
+    setNotice(`Imported ${result.imported} photo/video item(s)${result.avatarImported ? ' and the profile picture' : ''} into ${characterName}.${result.failed ? ` ${result.failed} item(s) could not be imported.` : ''}`);
+    await load(filter);
+  }
   async function importInstagramProfile() {
     const match = instagramUrl.trim().match(/(?:instagram\.com\/)([A-Za-z0-9._]{1,30})/i);
     const username = match?.[1]?.replace(/^@+/, '');
     if (!username) throw new Error('Enter a valid Instagram profile link.');
     if (!instagramOwnershipConfirmed) throw new Error('Confirm that you own this profile or have permission to create its AI representation.');
-    const result = await apiRequest<{ profile: { username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean }; posts: { caption?: string | null; mediaType?: string }[] }>(`/api/instagram/profile?username=${encodeURIComponent(username)}`);
-    const profile = result.profile;
+    const allPosts: { id: string; shortcode: string; url?: string | null; caption?: string | null; mediaType: 'image' | 'video' | 'reel'; image?: string | null; video?: string | null; media: { type: 'image' | 'video'; url: string; thumbnail?: string | null }[] }[] = [];
+    let profile: { username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean } | null = null;
+    let nextPageToken: string | null = null;
+    const seenTokens = new Set<string>();
+    do {
+      const query = new URLSearchParams({ username });
+      if (nextPageToken) query.set('next_page_token', nextPageToken);
+      const page: { profile: { username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean }; posts: typeof allPosts; nextPageToken?: string | null } = await apiRequest(`/api/instagram/profile?${query.toString()}`);
+      if (!profile) profile = page.profile;
+      allPosts.push(...(page.posts ?? []));
+      const token = page.nextPageToken || null;
+      if (token && seenTokens.has(token)) throw new Error('Instagram pagination repeated a page token; stopping to avoid duplicate imports.');
+      if (token) seenTokens.add(token);
+      nextPageToken = token;
+    } while (nextPageToken);
     if (!profile?.username) throw new Error('Instagram did not return a usable profile.');
     setInstagramProfile(profile);
+    setInstagramMedia(allPosts.flatMap((post) => (post.media ?? []).map((media, mediaIndex) => ({ ...media, id: post.id, shortcode: post.shortcode, postUrl: post.url, mediaType: post.mediaType, caption: post.caption, sourceMediaIndex: mediaIndex }))));
     setName(profile.fullName?.trim() || profile.username);
     setHandle(profile.username.toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 30));
-    const captions = (result.posts ?? []).map((post) => post.caption?.trim()).filter(Boolean).slice(0, 20);
+    const captions = allPosts.map((post) => post.caption?.trim()).filter(Boolean).slice(0, 20);
     const profileBrief = [
       'Create an original AI character inspired by publicly accessible profile information. Do not claim to be the real account owner, copy existing captions, or reproduce individual posts. Do not claim to be the real account owner, copy existing captions, or reproduce individual posts.',
       `Instagram profile: @${profile.username}`,
@@ -308,13 +349,24 @@ export default function AiCharactersScreen() {
             <Text style={[styles.heading, { color: theme.text }]}>Admin controls</Text>
             <Text style={[styles.heading, { color: theme.text }]}>Import an Instagram profile</Text>
             <Text style={{ color: theme.textMuted }}>Import public profile details and recent captions as creative references. Full private data and publishing access require the account owner&apos;s official Meta authorization.</Text>
-            {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); }, 300)}
+            {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setInstagramMedia([]); }, 300)}
             <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
               <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
               <Text style={[styles.grow, { color: theme.textMuted }]}>I own this account or have permission to create its AI representation.</Text>
             </Pressable>
             {button('Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
-            {instagramProfile ? <Text style={{ color: theme.textMuted }}>Imported @{instagramProfile.username}{instagramProfile.isPrivate ? ' · Private profile: only limited information may be available' : ''}. The profile owner must separately authorize any Instagram publishing connection.</Text> : null}
+            {instagramProfile ? <View style={{ gap: 8 }}>
+              <Text style={{ color: theme.textMuted }}>Imported @{instagramProfile.username}{instagramProfile.isPrivate ? ' · Private profile: only limited information may be available' : ''}. The profile owner must separately authorize any Instagram publishing connection.</Text>
+              {instagramProfile.avatar ? <Image source={{ uri: instagramProfile.avatar }} accessibilityLabel="Imported Instagram profile picture preview" style={styles.avatarPreview} /> : null}
+              <Text style={{ color: theme.text, fontWeight: '600' }}>Public media found: {instagramMedia.length} items across photos, carousels, videos and Reels</Text>
+              <View style={styles.actions}>
+                {instagramMedia.slice(0, 12).map((media, index) => <View key={`${media.id}-${index}`} style={{ width: 88, gap: 3 }}>
+                  <Image source={{ uri: media.thumbnail || media.url }} accessibilityLabel={`Imported Instagram ${media.type} preview`} style={{ width: 88, height: 88, borderRadius: 8, backgroundColor: theme.surface }} />
+                  <Text numberOfLines={1} style={{ color: theme.textMuted, fontSize: 11 }}>{media.type === 'video' ? (media.mediaType === 'reel' ? 'Reel video' : 'Video') : media.mediaType === 'reel' ? 'Reel cover' : 'Photo'}</Text>
+                </View>)}
+              </View>
+              {instagramMedia.length > 12 ? <Text style={{ color: theme.textMuted }}>Showing 12 of {instagramMedia.length} imported media references.</Text> : null}
+            </View> : null}
 
             <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
             {input('Character name', name, setName, 60)}
@@ -327,15 +379,25 @@ export default function AiCharactersScreen() {
             {photoPicker('profile photo', avatar, setAvatar)}
             {button('Create character', () => void perform(async () => {
               const { character } = await aiCharacters.create({ name, handle, bio }, avatar);
+              let importSummary = '';
+              if (instagramProfile && instagramOwnershipConfirmed) {
+                const result = await importAllInstagramMedia(character.id);
+                importSummary = ` Instagram import stored ${result.imported} media items${result.avatarImported ? ' and the profile picture' : ''} in Esogram.${result.failed ? ` ${result.failed} item(s) failed.` : ''}`;
+                if (instagramMedia.length > 0 && result.imported === 0 && !result.avatarImported) {
+                  throw new Error(`The character was created, but Instagram media import failed. ${result.failures?.[0]?.message || 'No media could be stored.'}`);
+                }
+              }
+              setInstagramProfile(null); setInstagramMedia([]); setInstagramUrl(''); setInstagramOwnershipConfirmed(false);
               setName(''); setBio(''); setHandle(''); setConcept(''); setAvatar(null);
               setActor(character.id);
               resetComposer();
               await load(filter);
-              setNotice('Character created.');
+              setNotice('Character created.' + importSummary);
             }), !name.trim() || !handle.trim() || !bio.trim())}
             {managed.map((character) => (
               <View key={character.id} style={styles.row}>
                 <Text style={[styles.grow, { color: theme.text }]}>{character.name} · {character.active ? 'Active' : 'Paused'}</Text>
+                {instagramProfile ? <View>{button(`Import into ${character.name}`, () => void perform(() => importInstagramIntoCharacter(character.id, character.name)), !instagramOwnershipConfirmed || !character.active)}</View> : null}
                 {button(character.active ? `Pause ${character.name}` : `Resume ${character.name}`, () => void perform(async () => {
                   await aiCharacters.setActive(character.id, !character.active);
                   if (actor === character.id) resetComposer();
@@ -498,13 +560,22 @@ function CharacterPhotos({ post, color, border }: { post: AiCharacterEntry; colo
   if (!images.length) return null;
   const current = Math.min(index, images.length - 1);
   return <View>
-    <Image source={{ uri: images[current] }} accessibilityLabel={`Photo ${current + 1} of ${images.length} by ${post.author_name}`} style={styles.postPhoto} resizeMode="contain" />
+    {post.media_type === 'video'
+      ? <CharacterVideo uri={images[current]} title={post.author_name} />
+      : <Image source={{ uri: images[current] }} accessibilityLabel={`Photo ${current + 1} of ${images.length} by ${post.author_name}`} style={styles.postPhoto} resizeMode="contain" />}
     {images.length > 1 ? <View style={styles.photoControls}>
       <Pressable accessibilityRole="button" accessibilityLabel="Previous photo" disabled={current === 0} onPress={() => setIndex(current - 1)} style={[styles.button, { borderColor: border, opacity: current === 0 ? 0.4 : 1 }]}><Text style={{ color }}>Previous</Text></Pressable>
       <Text style={{ color }}>{current + 1} / {images.length}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Next photo" disabled={current === images.length - 1} onPress={() => setIndex(current + 1)} style={[styles.button, { borderColor: border, opacity: current === images.length - 1 ? 0.4 : 1 }]}><Text style={{ color }}>Next</Text></Pressable>
     </View> : null}
   </View>;
+}
+
+function CharacterVideo({ uri, title }: { uri: string; title: string }) {
+  const player = useVideoPlayer(uri, (instance) => {
+    instance.loop = false;
+  });
+  return <VideoView player={player} style={styles.postPhoto} nativeControls contentFit="contain" accessibilityLabel={`Video by ${title}`} />;
 }
 
 const styles = StyleSheet.create({

@@ -902,6 +902,18 @@ CREATE TABLE IF NOT EXISTS ai_characters (
     id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL
   );
+CREATE TABLE IF NOT EXISTS ai_character_instagram_imports (
+    id TEXT PRIMARY KEY,
+    character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE,
+    source_url TEXT NOT NULL,
+    source_shortcode TEXT,
+    source_media_index INTEGER NOT NULL DEFAULT 0,
+    source_media_type TEXT NOT NULL,
+    media_key TEXT NOT NULL,
+    caption TEXT,
+    imported_at TEXT NOT NULL,
+    UNIQUE(character_id, source_url, source_media_index)
+);
 CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image', created_at TEXT NOT NULL
