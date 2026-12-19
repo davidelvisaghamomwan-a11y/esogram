@@ -8,6 +8,7 @@ on:
       - 'worker/src/**'
       - 'public/**'
       - 'scripts/verify-seo-export.mjs'
+      - 'scripts/inject-seo-metadata.mjs'
       - 'app.config.js'
       - 'app.json'
       - 'package.json'
@@ -47,5 +48,7 @@ jobs:
         run: npm ci
       - name: Export static website
         run: npx expo export --platform web --output-dir dist --max-workers 2
+      - name: Inject route-specific SEO metadata
+        run: node scripts/inject-seo-metadata.mjs
       - name: Verify SEO HTML, canonical URLs, robots and sitemap
         run: node scripts/verify-seo-export.mjs
