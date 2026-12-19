@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import * as AuthSession from 'expo-auth-session';
+import * as WebBrowser from 'expo-web-browser';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
@@ -16,8 +18,8 @@ import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { type } from '@/lib/typography';
 import { LanguageMenu } from '@/components/LanguageMenu';
-import { ApiError, checkUsernameAvailability, isApiConfigured, signUp } from '@/lib/api';
-import { isFirebaseConfigured } from '@/lib/config';
+import { ApiError, checkUsernameAvailability, isApiConfigured, signUp, signInWithFacebookAccessToken } from '@/lib/api';
+import { FACEBOOK_APP_ID, isFacebookConfigured, isFirebaseConfigured } from '@/lib/config';
 import { saveAccountField } from '@/lib/settingsApi';
 import { dobProblem, isoFromParts, partsFromISO } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
@@ -26,6 +28,8 @@ import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { USERNAME_AVAILABLE, USERNAME_TAKEN, normalizeUsername, usernameError } from '@/lib/username';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+WebBrowser.maybeCompleteAuthSession();
 
 const Createaccount = () => {
   const theme = useTheme();
@@ -43,7 +47,15 @@ const Createaccount = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [facebookNote, setFacebookNote] = useState('');
+  const [facebookBusy, setFacebookBusy] = useState(false);
+  const [facebookRequest, , promptFacebook] = AuthSession.useAuthRequest({
+    clientId: FACEBOOK_APP_ID || 'not-configured',
+    responseType: AuthSession.ResponseType.Token,
+    scopes: ['public_profile', 'email'],
+    redirectUri: AuthSession.makeRedirectUri({ scheme: 'esogram' }),
+  }, {
+    authorizationEndpoint: 'https://www.facebook.com/v22.0/dialog/oauth',
+  });
   const [usernameStatus, setUsernameStatus] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
   // The rule answers as you type, before any request goes out.
@@ -137,6 +149,37 @@ const Createaccount = () => {
     }
   };
 
+  const handleFacebookLogin = async () => {
+    if (busy || facebookBusy) return;
+    setError('');
+    if (!isFacebookConfigured) {
+      setError('Facebook sign-in is not configured. Check the Facebook App ID in the build configuration.');
+      return;
+    }
+    if (!facebookRequest) {
+      setError('Facebook sign-in is still loading. Try again in a moment.');
+      return;
+    }
+    setFacebookBusy(true);
+    try {
+      const result = await promptFacebook();
+      if (result.type !== 'success') return;
+      const accessToken = result.authentication?.accessToken ?? result.params?.access_token;
+      if (!accessToken) throw new Error('Facebook did not return an access token. Check the Facebook OAuth redirect settings.');
+      const signedIn = await signInWithFacebookAccessToken(accessToken);
+      if (signedIn.profile) {
+        router.replace('/home');
+      } else {
+        router.replace({ pathname: '/finish-signup', params: { name: signedIn.displayName } });
+      }
+    } catch (err) {
+      if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
+      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
+    } finally {
+      setFacebookBusy(false);
+    }
+  };
+
   const checkUsername = async (value) => {
     const handle = normalizeUsername(value);
     setUsernameStatus('');
@@ -191,13 +234,16 @@ const Createaccount = () => {
 
         <TouchableOpacity
           style={styles.facebookRow}
-          onPress={() => setFacebookNote(t.login.facebookSoon)}>
-          <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
-            <Text style={styles.facebookBadgeText}>f</Text>
-          </View>
+          onPress={handleFacebookLogin}
+          disabled={busy || facebookBusy}
+          accessibilityRole="button">
+          {facebookBusy ? <ActivityIndicator color={theme.facebook} /> : (
+            <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
+              <Text style={styles.facebookBadgeText}>f</Text>
+            </View>
+          )}
           <Text style={[styles.facebookLabel, type.bodyStrong]}>{t.login.facebook}</Text>
         </TouchableOpacity>
-        {facebookNote ? <Text style={styles.facebookNote}>{facebookNote}</Text> : null}
 
         <View style={styles.orRow}>
           <View style={styles.orLine} />
