@@ -33,7 +33,7 @@ export default function AiCharactersScreen() {
   const [concept, setConcept] = useState('');
   const [instagramUrl, setInstagramUrl] = useState('');
   const [instagramProfile, setInstagramProfile] = useState<{ username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean } | null>(null);
-  const [instagramMedia, setInstagramMedia] = useState<{ id: string; shortcode: string; url?: string | null; mediaType: 'image' | 'video' | 'reel'; image?: string | null; video?: string | null; media: { type: 'image' | 'video'; url: string; thumbnail?: string | null }[]; caption?: string | null }[]>([]);
+  const [instagramMedia, setInstagramMedia] = useState<{ id: string; shortcode: string; postUrl?: string | null; mediaType: 'image' | 'video' | 'reel'; type: 'image' | 'video'; url: string; thumbnail?: string | null; caption?: string | null }[]>([]);
   const [instagramOwnershipConfirmed, setInstagramOwnershipConfirmed] = useState(false);
   const [brief, setBrief] = useState('');
   const [draft, setDraft] = useState('');
@@ -131,7 +131,7 @@ export default function AiCharactersScreen() {
     const profile = result.profile;
     if (!profile?.username) throw new Error('Instagram did not return a usable profile.');
     setInstagramProfile(profile);
-    setInstagramMedia((result.posts ?? []).filter((post) => Array.isArray(post.media) && post.media.length).flatMap((post) => post.media.map((media) => ({ ...media, id: post.id, shortcode: post.shortcode, url: post.url, mediaType: post.mediaType, caption: post.caption }))));
+    setInstagramMedia((result.posts ?? []).filter((post) => Array.isArray(post.media) && post.media.length).flatMap((post) => post.media.map((media) => ({ ...media, id: post.id, shortcode: post.shortcode, postUrl: post.url, mediaType: post.mediaType, caption: post.caption }))));
     setName(profile.fullName?.trim() || profile.username);
     setHandle(profile.username.toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 30));
     const captions = (result.posts ?? []).map((post) => post.caption?.trim()).filter(Boolean).slice(0, 20);
@@ -343,7 +343,7 @@ export default function AiCharactersScreen() {
               let importSummary = '';
               if (instagramProfile && instagramOwnershipConfirmed) {
                 const importable = instagramMedia.map((entry) => ({
-                  type: entry.type, url: entry.url, sourceUrl: entry.url || `https://www.instagram.com/p/${entry.shortcode}/`,
+                  type: entry.type, url: entry.url, sourceUrl: entry.postUrl || `https://www.instagram.com/p/${entry.shortcode}/`,
                   shortcode: entry.shortcode, caption: entry.caption, mediaType: entry.mediaType,
                 })).filter((entry) => typeof entry.url === 'string').slice(0, 30);
                 const result = await aiCharacters.importInstagram(character.id, {
