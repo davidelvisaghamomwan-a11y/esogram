@@ -74,8 +74,10 @@ const SPEEDS = [0.5, 1, 2];
 const TRIM_STEP_SECONDS = 0.5;
 const STICKER_EMOJI = ['😀', '🔥', '❤️', '⭐', '🎉', '✨', '💯', '🙌', '😂', '🌟'];
 const TEXT_FONTS: TextFont[] = ['Classic', 'Modern', 'Bold', 'Typewriter'];
-// Solid black behind the top-bar buttons (back, add sound, download), as the design asks.
-const TOP_BAR_BLACK = '#000000';
+// Editor controls over media: solid white buttons, black ink, light grey chips.
+const SOLID_WHITE = '#FFFFFF';
+const SOLID_BLACK = '#000000';
+const CHIP_GREY = '#EFEFEF';
 
 const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#5AC8FA', '#007AFF', '#5856D6', '#FF2D55'];
 /** A press at least this long is a hold: releasing it stops the recording. */
@@ -1325,12 +1327,12 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               <Text style={styles.iconLabel}>⤓</Text>
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Next" onPress={goNext} disabled={busy} style={styles.publishButton}>
-              <Text style={styles.postLabel}>Next</Text>
+              <Text style={styles.topPrimaryLabel}>Next</Text>
             </Pressable>
           </View>
         ) : (
           <Pressable accessibilityRole="button" accessibilityLabel="Publish" onPress={post} disabled={busy} style={styles.publishButton}>
-            <Text style={styles.postLabel}>Publish</Text>
+            <Text style={styles.topPrimaryLabel}>Publish</Text>
           </Pressable>
         )}
       </View>
@@ -1476,7 +1478,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           multiline
           maxLength={2200}
           editable={!busy}
-          style={styles.caption}
+          style={styles.postCaption}
         />
 
         <View style={styles.audienceRow}>
@@ -1489,8 +1491,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
                 accessibilityState={{ selected }}
                 onPress={() => setAudience(option.value)}
                 disabled={busy}
-                style={[styles.chip, selected && styles.chipSelected]}>
-                <Text style={[styles.chipLabel, selected && styles.chipLabelSelected]}>{option.label}</Text>
+                style={[styles.postChip, selected && styles.postChipSelected]}>
+                <Text style={styles.postChipLabel}>{option.label}</Text>
               </Pressable>
             );
           })}
@@ -1520,7 +1522,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               <Text style={styles.storyLabel}>Your Story</Text>
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Post to feed" onPress={post} disabled={busy} style={[styles.postWide, styles.postHalf]}>
-              <Text style={styles.postLabel}>Post to feed</Text>
+              <Text style={styles.postWideLabel}>Post to feed</Text>
             </Pressable>
           </View>
         </View>
@@ -2170,10 +2172,10 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     publishButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     postRow: { flexDirection: 'row', gap: 8 },
     postHalf: { flex: 1 },
-    storyButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
-    storyLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
-    soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: TOP_BAR_BLACK, alignItems: 'center', justifyContent: 'center' },
-    soundLabel: { color: colors.overlayText, fontSize: 15, fontWeight: '600' },
+    storyButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    storyLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '600' },
+    soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    soundLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '600' },
 
     bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 80, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: colors.scrim },
     postWide: { minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
@@ -2221,13 +2223,13 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     sheet: { padding: 20, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.overlaySurface },
     sheetTitle: { color: colors.text, fontSize: 17, fontWeight: '700' },
     sheetText: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
-    iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: TOP_BAR_BLACK, alignItems: 'center', justifyContent: 'center' },
-    iconLabel: { color: colors.overlayText, fontSize: 20 },
+    iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    iconLabel: { color: SOLID_BLACK, fontSize: 20 },
     duration: {
-      color: colors.text,
+      color: SOLID_BLACK,
       fontSize: 14,
       fontWeight: '700',
-      backgroundColor: colors.overlaySurface,
+      backgroundColor: SOLID_WHITE,
       paddingHorizontal: 10,
       paddingVertical: 6,
       borderRadius: radius.pill,
@@ -2235,6 +2237,12 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     },
     postButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     postLabel: { color: colors.text, fontSize: 15, fontWeight: '700' },
+    topPrimaryLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '700' },
+    postWideLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '700' },
+    postCaption: { color: SOLID_BLACK, minHeight: 56, maxHeight: 120, fontSize: 15, padding: 12, borderRadius: radius.md, backgroundColor: SOLID_WHITE },
+    postChip: { minHeight: 36, paddingHorizontal: 12, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: CHIP_GREY },
+    postChipSelected: { backgroundColor: colors.accent },
+    postChipLabel: { color: SOLID_BLACK, fontSize: 13, fontWeight: '600' },
     postBusy: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
     rightTools: { position: 'absolute', right: 12, gap: 12, alignItems: 'flex-end' },
     railRow: { alignItems: 'center', gap: 2 },
