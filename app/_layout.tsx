@@ -6,7 +6,6 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Image, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { DebugInsetsOverlay } from "@/components/DebugInsetsOverlay";
 import * as NativeSplash from "expo-splash-screen";
 import { useFonts } from "expo-font";
 import { fonts2026Assets } from "@/src/theme/fonts2026";
@@ -835,8 +834,6 @@ export default function RootLayout() {
             </BottomSheetModalProvider>
             {/* One host for every interstitial, so no screen draws its own. */}
             <InterstitialHost />
-            {/* TEMPORARY debug overlay: remove after the device check. */}
-            <DebugInsetsOverlay />
             {/* The same banner on every screen: `flash` from any store. */}
             <NotificationToast />
             {/* Music preview keeps playing when its screen closes. */}
