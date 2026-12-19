@@ -74,6 +74,9 @@ const SPEEDS = [0.5, 1, 2];
 const TRIM_STEP_SECONDS = 0.5;
 const STICKER_EMOJI = ['😀', '🔥', '❤️', '⭐', '🎉', '✨', '💯', '🙌', '😂', '🌟'];
 const TEXT_FONTS: TextFont[] = ['Classic', 'Modern', 'Bold', 'Typewriter'];
+// Solid black behind the top-bar buttons (back, add sound, download), as the design asks.
+const TOP_BAR_BLACK = '#000000';
+
 const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#5AC8FA', '#007AFF', '#5856D6', '#FF2D55'];
 /** A press at least this long is a hold: releasing it stops the recording. */
 const VOICE_HOLD_MS = 350;
@@ -2169,7 +2172,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     postHalf: { flex: 1 },
     storyButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     storyLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
-    soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
+    soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: TOP_BAR_BLACK, alignItems: 'center', justifyContent: 'center' },
     soundLabel: { color: colors.overlayText, fontSize: 15, fontWeight: '600' },
 
     bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 80, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: colors.scrim },
@@ -2218,7 +2221,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     sheet: { padding: 20, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.overlaySurface },
     sheetTitle: { color: colors.text, fontSize: 17, fontWeight: '700' },
     sheetText: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
-    iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
+    iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: TOP_BAR_BLACK, alignItems: 'center', justifyContent: 'center' },
     iconLabel: { color: colors.overlayText, fontSize: 20 },
     duration: {
       color: colors.text,
