@@ -71,7 +71,7 @@ export const aiCharacters = {
     write<{ draft: string }>(`${adminPath}/draft`, 'POST', input, 60000),
   create: (input: { handle: string; name: string; bio: string }, photo?: PickedMedia | null) => withPhoto<{ character: ManagedAiCharacter }>(adminPath, input, photo ? [photo] : []),
   importInstagram: (character: string, input: { permissionConfirmed: boolean; avatarUrl?: string | null; media: Array<{ type: 'image' | 'video'; url: string; sourceUrl: string; shortcode: string; caption?: string | null; mediaType?: 'image' | 'video' | 'reel' }> }) =>
-    write<{ imported: number; avatarImported: boolean }>(`${adminPath}/${encodeURIComponent(character)}/import-instagram`, 'POST', input, 180000),
+    write<{ imported: number; avatarImported: boolean; failed: number; failures?: { index: number; message: string }[] }>(`${adminPath}/${encodeURIComponent(character)}/import-instagram`, 'POST', input, 180000),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
   publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string) =>
     withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}) }, photos, video),
