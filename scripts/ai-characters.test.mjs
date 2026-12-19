@@ -73,6 +73,7 @@ const routes = aiCharacterRoutes({
     const { task, name } = JSON.parse(prompt);
     return `${name}: sample ${task.includes('reply') ? 'reply' : 'draft'} for local verification.`;
   },
+  generateImage: async (_env, prompt) => { assert.match(prompt, /image|photo|photograph/i); return Uint8Array.from([255, 216, 255, 217]); },
   inspectMedia: async () => { scanCount++; throw new Error('scanner unavailable'); },
   json,
   HttpError,
@@ -160,6 +161,21 @@ if (preview) {
   assert.equal((await call('POST', admin, { ...profile, handle: 'NOVA' })).status, 409);
   const schedules = 'admin/ai-character-scheduled-posts';
   const scheduleFor = '2026-12-12T00:05:00.000Z';
+  const generatedImage = await call('POST', `${admin}/${a.id}/generate-and-schedule`, {
+    body: 'A new caption', prompt: 'A bright editorial garden photograph', scheduledAt: scheduleFor,
+  });
+  assert.equal(generatedImage.status, 201);
+  assert.equal(generatedImage.media_type, 'image');
+  const generatedRow = db.prepare('SELECT media_type, media_key, media_keys FROM ai_character_scheduled_posts WHERE id=?').get(generatedImage.id);
+  assert.equal(generatedRow.media_type, 'image');
+  assert.match(generatedRow.media_key, /^ai-scheduled\//);
+  assert.deepEqual(JSON.parse(generatedRow.media_keys), [generatedRow.media_key]);
+  assert.equal(objects.get(generatedRow.media_key).type, 'image/jpeg');
+  await publishDueAiCharacterPosts(env, scheduleFor);
+  assert.equal(db.prepare('SELECT media_type FROM posts WHERE id=?').get(generatedImage.id).media_type, 'image');
+  assert.equal((await readMedia(`https://example.test/api/ai/character-media/post/${generatedImage.id}`)).status, 200);
+  await call('DELETE', `${postPath}/${generatedImage.id}`);
+  assert.equal(objects.has(generatedRow.media_key), false);
   assert.equal((await call('GET', schedules, undefined, false)).status, 403);
   assert.equal((await call('POST', `${admin}/${a.id}/posts`, { body: 'No access', scheduledAt: scheduleFor }, false)).status, 403);
   for (const invalid of ['', '2026-12-12T00:00:00.000Z', '2026-02-30T12:00:00.000Z', '2026-12-13T00:00:00', 'not-a-date']) {
@@ -384,5 +400,166 @@ if (preview) {
   const after = await feed(`?character=${a.id}&before=${page.next}`);
   assert.equal(after.posts.length, 1);
   assert.ok(!page.posts.some((row) => row.id === after.posts[0].id));
-  console.log('AI character access, drafts, posts, replies, pause and pagination passed');
+
+  // Complete public Instagram import: pagination, R2 media, poster, ordering,
+  // unavailable media reporting, idempotency and exact counts.
+  const originalFetch = globalThis.fetch;
+  env.SERPAPI_API_KEY = 'local-test-key';
+  const carouselPngA = Uint8Array.from([...png, 7]);
+  const carouselPngB = Uint8Array.from([...png, 8]);
+  const videoBytes = Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109]);
+  const igProfile = {
+    username: 'test_import', full_name: 'Import Test', biography: 'Public import biography', followers: 123, following: 4,
+    is_verified: false, is_private: false, serpapi_profile_pic_url: 'https://proxy.test/avatar', profile_pic_url: 'https://cdn.test/avatar.jpg',
+  };
+  const serpPageOne = {
+    id: '101', shortcode: 'PHOTO1', is_video: false, product_type: 'feed', serpapi_display_url: 'https://proxy.test/photo1', display_url: 'https://cdn.test/photo1.jpg', media_captions: ['First photo caption'],
+  };
+  const serpReel = {
+    id: '102', shortcode: 'REEL1', is_video: true, product_type: 'clips', display_url: 'https://cdn.test/reel1.jpg', video_url: 'https://cdn.test/reel1.mp4', media_captions: ['Reel caption'],
+  };
+  const serpCarouselCoverOnly = { id: '103', shortcode: 'CAR1', is_video: false, product_type: 'carousel_container', display_url: 'https://cdn.test/car1.jpg', media_captions: ['Carousel cover only'] };
+  const serpUnavailablePhoto = { id: '104', shortcode: 'GONE1', is_video: false, product_type: 'feed', media_captions: ['Deleted photo'] };
+  const serpPageTwo = {
+    id: '105', shortcode: 'CAR2', is_video: false, product_type: 'carousel_container', display_url: 'https://cdn.test/car2a.jpg', media_captions: ['Carousel caption'],
+    images: ['https://cdn.test/car2a.jpg', 'https://cdn.test/car2b.jpg'],
+  };
+  const serpVideo = { id: '106', shortcode: 'VIDEO1', is_video: true, product_type: 'feed', display_url: 'https://cdn.test/video1.jpg', video_url: 'https://cdn.test/video1.mp4', media_captions: ['Long video caption'] };
+  const mediaCalls = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(typeof input === 'string' ? input : input.url);
+    if (url.startsWith('https://serpapi.com/search.json')) {
+      const params = new URL(url).searchParams;
+      assert.equal(params.get('api_key'), 'local-test-key');
+      assert.equal(params.get('profile_id'), 'test_import');
+      if (params.get('next_page_token') === 'tok-2') return Response.json({ profile_results: { ...igProfile, posts: [serpPageTwo, serpVideo] }, serpapi_pagination: {} });
+      return Response.json({ profile_results: { ...igProfile, posts: [serpPageOne, serpReel, serpCarouselCoverOnly, serpUnavailablePhoto] }, serpapi_pagination: { next_page_token: 'tok-2' } });
+    }
+    mediaCalls.push(url);
+    const type = url.startsWith('https://cdn.test/') && (url.endsWith('.mp4')) ? 'video/mp4' : 'image/png';
+    const bytes = url.endsWith('car2a.jpg') ? carouselPngA : url.endsWith('car2b.jpg') ? carouselPngB : type === 'video/mp4' ? videoBytes : png;
+    return new Response(bytes, { status: 200, headers: { 'content-type': type, 'content-length': String(bytes.length) } });
+  };
+  try {
+    assert.equal((await call('POST', `${admin}/import-instagram`, { profileUrl: 'https://www.instagram.com/test_import/', ownershipConfirmed: true }, false)).status, 403);
+    assert.equal((await call('POST', `${admin}/import-instagram`, { profileUrl: 'https://www.instagram.com/test_import/', ownershipConfirmed: false })).status, 400);
+    assert.equal((await call('POST', `${admin}/import-instagram`, { profileUrl: 'https://www.instagram.com/p/abc/', ownershipConfirmed: true })).status, 400);
+    const started = await call('POST', `${admin}/import-instagram`, { profileUrl: 'https://www.instagram.com/test_import/', ownershipConfirmed: true });
+    assert.equal(started.status, 201);
+    assert.equal(started.character.handle, 'test_import');
+    assert.equal(started.job.avatarImported, true);
+    assert.equal(started.resolver.apify, false);
+    assert.equal(started.profile.fullName, 'Import Test');
+    assert.equal(started.profile.bio, 'Public import biography');
+    const avatarKey = db.prepare('SELECT avatar_key FROM ai_characters WHERE id=?').get(started.character.id).avatar_key;
+    assert.ok(avatarKey && objects.has(avatarKey));
+    assert.equal((await readMedia(started.character.avatar_url)).status, 200);
+    assert.equal((await readMedia(started.character.avatar_url)).headers.get('content-type'), 'image/png');
+    let job = started.job;
+    for (let step = 0; step < 5 && job.status === 'running'; step += 1) {
+      const stepped = await call('POST', `${admin}/import-instagram/${job.id}/step`);
+      assert.equal(stepped.status, 200);
+      job = stepped.job;
+      assert.equal(job.avatarImported, true);
+    }
+    assert.equal(job.status, 'completed');
+    assert.equal(job.done, true);
+    assert.equal(job.page, 2);
+    assert.equal(job.seen, 6);
+    assert.equal(job.imported, 4);
+    assert.equal(job.photos, 1);
+    assert.equal(job.reels, 1);
+    assert.equal(job.carousels, 1);
+    assert.equal(job.videos, 1);
+    assert.equal(job.skipped, 2);
+    assert.equal(job.failed, 0);
+    assert.deepEqual(job.unavailable.map((item) => item.reason).sort(), ['carousel_slides_unavailable', 'photo_media_unavailable']);
+    const imported = await feed(`?character=${started.character.id}`);
+    assert.deepEqual(imported.posts.map((post) => post.source_shortcode), ['PHOTO1', 'REEL1', 'CAR2', 'VIDEO1']);
+    const [photoEntry, reelEntry, carouselEntry, videoEntry] = imported.posts;
+    assert.equal(photoEntry.body, 'First photo caption');
+    assert.equal(photoEntry.media_urls.length, 1);
+    assert.equal(photoEntry.source_url, 'https://www.instagram.com/p/PHOTO1/');
+    assert.equal(photoEntry.poster_url, null);
+    assert.deepEqual(new Uint8Array(await (await readMedia(photoEntry.media_url)).arrayBuffer()), png);
+    assert.equal(reelEntry.media_type, 'video');
+    assert.equal(reelEntry.body, 'Reel caption');
+    assert.equal(reelEntry.source_url, 'https://www.instagram.com/reel/REEL1/');
+    assert.match(reelEntry.poster_url, /\/api\/ai\/character-media\/poster\//);
+    assert.deepEqual(new Uint8Array(await (await readMedia(reelEntry.media_url)).arrayBuffer()), videoBytes);
+    assert.equal((await readMedia(reelEntry.media_url)).headers.get('content-type'), 'video/mp4');
+    assert.deepEqual(new Uint8Array(await (await readMedia(reelEntry.poster_url)).arrayBuffer()), png);
+    const mirroredReel = db.prepare('SELECT image_key, poster_key, media_type FROM posts WHERE id=?').get(reelEntry.id);
+    assert.equal(mirroredReel.media_type, 'video');
+    assert.equal(mirroredReel.poster_key, reelEntry.poster_url ? mirroredReel.poster_key : null);
+    assert.ok(mirroredReel.poster_key);
+    assert.equal(carouselEntry.body, 'Carousel caption');
+    assert.equal(carouselEntry.media_urls.length, 2);
+    assert.deepEqual(new Uint8Array(await (await readMedia(carouselEntry.media_urls[0])).arrayBuffer()), carouselPngA);
+    assert.deepEqual(new Uint8Array(await (await readMedia(carouselEntry.media_urls[1])).arrayBuffer()), carouselPngB);
+    assert.equal(videoEntry.media_type, 'video');
+    assert.equal(videoEntry.body, 'Long video caption');
+    assert.ok(videoEntry.poster_url);
+    assert.equal((await call('GET', `${admin}/import-instagram/${job.id}`)).job.status, 'completed');
+    // Importing the same public profile again keeps one copy of each post.
+    const repeat = await call('POST', `${admin}/import-instagram`, { profileUrl: '@test_import', ownershipConfirmed: true });
+    let repeatJob = repeat.job;
+    for (let step = 0; step < 5 && repeatJob.status === 'running'; step += 1) repeatJob = (await call('POST', `${admin}/import-instagram/${repeatJob.id}/step`)).job;
+    assert.equal(repeatJob.status, 'completed');
+    assert.equal(repeatJob.imported, 0);
+    assert.equal((await feed(`?character=${started.character.id}`)).posts.length, 4);
+    assert.ok(mediaCalls.includes('https://proxy.test/photo1'));
+    assert.ok(mediaCalls.includes('https://cdn.test/reel1.mp4'));
+
+    // Optional Apify enrichment: full carousel slides and real video files.
+    env.APIFY_TOKEN = 'apify-test-token';
+    globalThis.fetch = async (input, init) => {
+      const url = String(typeof input === 'string' ? input : input.url);
+      if (url.startsWith('https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items')) {
+        assert.equal(new URL(url).searchParams.get('token'), 'apify-test-token');
+        assert.match(String(init.body), /apify_import/);
+        return Response.json([
+          { id: '201', shortCode: 'AREEL', type: 'Video', productType: 'clips', caption: 'Apify reel caption', displayUrl: 'https://cdn.test/apify-reel.jpg', videoUrl: 'https://cdn.test/apify-reel.mp4', timestamp: '2026-12-10T10:00:00.000Z', url: 'https://www.instagram.com/reel/AREEL/' },
+          { id: '202', shortCode: 'ACAR', type: 'Sidecar', productType: 'carousel_container', caption: 'Apify carousel caption', displayUrl: 'https://cdn.test/acar-a.jpg', timestamp: '2026-12-09T10:00:00.000Z', childPosts: [{ type: 'Image', displayUrl: 'https://cdn.test/acar-a.jpg' }, { type: 'Image', displayUrl: 'https://cdn.test/acar-b.jpg' }] },
+        ]);
+      }
+      if (url.startsWith('https://serpapi.com/search.json')) {
+        return Response.json({ profile_results: { ...igProfile, username: 'apify_import', full_name: 'Apify Import', posts: [
+          { id: '201', shortcode: 'AREEL', is_video: true, product_type: 'clips', display_url: 'https://cdn.test/apify-reel.jpg', media_captions: ['Apify reel caption'] },
+          { id: '202', shortcode: 'ACAR', is_video: false, product_type: 'carousel_container', display_url: 'https://cdn.test/acar-a.jpg', media_captions: ['Apify carousel caption'] },
+        ] }, serpapi_pagination: {} });
+      }
+      const type = url.endsWith('.mp4') ? 'video/mp4' : 'image/png';
+      const bytes = type === 'video/mp4' ? videoBytes : png;
+      return new Response(bytes, { status: 200, headers: { 'content-type': type, 'content-length': String(bytes.length) } });
+    };
+    const apifyStart = await call('POST', `${admin}/import-instagram`, { profileUrl: 'https://www.instagram.com/apify_import/', ownershipConfirmed: true });
+    assert.equal(apifyStart.status, 201);
+    assert.equal(apifyStart.resolver.apify, true);
+    let apifyJob = apifyStart.job;
+    for (let step = 0; step < 5 && apifyJob.status === 'running'; step += 1) {
+      apifyJob = (await call('POST', `${admin}/import-instagram/${apifyJob.id}/step`)).job;
+    }
+    assert.equal(apifyJob.status, 'completed');
+    assert.equal(apifyJob.imported, 2);
+    assert.equal(apifyJob.reels, 1);
+    assert.equal(apifyJob.carousels, 1);
+    assert.equal(apifyJob.skipped, 0);
+    const apifyFeed = await feed(`?character=${apifyStart.character.id}`);
+    const [apifyReel, apifyCarousel] = apifyFeed.posts;
+    assert.equal(apifyReel.media_type, 'video');
+    assert.equal(apifyReel.source_url, 'https://www.instagram.com/reel/AREEL/');
+    assert.equal(apifyReel.published_at, '2026-12-10T10:00:00.000Z');
+    assert.deepEqual(new Uint8Array(await (await readMedia(apifyReel.media_url)).arrayBuffer()), videoBytes);
+    assert.deepEqual(new Uint8Array(await (await readMedia(apifyReel.poster_url)).arrayBuffer()), png);
+    assert.equal(apifyCarousel.media_urls.length, 2);
+    assert.equal(apifyCarousel.published_at, '2026-12-09T10:00:00.000Z');
+    assert.ok([...objects.keys()].some((key) => key.includes('/apify.json')));
+    env.APIFY_TOKEN = '';
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete env.SERPAPI_API_KEY;
+    delete env.APIFY_TOKEN;
+  }
+  console.log('AI character access, drafts, posts, replies, pause, pagination and Instagram import passed');
 }

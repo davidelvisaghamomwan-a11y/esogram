@@ -68,7 +68,7 @@ const cold = await moduleFor(updated, 'cold');
 fresh.calls.alterAdds = 0;
 await Promise.all([cold.ensureSchema(fresh), cold.ensureSchema(fresh), cold.ensureSchema(fresh)]);
 assert.equal(fresh.calls.schemaBatches, 3, 'simultaneous cold requests run one initialization');
-assert.equal(fresh.calls.alterAdds, 8, 'an existing schema runs the AI checks and the two post-tag migration attempts');
+assert.equal(fresh.calls.alterAdds, 16, 'an existing schema runs the AI checks, media provenance columns and the two post-tag migration attempts');
 assert.equal(fresh.db.prepare('SELECT username FROM users WHERE id=?').get('u').username, 'person');
 async function legacyDatabase(name) {
   const fixture = database();

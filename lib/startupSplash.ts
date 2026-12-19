@@ -28,7 +28,10 @@ export function observeStartupSession(
 }
 
 export function startupSplashPolicy(platform: string, session: StartupSession, fontsReady: boolean) {
-  const waitingForSession = platform !== 'web' && session === 'pending';
-  const skipBrandedSplash = platform === 'web' || session === 'signed-in' || session === 'unknown';
-  return { waitingForSession, skipBrandedSplash, ready: !waitingForSession && (skipBrandedSplash || fontsReady) };
+  // Only a signed-out native launch shows the branded welcome splash.
+  // Returning or still-restoring users see the app at once.
+  const signedOutNative = platform !== 'web' && session === 'signed-out';
+  const waitingForSession = false;
+  const skipBrandedSplash = !signedOutNative;
+  return { waitingForSession, skipBrandedSplash, ready: skipBrandedSplash || fontsReady };
 }

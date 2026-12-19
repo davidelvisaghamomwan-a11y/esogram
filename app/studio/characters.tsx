@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
-import { aiCharacters, type AiCharacter, type AiCharacterEntry, type ManagedAiCharacter, type ScheduledAiPost } from '@/lib/aiCharactersApi';
+import { aiCharacters, type AiCharacter, type AiCharacterEntry, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiPost } from '@/lib/aiCharactersApi';
 import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
@@ -31,6 +31,12 @@ export default function AiCharactersScreen() {
   const [photos, setPhotos] = useState<PickedMedia[]>([]);
   const [video, setVideo] = useState<PickedMedia | null>(null);
   const [concept, setConcept] = useState('');
+  const [instagramUrl, setInstagramUrl] = useState('');
+  const [instagramProfile, setInstagramProfile] = useState<{ username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean } | null>(null);
+  const [instagramOwnershipConfirmed, setInstagramOwnershipConfirmed] = useState(false);
+  const [importJob, setImportJob] = useState<InstagramImportJob | null>(null);
+  const [importResolver, setImportResolver] = useState<{ serpApi: boolean; apify: boolean } | null>(null);
+  const [importedCharacterId, setImportedCharacterId] = useState('');
   const [brief, setBrief] = useState('');
   const [draft, setDraft] = useState('');
   const initialSchedule = useRef(defaultLocalSchedule()).current;
@@ -118,6 +124,54 @@ export default function AiCharactersScreen() {
         style={[styles.input, multiline && styles.multiline, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]} />
     );
   }
+  async function importInstagramProfile() {
+    const match = instagramUrl.trim().match(/(?:instagram\.com\/)([A-Za-z0-9._]{1,30})/i);
+    const username = (match?.[1] ?? instagramUrl.trim().replace(/^@+/, '')).replace(/^@+/, '');
+    if (!username) throw new Error('Enter a valid Instagram profile link.');
+    if (!instagramOwnershipConfirmed) throw new Error('Confirm that you own this profile or have permission to create its AI representation.');
+    setImportJob(null);
+    setImportResolver(null);
+    setImportedCharacterId('');
+    setInstagramProfile(null);
+    const started = await aiCharacters.startInstagramImport(instagramUrl.trim(), true);
+    const profile: InstagramImportProfile = started.profile ?? started.job.profile ?? { username };
+    setInstagramProfile({ ...profile, isPrivate: false } as typeof instagramProfile);
+    setImportResolver(started.resolver);
+    setImportJob(started.job);
+    setName(profile.fullName?.trim() || profile.username);
+    setHandle(started.character.handle);
+    const profileBrief = [
+      'Original AI character created from public profile information of an Instagram account. Do not claim to be the real account owner; imported posts keep their original captions and credit their source.',
+      `Instagram profile: @${profile.username}`,
+      `Display name: ${profile.fullName || profile.username}`,
+      `Bio: ${profile.bio || 'No public bio'}`,
+      `Followers: ${profile.followers ?? 'unknown'}`,
+    ].join('\n').slice(0, 3000);
+    setConcept(profileBrief);
+    setBio((profile.bio || '').slice(0, 240));
+    let job = started.job;
+    for (let step = 0; step < 300 && job.status === 'running'; step += 1) {
+      const result = await aiCharacters.instagramImportStep(job.id);
+      job = result.job;
+      setImportJob(job);
+      if (job.done || job.status !== 'running') break;
+    }
+    setImportJob(job);
+    setImportedCharacterId(started.character.id);
+    setActor(started.character.id);
+    setFilter(started.character.id);
+    setOpen(null);
+    setReplies(null);
+    await load(started.character.id);
+    if (job.status !== 'completed') {
+      throw new Error(`Import stopped at page ${job.page}. ${job.resolverError ?? job.lastError ?? 'Try the import again.'}`);
+    }
+    setNotice(`Imported @${profile.username}: profile picture ${job.avatarImported ? 'saved' : 'not available'}, ${job.photos} photos, ${job.carousels} carousels, ${job.videos} videos and ${job.reels} Reels. ${job.skipped} unavailable, ${job.failed} failed.`);
+    if (!started.resolver.apify) {
+      setNotice(`Imported @${profile.username}: profile picture ${job.avatarImported ? 'saved' : 'not available'}, ${job.photos} photos, ${job.carousels} carousels, ${job.videos} videos and ${job.reels} Reels. ${job.skipped} unavailable, ${job.failed} failed. Full carousel slides and video files need APIFY_TOKEN on the Worker; only provider-returned media was imported.`);
+    }
+  }
+
   function resetComposer() {
     setDraft('');
     setBrief('');
@@ -213,6 +267,44 @@ export default function AiCharactersScreen() {
     if (open) setReplies((await aiCharacters.replies(open.id)).replies);
   });
 
+  async function generateAndScheduleWeek() {
+    if (!selected) throw new Error('Choose an active character first.');
+    const start = new Date(`${scheduleDate}T${scheduleTime}:00`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduleDate) || !/^\d{2}:\d{2}$/.test(scheduleTime)
+      || !Number.isFinite(start.getTime()) || start.getTime() <= Date.now()) {
+      throw new Error('Choose a valid future start date and time.');
+    }
+    let created = 0;
+    try {
+      for (let day = 0; day < 7; day += 1) {
+      const publishAt = new Date(start);
+      publishAt.setDate(start.getDate() + day);
+      const dayBrief = [
+        `Create day ${day + 1} of a seven-day original content series for ${selected.name}.`,
+        `Character bio: ${selected.bio}`,
+        `Creator direction: ${brief.trim() || concept.trim() || 'Use the character bio and imported creator references.'}`,
+        'Write one engaging, distinct Esogram social caption. Vary the topic and format across the week. Avoid repeating previous days, do not claim to be a real person, and return only the caption.',
+        `This is day ${day + 1}; make its angle distinct from the other days.`,
+      ].join('\n');
+      const generated = await aiCharacters.draft({ kind: 'post', characterId: selected.id, brief: dayBrief });
+      const visualPrompt = [
+        `Create an original, polished social-media photograph for the fictional AI character ${selected.name}.`,
+        `Character bio and creative direction: ${selected.bio}. ${concept.trim()}`,
+        `Today's post theme: ${generated.draft}`,
+        'Create a fresh scene that visually supports the caption. Do not depict or imitate a real person, do not recreate an Instagram post, do not include logos, watermarks or written text. Natural editorial photography, coherent lighting, strong composition, square 1:1 image.',
+      ].join(' ').slice(0, 1800);
+      const result = await aiCharacters.generateAndSchedule(selected.id, generated.draft, visualPrompt, publishAt.toISOString());
+      created += 1;
+      }
+    } catch (problem) {
+      await load(filter);
+      if (created > 0) throw new Error(`Generated and scheduled ${created} of 7 posts. The remaining posts were not scheduled. ${message(problem)}`);
+      throw problem;
+    }
+    await load(filter);
+    setNotice(`Generated and scheduled all 7 original AI image posts with captions for ${selected.name} on Esogram. You can cancel any of them below.`);
+  }
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled"
@@ -233,23 +325,46 @@ export default function AiCharactersScreen() {
         {managed !== null && (
           <View style={box} onLayout={(event) => { adminTop.current = event.nativeEvent.layout.y; }}>
             <Text style={[styles.heading, { color: theme.text }]}>Admin controls</Text>
+            <Text style={[styles.heading, { color: theme.text }]}>Import an Instagram profile</Text>
+            <Text style={{ color: theme.textMuted }}>Import all accessible public posts: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
+            {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportResolver(null); setImportedCharacterId(''); }, 300)}
+            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
+              <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
+              <Text style={[styles.grow, { color: theme.textMuted }]}>I own this account or have permission to create its AI representation.</Text>
+            </Pressable>
+            {button(importJob?.status === 'running' ? 'Importing…' : 'Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
+            {importJob ? (
+              <View style={[box, { backgroundColor: theme.background }]}>
+                <Text style={{ color: theme.text, fontWeight: '600' }}>Import progress · @{importJob.username}</Text>
+                {importJob.status === 'running' ? <ActivityIndicator accessibilityLabel="Importing Instagram profile" color={theme.ai} /> : null}
+                <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>
+                  {`Page ${importJob.page} · ${importJob.imported} imported of ${importJob.seen} reviewed\n${importJob.photos} photos · ${importJob.carousels} carousels · ${importJob.videos} videos · ${importJob.reels} Reels\nProfile picture: ${importJob.avatarImported ? 'saved' : 'not available'} · ${importJob.skipped} unavailable · ${importJob.failed} failed`}
+                </Text>
+                {importJob.status === 'completed' ? <Text style={{ color: theme.text }}>Import complete. The imported posts are saved on Esogram and appear in the character profile and Home feed.</Text> : null}
+                {importJob.unavailable?.length ? <Text style={{ color: theme.textMuted }}>{`Unavailable or failed (${importJob.unavailable.length}): ${importJob.unavailable.slice(0, 6).map((item) => `${item.kind}: ${item.reason.replace(/_/g, ' ')}`).join('; ')}${importJob.unavailable.length > 6 ? '…' : ''}`}</Text> : null}
+                {importResolver && !importResolver.apify && importJob.status === 'completed' ? <Text style={{ color: theme.textMuted }}>Video files and full carousel slides require the optional APIFY_TOKEN Worker secret. Without it, only photos and other media returned by the profile provider are imported.</Text> : null}
+                {importJob.resolverError ? <Text style={{ color: theme.textMuted }}>{importJob.resolverError}</Text> : null}
+              </View>
+            ) : null}
+            {instagramProfile ? <Text style={{ color: theme.textMuted }}>{importJob?.status === 'completed' ? `Imported @${instagramProfile.username}.` : `Previewing @${instagramProfile.username}.`}</Text> : null}
+
             <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
             {input('Character name', name, setName, 60)}
             {input('Character handle', handle, setHandle, 30)}
-            {input('Describe the character', concept, setConcept, 600, true)}
+            {input('Describe the character', concept, setConcept, 3000, true)}
             {button('Generate bio', () => void perform(async () => {
               setBio((await aiCharacters.draft({ kind: 'bio', name, brief: concept })).draft);
             }), !name.trim() || !concept.trim())}
             {input('Profile bio', bio, setBio, 240, true)}
             {photoPicker('profile photo', avatar, setAvatar)}
-            {button('Create character', () => void perform(async () => {
+            {!importedCharacterId ? button('Create character', () => void perform(async () => {
               const { character } = await aiCharacters.create({ name, handle, bio }, avatar);
               setName(''); setBio(''); setHandle(''); setConcept(''); setAvatar(null);
               setActor(character.id);
               resetComposer();
               await load(filter);
               setNotice('Character created.');
-            }), !name.trim() || !handle.trim() || !bio.trim())}
+            }), !name.trim() || !handle.trim() || !bio.trim()) : <Text style={{ color: theme.text }}>This character was created by the profile import. Its imported posts are listed below and on its profile.</Text>}
             {managed.map((character) => (
               <View key={character.id} style={styles.row}>
                 <Text style={[styles.grow, { color: theme.text }]}>{character.name} · {character.active ? 'Active' : 'Paused'}</Text>
@@ -282,6 +397,8 @@ export default function AiCharactersScreen() {
                   });
                   setDraft(result.draft);
                 }), !brief.trim())}
+                {!open ? button('Generate and schedule 7 days', () => void perform(generateAndScheduleWeek), false) : null}
+                {!open ? <Text style={{ color: theme.textMuted }}>Generates seven original AI images and captions, one per day, starting at the date and time below. Image generation may take several minutes. They are scheduled on Esogram, not Instagram.</Text> : null}
                 {input(open ? 'Edit reply draft' : 'Edit post draft', draft, setDraft, 500, true)}
                 {!open && <>
                   {button(photos.length ? 'Change post photos' : 'Choose post photos', () => void selectPostPhotos())}
@@ -411,6 +528,11 @@ function CharacterPhotos({ post, color, border }: { post: AiCharacterEntry; colo
   const images = post.media_urls?.length ? post.media_urls : post.media_url ? [post.media_url] : [];
   const [index, setIndex] = useState(0);
   if (!images.length) return null;
+  if (post.media_type === 'video') {
+    return post.poster_url
+      ? <Image source={{ uri: post.poster_url }} accessibilityLabel={`Video by ${post.author_name}`} style={styles.postPhoto} resizeMode="cover" />
+      : <Text style={{ color }}>Video by {post.author_name}</Text>;
+  }
   const current = Math.min(index, images.length - 1);
   return <View>
     <Image source={{ uri: images[current] }} accessibilityLabel={`Photo ${current + 1} of ${images.length} by ${post.author_name}`} style={styles.postPhoto} resizeMode="contain" />

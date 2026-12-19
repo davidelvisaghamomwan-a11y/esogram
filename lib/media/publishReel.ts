@@ -2,6 +2,7 @@ import { createPost, type PostAudience } from '@/lib/api';
 import { optimizeMedia, DEFAULT_QUALITY } from '@/lib/media';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
+import AudioMixer from '@esogram/audio-mixer';
 import { uploadMedia, validateMedia } from '@/lib/uploads';
 import type { CreateMedia, CreateMusic } from '@/store/createStore';
 
@@ -29,6 +30,10 @@ export async function publishVideoReel(input: {
   hideFromFeed?: boolean;
   /** false hides the Download button on the posted reel. */
   allowDownloads?: boolean;
+  /** Editor settings saved with the reel (filter, drawing, cover text). */
+  editorData?: Record<string, unknown> | null;
+  /** A recorded voiceover: its file, level and length. Mixed over the video's sound. */
+  voiceover?: { uri: string; volume: number; durationMs: number } | null;
   signal: AbortSignal;
   onProgress: (progress: number, label: string) => void;
   onPublish: () => void;
@@ -82,6 +87,29 @@ export async function publishVideoReel(input: {
     };
   }
 
+  if (input.voiceover) {
+    input.onProgress(38, 'Mixing voiceover');
+    const videoDurationMs = Math.max(1, uploadInput.durationMs ?? (input.media.duration ?? 15) * 1000);
+    const voiceMs = Math.max(1, Math.min(input.voiceover.durationMs, videoDurationMs));
+    // The first mix already set the original and music levels, so the video's sound keeps them at 1.
+    const voiced = await AudioMixer.mix(uploadInput.uri, input.voiceover.uri, {
+      musicStartMs: 0,
+      musicDurationMs: voiceMs,
+      videoDurationMs,
+      videoVolume: 1,
+      musicVolume: input.voiceover.volume,
+    });
+    if (input.signal.aborted) throw new Error('cancelled');
+    uploadInput = {
+      ...uploadInput,
+      uri: voiced.uri,
+      fileName: 'esogram-reel-voiced.mp4',
+      mimeType: 'video/mp4',
+      fileSize: null,
+      durationMs: voiced.durationMs,
+    };
+  }
+
   input.onProgress(40, 'Uploading video');
   const video = await uploadMedia(uploadInput, {
     signal: input.signal,
@@ -114,6 +142,7 @@ export async function publishVideoReel(input: {
     audience: input.audience,
     hideFromFeed: input.hideFromFeed,
     allowDownloads: input.allowDownloads,
+    editorData: input.editorData ?? null,
     videoVolume: input.videoVolume ?? 1,
     musicVolume: input.musicVolume ?? 1,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),

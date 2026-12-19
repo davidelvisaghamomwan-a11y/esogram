@@ -3,14 +3,14 @@
  *
  * Deep link: esogram://settings/theme
  *
- * Writes the global `ThemeProvider` (lib/theme.tsx), which every screen reads,
- * and mirrors the choice in the settings store for the menu subtitle.
- * `System` follows the phone and changes while the app is open.
+ * Writes the global `ThemeProvider` (lib/theme.tsx), which every screen reads.
+ * The choice is saved to the signed-in account in D1, so every phone and a
+ * later login use the same theme. The phone's theme is never used.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme, type ThemeMode } from '@/lib/theme';
-import { useSettingsStore, type ThemeChoice } from '@/store/settingsStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import {
   SectionHeader,
   SettingsChoiceRow,
@@ -23,7 +23,6 @@ import { Notice, useNotice } from '@/components/profile/ui';
 const OPTIONS: { mode: ThemeMode; title: string; body: string }[] = [
   { mode: 'light', title: 'Light', body: 'White background, black text.' },
   { mode: 'dark', title: 'Dark', body: 'Black background, light text.' },
-  { mode: 'system', title: 'System', body: 'Follow the phone setting.' },
 ];
 
 function PreviewCard({ mode }: { mode: ThemeMode }) {
@@ -49,18 +48,16 @@ function PreviewCard({ mode }: { mode: ThemeMode }) {
 export default function ThemeScreen() {
   const theme = useTheme();
   const stored = useSettingsStore((state) => state.theme);
-  const updateSetting = useSettingsStore((state) => state.updateSetting);
   const { notice } = useNotice();
 
   const choose = (mode: ThemeMode) => {
     theme.setMode(mode);
-    updateSetting('theme', mode as ThemeChoice);
   };
 
   return (
     <SettingsScreen title="Theme">
       <SectionHeader title="Appearance" />
-      <SettingsGroup footer="The choice is saved on this device and applies to every screen at once.">
+      <SettingsGroup footer="The choice is saved to your account and applies to every screen at once.">
         {OPTIONS.map((option) => (
           <SettingsChoiceRow
             key={option.mode}
@@ -95,7 +92,7 @@ export default function ThemeScreen() {
         </Text>
       </View>
       <SettingsNote
-        text={`Saved choice: ${stored}. The phone is currently ${theme.isDark ? 'dark' : 'light'}.`}
+        text={`Saved to your account: ${stored}.`}
         icon="contrast-outline"
       />
       <Notice message={notice} />

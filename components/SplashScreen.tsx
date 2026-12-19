@@ -2,8 +2,10 @@ import { useFonts } from 'expo-font';
 import { fonts2026, fonts2026Assets } from '@/src/theme/fonts2026';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { EsogramLogo } from '@/components/EsogramLogo';
+import { useTheme } from '@/lib/theme';
 
 export function SplashScreen() {
+  const theme = useTheme();
   const { width } = useWindowDimensions();
   const [fontsLoaded] = useFonts(fonts2026Assets);
 
@@ -19,15 +21,15 @@ export function SplashScreen() {
   const medium = fontsLoaded ? { fontFamily: fonts2026.sansMedium } : { fontWeight: '500' as const };
 
   return (
-    <View style={styles.container} testID="esogram-splash">
+    <View style={[styles.container, { backgroundColor: theme.background }]} testID="esogram-splash">
       <View style={styles.content}>
         <View style={styles.lockup}>
-          <EsogramLogo tone="light" markWidth={markSize} fontSize={wordSize} />
+          <EsogramLogo tone={theme.isDark ? 'light' : 'dark'} markWidth={markSize} fontSize={wordSize} />
         </View>
         <Text
           style={[
             styles.tagline,
-            { fontSize: taglineSize, letterSpacing: 5 * scale },
+            { fontSize: taglineSize, letterSpacing: 5 * scale, color: theme.textMuted },
             medium,
           ]}>
           Connect • Share • Belong
@@ -40,7 +42,6 @@ export function SplashScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#000000',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -52,7 +53,6 @@ const styles = StyleSheet.create({
   },
   tagline: {
     marginTop: 18,
-    color: 'rgba(255,255,255,0.86)',
     textAlign: 'center',
   },
 });

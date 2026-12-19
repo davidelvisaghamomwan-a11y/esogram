@@ -10,7 +10,7 @@
       "com.esogram.app",
       "com.googleusercontent.apps.70074875481-77l4594e8trrg0tom175rk6gu44bksde"
     ],
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
@@ -57,6 +57,7 @@
       "favicon": "./assets/images/icon.png"
     },
     "plugins": [
+      "./plugins/withSavedThemeLaunch",
       "expo-router",
       "expo-background-task",
       "@react-native-firebase/app",
@@ -64,14 +65,7 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/splash-blank.png",
-          "imageWidth": 1,
-          "resizeMode": "contain",
-          "backgroundColor": "#000000",
-          "dark": {
-            "backgroundColor": "#000000",
-            "image": "./assets/images/splash-blank.png"
-          }
+          "backgroundColor": "#FFFFFF"
         }
       ],
       [
@@ -85,7 +79,6 @@
       "expo-web-browser",
       "expo-localization",
       "expo-video",
-      "@dahab-tech/react-native-media-editor",
       [
         "@config-plugins/react-native-webrtc",
         {

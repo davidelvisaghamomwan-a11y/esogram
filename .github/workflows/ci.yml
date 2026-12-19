@@ -47,6 +47,8 @@ jobs:
         run: npm run lint
       - name: Test startup and Google sign-in
         run: node --test scripts/startup-google.test.cjs scripts/google-auth-flow.test.cjs scripts/startup-splash.test.cjs scripts/android-home-launch.test.cjs scripts/android-home-background.test.cjs
+      - name: AI character generation and scheduling tests
+        run: node scripts/ai-characters.test.mjs
       - name: Worker JavaScript syntax
         run: node --check worker/src/index.js
       - name: Validate Firebase and Worker configuration

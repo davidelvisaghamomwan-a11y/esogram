@@ -7,7 +7,7 @@
  * Why these five choices:
  *   - Text Size changes the base font everywhere that uses the responsive
  *     hook: Small 13, Normal 14, Large 15 on a normal phone.
- *   - Dark Mode is the same manual Light / Dark / System choice as the profile.
+ *   - Dark Mode is the same Light / Dark account choice as the Theme screen.
  *   - Reduce Motion calms the animated entrances.
  *   - High Contrast strengthens borders and secondary text.
  *   - Full-Width Feed turns off the 600 max width on a tablet.
@@ -88,11 +88,11 @@ export default function DisplaySettingsScreen() {
         <View style={styles.row}>
           <View style={styles.rowText}>
             <Text style={[styles.rowTitle, { color: theme.text }]}>Theme</Text>
-            <Text style={[styles.rowHint, { color: theme.textMuted }]}>Light, Dark or follow the system.</Text>
+            <Text style={[styles.rowHint, { color: theme.textMuted }]}>Light or Dark. Saved to your account.</Text>
           </View>
         </View>
         <View style={styles.segmentRow}>
-          {(['light', 'dark', 'system'] as const).map((mode) => {
+          {(['light', 'dark'] as const).map((mode) => {
             const active = theme.mode === mode;
             return (
               <Pressable
@@ -109,7 +109,7 @@ export default function DisplaySettingsScreen() {
                 accessibilityState={{ selected: active }}
                 accessibilityLabel={`${mode} mode`}>
                 <Text style={[styles.segmentLabel, { color: active ? '#FFFFFF' : theme.text }]}>
-                  {mode === 'system' ? 'System' : mode === 'dark' ? 'Dark' : 'Light'}
+                  {mode === 'dark' ? 'Dark' : 'Light'}
                 </Text>
               </Pressable>
             );

@@ -34,7 +34,14 @@ import {
 import { useProfileStore } from '@/store/profileStore';
 
 export type Audience = 'everyone' | 'followers' | 'off';
-export type ThemeChoice = 'light' | 'dark' | 'system';
+export type ThemeChoice = 'light' | 'dark';
+
+/** Old "system" choices become the default light theme; the phone is ignored. */
+export function normalizeThemeChoice(value: unknown): ThemeChoice | null {
+  if (value === 'light' || value === 'dark') return value;
+  if (value === 'system') return 'light';
+  return null;
+}
 export type AccountKind = 'personal' | 'creator' | 'business';
 export type TwoFactorMethod = 'authenticator' | 'sms' | 'whatsapp';
 
@@ -143,7 +150,7 @@ function defaults(): SettingsData {
     allowStorySharing: true,
     hideLikeCounts: false,
     suggestAccount: true,
-    theme: 'system',
+    theme: 'light',
     language: 'en',
     dataSaver: false,
     autoPlay: true,
@@ -180,6 +187,7 @@ function persistedFields(state: SettingsState): SettingsData {
 
 const canPersist = typeof window !== 'undefined';
 let hydrated = false;
+let themeRevision = 0;
 let storyAudienceQueue: Promise<unknown> = Promise.resolve();
 
 function mergeRemote(base: SettingsData, remote: Record<string, unknown>): SettingsData {
@@ -223,6 +231,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (get().status === 'ready' && hydratedUid === uid) return;
     const storageKey = STORAGE_KEY_PREFIX + uid;
     const seeded = defaults();
+    const revisionAtStart = themeRevision;
     let saved: Partial<SettingsData> = {};
     try {
       const raw = await AsyncStorage.getItem(storageKey);
@@ -234,6 +243,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     let data: SettingsData = {
       ...seeded,
       ...saved,
+      theme: normalizeThemeChoice(saved.theme) ?? seeded.theme,
       emails: { ...seeded.emails, ...(saved.emails ?? {}) },
       personal: { ...seeded.personal, ...(saved.personal ?? {}) },
       devices: Array.isArray(saved.devices) ? saved.devices : seeded.devices,
@@ -250,6 +260,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     // A fast account switch must never apply the previous account's response.
     if (auth?.currentUser?.uid !== uid) return;
     if (remote) data = mergeRemote(data, remote);
+    data.theme = normalizeThemeChoice(data.theme) ?? seeded.theme;
+    // A theme picked while the account settings were loading wins over a late
+    // response, which may still hold the old account value.
+    if (themeRevision !== revisionAtStart) data.theme = get().theme;
     set({ ...data, status: 'ready' });
     hydratedUid = uid;
     if (Array.isArray(saved.backupCodes) && saved.backupCodes.length) {
@@ -258,9 +272,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   updateSetting: (key, value) => {
-    set({ [key]: value } as unknown as Partial<SettingsState>);
+    let nextValue: SettingsData[typeof key] = value;
+    if (key === 'theme') {
+      const normalized = normalizeThemeChoice(value);
+      if (!normalized) return;
+      nextValue = normalized as SettingsData[typeof key];
+      themeRevision += 1;
+    }
+    set({ [key]: nextValue } as unknown as Partial<SettingsState>);
     AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
-    void saveSetting(String(key), value).catch(() => {});
+    void saveSetting(String(key), nextValue).catch(() => {});
   },
 
   updatePersonal: (patch) => {
@@ -363,6 +384,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   reset: () => {
+    themeRevision += 1;
     set({ ...defaults(), status: 'ready' });
     AsyncStorage.removeItem(STORAGE_KEY_PREFIX + (auth?.currentUser?.uid ?? '')).catch(() => {});
   },
@@ -380,7 +402,10 @@ if (canPersist) {
       setTimeout(() => {
         if (auth?.currentUser?.uid === uid) {
           if (uid) void useSettingsStore.getState().hydrate();
-          else useSettingsStore.setState({ ...defaults(), status: 'idle' });
+          else {
+            themeRevision += 1;
+            useSettingsStore.setState({ ...defaults(), status: 'idle' });
+          }
         }
       }, 0);
     });

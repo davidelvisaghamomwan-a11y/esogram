@@ -357,6 +357,8 @@ async function initializeSchema(env) {
   // Editor mix: how loud the clip's own sound and the added music play.
   await addColumn('ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1');
   await addColumn('ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1');
+  // Phase 2 editor data saved with the post: drawing, filter, cover text and later edits.
+  await addColumn('ALTER TABLE posts ADD COLUMN editor_data TEXT');
   await addColumn("ALTER TABLE posts ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'");
   await addColumn("ALTER TABLE stories ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'");
   // Smart Media Engine: the extra copies the app uploads beside the main file
@@ -808,7 +810,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.created_at,
+         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.editor_data, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
@@ -975,6 +977,28 @@ async function commentsFor(env, postIds) {
   return grouped;
 }
 
+// Editor data is a JSON object of at most 64 KB, stored as text on the post row.
+const EDITOR_DATA_LIMIT = 64 * 1024;
+
+function serializeEditorData(value) {
+  if (value === undefined || value === null || value === '') return null;
+  let object = value;
+  if (typeof value === 'string') {
+    try { object = JSON.parse(value); } catch { throw new HttpError(400, 'invalid_editor_data', 'Editor data must be valid JSON'); }
+  }
+  if (!object || typeof object !== 'object' || Array.isArray(object)) {
+    throw new HttpError(400, 'invalid_editor_data', 'Editor data must be an object');
+  }
+  const json = JSON.stringify(object);
+  if (json.length > EDITOR_DATA_LIMIT) throw new HttpError(400, 'editor_data_too_large', 'Editor data is too large');
+  return json;
+}
+
+function parseEditorData(raw) {
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
 async function mapPosts(request, env, rows, viewerId) {
   const ids = rows.map((row) => row.id);
   const comments = await commentsFor(env, ids);
@@ -1097,6 +1121,7 @@ async function mapPosts(request, env, rows, viewerId) {
       video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
       music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
     } : null,
+    editor_data: parseEditorData(row.editor_data),
     created_at: row.created_at,
     // The app covers this post until the viewer taps it.
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
@@ -1537,7 +1562,7 @@ async function musicArtistSearch(request, env) {
  * a one hour cache for the same username, and a cached answer costs no credit.
  */
 async function instagramProfile(request, env) {
-  await requireUser(request, env);
+  await requireModerator(request, env);
   if (!env.SERPAPI_API_KEY) {
     throw new HttpError(503, 'instagram_not_configured', 'Instagram search is not configured on the server');
   }
@@ -1581,6 +1606,9 @@ async function instagramProfile(request, env) {
   if (!profile.username) {
     throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found');
   }
+  if (profile.is_private === true) {
+    throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
+  }
   const picture = (item) =>
     item.serpapi_display_url || item.display_url || item.serpapi_thumbnail_src || item.thumbnail_src || null;
   const bioLinks = (Array.isArray(profile.bio_links) ? profile.bio_links : [])
@@ -1596,7 +1624,7 @@ async function instagramProfile(request, env) {
     url: post.shortcode ? `https://www.instagram.com/p/${post.shortcode}/` : null,
     mediaType: post.is_video ? 'video' : 'image',
     image: picture(post),
-    caption: String(post.accessibility_caption ?? '').trim() || null,
+    caption: String(typeof post.caption === 'string' ? post.caption : post.caption?.text ?? post.accessibility_caption ?? '').trim() || null,
     productType: post.product_type ?? null,
   }));
 
@@ -2123,7 +2151,7 @@ async function getUserPosts(request, env, params) {
   // An AI profile keeps its posts in the character table. Copy them into the
   // normal posts table so the same grid, viewer and comments work.
   if (Number(row.is_ai) === 1) {
-    const aiPosts = await all(env, 'SELECT id, character_id, body, media_key, media_keys, media_type, created_at FROM ai_character_posts WHERE character_id = ?', row.id);
+    const aiPosts = await all(env, 'SELECT id, character_id, body, media_key, media_keys, media_type, poster_key, created_at FROM ai_character_posts WHERE character_id = ?', row.id);
     for (const post of aiPosts) {
       let keys = [];
       if (post.media_keys) {
@@ -2135,8 +2163,8 @@ async function getUserPosts(request, env, params) {
       if (!keys.length && post.media_key) keys = [post.media_key];
       if (!keys.length) continue;
       await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at)
-        VALUES (?, ?, ?, NULL, ?, ?, ?)`,
-      post.id, post.character_id, keys[0], post.media_type === 'video' ? 'video' : 'image', post.body || null, post.created_at);
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      post.id, post.character_id, keys[0], post.poster_key ?? null, post.media_type === 'video' ? 'video' : 'image', post.body || null, post.created_at);
     }
   }
   const url = new URL(request.url);
@@ -2899,6 +2927,8 @@ async function createPost(request, env) {
   if (!POST_AUDIENCES.has(audience)) throw new HttpError(400, 'invalid_audience', 'Choose a valid audience');
   const hideFromFeed = body.hide_from_feed === true || body.hide_from_feed === 1 || body.hide_from_feed === 'true' ? 1 : 0;
   const allowDownloads = body.allow_downloads === false || body.allow_downloads === 0 || body.allow_downloads === 'false' ? 0 : 1;
+  // Phase 2 editor data (drawing, filter, cover text, ...) is kept with the post.
+  const editorDataJson = serializeEditorData(body.editor_data ?? body.editorData);
   const timestamp = now();
   const cover = env.DB.prepare(
     `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, original_key, media_type,
@@ -2906,8 +2936,8 @@ async function createPost(request, env) {
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
                         video_volume, music_volume,
-                        created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                        created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads, editor_data)
+     VALUES (${new Array(35).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -2942,7 +2972,8 @@ async function createPost(request, env) {
     locationId || null,
     audience,
     hideFromFeed,
-    allowDownloads
+    allowDownloads,
+    editorDataJson
   );
   const inserts = slides.map((slide, index) => env.DB.prepare(
     `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
@@ -6130,6 +6161,8 @@ async function getSettings(request, env) {
       saved[row.key] = row.value;
     }
   }
+  // Older builds saved "system". The app theme is now only light or dark.
+  if (saved.theme === 'system') saved.theme = 'light';
   const factor = await one(env, 'SELECT enabled, method FROM user_two_factor WHERE user_id = ?', user.id);
   return json({
     ...saved,
@@ -6151,6 +6184,23 @@ async function saveSetting(request, env, params) {
     if (typeof body.value !== 'boolean') throw new HttpError(400, 'invalid_settings', 'Private account must be true or false');
     await run(env, 'UPDATE users SET is_private = ? WHERE id = ?', body.value ? 1 : 0, user.id);
     return json({ saved: true, key, value: body.value });
+  }
+  // The app theme is saved on the account and must never follow the phone.
+  if (key === 'theme') {
+    const value = body.value === 'system' ? 'light' : body.value;
+    if (value !== 'light' && value !== 'dark') {
+      throw new HttpError(400, 'invalid_theme', 'Theme must be light or dark');
+    }
+    await run(
+      env,
+      `INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      user.id,
+      key,
+      JSON.stringify(value),
+      now()
+    );
+    return json({ saved: true, key, value });
   }
   // Keep older versions of the app in sync with the account-scoped settings.
   if (key === 'tagsFrom' || key === 'manualTagReview') {
@@ -7699,6 +7749,51 @@ async function workersAiText(env, system, prompt, maxTokens = 500) {
   } catch {
     return null;
   }
+}
+
+async function openaiCharacterImage(env, prompt) {
+  let failure = null;
+  try {
+    const result = await openaiRequest(env, 'images/generations', {
+      model: 'gpt-image-2.6-flare',
+      prompt: String(prompt).slice(0, 1800),
+      n: 1,
+      size: '1024x1024',
+      quality: 'medium',
+      output_format: 'jpeg',
+      output_compression: 88,
+    });
+    const base64 = result?.data?.[0]?.b64_json;
+    if (typeof base64 !== 'string' || !base64) {
+      throw new HttpError(502, 'ai_image_empty_result', 'The AI provider returned no image.');
+    }
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch (error) {
+    failure = error;
+  }
+  // The Worker already has a Workers AI binding; use it as a fallback if the
+  // OpenAI image model is unavailable, unverified, or out of credits.
+  if (env.AI) {
+    try {
+      const result = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', {
+        prompt: String(prompt).slice(0, 1000),
+        steps: 4,
+      });
+      const base64 = result?.image;
+      if (typeof base64 === 'string' && base64) {
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        return bytes;
+      }
+    } catch {
+      // Preserve the useful OpenAI error if both image providers fail.
+    }
+  }
+  throw failure ?? new HttpError(502, 'ai_image_empty_result', 'The AI provider returned no image.');
 }
 
 async function openaiText(env, system, prompt, maxTokens = 500) {
@@ -10699,14 +10794,22 @@ async function deleteVoiceMessage(request, env, params) {
 
 async function requireAiCharacterAdmin(request, env) {
   const claims = await requestClaims(request, env);
-  if (claims?.email_verified !== true || normalizedEmail(claims.email) !== ADMIN_EMAIL) {
-    throw new HttpError(claims ? 403 : 401, 'admin_required', 'Sign in as the verified Esogram administrator.');
+  if (!claims) throw new HttpError(401, 'unauthorized', 'Sign in first.');
+  if (claims.email_verified !== true) {
+    throw new HttpError(403, 'staff_verification_required', 'Verify your email before using AI Character Studio.');
   }
-  return requireAdmin(request, env);
+  const email = normalizedEmail(claims.email);
+  const isAdmin = email === ADMIN_EMAIL;
+  const isModerator = !isAdmin && Boolean(await one(env,
+    'SELECT id FROM platform_moderators WHERE lower(email) = ? LIMIT 1', email));
+  if (!isAdmin && !isModerator) {
+    throw new HttpError(403, 'staff_required', 'AI Character Studio is available only to Esogram administrators and moderators.');
+  }
+  return requireUser(request, env);
 }
 
 const ROUTES = [
-  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, currentUser, all, one, run, json, HttpError, now, generateText: openaiText }),
+  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, generateImage: openaiCharacterImage }),
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
   ['GET', /^\/api\/filters\/favorites$/, favoriteFiltersRoute],

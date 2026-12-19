@@ -60,6 +60,10 @@ export type TextOverlay = {
   background: boolean;
   x: number;
   y: number;
+  /** Size multiplier from pinch. Optional so drafts saved earlier still load. Default 1. */
+  scale?: number;
+  /** Rotation in radians from the two-finger twist. Default 0. */
+  rotation?: number;
   start: number;
   end: number;
   animation: OverlayAnimation;
@@ -83,6 +87,10 @@ export type StickerOverlay = {
   emoji: string;
   x: number;
   y: number;
+  /** Size multiplier from pinch. Optional so drafts saved earlier still load. Default 1. */
+  scale?: number;
+  /** Rotation in radians from the two-finger twist. Default 0. */
+  rotation?: number;
   start: number;
   end: number;
   animation: OverlayAnimation;

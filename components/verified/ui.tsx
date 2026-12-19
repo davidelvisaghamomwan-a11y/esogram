@@ -1,8 +1,8 @@
 /**
  * Shared pieces for the Meta Verified screens.
  *
- * Colours come from `useTheme()`, so the screens follow the phone's light/dark
- * setting. The page is white in light mode, as the brief asks, and the blue is
+ * Colours come from `useTheme()`, so the screens follow the saved account
+ * light/dark theme. The page is white in light mode, as the brief asks, and the blue is
  * `#0095F6` in both themes.
  *
  * Touch targets are 48. Cards use a hairline border instead of a shadow, the

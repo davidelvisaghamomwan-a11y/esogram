@@ -62,6 +62,17 @@ export function clipOutputDuration(clip: EditorClip, speed: number): number {
   return (clip.end - clip.start) / speed;
 }
 
+/**
+ * The part of the timeline a photo slide covers, in seconds. Text and stickers
+ * on a photo last for the whole slide. Returns null for a video clip or a bad index.
+ */
+export function photoSlideSpan(clips: EditorClip[], index: number, speed: number): { start: number; end: number } | null {
+  const clip = clips[index];
+  if (!clip || clip.type !== 'photo') return null;
+  const start = timelineStartOf(clips, index, speed);
+  return { start, end: start + clipOutputDuration(clip, speed) };
+}
+
 /** Where a clip starts on the output timeline, in seconds. */
 export function timelineStartOf(clips: EditorClip[], index: number, speed: number): number {
   let total = 0;
@@ -102,6 +113,8 @@ export function sourceAtTimeline(
 }
 
 export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background'>;
+
+export type OverlayTransformPatch = { x?: number; y?: number; scale?: number; rotation?: number };
 
 export type EditorState = {
   projectName: string;
@@ -166,10 +179,12 @@ export type EditorState = {
   addText: (input: TextInput) => string;
   updateText: (id: string, patch: Partial<TextInput>) => void;
   moveText: (id: string, x: number, y: number) => void;
+  setOverlayTransform: (kind: 'text' | 'sticker', id: string, patch: OverlayTransformPatch) => void;
   setTextAnimation: (id: string, animation: OverlayAnimation) => void;
   removeText: (id: string) => void;
   addSticker: (kind: StickerKind, label: string, emoji: string) => string;
   moveSticker: (id: string, x: number, y: number) => void;
+  setStickerSpan: (id: string, start: number, end: number) => void;
   setStickerAnimation: (id: string, animation: OverlayAnimation) => void;
   removeSticker: (id: string) => void;
   setOverlay: (overlay: OverlayMedia | null) => void;
@@ -395,7 +410,13 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     if (state.clips.length === 0) return;
     const next = clamp(index, 0, state.clips.length - 1);
     const clip = state.clips[next];
-    set({ currentClip: next, trimStart: clip.start, trimEnd: clip.end, isPlaying: false });
+    set({
+      currentClip: next,
+      trimStart: clip.start,
+      trimEnd: clip.end,
+      isPlaying: false,
+      playhead: timelineStartOf(state.clips, next, state.speed),
+    });
   },
 
   trimActiveClip: (start, end) => {
@@ -544,8 +565,9 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     const state = get();
     const id = nextId('text');
     const total = timelineDuration(state.clips, state.speed);
-    const start = Math.min(state.playhead, Math.max(0, total - 0.5));
-    const end = clamp(start + 3, start + 0.5, Math.max(total, start + 0.5));
+    const slide = photoSlideSpan(state.clips, state.currentClip, state.speed);
+    const start = slide ? slide.start : Math.min(state.playhead, Math.max(0, total - 0.5));
+    const end = slide ? slide.end : clamp(start + 3, start + 0.5, Math.max(total, start + 0.5));
     set({
       texts: [
         ...state.texts,
@@ -567,6 +589,23 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       ),
     })),
 
+  setOverlayTransform: (kind, id, patch) => {
+    const apply = <T extends { id: string; x: number; y: number; scale?: number; rotation?: number }>(items: T[]) =>
+      items.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              x: patch.x === undefined ? item.x : clamp(patch.x, 0, 1),
+              y: patch.y === undefined ? item.y : clamp(patch.y, 0, 1),
+              scale: patch.scale === undefined ? item.scale ?? 1 : clamp(patch.scale, 0.3, 4),
+              rotation: patch.rotation === undefined ? item.rotation ?? 0 : patch.rotation,
+            }
+          : item
+      );
+    if (kind === 'text') set((state) => ({ texts: apply(state.texts) }));
+    else set((state) => ({ stickers: apply(state.stickers) }));
+  },
+
   setTextAnimation: (id, animation) =>
     set((state) => ({
       texts: state.texts.map((item) => (item.id === id ? { ...item, animation } : item)),
@@ -578,8 +617,9 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     const state = get();
     const id = nextId('sticker');
     const total = timelineDuration(state.clips, state.speed);
-    const start = Math.min(state.playhead, Math.max(0, total - 0.5));
-    const end = clamp(start + 3, start + 0.5, Math.max(total, start + 0.5));
+    const slide = photoSlideSpan(state.clips, state.currentClip, state.speed);
+    const start = slide ? slide.start : Math.min(state.playhead, Math.max(0, total - 0.5));
+    const end = slide ? slide.end : clamp(start + 3, start + 0.5, Math.max(total, start + 0.5));
     const step = state.stickers.length % 4;
     set({
       stickers: [
@@ -595,6 +635,10 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       stickers: state.stickers.map((item) =>
         item.id === id ? { ...item, x: clamp(x, 0, 1), y: clamp(y, 0, 1) } : item
       ),
+    })),
+  setStickerSpan: (id, start, end) =>
+    set((state) => ({
+      stickers: state.stickers.map((item) => (item.id === id ? { ...item, start, end } : item)),
     })),
 
   setStickerAnimation: (id, animation) =>

@@ -15,6 +15,8 @@ import {
   GoogleAuthProvider,
   FacebookAuthProvider,
   signInWithCredential,
+  signInWithRedirect,
+  getRedirectResult,
   sendEmailVerification,
   sendPasswordResetEmail as firebaseSendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -270,6 +272,32 @@ export async function signInWithGoogleIdToken(
   try {
     const credential = GoogleAuthProvider.credential(idToken);
     const result = await signInWithCredential(instance, credential);
+    return await resolveGoogleProfile(result.user);
+  } catch (err) {
+    throw firebaseError(err);
+  }
+}
+
+/** Starts a full-page Google redirect, which works reliably in mobile browsers. */
+export async function beginGoogleRedirectSignIn(): Promise<void> {
+  const instance = authInstance();
+  const provider = new GoogleAuthProvider();
+  provider.addScope('email');
+  provider.addScope('openid');
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    await signInWithRedirect(instance, provider);
+  } catch (err) {
+    throw firebaseError(err);
+  }
+}
+
+/** Completes a Google redirect after the browser returns to Esogram. */
+export async function completeGoogleRedirectSignIn(): Promise<{ profile: UserProfile | null; displayName: string } | null> {
+  const instance = authInstance();
+  try {
+    const result = await getRedirectResult(instance);
+    if (!result) return null;
     return await resolveGoogleProfile(result.user);
   } catch (err) {
     throw firebaseError(err);
@@ -1016,6 +1044,11 @@ export type NewPostInput = {
   hideFromFeed?: boolean;
   /** A reel with `allowDownloads` false hides the Download button for viewers. */
   allowDownloads?: boolean;
+  /**
+   * Editor settings the post was made with (filter, strokes, cover text, overlays).
+   * Stored as JSON on the post and returned with it. See docs/api-contract.md.
+   */
+  editorData?: Record<string, unknown> | null;
 };
 
 /** The three audiences a post or reel can have. */
@@ -1092,6 +1125,7 @@ export async function createPost(
       audience: input.audience ?? 'EVERYONE',
       hide_from_feed: input.hideFromFeed ?? false,
       allow_downloads: input.allowDownloads ?? true,
+      editor_data: input.editorData ?? null,
       // Extra slides of a carousel post, in the order they were picked.
       media: (input.carousel ?? []).map((slide) => ({
         image_key: slide.imageKey,

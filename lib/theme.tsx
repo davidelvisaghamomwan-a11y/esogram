@@ -1,15 +1,16 @@
 /**
  * Light and dark theme tokens.
  *
- * One provider reads the phone's appearance (`useColorScheme`, which needs
- * `userInterfaceStyle: "automatic"` in app.json) and follows it in real time.
- * A manual Light / Dark / System choice is stored on the device, so the app
- * reopens with the same look.
+ * The app theme comes only from the saved account setting. It never reads the
+ * phone's light/dark setting. A device copy gives the first frame the saved
+ * look, and the account copy from D1 keeps every phone in sync.
  *
  * Every screen and component takes colours from `useTheme()`. Do not put a hex
  * value in a screen: the two palettes below are the only colour source.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getNativeThemeMode, setNativeThemeMode } from '@esogram/theme';
+import * as SystemUI from 'expo-system-ui';
 import {
   createContext,
   useCallback,
@@ -20,10 +21,10 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useColorScheme } from 'react-native';
+import { auth } from '@/lib/firebase';
 import { useSettingsStore } from '@/store/settingsStore';
 
-export type ThemeMode = 'system' | 'light' | 'dark';
+export type ThemeMode = 'light' | 'dark';
 
 export type ThemeColors = {
   /** True when the dark palette is active. */
@@ -329,6 +330,7 @@ const DARK: ThemeColors = {
 };
 
 const STORAGE_KEY = 'esogram.themeMode';
+const REMOTE_WAIT_MS = 2500;
 
 type ThemeContextValue = ThemeColors & {
   mode: ThemeMode;
@@ -339,42 +341,89 @@ type ThemeContextValue = ThemeColors & {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function isThemeMode(value: unknown): value is ThemeMode {
-  return value === 'light' || value === 'dark' || value === 'system';
+  return value === 'light' || value === 'dark';
+}
+
+function savedMode(value: unknown): ThemeMode | null {
+  // Older builds could save "system". The phone setting is no longer used, so
+  // that old choice becomes the default light theme.
+  if (value === 'system') return 'light';
+  return isThemeMode(value) ? value : null;
+}
+
+function wait(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const system = useColorScheme();
-  const [mode, setModeState] = useState<ThemeMode>('system');
-  const [modeLoaded, setModeLoaded] = useState(false);
-  // A choice made in this session always wins over a late restore.
+  // The native store already holds the saved look. Use it on the first frame
+  // so the app can draw at once without waiting for the account request.
+  const [mode, setModeState] = useState<ThemeMode>(() => getNativeThemeMode());
+  // A choice made in this session wins over a late restore for the same account.
   const pickedRef = useRef(false);
+  const pickedModeRef = useRef<ThemeMode | null>(null);
+  const accountRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    // Read the device choice first, so a saved Light or Dark look never starts
-    // with the phone's System theme while the account settings load.
-    void AsyncStorage.getItem(STORAGE_KEY)
-      .then((raw) => {
-        if (!active || pickedRef.current) return;
-        if (isThemeMode(raw)) setModeState(raw);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setModeLoaded(true);
-      });
+    const cache = (next: ThemeMode) => {
+      AsyncStorage.setItem(STORAGE_KEY, next).catch(() => {});
+    };
 
-    // The account copy in the settings store can still arrive later (for
-    // example a choice made on another device). Apply it only when it is ready
-    // and the user has not picked a theme in this session.
     const applySavedTheme = () => {
-      if (pickedRef.current) return;
       const settings = useSettingsStore.getState();
-      if (settings.status === 'ready' && isThemeMode(settings.theme)) {
+      const uid = auth?.currentUser?.uid ?? null;
+      if (uid !== accountRef.current) {
+        // Keep a pick made before the first account restore. A real account
+        // change (logout or another login) starts with that account's theme.
+        const firstAccount = accountRef.current === null && uid !== null;
+        if (!firstAccount || !pickedRef.current) pickedRef.current = false;
+        accountRef.current = uid;
+      }
+      if (pickedRef.current || settings.status !== 'ready') return;
+      if (isThemeMode(settings.theme)) {
         setModeState(settings.theme);
+        cache(settings.theme);
       }
     };
     const unsubscribe = useSettingsStore.subscribe(applySavedTheme);
-    void useSettingsStore.getState().hydrate();
+
+    const load = async () => {
+      // Use the last saved look for the first frame. Never read the phone theme.
+      let cached: ThemeMode | null = null;
+      try {
+        cached = savedMode(await AsyncStorage.getItem(STORAGE_KEY));
+      } catch {
+        // A missing or broken cache uses the default light theme.
+      }
+      if (!active) return;
+      if (cached && !pickedRef.current) setModeState(cached);
+
+      // Wait for the account copy before drawing a signed-in screen so a new
+      // phone opens with the theme saved in D1, not the default.
+      try {
+        await auth?.authStateReady();
+      } catch {
+        // Continue with the device copy if Firebase cannot restore a session.
+      }
+      if (!active) return;
+      if (auth?.currentUser?.uid) {
+        await Promise.race([useSettingsStore.getState().hydrate(), wait(REMOTE_WAIT_MS)]);
+      }
+      if (!active) return;
+      const picked = pickedModeRef.current;
+      if (picked) {
+        // The user picked while the account copy was loading. Keep that pick
+        // and write it to the account so it is not lost on the next launch.
+        if (useSettingsStore.getState().theme !== picked) {
+          useSettingsStore.getState().updateSetting('theme', picked);
+        }
+        setModeState(picked);
+      } else {
+        applySavedTheme();
+      }
+    };
+    void load();
     return () => {
       active = false;
       unsubscribe();
@@ -382,23 +431,35 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setMode = useCallback((next: ThemeMode) => {
+    const normalized = savedMode(next) ?? 'light';
     pickedRef.current = true;
-    setModeState(next);
-    AsyncStorage.setItem(STORAGE_KEY, next).catch(() => {});
+    pickedModeRef.current = normalized;
+    setModeState(normalized);
+    AsyncStorage.setItem(STORAGE_KEY, normalized).catch(() => {});
+    // Save to the signed-in account in D1, so another phone and a later login
+    // read the same choice.
+    useSettingsStore.getState().updateSetting('theme', normalized);
   }, []);
 
-  const resolved = mode === 'system' ? (system === 'dark' ? 'dark' : 'light') : mode;
-  const colors = resolved === 'dark' ? DARK : LIGHT;
+  const colors = mode === 'dark' ? DARK : LIGHT;
+
+  useEffect(() => {
+    // Keep the native launch screen and root background in step with the saved theme.
+    setNativeThemeMode(mode);
+  }, [mode]);
+
+  useEffect(() => {
+    // Keep the native root background in step with the saved theme.
+    void SystemUI.setBackgroundColorAsync(colors.background).catch(() => {});
+  }, [colors.background]);
 
   const value = useMemo<ThemeContextValue>(
-    () => ({ ...colors, mode, setMode, palette: { light: LIGHT, dark: DARK, system: colors } }),
+    () => ({ ...colors, mode, setMode, palette: { light: LIGHT, dark: DARK } }),
     [colors, mode, setMode]
   );
 
-  // Wait for the short device read before drawing any screen. The native
-  // splash stays up during this time, so the phone theme is never shown first.
-  if (!modeLoaded) return null;
-
+  // Draw immediately with the saved look. The account copy updates the theme
+  // later without holding the first screen behind a launch curtain.
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
@@ -408,7 +469,7 @@ export function useTheme(): ThemeContextValue {
   if (!value) {
     // Screens mounted outside the provider (tests, a modal root) still get a
     // palette instead of a crash.
-    return { ...LIGHT, mode: 'system', setMode: () => {}, palette: { light: LIGHT, dark: DARK, system: LIGHT } };
+    return { ...LIGHT, mode: 'light', setMode: () => {}, palette: { light: LIGHT, dark: DARK } };
   }
   return value;
 }

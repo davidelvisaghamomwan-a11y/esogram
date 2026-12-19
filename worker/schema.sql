@@ -904,7 +904,8 @@ CREATE TABLE IF NOT EXISTS ai_characters (
   );
 CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
-    body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image', created_at TEXT NOT NULL
+    body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image', created_at TEXT NOT NULL,
+    poster_key TEXT, source TEXT, source_post_id TEXT, source_shortcode TEXT, source_url TEXT, source_position INTEGER, published_at TEXT
   );
 CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC);
 CREATE TABLE IF NOT EXISTS ai_character_scheduled_posts (
@@ -918,6 +919,15 @@ CREATE TABLE IF NOT EXISTS ai_character_replies (
     character_id TEXT NOT NULL REFERENCES ai_characters(id), body TEXT NOT NULL, created_at TEXT NOT NULL
   );
 CREATE INDEX IF NOT EXISTS idx_ai_character_replies_post ON ai_character_replies(post_id, created_at, id);
+CREATE TABLE IF NOT EXISTS ai_character_import_jobs (
+    id TEXT PRIMARY KEY, character_id TEXT NOT NULL, username TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'running',
+    next_page_token TEXT, pending_json TEXT, profile_json TEXT, apify_key TEXT, page INTEGER NOT NULL DEFAULT 0,
+    avatar_imported INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0, imported INTEGER NOT NULL DEFAULT 0,
+    photos INTEGER NOT NULL DEFAULT 0, videos INTEGER NOT NULL DEFAULT 0, reels INTEGER NOT NULL DEFAULT 0,
+    carousels INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+    unavailable_json TEXT, resolver_error TEXT, last_error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    max_pages INTEGER NOT NULL DEFAULT 100
+  );
 
 CREATE TABLE IF NOT EXISTS voice_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, media_key TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, waveform_json TEXT, created_at TEXT NOT NULL, deleted_at TEXT);
 CREATE TABLE IF NOT EXISTS voice_transcription_limits (user_id TEXT PRIMARY KEY, day TEXT NOT NULL, requests INTEGER NOT NULL);

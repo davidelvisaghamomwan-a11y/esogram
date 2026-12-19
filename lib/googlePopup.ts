@@ -5,6 +5,5 @@ export function openGooglePopup(auth: Auth): Promise<UserCredential> {
   const provider = new GoogleAuthProvider();
   provider.addScope('email');
   provider.addScope('openid');
-  provider.setCustomParameters({ prompt: 'select_account' });
   return signInWithPopup(auth, provider);
 }

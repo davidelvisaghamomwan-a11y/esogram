@@ -1,46 +1,52 @@
-/** November 2026 Create flow - Editor route (/create-flow/editor). */
+/** Create flow - Editor route (/create-flow/editor). Uses the TikTok-style editor. */
+import { router, Stack, type Href } from 'expo-router';
 import { useEffect, useMemo, useRef } from 'react';
-import {
-  clearEditorHandoff,
-  createRouterNavigation,
-  peekEditorHandoff,
-  type EditorHandoff,
-} from '@/src/navigation/createFlow';
-import type { RootStackScreenProps } from '@/src/navigation/types';
-import EditorScreen from '@/src/screens/EditorScreen';
+import { Modal } from 'react-native';
+import { clearEditorHandoff, peekEditorHandoff, type EditorHandoff } from '@/src/navigation/createFlow';
+import TikTokStyleEditor from '@/src/screens/TikTokStyleEditor/TikTokStyleEditor';
 import { useEditorStore } from '@/src/store/editorStore';
+import type { MediaAsset } from '@/src/types/create';
 
 const EMPTY_HANDOFF: EditorHandoff = {};
 
 export default function CreateFlowEditorRoute() {
-  const navigation = useMemo(() => createRouterNavigation<'Editor'>(), []);
   // Fill the store from the handoff during the first render, so the editor
   // never draws with an empty clip list before its mount effect runs.
   const handoffRef = useRef<EditorHandoff | null>(null);
   if (handoffRef.current === null) {
     const handoff = peekEditorHandoff();
     handoffRef.current = handoff;
-    if (handoff.assets && handoff.assets.length > 0) {
-      useEditorStore.getState().initEditor(handoff.assets, handoff.type ?? 'reel', {
-        speed: handoff.speed ?? 1,
-      });
+    // Videos (a reel) or one photo (a photo post) both start the timeline.
+    const picked = handoff.assets ?? [];
+    if (picked.length > 0) {
+      const type = picked[0].type === 'photo' ? 'post' : 'reel';
+      useEditorStore.getState().initEditor(picked, type, { speed: handoff.speed ?? 1 });
     }
   }
   const handoff = handoffRef.current ?? EMPTY_HANDOFF;
   // Cleared when the editor closes.
   useEffect(() => () => clearEditorHandoff(), []);
-  const route = useMemo(
-    () =>
-      ({
-        key: 'create-flow-editor',
-        name: 'Editor',
-        params: {
-          assets: handoff.assets,
-          type: handoff.type,
-          speed: handoff.speed,
-        },
-      }) as unknown as RootStackScreenProps<'Editor'>['route'],
-    [handoff]
+
+  const assets = useMemo<MediaAsset[]>(() => handoff.assets ?? [], [handoff]);
+  const speed = handoff.speed ?? 1;
+
+  const close = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/home' as Href);
+  };
+
+  return (
+    <>
+      <Stack.Screen options={{ headerShown: false }} />
+      {/* Full screen, in its own window: nothing from the tabs or the Home header can draw over it. */}
+      <Modal visible animationType="slide" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={close}>
+        <TikTokStyleEditor
+          assets={assets}
+          initialSpeed={speed}
+          onClose={close}
+          onPosted={() => router.replace('/home' as Href)}
+        />
+      </Modal>
+    </>
   );
-  return <EditorScreen navigation={navigation} route={route} />;
 }

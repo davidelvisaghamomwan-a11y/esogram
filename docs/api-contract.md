@@ -246,6 +246,7 @@ lock is drawn from `GET /users/:username`.
 | POST | `/api/posts` | body `{ image_key, poster_key, thumb_key, preview_key, media_metadata, media_type, caption, tags }` → `PostRow`. `thumb_key` and `preview_key` are optional; when sent they must live under `post/<user id>/` in R2 (400 `invalid_thumb` / `invalid_preview`). `media_metadata` is `{ quality, format, optimized_mime_type, original_bytes, optimized_bytes, original_width, original_height, optimized_width, optimized_height, duration_ms, frame_rate }`; every field is clamped, never trusted. A `video` post may send `poster_key`. Limits: video 60 MB, image 8 MB. |
 | POST | `/api/posts` (carousel) | the same body plus `media: [{ image_key, media_type, poster_key?, thumb_key?, preview_key? }]`, up to 9 extra files. The Worker writes one `post_media` row per slide, in that order, so a multi-photo upload stays one post. Every `PostRow` then carries `carousel: [...]` in slide order; it is empty for a single photo. |
 | POST | `/api/posts` (audience) | optional `audience` (`EVERYONE` \| `FOLLOWERS_ONLY` \| `CLOSE_FRIENDS`, default `EVERYONE`; a bad value is 400 `invalid_audience`) and `hide_from_feed` (boolean, default `false`, used by a reel). The Worker stores both on the post. Every post list and the single-post check return a followers-only post only to a follower and a close-friends post only to someone in the author's saved `closeFriends` list; the author always sees their own post. `hide_from_feed` keeps a reel out of `GET /api/home`; it stays in `GET /api/reels`, on the profile and in explore. Both rules are part of the post query itself, before `LIMIT`, so a page of any list comes back full and the profile `post_count`, the hashtag count, the hashtag suggestion count and the place post count include only posts the viewer may see. |
+| POST | `/api/posts` (editor data) | optional `editor_data` (JSON object, at most 64 KB; anything else is 400 `invalid_editor_data`, and a larger one is 400 `editor_data_too_large`). It stores the editor settings the post was made with (`version`, `filter: { name, intensity }`, `speed`, `texts`, `stickers`) in `posts.editor_data`; every post list returns it as an object, or `null` when none was saved. Drawing and cover settings are not stored yet. |
 | PATCH | `/api/posts/:id` | body `{ caption }` → the post with its new words. Author only (403 `forbidden` for anyone else). The hashtag list is rebuilt from the caption, as on `POST /api/posts`. Media never changes. |
 | DELETE | `/api/posts/:id` | the author, or the administrator and any platform moderator (403 `forbidden` for anyone else). A staff delete also writes a `post_deleted` line to `moderation_audit`. Hides the post, deletes its photo/video, poster, 320 px thumbnail, 1080 px preview and retained original objects from R2, removes dependent likes, saves, comments, notifications and moderation records, then permanently deletes the D1 post row. A key that another live post still uses is left in place. If R2 cleanup fails, the hidden tombstone remains and the same request can be retried. |
 | DELETE | `/api/me/posts` | Authenticated account only. Permanently deletes all of the caller's posts and associated R2 media; returns `{ success, deleted, permanent, media_deleted }`. Retries finish any earlier media cleanup that failed. |
@@ -629,7 +630,34 @@ signed-in user.
 
 It answers `503` when the key is missing, `404` for an unknown profile and `429`
 when SerpApi is busy. SerpApi caches the same username for one hour, and a
-cached answer costs no credit.
+cached answer costs no credit. This lookup only previews profile details and
+cover images; it does not save media.
+
+### Instagram profile import (AI Character Studio, admin only)
+
+The import creates or reuses an AI character and downloads the accessible public
+profile content into R2 and D1. It works in steps so large profiles do not hit
+Worker limits.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/admin/ai-characters/import-instagram` | Body `{ profileUrl, ownershipConfirmed: true, maxPages? }`. `profileUrl` may be a full `instagram.com/<handle>` link, `@handle` or handle. Creates/reuses the character, saves the avatar, stores the first page of posts in the job and answers `201 { job, character, profile, resolver }`. `maxPages` is 1-100 (default 100). |
+| POST | `/api/admin/ai-characters/import-instagram/<jobId>/step` | Processes the next page of posts (SerpApi `next_page_token` pagination) and answers `{ job }`. Repeat while `job.status === 'running'`; completed jobs answer immediately. |
+| GET | `/api/admin/ai-characters/import-instagram/<jobId>` | Current job progress and counts. |
+
+Job counts: `seen`, `imported`, `photos`, `carousels`, `videos`, `reels`,
+`skipped` (unavailable media), `failed`, `avatarImported`, plus `unavailable[]`
+with `{ shortcode, kind, reason, url }`. Nothing is generated in place of
+missing media.
+
+Media sources: SerpApi supplies profile details and cover images. Full carousel
+slides and video/Reel files are fetched when the Worker has an optional
+`APIFY_TOKEN` secret (Apify `apify/instagram-scraper`, posts mode). Without it,
+photos and avatars import, while video/Reel files and multi-slide carousels are
+reported as `video_file_unavailable` or `carousel_slides_unavailable`.
+Imported posts keep captions, source shortcode and URL, source position and the
+original date when the provider supplies one. Re-importing the same profile does
+not duplicate posts.
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -665,7 +693,7 @@ Keys are free-form except for the routes below, which have their own logic.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/settings` | `{ ...savedKeys, is_private, twoFactor, twoFactorMethod }` |
-| PATCH | `/api/settings/:key` | body `{ value }`; stored as JSON in `user_settings` |
+| PATCH | `/api/settings/:key` | body `{ value }`; stored as JSON in `user_settings`. `theme` accepts `light` or `dark` only. |
 | PATCH | `/api/settings/account` | body `{ field, value }`; `phone` or `birthday` only |
 | POST | `/api/settings/two-factor/setup` | body `{ method }`; `authenticator` only. Returns `{ secret, otpauth }`. Replaces any set-up that is not yet on. |
 | POST | `/api/settings/two-factor` | body `{ method, code, device_name }`; checks the 6-digit code, turns 2FA on, returns `{ backup_codes, device_token }` once |

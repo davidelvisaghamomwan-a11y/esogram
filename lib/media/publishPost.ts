@@ -40,6 +40,8 @@ export type PublishPostInput = {
   music: CreateMusic | null;
   audience: CreateAudience;
   settings?: CreateSettings;
+  /** Editor settings saved with the post (filter, drawing, cover text). */
+  editorData?: Record<string, unknown> | null;
   signal?: AbortSignal;
   onProgress?: (value: number, label: string) => void;
 };
@@ -157,6 +159,7 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       locationId: location?.id ?? undefined,
       videoVolume: 1,
       musicVolume: 1,
+      editorData: input.editorData ?? null,
       audience: AUDIENCE_VALUE[audience],
       hideFromFeed: settings?.hideFromFeed ?? false,
       audio: music

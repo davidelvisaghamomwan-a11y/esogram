@@ -199,10 +199,10 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       {
         key: 'theme',
         title: 'Theme',
-        subtitle: 'Light, dark or the phone setting',
+        subtitle: 'Light or dark',
         icon: 'moon-outline',
         path: '/settings/theme',
-        keywords: 'dark mode appearance light system',
+        keywords: 'dark mode appearance light',
       },
       {
         key: 'data',
