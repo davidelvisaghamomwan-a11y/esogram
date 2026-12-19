@@ -74,9 +74,6 @@ export function AdMobNativeCard({ placement, onHidden }: Props) {
     <View style={[styles.card, { backgroundColor: theme.background, borderColor: theme.border }]}>
       <View style={styles.header}>
         <View style={styles.identity}>
-          {nativeAd.icon?.url ? (
-            <Image source={{ uri: nativeAd.icon.url }} style={styles.icon} />
-          ) : null}
           <View style={styles.identityText}>
             <Text style={[styles.headline, { color: theme.text }]} numberOfLines={2}>
               {nativeAd.headline || 'Sponsored'}
@@ -120,7 +117,6 @@ const styles = StyleSheet.create({
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, padding: 14, gap: 10, overflow: 'hidden' },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   identity: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1 },
-  icon: { width: 38, height: 38, borderRadius: 8 },
   identityText: { flex: 1, gap: 2 },
   headline: { fontSize: 14, fontWeight: '700' },
   meta: { fontSize: 11 },
