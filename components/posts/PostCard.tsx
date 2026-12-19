@@ -477,11 +477,6 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         today={labels.today}
       />
 
-      {/* A video plays its own sound, so only the track name stays here. */}
-      {post.audio && isVideo ? (
-        <PostAudioRow audio={post.audio} active={isVisible} playable={false} />
-      ) : null}
-
       <PostOptionsModal
         visible={optionsOpen}
         isOwn={isOwn}

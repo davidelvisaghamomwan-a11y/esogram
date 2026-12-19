@@ -102,14 +102,15 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
-  // Measured height of this player. Each page and the scroll snap use the
-  // exact same number, so one swipe always lands on one full video.
-  const [pageHeight, setPageHeight] = useState(0);
+  // Height of this player. Each page and the scroll snap use the exact same
+  // number, so one swipe always lands on one full video. The window height is
+  // the starting value so the pager renders at once; the first layout event
+  // replaces it with the measured size. On some web builds that event never
+  // arrives, and a zero height would keep every reel (and its player) unmounted.
+  const [measuredHeight, setMeasuredHeight] = useState(0);
+  const pageHeight = measuredHeight > 0 ? measuredHeight : height;
   // A tablet shows a 9:16 frame centred in the screen, never stretched or cut.
-  const frameWidth = Math.min(
-    width,
-    Math.round(((pageHeight > 0 ? pageHeight : height) * 9) / 16),
-  );
+  const frameWidth = Math.min(width, Math.round((pageHeight * 9) / 16));
 
   const status = useReelsStore((state) => state.status);
   const lastError = useReelsStore((state) => state.lastError);
@@ -374,6 +375,13 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     // An ad video measures its place in the window on every scroll.
     notifyScroll();
     scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+    // A mouse wheel, trackpad or keyboard scroll on web sends scroll events
+    // but no drag or momentum end events. Settle the page once the scrolling
+    // stops, so the visible reel becomes the one that plays.
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = setTimeout(() => {
+      if (scrollSettled.current) settleToOffset(scrollOffsetRef.current);
+    }, 180);
   };
   const onScrollBeginDrag = () => {
     clearSettleTimer();
@@ -575,9 +583,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       style={styles.root}
       onLayout={(event) => {
         const next = Math.max(1, Math.round(event.nativeEvent.layout.height));
-        if (next !== pageHeight) setPageHeight(next);
+        if (next !== measuredHeight) setMeasuredHeight(next);
       }}>
-      {pageHeight > 0 ? (
       <FlatList
         ref={listRef}
         data={pages}
@@ -715,7 +722,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
           );
         }}
       />
-      ) : null}
 
       {/* Top row: the feed name on the left, the camera on the right, as on
           Instagram. A deep link keeps a back arrow; the tab does not need one. */}

@@ -1,0 +1,72 @@
+import { ScrollViewStyleReset } from 'expo-router/html';
+import type { ReactNode } from 'react';
+
+const description =
+  'Esogram is a social networking app for sharing photos, videos, Reels and Stories, discovering creators, and connecting through messages and live experiences.';
+
+const structuredData = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'Organization',
+      '@id': 'https://esogram.com/#organization',
+      name: 'Esogram',
+      url: 'https://esogram.com/',
+      description,
+      logo: 'https://esogram.com/favicon.ico',
+    },
+    {
+      '@type': 'WebSite',
+      '@id': 'https://esogram.com/#website',
+      url: 'https://esogram.com/',
+      name: 'Esogram',
+      description,
+      publisher: { '@id': 'https://esogram.com/#organization' },
+      inLanguage: 'en',
+    },
+    {
+      '@type': 'SoftwareApplication',
+      '@id': 'https://esogram.com/#application',
+      name: 'Esogram',
+      url: 'https://esogram.com/',
+      applicationCategory: 'SocialNetworkingApplication',
+      operatingSystem: 'Android, iOS',
+      description,
+      creator: {
+        '@type': 'Person',
+        name: 'David Elvis Aghamomwan',
+        jobTitle: 'Owner of Esogram',
+        worksFor: { '@id': 'https://esogram.com/#organization' },
+      },
+    },
+  ],
+};
+
+export default function Root({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en">
+      <head>
+        <meta charSet="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="description" content={description} />
+        <meta name="author" content="David Elvis Aghamomwan" />
+        <meta name="application-name" content="Esogram" />
+        <meta name="theme-color" content="#09090f" />
+        <meta name="robots" content="index,follow,max-image-preview:large" />
+        <link rel="icon" href="/favicon.ico" />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content="Esogram" />
+        <meta property="og:title" content="Esogram — Share More. Connect Better." />
+        <meta property="og:description" content={description} />
+        <meta name="twitter:card" content="summary" />
+        <meta name="twitter:title" content="Esogram — Share More. Connect Better." />
+        <meta name="twitter:description" content={description} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
+      </head>
+      <body>
+        <ScrollViewStyleReset />
+        {children}
+      </body>
+    </html>
+  );
+}

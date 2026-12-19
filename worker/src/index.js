@@ -3050,12 +3050,26 @@ async function permanentlyDeletePostMedia(env, post) {
     'SELECT image_key, poster_key, thumb_key, preview_key FROM post_media WHERE post_id = ?',
     post.id
   ).catch(() => []);
+  // AI character posts keep their own media keys and carousel list here.
+  const aiPost = await one(
+    env,
+    'SELECT media_key, media_keys, poster_key FROM ai_character_posts WHERE id = ?',
+    post.id
+  ).catch(() => null);
+  const aiKeys = [];
+  if (aiPost?.media_key) aiKeys.push(aiPost.media_key);
+  if (aiPost?.poster_key) aiKeys.push(aiPost.poster_key);
+  try {
+    const list = JSON.parse(aiPost?.media_keys || '[]');
+    if (Array.isArray(list)) aiKeys.push(...list.filter((key) => typeof key === 'string' && key));
+  } catch { /* Older AI posts use one media_key only. */ }
   const owned = [
     post.image_key,
     post.poster_key,
     post.thumb_key,
     post.preview_key,
     post.original_key,
+    ...aiKeys,
     ...slides.flatMap((slide) => [slide.image_key, slide.poster_key, slide.thumb_key, slide.preview_key]),
   ].filter((key) => typeof key === 'string' && key.length > 0);
   const keys = [...new Set(owned)].filter(Boolean);
@@ -3086,6 +3100,8 @@ async function permanentlyDeletePostMedia(env, post) {
   await run(env, "DELETE FROM ai_moderation_items WHERE content_type IN ('post','reel') AND content_id = ?", post.id);
   await run(env, "DELETE FROM platform_reports WHERE content_type IN ('post','reel') AND content_id = ?", post.id);
   await run(env, 'DELETE FROM post_media WHERE post_id = ?', post.id);
+  await run(env, 'DELETE FROM ai_character_replies WHERE post_id = ?', post.id).catch(() => {});
+  await run(env, 'DELETE FROM ai_character_posts WHERE id = ?', post.id).catch(() => {});
   await run(env, 'DELETE FROM posts WHERE id = ?', post.id);
 }
 

@@ -1,0 +1,51 @@
+name: Validate Esogram SEO export
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'worker/src/**'
+      - 'public/**'
+      - 'scripts/verify-seo-export.mjs'
+      - 'app.config.js'
+      - 'app.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/seo-validation.yml'
+  push:
+    branches: [fix/production-seo-static-export]
+    paths:
+      - 'app/**'
+      - 'public/**'
+      - 'scripts/verify-seo-export.mjs'
+      - 'app.config.js'
+      - 'app.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/seo-validation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Export static website
+        run: npx expo export --platform web --output-dir dist --max-workers 2
+      - name: Verify SEO HTML, canonical URLs, robots and sitemap
+        run: node scripts/verify-seo-export.mjs
