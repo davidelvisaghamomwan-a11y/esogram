@@ -1527,6 +1527,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       {/* Bottom stack in normal flow: tab content (64 px), tabs (48 px), timeline (90 px), then safe-area padding. */}
       {step === 'edit' && !drawing && clips.length > 0 ? (
         <View style={styles.bottomStack}>
+          {clip.type === 'video' ? (
+          <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.contentPanel} contentContainerStyle={styles.contentRow}>
             {editTab === 'trim' ? (
               clip.type === 'video' ? (
@@ -1583,6 +1585,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               );
             })}
           </View>
+          </>
+          ) : null}
           <View style={styles.timelineWrap}>
             <TimelineStrip clips={clips} speed={speed} total={totalSeconds} playhead={playhead} />
           </View>
@@ -2166,7 +2170,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     storyButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     storyLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
     soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
-    soundLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
+    soundLabel: { color: colors.overlayText, fontSize: 15, fontWeight: '600' },
 
     bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 80, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: colors.scrim },
     postWide: { minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
@@ -2215,7 +2219,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     sheetTitle: { color: colors.text, fontSize: 17, fontWeight: '700' },
     sheetText: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
     iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
-    iconLabel: { color: colors.text, fontSize: 20 },
+    iconLabel: { color: colors.overlayText, fontSize: 20 },
     duration: {
       color: colors.text,
       fontSize: 14,
