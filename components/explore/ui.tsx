@@ -581,7 +581,7 @@ const styles = StyleSheet.create({
   map: { height: 150, marginHorizontal: 12, borderRadius: 10, overflow: 'hidden' },
   mapLineH: { position: 'absolute', left: 0, right: 0, height: 2 },
   mapLineV: { position: 'absolute', top: 0, bottom: 0, width: 2 },
-  mapPinWrap: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  mapPinWrap: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   mapBadge: {
     position: 'absolute',
     right: 8,

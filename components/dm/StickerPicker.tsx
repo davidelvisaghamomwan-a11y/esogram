@@ -745,7 +745,7 @@ function SheetRow({
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.35)' },
   sheet: { height: '58%', borderTopLeftRadius: 20, borderTopRightRadius: 20, overflow: 'hidden' },
   grabber: { width: 38, height: 4, borderRadius: 2, backgroundColor: '#DBDBDB', alignSelf: 'center', marginTop: 8 },
   titleRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 6 },

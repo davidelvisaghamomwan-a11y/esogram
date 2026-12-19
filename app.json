@@ -11,7 +11,6 @@
       "com.googleusercontent.apps.70074875481-77l4594e8trrg0tom175rk6gu44bksde"
     ],
     "userInterfaceStyle": "light",
-    "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
       "associatedDomains": [
@@ -58,6 +57,7 @@
     "plugins": [
       "expo-status-bar",
       "expo-asset",
+      "expo-image",
       "./plugins/withSavedThemeLaunch",
       "expo-router",
       "expo-background-task",

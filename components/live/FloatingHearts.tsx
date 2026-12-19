@@ -95,7 +95,7 @@ export function FloatingHearts({
 }
 
 const styles = StyleSheet.create({
-  layer: { ...StyleSheet.absoluteFillObject },
+  layer: { ...StyleSheet.absoluteFill },
   heart: { position: 'absolute', bottom: 120, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   heartBig: { bottom: 160, width: 96, height: 96 },
   emoji: { fontSize: 28 },

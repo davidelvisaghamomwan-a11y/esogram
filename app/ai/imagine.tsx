@@ -235,7 +235,7 @@ const styles = StyleSheet.create({
     gap: SPACE.md,
     overflow: 'hidden',
   },
-  image: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
+  image: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
   resultRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.sm },
   chips: { gap: SPACE.sm, paddingVertical: SPACE.xxs },
   chip: {

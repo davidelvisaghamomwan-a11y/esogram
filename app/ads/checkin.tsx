@@ -419,7 +419,7 @@ const styles = StyleSheet.create({
 
   footNote: { fontSize: 12, textAlign: 'center' },
 
-  pop: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  pop: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   popCard: {
     alignItems: 'center',
     gap: 6,

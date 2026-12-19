@@ -294,8 +294,8 @@ const styles = StyleSheet.create({
     marginVertical: 16,
     justifyContent: 'flex-end',
   },
-  previewImage: { ...StyleSheet.absoluteFillObject, width: undefined, height: undefined },
-  previewEmpty: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  previewImage: { ...StyleSheet.absoluteFill, width: undefined, height: undefined },
+  previewEmpty: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   previewSticker: { alignSelf: 'center', marginBottom: 18 },
   listHeader: {
     flexDirection: 'row',

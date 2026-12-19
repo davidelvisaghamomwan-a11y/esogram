@@ -274,7 +274,7 @@ const styles = StyleSheet.create({
   earnLinkText: { fontSize: 13, textDecorationLine: 'underline' },
 
   successRoot: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.45)',

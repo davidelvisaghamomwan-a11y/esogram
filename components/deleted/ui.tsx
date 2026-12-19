@@ -747,7 +747,7 @@ const styles = StyleSheet.create({
   },
   selectValue: { flex: 1, fontSize: 15, color: DELETED_COLORS.text },
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
-  overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)' },
+  overlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.35)' },
   sheet: {
     backgroundColor: DELETED_COLORS.white,
     borderTopLeftRadius: 20,

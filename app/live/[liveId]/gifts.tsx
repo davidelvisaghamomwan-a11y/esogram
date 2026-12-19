@@ -144,6 +144,6 @@ const styles = StyleSheet.create({
   emoji: { fontSize: 20 },
   price: { color: LIVE.muted, fontSize: 12, minWidth: 34, textAlign: 'right' },
   emptyState: { alignItems: 'center', gap: 10, paddingTop: 40 },
-  burst: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  burst: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   burstEmoji: { fontSize: 120 },
 });

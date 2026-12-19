@@ -9,10 +9,10 @@
  * Trim on Import: a video opens a trim popup before it is added, and only the
  * picked source range goes to the Editor.
  */
+import { useIsFocused } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useIsFocused } from '@react-navigation/native';
 import { Image } from 'expo-image';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { Audio, ResizeMode, Video } from 'expo-av';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -985,7 +985,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   trimBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: colors.scrim,
   },
   trimPanel: {

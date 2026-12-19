@@ -24,7 +24,7 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === '@expo/vector-icons') return { Ionicons: host('i') };
   if (id === 'expo-image') return { Image: host('div') };
   if (id === 'expo-video') return { useVideoPlayer: () => ({}), VideoView: host('div') };
-  if (id === 'expo-router') return { useRouter: () => ({ push() {} }) };
+  if (id === 'expo-router') return { useRouter: () => ({ push() {} }), useIsFocused: () => true };
   if (id === '@/components/Icon') return { Icon: host('i') };
   if (id === '@/components/comments/CommentText') return { CommentText: ({ text }) => React.createElement('span', null, text) };
   if (id === '@/lib/theme') return { useTheme: () => ({}) };
@@ -60,7 +60,7 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === '@expo/vector-icons') return { Ionicons: host('i') };
   if (id === 'expo-image') return { Image: host('div') };
   if (id === 'expo-video') return { useVideoPlayer: () => ({}), VideoView: host('div') };
-  if (id === 'expo-router') return { useRouter: () => ({ push(route) { routes.push(route); } }) };
+  if (id === 'expo-router') return { useRouter: () => ({ push(route) { routes.push(route); } }), useIsFocused: () => true };
   if (id === '@/components/Icon') return { Icon: host('i') };
   if (id === '@/components/comments/CommentText') return { CommentText: host('span') };
   if (id === '@/lib/theme') return { useTheme: () => ({}) };

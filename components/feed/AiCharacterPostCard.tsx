@@ -10,8 +10,7 @@ import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useRouter } from 'expo-router';
-import { useIsFocused } from '@react-navigation/native';
+import { useRouter, useIsFocused } from 'expo-router';
 import { Icon } from '@/components/Icon';
 import { CommentText } from '@/components/comments/CommentText';
 import type { AiCharacter, AiCharacterEntry, AiCharacterReply } from '@/lib/aiCharactersApi';
@@ -63,7 +62,7 @@ export function AiCharacterVideo({ uri, style, loop = true, active = true }: { u
       style={style}
       contentFit="cover"
       nativeControls={false}
-      allowsFullscreen={false}
+      fullscreenOptions={{ enable: false }}
       surfaceType="textureView"
     />
   );
@@ -452,7 +451,7 @@ const styles = StyleSheet.create({
   commentUser: { fontSize: 13, fontWeight: '700' },
   time: { fontSize: 11, paddingHorizontal: 12, marginTop: 5 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
-  backdropFill: { ...StyleSheet.absoluteFillObject },
+  backdropFill: { ...StyleSheet.absoluteFill },
   sheet: {
     maxHeight: '75%',
     minHeight: '45%',

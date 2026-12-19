@@ -42,7 +42,7 @@ export function PendingTagCard({ item, fontsReady, onPress }: {
 const styles = StyleSheet.create({
   card: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderRadius: 16, padding: 12, minHeight: 88 },
   avatar: { width: 52, height: 52, borderRadius: 26, justifyContent: 'center', alignItems: 'center' },
-  photo: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%', borderRadius: 26 },
+  photo: { ...StyleSheet.absoluteFill, width: '100%', height: '100%', borderRadius: 26 },
   lock: { position: 'absolute', right: -2, bottom: -2, borderRadius: 8, padding: 2 },
   lockIcon: { fontSize: 11 },
   copy: { flex: 1, gap: 3 },

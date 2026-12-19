@@ -9,7 +9,7 @@
  * Editor params carry picked media (objects), which do not survive URL
  * serialising, so they wait here in memory until the editor route reads them.
  */
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { NativeStackNavigationProp } from 'expo-router/native-stack';
 import { router, type Href } from 'expo-router';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { goToPostCrop } from './PostFlow';

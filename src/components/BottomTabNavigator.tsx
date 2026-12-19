@@ -3,7 +3,7 @@
  * Order: Home, Reels, DMs, Search, Profile. There is no + button here.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { createBottomTabNavigator, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { createBottomTabNavigator, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { BlurView } from 'expo-blur';
 import type { ComponentProps } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -143,7 +143,7 @@ const styles = StyleSheet.create({
     elevation: 14,
   },
   barTint: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(8,8,8,0.5)',
   },
   tab: {

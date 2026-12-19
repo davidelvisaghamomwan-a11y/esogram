@@ -292,7 +292,7 @@ const styles = StyleSheet.create({
   headerSubtitle: { fontSize: 11, marginTop: 1 },
   iconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
-  sheetBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0, 0, 0, 0.45)' },
+  sheetBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0, 0, 0, 0.45)' },
   sheet: {
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,

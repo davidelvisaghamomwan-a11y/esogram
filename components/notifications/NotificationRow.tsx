@@ -322,7 +322,7 @@ export function NotificationRow({
 const styles = StyleSheet.create({
   wrap: { overflow: 'hidden' },
   actions: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     flexDirection: 'row',
     justifyContent: 'flex-end',
   },

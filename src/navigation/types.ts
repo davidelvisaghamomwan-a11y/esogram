@@ -1,6 +1,6 @@
-import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import type { CompositeScreenProps } from '@react-navigation/native';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import type { BottomTabScreenProps } from 'expo-router/js-tabs';
+import type { CompositeScreenProps } from 'expo-router/react-navigation';
+import type { NativeStackScreenProps } from 'expo-router/native-stack';
 import type { CreateMode, CreateType, MediaAsset } from '../types/create';
 
 export type MainTabParamList = {
@@ -28,9 +28,3 @@ export type MainTabScreenProps<T extends keyof MainTabParamList> = CompositeScre
   NativeStackScreenProps<RootStackParamList>
 >;
 
-declare global {
-  namespace ReactNavigation {
-    // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-    interface RootParamList extends RootStackParamList {}
-  }
-}

@@ -564,7 +564,7 @@ const styles = StyleSheet.create({
   removeMember: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   backLink: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 10 },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: {
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,

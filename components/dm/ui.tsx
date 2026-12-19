@@ -326,7 +326,7 @@ const styles = StyleSheet.create({
   emptyButton: { marginTop: 20, minHeight: 48, borderRadius: 10, paddingHorizontal: 22, justifyContent: 'center' },
   emptyButtonText: { fontSize: 14, fontWeight: '700' },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
-  sheetBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0, 0, 0, 0.45)' },
+  sheetBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0, 0, 0, 0.45)' },
   sheet: {
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,

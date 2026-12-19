@@ -184,7 +184,7 @@ export default function LocationMapScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#EFEFEF' },
-  overlay: { ...StyleSheet.absoluteFillObject, justifyContent: 'space-between' },
+  overlay: { ...StyleSheet.absoluteFill, justifyContent: 'space-between' },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',

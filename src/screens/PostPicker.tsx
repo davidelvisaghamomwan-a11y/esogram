@@ -20,7 +20,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -623,7 +623,7 @@ export default function PostPicker() {
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <StatusBar style="dark" backgroundColor={WHITE} />
+      <StatusBar style="dark" />
 
       {/* Top bar: X / New post / Next */}
       <View style={styles.topBar}>
@@ -984,7 +984,7 @@ const styles = StyleSheet.create({
     marginVertical: 16,
   },
   tileBorder: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderWidth: 2,
     borderColor: BLUE,
     borderRadius: 12,
@@ -1013,7 +1013,7 @@ const styles = StyleSheet.create({
     elevation: 7,
   },
   pillTint: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0, 0, 0, 0.55)',
   },
   pillItem: {
@@ -1034,7 +1034,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts2026.sansBold,
   },
   dropdownBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0, 0, 0, 0.18)',
   },
   dropdownPanel: {

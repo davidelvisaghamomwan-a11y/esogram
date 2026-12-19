@@ -295,7 +295,7 @@ const styles = StyleSheet.create({
   },
   footer: { fontSize: 11, lineHeight: 17, paddingTop: 20 },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: {
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,

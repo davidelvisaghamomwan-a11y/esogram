@@ -64,7 +64,7 @@ export function DisabledPage({
 
   return (
     <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
-      <StatusBar style="dark" backgroundColor={DISABLED.background} />
+      <StatusBar style="dark" />
       <Animated.View style={[styles.flex, { opacity: fade }]}>
         {scroll ? (
           <ScrollView

@@ -337,7 +337,7 @@ const styles = StyleSheet.create({
   },
   flex: { flex: 1 },
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.35)' },
   sheet: {
     width: '100%',
     maxWidth: 560,

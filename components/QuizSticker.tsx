@@ -215,6 +215,6 @@ const styles = StyleSheet.create({
   questionCompact: { fontSize: 15, lineHeight: 19 },
   optionCompact: { minHeight: 34, borderRadius: 10, paddingHorizontal: 9 },
   optionTextCompact: { fontSize: 14 },
-  confetti: { ...StyleSheet.absoluteFillObject },
+  confetti: { ...StyleSheet.absoluteFill },
   confettiPiece: { position: 'absolute', top: 40, fontSize: 20 },
 });

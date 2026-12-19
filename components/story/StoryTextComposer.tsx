@@ -119,7 +119,7 @@ export function StoryTextComposer({ draft, onChange, onDone, onCancel, onTag, sh
 }
 
 const styles = StyleSheet.create({
-  overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: STORY.scrim },
+  overlay: { ...StyleSheet.absoluteFill, backgroundColor: STORY.scrim },
   toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingTop: 4 },
   tool: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   toolLetter: { color: STORY.text, fontWeight: '700', fontSize: 18 },

@@ -282,7 +282,7 @@ const styles = StyleSheet.create({
   rail: { position: 'absolute', right: 8, alignItems: 'center', gap: 22, zIndex: 4 },
   railButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   house: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: '#0E1318',
     alignItems: 'center',
     justifyContent: 'center',

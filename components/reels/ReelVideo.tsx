@@ -369,7 +369,7 @@ export function ReelVideo({
           style={[StyleSheet.absoluteFill, styles.video]}
           contentFit="cover"
           nativeControls={false}
-          allowsFullscreen={false}
+          fullscreenOptions={{ enable: false }}
           // The player keeps buffering the next reel while paused.
           allowsPictureInPicture={false}
         />
@@ -417,11 +417,11 @@ export function ReelVideo({
 }
 
 const styles = StyleSheet.create({
-  sensitive: { ...StyleSheet.absoluteFillObject, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', gap: 12 },
+  sensitive: { ...StyleSheet.absoluteFill, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', gap: 12 },
   sensitiveText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
   video: { width: '100%', height: '100%' },
   pauseWrap: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -434,7 +434,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   spinner: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },

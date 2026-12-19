@@ -371,7 +371,7 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 28, fontWeight: '800', letterSpacing: -0.3 },
   ring: { alignSelf: 'center', width: 122, height: 122, borderRadius: 61, overflow: 'hidden' },
-  ringBase: { ...StyleSheet.absoluteFillObject },
+  ringBase: { ...StyleSheet.absoluteFill },
   ringTint: { position: 'absolute', top: -20, bottom: -20, right: -20, width: '62%' },
   ringInner: { position: 'absolute', top: 4, left: 4, right: 4, bottom: 4, borderRadius: 57 },
   avatar: { width: '100%', height: '100%', borderRadius: 57 },

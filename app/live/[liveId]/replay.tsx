@@ -37,7 +37,7 @@ export default function LiveReplayScreen() {
         <Pressable onPress={share} style={styles.share}><Text style={styles.white}>Share</Text></Pressable>
       </View>
       {loading ? <ActivityIndicator color="#FFFFFF" style={{ flex: 1 }} /> : replay ? (
-        <VideoView player={player} style={styles.video} nativeControls allowsFullscreen contentFit="contain" />
+        <VideoView player={player} style={styles.video} nativeControls fullscreenOptions={{ enable: true }} contentFit="contain" />
       ) : <View style={styles.empty}><Text style={styles.emptyTitle}>Replay unavailable</Text><Text style={styles.emptyText}>{error || 'This live was not saved as a replay.'}</Text></View>}
       {!!currentComment && <View style={styles.replayComment}><Text style={styles.replayCommentUser}>{currentComment.is_pinned ? '📌 ' : ''}{currentComment.username}</Text><Text style={styles.replayCommentText}>{currentComment.text}</Text></View>}
       <View style={[styles.footer, { paddingHorizontal: layout.gutter, paddingBottom: Math.max(layout.insets.bottom, 14) }]}>

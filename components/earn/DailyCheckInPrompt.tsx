@@ -110,7 +110,7 @@ export function DailyCheckInPrompt() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0, 0, 0, 0.45)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0, 0, 0, 0.45)' },
   card: { width: '100%', maxWidth: 340, borderRadius: 20, padding: 20, alignItems: 'center', gap: 8 },
   flame: { fontSize: 44 },
   title: { fontSize: 22, fontWeight: '700' },

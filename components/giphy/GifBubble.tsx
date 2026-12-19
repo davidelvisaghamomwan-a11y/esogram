@@ -72,7 +72,7 @@ export function GifBubble({
           style={StyleSheet.absoluteFill}
           contentFit="cover"
           nativeControls={false}
-          allowsFullscreen={false}
+          fullscreenOptions={{ enable: false }}
         />
       ) : (
         <Image
@@ -102,7 +102,7 @@ const styles = StyleSheet.create({
     backgroundColor: AD_COLORS.mediaBg,
   },
   paused: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.28)',

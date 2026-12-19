@@ -239,13 +239,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
   },
   videoFallback: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.card,
   },
   activeRing: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderWidth: 2,
     borderColor: colors.text,
     borderRadius: radius.sm,

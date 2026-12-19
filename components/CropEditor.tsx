@@ -150,7 +150,7 @@ const styles = StyleSheet.create({
   done: { fontSize: 16, fontWeight: '700' },
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   gridLine: { position: 'absolute', backgroundColor: 'rgba(255,255,255,0.45)' },
-  frame: { ...StyleSheet.absoluteFillObject, borderWidth: 1, borderColor: 'rgba(255,255,255,0.8)' },
+  frame: { ...StyleSheet.absoluteFill, borderWidth: 1, borderColor: 'rgba(255,255,255,0.8)' },
   ratios: { flexDirection: 'row', justifyContent: 'center', gap: 8, paddingTop: 12 },
   ratio: {
     minWidth: 64,

@@ -130,9 +130,9 @@ const styles = StyleSheet.create({
   headerDone: { fontSize: 16, fontWeight: '700', textAlign: 'right' },
   content: { alignItems: 'center', gap: 18, paddingTop: 18, paddingHorizontal: 16 },
   preview: { borderRadius: 16, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  previewImage: { ...StyleSheet.absoluteFillObject, width: undefined, height: undefined },
+  previewImage: { ...StyleSheet.absoluteFill, width: undefined, height: undefined },
   previewEmpty: { alignItems: 'center', justifyContent: 'center' },
-  previewSticker: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', padding: 10 },
+  previewSticker: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', padding: 10 },
   card: {
     alignSelf: 'stretch',
     borderRadius: 16,

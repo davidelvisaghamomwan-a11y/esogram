@@ -428,7 +428,7 @@ function Shimmer({ width, height }: { width: number; height: number }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.35)' },
   sheet: {
     height: '70%',
     backgroundColor: GIPHY_COLORS.background,

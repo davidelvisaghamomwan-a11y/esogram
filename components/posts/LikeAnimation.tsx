@@ -57,7 +57,7 @@ export function LikeAnimation({ trigger }: Props) {
 
 const styles = StyleSheet.create({
   burst: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
   },

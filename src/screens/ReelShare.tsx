@@ -866,7 +866,7 @@ const styles = StyleSheet.create({
   },
   shareText: { color: WHITE, fontSize: 18, fontFamily: fonts2026.sansSemiBold },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
-  sheetBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.4)' },
+  sheetBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.4)' },
   sheetPanel: {
     maxHeight: '72%',
     backgroundColor: WHITE,

@@ -1,4 +1,4 @@
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, type ViewToken } from 'react-native';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
