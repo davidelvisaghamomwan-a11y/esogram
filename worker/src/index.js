@@ -11237,6 +11237,14 @@ export default {
       const websiteHost = url.hostname === 'esogram.com' || url.hostname === 'www.esogram.com';
       const backendPath = url.pathname === '/api' || url.pathname.startsWith('/api/') ||
         url.pathname === '/media' || url.pathname.startsWith('/media/');
+      // Consolidate public website URLs on the canonical apex host without
+      // changing API or media traffic that may still use the www hostname.
+      if (url.hostname === 'www.esogram.com' && !backendPath &&
+          (request.method === 'GET' || request.method === 'HEAD')) {
+        const canonicalUrl = new URL(request.url);
+        canonicalUrl.hostname = 'esogram.com';
+        return Response.redirect(canonicalUrl.toString(), 301);
+      }
       if (websiteHost && !backendPath && (request.method === 'GET' || request.method === 'HEAD') && env.ASSETS) {
         return await env.ASSETS.fetch(request);
       }
