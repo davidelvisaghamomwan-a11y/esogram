@@ -19,6 +19,8 @@ on:
       - 'scripts/android/**'
       - 'scripts/check-domain-deployment.mjs'
       - 'scripts/check-domain-deployment.test.mjs'
+      - 'scripts/inject-seo-metadata.mjs'
+      - 'scripts/verify-seo-export.mjs'
       - 'src/**'
       - 'store/**'
       - 'utils/**'
