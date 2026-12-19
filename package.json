@@ -113,6 +113,15 @@
           "expo-video"
         ]
       }
+    },
+    "doctor": {
+      "reactNativeDirectoryCheck": {
+        "exclude": [
+          "expo-av",
+          "@esogram/audio-mixer",
+          "@esogram/theme"
+        ]
+      }
     }
   }
 }
