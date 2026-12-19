@@ -159,7 +159,7 @@ export default function AiCharactersScreen() {
     do {
       const query = new URLSearchParams({ username });
       if (nextPageToken) query.set('next_page_token', nextPageToken);
-      const page = await apiRequest<{ profile: NonNullable<typeof profile>; posts: typeof allPosts; nextPageToken?: string | null }>(`/api/instagram/profile?${query.toString()}`);
+      const page: { profile: { username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean }; posts: typeof allPosts; nextPageToken?: string | null } = await apiRequest(`/api/instagram/profile?${query.toString()}`);
       if (!profile) profile = page.profile;
       allPosts.push(...(page.posts ?? []));
       const token = page.nextPageToken || null;
