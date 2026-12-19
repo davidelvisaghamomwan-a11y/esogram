@@ -33,7 +33,7 @@ export default function AiCharactersScreen() {
   const [concept, setConcept] = useState('');
   const [instagramUrl, setInstagramUrl] = useState('');
   const [instagramProfile, setInstagramProfile] = useState<{ username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean } | null>(null);
-  const [instagramMedia, setInstagramMedia] = useState<{ id: string; shortcode: string; postUrl?: string | null; mediaType: 'image' | 'video' | 'reel'; type: 'image' | 'video'; url: string; thumbnail?: string | null; caption?: string | null }[]>([]);
+  const [instagramMedia, setInstagramMedia] = useState<{ id: string; shortcode: string; postUrl?: string | null; mediaType: 'image' | 'video' | 'reel'; type: 'image' | 'video'; url: string; thumbnail?: string | null; caption?: string | null; sourceMediaIndex: number }[]>([]);
   const [instagramOwnershipConfirmed, setInstagramOwnershipConfirmed] = useState(false);
   const [brief, setBrief] = useState('');
   const [draft, setDraft] = useState('');
@@ -126,14 +126,24 @@ export default function AiCharactersScreen() {
     return instagramMedia.map((entry) => ({
       type: entry.type, url: entry.url,
       sourceUrl: entry.postUrl || `https://www.instagram.com/${entry.mediaType === 'reel' ? 'reel' : 'p'}/${entry.shortcode}/`,
-      shortcode: entry.shortcode, caption: entry.caption, mediaType: entry.mediaType,
-    })).filter((entry) => typeof entry.url === 'string').slice(0, 30);
+      shortcode: entry.shortcode, caption: entry.caption, mediaType: entry.mediaType, sourceMediaIndex: entry.sourceMediaIndex,
+    })).filter((entry) => typeof entry.url === 'string');
+  }
+  async function importAllInstagramMedia(characterId: string) {
+    const media = instagramImportPayload();
+    let imported = 0, failed = 0, avatarImported = false;
+    const failures: { index: number; message: string }[] = [];
+    const batches = media.length ? Array.from({ length: Math.ceil(media.length / 30) }, (_, index) => media.slice(index * 30, (index + 1) * 30)) : [[]];
+    for (const [batchIndex, batch] of batches.entries()) {
+      const result = await aiCharacters.importInstagram(characterId, { permissionConfirmed: true, avatarUrl: batchIndex === 0 ? instagramProfile?.avatar : null, media: batch });
+      imported += result.imported; failed += result.failed; avatarImported = avatarImported || result.avatarImported;
+      if (result.failures?.length) failures.push(...result.failures.map((item) => ({ ...item, index: item.index < 0 ? -1 : item.index + batchIndex * 30 })));
+    }
+    return { imported, failed, avatarImported, failures };
   }
   async function importInstagramIntoCharacter(characterId: string, characterName: string) {
     if (!instagramProfile || !instagramOwnershipConfirmed) throw new Error('Import a public profile and confirm you have permission first.');
-    const result = await aiCharacters.importInstagram(characterId, {
-      permissionConfirmed: true, avatarUrl: instagramProfile.avatar, media: instagramImportPayload(),
-    });
+    const result = await importAllInstagramMedia(characterId);
     setNotice(`Imported ${result.imported} photo/video item(s)${result.avatarImported ? ' and the profile picture' : ''} into ${characterName}.${result.failed ? ` ${result.failed} item(s) could not be imported.` : ''}`);
     await load(filter);
   }
@@ -142,11 +152,24 @@ export default function AiCharactersScreen() {
     const username = match?.[1]?.replace(/^@+/, '');
     if (!username) throw new Error('Enter a valid Instagram profile link.');
     if (!instagramOwnershipConfirmed) throw new Error('Confirm that you own this profile or have permission to create its AI representation.');
-    const result = await apiRequest<{ profile: { username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean }; posts: { id: string; shortcode: string; url?: string | null; caption?: string | null; mediaType: 'image' | 'video' | 'reel'; image?: string | null; video?: string | null; media: { type: 'image' | 'video'; url: string; thumbnail?: string | null }[] }[] }>(`/api/instagram/profile?username=${encodeURIComponent(username)}`);
-    const profile = result.profile;
+    const allPosts: { id: string; shortcode: string; url?: string | null; caption?: string | null; mediaType: 'image' | 'video' | 'reel'; image?: string | null; video?: string | null; media: { type: 'image' | 'video'; url: string; thumbnail?: string | null }[] }[] = [];
+    let profile: { username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean } | null = null;
+    let nextPageToken: string | null = null;
+    const seenTokens = new Set<string>();
+    do {
+      const query = new URLSearchParams({ username });
+      if (nextPageToken) query.set('next_page_token', nextPageToken);
+      const page = await apiRequest<{ profile: NonNullable<typeof profile>; posts: typeof allPosts; nextPageToken?: string | null }>(`/api/instagram/profile?${query.toString()}`);
+      if (!profile) profile = page.profile;
+      allPosts.push(...(page.posts ?? []));
+      const token = page.nextPageToken || null;
+      if (token && seenTokens.has(token)) throw new Error('Instagram pagination repeated a page token; stopping to avoid duplicate imports.');
+      if (token) seenTokens.add(token);
+      nextPageToken = token;
+    } while (nextPageToken);
     if (!profile?.username) throw new Error('Instagram did not return a usable profile.');
     setInstagramProfile(profile);
-    setInstagramMedia((result.posts ?? []).filter((post) => Array.isArray(post.media) && post.media.length).flatMap((post) => post.media.map((media) => ({ ...media, id: post.id, shortcode: post.shortcode, postUrl: post.url, mediaType: post.mediaType, caption: post.caption }))));
+    setInstagramMedia(allPosts.flatMap((post) => (post.media ?? []).map((media) => ({ ...media, id: post.id, shortcode: post.shortcode, postUrl: post.url, mediaType: post.mediaType, caption: post.caption }))).map((media, index) => ({ ...media, sourceMediaIndex: index })));
     setName(profile.fullName?.trim() || profile.username);
     setHandle(profile.username.toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 30));
     const captions = (result.posts ?? []).map((post) => post.caption?.trim()).filter(Boolean).slice(0, 20);
@@ -357,9 +380,7 @@ export default function AiCharactersScreen() {
               const { character } = await aiCharacters.create({ name, handle, bio }, avatar);
               let importSummary = '';
               if (instagramProfile && instagramOwnershipConfirmed) {
-                const result = await aiCharacters.importInstagram(character.id, {
-                  permissionConfirmed: true, avatarUrl: instagramProfile.avatar, media: instagramImportPayload(),
-                });
+                const result = await importAllInstagramMedia(character.id);
                 importSummary = ` Instagram import stored ${result.imported} media items${result.avatarImported ? ' and the profile picture' : ''} in Esogram.${result.failed ? ` ${result.failed} item(s) failed.` : ''}`;
                 if (instagramMedia.length > 0 && result.imported === 0 && !result.avatarImported) {
                   throw new Error(`The character was created, but Instagram media import failed. ${result.failures?.[0]?.message || 'No media could be stored.'}`);
