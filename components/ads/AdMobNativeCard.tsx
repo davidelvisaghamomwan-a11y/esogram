@@ -75,12 +75,7 @@ export function AdMobNativeCard({ placement, onHidden }: Props) {
       <View style={styles.header}>
         <View style={styles.identity}>
           <View style={styles.identityText}>
-            <Text style={[styles.headline, { color: theme.text }]} numberOfLines={2}>
-              {nativeAd.headline || 'Sponsored'}
-            </Text>
-            <Text style={[styles.meta, { color: theme.textMuted }]}>
-              {nativeAd.advertiser || 'Advertiser'}
-            </Text>
+            <Text style={[styles.headline, { color: theme.text }]}>Sponsored</Text>
           </View>
           <Text style={styles.adBadge}>Ad</Text>
         </View>
@@ -97,6 +92,11 @@ export function AdMobNativeCard({ placement, onHidden }: Props) {
         <NativeAsset assetType={NativeAssetType.HEADLINE}>
           <Text style={[styles.headline, { color: theme.text }]}>{nativeAd.headline}</Text>
         </NativeAsset>
+        {nativeAd.advertiser ? (
+          <NativeAsset assetType={NativeAssetType.ADVERTISER}>
+            <Text style={[styles.meta, { color: theme.textMuted }]}>{nativeAd.advertiser}</Text>
+          </NativeAsset>
+        ) : null}
         {nativeAd.body ? (
           <NativeAsset assetType={NativeAssetType.BODY}>
             <Text style={[styles.body, { color: theme.textMuted }]}>{nativeAd.body}</Text>
