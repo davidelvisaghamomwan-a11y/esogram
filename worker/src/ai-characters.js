@@ -515,6 +515,52 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
       }
       return json({ character: characterUrl(request, { ...character, avatar_key: key }) }, 201);
     })],
+    ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\\w-]+)\/import-instagram$/, asAdmin(async (request, env, params) => {
+      const input = await bodyOf(request);
+      const character = await one(env, 'SELECT id, avatar_key FROM ai_characters WHERE id=?', params.id);
+      if (!character) throw missing();
+      if (input.permissionConfirmed !== true) throw new HttpError(403, 'instagram_permission_required', 'Confirm you have permission to import this public Instagram profile.');
+      const media = Array.isArray(input.media) ? input.media.slice(0, 30) : [];
+      const avatarUrl = typeof input.avatarUrl === 'string' ? input.avatarUrl : null;
+      const createdKeys = [];
+      let avatarKey = character.avatar_key;
+      try {
+        if (avatarUrl && !avatarKey) {
+          const asset = await fetchInstagramAsset(avatarUrl, 'image');
+          avatarKey = `ai-character/${params.id}/instagram-avatar-${id()}`;
+          await env.FILES.put(avatarKey, asset.bytes, { httpMetadata: { contentType: asset.type } });
+          createdKeys.push(avatarKey);
+        }
+        let imported = 0;
+        for (const item of media) {
+          if (!item || !['image','video'].includes(item.type) || typeof item.url !== 'string' || typeof item.sourceUrl !== 'string') continue;
+          const sourcePost = item.sourceUrl.slice(0, 2048);
+          const asset = await fetchInstagramAsset(item.url, item.type);
+          const key = `ai-character/${params.id}/instagram-${id()}`;
+          await env.FILES.put(key, asset.bytes, { httpMetadata: { contentType: asset.type } });
+          createdKeys.push(key);
+          const postId = id();
+          const caption = typeof item.caption === 'string' ? item.caption.trim().slice(0, 500) : '';
+          const mediaType = item.mediaType === 'reel' || item.type === 'video' ? 'video' : 'image';
+          const timestamp = now();
+          const saved = await run(env, `INSERT OR IGNORE INTO ai_character_instagram_imports (id, character_id, source_url, source_shortcode, source_media_type, media_key, caption, imported_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id(), params.id, sourcePost, String(item.shortcode || '').slice(0,100), mediaType, key, caption, timestamp);
+          if (!changed(saved)) { await cleanupPhoto(env, key); createdKeys.pop(); continue; }
+          await run(env, `INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            postId, params.id, caption, key, JSON.stringify([key]), mediaType, timestamp);
+          await mirrorPost(env, { id: postId, character_id: params.id, created_at: timestamp }, [key], caption, mediaType === 'video');
+          imported++;
+        }
+        if (avatarKey && avatarKey !== character.avatar_key) {
+          await run(env, 'UPDATE ai_characters SET avatar_key=? WHERE id=?', avatarKey, params.id);
+          await run(env, 'UPDATE users SET avatar_key=? WHERE id=? AND is_ai=1', avatarKey, params.id);
+        }
+        return json({ imported, avatarImported: Boolean(avatarKey && avatarKey !== character.avatar_key) });
+      } catch (error) {
+        for (const key of createdKeys) await cleanupPhoto(env, key);
+        throw error;
+      }
+    })],
     ['PATCH', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
       const body = await bodyOf(request);
       if (typeof body.active !== 'boolean') throw invalid('Choose active or paused.');
