@@ -336,6 +336,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const updateText = useEditorStore((state) => state.updateText);
   const removeText = useEditorStore((state) => state.removeText);
   const addSticker = useEditorStore((state) => state.addSticker);
+  const setStickerSpan = useEditorStore((state) => state.setStickerSpan);
   const removeSticker = useEditorStore((state) => state.removeSticker);
   const setOverlayTransform = useEditorStore((state) => state.setOverlayTransform);
   const setFilter = useEditorStore((state) => state.setFilter);
@@ -492,10 +493,12 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const onAddSticker = useCallback(
     (emoji: string) => {
       const id = addSticker('Emoji', '', emoji);
+      // A photo sticker already covers its slide; a video sticker covers the whole timeline.
+      if (clip.type === 'video') setStickerSpan(id, 0, totalSeconds);
       setPanel(null);
       setSelection({ kind: 'sticker', id });
     },
-    [addSticker]
+    [addSticker, clip.type, setStickerSpan, totalSeconds]
   );
 
   const removeSelected = useCallback(() => {
@@ -1500,6 +1503,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               <ToolButton label="Effects" disabled={busy} selected={panel === 'effects'} onPress={() => setPanel(panel === 'effects' ? null : 'effects')} />
               {clip.type === 'video' ? <ToolButton label={`Speed ${speed}x`} disabled={busy} onPress={cycleSpeed} /> : null}
             </View>
+          ) : editTab === 'sticker' ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+              {STICKER_EMOJI.map((emoji) => (
+                <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={`Add sticker ${emoji}`} onPress={() => onAddSticker(emoji)} disabled={busy} style={styles.emojiButton}>
+                  <Text style={styles.emojiLabel}>{emoji}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
           ) : (
             <Text style={styles.hint}>{EDIT_TABS.find((tab) => tab.id === editTab)?.label} tools are coming next.</Text>
           )}

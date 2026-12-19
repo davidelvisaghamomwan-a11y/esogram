@@ -184,6 +184,7 @@ export type EditorState = {
   removeText: (id: string) => void;
   addSticker: (kind: StickerKind, label: string, emoji: string) => string;
   moveSticker: (id: string, x: number, y: number) => void;
+  setStickerSpan: (id: string, start: number, end: number) => void;
   setStickerAnimation: (id: string, animation: OverlayAnimation) => void;
   removeSticker: (id: string) => void;
   setOverlay: (overlay: OverlayMedia | null) => void;
@@ -634,6 +635,10 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       stickers: state.stickers.map((item) =>
         item.id === id ? { ...item, x: clamp(x, 0, 1), y: clamp(y, 0, 1) } : item
       ),
+    })),
+  setStickerSpan: (id, start, end) =>
+    set((state) => ({
+      stickers: state.stickers.map((item) => (item.id === id ? { ...item, start, end } : item)),
     })),
 
   setStickerAnimation: (id, animation) =>
