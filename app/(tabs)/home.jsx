@@ -846,8 +846,8 @@ const Home = () => {
           accessibilityRole="button"
           accessibilityLabel={`Choose the feed. Now: ${viewName}`}>
           {/* Original Esogram wordmark, styled with the app's registered headline face. */}
-          <Text style={[styles.feedTitle, { color: theme.text, fontFamily: fontsLoaded ? fonts2026.brand : undefined }]} numberOfLines={1}>
-            Esogram
+          <Text style={[styles.feedTitle, { color: theme.text, fontFamily: undefined, fontStyle: 'normal', fontSize: 24 }]} numberOfLines={1}>
+            {viewName}
           </Text>
           <Image
             source={require('@/assets/images/down-arrow.png')}
@@ -856,18 +856,11 @@ const Home = () => {
         </Pressable>
         <View style={styles.headerActions}>
           <Pressable
-            onPress={openCamera}
-            style={styles.iconButton}
-            accessibilityRole="button"
-            accessibilityLabel="Open camera">
-            <Ionicons name="add" size={30} color={theme.text} />
-          </Pressable>
-          <Pressable
             onPress={() => router.push('/notifications')}
             style={styles.iconButton}
             accessibilityRole="button"
             accessibilityLabel="Notifications">
-            <Ionicons name="notifications-outline" size={26} color={theme.text} />
+            <Ionicons name="heart-outline" size={28} color={theme.text} />
           </Pressable>
           <Pressable
             onPress={() => router.push('/direct/inbox')}
@@ -876,7 +869,7 @@ const Home = () => {
             accessibilityLabel={
               unreadMessages > 0 ? `Messages, ${unreadMessages} unread` : 'Messages'
             }>
-            <Ionicons name="chatbubble-ellipses-outline" size={26} color={theme.text} />
+            <Ionicons name="paper-plane-outline" size={28} color={theme.text} />
             {unreadMessages > 0 ? (
               <View style={[styles.badge, { backgroundColor: theme.dmUnread }]}>
                 <Text style={[styles.badgeText, { color: theme.onAccent }]}>
