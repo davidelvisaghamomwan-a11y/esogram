@@ -43,3 +43,30 @@ for (const url of ['https://esogram.com/', 'https://esogram.com/about', 'https:/
   if (!sitemap.includes('<loc>' + url + '</loc>')) fail('sitemap missing ' + url);
 }
 console.log('SEO export verification passed: homepage, About, Privacy Policy, canonical URLs, social metadata, JSON-LD, robots.txt and sitemap.xml.');
+
+if (!/^\\s*<\\?xml version="1\\.0" encoding="UTF-8"\\?>/i.test(sitemap)) fail('sitemap XML declaration');
+if (!/<urlset\\s+xmlns="http:\\/\\/www\\.sitemaps\\.org\\/schemas\\/sitemap\\/0\\.9">[\\s\\S]*<\\/urlset>\\s*$/.test(sitemap)) fail('sitemap XML root or namespace');
+const entries = [...sitemap.matchAll(/<url>([\\s\\S]*?)<\\/url>/g)].map(([, entry]) => {
+  const loc = entry.match(/<loc>([^<]+)<\\/loc>/)?.[1];
+  const lastmod = entry.match(/<lastmod>([^<]+)<\\/lastmod>/)?.[1];
+  if (!loc) fail('sitemap entry without loc');
+  if (!lastmod || !/^\\d{4}-\\d{2}-\\d{2}$/.test(lastmod) || Number.isNaN(Date.parse(lastmod))) {
+    fail('sitemap entry has missing or invalid lastmod: ' + loc);
+  }
+  const parsed = new URL(loc);
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'esogram.com' || parsed.search || parsed.hash) {
+    fail('sitemap URL must be a clean canonical HTTPS URL on esogram.com: ' + loc);
+  }
+  return loc;
+});
+const expectedUrls = [
+  'https://esogram.com/',
+  'https://esogram.com/about',
+  'https://esogram.com/privacy-policy',
+];
+if (entries.length !== expectedUrls.length) fail('sitemap contains unexpected or missing public URLs');
+if (new Set(entries).size !== entries.length) fail('sitemap contains duplicate URLs');
+for (const url of expectedUrls) if (!entries.includes(url)) fail('sitemap missing ' + url);
+if (/^\\s*Disallow:\\s*\\//im.test(read('robots.txt'))) fail('robots.txt blocks the entire site');
+console.log('SEO sitemap verification passed: valid XML namespace, absolute canonical HTTPS URLs, unique entries and lastmod dates.');
+
