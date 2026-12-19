@@ -56,7 +56,7 @@
       "favicon": "./assets/images/icon.png"
     },
     "plugins": [
-      "expo-image",
+      "expo-status-bar",
       "expo-asset",
       "./plugins/withSavedThemeLaunch",
       "expo-router",
