@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'app/**'
+      - 'worker/src/**'
       - 'public/**'
       - 'scripts/verify-seo-export.mjs'
       - 'app.config.js'
