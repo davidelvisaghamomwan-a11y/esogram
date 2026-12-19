@@ -19,6 +19,8 @@ on:
       - 'scripts/android/**'
       - 'scripts/check-domain-deployment.mjs'
       - 'scripts/check-domain-deployment.test.mjs'
+      - 'scripts/check-seo-deployment.mjs'
+      - 'scripts/check-seo-deployment.test.mjs'
       - 'scripts/inject-seo-metadata.mjs'
       - 'scripts/verify-seo-export.mjs'
       - 'src/**'
@@ -76,6 +78,8 @@ jobs:
         run: npm ci
       - name: Test domain deployment verification
         run: node --test scripts/check-domain-deployment.test.mjs
+      - name: Test production SEO endpoint verification
+        run: node --test scripts/check-seo-deployment.test.mjs
       - name: Test Firebase auth proxy
         run: node --test auth-proxy/auth-proxy.test.mjs
       - name: Build website
@@ -124,8 +128,10 @@ jobs:
           const { readFileSync } = await import('node:fs');
           const { verifyDomainDeployment } = await import('./scripts/check-domain-deployment.mjs');
           const expectedLinks = JSON.parse(readFileSync('public/.well-known/assetlinks.json', 'utf8'));
+          const { verifySeoDeployment } = await import('./scripts/check-seo-deployment.mjs');
           for (const host of ['https://esogram.com', 'https://www.esogram.com']) {
             await verifyDomainDeployment(host, expectedLinks);
+            await verifySeoDeployment(host);
           }
 
           // Recovery routes must exist but remain authenticated. This smoke
