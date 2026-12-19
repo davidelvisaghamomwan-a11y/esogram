@@ -1552,6 +1552,8 @@ async function instagramProfile(request, env) {
   endpoint.searchParams.set('engine', 'instagram_profile');
   endpoint.searchParams.set('profile_id', raw);
   endpoint.searchParams.set('api_key', env.SERPAPI_API_KEY);
+  // Avoid a cached profile response with missing or stale timeline data.
+  endpoint.searchParams.set('no_cache', 'true');
   const pageToken = String(new URL(request.url).searchParams.get('next_page_token') ?? '').trim();
   if (pageToken) {
     if (pageToken.length > 4096) throw new HttpError(400, 'invalid_instagram_page_token', 'The Instagram page token is invalid.');
@@ -1582,16 +1584,34 @@ async function instagramProfile(request, env) {
     throw new HttpError(502, 'instagram_search_failed', failure || 'Instagram search failed');
   }
 
-  const profile = payload.profile_results ?? {};
+  const profile = payload.profile_results ?? payload.profile ?? payload.user ?? payload.data?.profile_results ?? payload.data?.user ?? {};
+  const asPostArray = (value) => {
+    if (Array.isArray(value)) return value;
+    if (Array.isArray(value?.edges)) return value.edges.map((edge) => edge?.node ?? edge).filter(Boolean);
+    if (Array.isArray(value?.nodes)) return value.nodes.filter(Boolean);
+    return [];
+  };
+  // SerpApi has changed the surrounding response shape over time. Accept its
+  // documented profile_results.posts plus common wrapped/legacy equivalents.
+  const rawPosts = [
+    profile.posts, profile.latest_posts, profile.recent_posts, profile.user_posts,
+    profile.timeline_media, profile.edge_owner_to_timeline_media,
+    payload.posts, payload.latest_posts, payload.profile_posts,
+  ].map(asPostArray).find((items) => items.length > 0) ?? [];
   if (!profile.username && !pageToken) {
     throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found');
   }
   if (profile.is_private === true) {
     throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
   }
-  const picture = (item) =>
-    item.display_url || item.thumbnail_src || item.thumbnail_tall_src
-      || item.serpapi_display_url || item.serpapi_thumbnail_src || item.serpapi_thumbnail_tall_src || null;
+  const picture = (item) => {
+    const candidates = item?.image_versions2?.candidates ?? item?.image_versions?.candidates ?? [];
+    const resources = item?.display_resources ?? item?.thumbnail_resources ?? [];
+    return item?.display_url || item?.thumbnail_src || item?.thumbnail_tall_src
+      || item?.serpapi_display_url || item?.serpapi_thumbnail_src || item?.serpapi_thumbnail_tall_src
+      || candidates[0]?.url || resources.at?.(-1)?.src || resources[0]?.src
+      || item?.image?.url || item?.images?.standard_resolution?.url || null;
+  };
   const bioLinks = (Array.isArray(profile.bio_links) ? profile.bio_links : [])
     .map((link) => ({
       title: String(link.title ?? '').trim() || null,
@@ -1626,7 +1646,7 @@ async function instagramProfile(request, env) {
     return null;
   };
   const normalizeMedia = async (item, fallbackType = 'image', shortcode = '', isReel = false) => {
-    const video = Boolean(item?.is_video || item?.video_url || item?.video_versions?.length);
+    const video = Boolean(item?.is_video || item?.video_url || item?.video_versions?.length || item?.media_type === 'VIDEO' || item?.media_type === 2);
     const image = picture(item);
     const firstVideo = Array.isArray(item?.video_versions) ? item.video_versions[0] : null;
     let videoUrl = item?.video_url
@@ -1648,11 +1668,15 @@ async function instagramProfile(request, env) {
       height: Number(item?.original_height ?? item?.dimensions?.height ?? item?.height ?? 0) || null,
     };
   };
-  const posts = await Promise.all((Array.isArray(profile.posts) ? profile.posts : []).map(async (post) => {
+  const posts = await Promise.all(rawPosts.map(async (post) => {
     const children = Array.isArray(post.carousel_media) ? post.carousel_media
       : Array.isArray(post.carousel) ? post.carousel
       : Array.isArray(post.sidecar_to_children) ? post.sidecar_to_children
-      : Array.isArray(post.sidecar?.children) ? post.sidecar.children : [];
+      : Array.isArray(post.sidecar?.children) ? post.sidecar.children
+      : Array.isArray(post.children) ? post.children
+      : Array.isArray(post.media) ? post.media
+      : Array.isArray(post.edge_sidecar_to_children?.edges) ? post.edge_sidecar_to_children.edges.map((edge) => edge?.node ?? edge).filter(Boolean)
+      : [];
     const isReel = post.product_type === 'clips' || post.product_type === 'reels' || Boolean(post.is_reel);
     const media = (await Promise.all((children.length ? children : [post])
       .map((item) => normalizeMedia(item, 'image', post.shortcode, isReel))))
