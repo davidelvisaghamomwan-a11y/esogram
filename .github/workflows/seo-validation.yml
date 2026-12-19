@@ -15,7 +15,7 @@ on:
       - 'package-lock.json'
       - '.github/workflows/seo-validation.yml'
   push:
-    branches: [fix/production-seo-static-export]
+    branches: [main, fix/production-seo-static-export]
     paths:
       - 'app/**'
       - 'public/**'
