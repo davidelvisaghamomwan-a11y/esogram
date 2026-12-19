@@ -340,11 +340,23 @@ export default function AiCharactersScreen() {
             {photoPicker('profile photo', avatar, setAvatar)}
             {button('Create character', () => void perform(async () => {
               const { character } = await aiCharacters.create({ name, handle, bio }, avatar);
+              let importSummary = '';
+              if (instagramProfile && instagramOwnershipConfirmed) {
+                const importable = instagramMedia.flatMap((entry) => entry.media.map((asset) => ({
+                  type: asset.type, url: asset.url, sourceUrl: entry.url || `https://www.instagram.com/p/${entry.shortcode}/`,
+                  shortcode: entry.shortcode, caption: entry.caption, mediaType: entry.mediaType,
+                }))).slice(0, 30);
+                const result = await aiCharacters.importInstagram(character.id, {
+                  permissionConfirmed: true, avatarUrl: instagramProfile.avatar, media: importable,
+                });
+                importSummary = ` Instagram import stored ${result.imported} media items${result.avatarImported ? ' and the profile picture' : ''} in Esogram.`;
+              }
+              setInstagramProfile(null); setInstagramMedia([]); setInstagramUrl(''); setInstagramOwnershipConfirmed(false);
               setName(''); setBio(''); setHandle(''); setConcept(''); setAvatar(null);
               setActor(character.id);
               resetComposer();
               await load(filter);
-              setNotice('Character created.');
+              setNotice('Character created.' + importSummary);
             }), !name.trim() || !handle.trim() || !bio.trim())}
             {managed.map((character) => (
               <View key={character.id} style={styles.row}>
