@@ -77,6 +77,8 @@ jobs:
         run: node --test auth-proxy/auth-proxy.test.mjs
       - name: Build website
         run: npx expo export --platform web --output-dir dist --max-workers 2
+      - name: Inject route-specific SEO metadata
+        run: node scripts/inject-seo-metadata.mjs
       - name: Verify static SEO pages
         run: node scripts/verify-seo-export.mjs
       - name: Verify deployment credentials
