@@ -32,6 +32,7 @@ on:
       - 'tsconfig.json'
   workflow_dispatch:
 
+# Serialize production deployments and build static, crawlable public HTML before publishing.
 # Serialize production deployments without replacing earlier pending deploys.
 # queue: max retains up to 100 pending runs and processes them sequentially.
 concurrency:
