@@ -21,15 +21,14 @@
 | --- | --- | --- |
 | GET | `/api/moderation/support?status=all` | Verified platform moderator |
 | PATCH | `/api/moderation/support/:id` | Verified platform moderator; accepts `status` and/or `reply` |
-| POST | `/api/moderation/support/:id/replies` | Verified platform moderator |
 | GET | `/api/settings/support` | Signed-in account; own tickets only |
 | POST | `/api/settings/support/:id/replies` | Ticket owner only |
 
-The Worker entry point in `worker/wrangler.toml` is `src/support-entry.js`. It delegates all existing API, media, asset and scheduled traffic to the original Worker, and adds the support endpoints. Moderator access is checked by calling the original Worker's protected `/api/moderation/overview` route; the wrapper does not trust a role or email supplied by the app.
+The support endpoints are part of the existing Worker entry point in `worker/src/index.js`. Moderator access uses the Worker's existing `requireModerator` check and verified Firebase identity; the app cannot grant itself staff access.
 
 ## Storage
 
 - `support_reports` stores the ticket, owner, subject, original message, status and creation time.
-- `support_replies` stores each user or moderator message in the conversation.
+- `support_report_replies` stores each user or moderator message in the conversation.
 - Moderator replies and status changes are recorded in `moderation_audit`.
 - Replies are delivered in-app and remain available in the user's support history. This does not claim email delivery.
