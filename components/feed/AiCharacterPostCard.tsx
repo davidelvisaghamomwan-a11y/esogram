@@ -9,11 +9,11 @@ import { PostHeader } from '@/components/posts/PostHeader';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Modal, Platform, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useRouter } from 'expo-router';
-import { useIsFocused } from '@react-navigation/native';
+import { PostAudioRow } from '@/components/posts/PostAudioRow';
 import { Icon } from '@/components/Icon';
 import { CommentText } from '@/components/comments/CommentText';
 import { MuteButton } from '@/components/posts/MuteButton';
@@ -41,7 +41,7 @@ function photosOf(post: AiCharacterEntry): string[] {
 }
 
 /** One looping AI video. Sound follows the same mute choice as other feed videos. */
-export function AiCharacterVideo({ uri, style, loop = true, active = true, muted = true }: { uri: string; style?: object; loop?: boolean; active?: boolean; muted?: boolean }) {
+export function AiCharacterVideo({ uri, style, loop = true, active, muted = true }: { uri: string; style?: object; loop?: boolean; active: boolean; muted?: boolean }) {
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = loop;
     instance.muted = muted;
@@ -67,6 +67,13 @@ export function AiCharacterVideo({ uri, style, loop = true, active = true, muted
     } catch {
       // The player can be released while a card unmounts.
     }
+  }, [active, player]);
+  // Pause before the next card starts and before Expo disposes the player.
+  useLayoutEffect(() => {
+    if (!active) return;
+    return () => {
+      try { player.pause(); } catch { /* Player already released. */ }
+    };
   }, [active, player]);
   return (
     <VideoView
@@ -96,18 +103,19 @@ function Avatar({ uri, name, size }: { uri?: string | null; name: string; size: 
 export function AiCharacterPostCard({
   post,
   author,
+  isVisible,
   canDelete = false,
   onDelete,
 }: {
   post: AiCharacterEntry;
   author?: AiCharacter;
+  isVisible: boolean;
   /** Administrator or platform moderator: remove this post for everyone. */
   canDelete?: boolean;
   onDelete?: (post: AiCharacterEntry) => void;
 }) {
   const theme = useTheme();
   const router = useRouter();
-  const focused = useIsFocused();
   const isMutedGlobal = useFeedVideoStore((state) => state.isMutedGlobal);
   const toggleMute = useFeedVideoStore((state) => state.toggleMute);
   const [liked, setLiked] = useState(Boolean(post.liked_by_me));
@@ -141,6 +149,7 @@ export function AiCharacterPostCard({
   const audio = post.audio_id ? {
     id: post.audio_id, name: post.audio_name ?? '', artist: post.audio_artist ?? '',
   } : undefined;
+  const photoSoundtrack = !isVideo && audio ? <PostAudioRow audio={audio} active={isVisible} playable overlay /> : null;
   const replies = post.replies ?? [];
   const total = post.reply_count ?? replies.length;
   const authorProfile = partialProfileFromAuthor({
@@ -224,7 +233,7 @@ export function AiCharacterPostCard({
             <Image source={{ uri: post.poster_url }} style={StyleSheet.absoluteFill} contentFit="cover" />
           ) : null}
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} active={focused} muted={isMutedGlobal} />
+            <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} active={isVisible} muted={isMutedGlobal} />
           </View>
           <Pressable
             onPress={openReel}
@@ -267,22 +276,26 @@ export function AiCharacterPostCard({
               </Pressable>
             ))}
           </ScrollView>
+          {photoSoundtrack}
           <View style={styles.photoCounter} pointerEvents="none"><Text style={styles.multiText}>{photoPage + 1}/{images.length}</Text></View>
         </View>
       ) : cover ? (
-        <Pressable
-          onPress={() => !liked && updateAction('like')}
-          accessibilityRole="button"
-          accessibilityState={{ selected: liked, disabled: busy }}
-          disabled={busy}
-          accessibilityLabel={liked ? `Photo by ${name}. Liked` : `Photo by ${name}. Like photo`}>
-          <Image
-            source={{ uri: cover }}
-            style={[styles.photo, { backgroundColor: theme.skeleton }]}
-            contentFit="cover"
-            transition={160}
-          />
-        </Pressable>
+        <View>
+          <Pressable
+            onPress={() => !liked && updateAction('like')}
+            accessibilityRole="button"
+            accessibilityState={{ selected: liked, disabled: busy }}
+            disabled={busy}
+            accessibilityLabel={liked ? `Photo by ${name}. Liked` : `Photo by ${name}. Like photo`}>
+            <Image
+              source={{ uri: cover }}
+              style={[styles.photo, { backgroundColor: theme.skeleton }]}
+              contentFit="cover"
+              transition={160}
+            />
+          </Pressable>
+          {photoSoundtrack}
+        </View>
       ) : null}
       {isVideo && images.length > 1 ? (
         <View style={styles.multiBadge} pointerEvents="none">
