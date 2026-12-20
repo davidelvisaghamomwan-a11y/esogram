@@ -142,7 +142,7 @@ export default function CreatorStudioScreen() {
         <View style={[styles.info, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[styles.infoTitle, { color: theme.text }]}>Creator earnings</Text>
           <Text style={[styles.infoText, { color: theme.textMuted }]}>
-            Reel gifts credit 70% of their USD coin value to your creator ledger. Earnings are held for 7 days, then can be transferred to your verified Stripe account once the $10 minimum is reached.
+            Reel gifts credit 70% of the purchased-coin portion to your creator ledger. Bonus and reward points are not cashable. Earnings are held for 7 days, then can be transferred to your verified Stripe account once the $10 minimum is reached.
           </Text>
           <Pressable onPress={() => router.push('/gift/earnings')} style={[styles.retry, { backgroundColor: theme.accent }]}>
             <Text style={{ color: theme.onAccent, fontWeight: '700' }}>View earnings and withdrawals</Text>
