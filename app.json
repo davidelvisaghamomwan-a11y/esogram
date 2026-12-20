@@ -14,7 +14,11 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "infoPlist": { "UIBackgroundModes": ["fetch"] },
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "fetch"
+        ]
+      },
       "associatedDomains": [
         "applinks:esogram.app"
       ]
@@ -23,7 +27,9 @@
       "package": "com.esogram.app",
       "googleServicesFile": "./google-services.json",
       "versionCode": 1000000,
-      "permissions": ["android.permission.POST_NOTIFICATIONS"],
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#0B0B12",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -62,7 +68,12 @@
       "./plugins/withSavedThemeLaunch",
       "expo-router",
       "expo-background-task",
-      ["expo-notifications", { "enableBackgroundRemoteNotifications": true }],
+      [
+        "expo-notifications",
+        {
+          "enableBackgroundRemoteNotifications": true
+        }
+      ],
       "@react-native-firebase/app",
       "@react-native-firebase/messaging",
       [
@@ -75,7 +86,10 @@
         "expo-font",
         {
           "fonts": [
-            "./assets/fonts/Poppins_600SemiBold.ttf"
+            "./assets/fonts/TikTokSans-Regular.ttf",
+            "./assets/fonts/TikTokSans-Medium.ttf",
+            "./assets/fonts/TikTokSans-SemiBold.ttf",
+            "./assets/fonts/TikTokSans-Bold.ttf"
           ]
         }
       ],
