@@ -62,22 +62,36 @@ export function unblockUser(username: string): Promise<RemoteResult> {
   return send(`/block/${encodeURIComponent(username)}`, { method: 'DELETE' });
 }
 
-/** POST /report/problem — the Report a Problem form. */
+/** POST /settings/report — saved as an authenticated support ticket in D1. */
 export function submitProblemReport(input: {
   type: string;
   description: string;
   hasScreenshot: boolean;
   includeLogs: boolean;
 }): Promise<RemoteResult> {
-  return send('/report/problem', {
+  return send('/settings/report', {
     method: 'POST',
     body: JSON.stringify({
-      type: input.type,
-      description: input.description,
+      topic: input.type,
+      message: input.description,
       has_screenshot: input.hasScreenshot,
-      include_logs: input.includeLogs,
     }),
   });
+}
+
+/** Contact Us: the authenticated Worker stores the request in D1. */
+export async function submitSupportMessage(input: {
+  subject: string;
+  message: string;
+}): Promise<{ ok: true; id: string }> {
+  return apiRequest<{ ok: true; id: string }>('/api/settings/report', {
+    method: 'POST',
+    body: JSON.stringify({
+      topic: input.subject.trim(),
+      message: input.message.trim(),
+      has_screenshot: false,
+    }),
+  }, 20000, false, true);
 }
 
 /** PATCH /settings/safety — one Safety Center choice. */
