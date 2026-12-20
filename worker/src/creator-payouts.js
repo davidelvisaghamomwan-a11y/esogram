@@ -265,32 +265,50 @@ export async function createCreatorPayoutOnboarding(request, env, user) {
   if (!/^[A-Z]{2}$/.test(country)) {
     return json({ error: { code: 'invalid_country', message: 'Enter your two-letter country code, for example IT.' } }, 400);
   }
+
+  const mode = stripeKey(env).includes('_live_') ? 'live' : 'test';
   let row = await env.DB.prepare('SELECT stripe_account_id, country FROM creator_payout_accounts WHERE user_id = ?')
     .bind(user.id).first();
-  if (row && row.country !== country) {
-    return json({ error: { code: 'country_locked', message: 'A payout account already exists. Contact support to change its country.' } }, 409);
+  let account = null;
+
+  // A connected account created with a test key cannot be reused with a live
+  // key (and vice versa). Verify it against the current Stripe mode first.
+  if (row?.stripe_account_id) {
+    try {
+      account = await stripeRequest(env, `accounts/${encodeURIComponent(row.stripe_account_id)}`, 'GET');
+    } catch (error) {
+      if (error?.status !== 404) throw error;
+    }
   }
-  if (!row) {
+
+  if (account && String(account.country || '').toUpperCase() !== country) {
+    return json({ error: { code: 'country_locked', message: 'A payout account already exists. Contact support to change its legal country.' } }, 409);
+  }
+
+  if (!account) {
     const params = new URLSearchParams();
     params.set('type', 'express');
     params.set('country', country);
     params.set('capabilities[transfers][requested]', 'true');
     params.set('metadata[esogram_user_id]', user.id);
     params.set('metadata[platform]', 'esogram');
-    const account = await stripeRequest(env, 'accounts', 'POST', params, `esogram-creator-connect-${user.id}`);
+    account = await stripeRequest(env, 'accounts', 'POST', params, `esogram-creator-connect-${mode}-${user.id}`);
     if (!account.id) throw new Error('Stripe did not return a connected account');
     const timestamp = new Date().toISOString();
-    await env.DB.prepare(`INSERT OR IGNORE INTO creator_payout_accounts
+    await env.DB.prepare(`INSERT INTO creator_payout_accounts
       (user_id, stripe_account_id, country, details_submitted, charges_enabled, payouts_enabled,
        requirements_due_json, created_at, updated_at)
-      VALUES (?, ?, ?, 0, 0, 0, '[]', ?, ?)`)
+      VALUES (?, ?, ?, 0, 0, 0, '[]', ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET stripe_account_id=excluded.stripe_account_id,
+        country=excluded.country, details_submitted=0, charges_enabled=0, payouts_enabled=0,
+        requirements_due_json='[]', updated_at=excluded.updated_at`)
       .bind(user.id, account.id, country, timestamp, timestamp).run();
     row = { stripe_account_id: account.id, country };
   }
 
   const origin = new URL(request.url).origin;
   const params = new URLSearchParams();
-  params.set('account', row.stripe_account_id);
+  params.set('account', row?.stripe_account_id || account.id);
   params.set('type', 'account_onboarding');
   params.set('refresh_url', `${origin}/api/creator/payouts/refresh`);
   params.set('return_url', `${origin}/api/creator/payouts/return`);
