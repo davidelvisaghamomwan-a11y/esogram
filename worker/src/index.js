@@ -2,6 +2,7 @@ import { ensurePostAudio } from './post-audio.js';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
+import { createAdRewardSession, getAdRewardSession, handleAdMobSsv } from './ad-rewards.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
 /**
@@ -88,6 +89,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS user_ad_credits (user_id TEXT PRIMARY KEY, ai_credits INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ad_settings (user_id TEXT PRIMARY KEY, personalized_ads INTEGER NOT NULL DEFAULT 1, hide_ads INTEGER NOT NULL DEFAULT 0, muted_advertisers TEXT NOT NULL DEFAULT '[]', hidden_ads TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ad_rewards (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL, day TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS user_reward_coins (user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, total_earned INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS ad_reward_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', expires_at TEXT NOT NULL, ssv_transaction_id TEXT UNIQUE, created_at TEXT NOT NULL, completed_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_ad_reward_sessions_user ON ad_reward_sessions(user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS admob_ssv_events (transaction_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, user_id TEXT NOT NULL, reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL, timestamp_ms TEXT NOT NULL, processed_at TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_ad_rewards_user_day ON ad_rewards(user_id, day)`,
   `CREATE TABLE IF NOT EXISTS admob_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS giphy_cache (cache_key TEXT PRIMARY KEY, payload_json TEXT NOT NULL, expires_at TEXT NOT NULL)`,
@@ -7545,80 +7550,14 @@ async function adClickRoute(request, env) {
   return json({ ok: true });
 }
 
-/** POST /api/ads/reward/claim — the Worker grants the reward, not the device. */
-async function adRewardClaimRoute(request, env) {
+/** Only a verified AdMob SSV callback can grant a rewarded-ad benefit. */
+async function adRewardSessionCreateRoute(request, env) {
   const user = await requireUser(request, env);
-  const body = await request.json().catch(() => ({}));
-  const adUnitId = String(body.adUnitId ?? body.ad_unit_id ?? '').trim().slice(0, 200);
-  const placement = String(body.placement ?? 'ai_studio').trim().toLowerCase();
-  const rewardType = String(body.rewardType ?? body.reward_type ?? '').trim().toUpperCase();
-  if (!adUnitId) throw new HttpError(400, 'missing_ad_unit', 'Say which ad unit was watched');
-  if (!AD_PLACEMENTS.has(placement)) throw new HttpError(400, 'invalid_placement', 'Unsupported ad placement');
-  if (!AD_REWARD_TYPES.has(rewardType)) throw new HttpError(400, 'invalid_reward', 'Choose coins or an AI generation');
-  const amount = rewardType === 'COINS' ? 50 : 1;
-  const day = now().slice(0, 10);
-  const coins = await coinsFor(env, user.id);
-  const credits = await adCreditsFor(env, user.id);
-  const used = await one(
-    env,
-    'SELECT COUNT(*) AS total FROM ad_rewards WHERE user_id = ? AND day = ?',
-    user.id,
-    day
-  );
-  if (Number(used?.total ?? 0) >= AD_DAILY_REWARD_LIMIT) {
-    return json({
-      granted: false,
-      alreadyClaimed: true,
-      rewardType,
-      rewardAmount: amount,
-      balance: Number(coins?.balance ?? 0),
-      aiCredits: Number(credits?.ai_credits ?? 0),
-      message: `Daily limit reached. Come back tomorrow for more rewards.`,
-    });
-  }
-  await run(
-    env,
-    'INSERT INTO ad_rewards (id, user_id, ad_unit_id, placement, reward_type, reward_amount, day, created_at) VALUES (?,?,?,?,?,?,?,?)',
-    crypto.randomUUID(),
-    user.id,
-    adUnitId,
-    placement,
-    rewardType,
-    amount,
-    day,
-    now()
-  );
-  let balance = Number(coins?.balance ?? 0);
-  let aiCredits = Number(credits?.ai_credits ?? 0);
-  if (rewardType === 'COINS') {
-    balance += amount;
-    await run(
-      env,
-      'UPDATE user_coins SET balance = balance + ?, total_earned = total_earned + ?, updated_at = ? WHERE user_id = ?',
-      amount,
-      amount,
-      now(),
-      user.id
-    );
-  } else {
-    aiCredits += amount;
-    await run(
-      env,
-      'UPDATE user_ad_credits SET ai_credits = ai_credits + ?, updated_at = ? WHERE user_id = ?',
-      amount,
-      now(),
-      user.id
-    );
-  }
-  return json({
-    granted: true,
-    alreadyClaimed: false,
-    rewardType,
-    rewardAmount: amount,
-    balance,
-    aiCredits,
-    remainingToday: AD_DAILY_REWARD_LIMIT - Number(used?.total ?? 0) - 1,
-  });
+  return createAdRewardSession(request, env, user);
+}
+async function adRewardSessionStatusRoute(request, env, params) {
+  const user = await requireUser(request, env);
+  return getAdRewardSession(request, env, user, params.id);
 }
 
 /** GET /api/ads/settings */
@@ -7753,6 +7692,8 @@ async function adEarningsRoute(request, env) {
   );
   const coins = await coinsFor(env, user.id);
   const credits = await adCreditsFor(env, user.id);
+  await run(env, 'INSERT OR IGNORE INTO user_reward_coins (user_id,balance,total_earned,updated_at) VALUES (?,0,?)', user.id, now());
+  const rewardCoins = await one(env, 'SELECT balance FROM user_reward_coins WHERE user_id = ?', user.id);
   const byPlacement = await all(
     env,
     'SELECT placement, COUNT(*) AS impressions, COALESCE(SUM(clicked),0) AS clicks FROM ad_impressions WHERE user_id = ? GROUP BY placement ORDER BY impressions DESC',
@@ -7773,6 +7714,7 @@ async function adEarningsRoute(request, env) {
     clicks: Number(totals?.clicks ?? 0),
     rewards: Number(rewards?.rewards ?? 0),
     coins: Number(coins?.balance ?? 0),
+    reward_coins: Number(rewardCoins?.balance ?? 0),
     ai_credits: Number(credits?.ai_credits ?? 0),
     by_placement: byPlacement.map((row) => ({
       placement: row.placement,
@@ -11024,7 +10966,9 @@ const ROUTES = [
   ['GET', /^\/api\/ads\/config$/, adConfigRoute],
   ['POST', /^\/api\/ads\/impression$/, adImpressionRoute],
   ['POST', /^\/api\/ads\/click$/, adClickRoute],
-  ['POST', /^\/api\/ads\/reward\/claim$/, adRewardClaimRoute],
+  ['POST', /^\/api\/ads\/reward\/session$/, adRewardSessionCreateRoute],
+  ['GET', /^\/api\/ads\/reward\/session\/(?<id>[^/]+)$/, adRewardSessionStatusRoute],
+  ['GET', /^\/api\/ads\/ssv$/, (request, env) => handleAdMobSsv(request, env)],
   ['GET', /^\/api\/ads\/earnings$/, adEarningsRoute],
   ['GET', /^\/api\/ads\/settings$/, adSettingsRoute],
   ['PATCH', /^\/api\/ads\/settings$/, adSettingsUpdateRoute],
