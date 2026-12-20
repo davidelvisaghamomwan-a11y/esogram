@@ -194,8 +194,6 @@ test('Android native splash hides on the first app frame and only once', () => {
       'nativeSplashHidden', 'NativeSplash', 'requestAnimationFrame', 'cancelAnimationFrame', hideJs)(
       mod, { OS: 'android' }, true, true, true, nativeSplashHidden,
       { hideAsync: async () => { hidden += 1; } },
-      () => 0,
-      () => {},
       callback => { const id = ++nextFrame; frames.set(id, callback); return id; },
       id => frames.delete(id)
     );
