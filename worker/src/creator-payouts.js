@@ -322,6 +322,11 @@ export async function createCreatorPayoutOnboarding(request, env, user) {
     row = { stripe_account_id: account.id, country };
   }
 
+  if (account) {
+    await env.DB.prepare('UPDATE creator_payout_accounts SET stripe_mode=?,updated_at=? WHERE user_id=?')
+      .bind(mode, new Date().toISOString(), user.id).run();
+  }
+
   const origin = new URL(request.url).origin;
   const params = new URLSearchParams();
   params.set('account', row?.stripe_account_id || account.id);
