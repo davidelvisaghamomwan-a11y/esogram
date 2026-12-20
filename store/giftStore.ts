@@ -45,9 +45,8 @@ type GiftState = {
   gifts: Gift[];
   balance: number;
   /**
-   * Coins added on this device that the Worker does not hold yet (a watched ad,
-   * a daily check-in). A wallet sync adds them on top of the server balance,
-   * so a later sync never takes them away.
+   * Coins added locally by eligible check-in actions. AdMob reward points are
+   * held in their own non-transferable server wallet, never in the gift balance.
    */
   pendingCoins: number;
   earned: number;
