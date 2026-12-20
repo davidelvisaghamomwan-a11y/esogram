@@ -5979,7 +5979,7 @@ async function supportReport(request, env) {
     'INSERT INTO support_reports (id, user_id, topic, message, has_screenshot, status, created_at) VALUES (?,?,?,?,?,?,?)',
     id,
     user.id,
-    String(body.topic ?? 'other').slice(0, 60),
+    String(body.topic ?? 'other').slice(0, 80),
     message.slice(0, 4000),
     body.has_screenshot ? 1 : 0,
     'open',
