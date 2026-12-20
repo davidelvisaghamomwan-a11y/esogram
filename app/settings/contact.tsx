@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { apiRequest } from '@/lib/api';
 import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SettingsButton, SettingsGroup, SettingsNote, SettingsScreen } from '@/components/settings/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
@@ -8,6 +10,8 @@ import { useProfileStore } from '@/store/profileStore';
 import { auth } from '@/lib/firebase';
 
 const SUPPORT_EMAIL = 'esogramsupportapp@gmail.com';
+type SupportReply = { id: string; message: string; created_at: string };
+type SupportTicket = { id: string; topic: string; message: string; status: string; created_at: string; replies: SupportReply[] };
 
 export default function ContactUsScreen() {
   const palette = useSettingsPalette();
@@ -17,6 +21,18 @@ export default function ContactUsScreen() {
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const loadTickets = useCallback(async () => {
+    try {
+      const result = await apiRequest<{ tickets: SupportTicket[] }>('/api/settings/support');
+      setTickets(result.tickets ?? []);
+    } catch {
+      // The form remains usable when request history is temporarily unavailable.
+    }
+  }, []);
+  useFocusEffect(useCallback(() => {
+    void loadTickets();
+  }, [loadTickets]));
 
   const send = async () => {
     const cleanSubject = subject.trim();
@@ -37,6 +53,7 @@ export default function ContactUsScreen() {
       setSubject('');
       setMessage('');
       show('Message sent. Your reference is ' + result.id + '.');
+      await loadTickets();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Your message could not be sent. Please try again.');
     } finally {
@@ -106,6 +123,26 @@ export default function ContactUsScreen() {
         />
       </View>
 
+      <View style={styles.history}>
+        <Text style={[styles.emailTitle, { color: palette.text }]}>Your support requests</Text>
+        {tickets.length === 0 ? (
+          <Text style={[styles.historyEmpty, { color: palette.secondary }]}>Your submitted requests and support replies will appear here.</Text>
+        ) : tickets.map((ticket) => (
+          <View key={ticket.id} style={[styles.ticket, { borderColor: palette.border, backgroundColor: palette.input }]}>
+            <View style={styles.ticketTop}>
+              <Text style={[styles.ticketTopic, { color: palette.text }]}>{ticket.topic}</Text>
+              <Text style={[styles.ticketStatus, { color: ticket.status === 'resolved' ? palette.accent : palette.secondary }]}>{ticket.status.toUpperCase()}</Text>
+            </View>
+            <Text style={[styles.ticketMessage, { color: palette.text }]}>{ticket.message}</Text>
+            {ticket.replies?.map((item) => (
+              <View key={item.id} style={[styles.ticketReply, { borderLeftColor: palette.accent }]}>
+                <Text style={[styles.ticketReplyLabel, { color: palette.accent }]}>ESOGRAM SUPPORT</Text>
+                <Text style={[styles.ticketMessage, { color: palette.text }]}>{item.message}</Text>
+              </View>
+            ))}
+          </View>
+        ))}
+      </View>
       <View style={styles.emailPanel}>
         <Text style={[styles.emailTitle, { color: palette.text }]}>Prefer email?</Text>
         <Text style={[styles.email, { color: palette.accent }]}>{SUPPORT_EMAIL}</Text>
@@ -133,6 +170,15 @@ const styles = StyleSheet.create({
   count: { fontSize: 10, alignSelf: 'flex-end' },
   actions: { paddingHorizontal: 16, paddingTop: 16 },
   error: { paddingHorizontal: 16, paddingTop: 10, fontSize: 12 },
+  history: { paddingHorizontal: 16, paddingTop: 16, gap: 9 },
+  historyEmpty: { fontSize: 12, lineHeight: 18 },
+  ticket: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, padding: 11, gap: 6 },
+  ticketTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  ticketTopic: { fontSize: 13, fontWeight: '800', flex: 1 },
+  ticketStatus: { fontSize: 9, fontWeight: '900' },
+  ticketMessage: { fontSize: 12, lineHeight: 18 },
+  ticketReply: { borderLeftWidth: 2, paddingLeft: 9, marginTop: 7, gap: 4 },
+  ticketReplyLabel: { fontSize: 9, fontWeight: '900' },
   emailPanel: { padding: 16, gap: 6 },
   emailTitle: { fontSize: 14, fontWeight: '800' },
   email: { fontSize: 14, fontWeight: '700' },
