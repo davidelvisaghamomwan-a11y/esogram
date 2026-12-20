@@ -21,11 +21,15 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
+import { useIsFocused } from '@react-navigation/native';
+import { LimitedGalleryAccess } from '../components/LimitedGalleryAccess';
+import { getGalleryAssets } from '@/src/lib/galleryLibrary';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Alert,
   FlatList,
   Modal,
@@ -51,7 +55,6 @@ const TOOLBAR_H = 50;
 const GRID_PAD = 16;
 const GRID_GAP = 10;
 const COLUMNS = 3;
-const MAX_ALBUM_PAGES = 4;
 /** Photos per page; the next page loads as the grid nears its end. */
 const PAGE_SIZE = 120;
 /** Month label height: lineHeight 18 + padding 12 + 12. */
@@ -96,24 +99,10 @@ export type PhotoGroup = {
   photos: PickerPhoto[];
 };
 
-type AlbumKey = 'recents' | 'downloads' | 'camera' | 'screenshots' | 'favorites';
 type SizeMode = 'square' | 'full' | 'feed45';
 type PillMode = 'post' | 'video' | 'reel' | 'story' | 'live';
 
-const ALBUM_OPTIONS: { key: AlbumKey; label: string }[] = [
-  { key: 'recents', label: 'Recents' },
-  { key: 'downloads', label: 'Downloads' },
-  { key: 'camera', label: 'Camera' },
-  { key: 'screenshots', label: 'Screenshots' },
-  { key: 'favorites', label: 'Favorites' },
-];
-
-const ALBUM_PATTERNS: Record<Exclude<AlbumKey, 'recents'>, RegExp> = {
-  downloads: /download/i,
-  camera: /camera|dcim/i,
-  screenshots: /screenshot/i,
-  favorites: /favorit/i,
-};
+const RECENT_ALBUM = { key: 'recents', label: 'Recents' };
 
 const SIZE_CYCLE: Record<SizeMode, SizeMode> = {
   square: 'full',
@@ -158,7 +147,9 @@ function toPickerPhoto(asset: MediaLibrary.Asset): PickerPhoto {
     uri: asset.uri,
     width: asset.width || 1,
     height: asset.height || 1,
-    createdAt: asset.creationTime ?? Date.now(),
+    createdAt: Platform.OS === 'android'
+      ? (asset as MediaLibrary.Asset & { addedTime?: number }).addedTime || asset.modificationTime || asset.creationTime
+      : asset.creationTime,
     filename: asset.filename,
   };
 }
@@ -176,33 +167,21 @@ async function ensurePhotoPermission(): Promise<boolean> {
   }
 }
 
-async function loadGalleryAssets(albumId?: string, onFirstPage?: (assets: MediaLibrary.Asset[]) => void): Promise<MediaLibrary.Asset[]> {
+async function loadGalleryAssets(albumId?: string): Promise<MediaLibrary.Asset[]> {
   const collected: MediaLibrary.Asset[] = [];
   let after: string | undefined;
-  for (let pageIndex = 0; pageIndex < MAX_ALBUM_PAGES; pageIndex += 1) {
-    const page = await MediaLibrary.getAssetsAsync({
+  while (true) {
+    const page = await getGalleryAssets({
       first: 500,
       mediaType: ['photo'],
-      sortBy: [[MediaLibrary.SortBy.creationTime, false]],
       ...(albumId ? { album: albumId } : {}),
       ...(after ? { after } : {}),
     });
     collected.push(...page.assets);
-    if (pageIndex === 0) onFirstPage?.(page.assets);
-    if (!page.hasNextPage || !page.endCursor) break;
+    if (!page.hasNextPage || !page.endCursor || page.endCursor === after) break;
     after = page.endCursor;
   }
   return collected;
-}
-
-async function findAlbumId(pattern: RegExp): Promise<string | null> {
-  try {
-    const albums = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: true });
-    const match = albums.find((album) => pattern.test(album.title));
-    return match ? match.id : null;
-  } catch {
-    return null;
-  }
 }
 
 /** Reads every photo from the device, newest first. */
@@ -218,15 +197,13 @@ export async function getSortedPhotos(): Promise<PickerPhoto[]> {
 
 type GalleryPage = { photos: PickerPhoto[]; cursor: string | null; hasMore: boolean };
 
-async function loadAlbumPage(album: AlbumKey, after?: string): Promise<GalleryPage> {
+async function loadAlbumPage(album: string, after?: string): Promise<GalleryPage> {
   try {
     if (!(await ensurePhotoPermission())) return { photos: [], cursor: null, hasMore: false };
-    const albumId = album === 'recents' ? undefined : await findAlbumId(ALBUM_PATTERNS[album]);
-    if (album !== 'recents' && albumId === null) return { photos: [], cursor: null, hasMore: false };
-    const page = await MediaLibrary.getAssetsAsync({
+    const albumId = album === 'recents' ? undefined : album;
+    const page = await getGalleryAssets({
       first: PAGE_SIZE,
       mediaType: ['photo'],
-      sortBy: [[MediaLibrary.SortBy.creationTime, false]],
       ...(albumId ? { album: albumId } : {}),
       ...(after ? { after } : {}),
     });
@@ -361,10 +338,13 @@ const PhotoTileRow = memo(function PhotoTileRow({
 /* -------------------------------------------------------------------------- */
 
 export default function PostPicker() {
+  const focused = useIsFocused();
+  const [limited, setLimited] = useState(false);
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
 
-  const [album, setAlbum] = useState<AlbumKey>('recents');
+  const [album, setAlbum] = useState('recents');
+  const [albumOptions, setAlbumOptions] = useState([RECENT_ALBUM]);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [galleryPhotos, setGalleryPhotos] = useState<PickerPhoto[]>([]);
   const [endCursor, setEndCursor] = useState<string | null>(null);
@@ -400,7 +380,7 @@ export default function PostPicker() {
   // First page only. Older photos come in as the grid scrolls near its end,
   // so the picker opens at once instead of reading the whole library up front.
   useEffect(() => {
-    if (Platform.OS === 'web') return;
+    if (Platform.OS === 'web' || !focused) return;
     const ticket = ++galleryRequestRef.current;
     let alive = true;
     setGalleryPhotos([]);
@@ -414,11 +394,32 @@ export default function PostPicker() {
       setEndCursor(page.cursor);
       setHasMore(page.hasMore);
       setGalleryLoading(false);
+      void MediaLibrary.getPermissionsAsync(false, ['photo']).then((status) => {
+        if (!alive) return;
+        setLimited(status.accessPrivileges === 'limited');
+        if (status.granted) {
+          void MediaLibrary.getAlbumsAsync({ includeSmartAlbums: true }).then((folders) => {
+            if (!alive) return;
+            const byId = new Map(folders.map(({ id, title }) => [id, { key: id, label: title }]));
+            byId.delete('recents');
+            setAlbumOptions([RECENT_ALBUM, ...byId.values()]);
+          }).catch(() => {});
+        }
+      }).catch(() => {});
     });
     return () => {
       alive = false;
+      galleryRequestRef.current += 1;
     };
-  }, [album, reloadKey]);
+  }, [album, focused, reloadKey]);
+
+  useEffect(() => {
+    if (!focused || Platform.OS === 'web') return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setReloadKey((key) => key + 1);
+    });
+    return () => subscription.remove();
+  }, [focused]);
 
   const loadMorePhotos = useCallback(async () => {
     if (Platform.OS === 'web' || !hasMore || !endCursor || loadingMore || galleryLoading) return;
@@ -445,7 +446,7 @@ export default function PostPicker() {
   const groups = useMemo(() => groupPhotosByMonth(galleryPhotos), [galleryPhotos]);
   const activePhoto = (galleryPhotos.find((photo) => photo.id === selection.activeId)
     ?? galleryPhotos[0]) ?? null;
-  const selectedLabel = ALBUM_OPTIONS.find((item) => item.key === album)?.label ?? 'Recents';
+  const selectedLabel = albumOptions.find((item) => item.key === album)?.label ?? 'Recents';
 
   const tileSize = useMemo(
     () => Math.floor((width - GRID_PAD * 2 - GRID_GAP * (COLUMNS - 1)) / COLUMNS),
@@ -673,6 +674,8 @@ export default function PostPicker() {
         </View>
       </View>
 
+      {limited ? <LimitedGalleryAccess color={TEXT} onChange={() => setReloadKey((key) => key + 1)} /> : null}
+
       {/* Recents row: album dropdown, multi-select, camera */}
       <View style={styles.toolbar}>
         <Pressable
@@ -801,7 +804,8 @@ export default function PostPicker() {
             styles.dropdownPanel,
             { top: dropdownTop, maxHeight: Math.max(160, height - dropdownTop - 48) },
           ]}>
-          {ALBUM_OPTIONS.map((option) => {
+          <ScrollView>
+          {albumOptions.map((option) => {
             const active = option.key === album;
             return (
               <Pressable
@@ -820,6 +824,7 @@ export default function PostPicker() {
               </Pressable>
             );
           })}
+          </ScrollView>
         </View>
       </Modal>
     </SafeAreaView>

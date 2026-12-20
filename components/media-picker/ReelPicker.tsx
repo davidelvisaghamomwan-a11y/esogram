@@ -41,6 +41,7 @@ function clock(seconds: number): string {
 }
 
 export function ReelPicker({
+  limitedAccess,
   assets,
   previewPhoto,
   selected,
@@ -63,6 +64,7 @@ export function ReelPicker({
   onOpenReel,
   onDismissReel,
 }: {
+  limitedAccess?: React.ReactNode;
   assets: PickerAsset[];
   previewPhoto?: PickerAsset;
   selected: PickerAsset[];
@@ -155,6 +157,7 @@ export function ReelPicker({
           </Pressable>
         </View>
 
+        {limitedAccess}
         {error ? (
           <Pressable style={styles.errorBar} onPress={onDismissError} accessibilityRole="button" accessibilityLabel="Dismiss message">
             <Text style={styles.errorText} numberOfLines={2}>

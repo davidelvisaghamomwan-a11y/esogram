@@ -13,6 +13,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
+import { LimitedGalleryAccess } from '../components/LimitedGalleryAccess';
+import { getGalleryAssets } from '@/src/lib/galleryLibrary';
 import * as ImagePicker from 'expo-image-picker';
 import { Audio, ResizeMode, Video } from 'expo-av';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -205,10 +207,9 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
   const selectedAssets = useRef(new Map<string, MediaAsset>());
   const [library, setLibrary] = useState(() => emptyGalleryPageState<MediaAsset>());
   const [pager] = useState(() => new GalleryPager<MediaAsset>(async (targetAlbumId, cursor) => {
-    const page = await MediaLibrary.getAssetsAsync({
+    const page = await getGalleryAssets({
       first: 100,
       mediaType: ['photo', 'video'],
-      sortBy: [[MediaLibrary.SortBy.creationTime, false]],
       ...(cursor ? { after: cursor } : {}),
       ...(targetAlbumId !== 'recents' ? { album: targetAlbumId } : {}),
     });
@@ -217,7 +218,6 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
   const allAssets = library.assets;
   const [refreshing, setRefreshing] = useState(false);
   const albumRequest = useRef(0);
-  const returningFromSettings = useRef(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [multiSelect, setMultiSelect] = useState(false);
@@ -289,37 +289,31 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
   );
 
   useEffect(() => {
-    if (isWeb) return;
-    if (!permission?.granted) {
+    if (isWeb || !focused || !appActive) return;
+    let alive = true;
+    void getPermission().then((status) => {
+      if (alive && status.granted) void loadAssets(albumId);
+    }).catch(() => {});
+    return () => {
+      alive = false;
+      albumRequest.current += 1;
       pager.cancel();
-      return;
-    }
+    };
+  }, [isWeb, focused, appActive, permission?.granted, permission?.accessPrivileges, albumId, getPermission, loadAssets, pager]);
+
+  useEffect(() => {
+    if (isWeb) return;
     selectedAssets.current.clear();
     setSelectedIds([]);
     setActiveId(null);
     setMultiSelect(false);
-    void loadAssets(albumId);
-  }, [isWeb, permission?.granted, albumId, loadAssets, pager]);
+  }, [albumId, isWeb, permission?.granted, permission?.accessPrivileges]);
 
-  useEffect(() => () => { albumRequest.current += 1; pager.cancel(); }, [pager]);
-
-  useEffect(() => {
-    if (isWeb) return;
-    let alive = true;
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active' || !returningFromSettings.current) return;
-      returningFromSettings.current = false;
-      void getPermission().then((status) => {
-        if (!alive || !status.granted) return;
-        selectedAssets.current.clear();
-        setSelectedIds([]);
-        setActiveId(null);
-        setMultiSelect(false);
-        void loadAssets(albumId);
-      }).catch(() => {});
-    });
-    return () => { alive = false; subscription.remove(); };
-  }, [albumId, getPermission, isWeb, loadAssets]);
+  const refreshAccess = () => {
+    void getPermission().then((status) => {
+      if (status.granted) void loadAssets(albumId);
+    }).catch(() => {});
+  };
 
   const onRefresh = useCallback(async () => {
     if (isWeb) return;
@@ -645,16 +639,7 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
       </View>
 
       {!isWeb && permission?.accessPrivileges === 'limited' ? (
-        <Pressable
-          style={styles.limitedAccess}
-          accessibilityRole="button"
-          accessibilityLabel="Manage photo and video access in settings"
-          onPress={() => {
-            returningFromSettings.current = true;
-            void Linking.openSettings().catch(() => { returningFromSettings.current = false; });
-          }}>
-          <Text style={styles.limitedAccessText}>Only selected photos and videos are available. Manage access</Text>
-        </Pressable>
+        <LimitedGalleryAccess onChange={refreshAccess} color={colors.text} />
       ) : null}
       {browserError ? <Text accessibilityRole="alert" style={styles.limitedAccessText}>{browserError}</Text> : null}
 

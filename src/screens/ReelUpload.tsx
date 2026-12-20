@@ -29,6 +29,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { pickMedia } from '@/lib/uploads';
 import * as MediaLibrary from 'expo-media-library';
+import { getGalleryAssets } from '@/src/lib/galleryLibrary';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -142,12 +143,12 @@ export default function ReelUpload() {
     let active = true;
     void (async () => {
       try {
-        const permission = await MediaLibrary.requestPermissionsAsync();
+        const permission = await MediaLibrary.requestPermissionsAsync(false, ['video']);
         if (!permission.granted) return;
-        const page = await MediaLibrary.getAssetsAsync({
+        const page = await getGalleryAssets({
           mediaType: ['video'],
           first: 6,
-          sortBy: ['creationTime'],
+
         });
         const items = await Promise.all(
           page.assets.slice(0, 6).map(async (asset) => {
@@ -564,7 +565,10 @@ export default function ReelUpload() {
           </View>
         ) : null}
 
-        {/* Gallery squares: real gallery videos, gray #4B4B4B when none */}
+        <Pressable accessibilityRole="button" onPress={() => router.push('/create/reel/picker' as never)}>
+          <Text style={styles.metaText}>Browse all photos and videos</Text>
+        </Pressable>
+        {/* Gallery squares: quick video shortcuts; the full picker paginates. */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}

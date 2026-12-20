@@ -28,10 +28,14 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library';
+import { useIsFocused } from '@react-navigation/native';
+import { LimitedGalleryAccess } from '@/src/components/LimitedGalleryAccess';
+import { getGalleryAssets } from '@/src/lib/galleryLibrary';
 import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Alert,
   Image,
   Linking,
@@ -105,6 +109,7 @@ function toAsset(asset: MediaLibrary.Asset): PickerAsset {
 }
 
 export function MediaPickerScreen({ kind }: Props) {
+  const focused = useIsFocused();
   const config = PICKER_CONFIG[kind];
   const theme = useTheme();
   const isPost = kind === 'post';
@@ -168,7 +173,7 @@ export function MediaPickerScreen({ kind }: Props) {
   const [reelVideo, setReelVideo] = useState<PickerAsset | null>(null);
   // Only photos and videos are requested. Asking for audio on Android 14+
   // makes "selected photos" access look like a denial.
-  const [permission, requestPermission] = MediaLibrary.usePermissions({
+  const [permission, requestPermission, getPermission] = MediaLibrary.usePermissions({
     granularPermissions: ['photo', 'video'],
   });
   const [permissionError, setPermissionError] = useState<string | null>(null);
@@ -210,10 +215,9 @@ export function MediaPickerScreen({ kind }: Props) {
     setHasMore(false);
     setEndCursor(null);
     try {
-      const page = await MediaLibrary.getAssetsAsync({
+      const page = await getGalleryAssets({
         first: PAGE_SIZE,
         mediaType: ['photo', 'video'],
-        sortBy: [[MediaLibrary.SortBy.creationTime, false]],
         ...(selectedAlbumId && selectedAlbumId !== 'recents' ? { album: selectedAlbumId } : {}),
       });
       const list = page.assets.map(toAsset);
@@ -241,11 +245,10 @@ export function MediaPickerScreen({ kind }: Props) {
     if (Platform.OS === 'web' || !hasMore || !endCursor || loading || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await MediaLibrary.getAssetsAsync({
+      const page = await getGalleryAssets({
         first: PAGE_SIZE,
         after: endCursor,
         mediaType: ['photo', 'video'],
-        sortBy: [[MediaLibrary.SortBy.creationTime, false]],
         ...(selectedAlbumId && selectedAlbumId !== 'recents' ? { album: selectedAlbumId } : {}),
       });
       setRawAssets((previous) => {
@@ -265,6 +268,7 @@ export function MediaPickerScreen({ kind }: Props) {
 
   // Ask for access once, then load. A granted permission skips the prompt.
   useEffect(() => {
+    if (!focused) return;
     let alive = true;
     void (async () => {
       if (Platform.OS === 'web') {
@@ -272,7 +276,8 @@ export function MediaPickerScreen({ kind }: Props) {
         return;
       }
       try {
-        const status = permission?.granted ? permission : await requestPermission();
+        const current = await getPermission();
+        const status = current.granted || !current.canAskAgain ? current : await requestPermission();
         if (!alive) return;
         setPermissionError(null);
         if (status?.granted) await loadLibrary();
@@ -286,9 +291,22 @@ export function MediaPickerScreen({ kind }: Props) {
     return () => {
       alive = false;
     };
-    // The granted flag is the trigger; the permission object is read inside.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [permission?.granted, requestPermission, loadLibrary]);
+  }, [focused, permission?.granted, getPermission, requestPermission, loadLibrary]);
+
+  const refreshAccess = useCallback(() => {
+    void getPermission().then((status) => {
+      if (status.granted) void loadLibrary();
+    }).catch(() => {});
+  }, [getPermission, loadLibrary]);
+  useEffect(() => {
+    if (!focused || Platform.OS === 'web') return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshAccess();
+    });
+    return () => subscription.remove();
+  }, [focused, refreshAccess]);
+  const limitedAccess = permission?.accessPrivileges === 'limited'
+    ? <LimitedGalleryAccess onChange={refreshAccess} color={tokens.text} /> : null;
 
   /** Permission screen button: ask again and show any failure. */
   const askForPermission = async () => {
@@ -893,6 +911,7 @@ export function MediaPickerScreen({ kind }: Props) {
     return (
       <>
         <ReelPicker
+          limitedAccess={limitedAccess}
           assets={assets}
           previewPhoto={galleryPhoto}
           selected={selected}
@@ -935,6 +954,7 @@ export function MediaPickerScreen({ kind }: Props) {
 
       {tab === 'camera' ? (
         <>
+          {limitedAccess}
           {isPost || kind === 'story' ? null : tabs}
           <PickerCamera
             tokens={tokens}
@@ -1018,6 +1038,7 @@ export function MediaPickerScreen({ kind }: Props) {
             </Pressable>
           ) : null}
 
+          {limitedAccess}
           {isPost || kind === 'story' ? null : tabs}
 
           {Platform.OS === 'web' && kind === 'story' ? (
