@@ -47,6 +47,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
     const verifyReward = async (sessionId: string) => {
       if (!active || rewardedRef.current) return;
       verifyingRef.current = true;
+      setCanClose(false);
       setStatus('verifying');
       setMessage('Google is confirming your completed ad. Keep Esogram open for a moment.');
       for (let attempt = 0; attempt < 60 && active; attempt += 1) {
