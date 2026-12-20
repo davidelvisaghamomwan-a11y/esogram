@@ -17,3 +17,8 @@ GOOGLE_TRANSLATE_API_KEY=your_google_translate_api_key
 
 # Deepgram Member-level API key; used only to mint short-lived live transcription tokens.
 DEEPGRAM_API_KEY=your_deepgram_api_key
+
+# Creator payouts remain test-mode by default. Live withdrawals require explicit approval.
+STRIPE_CONNECT_MODE=test
+# Never set true until Stripe approves live platform and payout eligibility.
+CREATOR_LIVE_PAYOUTS_ENABLED=false
