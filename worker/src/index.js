@@ -5396,15 +5396,29 @@ async function giftSend(request, env) {
     throw new HttpError(400, 'self_gift', 'You cannot gift yourself');
   }
 
-  await coinsFor(env, user.id);
-  const createdAt = now();
-  const debit = await env.DB.prepare(
-    'UPDATE live_wallets SET coin_balance = coin_balance - ?, updated_at = ? WHERE user_id = ? AND coin_balance >= ?'
-  )
-    .bind(gift.coins, createdAt, user.id, gift.coins)
-    .run();
-  if (!debit.meta?.changes) {
+  const senderWallet = await coinsFor(env, user.id);
+  if (senderWallet.balance < gift.coins) {
     throw new HttpError(402, 'insufficient_coins', 'You do not have enough coins');
+  }
+  const createdAt = now();
+  // Spend non-cashable bonus/legacy coins first. Only purchased Stripe coins
+  // can create withdrawable Reel earnings.
+  const paidSpend = Math.max(0, gift.coins - senderWallet.bonus_balance);
+  const bonusSpend = gift.coins - paidSpend;
+  if (bonusSpend > 0) {
+    const bonusDebit = await env.DB.prepare(
+      'UPDATE user_coins SET balance=balance-?,total_spent=total_spent+?,updated_at=? WHERE user_id=? AND balance>=?'
+    ).bind(bonusSpend,bonusSpend,createdAt,user.id,bonusSpend).run();
+    if (!bonusDebit.meta?.changes) throw new HttpError(402, 'insufficient_coins', 'Your bonus coin balance changed. Refresh and try again');
+  }
+  if (paidSpend > 0) {
+    const paidDebit = await env.DB.prepare(
+      'UPDATE live_wallets SET coin_balance=coin_balance-?,updated_at=? WHERE user_id=? AND coin_balance>=?'
+    ).bind(paidSpend,createdAt,user.id,paidSpend).run();
+    if (!paidDebit.meta?.changes) {
+      if (bonusSpend > 0) await run(env,'UPDATE user_coins SET balance=balance+?,total_spent=MAX(0,total_spent-?),updated_at=? WHERE user_id=?',bonusSpend,bonusSpend,now(),user.id);
+      throw new HttpError(402, 'insufficient_coins', 'Your purchased coin balance changed. Refresh and try again');
+    }
   }
 
   const id = crypto.randomUUID();
@@ -5413,9 +5427,12 @@ async function giftSend(request, env) {
     : null;
   if (liveId && receiverId) await coinsFor(env, receiverId);
 
-  const statements = [
-    env.DB.prepare('INSERT INTO coin_ledger (id,user_id,delta,reason,reference_id,created_at) VALUES (?,?,?,?,?,?)')
-      .bind(crypto.randomUUID(), user.id, -gift.coins, 'gift_send', `gift-send:${id}`, createdAt),
+  const statements = [];
+  if (paidSpend > 0) {
+    statements.push(env.DB.prepare('INSERT INTO coin_ledger (id,user_id,delta,reason,reference_id,created_at) VALUES (?,?,?,?,?,?)')
+      .bind(crypto.randomUUID(), user.id, -paidSpend, 'gift_send', `gift-send:${id}`, createdAt));
+  }
+  statements.push(env.DB.prepare(`INSERT INTO gift_sends
     env.DB.prepare(`INSERT INTO gift_sends
       (id, sender_id, receiver_id, receiver_username, gift_id, gift_name, gift_emoji, coins, thread_id, live_id, post_id, message, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?)`)
@@ -5424,14 +5441,14 @@ async function giftSend(request, env) {
   ];
 
   // Reel gifts create a separate USD creator-earnings ledger entry.
-  // 1 coin = $0.01 and creators receive 70%; AdMob reward points never enter this wallet.
-  if (isReelGift && receiverId) {
-    const creatorCents = Math.floor(gift.coins * 0.7);
-    const platformCents = gift.coins - creatorCents;
+  // 1 purchased coin = $0.01; only the purchased portion can be cashed out.
+  if (isReelGift && receiverId && paidSpend > 0) {
+    const creatorCents = Math.floor(paidSpend * 0.7);
+    const platformCents = paidSpend - creatorCents;
     const availableAt = new Date(Date.parse(createdAt) + 7 * 24 * 60 * 60 * 1000).toISOString();
     statements.push(env.DB.prepare(
       "INSERT OR IGNORE INTO creator_earnings (id,creator_id,gift_send_id,post_id,coins,gross_usd_cents,creator_usd_cents,platform_fee_usd_cents,status,available_at,created_at) VALUES (?,?,?,?,?,?,?,?, 'pending',?,?)"
-    ).bind(crypto.randomUUID(), receiverId, id, postId, gift.coins, gift.coins, creatorCents, platformCents, availableAt, createdAt));
+    ).bind(crypto.randomUUID(), receiverId, id, postId, paidSpend, paidSpend, creatorCents, platformCents, availableAt, createdAt));
   }
 
   if (liveId) {
@@ -5440,11 +5457,8 @@ async function giftSend(request, env) {
     ).bind(id, liveId, user.id, giftId, gift.name, gift.emoji, gift.coins, createdAt));
     if (receiverId && hostShare > 0) {
       statements.push(env.DB.prepare(
-        'UPDATE live_wallets SET coin_balance = coin_balance + ?, updated_at = ? WHERE user_id = ?'
-      ).bind(hostShare, createdAt, receiverId));
-      statements.push(env.DB.prepare(
-        'INSERT INTO coin_ledger (id,user_id,delta,reason,reference_id,created_at) VALUES (?,?,?,?,?,?)'
-      ).bind(crypto.randomUUID(), receiverId, hostShare, 'live_gift_earning', `live-gift:${id}`, createdAt));
+        'UPDATE user_coins SET balance=balance+?,total_earned=total_earned+?,updated_at=? WHERE user_id=?'
+      ).bind(hostShare, hostShare, createdAt, receiverId));
     }
   }
 
@@ -5453,10 +5467,12 @@ async function giftSend(request, env) {
   } catch (error) {
     // The coin debit happened before the write batch; restore it if any gift or
     // creator-ledger write fails so the sender never pays for a missing gift.
-    await run(env,
-      'UPDATE live_wallets SET coin_balance = coin_balance + ?, updated_at = ? WHERE user_id = ?',
-      gift.coins, now(), user.id
-    );
+    if (paidSpend > 0) {
+      await run(env,'UPDATE live_wallets SET coin_balance=coin_balance+?,updated_at=? WHERE user_id=?',paidSpend,now(),user.id);
+    }
+    if (bonusSpend > 0) {
+      await run(env,'UPDATE user_coins SET balance=balance+?,total_spent=MAX(0,total_spent-?),updated_at=? WHERE user_id=?',bonusSpend,bonusSpend,now(),user.id);
+    }
     throw error;
   }
 
@@ -7453,30 +7469,42 @@ async function coinsFor(env, userId) {
   const timestamp = now();
   await run(env, 'INSERT OR IGNORE INTO user_coins (user_id,balance,total_earned,total_spent,updated_at) VALUES (?,0,0,0,?)', userId, timestamp);
   await run(env, 'INSERT OR IGNORE INTO live_wallets (user_id,coin_balance,updated_at) VALUES (?,0,?)', userId, timestamp);
+  await run(env, 'INSERT OR IGNORE INTO user_reward_coins (user_id,balance,total_earned,updated_at) VALUES (?,0,0,?)', userId, timestamp);
   const migrated = await one(env, 'SELECT user_id FROM coin_wallet_migrations WHERE user_id = ?', userId);
   if (!migrated) {
+    // Older user_coins balances may include AdMob rewards. Preserve them as
+    // non-transferable reward points; never move them into the cashable paid wallet.
     await env.DB.batch([
-      env.DB.prepare(`UPDATE live_wallets SET coin_balance=coin_balance+
-        (SELECT balance FROM user_coins WHERE user_id=?),updated_at=?
+      env.DB.prepare(`UPDATE user_reward_coins SET
+        balance=balance+(SELECT balance FROM user_coins WHERE user_id=?),
+        total_earned=total_earned+(SELECT balance FROM user_coins WHERE user_id=?),
+        updated_at=?
         WHERE user_id=? AND NOT EXISTS(SELECT 1 FROM coin_wallet_migrations WHERE user_id=?)`)
-        .bind(userId,timestamp,userId,userId),
-      env.DB.prepare(`INSERT OR IGNORE INTO coin_ledger(id,user_id,delta,reason,reference_id,created_at)
-        SELECT ?,user_id,balance,'legacy_wallet_migration',?,? FROM user_coins
-        WHERE user_id=? AND balance>0 AND NOT EXISTS(SELECT 1 FROM coin_wallet_migrations WHERE user_id=?)`)
-        .bind(crypto.randomUUID(),`legacy-wallet-migration:${userId}`,timestamp,userId,userId),
-      env.DB.prepare(`UPDATE user_coins SET balance=0,updated_at=?
+        .bind(userId,userId,timestamp,userId,userId),
+      env.DB.prepare(`UPDATE user_coins SET balance=0,total_earned=0,total_spent=0,updated_at=?
         WHERE user_id=? AND NOT EXISTS(SELECT 1 FROM coin_wallet_migrations WHERE user_id=?)`)
         .bind(timestamp,userId,userId),
       env.DB.prepare('INSERT OR IGNORE INTO coin_wallet_migrations(user_id,migrated_at) VALUES(?,?)')
         .bind(userId,timestamp),
     ]);
   }
-  const wallet = await one(env, 'SELECT coin_balance AS balance FROM live_wallets WHERE user_id = ?', userId);
-  const totals = await one(env,`SELECT
-    COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0) AS total_earned,
-    COALESCE(SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END),0) AS total_spent
-    FROM coin_ledger WHERE user_id=?`,userId);
-  return { balance: Number(wallet?.balance ?? 0), total_earned: Number(totals?.total_earned ?? 0), total_spent: Number(totals?.total_spent ?? 0) };
+  const [paid, bonus, ledger] = await Promise.all([
+    one(env, 'SELECT coin_balance FROM live_wallets WHERE user_id = ?', userId),
+    one(env, 'SELECT balance,total_earned,total_spent FROM user_coins WHERE user_id = ?', userId),
+    one(env,`SELECT
+      COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0) AS total_earned,
+      COALESCE(SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END),0) AS total_spent
+      FROM coin_ledger WHERE user_id=?`,userId),
+  ]);
+  const paidBalance = Number(paid?.coin_balance ?? 0);
+  const bonusBalance = Number(bonus?.balance ?? 0);
+  return {
+    balance: paidBalance + bonusBalance,
+    paid_balance: paidBalance,
+    bonus_balance: bonusBalance,
+    total_earned: Number(ledger?.total_earned ?? 0) + Number(bonus?.total_earned ?? 0),
+    total_spent: Number(ledger?.total_spent ?? 0) + Number(bonus?.total_spent ?? 0),
+  };
 }
 
 async function adCreditsFor(env, userId) {
