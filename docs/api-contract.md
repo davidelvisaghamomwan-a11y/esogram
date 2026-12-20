@@ -319,9 +319,8 @@ separate and never enter the creator ledger. A successful transfer moves funds t
 Stripe balance; the connected account's Stripe payout schedule controls bank delivery.
 
 D1 tables: `creator_earnings`, `creator_payouts`, `creator_payout_accounts`, `coin_wallet_migrations`. USD is the
-ledger currency. For an EUR-default connected account, set Worker secret
-`CREATOR_EUR_PER_USD` to the current USD-to-EUR conversion rate; other payout currencies are
-not enabled. Stripe transfers require a live or test `STRIPE_SECRET_KEY`, a verified
+ledger currency. For an EUR-default connected account, the Worker uses the latest ECB USD/EUR reference
+rate (or the optional `CREATOR_EUR_PER_USD` override); other payout currencies are not enabled. Stripe transfers require a live or test `STRIPE_SECRET_KEY`, a verified
 connected account, and sufficient available platform balance.
 
 ### Stripe Premium subscriptions
