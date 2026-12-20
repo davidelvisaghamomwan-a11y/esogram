@@ -336,7 +336,7 @@ export async function createCreatorPayoutOnboarding(request, env, user) {
 
 export async function syncCreatorPayoutAccount(env, account) {
   if (!account?.id) return;
-  const mode = stripeMode(env);
+  const mode = account.livemode ? 'live' : 'test';
   const transfersEnabled = account.capabilities?.transfers === 'active';
   await env.DB.prepare(`UPDATE creator_payout_accounts_by_mode SET stripe_mode = ?, details_submitted = ?,
     charges_enabled = ?, payouts_enabled = ?, requirements_due_json = ?, updated_at = ?
