@@ -41,6 +41,35 @@ async function readBody(request) {
   try { return await request.json(); } catch { return null; }
 }
 
+async function getEurPerUsd(env) {
+  const override = Number(env.CREATOR_EUR_PER_USD);
+  if (env.CREATOR_EUR_PER_USD && Number.isFinite(override) && override > 0) {
+    return { rate: override, date: new Date().toISOString().slice(0, 10), source: 'configured' };
+  }
+  // ECB reference data is published on business days. The series is USD per EUR,
+  // so invert it to obtain EUR per USD for the connected account's transfer.
+  const url = 'https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?format=csvdata&lastNObservations=5';
+  const response = await fetch(url, { cf: { cacheTtl: 21600, cacheEverything: true } });
+  if (!response.ok) throw new Error('ECB reference rate unavailable');
+  const csv = await response.text();
+  const lines = csv.trim().split(/\\r?\\n/);
+  if (lines.length < 2) throw new Error('ECB reference rate is empty');
+  const headers = lines[0].replace(/^\\uFEFF/, '').split(',');
+  const dateIndex = headers.indexOf('TIME_PERIOD');
+  const valueIndex = headers.indexOf('OBS_VALUE');
+  if (dateIndex < 0 || valueIndex < 0) throw new Error('ECB reference rate format is invalid');
+  for (let i = lines.length - 1; i >= 1; i -= 1) {
+    const fields = lines[i].split(',');
+    const usdPerEur = Number(fields[valueIndex]);
+    const date = fields[dateIndex];
+    if (!Number.isFinite(usdPerEur) || usdPerEur <= 0 || !date) continue;
+    const age = Date.now() - new Date(date + 'T00:00:00Z').getTime();
+    if (age > 7 * 24 * 60 * 60 * 1000 || age < -24 * 60 * 60 * 1000) continue;
+    return { rate: 1 / usdPerEur, date, source: 'ECB' };
+  }
+  throw new Error('No recent ECB reference rate found');
+}
+
 async function matureCreatorEarnings(env, userId) {
   const timestamp = new Date().toISOString();
   await env.DB.prepare("UPDATE creator_earnings SET status='available' WHERE creator_id=? AND status='pending' AND available_at<=?")
@@ -147,9 +176,12 @@ export async function withdrawCreatorEarnings(request, env, user) {
   let fxRate = 1;
   let transferAmount = amountUsdCents;
   if (currency === 'eur') {
-    fxRate = Number(env.CREATOR_EUR_PER_USD);
-    if (!Number.isFinite(fxRate) || fxRate <= 0) {
-      return json({ error: { code: 'payout_fx_not_configured', message: 'EUR creator payouts need the current CREATOR_EUR_PER_USD rate configured by Esogram.' } }, 503);
+    try {
+      const fx = await getEurPerUsd(env);
+      fxRate = fx.rate;
+    } catch (error) {
+      console.error('Creator payout FX rate unavailable', error?.message || error);
+      return json({ error: { code: 'payout_fx_unavailable', message: 'The current ECB USD-to-EUR reference rate is temporarily unavailable. Try again later.' } }, 503);
     }
     transferAmount = Math.round(amountUsdCents * fxRate);
   } else if (currency !== 'usd') {
