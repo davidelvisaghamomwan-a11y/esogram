@@ -3,8 +3,8 @@
  *
  * Deep links: esogram://gift/shop, https://esogram.app/gift/shop
  *
- * Web purchases open Stripe Checkout in test mode. The Worker credits coins
- * only after confirming payment. Native store billing is not available yet.
+ * Web purchases use Stripe Checkout. Native purchases are reserved for Google Play
+ * Billing and remain disabled until Play Billing receipt verification is configured.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
@@ -39,7 +39,7 @@ export default function BuyCoinsScreen() {
 
   const pay = async (coins: number) => {
     if (Platform.OS !== 'web') {
-      setError('Coin purchases are not available on this device yet.');
+      setError('Native coin purchases will use Google Play Billing once store verification is configured.');
       return;
     }
     if (checkoutLock.current) return;
