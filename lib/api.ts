@@ -1482,7 +1482,7 @@ export type CreatorPayoutStatus = {
 };
 
 export type CreatorEarningsSummary = {
-  currency: 'eur';
+  currency: string;
   available_cents: number;
   lifetime_earned_cents: number;
   balances: Array<{ currency: string; available_minor: number; lifetime_earned_minor: number }>;
@@ -1494,6 +1494,14 @@ export type CreatorEarningsSummary = {
 
 export async function fetchCreatorEarningsSummary(): Promise<CreatorEarningsSummary> {
   return apiRequest<CreatorEarningsSummary>('/api/creator/earnings');
+}
+
+export async function createCreatorWithdrawal(input: { currency: string; amount_minor: number; idempotency_key: string }): Promise<{ withdrawal_id: string; status: string; provider_transfer_id?: string; currency: string; amount_minor: number; message?: string }> {
+  return apiRequest('/api/creator/withdrawals', {
+    method: 'POST',
+    headers: { 'idempotency-key': input.idempotency_key },
+    body: JSON.stringify(input),
+  });
 }
 
 export async function fetchCreatorPayoutStatus(): Promise<CreatorPayoutStatus> {
