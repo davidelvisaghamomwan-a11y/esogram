@@ -74,6 +74,8 @@ import { go, goBack } from '@/utils/navigation';
 import { clearReelDraft, updateReelDraft } from '@/src/navigation/reelDraft';
 import { goToPostCrop } from '@/src/navigation/PostFlow';
 import { editorHrefFor } from '@/utils/mediaPickerDeepLink';
+import { openCreateStoryFlow } from '@/src/navigation/createFlow';
+import type { MediaAsset } from '@/src/types/create';
 
 type Props = { kind: PickerKind };
 
@@ -433,13 +435,23 @@ export function MediaPickerScreen({ kind }: Props) {
     }
   };
 
+  const toStoryAsset = (item: PickerAsset): MediaAsset => {
+    const video = item.type === 'video';
+    return {
+      id: item.id,
+      uri: item.uri,
+      type: video ? 'video' : 'photo',
+      width: item.width || 1080,
+      height: item.height || 1920,
+      duration: video ? Math.max(1, item.duration || 15) : 0,
+      filename: item.fileName,
+      creationTime: item.creationTime ?? Date.now(),
+    };
+  };
+
   const onSelect = (asset: PickerAsset) => {
     if (kind === 'story' && !multiSelect) {
-      go(editorHrefFor('story', asset.id, {
-        uri: asset.uri,
-        kind: asset.type === 'video' ? 'video' : 'photo',
-        duration: Math.round((asset.type === 'video' ? asset.duration || 15 : 5) * 1000),
-      }));
+      openCreateStoryFlow([toStoryAsset(asset)]);
       return;
     }
     toggleSelect(asset);
@@ -526,20 +538,7 @@ export function MediaPickerScreen({ kind }: Props) {
     setReelVideo(null);
 
     if (targetKind === 'story') {
-      const storyKind = primary.type === 'video' ? (tab === 'boomerang' ? 'boomerang' : 'video') : 'photo';
-      const durationMs = Math.round(
-        (primary.type === 'video'
-          ? primary.edit.trimEnd - primary.edit.trimStart || primary.duration || 15
-          : primary.edit.photoDuration || 5) * 1000
-      );
-      go(
-        editorHrefFor('story', primary.id, {
-          uri: primary.uri,
-          kind: storyKind,
-          duration: durationMs,
-          filter: primary.edit.filter,
-        })
-      );
+      openCreateStoryFlow(chosen.map((item) => toStoryAsset(item)));
       return;
     }
 

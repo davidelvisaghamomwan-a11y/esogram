@@ -16,10 +16,16 @@ import { goToPostCrop } from './PostFlow';
 import type { RootStackParamList } from './types';
 import type { CreateMode, CreateType, MediaAsset } from '../types/create';
 
+export type StoryAudience = 'EVERYONE' | 'CLOSE_FRIENDS';
+
 export type EditorHandoff = {
   assets?: MediaAsset[];
   type?: CreateType;
   speed?: number;
+  /** True when the Create picker opened in Story mode. */
+  storyMode?: boolean;
+  /** Story audience chosen before opening the editor. */
+  audience?: StoryAudience;
 };
 
 let editorHandoff: EditorHandoff = {};
@@ -58,6 +64,26 @@ export function openCreateCamera(mode: CreateMode = 'post'): void {
   router.push(cameraPath(mode) as Href);
 }
 
+/**
+ * Opens the new Create flow editor in Story mode with the chosen media.
+ * Every Story entry (Home story plus, camera Next, gallery picker, filters,
+ * drafts and reel reshare) uses this handoff and the same editor UI.
+ */
+export function openCreateStoryFlow(
+  assets: MediaAsset[],
+  options: { audience?: StoryAudience; replace?: boolean } = {}
+): void {
+  if (!assets.length) return;
+  editorHandoff = {
+    assets,
+    type: assets[0].type === 'photo' ? 'post' : 'reel',
+    storyMode: true,
+    audience: options.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
+  };
+  if (options.replace) router.replace('/create-flow/editor' as Href);
+  else router.push('/create-flow/editor' as Href);
+}
+
 function toRecord(params: unknown): Record<string, unknown> {
   return params && typeof params === 'object' ? (params as Record<string, unknown>) : {};
 }
@@ -74,9 +100,10 @@ function routeTo(name: string, params: unknown, replace: boolean): void {
   if (name === 'Editor') {
     const assets = Array.isArray(record.assets) ? (record.assets as MediaAsset[]) : [];
     const videos = assets.filter((asset) => asset.type === 'video');
-    // `direct` opens the editor with photos too (the camera canvas flow),
-    // instead of sending them to the separate crop page.
-    const direct = record.direct === true;
+    const storyMode = record.storyMode === true || record.type === 'story';
+    // `direct` opens the editor with photos too (the camera and Story canvas
+    // flows), instead of sending them to the separate crop page.
+    const direct = record.direct === true || storyMode;
     if (assets.length && !videos.length && !direct) {
       const photos = assets.map(({ uri, width, height, filename, creationTime }) => ({
         uri, width, height, filename, createdAt: creationTime ?? Date.now(),
@@ -88,6 +115,8 @@ function routeTo(name: string, params: unknown, replace: boolean): void {
       assets: direct ? assets : videos.length ? videos : undefined,
       type: direct && record.type === 'post' ? 'post' : 'reel',
       speed: typeof record.speed === 'number' ? record.speed : undefined,
+      storyMode,
+      audience: record.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
     };
     if (replace) router.replace('/create-flow/editor' as Href);
     else router.push('/create-flow/editor' as Href);

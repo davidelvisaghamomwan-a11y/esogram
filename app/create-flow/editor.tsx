@@ -43,6 +43,8 @@ export default function CreateFlowEditorRoute() {
         <TikTokStyleEditor
           assets={assets}
           initialSpeed={speed}
+          storyMode={handoff.storyMode === true}
+          initialAudience={handoff.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE'}
           onClose={close}
           onPosted={() => router.replace('/home' as Href)}
         />

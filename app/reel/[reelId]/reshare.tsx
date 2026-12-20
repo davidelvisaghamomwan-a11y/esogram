@@ -21,6 +21,7 @@ import type { MediaSource } from '@/lib/feed';
 import { formatCount } from '@/lib/reels';
 import { ReelScrim } from '@/components/reels/ReelScrim';
 import { generateReelLink } from '@/utils/deepLink';
+import { openCreateStoryFlow } from '@/src/navigation/createFlow';
 import { go, goBack } from '@/utils/navigation';
 
 /** A poster can be a URL string, a bundled asset or `{ uri }`. */
@@ -46,13 +47,20 @@ export default function ReelReshareScreen() {
 
   const openEditor = () => {
     if (!reel || !poster) return;
-    const query = [
-      `uri=${encodeURIComponent(poster)}`,
-      'kind=photo',
-      `reelId=${encodeURIComponent(reel.id)}`,
-    ];
-    if (closeFriends) query.push('audience=close_friends');
-    go(`/story/editor?${query.join('&')}`);
+    openCreateStoryFlow(
+      [
+        {
+          id: `reshare-${reel.id}`,
+          uri: poster,
+          type: 'photo',
+          width: 1080,
+          height: 1920,
+          duration: 0,
+          creationTime: Date.now(),
+        },
+      ],
+      { audience: closeFriends ? 'CLOSE_FRIENDS' : 'EVERYONE' }
+    );
   };
 
   if (!reel) {

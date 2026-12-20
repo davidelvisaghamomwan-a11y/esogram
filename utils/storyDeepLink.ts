@@ -64,7 +64,7 @@ export function parseStoryLink(
 ): { path: string; param: string } | null {
   const parsed = parseDeepLink(url);
   if (!parsed || parsed.route !== 'story') return null;
-  if (['/story/camera', '/story/editor', '/story/drafts', '/story/settings', '/story/tag-people'].includes(parsed.path)) {
+  if (['/story/camera', '/story/drafts', '/story/settings', '/story/tag-people'].includes(parsed.path)) {
     return null;
   }
   const match = parsed.path.match(/^\/story\/([^/?]+)/);
@@ -74,5 +74,5 @@ export function parseStoryLink(
 
 /** True when the route is the story viewer for this id or username. */
 export function isStoryRoute(pathname: string): boolean {
-  return /^\/story\/(?!camera|editor|drafts|settings|tag-people|viewers)/.test(pathname);
+  return /^\/story\/(?!camera|drafts|settings|tag-people|viewers)/.test(pathname);
 }

@@ -40,7 +40,7 @@ export default function CameraSettingsScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <Pressable onPress={() => goBack('/story/camera')} hitSlop={12} accessibilityLabel="Back">
+        <Pressable onPress={() => goBack('/create-flow/camera?mode=story')} hitSlop={12} accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={27} color="#FFFFFF" />
         </Pressable>
         <Text style={styles.headerTitle}>Camera settings</Text>

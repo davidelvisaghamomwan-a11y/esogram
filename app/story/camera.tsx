@@ -1,13 +1,11 @@
 /**
- * Story camera — /story/camera (esogram://story/camera), new design MAIN.
+ * Legacy Story camera link — /story/camera.
  *
- * The old full-screen live-camera design is deleted completely. This route now
- * renders the new black StoryCamera screen: gray Camera Preview box, Post /
- * Story / Reel mode selector, gray gallery square, white capture circle, flip
- * camera, + Your Story / Close Friends pills.
+ * This route now opens the same Create picker as the bottom + button, with
+ * Story mode preselected. The old standalone Story camera screen is gone.
  */
-import StoryCamera from '@/src/screens/StoryCamera';
+import { Redirect } from 'expo-router';
 
-export default function StoryCameraRoute() {
-  return <StoryCamera />;
+export default function LegacyStoryRedirect() {
+  return <Redirect href="/create-flow/camera?mode=story" />;
 }

@@ -40,6 +40,8 @@ import { photoMusicMaxStart, photoMusicSelection, photoMusicStorySeconds, PHOTO_
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { uploadMedia, validateMedia } from '@/lib/uploads';
 import { createStory } from '@/lib/storyApi';
+import { useProfileStore } from '@/store/profileStore';
+import { useStoryStore } from '@/store/storyStore';
 import {
   DEFAULT_VIDEO_SIZE,
   VIDEO_SIZE_VALUES,
@@ -2198,6 +2200,18 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       setProgress({ value: 90, label: 'Publishing story' });
       const photoMusic = music && allPhotos ? photoMusicSelection(music.trackDuration, music.startTime) : null;
       const musicStart = music ? (photoMusic ? photoMusic.startTime : Math.max(0, music.startTime)) : 0;
+      const storyMusic = music
+        ? {
+            trackId: music.id,
+            title: music.title,
+            artist: music.artist,
+            startAt: musicStart,
+            startTime: musicStart,
+            duration: photoMusic
+              ? photoMusic.duration
+              : Math.max(1, Math.min(15, Math.max(1, (music.trackDuration ?? 15) - musicStart))),
+          }
+        : null;
       const row = await createStory({
         media_type: mediaType,
         media_key: uploaded.key,
@@ -2206,20 +2220,42 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         audience: targetAudience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
         video_volume: videoVolume,
         music_volume: musicVolume,
-        music: music
-          ? {
-              trackId: music.id,
-              title: music.title,
-              artist: music.artist,
-              startAt: musicStart,
-              startTime: musicStart,
-              duration: photoMusic
-                ? photoMusic.duration
-                : Math.max(1, Math.min(15, Math.max(1, (music.trackDuration ?? 15) - musicStart))),
-            }
-          : null,
+        music: storyMusic,
       });
       if (!row) throw new Error('Could not post your story.');
+      // Put the new story in the local ring at once, so Home shows it in the
+      // tray as soon as the editor closes. The server row takes over on sync.
+      const username = useProfileStore.getState().me;
+      if (username && row.moderation?.status !== 'review') {
+        const storyKind: 'photo' | 'video' = allPhotos ? 'photo' : 'video';
+        const localMusic = storyMusic
+          ? {
+              id: storyMusic.trackId,
+              title: storyMusic.title,
+              artist: storyMusic.artist,
+              startTime: storyMusic.startAt,
+              duration: storyMusic.duration,
+            }
+          : undefined;
+        useStoryStore.getState().receiveStory({
+          id: `story-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          remoteId: row.id,
+          username,
+          kind: storyKind,
+          image: storyKind === 'photo' ? uploaded.url : undefined,
+          video: storyKind === 'video' ? uploaded.url : undefined,
+          durationMs: Math.max(1000, storyDuration * 1000),
+          createdAt: new Date().toISOString(),
+          audience: targetAudience === 'CLOSE_FRIENDS' ? 'close_friends' : 'everyone',
+          stickers: [],
+          likes: 0,
+          replies: 0,
+          viewers: [],
+          music: localMusic,
+          videoVolume,
+          musicVolume,
+        });
+      }
       setProgress(null);
       onPosted();
     } catch (cause) {

@@ -15,7 +15,14 @@ export type RootStackParamList = {
   Main: undefined;
   GalleryPicker: { mode?: CreateMode } | undefined;
   Camera: { mode?: CreateMode } | undefined;
-  Editor: { assets?: MediaAsset[]; type?: CreateType; speed?: number; direct?: boolean } | undefined;
+  Editor: {
+    assets?: MediaAsset[];
+    type?: CreateType | 'story';
+    speed?: number;
+    direct?: boolean;
+    storyMode?: boolean;
+    audience?: 'EVERYONE' | 'CLOSE_FRIENDS';
+  } | undefined;
 };
 
 export type RootStackScreenProps<T extends keyof RootStackParamList> = NativeStackScreenProps<

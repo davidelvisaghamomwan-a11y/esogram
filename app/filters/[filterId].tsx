@@ -18,6 +18,7 @@ import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { fetchFilter, hasFilterEffect, scaleParams, type Filter } from '@/lib/filters';
 import { useFilterStore } from '@/store/filterStore';
+import { openCreateStoryFlow } from '@/src/navigation/createFlow';
 import { go, goBack } from '@/utils/navigation';
 
 export default function FilterDetailScreen() {
@@ -88,8 +89,22 @@ export default function FilterDetailScreen() {
     recordUse(filter.id);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     const query = `?filter=${encodeURIComponent(filter.id)}&intensity=${intensity.toFixed(2)}&uri=${encodeURIComponent(mediaUri)}`;
-    if (target === 'story') go(`/story/editor${query}`);
-    else go(`/create/edit${query}`);
+    if (target === 'story') {
+      const video = /\.(mp4|mov|m4v|webm)(\?|$)/i.test(mediaUri);
+      openCreateStoryFlow([
+        {
+          id: `filter-story-${Date.now()}`,
+          uri: mediaUri,
+          type: video ? 'video' : 'photo',
+          width: 1080,
+          height: 1920,
+          duration: video ? 15 : 0,
+          creationTime: Date.now(),
+        },
+      ]);
+    } else {
+      go(`/create/edit${query}`);
+    }
   };
 
   const share = () => {

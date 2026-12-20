@@ -313,8 +313,6 @@ const Home = () => {
     setLoading(true);
   }, [me, suggestionOwnerId]);
   const homeTick = useTabStore((state) => state.scrollTicks.home);
-  // Same action as the centre + in the bottom bar.
-  const openCamera = useCallback(() => openCreateCamera(), []);
   const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
   const currentViewportPost = useRef(null);
   currentViewportPost.current = visibleId;
@@ -763,9 +761,10 @@ const Home = () => {
     router.push(`/story/${encodeURIComponent(me)}`);
   }, [me, router]);
   const handleAddStory = useCallback(() => {
-    // The "Your story" plus is the same Create action as the centre + in the bottom bar.
-    openCamera();
-  }, [openCamera]);
+    // The "Your story" plus opens the same Create picker as the centre +,
+    // with Story mode already selected.
+    openCreateCamera('story');
+  }, []);
   const handleOpenComments = useCallback(
     (post) => router.push(`/comments?postId=${encodeURIComponent(post.id)}`),
     [router]

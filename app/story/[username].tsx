@@ -465,7 +465,7 @@ export default function StoryViewerScreen() {
         <Text style={styles.emptyText}>
           {raw ? `@${raw} has no live story.` : 'Open a story from the home rings.'}
         </Text>
-        <Pressable onPress={() => go('/story/camera')} style={styles.primary}>
+        <Pressable onPress={() => go('/create-flow/camera?mode=story')} style={styles.primary}>
           <Text style={styles.primaryText}>Open the camera</Text>
         </Pressable>
         <Pressable onPress={() => goBack('/home')} style={styles.secondary}>

@@ -11,7 +11,6 @@
  * progress ring, a timer and the safe zone overlay.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
 import { Video, ResizeMode } from 'expo-av';
 import {
   CameraView,
@@ -36,7 +35,6 @@ import {
 import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { lightHaptic } from '@/lib/haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useStoryStore } from '@/store/storyStore';
 import MediaGalleryPicker from '../components/MediaGalleryPicker';
 import type { RootStackScreenProps } from '../navigation/types';
 import { SAFE_ZONE, colors, radius, TOUCH } from '../theme';
@@ -376,6 +374,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         assets: picked,
         type: hasVideo ? 'reel' : 'post',
         direct: true,
+        storyMode: cameraMode === 'Story',
       });
       return;
     }
@@ -432,18 +431,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     }
   };
 
-  /** Next: open the editor with the canvas media for music, volume and share. */
+  /** Next: open the new Create editor in the selected mode (Story uses Story mode). */
   const goEditor = () => {
     if (!canvasMedia) return;
-    if (cameraMode === 'Story') {
-      const query = [
-        `uri=${encodeURIComponent(canvasMedia.uri)}`,
-        `kind=${canvasMedia.type}`,
-        `duration=${Math.round((canvasMedia.type === 'video' ? canvasMedia.duration || 15 : 5) * 1000)}`,
-      ].join('&');
-      router.replace(`/story/editor?${query}` as never);
-      return;
-    }
     const asset: MediaAsset = {
       id: `camera-${Date.now()}`,
       uri: canvasMedia.uri,
@@ -460,33 +450,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       // The chosen camera speed opens in the editor, where it is applied to playback and export data.
       speed: canvasMedia.type === 'video' ? speed : 1,
       direct: true,
+      storyMode: cameraMode === 'Story',
     });
-  };
-
-  /** Your Story: publish the canvas media to the story ring right away. */
-  const goStory = async () => {
-    if (!canvasMedia || busyRef.current) return;
-    busyRef.current = true;
-    const isVideo = canvasMedia.type === 'video';
-    try {
-      const result = await useStoryStore.getState().addStory({
-        kind: isVideo ? 'video' : 'photo',
-        image: canvasMedia.uri,
-        video: isVideo ? canvasMedia.uri : undefined,
-        durationMs: Math.round((isVideo ? canvasMedia.duration || 15 : 5) * 1000),
-        audience: 'everyone',
-        filter: 'normal',
-      });
-      if (result.status === 'failed') {
-        setHint(result.message || 'Could not share your story. Try again.');
-        return;
-      }
-      router.replace('/home');
-    } catch (problem) {
-      setHint(problem instanceof Error ? problem.message : 'Could not share your story. Try again.');
-    } finally {
-      busyRef.current = false;
-    }
   };
 
   /* ------------------------------- Render --------------------------------- */
@@ -763,15 +728,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           <View style={styles.canvasActions}>
             <Text style={styles.canvasHint}>Ready to edit · add music and set volume next</Text>
             <View style={styles.canvasButtons}>
-              {cameraMode === 'Story' ? (
-                <TouchableOpacity
-                  style={styles.removeBtn}
-                  onPress={() => void goStory()}
-                  accessibilityRole="button"
-                  accessibilityLabel="Your Story, publish now">
-                  <Text style={styles.removeText}>Your Story</Text>
-                </TouchableOpacity>
-              ) : null}
               <TouchableOpacity
                 style={styles.nextBtn}
                 onPress={goEditor}
@@ -1137,20 +1093,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     alignSelf: 'stretch',
-  },
-  removeBtn: {
-    flex: 1,
-    minHeight: 50,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.4)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  removeText: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: '800',
   },
   galleryThumb: {
     width: 48,

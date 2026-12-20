@@ -134,7 +134,7 @@ const PILL_ITEM_W = 64;
 const PILL_ROUTES: Record<Exclude<PillMode, 'post'>, string> = {
   video: '/create-flow/gallery?mode=post',
   reel: '/create/reel/picker',
-  story: '/create/story/picker',
+  story: '/create-flow/camera?mode=story',
   live: '/create/live',
 };
 

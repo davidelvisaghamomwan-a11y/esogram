@@ -42,6 +42,9 @@ new Function('require', 'module', 'exports', js)((id) => {
 mod.exports.openCreateCamera();
 assert.deepEqual(pushes, ['/create-flow/camera?mode=post'], 'the bottom + opens the camera at Post mode');
 pushes.length = 0;
+mod.exports.openCreateCamera('story');
+assert.deepEqual(pushes, ['/create-flow/camera?mode=story'], 'the Home story plus opens the same camera picker at Story mode');
+pushes.length = 0;
 allowed = false;
 mod.exports.openCreateCamera();
 assert.deepEqual(pushes, [], 'a restricted account cannot open the camera');
@@ -68,13 +71,11 @@ assert.match(profile, /<ProfileHeader[\s\S]{0,3000}onCreate=\{\(\) => openCreate
 
 // ---- Home "Your story" plus -----------------------------------------------
 const home = read('app/(tabs)/home.jsx');
-assert.match(home, /const openCamera = useCallback\(\(\) => openCreateCamera\(\), \[\]\)/, 'home uses the same Create action as the bottom +');
 assert.match(
   home,
-  /const handleAddStory = useCallback\(\(\) => \{[\s\S]{0,260}openCamera\(\);[\s\S]{0,80}\}, \[openCamera\]\)/,
-  'the Home story plus calls the same action as the bottom +'
+  /const handleAddStory = useCallback\(\(\) => \{[\s\S]{0,260}openCreateCamera\('story'\);[\s\S]{0,80}\}, \[\]\)/,
+  'the Home story plus opens the same Create picker in Story mode'
 );
-assert.ok(!home.includes("openCreateCamera('story')"), 'the Home story plus does not open Story mode on its own');
 assert.ok(!home.includes("router.push('/create/story')"), 'the Home story plus does not use a separate create route');
 assert.match(home, /onAddStory=\{handleAddStory\}/, 'StoryTray add plus uses that handler');
 
@@ -88,4 +89,4 @@ assert.match(createRoute, /Redirect href="\/create-flow\/camera\?mode=post"/, '/
 // No duplicate Create menu remains in the active Profile or Home screens.
 assert.ok(!/title="Create"|CreateSheet/.test(profile + '\n' + home), 'no duplicate Create menu exists in Profile or Home');
 
-console.log('Plus button checks passed: bottom +, Profile top-right + and Home story + all use the same Create action.');
+console.log('Plus button checks passed: bottom + and Profile top-right + use the shared Create action; Home story + opens the same picker in Story mode.');

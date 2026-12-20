@@ -73,9 +73,9 @@ export const SPEC_SCREENS: ScreenEntry[] = [
 
   /* Stories & Notes (6) */
   { name: 'Stories Viewer', section: 'Stories & Notes', path: '/story/demo', file: 'app/story/[username].tsx', status: 'existing' },
-  { name: 'Stories Camera (Story Creation)', section: 'Stories & Notes', path: '/story/camera', file: 'app/story/camera.tsx', status: 'existing' },
+  { name: 'Stories Camera (Story Creation)', section: 'Stories & Notes', path: '/create-flow/camera?mode=story', file: 'app/create-flow/camera.tsx', status: 'existing' },
   { name: 'Camera Settings', section: 'Stories & Notes', path: '/story/settings', file: 'app/story/settings.tsx', status: 'existing' },
-  { name: 'Story Editor (Post-Capture)', section: 'Stories & Notes', path: '/story/editor', file: 'app/story/editor.tsx', status: 'existing' },
+  { name: 'Story Editor (Post-Capture)', section: 'Stories & Notes', path: '/create-flow/editor', file: 'app/create-flow/editor.tsx', status: 'existing' },
   { name: 'Stories Archive', section: 'Stories & Notes', path: '/profile/demo/archive/stories', file: 'app/profile/[username]/archive/stories.tsx', status: 'existing' },
   { name: 'Notes (Notes on Profile / Inbox)', section: 'Stories & Notes', path: '/direct/notes', file: 'app/direct/notes/index.tsx', status: 'existing' },
 

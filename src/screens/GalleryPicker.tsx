@@ -181,9 +181,7 @@ function TrimImportModal({
 /* Gallery Picker                                                             */
 /* -------------------------------------------------------------------------- */
 
-export default function GalleryPicker({ navigation, route, onOpenStory }: RootStackScreenProps<'GalleryPicker'> & {
-  onOpenStory?: (asset: MediaAsset) => void;
-}) {
+export default function GalleryPicker({ navigation, route }: RootStackScreenProps<'GalleryPicker'>) {
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
   const isWeb = Platform.OS === 'web';
@@ -367,10 +365,6 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
   };
 
   const handlePress = (asset: MediaAsset) => {
-    if (mode === 'story' && asset.type === 'photo' && !multiSelect && onOpenStory) {
-      onOpenStory(asset);
-      return;
-    }
     if (mode === 'reel' && asset.type === 'photo' && !multiSelect) {
       // One photo opens in the TikTok-style editor, the same as a video.
       navigation.navigate('Editor', { assets: [asset], type: 'post', direct: true });
@@ -480,17 +474,19 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
       .map((id) => selectedAssets.current.get(id) ?? assetMap.get(id))
       .filter((asset): asset is MediaAsset => Boolean(asset));
     if (assets.length === 0) return;
-    if (mode === 'story' && assets.length === 1 && assets[0].type === 'photo' && onOpenStory) {
-      onOpenStory(assets[0]);
-      return;
-    }
     const hasVideo = assets.some((asset) => asset.type === 'video');
     if (hasVideo && assets.some((asset) => asset.type === 'photo')) {
       Alert.alert('Choose one media type', 'Choose only videos for a Reel or only photos for a photo post.');
       return;
     }
-    // Photos and carousels open in the TikTok-style editor, the same as videos.
-    navigation.navigate('Editor', { assets, type: hasVideo ? 'reel' : 'post', direct: true });
+    // Photos, videos and carousels open in the new Create editor. Story mode
+    // keeps the Story buttons (Your Story / Close Friends) in that same editor.
+    navigation.navigate('Editor', {
+      assets,
+      type: hasVideo ? 'reel' : 'post',
+      direct: true,
+      storyMode: mode === 'story',
+    });
   };
 
   const close = () => {

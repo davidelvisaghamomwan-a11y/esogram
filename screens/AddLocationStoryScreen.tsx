@@ -57,13 +57,13 @@ export function AddLocationStoryScreen({ sessionId }: { sessionId: string }) {
   const choose = (place: Location) => {
     if (!sessionId) return;
     useLocationStore.getState().setStorySelection({ sessionId, place, style: variant });
-    goBack('/story/camera');
+    goBack('/create-flow/camera?mode=story');
   };
   return <SafeAreaView edges={['top', 'bottom']} style={[styles.screen, { backgroundColor: theme.background }]}>
     <View style={styles.header}>
-      <TouchableOpacity onPress={() => goBack('/story/camera')} accessibilityRole="button" accessibilityLabel="Back" style={styles.headerSide}><Ionicons name="chevron-back" size={26} color={theme.text} /></TouchableOpacity>
+      <TouchableOpacity onPress={() => goBack('/create-flow/camera?mode=story')} accessibilityRole="button" accessibilityLabel="Back" style={styles.headerSide}><Ionicons name="chevron-back" size={26} color={theme.text} /></TouchableOpacity>
       <Text style={[styles.title, { color: theme.text }, fontsLoaded && styles.bold]}>Add Location</Text>
-      <TouchableOpacity onPress={() => goBack('/story/camera')} accessibilityRole="button" style={styles.headerSide}><Text style={[styles.done, { color: theme.accent }, fontsLoaded && styles.bold]}>Done</Text></TouchableOpacity>
+      <TouchableOpacity onPress={() => goBack('/create-flow/camera?mode=story')} accessibilityRole="button" style={styles.headerSide}><Text style={[styles.done, { color: theme.accent }, fontsLoaded && styles.bold]}>Done</Text></TouchableOpacity>
     </View>
     <View style={[styles.search, { backgroundColor: theme.skeleton }]}><Ionicons name="search" size={22} color={theme.textMuted} />
       <TextInput value={query} onChangeText={setQuery} placeholder="Search places" placeholderTextColor={theme.textMuted} style={[styles.input, { color: theme.text }, fontsLoaded && styles.regular]} />

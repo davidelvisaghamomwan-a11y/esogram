@@ -46,7 +46,7 @@ export default function StorySettingsScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <Pressable onPress={() => goBack('/story/camera')} hitSlop={10} accessibilityLabel="Back">
+        <Pressable onPress={() => goBack('/create-flow/camera?mode=story')} hitSlop={10} accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={26} color={STORY.text} />
         </Pressable>
         <Text style={styles.title}>Story settings</Text>

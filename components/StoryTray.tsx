@@ -88,7 +88,7 @@ export function StoryTray({
           delayLongPress={400}
           accessibilityRole="button"
           accessibilityLabel={mine ? `Add to your story. Long press to view your story` : yourStoryLabel}
-          accessibilityHint={mine ? 'Opens the camera. Long press to view your story.' : undefined}
+          accessibilityHint={mine ? 'Opens Story mode in the picker. Long press to view your story.' : undefined}
           style={styles.ringWrap}>
           {/* Your own ring: green for a Close Friends story, grey after you
               have seen it, otherwise the gradient, so a new story shows. */}

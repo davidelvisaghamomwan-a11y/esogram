@@ -1,13 +1,12 @@
 /**
- * Story media picker — /create/story/picker
- * Deep links: esogram://create/story/picker
- *             https://esogram.app/create/story/picker
+ * Story picker deep link — /create/story/picker.
  *
- * 9:16 preview, 4-column grid, black UI. Next opens /story/editor with the
- * media; Your Story / Close Friends publish straight to the ring.
+ * Opens the same Create camera and gallery picker as the bottom + button,
+ * with Story mode already selected. Next opens the new Create editor in
+ * Story mode.
  */
-import { MediaPickerScreen } from '@/components/media-picker/MediaPickerScreen';
+import { Redirect } from 'expo-router';
 
 export default function StoryPickerRoute() {
-  return <MediaPickerScreen kind="story" />;
+  return <Redirect href="/create-flow/camera?mode=story" />;
 }

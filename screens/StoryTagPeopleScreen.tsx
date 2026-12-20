@@ -33,8 +33,8 @@ export function StoryTagPeopleScreen({ searchPeople = findPeople, checkMention =
     }, query ? 300 : 0);
     return () => { active = false; clearTimeout(timer); };
   }, [query, me, searchPeople]);
-  const close = () => { useStoryMentionDraft.getState().discard(); goBack('/story/camera'); };
-  const done = () => { useStoryMentionDraft.getState().finish(mentions); goBack('/story/camera'); };
+  const close = () => { useStoryMentionDraft.getState().discard(); goBack('/create-flow/camera?mode=story'); };
+  const done = () => { useStoryMentionDraft.getState().finish(mentions); goBack('/create-flow/camera?mode=story'); };
   const toggle = async (person: SearchUser) => {
     if (checking) return;
     if (mentions.some((item) => item.username.toLowerCase() === person.username.toLowerCase())) {

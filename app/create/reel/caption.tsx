@@ -62,6 +62,7 @@ import { placeCursorAt } from '@/utils/textCursor';
 import { CreateHeader, ProgressBar } from '@/components/create/ui';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { generatePostLink } from '@/utils/deepLink';
+import { openCreateStoryFlow } from '@/src/navigation/createFlow';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 
 const AUDIENCES: CreateAudience[] = ['Everyone', 'Followers only', 'Close friends'];
@@ -498,7 +499,23 @@ export default function CreateCaptionScreen() {
         return;
       }
       if (isStory) {
-        goReplace(`/story/editor?uri=${encodeURIComponent(media[0].uri)}&kind=${media[0].type === 'video' ? 'video' : 'photo'}`);
+        const item = media[0];
+        if (!item) throw new Error('Choose a photo or video for your story.');
+        openCreateStoryFlow(
+          [
+            {
+              id: `story-${Date.now()}`,
+              uri: item.uri,
+              type: item.type === 'video' ? 'video' : 'photo',
+              width: item.width || 1080,
+              height: item.height || 1920,
+              duration: item.type === 'video' ? Math.max(1, item.duration ?? 15) : 0,
+              filename: item.fileName,
+              creationTime: Date.now(),
+            },
+          ],
+          { audience: audience === 'Close friends' ? 'CLOSE_FRIENDS' : 'EVERYONE', replace: true }
+        );
         return;
       }
 

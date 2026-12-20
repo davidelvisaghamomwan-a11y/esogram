@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { STORY } from '@/lib/storyTheme';
 import { storyTimeAgo } from '@/lib/storyData';
 import { useStoryStore } from '@/store/storyStore';
+import { openCreateStoryFlow } from '@/src/navigation/createFlow';
 import { go, goBack } from '@/utils/navigation';
 import { useNotificationStore } from '@/store/notificationStore';
 
@@ -21,12 +22,12 @@ export default function StoryDraftsScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <Pressable onPress={() => goBack('/story/camera')} hitSlop={10} accessibilityLabel="Back">
+        <Pressable onPress={() => goBack('/create-flow/camera?mode=story')} hitSlop={10} accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={26} color={STORY.text} />
         </Pressable>
         <Text style={styles.title}>Drafts</Text>
         <Pressable
-          onPress={() => go('/story/camera')}
+          onPress={() => go('/create-flow/camera?mode=story')}
           hitSlop={10}
           accessibilityLabel="New story"
           style={styles.newButton}
@@ -46,7 +47,7 @@ export default function StoryDraftsScreen() {
             <Text style={styles.emptyText}>
               In the editor, tap Save Draft. Your photo, video and music stay here.
             </Text>
-            <Pressable onPress={() => go('/story/camera')} style={styles.primary}>
+            <Pressable onPress={() => go('/create-flow/camera?mode=story')} style={styles.primary}>
               <Text style={styles.primaryText}>Open the camera</Text>
             </Pressable>
           </View>
@@ -55,16 +56,22 @@ export default function StoryDraftsScreen() {
           <Pressable
             style={styles.card}
             onPress={() => {
-              const query = [
-                `kind=${item.kind}`,
-                `duration=${item.durationMs}`,
-                `draftId=${encodeURIComponent(item.id)}`,
-                item.photoScale ? `photoScale=${item.photoScale}` : '',
-                item.caption ? `caption=${encodeURIComponent(item.caption)}` : '',
-              ]
-                .filter(Boolean)
-                .join('&');
-              go(`/story/editor?${query}`);
+              if (!item.uri) {
+                go('/create-flow/camera?mode=story');
+                return;
+              }
+              const video = item.kind === 'video' || item.kind === 'boomerang';
+              openCreateStoryFlow([
+                {
+                  id: item.id,
+                  uri: item.uri,
+                  type: video ? 'video' : 'photo',
+                  width: 1080,
+                  height: 1920,
+                  duration: video ? Math.max(1, (item.durationMs ?? 5000) / 1000) : 0,
+                  creationTime: Date.parse(item.createdAt) || Date.now(),
+                },
+              ]);
             }}
             accessibilityRole="button"
             accessibilityLabel="Continue draft"

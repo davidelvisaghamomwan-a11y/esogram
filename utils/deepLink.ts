@@ -1007,8 +1007,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
   /*
    * Stories. Every path is a file route under `app/story/`:
    *
-   *   /story/camera      app/story/camera.tsx       esogram://story/camera
-   *   /story/editor      app/story/editor.tsx
+   *   /story/camera      app/story/camera.tsx       esogram://story/camera (redirects to the Create picker)
    *   /story/drafts      app/story/drafts.tsx       esogram://story/drafts
    *   /story/settings    app/story/settings.tsx     esogram://story/settings
    *   /story/viewers/:id app/story/viewers/[storyId].tsx (redirects to /story/:id/viewers)
@@ -1044,7 +1043,15 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     if (segment === 'close-friends') {
       return { route: 'story/close-friends', path: '/story/close-friends', params };
     }
-    if (segment === 'camera' || segment === 'editor' || segment === 'drafts' || segment === 'settings' || segment === 'tag-people') {
+    if (segment === 'editor') {
+      // Old Story editor links now open the Create picker in Story mode.
+      return {
+        route: 'story',
+        path: '/create-flow/camera?mode=story',
+        params: { ...params, mode: 'story' },
+      };
+    }
+    if (segment === 'camera' || segment === 'drafts' || segment === 'settings' || segment === 'tag-people') {
       return {
         route: 'story',
         path: withQuery(`/story/${segment}`),

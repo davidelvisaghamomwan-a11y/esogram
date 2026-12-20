@@ -101,7 +101,7 @@ export function parsePickerLink(url: string | null | undefined): ParsedPickerLin
 /**
  * Where a finished pick goes next.
  *
- * Story  -> the story editor, with the media in the query.
+ * Story  -> the new Create flow editor in Story mode.
  * Reel   -> the reel editor (caption step), with createStore holding the clips.
  * Post   -> the post editor, with createStore holding the carousel.
  *
@@ -119,7 +119,7 @@ export function editorHrefFor(
     ),
   };
 
-  const base = kind === 'story' ? '/story/editor' : kind === 'reel' ? '/create/reel/edit' : '/create/edit';
+  const base = kind === 'story' ? '/create-flow/editor' : kind === 'reel' ? '/create/reel/edit' : '/create/edit';
   if (kind === 'reel') query.kind = 'reel';
 
   const search = Object.entries(query)

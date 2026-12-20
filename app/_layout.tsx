@@ -430,8 +430,7 @@ if (Platform.OS !== 'web') NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /direct/:username                 app/direct/[username].tsx
  *
  * Stories (all of these are deep links, with or without the prefix):
- *   /story/camera                     app/story/camera.tsx   (back/front camera)
- *   /story/editor                     app/story/editor.tsx
+ *   /story/camera                     redirects to the Create picker in Story mode
  *   /story/:username                  app/story/[username].tsx
  *   /story/:storyId                   app/story/[username].tsx (id resolved first)
  *   /story/drafts                     app/story/drafts.tsx
