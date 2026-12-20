@@ -7473,8 +7473,24 @@ async function coinsFor(env, userId) {
   await run(env, 'INSERT OR IGNORE INTO live_wallets (user_id,coin_balance,updated_at) VALUES (?,0,?)', userId, timestamp);
   // Before this change, Stripe coin checkout accepted test keys only. Preserve
   // those existing balances as test coins, never as live cashable coins.
-  await run(env,`INSERT OR IGNORE INTO purchased_coin_wallets(user_id,stripe_mode,coin_balance,updated_at)
-    SELECT user_id,'test',coin_balance,updated_at FROM live_wallets WHERE coin_balance>0`);
+  const paidMigrated = await one(env, 'SELECT user_id FROM purchased_coin_wallet_migrations WHERE user_id = ?', userId);
+  if (!paidMigrated) {
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE purchased_coin_wallets SET
+        coin_balance=coin_balance+(SELECT coin_balance FROM live_wallets WHERE user_id=?), updated_at=?
+        WHERE user_id=? AND stripe_mode='test'
+          AND EXISTS(SELECT 1 FROM live_wallets WHERE user_id=? AND coin_balance>0)
+          AND NOT EXISTS(SELECT 1 FROM purchased_coin_wallet_migrations WHERE user_id=?)`)
+        .bind(userId,timestamp,userId,userId,userId),
+      env.DB.prepare(`INSERT OR IGNORE INTO purchased_coin_wallets(user_id,stripe_mode,coin_balance,updated_at)
+        SELECT user_id,'test',coin_balance,updated_at FROM live_wallets
+        WHERE user_id=? AND coin_balance>0
+          AND NOT EXISTS(SELECT 1 FROM purchased_coin_wallet_migrations WHERE user_id=?)`)
+        .bind(userId,userId),
+      env.DB.prepare('INSERT OR IGNORE INTO purchased_coin_wallet_migrations(user_id,migrated_at) VALUES(?,?)')
+        .bind(userId,timestamp),
+    ]);
+  }
   await run(env,'INSERT OR IGNORE INTO purchased_coin_wallets(user_id,stripe_mode,coin_balance,updated_at) VALUES(?,?,0,?)',userId,stripeMode,timestamp);
   await run(env, 'INSERT OR IGNORE INTO user_reward_coins (user_id,balance,total_earned,updated_at) VALUES (?,0,0,?)', userId, timestamp);
   const migrated = await one(env, 'SELECT user_id FROM coin_wallet_migrations WHERE user_id = ?', userId);
