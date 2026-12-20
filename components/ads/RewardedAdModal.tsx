@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AD_COLORS, type AdReward } from '@/config/ads';
+import { AD_COLORS, AD_UNITS, type AdReward } from '@/config/ads';
 import { createAdRewardSession, fetchAdRewardSession, recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { getMobileAds, hasNativeAds } from '@/lib/ads/mobileAds';
 
@@ -14,7 +14,7 @@ type Props = {
   onRewarded: (reward: AdReward) => void;
 };
 
-type Status = 'loading' | 'watching' | 'verifying' | 'granted' | 'error';
+type Status = 'loading' | 'watching' | 'verifying' | 'granted' | 'test_complete' | 'error';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -88,6 +88,48 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
       const events = ads?.RewardedAdEventType;
       if (!Rewarded || !events) throw new Error('The Google Mobile Ads SDK is not available in this build.');
 
+      // Development builds use Google's official test unit only. They never
+      // create a reward session or credit any wallet.
+      if (__DEV__) {
+        const testUnitId = AD_UNITS[reward.unit];
+        if (!testUnitId) throw new Error('Google test rewarded-ad unit is not configured.');
+        let testEarned = false;
+        ad = Rewarded.createForAdRequest(testUnitId);
+        unsubscribers.push(ad.addAdEventListener(events.LOADED, () => {
+          if (!active) return;
+          setStatus('watching');
+          setMessage('Google test ad loaded. Complete it to verify the native ad flow.');
+          ad?.show();
+        }));
+        unsubscribers.push(ad.addAdEventListener(events.EARNED_REWARD, () => {
+          if (!active) return;
+          testEarned = true;
+          setStatus('test_complete');
+          setCanClose(true);
+          setMessage('Test ad completed successfully. Development builds do not add real points or AI credits.');
+        }));
+        if (ads?.AdEventType?.CLOSED) {
+          unsubscribers.push(ad.addAdEventListener(ads.AdEventType.CLOSED, () => {
+            if (!active) return;
+            setCanClose(true);
+            if (!testEarned) {
+              setStatus('error');
+              setMessage('The test ad closed without a completed reward.');
+            }
+          }));
+        }
+        if (ads?.AdEventType?.ERROR) {
+          unsubscribers.push(ad.addAdEventListener(ads.AdEventType.ERROR, () => {
+            if (!active) return;
+            setStatus('error');
+            setCanClose(true);
+            setMessage('Google could not load the test ad.');
+          }));
+        }
+        ad.load();
+        return;
+      }
+
       const session = await createAdRewardSession(reward.type);
       if (!active) return;
       ad = Rewarded.createForAdRequest(session.adUnitId, {
@@ -160,8 +202,8 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
   }, [confetti, reward, visible]);
 
   if (!reward) return null;
-  const progress = status === 'granted' ? 100 : status === 'verifying' ? 85 : status === 'watching' ? 45 : 10;
-  const title = status === 'granted' ? 'Reward verified' : status === 'verifying' ? 'Verifying reward' : status === 'error' ? 'Ad unavailable' : status === 'watching' ? 'Rewarded video' : 'Loading rewarded ad';
+  const progress = status === 'granted' || status === 'test_complete' ? 100 : status === 'verifying' ? 85 : status === 'watching' ? 45 : 10;
+  const title = status === 'test_complete' ? 'Test ad complete' : status === 'granted' ? 'Reward verified' : status === 'verifying' ? 'Verifying reward' : status === 'error' ? 'Ad unavailable' : status === 'watching' ? 'Rewarded video' : 'Loading rewarded ad';
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={() => canClose && onClose()}>
