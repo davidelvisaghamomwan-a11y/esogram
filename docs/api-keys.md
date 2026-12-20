@@ -92,7 +92,7 @@ Never put a Worker secret in the app: the bundle is public.
 | `ADMOB_REWARDED_AI` | Production rewarded ad unit that grants AI credits | AI rewarded ads are unavailable |
 | `ADMOB_PUBLISHER_ID` | AdMob network revenue in the creator report | The report says AdMob is not connected |
 | `ADMOB_OAUTH_TOKEN` | Same, the access token | Same |
-| `CREATOR_EUR_PER_USD` | USD-to-EUR rate used when a Stripe connected account settles in EUR | EUR creator withdrawals are paused until the rate is configured |
+| `CREATOR_EUR_PER_USD` | Optional USD-to-EUR override for creator transfers; otherwise the Worker uses the latest ECB reference rate | Automatic ECB fallback is used when unset |
 
 Each rewarded unit must also have this AdMob server-side verification callback configured:
 `https://esogram-api.davidelvisaghamomwan.workers.dev/api/ads/ssv`.
@@ -101,9 +101,9 @@ The AdMob reward values must be `50` / `coins` for the reward-points unit and `1
 or creator cash earnings.
 
 Stripe Connect creator transfers use the live or test `STRIPE_SECRET_KEY`. Reel gift earnings
-are calculated in USD cents; for creators whose Stripe account defaults to EUR, set
-`CREATOR_EUR_PER_USD` to the current USD-to-EUR rate before enabling withdrawals. Do not
-set a stale or guessed FX rate.
+are calculated in USD cents; for EUR-default accounts the Worker fetches the latest ECB
+reference rate and stores the applied rate with each transfer. `CREATOR_EUR_PER_USD` is an
+optional override, and should only be set to a current, verified rate.
 
 `GET /api/health` answers `true` or `false` for most of these, so you can check a
 deployment without signing in.
