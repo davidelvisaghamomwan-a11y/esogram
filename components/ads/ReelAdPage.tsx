@@ -14,12 +14,13 @@ import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AD_COLORS, AD_SIZES, AD_UNITS } from '@/config/ads';
 import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { recordAdEvent, type DeliveredAd } from '@/lib/api';
 import { useAdStore } from '@/store/adStore';
 import { AdBadge, SponsoredLabel } from './AdBadge';
+import { InMobiNativeCard } from './InMobiNativeCard';
 import { ReelScrim } from '@/components/reels/ReelScrim';
 
 const HOUSE = {
@@ -47,7 +48,22 @@ function formatCta(value: string): string {
     .join(' ');
 }
 
-export function ReelAdPage({ ad, active, muted = false, topInset, bottomInset, onHidden }: Props) {
+export function ReelAdPage(props: Props) {
+  if (props.ad || Platform.OS !== 'android') return <SponsoredReel {...props} />;
+
+  // Reuse the existing swipeable break. Keep the house promotion available
+  // while loading or if neither network fills this slot.
+  return (
+    <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 12 }}>
+      <InMobiNativeCard
+        placement="reels"
+        placeholder={<View style={{ height: 320 }}><SponsoredReel {...props} active={false} topInset={0} bottomInset={0} /></View>}
+      />
+    </View>
+  );
+}
+
+function SponsoredReel({ ad, active, muted = false, topInset, bottomInset, onHidden }: Props) {
   const router = useRouter();
   const hideAd = useAdStore((state) => state.hideAd);
   const [liked, setLiked] = useState(false);
