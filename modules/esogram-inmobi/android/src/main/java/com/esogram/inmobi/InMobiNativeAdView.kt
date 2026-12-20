@@ -32,12 +32,18 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
   private val advertiser = TextView(context).apply { textSize = 11f; setTextColor(Color.LTGRAY) }
   private val description = TextView(context).apply { textSize = 13f; setTextColor(Color.LTGRAY) }
   private val media = FrameLayout(context)
+  private val adChoice = FrameLayout(context)
   private val cta = Button(context).apply { isAllCaps = false }
   private val content = LinearLayout(context).apply {
     orientation = LinearLayout.VERTICAL
     setPadding(14)
     setBackgroundColor(Color.rgb(25, 25, 25))
-    addView(TextView(context).apply { text = "Sponsored · Ad"; textSize = 11f; setTextColor(Color.LTGRAY) })
+    addView(LinearLayout(context).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      addView(TextView(context).apply { text = "Sponsored · Ad"; textSize = 11f; setTextColor(Color.LTGRAY) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+      addView(adChoice, LinearLayout.LayoutParams(32, 24))
+    })
     addView(title)
     addView(advertiser)
     addView(description)
@@ -86,6 +92,11 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
         advertiser.text = ad.advertiserName ?: "Advertiser"
         description.text = ad.adDescription ?: ""
         cta.text = ad.ctaText ?: "Learn more"
+        adChoice.removeAllViews()
+        ad.adChoiceIcon?.let { choice ->
+          (choice.parent as? ViewGroup)?.removeView(choice)
+          adChoice.addView(choice, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
         media.removeAllViews()
         ad.mediaView?.let { view ->
           (view.parent as? ViewGroup)?.removeView(view)
