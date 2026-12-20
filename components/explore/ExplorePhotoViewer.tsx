@@ -14,7 +14,6 @@ import { Image as ExpoImage } from 'expo-image';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -22,6 +21,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PostCard } from '@/components/posts/PostCard';
 import type { FeedPost, MediaSource } from '@/lib/feed';

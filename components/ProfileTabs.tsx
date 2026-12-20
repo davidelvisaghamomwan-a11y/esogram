@@ -7,7 +7,9 @@
  * (`?tab=`), so a tab is also a shareable deep link.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
+import { selectionHaptic } from '@/lib/haptics';
 import { useTheme } from '@/lib/theme';
 
 export type ProfileTabKey = 'posts' | 'reels' | 'tagged';
@@ -41,7 +43,10 @@ export function ProfileTabs({
         return (
           <Pressable
             key={item.key}
-            onPress={() => onChange(item.key)}
+            onPress={() => {
+              if (!isActive) selectionHaptic();
+              onChange(item.key);
+            }}
             style={styles.tab}
             accessibilityRole="tab"
             accessibilityLabel={item.label}

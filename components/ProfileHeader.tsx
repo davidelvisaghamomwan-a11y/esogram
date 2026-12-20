@@ -26,7 +26,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useTheme } from '@/lib/theme';
 import { formatMutualProof, mutualHandles } from '@/data/mockCloseFriends';
 import { isCloseFriendOf } from '@/store/closeFriendsStore';

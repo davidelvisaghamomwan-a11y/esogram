@@ -10,13 +10,13 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { useTheme } from '@/lib/theme';

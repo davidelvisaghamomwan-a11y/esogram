@@ -32,12 +32,12 @@ import {
   Linking,
   PanResponder,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useTheme } from '@/lib/theme';
 import type { DmMessage } from '@/lib/dmData';
 import { previewOf } from '@/lib/dm/format';

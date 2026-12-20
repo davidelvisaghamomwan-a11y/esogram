@@ -27,12 +27,12 @@ import {
   FlatList,
   Linking,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TOUCH } from '../theme';
 import type { MediaAsset } from '../types/create';

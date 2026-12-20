@@ -8,7 +8,6 @@ import {
   Image,
   Modal,
   Platform,
-  Pressable,
   RefreshControl,
   ScrollView,
   Share,
@@ -17,6 +16,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useFonts } from 'expo-font';
 import { fonts2026, fonts2026Assets } from '@/src/theme/fonts2026';
 import { useFocusEffect, useRouter } from 'expo-router';

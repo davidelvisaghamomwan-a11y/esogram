@@ -30,13 +30,14 @@ import {
   Easing,
   Image,
   Platform,
-  Pressable,
+  Pressable as RNPressable,
   StyleSheet,
   Text,
   View,
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Icon } from '@/components/Icon';
 import { MuteButton } from './MuteButton';
 import { toImageSource, type MediaSource, type PostAudio } from '@/lib/feed';
@@ -414,7 +415,7 @@ export function PostVideoPlayer({
 
       {/* The tap layer sits above the player: a native video view can keep the
           touch, so the centre tap must land on this Pressable to open the Reel. */}
-      <Pressable
+      <RNPressable
         onPress={handlePress}
         accessibilityRole="button"
         accessibilityLabel={postId ? 'Open this video full screen' : labels.play}
@@ -498,7 +499,7 @@ export function PostVideoPlayer({
       />
 
       {/* Progress: 2px white fill on a grey track; tap to seek. */}
-      <Pressable
+      <RNPressable
         onPress={seek}
         onLayout={(event: LayoutChangeEvent) => setTrackWidth(event.nativeEvent.layout.width)}
         style={styles.progressTouch}
@@ -509,7 +510,7 @@ export function PostVideoPlayer({
           <View style={[styles.buffered, { width: `${buffered * 100}%` }]} />
           <View style={[styles.fill, { width: `${progress * 100}%` }]} />
         </View>
-      </Pressable>
+      </RNPressable>
     </View>
   );
 }

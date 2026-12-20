@@ -11,7 +11,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useTheme } from '@/lib/theme';
 import { SEED_TAGS, shortCount } from '@/lib/mockSearch';
 import { trendingAudio } from '@/lib/exploreData';

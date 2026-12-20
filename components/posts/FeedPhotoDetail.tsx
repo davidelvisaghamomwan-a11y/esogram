@@ -7,7 +7,8 @@
  * carousel, tags, actions, caption).
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';

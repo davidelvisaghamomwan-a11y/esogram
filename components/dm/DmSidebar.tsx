@@ -9,7 +9,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sortThreads, summarizeThread, useDmStore } from '@/store/dmStore';
 import { useTheme } from '@/lib/theme';

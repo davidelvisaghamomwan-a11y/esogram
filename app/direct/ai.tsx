@@ -28,7 +28,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   Share,
   StyleSheet,
@@ -36,6 +35,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GradientFill } from '@/components/GradientFill';
 import { Sheet, ListRow } from '@/components/profile/ui';

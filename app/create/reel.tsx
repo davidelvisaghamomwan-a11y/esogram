@@ -23,7 +23,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -31,6 +30,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { GifSticker, type GifStickerTransform } from '@/components/giphy/GifSticker';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';

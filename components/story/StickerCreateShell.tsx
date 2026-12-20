@@ -14,10 +14,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { useTheme } from '@/lib/theme';

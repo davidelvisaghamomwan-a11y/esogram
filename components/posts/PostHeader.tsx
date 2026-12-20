@@ -1,6 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Avatar } from '@/components/Avatar';
+import { lightHaptic } from '@/lib/haptics';
 import { Icon } from '@/components/Icon';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
@@ -49,6 +51,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
       return;
     }
     if (!guardRestrictedAction('follow')) return;
+    lightHaptic();
     followUser(post.author.username);
   };
   const authorVerified =
@@ -73,7 +76,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
       <Pressable
         style={styles.author}
         onPress={onOpenProfile}
-        hitSlop={overlay ? 4 : undefined}
+        hitSlop={overlay ? 6 : 8}
         accessibilityRole="button"
         accessibilityLabel={`Open ${post.author.username} profile`}>
         {/* 40 px, as the brief asks. A video overlay uses a smaller avatar. */}
@@ -110,7 +113,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
           {post.location ? (
             <Pressable
               onPress={onOpenLocation}
-              hitSlop={6}
+              hitSlop={12}
               accessibilityRole="button"
               accessibilityLabel={`Open ${post.location}`}>
               <Text
@@ -148,7 +151,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
           style={[styles.followButton, offline && styles.followButtonOffline, (isFollowing || isRequested) && styles.followButtonQuiet]}
           accessibilityRole="button"
           accessibilityLabel={isFollowing ? `Following ${post.author.username}` : isRequested ? `Follow request sent to ${post.author.username}` : `Follow ${post.author.username}`}
-          hitSlop={6}>
+          hitSlop={12}>
           <Text style={[styles.followText, (isFollowing || isRequested) && styles.followTextQuiet]}>
             {offline ? 'Offline' : isRequested ? 'Requested' : 'Follow'}
           </Text>

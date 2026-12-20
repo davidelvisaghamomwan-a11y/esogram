@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { reasonLabel } from '@/data/mockSuggested';
 import { WEB_ASIDE_WIDTH } from '@/lib/layout';

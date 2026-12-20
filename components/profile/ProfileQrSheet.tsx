@@ -12,12 +12,12 @@ import {
   Image,
   Modal,
   Platform,
-  Pressable,
   Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { qrPngBase64, qrPngDataUrl } from '@/lib/qrPng';

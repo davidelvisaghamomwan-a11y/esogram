@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import type { Location } from '@/lib/mockLocations';
 import { useTheme } from '@/lib/theme';
 import { fonts2026 } from '@/src/theme/fonts2026';

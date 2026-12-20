@@ -1,7 +1,8 @@
 import { findLocationByName } from '@/lib/mockLocations';
 import { useEffect, useMemo, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useRouter } from 'expo-router';
 import { Avatar } from '@/components/Avatar';
 import { TaggedPeopleSheet } from './TaggedPeopleSheet';

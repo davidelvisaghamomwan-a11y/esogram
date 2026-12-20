@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ReactElement } from 'react';
-import { FlatList, Image, RefreshControl, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { FlatList, Image, RefreshControl, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { toImageSource } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';

@@ -1,7 +1,8 @@
 /** Edits v457.0 tool tray: 13 tools in the November 2026 order. */
 import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { colors, radius } from '../theme';
 
 export type EditorTool =

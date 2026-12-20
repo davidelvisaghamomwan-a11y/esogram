@@ -20,12 +20,12 @@ import { toImageSource, type MediaSource } from '@/lib/feed';
 import {
   ActivityIndicator,
   FlatList,
-  TouchableOpacity,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 
@@ -130,7 +130,6 @@ export function ProfileGrid({
       }
       renderItem={({ item }) => (
         <TouchableOpacity
-          activeOpacity={0.88}
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
           style={{ width: tileWidth, aspectRatio: 1 }}
           accessibilityRole="button"

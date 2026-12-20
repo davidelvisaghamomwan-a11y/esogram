@@ -15,13 +15,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
-  Pressable,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Avatar } from '@/components/Avatar';
+import { lightHaptic } from '@/lib/haptics';
 import { CaptionText } from '@/components/profile/CaptionText';
 import { StoryRing } from '@/components/story/StoryRing';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
@@ -66,6 +67,7 @@ export function ReelInfo({
       Alert.alert('You are offline', 'Connect to the internet to follow this account.');
       return;
     }
+    lightHaptic();
     onFollow();
   };
 
@@ -107,7 +109,7 @@ export function ReelInfo({
             style={[styles.followPill, offline && styles.followPillOffline]}
             accessibilityRole="button"
             accessibilityLabel={following ? `Following ${reel.username}` : requested ? `Follow request sent to ${reel.username}` : `Follow ${reel.username}`}
-            hitSlop={6}>
+            touchSize={32}>
             <Text style={styles.followText}>{offline ? 'Offline' : requested ? 'Requested' : 'Follow'}</Text>
           </Pressable>
         ) : null}
@@ -145,6 +147,7 @@ export function ReelInfo({
         <Pressable
           onPress={onAudio}
           style={styles.audioPill}
+          touchSize={30}
           accessibilityRole="button"
           accessibilityLabel={`Open audio ${reel.audio.name}`}>
           <Ionicons name="musical-note" size={13} color="#FFFFFF" />
@@ -155,6 +158,7 @@ export function ReelInfo({
           <Pressable
             onPress={onLocation}
             style={styles.audioPill}
+            touchSize={30}
             accessibilityRole="button"
             accessibilityLabel={`Open ${reel.location}`}>
             <Ionicons name="location-sharp" size={12} color="#FFFFFF" />

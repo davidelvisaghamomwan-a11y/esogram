@@ -7,7 +7,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
-import { Animated, Pressable, StyleSheet, Text } from 'react-native';
+import { Animated, StyleSheet, Text } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { router } from 'expo-router';
 import { tagPosition } from '@/lib/mockFeedPhoto';
 import type { Tag } from '@/lib/mockTags';

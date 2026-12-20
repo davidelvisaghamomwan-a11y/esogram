@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
+import { Image, Platform, Pressable as RNPressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import type { Story } from '@/lib/storyData';
@@ -123,7 +123,7 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
       {/* Keeps the poster visible until the first frame. */}
       {status === 'loading' && !playingEvent.isPlaying ? <View style={styles.black} /> : null}
       {blocked && status !== 'error' ? (
-        <Pressable
+        <RNPressable
           style={styles.playOverlay}
           onPress={() => {
             setBlocked(false);
@@ -135,7 +135,7 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
             <Ionicons name="play" size={26} color="#000000" />
           </View>
           <Text style={styles.playText}>Tap to play</Text>
-        </Pressable>
+        </RNPressable>
       ) : null}
     </View>
   );

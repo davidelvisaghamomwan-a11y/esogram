@@ -8,7 +8,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { callDuration } from '@/lib/mockCalls';
 import { callSeconds, useCallStore } from '@/store/callStore';
 import { useProfileStore } from '@/store/profileStore';

@@ -19,7 +19,9 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Image, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Modal, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
+import { lightHaptic } from '@/lib/haptics';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { type HighlightSummary } from '@/lib/highlightApi';
 import { useHighlightDeletionStore } from '@/store/highlightDeletionStore';
@@ -841,6 +843,7 @@ export function ProfileScreen() {
           onShareProfile={() => setShareSheet(true)}
           onFollowPress={() => {
             if (!guardRestrictedAction('follow')) return;
+            lightHaptic();
             const result = useFollowStore.getState().followUser(account.username);
             if (result === 'requested') show('Follow request sent');
             if (result === 'following') show(`Following @${account.username}`);

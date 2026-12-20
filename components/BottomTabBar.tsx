@@ -23,7 +23,10 @@
  * a push event and a screen tap always agree.
  */
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
+import { lightHaptic, selectionHaptic } from '@/lib/haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { Icon } from '@/components/Icon';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
@@ -130,9 +133,34 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
       canPreventDefault: true,
     });
     if (event.defaultPrevented) return;
+    selectionHaptic();
     navigation.navigate(name);
     setActiveTab(name);
   };
+
+  // Swipe left or right on the bar: next or previous tab, in bar order.
+  // The gesture lives on the bar only, never over a list, so it cannot fight
+  // a vertical feed, a horizontal story tray or a reel swipe.
+  const swipeTab = (direction: 1 | -1) => {
+    const order = TAB_ROUTES.map((tab) => tab.name);
+    const current = order.indexOf(activeRoute);
+    const next = current + direction;
+    if (current < 0 || next < 0 || next >= order.length) return;
+    press(order[next]);
+  };
+
+  const tabSwipe = Gesture.Pan()
+    .runOnJS(true)
+    .activeOffsetX([-24, 24])
+    .failOffsetY([-24, 24])
+    .onEnd((event) => {
+      const dx = event.translationX;
+      const fast = Math.abs(event.velocityX) >= 500 && Math.abs(dx) >= 16;
+      const long = Math.abs(dx) >= 48;
+      if (!fast && !long) return;
+      if (Math.abs(dx) < Math.abs(event.translationY) * 1.5) return;
+      swipeTab(dx < 0 ? 1 : -1);
+    });
 
   return (
     <View style={desktopWeb ? { width: compactWeb ? WEB_COMPACT_NAV_WIDTH : WEB_NAV_WIDTH, alignSelf: 'stretch', backgroundColor: theme.background, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: theme.border } : reelsOverlay ? styles.reelsOverlay : undefined}>
@@ -154,7 +182,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
             const selected = item.key === activeRoute;
             const onPress = () => {
               if (item.key === 'home' || item.key === 'explore' || item.key === 'reels' || item.key === 'profile') press(item.key);
-              else if (item.key === 'create') openCamera();
+              else if (item.key === 'create') { lightHaptic(); openCamera(); }
               else if (item.key === 'messages') go('/direct/inbox');
               else if (item.key === 'notifications') go('/notifications');
               else go('/search');
@@ -173,6 +201,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
           </Pressable>
         </View>
       ) : (
+      <GestureDetector gesture={tabSwipe}>
       <View
         style={[
           styles.bar,
@@ -257,6 +286,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
         })}
 
       </View>
+      </GestureDetector>
       )}
 
       {/* Long press Home: feed preferences. */}
@@ -348,7 +378,10 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
 function renderCreate(onPress: () => void, color: string) {
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => {
+        lightHaptic();
+        onPress();
+      }}
       accessibilityRole="button"
       accessibilityLabel="Create"
       accessibilityHint="Opens the camera"

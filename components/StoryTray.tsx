@@ -1,4 +1,5 @@
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { Avatar } from '@/components/Avatar';
 import { StoryRing } from '@/components/story/StoryRing';
 import type { FeedStory, MediaSource } from '@/lib/feed';
@@ -97,9 +98,9 @@ export function StoryTray({
         </TouchableOpacity>
         <TouchableOpacity
           onPress={onAddStory}
-          activeOpacity={0.75}
           accessibilityRole="button"
           accessibilityLabel="Add to your story"
+          touchSize={28}
           style={[styles.plusTarget, { top: tile - 42 }]}>
           <View style={[styles.plusBadge, { backgroundColor: theme.accent, borderColor: theme.background }]}>
             <Text style={[styles.plusText, { color: theme.onAccent }]}>+</Text>

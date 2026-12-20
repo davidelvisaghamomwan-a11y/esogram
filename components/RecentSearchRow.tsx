@@ -1,4 +1,5 @@
-import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { toImageSource } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import type { RecentSearch } from '@/types/RecentSearch';

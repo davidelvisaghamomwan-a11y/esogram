@@ -19,12 +19,12 @@ import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
 import {
   Linking,
-  Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { PollSticker } from '@/components/PollSticker';
 import { QuestionSticker } from '@/components/QuestionSticker';

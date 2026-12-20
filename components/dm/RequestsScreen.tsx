@@ -25,13 +25,13 @@ import {
   FlatList,
   LayoutAnimation,
   Platform,
-  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
   UIManager,
   View,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';

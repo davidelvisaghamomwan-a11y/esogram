@@ -24,12 +24,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Modal,
-  Pressable,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { GIFT_SHEET_ITEMS, type GiftItem } from '@/data/mockGifts';

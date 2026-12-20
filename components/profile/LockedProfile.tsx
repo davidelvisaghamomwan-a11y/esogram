@@ -25,13 +25,13 @@ import {
   Animated,
   Image,
   Linking,
-  Pressable,
   Share,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useLayout } from '@/lib/layout';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { ProfileUser } from '@/lib/profileData';

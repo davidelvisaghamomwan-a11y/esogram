@@ -14,7 +14,9 @@
  * with its filter, text and stickers and captured as one image.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Animated, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
+import { lightHaptic } from '@/lib/haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
@@ -998,6 +1000,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
 
   const post = useCallback(async () => {
     if (!picked.length || busy) return;
+    lightHaptic();
     const controller = new AbortController();
     abortRef.current = controller;
     setError(null);

@@ -726,6 +726,10 @@ function RootNavigator() {
           headerShown: false,
           headerShadowVisible: false,
           title: "",
+          // Swipe from the left edge (iOS full-screen gesture, Android system
+          // back gesture) to go back from any stack screen.
+          gestureEnabled: true,
+          fullScreenGestureEnabled: true,
           contentStyle: { backgroundColor: theme.background },
           headerLeft: () => (
             <Pressable

@@ -14,7 +14,8 @@
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useRef } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useExplorePalette } from '@/lib/exploreTheme';
 import { shortCount } from '@/lib/mockSearch';
 import type { RecentSearch, SearchAudio, SearchPerson, SearchPlace, SearchTag } from '@/lib/searchData';
