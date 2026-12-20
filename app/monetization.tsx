@@ -10,7 +10,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useGiftStore } from '@/store/giftStore';
-import { COIN_VALUE_USD } from '@/data/mockGifts';
 import { go, goBack } from '@/utils/navigation';
 
 export default function MonetizationScreen() {
@@ -26,7 +25,7 @@ export default function MonetizationScreen() {
   }[] = [
     {
       title: 'Earnings',
-      subtitle: `$${(earned * COIN_VALUE_USD).toFixed(2)} available · withdraw`,
+      subtitle: `${earned.toLocaleString()} gift coins · cash withdrawals not available`,
       icon: 'wallet-outline',
       href: '/gift/earnings',
     },
