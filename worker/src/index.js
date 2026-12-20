@@ -334,6 +334,11 @@ async function initializeSchema(env) {
   await addColumn("ALTER TABLE creator_payout_accounts ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test'");
   await addColumn("ALTER TABLE creator_earnings ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test'");
   await addColumn("ALTER TABLE creator_payouts ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test'");
+  await env.DB.prepare(`INSERT OR IGNORE INTO creator_payout_accounts_by_mode
+    (user_id,stripe_mode,stripe_account_id,country,details_submitted,charges_enabled,payouts_enabled,requirements_due_json,created_at,updated_at)
+    SELECT user_id,CASE WHEN stripe_mode='live' THEN 'live' ELSE 'test' END,stripe_account_id,country,
+      details_submitted,charges_enabled,payouts_enabled,requirements_due_json,created_at,updated_at
+    FROM creator_payout_accounts`).run();
   // Databases created before accounts had an email address need the column
   // added; SQLite has no ADD COLUMN IF NOT EXISTS, so the second run throws and
   // is ignored. The index needs the column, so it runs after the ALTER.
