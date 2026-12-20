@@ -15,6 +15,7 @@ type SupportTicket = { id: string; topic: string; message: string; status: strin
 
 export default function ContactUsScreen() {
   const palette = useSettingsPalette();
+  const router = useRouter();
   const account = useProfileStore((state) => state.users[state.me]);
   const { notice, show } = useNotice(3200);
   const [subject, setSubject] = useState('');
@@ -122,6 +123,9 @@ export default function ContactUsScreen() {
           disabled={sending || subject.trim().length < 3 || message.trim().length < 10}
         />
       </View>
+      <Pressable onPress={() => router.push('/settings/support-requests' as any)} style={styles.historyLink}>
+        <Text style={[styles.emailLinkText, { color: palette.accent }]}>View your support requests and replies</Text>
+      </Pressable>
 
       <View style={styles.history}>
         <Text style={[styles.emailTitle, { color: palette.text }]}>Your support requests</Text>
@@ -184,4 +188,5 @@ const styles = StyleSheet.create({
   email: { fontSize: 14, fontWeight: '700' },
   emailLink: { alignSelf: 'flex-start', paddingVertical: 6 },
   emailLinkText: { fontSize: 13, fontWeight: '800' },
+  historyLink: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4 },
 });
