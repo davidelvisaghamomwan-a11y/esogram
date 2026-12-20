@@ -1159,6 +1159,7 @@ const Home = () => {
               <AiCharacterPostCard
                 post={item.post}
                 author={item.author}
+                isVisible={visibleId === item.id}
                 canDelete={staffAccess === true}
                 onDelete={handleDeleteAiPost}
               />

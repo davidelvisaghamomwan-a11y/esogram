@@ -17,6 +17,8 @@ import { useIsFocused } from '@react-navigation/native';
 import { Icon } from '@/components/Icon';
 import { CommentText } from '@/components/comments/CommentText';
 import { MuteButton } from '@/components/posts/MuteButton';
+import { feedMediaHeight, mediaAspectRatio } from '@/lib/layout';
+import { prepareFeedReelOpen } from '@/lib/feedReelOpen';
 import type { AiCharacter, AiCharacterEntry, AiCharacterReply } from '@/lib/aiCharactersApi';
 import { useTheme } from '@/lib/theme';
 import { setPostLiked, setPostSaved } from '@/lib/feed';
@@ -96,11 +98,14 @@ function Avatar({ uri, name, size }: { uri?: string | null; name: string; size: 
 export function AiCharacterPostCard({
   post,
   author,
+  isVisible = true,
   canDelete = false,
   onDelete,
 }: {
   post: AiCharacterEntry;
   author?: AiCharacter;
+  /** The card is on screen: only the visible card plays its video. */
+  isVisible?: boolean;
   /** Administrator or platform moderator: remove this post for everyone. */
   canDelete?: boolean;
   onDelete?: (post: AiCharacterEntry) => void;
@@ -115,7 +120,7 @@ export function AiCharacterPostCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [commentsOpen, setCommentsOpen] = useState(false);
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [photoWidth, setPhotoWidth] = useState(0);
   const [photoPage, setPhotoPage] = useState(0);
   const photoPager = useRef<ScrollView>(null);
@@ -134,6 +139,24 @@ export function AiCharacterPostCard({
   }, [post.id]);
   const cover = images[0];
   const isVideo = post.media_type === 'video';
+  // Only the visible feed card plays; the screen focus is checked as well.
+  const active = focused && isVisible;
+  // Clip size from the upload metadata, when present, so landscape media keeps
+  // a 16:9 (or less) box and photos never pass 4:5. Vertical videos fill a
+  // tall 9:16 box capped at 76% of the screen height, the same as real posts.
+  const metadata = post.media_metadata && typeof post.media_metadata === 'object' ? (post.media_metadata as Record<string, unknown>) : null;
+  const low = metadata?.low && typeof metadata.low === 'object' ? (metadata.low as Record<string, unknown>) : null;
+  const metaNumber = (...values: unknown[]) => {
+    for (const value of values) {
+      const number = Number(value);
+      if (Number.isFinite(number) && number > 0) return number;
+    }
+    return 0;
+  };
+  const sourceWidth = metaNumber(metadata?.optimized_width, metadata?.optimizedWidth, metadata?.original_width, metadata?.originalWidth, low?.width);
+  const sourceHeight = metaNumber(metadata?.optimized_height, metadata?.optimizedHeight, metadata?.original_height, metadata?.originalHeight, low?.height);
+  const videoHeight = feedMediaHeight({ type: 'video', width: sourceWidth, height: sourceHeight }, slideWidth, windowHeight);
+  const photoRatio = mediaAspectRatio(sourceWidth, sourceHeight);
   const prefetchProfile = usePrefetchProfile();
   if (!cover && !post.body?.trim()) return null;
   const handle = author?.handle ?? '';
@@ -175,6 +198,7 @@ export function AiCharacterPostCard({
         text: reply.body, createdAt: reply.created_at,
       })),
     });
+    prepareFeedReelOpen();
     router.push(`/reel/${encodeURIComponent(post.id)}` as never);
   };
   const updateAction = async (action: 'like' | 'save') => {
@@ -219,12 +243,17 @@ export function AiCharacterPostCard({
       {!(cover && isVideo) ? header : null}
 
       {cover && isVideo ? (
-        <View style={[styles.photo, { backgroundColor: '#000000' }]}>
+        <View
+          style={[styles.mediaBox, { height: videoHeight, backgroundColor: '#000000' }]}
+          onLayout={(event) => {
+            const width = event.nativeEvent.layout.width;
+            if (width > 0 && width !== photoWidth) setPhotoWidth(width);
+          }}>
           {post.poster_url ? (
             <Image source={{ uri: post.poster_url }} style={StyleSheet.absoluteFill} contentFit="cover" />
           ) : null}
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} active={focused} muted={isMutedGlobal} />
+            <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} active={active} muted={isMutedGlobal} />
           </View>
           <Pressable
             onPress={openReel}
@@ -237,7 +266,7 @@ export function AiCharacterPostCard({
         </View>
       ) : cover && images.length > 1 ? (
         <View
-          style={styles.photo}
+          style={[styles.mediaBox, { aspectRatio: photoRatio, backgroundColor: theme.skeleton }]}
           onLayout={(event) => {
             const width = event.nativeEvent.layout.width;
             if (width > 0 && width !== photoWidth) {
@@ -278,7 +307,7 @@ export function AiCharacterPostCard({
           accessibilityLabel={liked ? `Photo by ${name}. Liked` : `Photo by ${name}. Like photo`}>
           <Image
             source={{ uri: cover }}
-            style={[styles.photo, { backgroundColor: theme.skeleton }]}
+            style={[styles.mediaBox, { aspectRatio: photoRatio, backgroundColor: theme.skeleton }]}
             contentFit="cover"
             transition={160}
           />
@@ -446,7 +475,7 @@ const styles = StyleSheet.create({
   card: { borderBottomWidth: StyleSheet.hairlineWidth, paddingBottom: 6 },
   meta: { fontSize: 11, marginTop: 1 },
   letter: { backgroundColor: '#E1306C', alignItems: 'center', justifyContent: 'center' },
-  photo: { width: '100%', aspectRatio: 4 / 5 },
+  mediaBox: { width: '100%' },
   photoCounter: { position: 'absolute', right: 10, top: 10, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 4, backgroundColor: 'rgba(0,0,0,0.55)' },
   multiBadge: {
     position: 'absolute',

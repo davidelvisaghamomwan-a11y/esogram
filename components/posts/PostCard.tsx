@@ -114,7 +114,6 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const hidePost = useFeedStore((state) => state.hidePost);
   const showToast = useFeedStore((state) => state.showToast);
   const rememberPost = useFeedVideoStore((state) => state.rememberPost);
-  const showVideoHeaderOverlay = useFeedVideoStore((state) => state.showVideoHeaderOverlay);
   const rememberPhotoPosts = useFeedPhotoStore((state) => state.rememberPosts);
   const muteUser = useBlockMuteStore((state) => state.muteUser);
   const unmuteUser = useBlockMuteStore((state) => state.unmuteUser);
@@ -131,11 +130,10 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const [meTagRemoved, setMeTagRemoved] = useState(false);
   const [burst, setBurst] = useState(0);
   const isVideo = post.media.some((item) => item.type === 'video');
-  // A video clip shows the account header over the clip, as Instagram does.
-  // A mixed carousel keeps the normal header above the media.
+  // Every video post shows the account header over the clip, never in a white
+  // bar above it. A mixed carousel keeps the normal header above the media.
   const headerOverVideo =
     isVideo &&
-    showVideoHeaderOverlay &&
     post.media.length > 0 &&
     post.media.every((item) => item.type === 'video');
 

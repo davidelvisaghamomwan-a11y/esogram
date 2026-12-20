@@ -3,10 +3,12 @@ import { loadSession } from '@/lib/session';
  * One video in the feed.
  *
  * Rules that make it feel like Instagram:
- *   - It keeps the post's own ratio (4:5, 1:1 or 16:9) and the full media width.
+ *   - It fills the full media width with no side margins and centre-crops the
+ *     clip to its box (9:16 tall for vertical video, capped at 76% of the
+ *     screen height; 16:9 or less for landscape).
  *   - It plays only while the card is visible (the feed gives `active`), and it
  *     always starts muted. The speaker button changes the sound for every feed
- *     video.
+ *     video. A tap opens the full-screen Reel; Back returns to the same feed spot.
  *   - One tap opens the full-screen Reel player on this post; a double tap
  *     likes. With Auto-play turned off, the first tap starts the clip instead.
  *   - The 2px progress bar sits at the bottom. Tap it to seek.
@@ -45,6 +47,7 @@ import { useTheme } from '@/lib/theme';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { canReuseFeedVideoCache, feedVideoSource, isWorkerVideo } from '@/lib/media/feedPlayback';
+import { prepareFeedReelOpen } from '@/lib/feedReelOpen';
 import { API_BASE_URL } from '@/lib/config';
 import { getCachedVideoUri, getCachedVideoUriSync } from '@/lib/videoCache';
 import {
@@ -334,6 +337,7 @@ export function PostVideoPlayer({
    */
   const handlePress = () => {
     if (openReelOnTap && postId) {
+      prepareFeedReelOpen();
       router.push(`/reel/${encodeURIComponent(postId)}` as never);
       return;
     }
@@ -358,6 +362,7 @@ export function PostVideoPlayer({
     if (!postId || openTimer.current) return;
     openTimer.current = setTimeout(() => {
       openTimer.current = null;
+      prepareFeedReelOpen();
       router.push(`/reel/${postId}` as never);
     }, 280);
   };
@@ -480,7 +485,10 @@ export function PostVideoPlayer({
 
       {longClip ? (
         <Pressable
-          onPress={() => router.push(`/reel/${postId ?? ''}` as never)}
+          onPress={() => {
+            prepareFeedReelOpen();
+            router.push(`/reel/${postId ?? ''}` as never);
+          }}
           style={styles.watchMore}
           accessibilityRole="button"
           accessibilityLabel="Watch more in the full-screen player">

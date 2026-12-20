@@ -6,7 +6,9 @@ import { useFeedVideoStore } from '@/store/feedVideoStore';
 /**
  * Tells the feed which post is on screen, so only that post plays its video.
  *
- * A post counts as visible when at least half of it shows for 100ms. The id
+ * A post counts as visible when it covers at least 60% of the feed viewport
+ * for 100ms. Feed video cards are taller than the screen, so a share of the
+ * viewport (not a share of the item) decides which card is on screen. The id
  * goes into `feedVideoStore.currentPlayingId`, which every video card reads.
  *
  * The id is cleared when the screen loses focus, so leaving Home (another tab,
@@ -34,9 +36,9 @@ export function useVideoVisibility() {
     }
   ).current;
 
-  // Viewability: half the card, for long enough that a fast flick plays nothing.
+  // Viewability: most of the viewport, for long enough that a fast flick plays nothing.
   const viewabilityConfig = useRef({
-    itemVisiblePercentThreshold: 50,
+    viewAreaCoveragePercentThreshold: 60,
     minimumViewTime: 100,
   }).current;
 

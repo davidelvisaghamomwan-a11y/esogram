@@ -33,6 +33,8 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === '@react-navigation/native') return { useIsFocused: () => true };
   if (id === '@/store/feedVideoStore') return { useFeedVideoStore };
   if (id === '@/components/posts/MuteButton') return { MuteButton };
+  if (id === '@/lib/layout') return { feedMediaHeight: () => 640, mediaAspectRatio: () => 0.8 };
+  if (id === '@/lib/feedReelOpen') return { prepareFeedReelOpen: () => {} };
   if (id === '@expo/vector-icons') return { Ionicons: host('i') };
   if (id === 'expo-image') return { Image: host('div') };
   if (id === 'expo-video') return { useVideoPlayer: () => ({}), VideoView: host('div') };
@@ -85,6 +87,8 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === '@react-navigation/native') return { useIsFocused: () => true };
   if (id === '@/store/feedVideoStore') return { useFeedVideoStore };
   if (id === '@/components/posts/MuteButton') return { MuteButton: ({ muted, onPress, label }) => ({ type: 'button', props: { accessibilityLabel: label, muted, onClick: onPress } }) };
+  if (id === '@/lib/layout') return { feedMediaHeight: () => 640, mediaAspectRatio: () => 0.8 };
+  if (id === '@/lib/feedReelOpen') return { prepareFeedReelOpen: () => {} };
   if (id === '@expo/vector-icons') return { Ionicons: host('i') };
   if (id === 'expo-image') return { Image: host('div') };
   if (id === 'expo-video') return { useVideoPlayer: () => ({}), VideoView: host('div') };
