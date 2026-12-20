@@ -236,7 +236,16 @@ export async function creatorPayoutStatus(request, env, user) {
     charges_enabled, payouts_enabled, requirements_due_json, created_at, updated_at
     FROM creator_payout_accounts WHERE user_id = ?`).bind(user.id).first();
   if (!row) return json({ connected: false, onboarding_required: true });
-  const account = await stripeRequest(env, `accounts/${encodeURIComponent(row.stripe_account_id)}`, 'GET');
+  let account;
+  try {
+    account = await stripeRequest(env, `accounts/${encodeURIComponent(row.stripe_account_id)}`, 'GET');
+  } catch (error) {
+    if (error?.status !== 404) throw error;
+    await env.DB.prepare(`UPDATE creator_payout_accounts SET details_submitted=0,
+      charges_enabled=0,payouts_enabled=0,requirements_due_json='[]',updated_at=? WHERE user_id=?`)
+      .bind(new Date().toISOString(), user.id).run();
+    return json({ connected: false, country: row.country, requires_reconnect: true });
+  }
   const due = account.requirements?.currently_due || [];
   const updatedAt = new Date().toISOString();
   const transfersEnabled = account.capabilities?.transfers === 'active';
