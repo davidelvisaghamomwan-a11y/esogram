@@ -7761,7 +7761,7 @@ async function adEarningsRoute(request, env) {
   );
   const coins = await coinsFor(env, user.id);
   const credits = await adCreditsFor(env, user.id);
-  await run(env, 'INSERT OR IGNORE INTO user_reward_coins (user_id,balance,total_earned,updated_at) VALUES (?,0,?)', user.id, now());
+  await run(env, 'INSERT OR IGNORE INTO user_reward_coins (user_id,balance,total_earned,updated_at) VALUES (?,0,0,?)', user.id, now());
   const rewardCoins = await one(env, 'SELECT balance FROM user_reward_coins WHERE user_id = ?', user.id);
   const byPlacement = await all(
     env,
