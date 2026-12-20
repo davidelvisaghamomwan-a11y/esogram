@@ -112,7 +112,7 @@ export default function CreatorStudioScreen() {
         <View style={[styles.info, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[styles.infoTitle, { color: theme.text }]}>Creator payouts</Text>
           {payout?.onboarding_complete ? (
-            <Text style={[styles.infoText, { color: theme.textMuted }]}>Stripe test account verified. Esogram withdrawals are unavailable.</Text>
+            <Text style={[styles.infoText, { color: theme.textMuted }]}>Your Stripe payout account is verified. Reel gift earnings become available after a 7-day safety hold.</Text>
           ) : payout?.connected ? (
             <>
               <Text style={[styles.infoText, { color: theme.textMuted }]}>Your Stripe account is created, but verification is not complete yet.</Text>
@@ -123,7 +123,7 @@ export default function CreatorStudioScreen() {
             </>
           ) : (
             <>
-              <Text style={[styles.infoText, { color: theme.textMuted }]}>Set up a Stripe Express test account to prepare for creator payouts. Enter the country where you are legally resident or registered.</Text>
+              <Text style={[styles.infoText, { color: theme.textMuted }]}>Set up a Stripe Express account to receive eligible Reel gift earnings. Enter the country where you are legally resident or registered.</Text>
               <TextInput value={country} onChangeText={(value) => setCountry(value.toUpperCase().slice(0, 2))}
                 autoCapitalize="characters" autoCorrect={false} maxLength={2} placeholder="Country code (e.g. IT)"
                 placeholderTextColor={theme.textMuted} accessibilityLabel="Legal country two-letter code"
@@ -142,9 +142,11 @@ export default function CreatorStudioScreen() {
         <View style={[styles.info, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[styles.infoTitle, { color: theme.text }]}>Creator earnings</Text>
           <Text style={[styles.infoText, { color: theme.textMuted }]}>
-            Gift coins are activity metrics, not cash balances. Subscription payments, fees,
-            available earnings and withdrawals are not enabled yet. This setup only prepares your connected payout account; it does not move money.
+            Reel gifts credit 70% of their USD coin value to your creator ledger. Earnings are held for 7 days, then can be transferred to your verified Stripe account once the $10 minimum is reached.
           </Text>
+          <Pressable onPress={() => router.push('/gift/earnings')} style={[styles.retry, { backgroundColor: theme.accent }]}>
+            <Text style={{ color: theme.onAccent, fontWeight: '700' }}>View earnings and withdrawals</Text>
+          </Pressable>
         </View>
       </>}
     </ScrollView>
