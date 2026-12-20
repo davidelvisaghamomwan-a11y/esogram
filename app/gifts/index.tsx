@@ -16,7 +16,6 @@ import { go, goBack } from '@/utils/navigation';
 export default function GiftsScreen() {
   const theme = useTheme();
   const coins = useGiftStore((state) => state.balance);
-  const earnings = useGiftStore((state) => state.earned);
   const history = useGiftStore((state) => state.gifts);
   const sync = useGiftStore((state) => state.syncFromServer);
 
@@ -73,9 +72,12 @@ export default function GiftsScreen() {
         <Text style={[styles.section, { color: theme.text }]}>Creator earnings</Text>
         <View style={[styles.earnings, { borderColor: theme.border }]}>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.earningsValue, { color: theme.text }]}>{earnings} coins</Text>
-            <Text style={[styles.earningsLabel, { color: theme.textMuted }]}>Creator payouts are not available yet.</Text>
+            <Text style={[styles.earningsValue, { color: theme.text }]}>Reel earnings</Text>
+            <Text style={[styles.earningsLabel, { color: theme.textMuted }]}>Track your 70% creator share and withdraw through Stripe.</Text>
           </View>
+          <Pressable onPress={() => go('/gift/earnings')} style={styles.withdraw} accessibilityRole="button">
+            <Text style={styles.withdrawText}>View</Text>
+          </Pressable>
         </View>
 
         <Text style={[styles.section, { color: theme.text }]}>Gift history</Text>
