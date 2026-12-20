@@ -490,6 +490,7 @@ CREATE TABLE IF NOT EXISTS live_reports (
 CREATE TABLE IF NOT EXISTS live_wallets (
   user_id TEXT PRIMARY KEY, coin_balance INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS purchased_coin_wallets (user_id TEXT NOT NULL, stripe_mode TEXT NOT NULL CHECK(stripe_mode IN ('test','live')), coin_balance INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(user_id,stripe_mode));
 CREATE TABLE IF NOT EXISTS live_gifts (
   id TEXT PRIMARY KEY, live_id TEXT NOT NULL, sender_id TEXT NOT NULL, gift_id TEXT NOT NULL,
   gift_name TEXT NOT NULL, gift_emoji TEXT NOT NULL, coins INTEGER NOT NULL, created_at TEXT NOT NULL
