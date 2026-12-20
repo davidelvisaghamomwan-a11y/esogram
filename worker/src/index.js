@@ -5292,11 +5292,7 @@ async function giftBalance(request, env) {
   });
 }
 
-/**
- * GET /api/gifts/history — the Live gifts this account sent or received.
- * Live gifts are the only gifts the Worker stores today, so the list is empty
- * until someone sends one on a stream.
- */
+/** GET /api/gifts/history — gifts sent or received across Live, chats, posts and Reels. */
 async function giftHistory(request, env) {
   const user = await requireUser(request, env);
   const stripeMode = String(env.STRIPE_SECRET_KEY || '').includes('_live_') ? 'live' : 'test';
