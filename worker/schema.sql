@@ -405,7 +405,9 @@ CREATE INDEX IF NOT EXISTS idx_support_replies_report ON support_replies (report
 CREATE TABLE IF NOT EXISTS support_report_replies (
   id TEXT PRIMARY KEY,
   report_id TEXT NOT NULL,
-  moderator_id TEXT NOT NULL,
+  moderator_id TEXT,
+  sender_id TEXT NOT NULL,
+  sender_role TEXT NOT NULL DEFAULT 'moderator' CHECK (sender_role IN ('user', 'moderator')),
   message TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
