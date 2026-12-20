@@ -239,11 +239,13 @@ export async function creatorPayoutStatus(request, env, user) {
   const account = await stripeRequest(env, `accounts/${encodeURIComponent(row.stripe_account_id)}`, 'GET');
   const due = account.requirements?.currently_due || [];
   const updatedAt = new Date().toISOString();
+  const transfersEnabled = account.capabilities?.transfers === 'active';
   await env.DB.prepare(`UPDATE creator_payout_accounts SET details_submitted = ?,
     charges_enabled = ?, payouts_enabled = ?, requirements_due_json = ?, updated_at = ?
     WHERE user_id = ?`)
+    // The local payouts_enabled flag means both Stripe payouts and transfers are ready.
     .bind(account.details_submitted ? 1 : 0, account.charges_enabled ? 1 : 0,
-      account.payouts_enabled ? 1 : 0, JSON.stringify(due), updatedAt, user.id).run();
+      account.payouts_enabled && transfersEnabled ? 1 : 0, JSON.stringify(due), updatedAt, user.id).run();
   return json({
     connected: true,
     country: row.country,
@@ -300,11 +302,12 @@ export async function createCreatorPayoutOnboarding(request, env, user) {
 
 export async function syncCreatorPayoutAccount(env, account) {
   if (!account?.id) return;
+  const transfersEnabled = account.capabilities?.transfers === 'active';
   await env.DB.prepare(`UPDATE creator_payout_accounts SET details_submitted = ?,
     charges_enabled = ?, payouts_enabled = ?, requirements_due_json = ?, updated_at = ?
     WHERE stripe_account_id = ?`)
     .bind(account.details_submitted ? 1 : 0, account.charges_enabled ? 1 : 0,
-      account.payouts_enabled ? 1 : 0, JSON.stringify(account.requirements?.currently_due || []),
+      account.payouts_enabled && transfersEnabled ? 1 : 0, JSON.stringify(account.requirements?.currently_due || []),
       new Date().toISOString(), account.id).run();
 }
 
