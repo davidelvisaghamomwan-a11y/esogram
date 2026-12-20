@@ -18,9 +18,6 @@ import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
-import { AD_UNITS } from '@/config/ads';
-import { claimAdReward } from '@/lib/adsApi';
-import { isApiConfigured } from '@/lib/config';
 import { useGiftStore } from '@/store/giftStore';
 import { useProfileStore } from '@/store/profileStore';
 
@@ -133,25 +130,6 @@ function credit(amount: number) {
   useGiftStore.getState().creditCoins(amount);
 }
 
-/**
- * A watched ad is paid by the Worker when the API is on. Once it pays, the
- * coins are in the server wallet, so they stop counting as pending.
- */
-function claimServerAdCoins() {
-  if (!isApiConfigured) return;
-  void claimAdReward({
-    adUnitId: AD_UNITS.rewardedCoins,
-    placement: 'ai_studio',
-    rewardType: 'COINS',
-  })
-    .then((claim) => {
-      if (!claim?.granted) return;
-      useGiftStore.getState().settlePending(claim.rewardAmount);
-      return useGiftStore.getState().syncFromServer();
-    })
-    .catch(() => {});
-}
-
 /** A free Rose lands in the account's gift list, sent by Esogram. */
 function addMysteryRose() {
   const me = useProfileStore.getState().me;
@@ -214,18 +192,9 @@ export const useEarnStore = create<EarnState>((set, get) => ({
 
   watchedOn: (day = todayKey()) => (get().lastWatchDate === day ? get().watchedToday : 0),
 
-  finishAd: () => {
-    const day = todayKey();
-    const watched = get().watchedOn(day);
-    if (watched >= ADS_PER_DAY) {
-      return { granted: false, amount: 0, watched };
-    }
-    set({ lastWatchDate: day, watchedToday: watched + 1 });
-    credit(AD_REWARD_COINS);
-    claimServerAdCoins();
-    persist(get());
-    return { granted: true, amount: AD_REWARD_COINS, watched: watched + 1 };
-  },
+  // Ad rewards are granted only through the verified AdMob SSV flow.
+  // This legacy local method intentionally cannot credit a wallet.
+  finishAd: () => ({ granted: false, amount: 0, watched: get().watchedOn() }),
 
   completeLike: () => {
     if (get().likeDone) return false;
