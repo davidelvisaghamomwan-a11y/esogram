@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { InMobiNativeAd } from '@esogram/inmobi';
 import { initializeMobileAds } from '@/lib/ads/mobileAds';
@@ -15,11 +15,14 @@ export function InMobiNativeCard({ placement, onHidden }: Props) {
   const [loaded, setLoaded] = useState(false);
   const [consentReady, setConsentReady] = useState(Platform.OS !== 'android');
 
-  useState(() => {
+  useEffect(() => {
     if (Platform.OS === 'android') {
-      void initializeMobileAds().then((allowed) => setConsentReady(allowed));
+      let active = true;
+      void initializeMobileAds().then((allowed) => { if (active) setConsentReady(allowed); });
+      return () => { active = false; };
     }
-  });
+    return undefined;
+  }, []);
 
   if (fallback) return <AdMobNativeCard placement={placement} onHidden={onHidden} />;
   if (!consentReady) return null;
