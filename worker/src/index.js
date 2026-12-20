@@ -307,7 +307,7 @@ async function initializeSchema(env) {
   // A mature database already has most columns. Read their names in one D1
   // round trip, avoiding dozens of failed ALTER requests on every cold start.
   // If introspection fails, run the original migration statements instead.
-  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration'];
+  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration', 'creator_payout_accounts', 'creator_earnings', 'creator_payouts'];
   const knownColumns = new Map();
   try {
     const results = await env.DB.batch(tables.map((table) => env.DB.prepare(`PRAGMA table_info(${table})`)));
@@ -330,6 +330,9 @@ async function initializeSchema(env) {
   await addColumn("ALTER TABLE ads ADD COLUMN source TEXT NOT NULL DEFAULT 'ADVERTISER'");
   await addColumn('ALTER TABLE ads ADD COLUMN advertiser_label TEXT');
   await addColumn('ALTER TABLE ads ADD COLUMN media_key TEXT');
+  await addColumn("ALTER TABLE creator_payout_accounts ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test'");
+  await addColumn("ALTER TABLE creator_earnings ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test'");
+  await addColumn("ALTER TABLE creator_payouts ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test'");
   // Databases created before accounts had an email address need the column
   // added; SQLite has no ADD COLUMN IF NOT EXISTS, so the second run throws and
   // is ignored. The index needs the column, so it runs after the ALTER.
