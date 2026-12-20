@@ -105,7 +105,7 @@ export async function creatorEarnings(request, env, user) {
   await matureCreatorEarnings(env, user.id, mode);
   const [totals, account, recent, payouts] = await Promise.all([
     creatorTotals(env, user.id, mode),
-    env.DB.prepare('SELECT country, payouts_enabled, details_submitted FROM creator_payout_accounts WHERE user_id=?').bind(user.id).first(),
+    env.DB.prepare('SELECT country, payouts_enabled, details_submitted, stripe_mode FROM creator_payout_accounts WHERE user_id=?').bind(user.id).first(),
     env.DB.prepare(`SELECT e.id,e.gift_send_id,e.post_id,e.coins,e.gross_usd_cents,e.creator_usd_cents,e.platform_fee_usd_cents,e.status,e.available_at,e.created_at,g.gift_name,g.gift_emoji
       FROM creator_earnings e LEFT JOIN gift_sends g ON g.id=e.gift_send_id
       WHERE e.creator_id=? AND e.stripe_mode=? ORDER BY e.created_at DESC LIMIT 25`).bind(user.id, mode).all(),
@@ -115,8 +115,8 @@ export async function creatorEarnings(request, env, user) {
     currency: 'usd',
     ...totals,
     minimum_payout_cents: MIN_PAYOUT_USD_CENTS,
-    payout_account_connected: Boolean(account),
-    payouts_enabled: Boolean(account?.payouts_enabled),
+    payout_account_connected: Boolean(account && account.stripe_mode === mode),
+    payouts_enabled: Boolean(account?.payouts_enabled && account?.stripe_mode === mode),
     country: account?.country || null,
     earnings: recent.results || [],
     payouts: payouts.results || [],
@@ -132,8 +132,8 @@ export async function withdrawCreatorEarnings(request, env, user) {
   }
   const mode = stripeMode(env);
   await matureCreatorEarnings(env, user.id, mode);
-  const row = await env.DB.prepare('SELECT stripe_account_id FROM creator_payout_accounts WHERE user_id=?').bind(user.id).first();
-  if (!row?.stripe_account_id) {
+  const row = await env.DB.prepare('SELECT stripe_account_id, stripe_mode FROM creator_payout_accounts WHERE user_id=?').bind(user.id).first();
+  if (!row?.stripe_account_id || row.stripe_mode !== mode) {
     return json({ error: { code: 'payout_account_missing', message: 'Connect your Stripe payout account first.' } }, 409);
   }
 
@@ -238,6 +238,7 @@ export async function withdrawCreatorEarnings(request, env, user) {
 }
 
 export async function creatorPayoutStatus(request, env, user) {
+  const mode = stripeMode(env);
   const row = await env.DB.prepare(`SELECT stripe_account_id, country, details_submitted,
     charges_enabled, payouts_enabled, requirements_due_json, created_at, updated_at
     FROM creator_payout_accounts WHERE user_id = ?`).bind(user.id).first();
@@ -311,13 +312,13 @@ export async function createCreatorPayoutOnboarding(request, env, user) {
     if (!account.id) throw new Error('Stripe did not return a connected account');
     const timestamp = new Date().toISOString();
     await env.DB.prepare(`INSERT INTO creator_payout_accounts
-      (user_id, stripe_account_id, country, details_submitted, charges_enabled, payouts_enabled,
+      (user_id, stripe_account_id, country, stripe_mode, details_submitted, charges_enabled, payouts_enabled,
        requirements_due_json, created_at, updated_at)
-      VALUES (?, ?, ?, 0, 0, 0, '[]', ?, ?)
+      VALUES (?, ?, ?, ?, 0, 0, 0, '[]', ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET stripe_account_id=excluded.stripe_account_id,
-        country=excluded.country, details_submitted=0, charges_enabled=0, payouts_enabled=0,
+        country=excluded.country, stripe_mode=excluded.stripe_mode, details_submitted=0, charges_enabled=0, payouts_enabled=0,
         requirements_due_json='[]', updated_at=excluded.updated_at`)
-      .bind(user.id, account.id, country, timestamp, timestamp).run();
+      .bind(user.id, account.id, country, mode, timestamp, timestamp).run();
     row = { stripe_account_id: account.id, country };
   }
 
@@ -335,6 +336,7 @@ export async function createCreatorPayoutOnboarding(request, env, user) {
 
 export async function syncCreatorPayoutAccount(env, account) {
   if (!account?.id) return;
+  const mode = stripeMode(env);
   const transfersEnabled = account.capabilities?.transfers === 'active';
   await env.DB.prepare(`UPDATE creator_payout_accounts SET details_submitted = ?,
     charges_enabled = ?, payouts_enabled = ?, requirements_due_json = ?, updated_at = ?
