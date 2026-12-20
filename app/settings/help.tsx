@@ -103,6 +103,12 @@ export default function HelpScreen() {
       <SectionHeader title="Still need help?" />
       <SettingsGroup>
         <SettingsRow
+          title="Contact Us"
+          subtitle="Send a message directly to the Esogram support team"
+          icon="mail-outline"
+          onPress={() => go('/settings/contact')}
+        />
+        <SettingsRow
           title="Report a problem"
           subtitle="A form for bugs, abuse and ideas"
           icon="bug-outline"
