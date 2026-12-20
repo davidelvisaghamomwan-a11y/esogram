@@ -121,7 +121,7 @@ export default function RewardScreen() {
         <Text style={[styles.note, { color: theme.textMuted }]}>
           {adsRemoved
             ? 'Ads are off for this account, so rewarded ads are off too.'
-            : 'Rewards are credited only after Google's server-side verification. Reward points cannot be gifted or withdrawn.'}
+            : "Rewards are credited only after Google's server-side verification. Reward points cannot be gifted or withdrawn."}
         </Text>
       </View>
 
