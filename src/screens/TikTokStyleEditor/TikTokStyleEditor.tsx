@@ -14,7 +14,7 @@
  * with its filter, text and stickers and captured as one image.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
@@ -54,6 +54,8 @@ import EffectOverlay from '@/src/components/reel/EffectOverlay';
 import { REEL_EFFECTS, findReelEffect } from '@/lib/reelEffects';
 import { useTheme, type ThemeColors } from '@/lib/theme';
 import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
 
 // Corner radii; sizes and colours come from lib/layout.ts and lib/theme.tsx.
@@ -121,6 +123,82 @@ const SOUND_TABS: { id: SoundTab; label: string }[] = [
   { id: 'favorites', label: 'Favorites' },
   { id: 'recent', label: 'Recent' },
 ];
+
+/** Three bars that bounce in the playing colour while a song previews in the sound list. */
+function PlayingBars({ color }: { color: string }) {
+  const first = useRef(new Animated.Value(0.5)).current;
+  const second = useRef(new Animated.Value(1)).current;
+  const third = useRef(new Animated.Value(0.35)).current;
+  useEffect(() => {
+    const bounce = (value: Animated.Value, low: number, high: number, duration: number) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(value, { toValue: high, duration, useNativeDriver: true }),
+          Animated.timing(value, { toValue: low, duration, useNativeDriver: true }),
+        ])
+      );
+    const loops = [bounce(first, 0.4, 1, 300), bounce(second, 0.5, 1, 420), bounce(third, 0.3, 0.95, 250)];
+    loops.forEach((loop) => loop.start());
+    return () => loops.forEach((loop) => loop.stop());
+  }, [first, second, third]);
+  return (
+    <View style={playingStyles.bars} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Animated.View style={[playingStyles.bar, { backgroundColor: color, transform: [{ scaleY: first }] }]} />
+      <Animated.View style={[playingStyles.bar, { backgroundColor: color, transform: [{ scaleY: second }] }]} />
+      <Animated.View style={[playingStyles.bar, { backgroundColor: color, transform: [{ scaleY: third }] }]} />
+    </View>
+  );
+}
+
+const playingStyles = StyleSheet.create({
+  bars: { flexDirection: 'row', alignItems: 'center', gap: 2, height: 16 },
+  bar: { width: 3, height: 16, borderRadius: 2 },
+});
+
+/** Song title and artist line: both pulse red while the song plays and stay black when stopped. */
+function TrackTexts({
+  playing,
+  color,
+  title,
+  meta,
+  styles,
+}: {
+  playing: boolean;
+  color: string;
+  title: string;
+  meta: string;
+  styles: EditorStyles;
+}) {
+  const pulse = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (!playing) {
+      pulse.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 0.35, duration: 550, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 1, duration: 550, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [playing, pulse]);
+  const playingStyle = playing ? { color, opacity: pulse } : null;
+  return (
+    <>
+      <View style={styles.musicTitleRow}>
+        {playing ? <PlayingBars color={color} /> : null}
+        <Animated.Text style={[styles.musicTitle, playingStyle]} numberOfLines={1}>
+          {title}
+        </Animated.Text>
+      </View>
+      <Animated.Text style={[styles.musicMeta, playingStyle]} numberOfLines={1}>
+        {meta}
+      </Animated.Text>
+    </>
+  );
+}
 
 export type TikTokStyleEditorProps = {
   assets: MediaAsset[];
@@ -368,6 +446,12 @@ function delay(ms: number) {
 export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode = false, initialAudience = 'EVERYONE', onClose, onPosted }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
+  // Android draws edge to edge and Modal windows ignore resize, so the window
+  // does not move for the keyboard. Lift the editor by the keyboard height, so
+  // the caption or text field being typed in stays above the keys.
+  const keyboardPad = useKeyboardPadding();
+  const keyboardHeight = useKeyboardHeight();
+  const keyboardLift = Platform.OS === 'ios' ? Math.max(0, keyboardHeight - insetBottom) : keyboardPad;
   const styles = useMemo(() => makeStyles(colors, { top: insetTop, bottom: insetBottom }), [colors, insetTop, insetBottom]);
   // All picked media: several videos for a reel, or one or more photos for a photo post.
   const picked = useMemo(() => assets, [assets]);
@@ -445,7 +529,22 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const [music, setMusic] = useState<MusicChoice | null>(null);
   const [musicVolume, setMusicVolume] = useState(1);
   const [videoVolume, setVideoVolume] = useState(1);
+  // The top-bar sound icon mutes the music preview; tapping the song name opens the sound list.
+  const [musicMuted, setMusicMuted] = useState(false);
+  // The Sound footer button plays or pauses the chosen library song in the canvas.
+  const [sheetSoundOn, setSheetSoundOn] = useState(false);
+  // Volume page drafts: the sliders edit these, and Done applies them.
+  const [draftVideoVolume, setDraftVideoVolume] = useState(1);
+  const [draftMusicVolume, setDraftMusicVolume] = useState(1);
   const previewSound = useRef<Audio.Sound | null>(null);
+  /** The track that is previewing in the sound list, so closing the sheet can save it. */
+  const previewTrackRef = useRef<AudioTrack | null>(null);
+  const previewToken = useRef(0);
+  /** The chosen song preview, in the editor and on the Volume page. */
+  const musicSound = useRef<Audio.Sound | null>(null);
+  const musicSoundToken = useRef(0);
+  const musicVolumeRef = useRef(1);
+  const resumeVideoAfterSheet = useRef(false);
   const savedIds = useMusicStore((state) => state.savedIds);
   const savedTracks = useMusicStore((state) => state.savedTracks);
   const recentIds = useMusicStore((state) => state.recentIds);
@@ -490,6 +589,28 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const totalSeconds = timelineDuration(clips, speed);
   const clipSeconds = clip ? clipOutputDuration(clip, speed) : 0;
   const busy = progress !== null;
+  // The Volume page edits drafts and Done applies them; the preview hears the mix.
+  const volumePageOpen = soundOpen && soundView === 'volume';
+  const previewVideoVolume = Math.max(0, Math.min(1, volumePageOpen ? draftVideoVolume : videoVolume));
+  const previewMusicVolume = Math.max(0, Math.min(1, volumePageOpen ? draftMusicVolume : musicVolume));
+  musicVolumeRef.current = previewMusicVolume;
+  // The video's own sound is on while its preview plays (the Original footer button turns it on and off).
+  const originalOn = clip?.type === 'video' && playing;
+  // The chosen song plays during the edit preview, on the Volume page and from the Sound footer button.
+  const musicLive =
+    Boolean(music) &&
+    (volumePageOpen ||
+      sheetSoundOn ||
+      (step === 'edit' &&
+        !drawing &&
+        !soundOpen &&
+        !textEditing &&
+        !captionsOpen &&
+        !voiceOpen &&
+        !coverOpen &&
+        !busy &&
+        !musicMuted &&
+        (clip?.type === 'video' ? playing : true)));
   const selectedText = selection?.kind === 'text' ? texts.find((item) => item.id === selection.id) : undefined;
   const slide = clip?.type === 'photo' ? photoSlideSpan(clips, currentClip, speed) : null;
   const layer = filterLayer(filter, filterIntensity);
@@ -498,7 +619,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
 
   // Photo canvas: the whole photo by default, or the chosen shape (1:1, 4:5 or 9:16).
   const photoBottomAllowance = step === 'post' ? 230 : 150;
-  const photoStageHeight = Math.max(160, screenHeight - (56 + insetTop) - (photoBottomAllowance + insetBottom));
+  const photoStageHeight = Math.max(160, screenHeight - keyboardLift - (56 + insetTop) - (photoBottomAllowance + insetBottom));
   const photoRatioForClip = useCallback(
     (item: EditorClip) => {
       if (photoRatio === 'original' && item.width && item.height) return item.width / item.height;
@@ -1116,8 +1237,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
 
   // Plays one track at a time; a second tap on the same track stops it.
   const stopPreview = useCallback(async () => {
+    previewToken.current += 1;
     const sound = previewSound.current;
     previewSound.current = null;
+    previewTrackRef.current = null;
     setPreviewId(null);
     if (sound) {
       try {
@@ -1138,57 +1261,222 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         return;
       }
       await stopPreview();
+      // A row preview plays alone, so the chosen song stops while it plays.
+      setSheetSoundOn(false);
+      // A song that finishes loading after the sheet or editor closed must not start.
+      const token = ++previewToken.current;
       try {
         const videoPlayer = videoRef.current;
         if (videoPlayer) void videoPlayer.pauseAsync().catch(() => {});
         await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
-        const { sound } = await Audio.Sound.createAsync({ uri: getAudiusStreamUrl(track.id) }, { shouldPlay: true });
+        const { sound } = await Audio.Sound.createAsync({ uri: getAudiusStreamUrl(track.id) }, { shouldPlay: false, isLooping: true });
+        if (previewToken.current !== token) {
+          await sound.unloadAsync().catch(() => {});
+          return;
+        }
         previewSound.current = sound;
+        previewTrackRef.current = track;
         setPreviewId(track.id);
         sound.setOnPlaybackStatusUpdate((status) => {
           if (status.isLoaded && status.didJustFinish) void stopPreview();
         });
+        await sound.playAsync().catch(() => {});
+        if (previewToken.current !== token) {
+          if (previewSound.current === sound) previewSound.current = null;
+          previewTrackRef.current = null;
+          await sound.stopAsync().catch(() => {});
+          await sound.unloadAsync().catch(() => {});
+        }
       } catch {
-        setSoundError('Could not play this song. Try again.');
+        if (previewToken.current === token) setSoundError('Could not play this song. Try again.');
       }
     },
     [previewId, stopPreview]
   );
 
-  const closeSounds = useCallback(() => {
-    void stopPreview();
+  // The chosen song preview: it plays at the music level, in the editor and on the Volume page.
+  const stopMusicSound = useCallback(async () => {
+    musicSoundToken.current += 1;
+    const sound = musicSound.current;
+    musicSound.current = null;
+    if (sound) {
+      try {
+        await sound.stopAsync();
+        await sound.unloadAsync();
+      } catch {
+        // The sound was already released.
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!music || !musicLive) return;
+    // A load that ends after a close or a track change must not start an old song.
+    const token = musicSoundToken.current + 1;
+    musicSoundToken.current = token;
+    const startMs = Math.round(Math.max(0, music.startTime) * 1000);
+    void (async () => {
+      const previous = musicSound.current;
+      musicSound.current = null;
+      if (previous) {
+        try {
+          await previous.stopAsync();
+          await previous.unloadAsync();
+        } catch {
+          // The previous preview was already released.
+        }
+      }
+      try {
+        await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
+        const { sound } = await Audio.Sound.createAsync(
+          { uri: getAudiusStreamUrl(music.id) },
+          { shouldPlay: false, isLooping: true, volume: musicVolumeRef.current }
+        );
+        if (musicSoundToken.current !== token) {
+          await sound.unloadAsync().catch(() => {});
+          return;
+        }
+        musicSound.current = sound;
+        if (startMs > 0) await sound.setPositionAsync(startMs).catch(() => {});
+        if (musicSoundToken.current !== token) return;
+        await sound.setVolumeAsync(musicVolumeRef.current).catch(() => {});
+        await sound.playAsync().catch(() => {});
+      } catch {
+        // The preview song is optional; editing keeps working without it.
+      }
+    })();
+    return () => {
+      void stopMusicSound();
+    };
+  }, [music, musicLive, stopMusicSound]);
+
+  // Moving a volume slider on the Volume page changes the preview level at once.
+  useEffect(() => {
+    const sound = musicSound.current;
+    if (!sound) return;
+    void sound.setVolumeAsync(previewMusicVolume).catch(() => {});
+  }, [previewMusicVolume, musicLive, music]);
+
+  // Leaving the editor (close, back, or post) stops every sound it started.
+  useEffect(
+    () => () => {
+      void stopPreview();
+      void stopMusicSound();
+      const player = videoRef.current;
+      if (player) void player.pauseAsync().catch(() => {});
+    },
+    [stopMusicSound, stopPreview]
+  );
+
+  const closeSoundSheet = useCallback(() => {
+    // A library song that was playing from the Sound button keeps playing in the editor.
+    const keepSound = sheetSoundOn;
     setSoundOpen(false);
     setSoundView('list');
+    setSheetSoundOn(false);
     setSearchOpen(false);
     setSoundQuery('');
-  }, [stopPreview]);
+    if (resumeVideoAfterSheet.current || keepSound) {
+      resumeVideoAfterSheet.current = false;
+      void videoRef.current?.playAsync().catch(() => {});
+    }
+  }, [sheetSoundOn]);
+
+  /** Make a track the chosen sound of the photo or video. */
+  const applySound = useCallback((track: AudioTrack) => {
+    setMusic({ id: track.id, title: track.title, artist: track.artist, startTime: 0, trackDuration: track.durationSec });
+    setMusicMuted(false);
+    const store = useMusicStore.getState();
+    useMusicStore.setState({
+      tracks: store.tracks.some((item) => item.id === track.id) ? store.tracks : [track, ...store.tracks],
+    });
+    store.remember(track.id, track);
+  }, []);
+
+  const closeSounds = useCallback(() => {
+    // Tapping outside the sheet saves the song that is playing to the photo or video.
+    const playing = previewTrackRef.current;
+    if (playing) {
+      void stopPreview();
+      applySound(playing);
+    } else {
+      void stopPreview();
+    }
+    closeSoundSheet();
+  }, [applySound, closeSoundSheet, stopPreview]);
 
   const chooseSound = useCallback(
     (track: AudioTrack) => {
       void stopPreview();
-      setMusic({ id: track.id, title: track.title, artist: track.artist, startTime: 0, trackDuration: track.durationSec });
-      const store = useMusicStore.getState();
-      useMusicStore.setState({
-        tracks: store.tracks.some((item) => item.id === track.id) ? store.tracks : [track, ...store.tracks],
-      });
-      store.remember(track.id, track);
-      setSoundOpen(false);
-      setSoundView('list');
-      setSearchOpen(false);
-      setSoundQuery('');
+      applySound(track);
+      closeSoundSheet();
     },
-    [stopPreview]
+    [applySound, closeSoundSheet, stopPreview]
   );
+
+  // Done on the Volume page: the draft levels become the editor and export levels.
+  const applyVolumes = useCallback(() => {
+    setVideoVolume(Math.max(0, Math.min(1, draftVideoVolume)));
+    setMusicVolume(Math.max(0, Math.min(1, draftMusicVolume)));
+    setMusicMuted(false);
+    void stopPreview();
+    closeSoundSheet();
+  }, [closeSoundSheet, draftMusicVolume, draftVideoVolume, stopPreview]);
 
   const removeSound = useCallback(() => {
     void stopPreview();
     setMusic(null);
+    setMusicMuted(false);
+    setSheetSoundOn(false);
   }, [stopPreview]);
 
+  // Footer Original: pause and play the video's own sound in the canvas (video and reel only).
+  const toggleSheetOriginal = useCallback(() => {
+    const player = videoRef.current;
+    if (!player) return;
+    if (playing) {
+      resumeVideoAfterSheet.current = false;
+      void player.pauseAsync().catch(() => {});
+      return;
+    }
+    void stopPreview();
+    resumeVideoAfterSheet.current = true;
+    void player.playAsync().catch(() => {});
+  }, [playing, stopPreview]);
+
+  // Footer Sound: pause and play the song chosen from the music library in the canvas.
+  const toggleSheetSound = useCallback(() => {
+    if (sheetSoundOn) {
+      setSheetSoundOn(false);
+      void stopPreview();
+      return;
+    }
+    const previewing = previewTrackRef.current;
+    if (previewing) {
+      // The song that is playing (or was last chosen) in the list is the selected sound.
+      void stopPreview();
+      applySound(previewing);
+      setMusicMuted(false);
+      setSheetSoundOn(true);
+      return;
+    }
+    if (music) {
+      setMusicMuted(false);
+      setSheetSoundOn(true);
+    }
+  }, [applySound, music, sheetSoundOn, stopPreview]);
+
+  // The sound list previews songs, so the video pauses there; the Volume page plays both.
   useEffect(() => {
     if (!soundOpen) return;
     const player = videoRef.current;
-    if (player) void player.pauseAsync().catch(() => {});
+    if (!player) return;
+    if (soundView === 'list') {
+      void player.pauseAsync().catch(() => {});
+    } else {
+      resumeVideoAfterSheet.current = true;
+      void player.playAsync().catch(() => {});
+    }
   }, [soundOpen, soundView]);
 
   const favoriteTracks = useMemo(
@@ -1718,9 +2006,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   }
 
   const visibleTexts = texts.filter(isVisible);
-  const coverPreviewWidth = Math.round(screenWidth * 0.5);
-  // How far into the track the clip can start, so the clip still fits inside it.
-  const maxSoundStart = music ? Math.max(0, (music.trackDuration ?? 0) - totalSeconds) : 0;
+  // While the cover text is typed, keep the cover small so the field stays above the keys.
+  const typingCover = keyboardLift > 0 && coverOpen;
+  const coverPreviewWidth = Math.round(screenWidth * (typingCover ? 0.26 : 0.5));
   const visibleStickers = stickers.filter(isVisible);
   const clipName = (type: string) => (type === 'photo' ? 'Photo' : 'Clip');
   const syncPhotoCarousel = (offsetX: number) => {
@@ -1788,7 +2076,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   );
 
   return (
-    <View style={styles.root}>
+    <View style={styles.screen}>
+    <View style={[styles.root, keyboardLift > 0 && { marginBottom: keyboardLift }]}>
       {/* The video preview: the video, the filter, then the overlays. */}
       {clip.type === 'video' ? (
         <View style={StyleSheet.absoluteFill}>
@@ -1800,6 +2089,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
               resizeMode={ResizeMode.COVER}
               shouldPlay
               rate={speed}
+              volume={previewVideoVolume}
               onPlaybackStatusUpdate={onPlaybackStatus}
             />
           </Pressable>
@@ -1833,21 +2123,50 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           <Text style={styles.iconLabel}>{step === 'edit' ? '✕' : '‹'}</Text>
         </Pressable>
         {step === 'edit' ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={music ? `Change sound, ${music.title}` : 'Add sound'}
-            onPress={() => {
-              setSoundView('list');
-              setSearchOpen(false);
-              setSoundQuery('');
-              setSoundOpen(true);
-            }}
-            disabled={busy}
-            style={styles.soundButton}>
-            <Text style={styles.soundLabel} numberOfLines={1}>
-              ♫ {music ? music.title : 'Add sound'}
-            </Text>
-          </Pressable>
+          music ? (
+            <View style={[styles.soundButton, styles.soundPill]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={musicMuted ? 'Unmute music' : 'Mute music'}
+                accessibilityState={{ selected: musicMuted }}
+                onPress={() => setMusicMuted((value) => !value)}
+                disabled={busy}
+                style={styles.soundMuteButton}>
+                <Ionicons name={musicMuted ? 'volume-mute' : 'musical-notes'} size={20} color={musicMuted ? colors.danger : SOLID_BLACK} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Change sound, ${music.title}`}
+                onPress={() => {
+                  resumeVideoAfterSheet.current = playing;
+                  setSheetSoundOn(false);
+                  setSoundView('list');
+                  setSearchOpen(false);
+                  setSoundQuery('');
+                  setSoundOpen(true);
+                }}
+                disabled={busy}
+                style={styles.soundNameButton}>
+                <Text style={styles.soundLabel} numberOfLines={1}>{music.title}</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add sound"
+              onPress={() => {
+                resumeVideoAfterSheet.current = playing;
+                setSheetSoundOn(false);
+                setSoundView('list');
+                setSearchOpen(false);
+                setSoundQuery('');
+                setSoundOpen(true);
+              }}
+              disabled={busy}
+              style={styles.soundButton}>
+              <Text style={styles.soundLabel} numberOfLines={1}>♫ Add sound</Text>
+            </Pressable>
+          )
         ) : music ? (
           <View style={styles.soundButton}>
             <Text style={styles.soundLabel} numberOfLines={1}>♫ {music.title}</Text>
@@ -2078,7 +2397,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
             </View>
           ) : null}
         </View>
-        ) : (
+        ) : storyMode ? null : (
         <View style={styles.bottomPanel}>
         {selection ? (
           <View style={styles.trimRow}>
@@ -2147,7 +2466,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         </View>
         )
       ) : (
-        <View style={clip.type === 'photo' ? styles.postPanelFlow : styles.bottomPanel}>
+        <View style={[clip.type === 'photo' ? styles.postPanelFlow : styles.bottomPanel, keyboardLift > 0 && styles.panelLifted]}>
         <TextInput
           value={caption}
           onChangeText={setCaption}
@@ -2432,7 +2751,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
               <Text style={styles.hint}>Choose a frame or upload a picture</Text>
             )}
           </View>
-          {clips[0]?.type === 'video' ? (
+          {clips[0]?.type === 'video' && !typingCover ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
               {coverFrames.map((frame) => (
                 <Pressable
@@ -2478,7 +2797,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
 
       {/* Effects sheet: the reel effects; each tile previews live and None removes the effect. */}
       {panel === 'effects' && step === 'edit' && !drawing ? (
-        <View style={styles.filtersSheet}>
+        <View style={[styles.filtersSheet, storyMode && styles.filtersSheetStory]}>
           <View style={styles.filterHeader}>
             <Text style={styles.sectionLabel}>Effects</Text>
             <ToolButton label="Done" onPress={() => setPanel(null)} />
@@ -2510,7 +2829,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
 
       {/* Filters sheet: tabs, filter tiles that preview live, strength and None. */}
       {panel === 'filters' && step === 'edit' && !drawing ? (
-        <View style={styles.filtersSheet}>
+        <View style={[styles.filtersSheet, storyMode && styles.filtersSheetStory]}>
           <View style={styles.filterHeader}>
             <Text style={styles.sectionLabel}>Filters</Text>
             <ToolButton label="Done" onPress={() => setPanel(null)} />
@@ -2563,10 +2882,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
 
       {/* Music sheet: white background, black writing, tabs and a volume page. */}
       <Modal visible={soundOpen} transparent animationType="slide" onRequestClose={closeSounds}>
-        <View style={styles.musicScrim}>
+        <View style={[styles.musicScrim, keyboardLift > 0 && { marginBottom: keyboardLift }]}>
           <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Close music" onPress={closeSounds} />
-          <View style={styles.musicSheet}>
-            <View style={styles.musicHandle} />
+          <View style={soundView === 'volume' ? styles.volumeSheet : styles.musicSheet}>
+            {soundView === 'list' ? <View style={styles.musicHandle} /> : null}
             {soundView === 'list' ? (
               <>
                 <View style={styles.musicHeaderRow}>
@@ -2648,25 +2967,26 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                           onPress={() => chooseSound(track)}
                           style={styles.musicArtworkButton}>
                           {track.artworkUrl ? (
-                            <Image source={{ uri: track.artworkUrl }} style={styles.musicArtwork} contentFit="cover" />
+                            <Image source={{ uri: track.artworkUrl }} style={[styles.musicArtwork, playing && styles.musicArtworkPlaying]} contentFit="cover" />
                           ) : (
-                            <View style={[styles.musicArtwork, styles.musicArtworkFallback]}>
+                            <View style={[styles.musicArtwork, styles.musicArtworkFallback, playing && styles.musicArtworkPlaying]}>
                               <Ionicons name="musical-note" size={22} color={SOLID_BLACK} />
                             </View>
                           )}
                         </Pressable>
                         <Pressable
                           accessibilityRole="button"
-                          accessibilityLabel={`${playing ? 'Pause' : 'Play'} ${track.title}`}
+                          accessibilityLabel={`${playing ? 'Stop' : 'Play'} ${track.title}`}
+                          accessibilityState={{ selected: playing }}
                           onPress={() => void togglePreview(track)}
                           style={styles.musicInfo}>
-                          <View style={styles.musicTitleRow}>
-                            {playing ? <Ionicons name="stats-chart" size={14} color={SOLID_BLACK} /> : null}
-                            <Text style={styles.musicTitle} numberOfLines={1}>{track.title}</Text>
-                          </View>
-                          <Text style={styles.musicMeta} numberOfLines={1}>
-                            {track.artist} · {formatTrackTime(track.durationSec)}
-                          </Text>
+                          <TrackTexts
+                            playing={playing}
+                            color={colors.danger}
+                            title={track.title}
+                            meta={`${track.artist} · ${formatTrackTime(track.durationSec)}`}
+                            styles={styles}
+                          />
                         </Pressable>
                         <Pressable
                           accessibilityRole="button"
@@ -2681,107 +3001,97 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                 </ScrollView>
               </>
             ) : (
-              <ScrollView style={styles.musicList} contentContainerStyle={styles.volumePage} showsVerticalScrollIndicator>
+              <View>
                 <View style={styles.volumeHeader}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Back to sounds"
-                    onPress={() => setSoundView('list')}
-                    style={styles.musicSearchButton}>
-                    <Ionicons name="chevron-back" size={25} color={SOLID_BLACK} />
+                    accessibilityLabel="Done, apply volume"
+                    onPress={applyVolumes}
+                    style={styles.volumeDone}>
+                    <Text style={styles.volumeDoneLabel}>Done</Text>
                   </Pressable>
-                  <Text style={styles.volumeTitle}>Volume</Text>
-                  <View style={{ width: TOUCH }} />
                 </View>
-                {music ? (
-                  <View style={styles.volumeSelected}>
-                    <Text style={styles.musicTitle} numberOfLines={1}>{music.title}</Text>
-                    <Text style={styles.musicMeta} numberOfLines={1}>{music.artist}</Text>
+                <View style={styles.volumePage}>
+                  <View style={styles.volumeRow}>
+                    <View style={styles.volumeLabelRow}>
+                      <Ionicons name="mic-outline" size={22} color={SOLID_BLACK} />
+                      <Text style={styles.volumeLabel}>Original</Text>
+                    </View>
+                    <CustomSlider
+                      pill
+                      value={draftVideoVolume * 100}
+                      min={0}
+                      max={100}
+                      fillColor={colors.danger}
+                      onChangeEnd={(value) => setDraftVideoVolume(Math.round(value) / 100)}
+                    />
+                  </View>
+                  <View style={styles.volumeRow}>
+                    <View style={styles.volumeLabelRow}>
+                      <Ionicons name="musical-note" size={22} color={SOLID_BLACK} />
+                      <Text style={styles.volumeLabel}>Sound</Text>
+                    </View>
+                    <CustomSlider
+                      pill
+                      value={draftMusicVolume * 100}
+                      min={0}
+                      max={100}
+                      fillColor={colors.danger}
+                      onChangeEnd={(value) => setDraftMusicVolume(Math.round(value) / 100)}
+                    />
+                  </View>
+                  {music ? (
                     <Pressable accessibilityRole="button" accessibilityLabel="Remove music" onPress={removeSound} style={styles.musicRemove}>
                       <Text style={styles.musicRemoveText}>Remove music</Text>
                     </Pressable>
-                  </View>
-                ) : (
-                  <Text style={styles.musicEmpty}>Choose a song to set its volume.</Text>
-                )}
-                <View style={styles.volumeRow}>
-                  <View style={styles.volumeLabelRow}>
-                    <Ionicons name="videocam" size={20} color={SOLID_BLACK} />
-                    <Text style={styles.volumeLabel}>Background video volume</Text>
-                    <Text style={styles.volumeValue}>{Math.round(videoVolume * 100)}%</Text>
-                  </View>
-                  <CustomSlider
-                    value={videoVolume * 100}
-                    min={0}
-                    max={100}
-                    trackColor={CHIP_GREY}
-                    fillColor={SOLID_BLACK}
-                    thumbColor={SOLID_BLACK}
-                    onChangeEnd={(value) => setVideoVolume(Math.round(value) / 100)}
-                  />
-                  {clip.type === 'photo' ? (
-                    <Text style={styles.volumeHint}>Photos have no background sound. This level is saved for reels and video stories.</Text>
                   ) : null}
                 </View>
-                <View style={styles.volumeRow}>
-                  <View style={styles.volumeLabelRow}>
-                    <Ionicons name="musical-notes" size={20} color={SOLID_BLACK} />
-                    <Text style={styles.volumeLabel}>Music volume</Text>
-                    <Text style={styles.volumeValue}>{Math.round(musicVolume * 100)}%</Text>
-                  </View>
-                  <CustomSlider
-                    value={musicVolume * 100}
-                    min={0}
-                    max={100}
-                    trackColor={CHIP_GREY}
-                    fillColor={SOLID_BLACK}
-                    thumbColor={SOLID_BLACK}
-                    onChangeEnd={(value) => setMusicVolume(Math.round(value) / 100)}
-                  />
-                  <Text style={styles.volumeHint}>Lower one volume and raise the other to set the mix.</Text>
-                </View>
-                {music && maxSoundStart > 0 ? (
-                  <View style={styles.volumeRow}>
-                    <View style={styles.volumeLabelRow}>
-                      <Text style={styles.volumeLabel}>Music start</Text>
-                      <Text style={styles.volumeValue}>{music.startTime.toFixed(1)}s</Text>
-                    </View>
-                    <CustomSlider
-                      value={music.startTime}
-                      min={0}
-                      max={maxSoundStart}
-                      trackColor={CHIP_GREY}
-                      fillColor={SOLID_BLACK}
-                      thumbColor={SOLID_BLACK}
-                      onChangeEnd={(value) => setMusic((current) => (current ? { ...current, startTime: Math.round(value * 10) / 10 } : current))}
-                    />
-                  </View>
-                ) : null}
-              </ScrollView>
+              </View>
             )}
+            {soundView === 'list' ? (
             <View style={styles.musicFooter}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Sound"
-                accessibilityState={{ selected: soundView === 'list' }}
-                onPress={() => setSoundView('list')}
+                accessibilityLabel={originalOn ? 'Pause original sound' : 'Play original sound'}
+                accessibilityState={{ selected: originalOn, disabled: clip.type !== 'video' }}
+                onPress={toggleSheetOriginal}
+                disabled={clip.type !== 'video'}
+                style={[styles.musicFooterButton, clip.type !== 'video' && styles.musicFooterButtonDisabled]}>
+                <Ionicons name={originalOn ? 'mic' : 'mic-outline'} size={25} color={SOLID_BLACK} />
+                <Text style={[styles.musicFooterLabel, originalOn && styles.musicFooterLabelActive]}>Original</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={sheetSoundOn ? 'Pause selected sound' : 'Play selected sound'}
+                accessibilityState={{ selected: sheetSoundOn }}
+                onPress={toggleSheetSound}
                 style={styles.musicFooterButton}>
-                <Ionicons name="musical-notes" size={25} color={SOLID_BLACK} />
-                <Text style={[styles.musicFooterLabel, soundView === 'list' && styles.musicFooterLabelActive]}>Sound</Text>
+                <Ionicons name={sheetSoundOn ? 'musical-notes' : 'musical-notes-outline'} size={25} color={SOLID_BLACK} />
+                <Text style={[styles.musicFooterLabel, sheetSoundOn && styles.musicFooterLabelActive]}>Sound</Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Volume"
-                accessibilityState={{ selected: soundView === 'volume' }}
                 onPress={() => {
-                  void stopPreview();
+                  // A song that is playing when Volume opens becomes the chosen sound.
+                  const playingTrack = previewTrackRef.current;
+                  if (playingTrack) {
+                    void stopPreview();
+                    applySound(playingTrack);
+                  } else {
+                    void stopPreview();
+                  }
+                  setSheetSoundOn(false);
+                  setDraftVideoVolume(videoVolume);
+                  setDraftMusicVolume(musicVolume);
                   setSoundView('volume');
                 }}
                 style={styles.musicFooterButton}>
                 <Ionicons name="volume-high" size={25} color={SOLID_BLACK} />
-                <Text style={[styles.musicFooterLabel, soundView === 'volume' && styles.musicFooterLabelActive]}>Volume</Text>
+                <Text style={styles.musicFooterLabel}>Volume</Text>
               </Pressable>
             </View>
+            ) : null}
           </View>
         </View>
       </Modal>
@@ -2841,28 +3151,40 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       ) : null}
 
       {/* Story-only share buttons: Your Story and Close Friends. Never shown in the feed editor. */}
-      {storyMode && step === 'edit' && !drawing ? (
+      {storyMode && step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen ? (
         <View style={styles.storyShareBar}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Your Story"
-            onPress={() => void postStory('EVERYONE')}
-            disabled={busy}
-            style={styles.yourStoryButton}>
-            <Ionicons name="person-add-outline" size={20} color={colors.onAccent} />
-            <Text style={styles.yourStoryLabel}>Your Story</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close Friends"
-            onPress={() => void postStory('CLOSE_FRIENDS')}
-            disabled={busy}
-            style={styles.closeFriendsButton}>
-            <View style={styles.starCircle}>
-              <Ionicons name="star" size={15} color="#2ECC71" />
+          {clip.type === 'video' && error ? <Text style={styles.error}>{error}</Text> : null}
+          {clip.type === 'video' && busy ? (
+            <View style={styles.progressRow}>
+              <ActivityIndicator color={colors.text} />
+              <Text style={styles.progressLabel}>
+                {progress?.label} {Math.round(progress?.value ?? 0)}%
+              </Text>
             </View>
-            <Text style={styles.closeFriendsLabel}>Close Friends</Text>
-          </Pressable>
+          ) : null}
+          {clip.type === 'video' && notice ? <Text style={styles.storyShareNotice}>{notice}</Text> : null}
+          <View style={styles.storyShareRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Your Story"
+              onPress={() => void postStory('EVERYONE')}
+              disabled={busy}
+              style={styles.yourStoryButton}>
+              <Ionicons name="person-add-outline" size={20} color={colors.onAccent} />
+              <Text style={styles.yourStoryLabel}>Your Story</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close Friends"
+              onPress={() => void postStory('CLOSE_FRIENDS')}
+              disabled={busy}
+              style={styles.closeFriendsButton}>
+              <View style={styles.starCircle}>
+                <Ionicons name="star" size={15} color="#2ECC71" />
+              </View>
+              <Text style={styles.closeFriendsLabel}>Close Friends</Text>
+            </Pressable>
+          </View>
         </View>
       ) : null}
 
@@ -2874,6 +3196,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           </View>
         </View>
       ) : null}
+    </View>
     </View>
   );
 }
@@ -2989,6 +3312,7 @@ type EditorStyles = ReturnType<typeof makeStyles>;
 
 function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } = { top: 0, bottom: 0 }) {
   return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: colors.background },
     root: { flex: 1, backgroundColor: colors.background, justifyContent: 'space-between' },
     message: { color: colors.text, textAlign: 'center', marginTop: 120, fontSize: 16 },
     textButton: { alignSelf: 'center', marginTop: 16, minHeight: TOUCH, justifyContent: 'center' },
@@ -3000,14 +3324,21 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     postRow: { flexDirection: 'row', gap: 8 },
     postHalf: { flex: 1 },
     photoBarStory: { paddingBottom: 10 },
-    bottomStackStory: { paddingBottom: 0 },
-    storyShareBar: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingTop: 8, paddingBottom: inset.bottom + 10, backgroundColor: colors.background },
+    // Story mode adds the share bar under the editor stack: keep the stack at the bottom, above it.
+    bottomStackStory: { paddingBottom: 0, marginTop: 'auto' },
+    storyShareBar: { gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: inset.bottom + 10, backgroundColor: colors.background },
+    storyShareRow: { flexDirection: 'row', gap: 10 },
+    storyShareNotice: { color: colors.textMuted, fontSize: 12 },
+    filtersSheetStory: { bottom: 66 + inset.bottom },
     yourStoryButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     yourStoryLabel: { color: colors.onAccent, fontSize: 16, fontWeight: '700' },
     closeFriendsButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     closeFriendsLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
     starCircle: { width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    soundPill: { flexDirection: 'row', paddingHorizontal: 0 },
+    soundMuteButton: { width: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
+    soundNameButton: { minHeight: TOUCH, justifyContent: 'center', paddingLeft: 2, paddingRight: 16, flexShrink: 1 },
     soundLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '600' },
 
     bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 80, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: colors.scrim },
@@ -3026,6 +3357,8 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
       ...(Platform.OS === 'web' ? ({ touchAction: 'none' } as unknown as { touchAction: string }) : {}),
     },
     postPanelFlow: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: colors.scrim },
+    // The keyboard already covers the bottom safe area, so the lifted panel needs no extra inset.
+    panelLifted: { paddingBottom: 16 },
     photoBar: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10 + inset.bottom, gap: 8, backgroundColor: colors.background },
     ratioRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
     ratioChip: { minHeight: 36, minWidth: TOUCH, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
@@ -3044,6 +3377,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     soundSheet: { maxHeight: '80%', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 + inset.bottom, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.surface },
     musicScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
     musicSheet: { height: '64%', maxHeight: '72%', minHeight: 360, borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: SOLID_WHITE, paddingTop: 8, overflow: 'hidden' },
+    volumeSheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: SOLID_WHITE, paddingTop: 8, paddingBottom: inset.bottom + 24, overflow: 'hidden' },
     musicHandle: { alignSelf: 'center', width: 44, height: 4, borderRadius: 2, backgroundColor: '#D1D1D1', marginBottom: 4 },
     musicHeaderRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: CHIP_GREY },
     musicTabsScroll: { flex: 1 },
@@ -3065,26 +3399,26 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     musicArtworkButton: { width: 52, height: 52, borderRadius: 8, overflow: 'hidden' },
     musicArtwork: { width: 52, height: 52, borderRadius: 8, backgroundColor: CHIP_GREY },
     musicArtworkFallback: { alignItems: 'center', justifyContent: 'center' },
+    musicArtworkPlaying: { borderWidth: 2, borderColor: colors.danger },
     musicInfo: { flex: 1, minHeight: TOUCH, justifyContent: 'center', gap: 3 },
     musicTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     musicTitle: { flexShrink: 1, color: SOLID_BLACK, fontSize: 16, fontWeight: '700' },
-    musicMeta: { color: SHEET_MUTED, fontSize: 13 },
+    musicMeta: { color: SOLID_BLACK, fontSize: 13 },
     musicSaveButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
     musicFooter: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: CHIP_GREY, backgroundColor: SOLID_WHITE, paddingBottom: inset.bottom + 4 },
     musicFooterButton: { flex: 1, minHeight: TOUCH + 8, alignItems: 'center', justifyContent: 'center', gap: 4 },
-    musicFooterLabel: { color: SHEET_MUTED, fontSize: 13, fontWeight: '600' },
-    musicFooterLabelActive: { color: SOLID_BLACK, fontWeight: '800' },
-    volumePage: { paddingHorizontal: 16, paddingBottom: 24, gap: 18 },
-    volumeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    volumeTitle: { color: SOLID_BLACK, fontSize: 18, fontWeight: '800' },
-    volumeSelected: { backgroundColor: CHIP_GREY, borderRadius: radius.md, padding: 14, gap: 4 },
+    musicFooterButtonDisabled: { opacity: 0.4 },
+    musicFooterLabel: { color: SOLID_BLACK, fontSize: 14, fontWeight: '500' },
+    musicFooterLabelActive: { fontWeight: '600' },
+    volumeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
+    volumeDone: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
+    volumeDoneLabel: { color: SOLID_BLACK, fontSize: 18, fontWeight: '500' },
+    volumePage: { paddingHorizontal: 16, paddingTop: 8, gap: 22 },
+    volumeRow: { gap: 10 },
+    volumeLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8 },
+    volumeLabel: { color: SOLID_BLACK, fontSize: 17, fontWeight: '500' },
     musicRemove: { alignSelf: 'flex-start', minHeight: TOUCH, justifyContent: 'center' },
     musicRemoveText: { color: SOLID_BLACK, fontSize: 14, fontWeight: '700', textDecorationLine: 'underline' },
-    volumeRow: { gap: 8 },
-    volumeLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    volumeLabel: { flex: 1, color: SOLID_BLACK, fontSize: 15, fontWeight: '700' },
-    volumeValue: { color: SOLID_BLACK, fontSize: 14, fontWeight: '700' },
-    volumeHint: { color: SHEET_MUTED, fontSize: 12, lineHeight: 17 },
     soundList: { flexShrink: 1 },
     soundListContent: { gap: 8 },
     soundRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 6, borderRadius: radius.md },

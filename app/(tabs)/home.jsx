@@ -680,7 +680,8 @@ const Home = () => {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            const deleted = await deletePostOptimistically(post.id);
+            // The AI route removes the post, replies and media from the database directly.
+            const deleted = await deletePostOptimistically(post.id, aiCharactersApi.removePost);
             if (deleted) {
               setAiPosts((current) => current.filter((item) => item.id !== post.id));
               setPosts((current) => current.filter((item) => item.id !== post.id));

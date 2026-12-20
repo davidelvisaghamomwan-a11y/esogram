@@ -255,7 +255,11 @@ db.exec("INSERT INTO posts (id,user_id,image_key,media_type,caption,created_at) 
 await assert.rejects(() => characterCall('PATCH', 'admin/ai-characters/target', { active: false }), { status: 404 });
 assert.equal(db.prepare("SELECT deleted_at FROM posts WHERE id='unrelated-text'").get().deleted_at, null);
 db.exec("DELETE FROM posts WHERE id='unrelated-text'");
-const textPost = (await characterCall('POST', `admin/ai-characters/${character.id}/posts`, { body: 'Today’s update' })).id;
+// Publish now needs media, so write a legacy text row and let the public feed mirror it.
+const textPost = 'legacy-text-post';
+db.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
+  VALUES (?, ?, 'Today’s update', NULL, NULL, 'image', '2026-12-17T12:00:00.000Z')`).run(textPost, character.id);
+await characterCall('GET', 'ai/character-posts');
 assert.equal(db.prepare('SELECT media_type FROM posts WHERE id=?').get(textPost).media_type, 'text');
 await assert.rejects(() => call('likePost', null, { id: textPost }, { liked: true }), { status: 401 });
 await call('likePost', 'target', { id: textPost }, { liked: true });

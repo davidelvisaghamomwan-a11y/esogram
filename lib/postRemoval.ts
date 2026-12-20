@@ -61,11 +61,14 @@ export function removePostEverywhere(postId: string): void {
 }
 
 /** Hide immediately, then commit the removal or reveal it again on failure. */
-export async function deletePostOptimistically(postId: string): Promise<boolean> {
+export async function deletePostOptimistically(
+  postId: string,
+  removePost: (postId: string) => Promise<unknown> = deletePost
+): Promise<boolean> {
   if (useFeedStore.getState().pendingDeleteIds.includes(postId)) return false;
   useFeedStore.setState((state) => ({ pendingDeleteIds: [...state.pendingDeleteIds, postId] }));
   try {
-    await deletePost(postId);
+    await removePost(postId);
     removePostEverywhere(postId);
     return true;
   } catch {

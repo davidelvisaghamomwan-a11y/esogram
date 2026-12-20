@@ -1,12 +1,11 @@
 /**
  * Deep link: esogram://create/story and https://esogram.app/create/story
  *
- * Opens the Story media picker. The picker's Camera tab (and /create/camera)
- * covers the direct-to-camera case, so the short link never lands on an empty
- * screen.
+ * Opens the same camera and gallery picker as the bottom + button, in Story
+ * mode. Next opens the editor with Your Story and Close Friends sharing.
  */
 import { Redirect } from 'expo-router';
 
 export default function CreateStoryRoute() {
-  return <Redirect href="/create/story/picker" />;
+  return <Redirect href="/create-flow/camera?mode=story" />;
 }

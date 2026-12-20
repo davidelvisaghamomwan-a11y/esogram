@@ -50,11 +50,12 @@ export function cameraPath(mode: CreateMode = 'reel'): string {
 
 /**
  * The one Create action: the centre + in the bottom bar, the + in the Home
- * header and `/create` all open the same camera page with the same mode.
+ * header and `/create` all open the same camera page. The Story plus opens the
+ * same camera page and editor in Story mode.
  */
-export function openCreateCamera(): void {
+export function openCreateCamera(mode: CreateMode = 'post'): void {
   if (!guardRestrictedAction('post')) return;
-  router.push(cameraPath('post') as Href);
+  router.push(cameraPath(mode) as Href);
 }
 
 function toRecord(params: unknown): Record<string, unknown> {

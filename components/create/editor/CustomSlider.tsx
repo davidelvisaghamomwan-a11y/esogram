@@ -31,6 +31,8 @@ type Props = {
   trackColor?: string;
   fillColor?: string;
   thumbColor?: string;
+  /** Thick grey track with a white pill thumb, for the volume sliders. */
+  pill?: boolean;
 };
 
 export function CustomSlider({
@@ -43,6 +45,7 @@ export function CustomSlider({
   trackColor,
   fillColor,
   thumbColor,
+  pill = false,
 }: Props) {
   const localValue = useSharedValue(value);
   const progress = sharedValue ?? localValue;
@@ -86,27 +89,30 @@ export function CustomSlider({
         width: Math.abs(ratio - center) * width,
       };
     }
+    // The pill thumb stays inside the track: the fill ends at the thumb's right edge.
+    if (pill) return { left: 0, width: 22 + ratio * Math.max(0, width - 22) };
     return { left: 0, width: ratio * width };
   });
 
   const thumbStyle = useAnimatedStyle(() => {
     const width = trackWidth.value;
     const ratio = Math.max(0, Math.min(1, (progress.value - min) / range));
+    if (pill) return { transform: [{ translateX: ratio * Math.max(0, width - 22) }] };
     return { transform: [{ translateX: ratio * width - 11 }] };
   });
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, pill && styles.pillRoot]}>
       <GestureDetector gesture={pan}>
         <View
-          style={styles.area}
+          style={[styles.area, pill && styles.pillArea]}
           onLayout={(event) => {
             trackWidth.value = event.nativeEvent.layout.width;
           }}>
-          <View style={[styles.track, trackColor ? { backgroundColor: trackColor } : null]} />
-          <Animated.View style={[styles.fill, fillColor ? { backgroundColor: fillColor } : null, fillStyle]} />
+          <View style={[styles.track, pill && styles.pillTrack, trackColor ? { backgroundColor: trackColor } : null]} />
+          <Animated.View style={[styles.fill, pill && styles.pillFill, fillColor ? { backgroundColor: fillColor } : null, fillStyle]} />
           {bipolar ? <View style={styles.detent} pointerEvents="none" /> : null}
-          <Animated.View style={[styles.thumb, thumbColor ? { backgroundColor: thumbColor } : null, thumbStyle]} />
+          <Animated.View style={[styles.thumb, pill && styles.pillThumb, thumbColor ? { backgroundColor: thumbColor } : null, thumbStyle]} />
         </View>
       </GestureDetector>
     </View>
@@ -144,5 +150,21 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 11,
     backgroundColor: '#FFFFFF',
+  },
+  pillRoot: { height: 52, paddingHorizontal: 0 },
+  pillArea: { height: 48 },
+  pillTrack: { height: 44, borderRadius: 12, backgroundColor: '#EFEFEF' },
+  pillFill: { top: 2, height: 44, borderRadius: 12, backgroundColor: '#D9D9D9' },
+  pillThumb: {
+    top: 2,
+    width: 22,
+    height: 44,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    elevation: 3,
+    shadowColor: '#000000',
+    shadowOpacity: 0.18,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 1 },
   },
 });

@@ -14,6 +14,7 @@ import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { Icon } from '@/components/Icon';
 import { CommentText } from '@/components/comments/CommentText';
+import { MuteButton } from '@/components/posts/MuteButton';
 import type { AiCharacter, AiCharacterEntry, AiCharacterReply } from '@/lib/aiCharactersApi';
 import { useTheme } from '@/lib/theme';
 import { setPostLiked, setPostSaved } from '@/lib/feed';
@@ -36,11 +37,11 @@ function photosOf(post: AiCharacterEntry): string[] {
   return post.media_url ? [post.media_url] : [];
 }
 
-/** One looping AI video, muted so it starts by itself in the feed. */
-export function AiCharacterVideo({ uri, style, loop = true, active = true }: { uri: string; style?: object; loop?: boolean; active?: boolean }) {
+/** One looping AI video. Sound follows the same mute choice as other feed videos. */
+export function AiCharacterVideo({ uri, style, loop = true, active = true, muted = true }: { uri: string; style?: object; loop?: boolean; active?: boolean; muted?: boolean }) {
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = loop;
-    instance.muted = true;
+    instance.muted = muted;
     if (Platform.OS !== 'web') {
       try {
         instance.bufferOptions = { preferredForwardBufferDuration: 10, minBufferForPlayback: 0.4 };
@@ -49,6 +50,13 @@ export function AiCharacterVideo({ uri, style, loop = true, active = true }: { u
       }
     }
   });
+  useEffect(() => {
+    try {
+      player.muted = muted;
+    } catch {
+      // The player can be released while a card unmounts.
+    }
+  }, [muted, player]);
   useEffect(() => {
     try {
       if (active) player.play();
@@ -97,6 +105,8 @@ export function AiCharacterPostCard({
   const theme = useTheme();
   const router = useRouter();
   const focused = useIsFocused();
+  const isMutedGlobal = useFeedVideoStore((state) => state.isMutedGlobal);
+  const toggleMute = useFeedVideoStore((state) => state.toggleMute);
   const [liked, setLiked] = useState(Boolean(post.liked_by_me));
   const [saved, setSaved] = useState(Boolean(post.saved_by_me));
   const [busy, setBusy] = useState(false);
@@ -208,7 +218,7 @@ export function AiCharacterPostCard({
             <Image source={{ uri: post.poster_url }} style={StyleSheet.absoluteFill} contentFit="cover" />
           ) : null}
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} active={focused} />
+            <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} active={focused} muted={isMutedGlobal} />
           </View>
           <Pressable
             onPress={openReel}
@@ -216,6 +226,7 @@ export function AiCharacterPostCard({
             accessibilityRole="button"
             accessibilityLabel={`Video by ${name}. Open Reel`}
           />
+          <MuteButton muted={isMutedGlobal} onPress={toggleMute} label={isMutedGlobal ? 'Turn sound on' : 'Turn sound off'} />
         </View>
       ) : cover && images.length > 1 ? (
         <View
@@ -249,18 +260,6 @@ export function AiCharacterPostCard({
               </Pressable>
             ))}
           </ScrollView>
-          {photoPage > 0 ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Previous photo" style={[styles.photoArrow, styles.photoArrowLeft]}
-              onPress={() => photoPager.current?.scrollTo({ x: (photoPage - 1) * slideWidth, animated: true })}>
-              <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
-            </Pressable>
-          ) : null}
-          {photoPage < images.length - 1 ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Next photo" style={[styles.photoArrow, styles.photoArrowRight]}
-              onPress={() => photoPager.current?.scrollTo({ x: (photoPage + 1) * slideWidth, animated: true })}>
-              <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
-            </Pressable>
-          ) : null}
           <View style={styles.photoCounter} pointerEvents="none"><Text style={styles.multiText}>{photoPage + 1}/{images.length}</Text></View>
         </View>
       ) : cover ? (
@@ -434,9 +433,6 @@ const styles = StyleSheet.create({
   meta: { fontSize: 11, marginTop: 1 },
   letter: { backgroundColor: '#E1306C', alignItems: 'center', justifyContent: 'center' },
   photo: { width: '100%', aspectRatio: 4 / 5 },
-  photoArrow: { position: 'absolute', top: '45%', width: 44, height: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 22 },
-  photoArrowLeft: { left: 8 },
-  photoArrowRight: { right: 8 },
   photoCounter: { position: 'absolute', right: 10, top: 10, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 4, backgroundColor: 'rgba(0,0,0,0.55)' },
   multiBadge: {
     position: 'absolute',

@@ -12,6 +12,15 @@ const native = {
   useWindowDimensions: () => ({ width: 360, height: 800 }),
   StyleSheet: { create: value => value, hairlineWidth: 1, absoluteFill: {} },
 };
+const cached = [];
+const feedVideoState = {
+  isMutedGlobal: true,
+  rememberPost: post => cached.push(post),
+  toggleMute: () => { feedVideoState.isMutedGlobal = !feedVideoState.isMutedGlobal; },
+};
+const useFeedVideoStore = (selector) => selector(feedVideoState);
+useFeedVideoStore.getState = () => feedVideoState;
+const MuteButton = ({ muted, onPress, label }) => React.createElement('button', { 'aria-label': label, 'data-muted': String(muted), onClick: onPress });
 const js = ts.transpileModule(fs.readFileSync('components/feed/AiCharacterPostCard.tsx', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
 }).outputText;
@@ -20,7 +29,8 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === 'react' || id === 'react/jsx-runtime') return require(id);
   if (id === 'react-native') return native;
   if (id === '@react-navigation/native') return { useIsFocused: () => true };
-  if (id === '@/store/feedVideoStore') return { useFeedVideoStore: { getState: () => ({ rememberPost: post => cached.push(post) }) } };
+  if (id === '@/store/feedVideoStore') return { useFeedVideoStore };
+  if (id === '@/components/posts/MuteButton') return { MuteButton };
   if (id === '@expo/vector-icons') return { Ionicons: host('i') };
   if (id === 'expo-image') return { Image: host('div') };
   if (id === 'expo-video') return { useVideoPlayer: () => ({}), VideoView: host('div') };
@@ -43,11 +53,19 @@ assert.match(html, /aria-label="Like"/);
 assert.match(html, /aria-label="Save"/);
 const empty = renderToStaticMarkup(React.createElement(mod.exports.AiCharacterPostCard, { post: { ...post, body: ' ' }, author: character }));
 assert.equal(empty, '');
+const albumHtml = renderToStaticMarkup(React.createElement(mod.exports.AiCharacterPostCard, {
+  post: { ...post, id: 'album', media_urls: ['https://example.test/a.jpg', 'https://example.test/b.jpg'] }, author: character,
+}));
+assert.match(albumHtml, /1\/2/);
+assert.doesNotMatch(albumHtml, /Next photo|Previous photo/, 'carousel photos have no arrow buttons');
+const videoHtml = renderToStaticMarkup(React.createElement(mod.exports.AiCharacterPostCard, {
+  post: { ...post, id: 'clip', media_type: 'video', media_url: 'https://example.test/video.mp4' }, author: character,
+}));
+assert.match(videoHtml, /aria-label="Turn sound on"/, 'AI video cards have a sound button');
 // Exercise the real comment button handler for a text-only post.
 const updates = [];
 const requests = [];
 const routes = [];
-const cached = [];
 let failLike = false;
 const simulated = { exports: {} };
 const fakeJsx = (type, props) => ({ type, props: props ?? {} });
@@ -56,7 +74,8 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === 'react/jsx-runtime') return { jsx: fakeJsx, jsxs: fakeJsx };
   if (id === 'react-native') return native;
   if (id === '@react-navigation/native') return { useIsFocused: () => true };
-  if (id === '@/store/feedVideoStore') return { useFeedVideoStore: { getState: () => ({ rememberPost: post => cached.push(post) }) } };
+  if (id === '@/store/feedVideoStore') return { useFeedVideoStore };
+  if (id === '@/components/posts/MuteButton') return { MuteButton: ({ muted, onPress, label }) => ({ type: 'button', props: { accessibilityLabel: label, muted, onClick: onPress } }) };
   if (id === '@expo/vector-icons') return { Ionicons: host('i') };
   if (id === 'expo-image') return { Image: host('div') };
   if (id === 'expo-video') return { useVideoPlayer: () => ({}), VideoView: host('div') };
@@ -71,13 +90,32 @@ new Function('require', 'module', 'exports', js)((id) => {
 }, simulated, simulated.exports);
 function find(node, label) {
   if (!node || typeof node !== 'object') return undefined;
-  if (node.props?.accessibilityLabel === label) return node;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const match = find(child, label);
+      if (match) return match;
+    }
+    return undefined;
+  }
+  if (node.props?.accessibilityLabel === label || node.props?.label === label) return node;
   const children = node.props?.children;
   for (const child of Array.isArray(children) ? children : [children]) {
     const match = find(child, label);
     if (match) return match;
   }
 }
+function collect(node, predicate, found = []) {
+  if (!node || typeof node !== 'object') return found;
+  if (Array.isArray(node)) {
+    for (const child of node) collect(child, predicate, found);
+    return found;
+  }
+  if (predicate(node)) found.push(node);
+  const children = node.props?.children;
+  for (const child of Array.isArray(children) ? children : [children]) collect(child, predicate, found);
+  return found;
+}
+const videoMuted = tree => collect(tree, node => typeof node.type === 'function' && node.type.name === 'AiCharacterVideo')[0]?.props.muted;
 const tree = simulated.exports.AiCharacterPostCard({ post, author: character });
 find(tree, 'Comments').props.onPress();
 assert.deepEqual(updates, [true], 'existing character replies open in their sheet');
@@ -111,12 +149,21 @@ assert.deepEqual(routes, []);
     assert.ok(slide, `photo ${i + 1} is rendered`);
     assert.equal(slide.props.children.props.source.uri, photos[i]);
   }
-  assert.ok(find(album, 'Next photo'), 'multi-photo posts expose next control');
+  assert.equal(find(album, 'Next photo'), undefined, 'carousel has no next arrow button');
+  assert.equal(find(album, 'Previous photo'), undefined, 'carousel has no previous arrow button');
   await find(album, 'Photo 3 of 5 by Nova. Like photo').props.onPress();
   assert.deepEqual(requests.at(-1), ['like', 'photo', true], 'tapping a carousel photo still likes the post');
   find(photo, 'Comments').props.onPress();
   find(photo, 'Open nova').props.onPress();
-  const video = simulated.exports.AiCharacterPostCard({ post: { ...post, id: 'clip', media_type: 'video', media_url: 'https://example.test/video.mp4' }, author: character });
+  const videoPost = { ...post, id: 'clip', media_type: 'video', media_url: 'https://example.test/video.mp4' };
+  const video = simulated.exports.AiCharacterPostCard({ post: videoPost, author: character });
+  assert.equal(videoMuted(video), true, 'AI video starts muted like other feed videos');
+  find(video, 'Turn sound on').props.onPress();
+  assert.equal(feedVideoState.isMutedGlobal, false, 'the sound button turns feed sound on');
+  const loudVideo = simulated.exports.AiCharacterPostCard({ post: videoPost, author: character });
+  assert.equal(videoMuted(loudVideo), false, 'AI video plays sound when the feed sound is on');
+  find(loudVideo, 'Turn sound off').props.onPress();
+  assert.equal(feedVideoState.isMutedGlobal, true, 'the sound button turns feed sound off again');
   find(video, 'Video by Nova. Open Reel').props.onPress();
   assert.deepEqual(routes, ['/post/photo/comments', '/profile/nova', '/reel/clip']);
   assert.equal(cached[0].id, 'clip');

@@ -153,6 +153,9 @@ function initialComments(): Record<string, ReelComment[]> {
 /* Store                                                                      */
 /* -------------------------------------------------------------------------- */
 
+/** Each load gets a run id, so a slow answer for an old account cannot change newer state. */
+let loadRun = 0;
+
 export const useReelsStore = create<ReelsState>()((set, get) => ({
   reels: [],
   status: 'idle',
@@ -184,6 +187,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
       });
       return;
     }
+    const run = ++loadRun;
     const profile = useProfileStore.getState();
     const previousAccount = get().loadedFor;
     set({
@@ -194,7 +198,9 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
     const comments = initialComments();
     const savedIds = get().savedIds;
 
-    const background = await readBackgroundContent();
+    // A cache read must never keep the player on its loading spinner.
+    const background = await readBackgroundContent().catch(() => null);
+    if (run !== loadRun) return;
     const snapshot = freshSection(background?.reels);
     if (background && snapshot?.length && useProfileStore.getState().me === profile.me && !get().reels.length) {
       const items = snapshot.filter((reel) => !get().hiddenIds.includes(reel.id) && !get().pendingDeleteIds.includes(reel.id))
@@ -209,9 +215,14 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
     try {
       remote = await fetchReelPage(1, REELS_PAGE_SIZE);
     } catch {
+      if (run !== loadRun) return;
       const local = localReels().filter((reel) => !get().hiddenIds.includes(reel.id) && !get().pendingDeleteIds.includes(reel.id));
       if (useProfileStore.getState().me !== profile.me) {
-        if (get().loadedFor === profile.me) set({ status: 'idle', reels: [], loadedFor: null });
+        // The account changed while the request was in flight. Leave the loading
+        // state so the next load can run for the new account.
+        set(get().loadedFor === profile.me
+          ? { status: 'idle', reels: [], loadedFor: null }
+          : { status: 'idle' });
         return;
       }
       const previous = get();
@@ -225,8 +236,13 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
       return;
     }
 
+    if (run !== loadRun) return;
     if (useProfileStore.getState().me !== profile.me) {
-      if (get().loadedFor === profile.me) set({ status: 'idle', reels: [], loadedFor: null });
+      // The account changed while the request was in flight. Leave the loading
+      // state so the next load can run for the new account.
+      set(get().loadedFor === profile.me
+        ? { status: 'idle', reels: [], loadedFor: null }
+        : { status: 'idle' });
       return;
     }
 

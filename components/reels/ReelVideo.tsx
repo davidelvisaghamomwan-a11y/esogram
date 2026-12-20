@@ -237,22 +237,27 @@ export function ReelVideo({
   }, [playingActive, paused, muted, player, onAutoplayBlocked]);
 
   // Progress bar. The player has no event for "time changed", so poll while the
-  // reel is on screen; 0.2 s is smooth for a 2-pixel line.
+  // reel is on screen; 0.2 s is smooth for a 2-pixel line. The parent passes a
+  // new callback on each render, so keep it in a ref: a changed callback must
+  // not restart the timer and set state again on every render.
+  const progressCallback = useRef(onProgress);
+  progressCallback.current = onProgress;
   useEffect(() => {
-    if (!onProgress) return;
     const tick = () => {
+      const report = progressCallback.current;
+      if (!report) return;
       const duration = Number(player.duration) || 0;
       if (!playingActive || duration <= 0) {
-        if (!playingActive) onProgress(0);
+        if (!playingActive) report(0);
         return;
       }
       const current = Number(player.currentTime) || 0;
-      onProgress(Math.min(1, Math.max(0, current / duration)));
+      report(Math.min(1, Math.max(0, current / duration)));
     };
     tick();
     const timer = setInterval(tick, 200);
     return () => clearInterval(timer);
-  }, [playingActive, player, onProgress]);
+  }, [playingActive, player]);
 
   // The first `play()` can arrive before the source is ready, so once the
   // player reports ready the visible reel starts itself.

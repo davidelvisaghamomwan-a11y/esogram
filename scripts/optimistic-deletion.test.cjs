@@ -55,6 +55,9 @@ const { useFilterStore: filters } = load('store/filterStore.ts', {
   assert.deepEqual(profile.getState().posts, [{ id: 'one' }]);
   assert.deepEqual(profile.getState().savedPostIds, ['one']);
   assert.deepEqual(profile.getState().archivePosts, [{ id: 'one' }]);
+  const customCalls = [];
+  assert.equal(await deletePostOptimistically('two', async (id) => { customCalls.push(id); }), true);
+  assert.deepEqual(customCalls, ['two'], 'staff AI removal uses the supplied remover');
 
   const failing = highlights.getState().remove('failed-highlight');
   assert.deepEqual(highlights.getState().hiddenIds, ['failed-highlight']);

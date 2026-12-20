@@ -28,6 +28,7 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -35,6 +36,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useStoryStore } from '@/store/storyStore';
+import MediaGalleryPicker from '../components/MediaGalleryPicker';
 import type { RootStackScreenProps } from '../navigation/types';
 import { SAFE_ZONE, colors, radius, TOUCH } from '../theme';
 import type { CreateMode, MediaAsset } from '../types/create';
@@ -126,6 +128,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [countdown, setCountdown] = useState<number | null>(null);
   const [canvasMedia, setCanvasMedia] = useState<CanvasMedia | null>(null);
   const [galleryUri, setGalleryUri] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
 
   const cameraRef = useRef<CameraView>(null);
@@ -354,8 +357,51 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
 
   /* ------------------------------- Canvas --------------------------------- */
 
+  /** Puts picked gallery items on the canvas: one item previews, many open the editor. */
+  const applyPickedAssets = (picked: MediaAsset[]) => {
+    if (picked.length === 0) return;
+    setPickerOpen(false);
+    const hasVideo = picked.some((asset) => asset.type === 'video');
+    const hasPhoto = picked.some((asset) => asset.type !== 'video');
+    if (hasVideo && hasPhoto) {
+      setHint('Choose only photos or only videos.');
+      return;
+    }
+    if (picked.length > 1) {
+      setGalleryUri(picked[0].uri);
+      navigation.replace('Editor', {
+        assets: picked,
+        type: hasVideo ? 'reel' : 'post',
+        direct: true,
+      });
+      return;
+    }
+    const asset = picked[0];
+    setCanvasMedia({
+      uri: asset.uri,
+      type: asset.type,
+      width: asset.width || 1080,
+      height: asset.height || 1920,
+      duration: asset.duration,
+      isLog: false,
+    });
+    setGalleryUri(asset.uri);
+    setHint(null);
+  };
+
+  /** Keeps a multiple pick to photos only or videos only. */
+  const validatePick = (picked: MediaAsset[]): string | null => {
+    const hasVideo = picked.some((asset) => asset.type === 'video');
+    const hasPhoto = picked.some((asset) => asset.type !== 'video');
+    return hasVideo && hasPhoto ? 'Choose only photos or only videos.' : null;
+  };
+
   /** Picks photos or videos. Post can pick up to 10 photos for a carousel. */
   const openGallery = async () => {
+    if (Platform.OS !== 'web') {
+      setPickerOpen(true);
+      return;
+    }
     const multiple = cameraMode === 'Post';
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -366,43 +412,18 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         orderedSelection: multiple,
       });
       if (result.canceled || !result.assets?.length) return;
-      const assets = result.assets;
-      const hasVideo = assets.some((asset) => asset.type === 'video');
-      const hasPhoto = assets.some((asset) => asset.type !== 'video');
-      if (assets.length > 1) {
-        if (hasVideo && hasPhoto) {
-          setHint('Choose only photos or only videos.');
-          return;
-        }
-        const pickedAssets: MediaAsset[] = assets.map((asset, index) => ({
+      applyPickedAssets(
+        result.assets.map((asset, index) => ({
           id: `camera-${Date.now()}-${index}`,
           uri: asset.uri,
-          type: hasVideo ? 'video' : 'photo',
+          type: asset.type === 'video' ? 'video' : 'photo',
           width: asset.width || 1080,
           height: asset.height || 1920,
           duration: Math.max(0, (asset.duration ?? 0) / 1000),
           creationTime: Date.now(),
           isLog: false,
-        }));
-        navigation.replace('Editor', {
-          assets: pickedAssets,
-          type: hasVideo ? 'reel' : 'post',
-          direct: true,
-        });
-        return;
-      }
-      const asset = assets[0];
-      const picked: CanvasMedia = {
-        uri: asset.uri,
-        type: asset.type === 'video' ? 'video' : 'photo',
-        width: asset.width || 1080,
-        height: asset.height || 1920,
-        duration: Math.max(0, (asset.duration ?? 0) / 1000),
-        isLog: false,
-      };
-      setCanvasMedia(picked);
-      setGalleryUri(asset.uri);
-      setHint(null);
+        }))
+      );
     } catch {
       setHint('Could not open your gallery. Try again.');
     }
@@ -500,6 +521,18 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           <Text style={styles.permCancelText}>Not now</Text>
         </TouchableOpacity>
       </View>
+    );
+  }
+
+  if (pickerOpen) {
+    return (
+      <MediaGalleryPicker
+        allowMultiple={cameraMode === 'Post'}
+        maxSelect={10}
+        onClose={() => setPickerOpen(false)}
+        onPick={applyPickedAssets}
+        validate={validatePick}
+      />
     );
   }
 
