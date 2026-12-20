@@ -1,7 +1,7 @@
 import { ensurePostAudio } from './post-audio.js';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
-import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
+import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn, creatorEarnings, withdrawCreatorEarnings } from './creator-payouts.js';
 import { createAdRewardSession, getAdRewardSession, handleAdMobSsv } from './ad-rewards.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
@@ -201,6 +201,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS live_history (id TEXT PRIMARY KEY, live_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL, duration_seconds INTEGER NOT NULL DEFAULT 0, viewers_count INTEGER NOT NULL DEFAULT 0, peak_viewers INTEGER NOT NULL DEFAULT 0, comments_count INTEGER NOT NULL DEFAULT 0, gifts_count INTEGER NOT NULL DEFAULT 0, gifts_coins INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, replay_url TEXT)`,
   `CREATE TABLE IF NOT EXISTS creator_payout_accounts (user_id TEXT PRIMARY KEY, stripe_account_id TEXT NOT NULL UNIQUE, country TEXT NOT NULL, details_submitted INTEGER NOT NULL DEFAULT 0, charges_enabled INTEGER NOT NULL DEFAULT 0, payouts_enabled INTEGER NOT NULL DEFAULT 0, requirements_due_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_creator_payout_accounts_stripe ON creator_payout_accounts (stripe_account_id)`,
+  `CREATE TABLE IF NOT EXISTS creator_earnings (id TEXT PRIMARY KEY, creator_id TEXT NOT NULL, gift_send_id TEXT NOT NULL UNIQUE, post_id TEXT NOT NULL, coins INTEGER NOT NULL, gross_usd_cents INTEGER NOT NULL, creator_usd_cents INTEGER NOT NULL, platform_fee_usd_cents INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', available_at TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_creator_earnings_creator_status ON creator_earnings(creator_id,status,available_at)`,
+  `CREATE TABLE IF NOT EXISTS creator_payouts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, amount_usd_cents INTEGER NOT NULL, transfer_amount INTEGER NOT NULL, currency TEXT NOT NULL, fx_rate REAL NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'pending', idempotency_key TEXT NOT NULL UNIQUE, stripe_transfer_id TEXT UNIQUE, failure_code TEXT, created_at TEXT NOT NULL, completed_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_creator_payouts_user ON creator_payouts(user_id,created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS coin_purchases (id TEXT PRIMARY KEY, stripe_session_id TEXT NOT NULL UNIQUE, stripe_payment_intent TEXT, user_id TEXT NOT NULL, package_id TEXT NOT NULL, coins INTEGER NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS platform_reports (id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL, target_user_id TEXT, content_type TEXT NOT NULL, content_id TEXT, reason TEXT NOT NULL, details TEXT, status TEXT NOT NULL DEFAULT 'open', priority TEXT NOT NULL DEFAULT 'normal', assigned_to TEXT, resolution TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_platform_reports_status ON platform_reports (status, created_at DESC)`,
@@ -5362,6 +5366,7 @@ async function giftSend(request, env) {
 
   let receiverId = null;
   let hostShare = 0;
+  let isReelGift = false;
   if (liveId) {
     const live = await one(env, 'SELECT id, owner_id FROM live_sessions WHERE id = ?', liveId);
     if (!live) throw new HttpError(404, 'not_found', 'No live session found');
@@ -5377,8 +5382,10 @@ async function giftSend(request, env) {
     );
     receiverId = peer?.user_id ?? null;
   } else if (postId) {
-    const post = await one(env, 'SELECT user_id FROM posts WHERE id = ?', postId);
-    receiverId = post?.user_id ?? null;
+    const post = await one(env, 'SELECT user_id, media_type FROM posts WHERE id = ?', postId);
+    if (!post) throw new HttpError(404, 'not_found', 'Post or Reel not found');
+    receiverId = post.user_id;
+    isReelGift = String(post.media_type).toLowerCase() === 'video';
   }
 
   // A gift must go to someone else. Never charge coins for your own post,
@@ -5421,6 +5428,19 @@ async function giftSend(request, env) {
     body.message ? String(body.message).slice(0, 200) : null,
     createdAt
   );
+
+  // Reel gifts create a separate USD creator-earnings ledger entry.
+  // 1 coin = $0.01 and creators receive 70%; AdMob reward points never enter this wallet.
+  if (isReelGift && receiverId) {
+    const creatorCents = Math.floor(gift.coins * 0.7);
+    const platformCents = gift.coins - creatorCents;
+    const availableAt = new Date(Date.parse(createdAt) + 7 * 24 * 60 * 60 * 1000).toISOString();
+    await run(
+      env,
+      "INSERT OR IGNORE INTO creator_earnings (id,creator_id,gift_send_id,post_id,coins,gross_usd_cents,creator_usd_cents,platform_fee_usd_cents,status,available_at,created_at) VALUES (?,?,?,?,?,?,?,?, 'pending',?,?)",
+      crypto.randomUUID(), receiverId, id, postId, gift.coins, gift.coins, creatorCents, platformCents, availableAt, createdAt
+    );
+  }
 
   if (liveId) {
     await run(
@@ -6267,6 +6287,16 @@ async function creatorPayoutStatusRoute(request, env) {
 async function creatorPayoutOnboardingRoute(request, env) {
   const user = await requireUser(request, env);
   return createCreatorPayoutOnboarding(request, env, user);
+}
+
+async function creatorEarningsRoute(request, env) {
+  const user = await requireUser(request, env);
+  return creatorEarnings(request, env, user);
+}
+
+async function creatorWithdrawRoute(request, env) {
+  const user = await requireUser(request, env);
+  return withdrawCreatorEarnings(request, env, user);
 }
 
 async function createCoinCheckoutRoute(request, env) {
@@ -10987,6 +11017,8 @@ const ROUTES = [
   ['POST', /^\/api\/translate$/, translateText],
   ['POST', /^\/api\/translate\/batch$/, translateTextBatch],
 
+  ['GET', /^\/api\/creator\/earnings$/, creatorEarningsRoute],
+  ['POST', /^\/api\/creator\/payouts\/withdraw$/, creatorWithdrawRoute],
   ['GET', /^\/api\/creator\/payouts$/, creatorPayoutStatusRoute],
   ['POST', /^\/api\/creator\/payouts\/onboarding$/, creatorPayoutOnboardingRoute],
   ['GET', /^\/api\/creator\/payouts\/return$/, creatorPayoutReturn],
