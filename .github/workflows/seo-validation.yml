@@ -29,6 +29,10 @@ on:
       - 'package-lock.json'
       - '.github/workflows/seo-validation.yml'
 
+concurrency:
+  group: seo-validation-${{ github.event_name == 'pull_request' && github.ref || format('main-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
