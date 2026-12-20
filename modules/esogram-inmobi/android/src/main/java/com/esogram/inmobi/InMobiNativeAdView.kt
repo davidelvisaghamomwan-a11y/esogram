@@ -14,14 +14,10 @@ import com.inmobi.ads.AdMetaInfo
 import com.inmobi.ads.InMobiAdRequestStatus
 import com.inmobi.ads.InMobiNative
 import com.inmobi.media.ads.nativeAd.InMobiNativeViewData
-import com.inmobi.ads.InMobiSdk
 import com.inmobi.ads.listeners.NativeAdEventListener
-import com.inmobi.sdk.SdkInitializationListener
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import expo.modules.kotlin.viewevent.EventDispatcher
-import com.inmobi.sdk.InMobiSdk
-import com.inmobi.sdk.SdkInitializationListener
 
 class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   var accountId: String = ""
@@ -67,7 +63,7 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
     if (initializing) return
     initializing = true
     post {
-      InMobiSdk.init(context.applicationContext, accountId, null, SdkInitializationListener { error ->
+      InMobiSdkInitializer.initialize(context.applicationContext, accountId) { error ->
         initializing = false
         if (error != null) {
           requested = false
@@ -76,7 +72,7 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
           initialized = true
           loadAd()
         }
-      })
+      }
     }
   }
 
@@ -134,5 +130,35 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
     nativeAd = null
     requested = false
     super.onDetachedFromWindow()
+  }
+}
+
+private object InMobiSdkInitializer {
+  private var initializedAccountId: String? = null
+  private var initializingAccountId: String? = null
+  private val waiting = mutableListOf<(Error?) -> Unit>()
+
+  fun initialize(context: Context, accountId: String, callback: (Error?) -> Unit) {
+    if (initializedAccountId == accountId) {
+      callback(null)
+      return
+    }
+    if (initializedAccountId != null && initializedAccountId != accountId) {
+      callback(IllegalStateException("InMobi SDK is already initialized with another account ID"))
+      return
+    }
+    if (initializingAccountId == accountId) {
+      waiting.add(callback)
+      return
+    }
+    initializingAccountId = accountId
+    waiting.add(callback)
+    InMobiSdk.init(context, accountId, null, SdkInitializationListener { error ->
+      if (error == null) initializedAccountId = accountId
+      initializingAccountId = null
+      val callbacks = waiting.toList()
+      waiting.clear()
+      callbacks.forEach { it(error) }
+    })
   }
 }
