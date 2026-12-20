@@ -22,3 +22,6 @@ DEEPGRAM_API_KEY=your_deepgram_api_key
 STRIPE_CONNECT_MODE=test
 # Never set true until Stripe approves live platform and payout eligibility.
 CREATOR_LIVE_PAYOUTS_ENABLED=false
+
+# Creator cash credits stay disabled until a real Google report reconciles to a finalized statement.
+CREATOR_AD_REVENUE_CREDITS_ENABLED=false
