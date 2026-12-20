@@ -48,6 +48,7 @@ import { useGiftStore } from '@/store/giftStore';
 import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 import { reelFromFeedPost, type Reel } from '@/lib/reels';
+import { orderReels } from '@/lib/exploreViewer';
 import { cacheVideo, hydrateVideoCache } from '@/lib/videoCache';
 import { shouldPrepareReel, watchedReelCacheUrl } from '@/lib/media/reelPlayback';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
@@ -178,7 +179,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const followUser = useFollowStore((state) => state.followUser);
 
   const allReels = useReelsStore((state) => state.reels);
-  const cachedPost = useFeedVideoStore((state) => state.cachedPosts[initialReelId ?? '']);
+  const cachedPosts = useFeedVideoStore((state) => state.cachedPosts);
+  const cachedPost = cachedPosts[initialReelId ?? ''];
   const initialReel = useMemo(
     () => cachedPost?.media.some((media) => media.type === 'video') ? reelFromFeedPost(cachedPost) : null,
     [cachedPost]
@@ -229,15 +231,29 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     return reels.filter((reel) => reel.username === me || followed.includes(reel.username));
   }, [mode, reels, followingMap, me]);
 
-  // Explore hands over its wall order: those reels, in that order.
+  // Explore hands over its wall order: those reels, in that order. Reels from
+  // the grid that are not in the main Reels store are built from the video
+  // posts the grid cached, so swiping through Search never jumps to an
+  // unrelated feed.
   const list = useMemo(() => {
     if (!reelOrder?.length) return visibleReels;
-    const byId = new Map(visibleReels.map((reel) => [reel.id, reel]));
-    const ordered = reelOrder
-      .map((id) => byId.get(id))
-      .filter((reel): reel is Reel => Boolean(reel));
-    return ordered.length ? ordered : visibleReels;
-  }, [visibleReels, reelOrder]);
+    const followed = followingMap[me] ?? [];
+    return orderReels<Reel>({
+      visible: visibleReels,
+      order: reelOrder,
+      cachedPosts,
+      getId: (reel) => reel.id,
+      toReel: reelFromFeedPost,
+      canShow: (post) => {
+        const username = post.author.username;
+        if (blockedUsers.includes(username)) return false;
+        const author = profileUsers[username];
+        if (author?.isPrivate && username !== me && !followed.includes(username)) return false;
+        if (mode === 'following' && username !== me && !followed.includes(username)) return false;
+        return true;
+      },
+    });
+  }, [visibleReels, reelOrder, cachedPosts, blockedUsers, profileUsers, followingMap, me, mode]);
 
   // Ads that the user has not hidden or muted. A page with no paid ad shows the
   // house fallback, so the pager layout stays stable when ads load late.

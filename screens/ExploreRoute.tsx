@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchDiscoveryExplore, searchDiscovery } from '@/lib/api';
-import { feedPostFromRow, type PostRow } from '@/lib/feed';
+import { exploreOpenPath } from '@/lib/exploreViewer';
+import { feedPostFromRow, type FeedPost, type PostRow } from '@/lib/feed';
 import { ExploreScreen, type ExploreSearchResponse } from '@/screens/DiscoveryExploreScreen';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useSearchStore } from '@/store/searchStore';
@@ -22,10 +23,15 @@ export function postToExploreTile(row: PostRow): ExplorePost {
   };
 }
 
-export function openExplorePost(tile: ExplorePost) {
-  if (tile.post) useFeedVideoStore.getState().rememberPost(tile.post);
-  const id = encodeURIComponent(tile.id);
-  go(tile.isReel ? `/reel/${id}?source=explore` : `/post/${id}?from=explore`);
+export function openExplorePost(tile: ExplorePost, tiles: ExplorePost[] = []) {
+  const list = tiles.length ? tiles : [tile];
+  const posts = list
+    .map((item) => item.post)
+    .filter((item): item is FeedPost => Boolean(item));
+  // Cache the whole grid page, so the photo viewer and the Reels player can
+  // page through every tile in grid order, across profiles.
+  if (posts.length) useFeedVideoStore.getState().rememberPosts(posts);
+  go(exploreOpenPath(tile, list));
 }
 
 async function search(query: string): Promise<ExploreSearchResponse> {
@@ -85,7 +91,7 @@ export function ExploreRoute({ initialQuery = '' }: { initialQuery?: string }) {
     onRefresh={() => void refresh()}
     onBack={() => goBack('/home')}
     onBrowse={() => go('/explore/browse')}
-    onOpenPost={openExplorePost}
+    onOpenPost={(tile) => openExplorePost(tile, posts)}
     onOpenTag={(tag) => void openTag(tag)}
     onOpenAccount={(name) => go(`/profile/${encodeURIComponent(name)}`)}
     search={search}

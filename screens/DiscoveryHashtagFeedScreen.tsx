@@ -15,7 +15,7 @@ export function HashtagFeedScreen({ hashtagName, load, onBack, onOpenPost }: {
   hashtagName: string;
   load: (tag: string, tab: HashtagFeedTab) => Promise<ExplorePost[]>;
   onBack: () => void;
-  onOpenPost: (post: ExplorePost) => void;
+  onOpenPost: (post: ExplorePost, order: ExplorePost[]) => void;
 }) {
   const theme = useTheme();
   const fontsLoaded = true; // Shared fonts are loaded by the root navigator.
@@ -61,7 +61,7 @@ export function HashtagFeedScreen({ hashtagName, load, onBack, onOpenPost }: {
   </View>;
 
   return <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: theme.background }]}>
-    <ExploreGrid posts={posts} onPress={onOpenPost} header={header} empty={loading ? <ActivityIndicator color={theme.accent} style={styles.empty} /> : <Text style={[styles.emptyText, { color: theme.textMuted }]}>{error || 'No posts found.'}</Text>} />
+    <ExploreGrid posts={posts} onPress={(post) => onOpenPost(post, posts)} header={header} empty={loading ? <ActivityIndicator color={theme.accent} style={styles.empty} /> : <Text style={[styles.emptyText, { color: theme.textMuted }]}>{error || 'No posts found.'}</Text>} />
   </SafeAreaView>;
 }
 

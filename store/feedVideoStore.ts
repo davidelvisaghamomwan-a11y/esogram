@@ -38,6 +38,8 @@ type FeedVideoState = {
   setDataSaver: (value: boolean) => void;
   setShowVideoHeaderOverlay: (value: boolean) => void;
   rememberPost: (post: FeedPost) => void;
+  /** Stores a whole grid page in one update, for the viewers opened from it. */
+  rememberPosts: (posts: FeedPost[]) => void;
   hydrate: () => Promise<void>;
   reset: () => void;
 };
@@ -100,6 +102,20 @@ export const useFeedVideoStore = create<FeedVideoState>((set, get) => ({
         ? state
         : { cachedPosts: { ...state.cachedPosts, [post.id]: post } }
     );
+  },
+
+  rememberPosts: (posts) => {
+    if (!posts.length) return;
+    set((state) => {
+      let changed = false;
+      const cachedPosts = { ...state.cachedPosts };
+      for (const post of posts) {
+        if (cachedPosts[post.id] === post) continue;
+        cachedPosts[post.id] = post;
+        changed = true;
+      }
+      return changed ? { cachedPosts } : state;
+    });
   },
 
   hydrate: async () => {

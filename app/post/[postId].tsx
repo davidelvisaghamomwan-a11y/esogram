@@ -31,9 +31,11 @@ import { useBlockedStore } from '@/store/blockedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedStore } from '@/store/feedStore';
 import { loadHomeFeed } from '@/lib/feed';
+import { orderPhotoPosts } from '@/lib/exploreViewer';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { showDeleteError } from '@/utils/deleteError';
 import { FeedPhotoDetail } from '@/components/posts/FeedPhotoDetail';
+import { ExplorePhotoViewer } from '@/components/explore/ExplorePhotoViewer';
 import { ZoomablePhoto } from '@/components/posts/ZoomablePhoto';
 import { usePrivateStore } from '@/store/privateStore';
 import { useStaffStore } from '@/store/staffStore';
@@ -47,7 +49,7 @@ import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { go, goBack } from '@/utils/navigation';
 
 export default function PostDetailScreen() {
-  const { postId: rawId, from } = useLocalSearchParams<{ postId?: string; from?: string }>();
+  const { postId: rawId, from, order } = useLocalSearchParams<{ postId?: string; from?: string; order?: string }>();
   const postId = typeof rawId === 'string' ? rawId : '';
   // Explore opens a post with ?from=explore, so the header names the way back.
   const source = from === 'explore' ? 'From Explore' : undefined;
@@ -68,8 +70,16 @@ export default function PostDetailScreen() {
   const blockedEntries = useBlockedStore((state) => state.entries);
   const blockedByOthers = useBlockedStore((state) => state.hasBlockedMe);
   const cachedVideo = useFeedVideoStore((state) => state.cachedPosts[postId] ?? null);
+  const cachedPosts = useFeedVideoStore((state) => state.cachedPosts);
   const rememberPost = useFeedVideoStore((state) => state.rememberPost);
   const [feedLoading, setFeedLoading] = useState(false);
+  // Search/Explore passes the grid's photo order, so the tapped photo opens in
+  // the vertical photo viewer and swipes through the grid's photos in order.
+  const orderParam = typeof order === 'string' ? order : '';
+  const photoPager = useMemo(
+    () => orderPhotoPosts(cachedPosts, orderParam ? orderParam.split(',').filter(Boolean) : undefined, postId),
+    [cachedPosts, orderParam, postId]
+  );
 
   const post = useMemo(() => posts.find((item) => item.id === postId), [posts, postId]);
   const author = post ? users[post.username] : undefined;
@@ -116,6 +126,18 @@ export default function PostDetailScreen() {
       alive = false;
     };
   }, [cachedVideo, post, postId, rememberPost]);
+
+  // A Search/Explore photo opens the viewer at that post before any other
+  // branch, so a grid photo always pages through the grid's photos.
+  if (photoPager.index >= 0) {
+    return (
+      <ExplorePhotoViewer
+        posts={photoPager.posts}
+        initialIndex={photoPager.index}
+        onBack={() => goBack('/explore')}
+      />
+    );
+  }
 
   if (feedLoading && !post && !cachedVideo) {
     return (

@@ -109,6 +109,8 @@ function PostsGrid({ posts }: { posts: ExploreTile[] }) {
   const size = (Math.min(width, contentMax) - 2) / 3;
   const rows: ExploreTile[][] = [];
   for (let index = 0; index < posts.length; index += 3) rows.push(posts.slice(index, index + 3));
+  const reelOrder = posts.filter((tile) => tile.reelId).map((tile) => tile.reelId!);
+  const reelOrderQuery = reelOrder.length ? `&order=${reelOrder.join(',')}` : '';
 
   return (
     <View>
@@ -121,7 +123,7 @@ function PostsGrid({ posts }: { posts: ExploreTile[] }) {
               size={size}
               onPress={() =>
                 tile.reelId
-                  ? go(`/reel/${tile.reelId}?source=explore`)
+                  ? go(`/reel/${tile.reelId}?source=explore${reelOrderQuery}`)
                   : go(`/post/${tile.postId}?from=explore`)
               }
             />

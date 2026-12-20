@@ -32,7 +32,7 @@ export function PlaceFeedScreen({ locationId }: { locationId: string }) {
     <Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>{place?.name ?? 'Place'}</Text><View style={styles.back} />
   </View>{place ? <Text style={[styles.address, { color: theme.textMuted }]}>{[place.address, place.city, place.country].filter(Boolean).filter((value, index, values) => values.indexOf(value) === index).join(' · ')}</Text> : null}</View>;
   return <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: theme.background }]}>
-    <ExploreGrid posts={posts} onPress={openExplorePost} header={header} empty={loading ? <ActivityIndicator color={theme.accent} style={styles.empty} /> : <Text style={[styles.empty, { color: theme.textMuted }]}>{error || 'No posts at this place yet.'}</Text>} />
+    <ExploreGrid posts={posts} onPress={(post) => openExplorePost(post, posts)} header={header} empty={loading ? <ActivityIndicator color={theme.accent} style={styles.empty} /> : <Text style={[styles.empty, { color: theme.textMuted }]}>{error || 'No posts at this place yet.'}</Text>} />
   </SafeAreaView>;
 }
 const styles = StyleSheet.create({ screen: { flex: 1 }, header: { flexDirection: 'row', alignItems: 'center', minHeight: 56 }, back: { width: 48, alignItems: 'center' }, title: { flex: 1, textAlign: 'center', fontSize: 22, fontWeight: '700' }, address: { textAlign: 'center', marginBottom: 20, marginHorizontal: 16 }, empty: { textAlign: 'center', marginTop: 32 } });

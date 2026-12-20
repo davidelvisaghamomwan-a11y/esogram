@@ -5,7 +5,8 @@ import { FollowedHashtagsList } from '@/components/FollowedHashtagsList';
 import { HashtagFollowButton } from '@/components/HashtagFollowButton';
 import { Sheet, ListRow } from '@/components/profile/ui';
 import { loadFollowedHashtags, loadHashtag, setHashtagFollow, setHashtagMuted, type HashtagFeed } from '@/lib/hashtagApi';
-import { toImageSource, type PostRow } from '@/lib/feed';
+import { toImageSource, feedPostFromRow, type PostRow } from '@/lib/feed';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useTheme } from '@/lib/theme';
 import { auth } from '@/lib/firebase';
 import { useProfileStore } from '@/store/profileStore';
@@ -48,7 +49,7 @@ export function HashtagFeedScreen() {
   const posts = (feed?.posts ?? []).filter((post) => tab !== 'reels' || post.media_type === 'video');
   const renderPost = ({ item }: { item: PostRow }) => {
     const source = item.media_type === 'video' ? item.poster_url : item.thumb_url || item.image_url;
-    return <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Open post by ${item.username}`} onPress={() => { if (!useSearchStore.getState().paused) void saveRecentSearch(auth?.currentUser?.uid ?? me, { id:tag, type:'hashtag', name:tag, hashtagName:tag, timestamp:Date.now() }).catch(() => {}); go(`/post/${encodeURIComponent(item.id)}?from=explore`); }} style={[styles.tile, { width: (width - 4) / 3, backgroundColor: theme.skeleton }]}>{source ? <Image source={toImageSource(source)} style={styles.image} /> : <Text style={{ color: theme.textMuted }}>▶</Text>}</TouchableOpacity>;
+    return <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Open post by ${item.username}`} onPress={() => { if (!useSearchStore.getState().paused) void saveRecentSearch(auth?.currentUser?.uid ?? me, { id:tag, type:'hashtag', name:tag, hashtagName:tag, timestamp:Date.now() }).catch(() => {}); if (item.media_type === 'video') { useFeedVideoStore.getState().rememberPost(feedPostFromRow(item)); go(`/reel/${encodeURIComponent(item.id)}?source=explore`); return; } go(`/post/${encodeURIComponent(item.id)}?from=explore`); }} style={[styles.tile, { width: (width - 4) / 3, backgroundColor: theme.skeleton }]}>{source ? <Image source={toImageSource(source)} style={styles.image} /> : <Text style={{ color: theme.textMuted }}>▶</Text>}</TouchableOpacity>;
   };
   return <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
     <View style={styles.nav}><TouchableOpacity accessibilityRole="button" accessibilityLabel="Back" onPress={() => goBack('/explore')}><Text style={[styles.back, { color: theme.text }]}>‹</Text></TouchableOpacity><Text numberOfLines={1} style={[styles.heading, { color: theme.text }]}>#{tag}</Text><TouchableOpacity accessibilityRole="button" accessibilityLabel="Share hashtag" onPress={() => void Share.share({ message: `https://esogram.app/explore/tags/${encodeURIComponent(tag)}` }).catch(() => {})}><Text style={[styles.more, { color: theme.text }]}>•••</Text></TouchableOpacity></View>
