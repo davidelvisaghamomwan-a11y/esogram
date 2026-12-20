@@ -761,6 +761,7 @@ CREATE TABLE IF NOT EXISTS ad_impressions (
 CREATE INDEX IF NOT EXISTS idx_ad_impressions_user ON ad_impressions(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ad_impressions_placement ON ad_impressions(placement, created_at DESC);
 CREATE TABLE IF NOT EXISTS user_coins (
+CREATE TABLE IF NOT EXISTS coin_wallet_migrations (user_id TEXT PRIMARY KEY, migrated_at TEXT NOT NULL);
   user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, total_earned INTEGER NOT NULL DEFAULT 0,
   total_spent INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
 );
