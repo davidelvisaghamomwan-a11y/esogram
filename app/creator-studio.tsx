@@ -123,6 +123,7 @@ export default function CreatorStudioScreen() {
             </>
           ) : (
             <>
+              {payout?.requires_reconnect ? <Text style={[styles.infoText, { color: theme.textMuted }]}>Your previous Stripe account belongs to a different Stripe mode or is no longer available. Create a new connected account to continue.</Text> : null}
               <Text style={[styles.infoText, { color: theme.textMuted }]}>Set up a Stripe Express account to receive eligible Reel gift earnings. Enter the country where you are legally resident or registered.</Text>
               <TextInput value={country} onChangeText={(value) => setCountry(value.toUpperCase().slice(0, 2))}
                 autoCapitalize="characters" autoCorrect={false} maxLength={2} placeholder="Country code (e.g. IT)"
