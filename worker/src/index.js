@@ -7551,8 +7551,8 @@ async function adConfigRoute(request, env) {
       interstitialMinGapMs: 3 * 60 * 1000,
     },
     rewards: [
-      { type: 'COINS', amount: 50, label: '+50 Coins', unit: 'rewardedCoins' },
-      { type: 'AI_GENERATION', amount: 1, label: '+1 AI Generation', unit: 'rewardedAI' },
+      { type: 'COINS', amount: 50, label: '+50 Reward points', unit: 'rewardedCoins' },
+      { type: 'AI_GENERATION', amount: 1, label: '+1 AI credit', unit: 'rewardedAI' },
     ],
     dailyRewardLimit: AD_DAILY_REWARD_LIMIT,
   });
