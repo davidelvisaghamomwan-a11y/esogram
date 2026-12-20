@@ -176,7 +176,7 @@ export default function EarningsScreen() {
             // The post a gift paid for, so the creator knows what earned it.
             const source =
               gift.postType === 'video'
-                ? 'Gift on video'
+                ? 'Gift on Reel'
                 : gift.postType === 'photo'
                   ? 'Gift on photo'
                   : gift.postType === 'profile'
@@ -185,6 +185,7 @@ export default function EarningsScreen() {
             const avatar = gift.postThumbnail || senderAvatar;
             const creatorCoins = Math.floor(gift.priceCoins * RECEIVER_SHARE);
             const creatorUsd = (creatorCoins * COIN_VALUE_USD).toFixed(2);
+            const cashEarning = gift.postType === 'video';
             return (
               <Pressable
                 key={gift.id}
@@ -207,7 +208,7 @@ export default function EarningsScreen() {
                   </Text>
                 </View>
                 <Text style={[styles.amount, { color: theme.closeFriend }]}>
-                  +${creatorUsd} · {creatorCoins.toLocaleString()} coins
+                  +{cashEarning ? `${creatorUsd}` : `${creatorCoins.toLocaleString()} coins`}
                 </Text>
               </Pressable>
             );
