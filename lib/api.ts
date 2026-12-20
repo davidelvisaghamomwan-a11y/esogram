@@ -1485,8 +1485,10 @@ export type CreatorEarningsSummary = {
   currency: 'eur';
   available_cents: number;
   lifetime_earned_cents: number;
+  balances: Array<{ currency: string; available_minor: number; lifetime_earned_minor: number }>;
   entries: Array<{ id: string; amount_cents: number; currency: string; entry_type: string; source_type: string; status: string; created_at: string }>;
   cash_earnings_enabled: boolean;
+  withdrawals_enabled: boolean;
   message: string;
 };
 
