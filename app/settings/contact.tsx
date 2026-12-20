@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { apiRequest } from '@/lib/api';
 import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SettingsButton, SettingsGroup, SettingsNote, SettingsScreen } from '@/components/settings/ui';
@@ -10,7 +10,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { auth } from '@/lib/firebase';
 
 const SUPPORT_EMAIL = 'esogramsupportapp@gmail.com';
-type SupportReply = { id: string; message: string; created_at: string };
+type SupportReply = { id: string; message: string; created_at: string; sender_role: 'user' | 'moderator' };
 type SupportTicket = { id: string; topic: string; message: string; status: string; created_at: string; replies: SupportReply[] };
 
 export default function ContactUsScreen() {
