@@ -63,7 +63,7 @@ async function repliesFor(env, ids) {
   if (!ids.length) return [];
   const placeholders = ids.map(() => '?').join(',');
   return all(env, `SELECT r.id,r.report_id,r.sender_id,r.sender_role,r.message,r.created_at,
-      u.username,u.display_name
+      u.username,u.username AS moderator_username,u.display_name
     FROM support_replies r LEFT JOIN users u ON u.id=r.sender_id
     WHERE r.report_id IN (${placeholders})
     ORDER BY r.created_at ASC`, ...ids);
@@ -112,8 +112,8 @@ async function moderationSupport(request, env, ctx) {
   if (auth.response) return auth.response;
   await ensureSupportSchema(env);
   const status = new URL(request.url).searchParams.get('status') ?? 'all';
-  if (!['all', 'open', 'in_progress', 'resolved'].includes(status)) {
-    return json({ error: { code: 'invalid_status', message: 'Choose all, open, in progress or resolved.' } }, 400);
+  if (!['all', 'open', 'reviewing', 'in_progress', 'resolved', 'dismissed'].includes(status)) {
+    return json({ error: { code: 'invalid_status', message: 'Choose a valid support status.' } }, 400);
   }
   const where = status === 'all' ? '' : 'WHERE r.status=?';
   const values = status === 'all' ? [] : [status];
@@ -122,7 +122,8 @@ async function moderationSupport(request, env, ctx) {
       (SELECT COUNT(*) FROM support_replies x WHERE x.report_id=r.id) AS reply_count
     FROM support_reports r LEFT JOIN users u ON u.id=r.user_id
     ${where} ORDER BY r.created_at DESC LIMIT 100`, ...values);
-  return json({ requests: attachReplies(rows, await repliesFor(env, rows.map((row) => row.id))) });
+  const tickets = attachReplies(rows, await repliesFor(env, rows.map((row) => row.id)));
+  return json({ tickets, requests: tickets });
 }
 
 async function addModeratorReply(request, env, ctx, id) {
@@ -140,7 +141,7 @@ async function addModeratorReply(request, env, ctx, id) {
   const createdAt = new Date().toISOString();
   await run(env, 'INSERT INTO support_replies (id,report_id,sender_id,sender_role,message,created_at) VALUES (?,?,?,?,?,?)',
     replyId, id, auth.user.id, 'moderator', message, createdAt);
-  await run(env, "UPDATE support_reports SET status='in_progress' WHERE id=?", id);
+  await run(env, "UPDATE support_reports SET status='reviewing' WHERE id=?", id);
   await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
     crypto.randomUUID(), auth.user.id, ticket.user_id, 'support_reply', 'Replied to support request ' + id, createdAt);
   return json({ ok: true, id: replyId, created_at: createdAt }, 201);
@@ -149,18 +150,32 @@ async function addModeratorReply(request, env, ctx, id) {
 async function updateSupportStatus(request, env, ctx, id) {
   const auth = await authenticate(request, env, ctx, true);
   if (auth.response) return auth.response;
-  const ticket = await one(env, 'SELECT id,user_id FROM support_reports WHERE id=?', id);
+  await ensureSupportSchema(env);
+  const ticket = await one(env, 'SELECT id,user_id,status FROM support_reports WHERE id=?', id);
   if (!ticket) return json({ error: { code: 'not_found', message: 'Support request not found.' } }, 404);
   const body = await request.json().catch(() => ({}));
-  const status = String(body.status ?? '');
-  if (!['open', 'in_progress', 'resolved'].includes(status)) {
-    return json({ error: { code: 'invalid_status', message: 'Choose open, in progress or resolved.' } }, 400);
+  const reply = String(body.reply ?? '').trim();
+  let status = String(body.status ?? ticket.status ?? 'open');
+  if (reply.length > 4000 || (reply && reply.length < 2)) {
+    return json({ error: { code: 'invalid_message', message: 'Write between 2 and 4,000 characters.' } }, 400);
+  }
+  if (reply && !body.status && status === 'open') status = 'reviewing';
+  if (!['open', 'reviewing', 'in_progress', 'resolved', 'dismissed'].includes(status)) {
+    return json({ error: { code: 'invalid_status', message: 'Choose a valid support status.' } }, 400);
   }
   const createdAt = new Date().toISOString();
-  await run(env, 'UPDATE support_reports SET status=? WHERE id=?', status, id);
-  await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
-    crypto.randomUUID(), auth.user.id, ticket.user_id, 'support_' + status, 'Updated support request ' + id, createdAt);
-  return json({ ok: true, status });
+  if (reply) {
+    await run(env, 'INSERT INTO support_replies (id,report_id,sender_id,sender_role,message,created_at) VALUES (?,?,?,?,?,?)',
+      'spr_' + crypto.randomUUID(), id, auth.user.id, 'moderator', reply, createdAt);
+    await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
+      crypto.randomUUID(), auth.user.id, ticket.user_id, 'support_reply', 'Replied to support request ' + id, createdAt);
+  }
+  if (status !== ticket.status) {
+    await run(env, 'UPDATE support_reports SET status=? WHERE id=?', status, id);
+    await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
+      crypto.randomUUID(), auth.user.id, ticket.user_id, 'support_' + status, 'Updated support request ' + id, createdAt);
+  }
+  return json({ ok: true, status, replied: Boolean(reply) });
 }
 
 function matchId(path, pattern) {
