@@ -1,3 +1,4 @@
+import { COMMENT_LIMIT, limitTextEdit } from '@/lib/textLimits';
 import { useCallback, useEffect, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -153,7 +154,7 @@ export default function CommentsScreen() {
           <Avatar source={me?.avatar} name={me?.username} size={32} />
           <TextInput
             value={draft}
-            onChangeText={setDraft}
+            onChangeText={(value) => setDraft(limitTextEdit(draft, value, COMMENT_LIMIT))}
             placeholder={t.comments.placeholder}
             placeholderTextColor={theme.textMuted}
             style={[styles.input, { color: theme.text }]}

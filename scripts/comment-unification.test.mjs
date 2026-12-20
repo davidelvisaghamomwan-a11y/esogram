@@ -19,7 +19,7 @@ source = source.slice(0, start)
   + "async function currentUser(request, env) { const id = request.headers.get('x-test-user'); return id ? await one(env, 'SELECT * FROM users WHERE id = ?', id) : null; }\n"
   + source.slice(end, source.indexOf('const ROUTES'));
 source += '\nexport { commentsFor, mapPosts, listComments, addComment, ensureCommentUnification };\n';
-const api = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const api = await import(`data:text/javascript;base64,${Buffer.from(('import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from ' + JSON.stringify(new URL('../lib/textLimits.js', import.meta.url).href) + ';\n') + source).toString('base64')}`);
 
 function makeEnv(db, objects = new Map()) {
   return {

@@ -168,7 +168,7 @@ export default function SecurityScreen() {
             esogram://settings/security/2fa
             esogram://settings/security/login-activity */}
       <SectionHeader title="Security shortcuts" />
-      <SettingsGroup footer="The same steps are also in the Account Center, under Security.">
+      <SettingsGroup footer="Change your password, two-factor authentication and login activity here.">
         <SettingsRow
           title="Change password"
           subtitle={`Last changed ${new Date(settings.lastPasswordChange).toLocaleDateString()}`}
@@ -298,7 +298,7 @@ export default function SecurityScreen() {
         />
       </SettingsGroup>
 
-      <SectionHeader title="Emails from Instagram" />
+      <SectionHeader title="Emails from Esogram" />
       <SettingsGroup footer="Security alerts are strongly recommended. You can change each email type here.">
         {EMAIL_OPTIONS.map((option) => (
           <SettingsToggleRow

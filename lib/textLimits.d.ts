@@ -1,0 +1,11 @@
+export const CAPTION_LIMIT: number;
+export const COMMENT_LIMIT: number;
+export const STORY_TEXT_LIMIT: number;
+export const hashtagPattern: RegExp;
+export const mentionPattern: RegExp;
+export function characterCount(text: string): number;
+export function truncateCharacters(text: string, limit: number): string;
+export function mentionsIn(text: string): string[];
+export function limitTextEdit(previous: string, next: string, limit: number): string;
+export function captionIssue(text: string): string | null;
+export function boundGeneratedCaption(text: string): string;

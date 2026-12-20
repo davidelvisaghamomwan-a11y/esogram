@@ -272,7 +272,7 @@ export default function ChangePasswordScreen() {
               logoutOtherDevices();
               setAskLogout(false);
               show('Other devices logged out');
-              setTimeout(() => goBack('/settings/account'), 500);
+              setTimeout(() => goBack('/settings'), 500);
             }}
           />
           <SettingsButton
@@ -280,7 +280,7 @@ export default function ChangePasswordScreen() {
             variant="secondary"
             onPress={() => {
               setAskLogout(false);
-              setTimeout(() => goBack('/settings/account'), 200);
+              setTimeout(() => goBack('/settings'), 200);
             }}
           />
         </View>

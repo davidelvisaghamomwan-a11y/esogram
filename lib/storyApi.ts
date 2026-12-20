@@ -81,6 +81,8 @@ export type StoryFeedRow = {
   /** Levels from the editor, 0 to 1. Missing means full volume. */
   video_volume?: number | null;
   music_volume?: number | null;
+  /** True when the Sound button was off: the story keeps its music label but plays no added music. */
+  music_muted?: number | boolean | null;
   background_color: string;
   audience: string;
   visibility_verified?: boolean;
@@ -141,10 +143,13 @@ export type StoryPayload = {
   /** Levels from the editor, 0 to 1. */
   video_volume?: number;
   music_volume?: number;
+  /** True when the Sound button is off: no added music plays, but the music label stays. */
+  music_muted?: boolean;
   background_color?: string;
   audience?: 'EVERYONE' | 'CLOSE_FRIENDS' | 'HIDE';
   stickers?: unknown[];
   text_layers?: unknown[];
+  mention_usernames?: string[];
   drawings?: unknown[];
   link_url?: string | null;
   caption?: string | null;

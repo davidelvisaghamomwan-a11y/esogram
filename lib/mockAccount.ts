@@ -17,7 +17,7 @@ export type SettingsIcon = keyof typeof Ionicons.glyphMap;
 /* Accounts                                                                   */
 /* -------------------------------------------------------------------------- */
 
-/** Five is the Instagram limit for accounts logged in on one device. */
+/** Five is the Esogram limit for accounts logged in on one device. */
 export const MAX_ACCOUNTS = 5;
 
 export type AccountRecord = {
@@ -42,7 +42,7 @@ export type AccountRecord = {
 };
 
 /* -------------------------------------------------------------------------- */
-/* Account Center menu                                                        */
+/* Account menu                                                               */
 /* -------------------------------------------------------------------------- */
 
 export type AccountRow = {
@@ -70,7 +70,7 @@ export type AccountGroup = {
   rows: AccountRow[];
 };
 
-/** The six sections of the Account Center, in the order Instagram uses. */
+/** Legacy Account Center sections, kept for routes and deep links. */
 export const ACCOUNT_CENTER_GROUPS: AccountGroup[] = [
   {
     title: 'Account',
@@ -209,7 +209,7 @@ export type TrustedDevice = {
 
 export const SEED_TRUSTED_DEVICES: TrustedDevice[] = [
   { id: 'trusted-mac', name: 'MacBook Pro · Safari', addedAt: '2024-11-02T10:20:00.000Z' },
-  { id: 'trusted-ipad', name: 'iPad Air · Instagram', addedAt: '2025-03-14T16:45:00.000Z' },
+  { id: 'trusted-ipad', name: 'iPad Air · Esogram', addedAt: '2025-03-14T16:45:00.000Z' },
 ];
 
 /* -------------------------------------------------------------------------- */
@@ -237,5 +237,5 @@ export const DEACTIVATE_REASONS = [
   'Other',
 ];
 
-/** Delete needs the word typed in capitals, as Instagram asks. */
+/** Delete needs the word typed in capitals. */
 export const DELETE_CONFIRM_WORD = 'DELETE';

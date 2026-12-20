@@ -3,7 +3,7 @@
  *
  * Deep link: esogram://settings/account/add
  *
- * Two real paths, as Instagram has:
+ * Two real paths:
  *   Log in to an existing account -> /login
  *   Create a new account          -> /signup
  *
@@ -57,7 +57,7 @@ export default function AddAccountScreen() {
 
       <View style={styles.actions}>
         <SettingsButton label="Switch account" variant="secondary" onPress={() => go('/settings/account/switch')} />
-        <SettingsButton label="Back to settings" variant="secondary" onPress={() => go('/settings/account')} />
+        <SettingsButton label="Back to settings" variant="secondary" onPress={() => go('/settings')} />
       </View>
 
       <SettingsNote

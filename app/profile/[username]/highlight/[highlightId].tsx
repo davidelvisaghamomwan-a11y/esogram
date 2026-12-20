@@ -94,7 +94,7 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
         <View style={[StyleSheet.absoluteFill, params && filterStyle(params)]}>
           {story.music ? (
             <StorySoundtrack key={story.id} trackId={story.music.id}
-              volume={story.musicVolume ?? 1} startTime={story.music.startTime}
+              volume={story.musicMuted ? 0 : story.musicVolume ?? 1} startTime={story.music.startTime}
               loop={!isPhoto} duration={isPhoto ? duration / 1000 : undefined}
               playing={focused && !paused && !sharing && !muted} />
           ) : null}

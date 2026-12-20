@@ -1,3 +1,4 @@
+import { boundGeneratedCaption, captionIssue } from '../../lib/textLimits.js';
 export const AI_CHARACTER_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ai_characters (
     id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
@@ -47,6 +48,13 @@ export const AI_CHARACTER_SCHEMA = [
 ];
 
 // Plain words only: no markup, links or media tokens.
+function validatePostCaption(value, HttpError) {
+  const caption = typeof value === 'string' ? value : '';
+  const issue = captionIssue(caption);
+  if (issue) throw new HttpError(400, 'invalid_caption', issue);
+  return caption;
+}
+
 function cleanText(value) {
   return String(value ?? '')
     .replace(/\[(?:image|gif):[^\]]*\]/gi, ' ')
@@ -259,9 +267,9 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
     try {
       const [published] = await env.DB.batch([
         env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys, media_metadata)
-          SELECT s.id, s.character_id, s.body, s.media_key, s.media_keys, s.media_type, ?, s.poster_key, s.thumb_key, s.preview_key, s.low_key, s.thumb_keys, s.preview_keys, s.media_metadata
+          SELECT s.id, s.character_id, ?, s.media_key, s.media_keys, s.media_type, ?, s.poster_key, s.thumb_key, s.preview_key, s.low_key, s.thumb_keys, s.preview_keys, s.media_metadata
           FROM ai_character_scheduled_posts s JOIN ai_characters c ON c.id=s.character_id AND c.active=1
-          WHERE s.id=? AND s.status='pending' AND s.scheduled_at<=?`).bind(timestamp, id, timestamp),
+          WHERE s.id=? AND s.status='pending' AND s.scheduled_at<=?`).bind(boundGeneratedCaption(post.body ?? ''), timestamp, id, timestamp),
         env.DB.prepare(`INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, media_type, caption, created_at, hide_from_feed, audio_track_id, audio_title, audio_artist, music_volume)
           SELECT p.id, p.character_id, COALESCE(p.media_key, ''), p.poster_key, p.thumb_key, p.preview_key, p.low_key,
             CASE WHEN COALESCE(p.media_key, '')='' THEN 'text' ELSE p.media_type END,
@@ -482,7 +490,7 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         const body = pickFreshBody(
           await speak(actor, task, {
             postAuthor: post.display_name || post.username,
-            post: post.caption || `(${post.media_type} post with no caption)`,
+            post: boundGeneratedCaption(post.caption || '') || `(${post.media_type} post with no caption)`,
             avoid: used,
             ...(previous ? { previousAuthor: previous.handle, previousComment: previous.body } : {}),
           }, 140),
@@ -670,7 +678,7 @@ function normalizeInstagramPost(serp, apify, position) {
   const publishedAt = [apify?.timestamp, serp?.taken_at, serp?.timestamp].find((value) => typeof value === 'string' && Number.isFinite(Date.parse(value))) || null;
   const imageOrder = isCarousel ? images : displayCandidates;
   return {
-    shortcode, sourcePostId: String(apify?.id ?? serp?.id ?? shortcode), caption: caption.slice(0, 2000),
+    shortcode, sourcePostId: String(apify?.id ?? serp?.id ?? shortcode), caption: boundGeneratedCaption(caption),
     url: shortcode ? `https://www.instagram.com/${isReel ? 'reel' : 'p'}/${shortcode}/` : null,
     isVideo, isReel, isCarousel, hasVideoChildren, images: imageOrder,
     videoUrl: videoUrls[0] || null, publishedAt, position,
@@ -701,14 +709,14 @@ async function importInstagramPost(env, character, post, timestamp) {
       env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, source, source_post_id, source_shortcode, source_url, source_position, published_at)
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'instagram', ?, ?, ?, ?, ?
         WHERE NOT EXISTS (SELECT 1 FROM ai_character_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?))`).bind(
-        postId, character.id, post.caption || '', keys[0], JSON.stringify(keys), isVideo ? 'video' : 'image', createdAt,
+        postId, character.id, boundGeneratedCaption(post.caption || '') || '', keys[0], JSON.stringify(keys), isVideo ? 'video' : 'image', createdAt,
         posterKey ?? null, post.sourcePostId, post.shortcode, post.url, Number(post.position) || 0, post.publishedAt,
         character.id, post.sourcePostId, shortcode),
       env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
         SELECT ?, ?, ?, ?, ?, ?, ?, 0
         WHERE EXISTS (SELECT 1 FROM ai_character_posts WHERE id=?)
           AND EXISTS (SELECT 1 FROM ai_characters WHERE id=? AND active=1)`).bind(
-        postId, character.id, keys[0], posterKey ?? null, isVideo ? 'video' : 'image', post.caption || null, createdAt, postId, character.id),
+        postId, character.id, keys[0], posterKey ?? null, isVideo ? 'video' : 'image', boundGeneratedCaption(post.caption || '') || null, createdAt, postId, character.id),
     ]);
     return changes(results?.[0]) > 0 ? postId : null;
   };
@@ -1389,7 +1397,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/generate-and-schedule$/, asAdmin(async (request, env, params) => {
       if (typeof generateImage !== 'function') throw new HttpError(503, 'image_generation_unavailable', 'AI image generation is not available right now.');
       const input = await bodyOf(request);
-      const caption = text(input.body, 500, 'Caption');
+      const caption = validatePostCaption(input.body, HttpError);
       const prompt = text(input.prompt, 1800, 'Image prompt');
       const scheduledAt = scheduledTime(input.scheduledAt);
       const character = await findCharacter(env, params.id);
@@ -1521,7 +1529,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/posts$/, asAdmin(async (request, env, params) => {
       const { body: input, files, videos } = await inputOf(request);
       const rawBody = input.body === undefined || input.body === null ? '' : input.body;
-      const body = typeof rawBody === 'string' && !rawBody.trim() ? '' : text(rawBody, 500, 'Post');
+      const body = validatePostCaption(rawBody, HttpError);
       const scheduledAt = Object.prototype.hasOwnProperty.call(input, 'scheduledAt') ? scheduledTime(input.scheduledAt) : null;
       await findCharacter(env, params.id);
       // The admin may credit a catalogue track already mixed into the video.

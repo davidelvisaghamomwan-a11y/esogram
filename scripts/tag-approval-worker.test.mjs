@@ -10,7 +10,7 @@ assert.ok(start >= 0 && end > start);
 source = source.slice(0, start) + "async function currentUser(request, env) { return one(env, 'SELECT * FROM users WHERE id=?', request.headers.get('x-test-user')); }\n" + source.slice(end);
 source = 'const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{};\n' + source;
 source += '\nexport { ROUTES, SCHEMA, tagSettings, saveSetting, createPost, updatePost, home, hashtagSuggestions, hashtagFeed, followHashtag, muteHashtag, followedHashtags, searchLocations, nearbyLocations, getLocation, locationPosts, createLocation, savedPlace, followedPlace, createStory, storyById, reshareStory, threadMessages, checkStoryMention, checkTagPermission, addPostTag, myPendingTags, decidePendingTags, listPostTags, taggedPosts, notifications, likePost, savePost, listSavedPosts, addComment, listComments, serveMedia };';
-const api = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const api = await import(`data:text/javascript;base64,${Buffer.from(('import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from ' + JSON.stringify(new URL('../lib/textLimits.js', import.meta.url).href) + ';\n') + source).toString('base64')}`);
 for (const method of ['GET', 'POST', 'DELETE']) {
   const route = api.ROUTES.find(([verb, pattern]) => verb === method && pattern.test('/api/locations/loc/follow'));
   assert.equal(route?.[2], api.followedPlace);
@@ -23,6 +23,7 @@ for (const statement of [
   "ALTER TABLE posts ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE posts ADD COLUMN location_id TEXT', 'ALTER TABLE posts ADD COLUMN thumb_key TEXT', 'ALTER TABLE posts ADD COLUMN preview_key TEXT', 'ALTER TABLE posts ADD COLUMN original_key TEXT',
   "ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'", 'ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE posts ADD COLUMN allow_downloads INTEGER NOT NULL DEFAULT 1',
+  'ALTER TABLE posts ADD COLUMN music_muted INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE posts ADD COLUMN audio_start_at REAL NOT NULL DEFAULT 0', 'ALTER TABLE posts ADD COLUMN audio_duration REAL',
   'ALTER TABLE posts ADD COLUMN editor_data TEXT', 'ALTER TABLE posts ADD COLUMN low_key TEXT',
   'ALTER TABLE post_tags ADD COLUMN tag_time REAL NOT NULL DEFAULT 0', 'ALTER TABLE post_tags ADD COLUMN tag_track TEXT',
@@ -35,7 +36,7 @@ for (const statement of [
   'ALTER TABLE stories ADD COLUMN filter_intensity REAL', 'ALTER TABLE stories ADD COLUMN music_track_id TEXT', 'ALTER TABLE stories ADD COLUMN music_start_at REAL', 'ALTER TABLE stories ADD COLUMN music_duration REAL', 'ALTER TABLE stories ADD COLUMN music_title TEXT', 'ALTER TABLE stories ADD COLUMN music_artist TEXT', 'ALTER TABLE stories ADD COLUMN music_cover_url TEXT',
   'ALTER TABLE stories ADD COLUMN background_color TEXT', "ALTER TABLE stories ADD COLUMN audience TEXT DEFAULT 'EVERYONE'", 'ALTER TABLE stories ADD COLUMN stickers TEXT', 'ALTER TABLE stories ADD COLUMN text_layers TEXT', 'ALTER TABLE stories ADD COLUMN drawings TEXT', 'ALTER TABLE stories ADD COLUMN link_url TEXT', 'ALTER TABLE stories ADD COLUMN caption TEXT',
   "ALTER TABLE stories ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE stories ADD COLUMN save_to_archive INTEGER DEFAULT 1', 'ALTER TABLE stories ADD COLUMN photo_scale REAL', 'ALTER TABLE stories ADD COLUMN photo_x REAL', 'ALTER TABLE stories ADD COLUMN photo_y REAL', 'ALTER TABLE stories ADD COLUMN is_highlighted INTEGER DEFAULT 0', 'ALTER TABLE stories ADD COLUMN highlight_id TEXT',
-  'ALTER TABLE stories ADD COLUMN video_volume REAL DEFAULT 1', 'ALTER TABLE stories ADD COLUMN music_volume REAL DEFAULT 1',
+  'ALTER TABLE stories ADD COLUMN video_volume REAL DEFAULT 1', 'ALTER TABLE stories ADD COLUMN music_volume REAL DEFAULT 1', 'ALTER TABLE stories ADD COLUMN music_muted INTEGER DEFAULT 0',
 ]) db.exec(statement);
 db.exec(`
   INSERT INTO users (id,username,created_at) VALUES ('owner','poster','2026-01-01'), ('target','target','2026-01-01'), ('other','other','2026-01-01');

@@ -1,3 +1,4 @@
+import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from '../../lib/textLimits.js';
 import { ensurePostAudio } from './post-audio.js';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
@@ -387,6 +388,8 @@ async function initializeSchema(env) {
   // Editor mix: how loud the clip's own sound and the added music play.
   await addColumn('ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1');
   await addColumn('ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1');
+  // Sound button off: the post keeps its music label and slider level but plays no added music.
+  await addColumn('ALTER TABLE posts ADD COLUMN music_muted INTEGER NOT NULL DEFAULT 0');
   // Phase 2 editor data saved with the post: drawing, filter, cover text and later edits.
   await addColumn('ALTER TABLE posts ADD COLUMN editor_data TEXT');
   await addColumn("ALTER TABLE posts ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'");
@@ -426,6 +429,7 @@ async function initializeSchema(env) {
     'ALTER TABLE stories ADD COLUMN photo_y REAL',
     'ALTER TABLE stories ADD COLUMN video_volume REAL NOT NULL DEFAULT 1',
     'ALTER TABLE stories ADD COLUMN music_volume REAL NOT NULL DEFAULT 1',
+    'ALTER TABLE stories ADD COLUMN music_muted INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE stories ADD COLUMN music_track_id TEXT',
     'ALTER TABLE stories ADD COLUMN music_start_at INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE stories ADD COLUMN music_duration REAL',
@@ -1006,7 +1010,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.editor_data, p.created_at,
+         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.music_muted, p.editor_data, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
@@ -1415,6 +1419,7 @@ async function mapPosts(request, env, rows, viewerId) {
         duration: row.audio_duration === null || row.audio_duration === undefined ? null : Number(row.audio_duration),
         video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
         music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
+        music_muted: Number(row.music_muted ?? 0) === 1,
       };
     })(),
     editor_data: parseEditorData(row.editor_data),
@@ -2865,7 +2870,9 @@ async function listComments(request, env, params) {
 async function addComment(request, env, params) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
-  const text = String(body.body ?? body.text ?? '').trim();
+  const rawText = String(body.body ?? body.text ?? '');
+  if (characterCount(rawText) > COMMENT_LIMIT) throw new HttpError(400, 'comment_too_long', 'Use up to 2,200 characters');
+  const text = rawText.trim();
   if (!text) throw new HttpError(400, 'empty_comment', 'Write something first');
   const post = await assertCanViewPost(env, params.id, user.id);
   // A reply is stored flat under its top-level comment, matching the app's
@@ -2881,7 +2888,7 @@ async function addComment(request, env, params) {
     }
     parentId = parent.parent_id ?? parent.id;
   }
-  const mentionTargets = await captionMentionTargets(env, user, text.slice(0, 2000), false);
+  const mentionTargets = await captionMentionTargets(env, user, text, false);
   const id = crypto.randomUUID();
   const createdAt = now();
   await run(
@@ -3211,15 +3218,15 @@ async function sightengineLiveCallback(request, env) {
 }
 
 function postHashtags(caption, supplied = []) {
-  const matches = Array.from(String(caption).matchAll(/#[\p{L}\p{N}_]+/gu), (match) => match[0].slice(1));
+  const matches = Array.from(String(caption).matchAll(hashtagPattern), (match) => match[0].slice(1));
   const extra = Array.isArray(supplied) ? supplied : String(supplied || '').split(/[\s,]+/);
   const names = [...new Set([...matches, ...extra].map((tag) => String(tag).replace(/^#/, '').toLowerCase()).filter((tag) => /^[\p{L}\p{N}_]+$/u.test(tag)))];
-  if (names.length > 30) throw new HttpError(400, 'too_many_hashtags', 'You can add up to 30 hashtags');
+  if (names.length > 5) throw new HttpError(400, 'too_many_hashtags', 'You can use up to 5 hashtags');
   return names;
 }
 
 async function captionMentionTargets(env, author, caption, requireAuthorVisibility = true) {
-  const names = [...new Set(Array.from(caption.matchAll(/@[A-Za-z0-9._]+/g), (match) => match[0].slice(1).toLowerCase()))];
+  const names = [...new Set(mentionsIn(caption))];
   const targets = [];
   for (const name of names) {
     if (name === String(author.username).toLowerCase()) continue;
@@ -3256,7 +3263,9 @@ async function createPost(request, env) {
     const existing = await replayEditorPublish(request, env, id, user.id);
     if (existing) return existing;
   }
-  const caption = String(body.caption ?? '').slice(0, 2200);
+  const caption = String(body.caption ?? '');
+  const issue = captionIssue(caption);
+  if (issue) throw new HttpError(400, 'invalid_caption', issue);
   const locationId = String(body.location_id ?? '').trim();
   if (locationId && !(await one(env, 'SELECT id FROM locations WHERE id=?', locationId))) throw new HttpError(400, 'invalid_location', 'Choose an available place');
   const hashtags = postHashtags(caption, body.tags);
@@ -3358,6 +3367,7 @@ async function createPost(request, env) {
   };
   const videoVolume = level(body.video_volume ?? audio?.video_volume ?? audio?.videoVolume);
   const musicVolume = level(body.music_volume ?? audio?.music_volume ?? audio?.musicVolume);
+  const musicMuted = body.music_muted === true || body.music_muted === 1 || body.music_muted === 'true' || body.music_muted === '1' || audio?.music_muted === true || audio?.musicMuted === true ? 1 : 0;
   let audioArtworkUrl = null;
   if (audioTrackId && audio?.artworkUrl) {
     try {
@@ -3403,9 +3413,9 @@ async function createPost(request, env) {
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
-                        audio_start_at, audio_duration, video_volume, music_volume,
+                        audio_start_at, audio_duration, video_volume, music_volume, music_muted,
                         created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads, editor_data)
-     VALUES (${new Array(38).fill('?').join(',')})`,
+     VALUES (${new Array(39).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -3438,6 +3448,7 @@ async function createPost(request, env) {
     audioDuration,
     videoVolume,
     musicVolume,
+    musicMuted,
     timestamp,
     moderationStatus,
     locationId || null,
@@ -3633,7 +3644,9 @@ async function updatePost(request, env, params) {
   );
   if (!post) throw new HttpError(404, 'not_found', 'No such post');
   if (post.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That post is not yours');
-  const caption = String(body.caption ?? '').slice(0, 2200);
+  const caption = String(body.caption ?? '');
+  const issue = captionIssue(caption);
+  if (issue) throw new HttpError(400, 'invalid_caption', issue);
   // The hashtag list follows the words, as it does on POST /api/posts.
   const tags = postHashtags(caption, body.tags).join(',');
   await run(env, 'UPDATE posts SET caption = ?, tags = ? WHERE id = ?', caption, tags, post.id);
@@ -3989,6 +4002,7 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
     photo_y: row.photo_y ?? null,
     video_volume: Number(row.video_volume ?? 1),
     music_volume: Number(row.music_volume ?? 1),
+    music_muted: Number(row.music_muted ?? 0) === 1,
     music: row.music_track_id
       ? {
           trackId: row.music_track_id,
@@ -4222,7 +4236,11 @@ async function createStory(request, env) {
   const textLayers = Array.isArray(body.text_layers) ? body.text_layers : Array.isArray(body.texts) ? body.texts : [];
   const drawings = Array.isArray(body.drawings) ? JSON.stringify(body.drawings) : '[]';
   if (drawings.length > 500000) throw new HttpError(413, 'drawing_too_large', 'The drawing is too large to share');
-  const caption = String(body.caption ?? body.text ?? '').slice(0, 500) || null;
+  // Keep legacy text-only Story payloads; the current composer sends overlays.
+  const caption = String(body.caption ?? body.text ?? '') || null;
+  if ([caption ?? '', ...textLayers.map((layer) => String(layer?.text ?? ''))].some((text) => characterCount(text) > STORY_TEXT_LIMIT)) {
+    throw new HttpError(400, 'story_text_too_long', 'Use up to 2,200 characters per text box');
+  }
   if (mediaType !== 'TEXT') {
     if (!mediaKey) throw new HttpError(400, 'missing_media', 'Upload media first');
     if (!mediaKey.startsWith(`story/${user.id}/`) || !(await env.FILES.head(mediaKey))) {
@@ -4234,7 +4252,10 @@ async function createStory(request, env) {
   const audience = String(body.audience ?? 'EVERYONE').toUpperCase();
   if (!STORY_AUDIENCES.has(audience)) throw new HttpError(400, 'invalid_audience', 'Choose a valid audience');
   const mentionStickers = stickers.filter((sticker) => sticker?.type === 'mention');
-  if (mentionStickers.length > 20) throw new HttpError(400, 'too_many_mentions', 'A story can mention at most 20 people');
+  const mentionText = [caption ?? '', ...textLayers.map((layer) => typeof layer?.text === 'string' ? layer.text : ''),
+    ...(Array.isArray(body.mention_usernames) ? body.mention_usernames.map((name) => `@${String(name)}`) : [])].join(' ');
+  const distinctMentions = new Set([...mentionsIn(mentionText), ...mentionStickers.map((sticker) => String(sticker.username ?? '').replace(/^@/, '').toLowerCase()).filter(Boolean)]);
+  if (distinctMentions.size > 20) throw new HttpError(400, 'too_many_mentions', 'A story can mention at most 20 people');
   const mentions = [];
   const seen = new Set();
   for (const sticker of mentionStickers) {
@@ -4244,7 +4265,7 @@ async function createStory(request, env) {
     seen.add(target.id);
     mentions.push(target);
   }
-  const textMentions = await captionMentionTargets(env, user, [caption ?? '', ...textLayers.map((layer) => typeof layer?.text === 'string' ? layer.text : '')].join(' '));
+  const textMentions = await captionMentionTargets(env, user, mentionText);
   for (const target of textMentions) {
     if (seen.has(target.id)) continue;
     if (!(await storyMentionVisible(env, user, audience, target))) throw new HttpError(403, 'mention_not_visible', `@${target.username} cannot view this story with its current audience`);
@@ -4283,8 +4304,8 @@ async function createStory(request, env) {
     `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
        music_track_id, music_start_at, music_duration, music_title, music_artist, music_cover_url, background_color, audience,
        stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive, photo_scale, allow_reshare,
-       video_volume, music_volume, photo_x, photo_y)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       video_volume, music_volume, music_muted, photo_x, photo_y)
+     VALUES (${new Array(32).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -4316,6 +4337,7 @@ async function createStory(request, env) {
     sharingAllowed ? 1 : 0,
     level(body.video_volume ?? body.videoVolume),
     level(body.music_volume ?? body.musicVolume),
+    body.music_muted === true || body.music_muted === 1 || body.music_muted === 'true' || body.music_muted === '1' || body.musicMuted === true || music.muted === true ? 1 : 0,
     mediaType === 'IMAGE' && Number.isFinite(body.photo_x) ? Math.max(-1, Math.min(1, body.photo_x)) : null,
     mediaType === 'IMAGE' && Number.isFinite(body.photo_y) ? Math.max(-1, Math.min(1, body.photo_y)) : null
   );
@@ -8845,15 +8867,15 @@ async function runTextTool(env, type, body, ctx) {
         'You write short, natural Instagram captions. No hashtags. Three separate lines.',
         `Write 3 caption options for this post: "${input.slice(0, 800)}". One short, one story-telling, one playful.`
       );
-      return { outputs: splitOptions(text) };
+      return { outputs: splitOptions(text).map(boundGeneratedCaption) };
     }
     case 'HASHTAGS': {
       const text = await openaiText(
         env,
-        'You pick Instagram hashtags. Answer with three lines. Each line is 8 hashtags, no commentary.',
+        'You pick Instagram hashtags. Answer with three lines. Each line is up to 5 hashtags, no commentary.',
         `Three hashtag sets for: "${input.slice(0, 800)}"`
       );
-      return { outputs: splitOptions(text).map((line) => line.split(/\s+/).filter((tag) => tag.startsWith('#')).join(' ')) };
+      return { outputs: splitOptions(text).map((line) => boundGeneratedCaption(line.match(hashtagPattern)?.slice(0, 5).join(' ') ?? '')) };
     }
     case 'BEST_TIME': {
       const text = await openaiText(
@@ -9079,7 +9101,7 @@ async function aiHostChat(request, env) {
 /* -------------------------------------------------------------------------- */
 
 const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audience, p.audio_track_id, p.editor_data, p.hide_from_feed, u.is_ai,
-         p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume,
+         p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.music_muted,
          p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
@@ -9121,6 +9143,7 @@ function mapReel(request, row, taggedUsers = [], commentPreview = null) {
     has_music: hasMusic,
     audio_video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
     audio_music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
+    audio_music_muted: Number(row.music_muted ?? 0) === 1,
     effects: [],
     created_at: row.created_at,
     likes: Number(row.like_count ?? 0),
@@ -9522,7 +9545,7 @@ async function listAudioReels(request, env, params) {
   const rows = await all(
     env,
     `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audio_track_id,
-            p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume,
+            p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.music_muted,
             p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
             COALESCE(p.moderation_status, 'approved') AS moderation_status,
             (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,

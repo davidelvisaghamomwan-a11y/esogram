@@ -2,10 +2,9 @@
  * Connected experiences — /settings/account-center/connected
  *   esogram://settings/account-center/connected
  *
- * The profile sync switch and the Facebook login switch. They are local
- * preferences.
+ * The profile sync switch and the Facebook login switch. They are saved in the
+ * settings store for this account.
  */
-import { useState } from 'react';
 import {
   SectionHeader,
   SettingsGroup,
@@ -14,11 +13,13 @@ import {
   SettingsToggleRow,
 } from '@/components/settings/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
+import { useSettingsStore } from '@/store/settingsStore';
 
 export default function ConnectedExperiencesScreen() {
   const { notice, show } = useNotice();
-  const [syncProfile, setSyncProfile] = useState(true);
-  const [metaLogin, setMetaLogin] = useState(false);
+  const syncProfile = useSettingsStore((state) => state.syncProfile);
+  const metaLogin = useSettingsStore((state) => state.facebookLogin);
+  const updateSetting = useSettingsStore((state) => state.updateSetting);
 
   return (
     <SettingsScreen title="Connected experiences">
@@ -29,7 +30,10 @@ export default function ConnectedExperiencesScreen() {
           subtitle="Keep name and photo in step"
           icon="sync-outline"
           value={syncProfile}
-          onChange={setSyncProfile}
+          onChange={(value) => {
+            updateSetting('syncProfile', value);
+            show(value ? 'Profile sync on' : 'Profile sync off');
+          }}
         />
       </SettingsGroup>
 
@@ -41,7 +45,7 @@ export default function ConnectedExperiencesScreen() {
           icon="key-outline"
           value={metaLogin}
           onChange={(value) => {
-            setMetaLogin(value);
+            updateSetting('facebookLogin', value);
             show(value ? 'Facebook login on' : 'Facebook login off');
           }}
         />
@@ -49,7 +53,7 @@ export default function ConnectedExperiencesScreen() {
 
       <SettingsNote
         icon="information-circle-outline"
-        text="Turning off a switch does not delete the connected account. Use Accounts Center to disconnect it."
+        text="Turning off a switch does not delete the connected account. Use Connected accounts in Settings and activity to disconnect it."
       />
       <Notice message={notice} />
     </SettingsScreen>

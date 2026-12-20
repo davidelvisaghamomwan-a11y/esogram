@@ -101,14 +101,14 @@ export type GiftReceipt = {
 };
 
 export type MetaAccount = {
-  provider: 'instagram' | 'facebook' | 'threads';
+  provider: 'esogram' | 'facebook' | 'threads';
   name: string;
   handle: string;
   connected: boolean;
 };
 
 export const META_ACCOUNTS: MetaAccount[] = [
-  { provider: 'instagram', name: 'Instagram', handle: 'alex_travels', connected: true },
+  { provider: 'esogram', name: 'Esogram', handle: 'alex_travels', connected: true },
   { provider: 'facebook', name: 'Facebook', handle: 'Alex Johnson', connected: false },
   { provider: 'threads', name: 'Threads', handle: 'alex_travels', connected: true },
 ];

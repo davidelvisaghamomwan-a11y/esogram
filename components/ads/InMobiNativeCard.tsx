@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { InMobiNativeAd, isInMobiNativeAvailable } from '@esogram/inmobi';
-import { initializeMobileAds } from '@/lib/ads/mobileAds';
+import { canRequestAds, initializeMobileAds } from '@/lib/ads/mobileAds';
 import { useAdStore } from '@/store/adStore';
 import { AD_UNITS } from '@/config/ads';
 import { AdMobNativeCard } from './AdMobNativeCard';
@@ -23,7 +23,7 @@ export function InMobiNativeCard({ placement, onHidden, placeholder = null }: Pr
   useEffect(() => {
     if (disabled || closed) return;
     let active = true;
-    void initializeMobileAds().then(ready => { if (active) setAllowed(ready); });
+    void canRequestAds().then(ready => { if (active) setAllowed(ready); });
     return () => { active = false; };
   }, [disabled, closed]);
 

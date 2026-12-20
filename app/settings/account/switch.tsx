@@ -131,7 +131,7 @@ export default function SwitchAccountScreen() {
         <SettingsButton
           label="Account settings"
           variant="secondary"
-          onPress={() => go('/settings/account')}
+          onPress={() => go('/settings')}
         />
       </View>
 

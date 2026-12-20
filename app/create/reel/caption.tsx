@@ -13,6 +13,7 @@
  *   Add Reminder      -> sheet with quick choices
  *   Advanced Settings -> /create/advanced-settings
  */
+import { CAPTION_LIMIT, captionIssue, characterCount, limitTextEdit } from '@/lib/textLimits';
 import { useIsFocused, usePreventRemove } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useEvent } from 'expo';
@@ -81,7 +82,6 @@ const CAPTION_PLACEHOLDERS = [
   'Start the conversation…',
   'What do you think of this?',
 ];
-const CAPTION_LIMIT = 2200;
 // The count appears near the end of the limit, not on every keystroke.
 const CAPTION_COUNT_FROM = 2000;
 // The apps a post can also go to. The switches record the choice only.
@@ -139,6 +139,7 @@ export default function CreateCaptionScreen() {
   const shareTo = useCreateStore((state) => state.shareTo);
   const audience = useCreateStore((state) => state.audience);
   const progress = useCreateStore((state) => state.progress);
+  const invalidCaption = captionIssue(caption);
   const setCaption = useCreateStore((state) => state.setCaption);
   const setSetting = useCreateStore((state) => state.setSetting);
   const setShareTo = useCreateStore((state) => state.setShareTo);
@@ -338,7 +339,7 @@ export default function CreateCaptionScreen() {
   const insert = (value: string) => {
     if (!token) return;
     const before = caption.slice(0, token.start);
-    setCaption(`${before}#${value} `);
+    setCaption(limitTextEdit(caption, `${before}#${value} `, CAPTION_LIMIT));
     inputRef.current?.focus();
   };
 
@@ -352,6 +353,7 @@ export default function CreateCaptionScreen() {
   const previousRef = useRef('');
 
   const handleCaptionChange = (value: string) => {
+    value = limitTextEdit(caption, value, CAPTION_LIMIT);
     setCaption(value);
     // Native reports the cursor on every keystroke; the web field may not, so a
     // longer value means the letters went in at the end.
@@ -368,12 +370,13 @@ export default function CreateCaptionScreen() {
   const selectMention = (username: string) => {
     if (!suggestion) return;
     const next = applyMention(caption, suggestion.startIndex, suggestion.endIndex, username);
-    setCaption(next);
+    const accepted = limitTextEdit(caption, next, CAPTION_LIMIT);
+    setCaption(accepted);
     const nextCaret = suggestion.startIndex + username.length + 2;
     caretRef.current = nextCaret;
     setSuggestion(null);
     inputRef.current?.focus();
-    placeCursorAt(inputRef.current, nextCaret);
+    placeCursorAt(inputRef.current, Math.min(accepted.length, nextCaret));
   };
 
   // Edit mode opens with the words the post has now.
@@ -386,9 +389,9 @@ export default function CreateCaptionScreen() {
 
   /** PATCH /api/posts/:id with the new caption, then open the post. */
   const saveEdit = async () => {
-    if (!editPostId || saving) return;
+    if (!editPostId || saving || invalidCaption) return;
     setSaving(true);
-    const text = caption.trim();
+    const text = caption;
     try {
       await updatePostCaption(editPostId, text);
       // Keep every page that shows this post or reel in step with the new words.
@@ -407,7 +410,7 @@ export default function CreateCaptionScreen() {
   };
 
   const publish = async () => {
-    if (publishInFlight.current || published) return;
+    if (publishInFlight.current || published || invalidCaption) return;
     if (!guardRestrictedAction('post')) return;
     if (!media.length) {
       show('Add a photo first.');
@@ -621,7 +624,7 @@ export default function CreateCaptionScreen() {
             thumbKey: slide.thumbKey,
             previewKey: slide.previewKey,
           })),
-          caption: caption.trim(),
+          caption,
           tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
           videoVolume,
           musicVolume,
@@ -805,11 +808,11 @@ export default function CreateCaptionScreen() {
               placeholder={captionPlaceholder}
               placeholderTextColor={REEL.muted}
               multiline
-              maxLength={2200}
               editable={!publishing}
               style={styles.reelCaptionInput}
               accessibilityLabel="Write a caption"
             />
+            {invalidCaption ? <Text accessibilityLiveRegion="polite" style={{ color: theme.danger }}>{invalidCaption}</Text> : null}
           </View>
 
           {/* Cover: a frame from the clip becomes the reel's grid picture. */}
@@ -891,7 +894,7 @@ export default function CreateCaptionScreen() {
         <View style={[styles.reelFooter, { paddingBottom: insets.bottom + 10 }]}>
           <Pressable
             onPress={() => void publish()}
-            disabled={publishing || !media.length}
+            disabled={publishing || !media.length || !!invalidCaption}
             style={[styles.reelShare, publishing || !media.length ? { opacity: 0.6 } : null]}
             accessibilityRole="button"
             accessibilityLabel="Share reel">
@@ -949,7 +952,7 @@ export default function CreateCaptionScreen() {
         right={
           <Pressable
             onPress={() => void (editing ? saveEdit() : publish())}
-            disabled={editing ? saving : publishing}
+            disabled={!!invalidCaption || (editing ? saving : publishing)}
             style={styles.headerAction}
             accessibilityRole="button"
             accessibilityLabel={editing ? 'Save caption' : 'Share'}>
@@ -1038,17 +1041,17 @@ export default function CreateCaptionScreen() {
               editable={!publishing}
               placeholderTextColor={theme.textMuted}
               multiline
-              maxLength={CAPTION_LIMIT}
               style={[styles.captionInput, { color: theme.text, borderColor: theme.border }]}
             />
-            {caption.length >= CAPTION_COUNT_FROM ? (
+            {invalidCaption ? <Text accessibilityRole="alert" style={[styles.captionCount, { color: theme.danger }]}>{invalidCaption}</Text> : null}
+            {characterCount(caption) >= CAPTION_COUNT_FROM ? (
               <Text
                 accessibilityLiveRegion="polite"
                 style={[
                   styles.captionCount,
-                  { color: caption.length >= CAPTION_LIMIT - 50 ? theme.danger : theme.textMuted },
+                  { color: characterCount(caption) >= CAPTION_LIMIT - 50 ? theme.danger : theme.textMuted },
                 ]}>
-                {caption.length}/{CAPTION_LIMIT}
+                {characterCount(caption)}/{CAPTION_LIMIT}
               </Text>
             ) : null}
           </View>
@@ -1152,7 +1155,7 @@ export default function CreateCaptionScreen() {
           <PrimaryButton
             label={saving ? 'Saving…' : 'Save changes'}
             onPress={() => void saveEdit()}
-            disabled={saving}
+            disabled={saving || !!invalidCaption}
           />
         ) : (
           <>
@@ -1181,7 +1184,7 @@ export default function CreateCaptionScreen() {
         <View style={[styles.shareFooter, { paddingHorizontal: gutter, borderColor: theme.border }]}>
           <PrimaryButton
             label={publishing ? 'Sharing…' : 'Share'}
-            disabled={publishing || !media.length}
+            disabled={publishing || !media.length || !!invalidCaption}
             onPress={() => void publish()}
           />
         </View>

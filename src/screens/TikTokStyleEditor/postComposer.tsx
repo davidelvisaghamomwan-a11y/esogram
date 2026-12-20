@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { searchDiscovery, type PostAudience } from '@/lib/api';
 import { nearbyLocations, searchLocations } from '@/lib/locationApi';
+import { CAPTION_LIMIT, captionIssue, characterCount, limitTextEdit } from '@/lib/textLimits';
 import type { Location } from '@/lib/mockLocations';
 import { EDITOR_PINK } from './editorChrome';
 import { EditorSlidePreview, EditorWhiteSheet } from './editorSheets';
@@ -13,7 +14,7 @@ import { EditorSlidePreview, EditorWhiteSheet } from './editorSheets';
 type Icon = ComponentProps<typeof Ionicons>['name'];
 type Choice = { value: PostAudience; label: string };
 type Mode = 'audience' | 'location' | 'hashtag' | 'mention';
-const MAX_CAPTION = 2200;
+
 
 export function EditorPostComposer({ backHandler, caption, onCaption, choices, audience, onAudience, location, onLocation,
   cover, editableCover, onCover, video, canAdd, onAdd, onBack, onPreview, onDraft, onPost, progress, error }: {
@@ -35,6 +36,8 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
   const [searchState, setSearchState] = useState<'loading' | 'ready' | 'failed'>('ready');
   const [nearbyMessage, setNearbyMessage] = useState('');
   const busy = Boolean(progress);
+  const invalidCaption = captionIssue(caption);
+  const [insertionError, setInsertionError] = useState<string | null>(null);
   useEffect(() => {
     backHandler.current = () => {
       if (!mode) return false;
@@ -100,7 +103,13 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
   const selectPlace = (value: Location | null) => { onLocation(value); setMode(null); };
   const append = (value: string) => {
     const next = caption.trimEnd() + (caption.trim() ? ' ' : '') + value + ' ';
-    if (next.length > MAX_CAPTION) return;
+    const issue = characterCount(next) > CAPTION_LIMIT ? 'Use up to 2,000 characters' : null;
+    if (issue) {
+      setInsertionError(issue);
+      setMode(null);
+      return;
+    }
+    setInsertionError(null);
     onCaption(next);
     setMode(null);
   };
@@ -127,8 +136,11 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
           {canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add media" style={styles.add}
             disabled={busy} onPress={onAdd}><Ionicons name="add" size={34} color="#141414" /></Pressable> : null}
         </View>
-        <TextInput accessibilityLabel="Post description" value={caption} onChangeText={onCaption}
-          placeholder="Write a description…" placeholderTextColor="#636363" maxLength={MAX_CAPTION}
+        <TextInput accessibilityLabel="Post description" value={caption} onChangeText={(value) => {
+            setInsertionError(null);
+            onCaption(limitTextEdit(caption, value, CAPTION_LIMIT));
+          }}
+          placeholder="Write a description…" placeholderTextColor="#636363"
           multiline style={styles.description} editable={!busy} />
         <View style={styles.tools}>
           <Pressable accessibilityRole="button" accessibilityLabel="Find hashtags" disabled={busy} style={styles.smallTool}
@@ -149,12 +161,12 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
         <ComposerRow icon="globe-outline" label={`${choices.find(({ value }) => value === audience)?.label ?? 'Choose who'} can view this post`}
           disabled={busy} onPress={() => show('audience')} />
       </ScrollView>
-      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      {invalidCaption || insertionError || error ? <Text accessibilityRole="alert" style={styles.error}>{invalidCaption || insertionError || error}</Text> : null}
       {progress ? <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(progress.value) }}
         style={styles.progress}><ActivityIndicator color={EDITOR_PINK} /><Text style={styles.label}>{progress.label} {Math.round(progress.value)}%</Text></View> : null}
       <View style={styles.dock}>
         <Pressable accessibilityRole="button" disabled={busy} style={styles.draft} onPress={onDraft}><Text style={styles.title}>Drafts</Text></Pressable>
-        <Pressable accessibilityRole="button" disabled={busy} style={styles.post} onPress={onPost}><Text style={styles.postLabel}>{error ? 'Retry post' : 'Post'}</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={busy || !!invalidCaption} style={[styles.post, invalidCaption ? { opacity: 0.5 } : null]} onPress={onPost}><Text style={styles.postLabel}>{error ? 'Retry post' : 'Post'}</Text></Pressable>
       </View>
       {mode === 'audience' ? (
         <EditorWhiteSheet title="Who can view this post" close={() => setMode(null)}>

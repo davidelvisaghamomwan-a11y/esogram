@@ -120,7 +120,7 @@ const Createaccount = () => {
       // The date of birth stays on the account row and is never public.
       await saveAccountField('birthday', birthDate).catch(() => {});
       await useAccountDeleteStore.getState().reset();
-      router.replace('/home');
+      router.replace({ pathname: '/verify-email', params: { email: address } });
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setError(

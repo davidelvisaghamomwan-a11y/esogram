@@ -12,6 +12,7 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { router } from 'expo-router';
 import { tagPosition } from '@/lib/mockFeedPhoto';
 import type { Tag } from '@/lib/mockTags';
+import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 
 export function PhotoTags({
   usernames,
@@ -23,6 +24,7 @@ export function PhotoTags({
   visible: boolean;
 }) {
   const fade = useRef(new Animated.Value(0)).current;
+  const profileViewer = useProfileViewer();
 
   useEffect(() => {
     Animated.timing(fade, {
@@ -46,7 +48,9 @@ export function PhotoTags({
               { opacity: fade },
             ]}>
             <Pressable
-              onPress={() => router.push(`/profile/${tag.username}` as never)}
+              onPress={() => {
+                if (!profileViewer.active) router.push(`/profile/${tag.username}` as never);
+              }}
               style={styles.chip}
               accessibilityRole="button"
               accessibilityLabel={`Open ${tag.username} profile`}>
@@ -73,7 +77,9 @@ export function PhotoTags({
             pointerEvents={visible ? 'auto' : 'none'}
             style={[styles.chipWrap, spot, { opacity: fade }]}>
             <Pressable
-              onPress={() => router.push(`/profile/${username}` as never)}
+              onPress={() => {
+                if (!profileViewer.active) router.push(`/profile/${username}` as never);
+              }}
               style={styles.chip}
               accessibilityRole="button"
               accessibilityLabel={`Open ${username} profile`}>

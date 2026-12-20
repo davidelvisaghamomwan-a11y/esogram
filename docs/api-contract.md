@@ -272,7 +272,16 @@ lock is drawn from `GET /users/:username`.
 | POST | `/api/posts` (carousel) | the same body plus `media: [{ image_key, media_type, poster_key?, thumb_key?, preview_key? }]`, up to 9 extra files. The Worker writes one `post_media` row per slide, in that order, so a multi-photo upload stays one post. Every `PostRow` then carries `carousel: [...]` in slide order; it is empty for a single photo. |
 | POST | `/api/posts` (audience) | optional `audience` (`EVERYONE` \| `FOLLOWERS_ONLY` \| `CLOSE_FRIENDS`, default `EVERYONE`; a bad value is 400 `invalid_audience`) and `hide_from_feed` (boolean, default `false`, used by a reel). The Worker stores both on the post. Every post list and the single-post check return a followers-only post only to a follower and a close-friends post only to someone in the author's saved `closeFriends` list; the author always sees their own post. `hide_from_feed` keeps a reel out of `GET /api/home`; it stays in `GET /api/reels`, on the profile and in explore. Both rules are part of the post query itself, before `LIMIT`, so a page of any list comes back full and the profile `post_count`, the hashtag count, the hashtag suggestion count and the place post count include only posts the viewer may see. |
 | POST | `/api/posts` (editor data) | optional `editor_data` (JSON object, at most 64 KB; anything else is 400 `invalid_editor_data`, and a larger one is 400 `editor_data_too_large`). It stores the editor settings the post was made with (`version`, `filter: { name, intensity }`, `speed`, `texts`, `stickers`) in `posts.editor_data`; every post list returns it as an object, or `null` when none was saved. Drawing and cover settings are not stored yet. |
+| POST | `/api/posts` (sound mute) | optional `music_muted` (boolean, default `false`) and `music_volume` (0–1, default 1). The Worker stores them in `posts.music_muted` and `posts.music_volume` and returns them on every post as `audio.music_muted` and `audio.music_volume` (reels return `audio_music_muted` and `audio_music_volume`). With `music_muted: true` the post keeps its music label and slider level but plays no added music. |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c1719ddb6cbe34f358b8f7eba615243cbd1a66590452a3407289845b0a07d5ea -->
+
 | PATCH | `/api/posts/:id` | body `{ caption }` → the post with its new words. Author only (403 `forbidden` for anyone else). The hashtag list is rebuilt from the caption, as on `POST /api/posts`. Media never changes. |
+
+Post, Reel, and carousel captions accept up to 2,000 Unicode grapheme clusters, with up to five hashtags and 20 mentions. The Worker rejects invalid submissions with an actionable 400 response and preserves existing stored captions. Comments accept up to 2,200 grapheme clusters. The shared counter uses `unicode-segmenter` in both the app and Worker.
+
+<!-- /coderabbit-ai-generated:v1 -->
 | DELETE | `/api/posts/:id` | the author, or the administrator and any platform moderator (403 `forbidden` for anyone else). A staff delete also writes a `post_deleted` line to `moderation_audit`. Hides the post, deletes its photo/video, poster, 320 px thumbnail, 1080 px preview and retained original objects from R2, removes dependent likes, saves, comments, notifications and moderation records, then permanently deletes the D1 post row. A key that another live post still uses is left in place. If R2 cleanup fails, the hidden tombstone remains and the same request can be retried. |
 | DELETE | `/api/me/posts` | Authenticated account only. Permanently deletes all of the caller's posts and associated R2 media; returns `{ success, deleted, permanent, media_deleted }`. Retries finish any earlier media cleanup that failed. |
 
@@ -1425,7 +1434,7 @@ Photo stories optionally accept `photo_scale` (0.5–4), a zoom multiplier, and 
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-Every story accepts `video_volume` and `music_volume` (0–1), the levels set in the editor. The Worker stores them in `stories.video_volume` and `stories.music_volume` (default 1) and returns them on every story row, so the viewer plays the same mix as the editor. A missing value means full volume; 0 means muted.
+Every story accepts `video_volume` and `music_volume` (0–1), the levels set in the editor. The Worker stores them in `stories.video_volume` and `stories.music_volume` (default 1) and returns them on every story row, so the viewer plays the same mix as the editor. A missing value means full volume; 0 means muted. A story also accepts `music_muted` (boolean, default `false`). The Worker stores it in `stories.music_muted` and returns it on every story row. When it is `true`, the viewer plays no added music but the music label stays and `music_volume` keeps the slider level for a later unmute.
 
 <!-- /coderabbit-ai-generated:v1 -->
 

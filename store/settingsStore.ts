@@ -83,6 +83,10 @@ export type SettingsData = {
   downloadQuality: DownloadQuality;
   downloadRequestedAt: string | null;
   accountType: AccountKind;
+  facebookConnected: boolean;
+  facebookLogin: boolean;
+  syncProfile: boolean;
+  hiddenAdTopics: string[];
   twoFactor: boolean;
   twoFactorMethod: TwoFactorMethod | null;
   backupCodes: string[];
@@ -158,6 +162,10 @@ function defaults(): SettingsData {
     downloadRequestedAt: null,
     cacheBytes: CACHE_BYTES,
     accountType: 'personal',
+    facebookConnected: false,
+    facebookLogin: false,
+    syncProfile: true,
+    hiddenAdTopics: [],
     twoFactor: false,
     twoFactorMethod: null,
     backupCodes: [],

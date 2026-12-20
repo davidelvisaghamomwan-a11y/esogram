@@ -91,6 +91,14 @@ type Props = {
    * finished create flow never returns to an editor with nothing in it.
    */
   fromCreate?: boolean;
+  /** Profile Reels viewer: show only this account's reels, no ads or extras. */
+  profileUsername?: string;
+  /** Profile grid order of reel ids; the viewer stops at the end of this list. */
+  profileReelOrder?: string[];
+  /** Profile viewer: close the modal instead of navigating back. */
+  onExit?: () => void;
+  /** Profile viewer: close before an allowed external page opens. */
+  onBeforeLeave?: () => void;
 };
 
 const LABELS = {
@@ -104,8 +112,9 @@ type FeedPage =
   | { kind: 'reel'; key: string; reel: Reel; reelIndex: number }
   | { kind: 'ad'; key: string; ad: DeliveredAd | null; slot: number };
 
-export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = false, reelOrder, fromCreate = false }: Props) {
+export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = false, reelOrder, fromCreate = false, profileUsername, profileReelOrder, onExit, onBeforeLeave }: Props) {
   const router = useRouter();
+  const profileMode = Boolean(profileUsername);
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
   // Height of this player. Each page and the scroll snap use the exact same
@@ -194,17 +203,47 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const blockedUsers = useProfileStore((state) => state.blocked);
   // Reels from private accounts are for followers only. This is the same gate
   // the profile and post screens use, applied before the first page renders.
-  const reels = useMemo(
-    () =>
-      (initialReel && !allReels.some((reel) => reel.id === initialReel.id) ? [initialReel, ...allReels] : allReels).filter((reel) => {
-        if (blockedUsers.includes(reel.username)) return false;
-        const author = profileUsers[reel.username];
-        if (!author?.isPrivate) return true;
-        if (reel.username === me) return true;
-        return (followingMap[me] ?? []).includes(reel.username);
-      }),
-    [allReels, blockedUsers, followingMap, initialReel, me, profileUsers]
-  );
+  const reels = useMemo(() => {
+    const idSet = profileMode && profileReelOrder?.length ? new Set(profileReelOrder) : null;
+    const source =
+      initialReel && !allReels.some((reel) => reel.id === initialReel.id) ? [initialReel, ...allReels] : allReels;
+    const visible = source.filter((reel) => {
+      if (profileMode && reel.username !== profileUsername) return false;
+      if (idSet && !idSet.has(reel.id) && reel.id !== initialReelId) return false;
+      if (blockedUsers.includes(reel.username)) return false;
+      const author = profileUsers[reel.username];
+      if (!author?.isPrivate) return true;
+      if (reel.username === me) return true;
+      return (followingMap[me] ?? []).includes(reel.username);
+    });
+    if (!profileMode || !profileReelOrder?.length) return visible;
+    const known = new Map(visible.map((reel) => [reel.id, reel]));
+    const ordered: Reel[] = [];
+    const seen = new Set<string>();
+    for (const id of profileReelOrder) {
+      const reel = known.get(id);
+      if (!reel || seen.has(id)) continue;
+      seen.add(id);
+      ordered.push(reel);
+    }
+    // Keep the tapped reel even if the profile order has not caught up yet.
+    if (initialReelId && !seen.has(initialReelId)) {
+      const tapped = known.get(initialReelId);
+      if (tapped) ordered.unshift(tapped);
+    }
+    return ordered;
+  }, [
+    allReels,
+    blockedUsers,
+    followingMap,
+    initialReel,
+    initialReelId,
+    me,
+    profileMode,
+    profileReelOrder,
+    profileUsers,
+    profileUsername,
+  ]);
 
   const [sheet, setSheet] = useState<Sheet>(null);
   const [commentReel, setCommentReel] = useState<Reel | null>(null);
@@ -236,17 +275,17 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   // "Following" keeps only the accounts I follow (and my own reels).
   const visibleReels = useMemo(() => {
-    if (mode === 'forYou') return reels;
+    if (profileMode || mode === 'forYou') return reels;
     const followed = followingMap[me] ?? [];
     return reels.filter((reel) => reel.username === me || followed.includes(reel.username));
-  }, [mode, reels, followingMap, me]);
+  }, [mode, reels, followingMap, me, profileMode]);
 
   // Explore hands over its wall order: those reels, in that order. Reels from
   // the grid that are not in the main Reels store are built from the video
   // posts the grid cached, so swiping through Search never jumps to an
   // unrelated feed.
   const list = useMemo(() => {
-    if (!reelOrder?.length) return visibleReels;
+    if (profileMode || !reelOrder?.length) return visibleReels;
     const followed = followingMap[me] ?? [];
     return orderReels<Reel>({
       visible: visibleReels,
@@ -263,7 +302,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         return true;
       },
     });
-  }, [visibleReels, reelOrder, cachedPosts, blockedUsers, profileUsers, followingMap, me, mode]);
+  }, [visibleReels, reelOrder, cachedPosts, blockedUsers, profileUsers, followingMap, me, mode, profileMode]);
 
   // Ads that the user has not hidden or muted. A page with no paid ad shows the
   // house fallback, so the pager layout stays stable when ads load late.
@@ -279,7 +318,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   // The pager: reels in order, with one full-screen ad page after every
   // `reelsEvery` reels. The ad is its own page, never drawn over a video.
-  const showAds = !adsRemoved && !isPremium;
+  const showAds = !profileMode && !adsRemoved && !isPremium;
   const pages = useMemo<FeedPage[]>(() => {
     const result: FeedPage[] = [];
     let slot = 0;
@@ -314,10 +353,19 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   useEffect(() => {
     if (status === 'idle') void load();
-    fetchDeliveredAds('REELS').then((result)=>setSponsoredAds(result.ads??[])).catch(()=>{});
+    if (!profileMode) fetchDeliveredAds('REELS').then((result)=>setSponsoredAds(result.ads??[])).catch(()=>{});
     // Load the url -> file map once, so cached reels start from disk.
     void hydrateVideoCache();
-  }, [status, load]);
+  }, [status, load, profileMode]);
+
+  // Closing the Reel returns to the feed with the mute choice made here, so
+  // the feed video keeps playing muted or unmuted as the viewer left it.
+  useEffect(
+    () => () => {
+      useFeedVideoStore.getState().setMuted(useReelsStore.getState().muted);
+    },
+    []
+  );
 
   // Cache the watched reel after most of it has played. Neighbours are
   // buffered by their players rather than downloaded as complete extra files.
@@ -525,16 +573,20 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   const openAudio = (reel: Reel) => {
     setSheet(null);
+    onBeforeLeave?.();
     go(`/reels/audio/${encodeURIComponent(reel.audio.id)}`);
   };
 
   const openEffect = (reel: Reel) => {
     setSheet(null);
+    if (profileMode) return;
     go(`/reels/effects/${reel.effects[0] ?? 'glitter'}`);
   };
 
   const openProfile = (reel: Reel) => {
     setSheet(null);
+    // Inside the profile viewer the owner link stays on this profile.
+    if (profileMode) return;
     const author = profileUsers[reel.username];
     go(profileRoute(partialProfileFromAuthor({
       userId: author?.id ?? reel.authorId,
@@ -552,6 +604,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   const report = (reel: Reel) => {
     setSheet(null);
+    onBeforeLeave?.();
     go(`/report/reel/${reel.id}`);
   };
 
@@ -567,13 +620,17 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   /** A just-published reel leads to the profile; any other reel goes back. */
   const leavePlayer = useCallback(() => {
+    if (onExit) {
+      onExit();
+      return;
+    }
     if (!fromCreate) {
       goBack('/home');
       return;
     }
     if (me) goProfileAfterCreate(me);
     else goReplace('/profile');
-  }, [fromCreate, me]);
+  }, [fromCreate, me, onExit]);
 
   // The phone's own Back button does the same after a publish.
   useEffect(() => {
@@ -601,13 +658,13 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       <View style={styles.root}>
         <View style={[styles.topBar, { paddingTop: insets.top + 4 }]}>
           <Pressable
-            onPress={() => goBack('/reels')}
+            onPress={() => (profileMode ? leavePlayer() : goBack('/reels'))}
             style={styles.topButton}
             accessibilityRole="button"
             accessibilityLabel="Back">
             <Ionicons name="chevron-back" size={28} color="#FFFFFF" />
           </Pressable>
-          <Text style={styles.topTitle}>Reels</Text>
+          <Text style={styles.topTitle}>{profileMode ? profileUsername : 'Reels'}</Text>
           <View style={styles.topButton} />
         </View>
         <View style={styles.empty}>
@@ -616,18 +673,22 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
             {showError ? 'Could not load reels' : notFound ? 'This reel is not available' : emptyFollowing ? 'No reels from accounts you follow' : 'No reels yet'}
           </Text>
           <Text style={styles.emptyBody}>
-            {showError ? lastError : notFound
-              ? 'The link may have expired, or the reel was removed.'
-              : emptyFollowing ? 'See reels from everyone instead.'
-              : 'Record a reel and it will play here.'}
+            {profileMode
+              ? showError
+                ? lastError
+                : 'This profile has no reels to play here.'
+              : showError ? lastError : notFound
+                ? 'The link may have expired, or the reel was removed.'
+                : emptyFollowing ? 'See reels from everyone instead.'
+                : 'Record a reel and it will play here.'}
           </Text>
           <Pressable
-            onPress={() => (showError ? void load() : notFound ? go('/reels') : emptyFollowing ? setMode('forYou') : go('/create/reel'))}
+            onPress={() => (profileMode ? leavePlayer() : showError ? void load() : notFound ? go('/reels') : emptyFollowing ? setMode('forYou') : go('/create/reel'))}
             style={styles.emptyButton}
             accessibilityRole="button"
-            accessibilityLabel={showError ? 'Retry loading reels' : notFound ? 'Open Reels' : emptyFollowing ? 'Show all reels' : 'Create a reel'}>
+            accessibilityLabel={profileMode ? 'Back to profile' : showError ? 'Retry loading reels' : notFound ? 'Open Reels' : emptyFollowing ? 'Show all reels' : 'Create a reel'}>
             <Text style={styles.emptyButtonText}>
-              {showError ? 'Try again' : notFound ? 'Open Reels' : emptyFollowing ? 'Show all reels' : 'Create a reel'}
+              {profileMode ? 'Back to profile' : showError ? 'Try again' : notFound ? 'Open Reels' : emptyFollowing ? 'Show all reels' : 'Create a reel'}
             </Text>
           </Pressable>
         </View>
@@ -669,7 +730,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         onScrollEndDrag={onScrollEndDrag}
         onMomentumScrollBegin={onMomentumScrollBegin}
         onMomentumScrollEnd={onMomentumScrollEnd}
-        onEndReached={() => void useReelsStore.getState().loadMore()}
+        onEndReached={profileMode ? undefined : () => void useReelsStore.getState().loadMore()}
         onEndReachedThreshold={0.5}
         renderItem={({ item: page, index }) => {
           // The requested page can play on its first render, before the store
@@ -728,7 +789,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 <ReelTagOverlay
                   pins={item.tagPins}
                   elapsed={(progress || 0) * (item.duration || 15)}
-                  onPress={(username) => router.push(`/profile/${username}` as never)}
+                  onPress={(username) => {
+                    if (!profileMode) router.push(`/profile/${username}` as never);
+                  }}
                 />
               ) : null}
 
@@ -744,7 +807,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onComments={() => openComments(item)}
                 onAudio={() => openAudio(item)}
                 onPeople={() => setSheet('tags')}
+                lockLinks={profileMode}
                 onLocation={() => {
+                  if (profileMode) return;
                   // Resolve "Kyoto, Japan" to the place id instead of a name slug.
                   const known =
                     useLocationStore.getState().locations[slugify(item.location ?? '')] ??
@@ -788,23 +853,29 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       {/* Top row: the feed name on the left, the camera on the right, as on
           Instagram. A deep link keeps a back arrow; the tab does not need one. */}
       <View style={[styles.topBar, { paddingTop: insets.top + 4 }]} pointerEvents="box-none">
-        {!showTabBar && (canGoBack || fromCreate) ? (
+        {profileMode || (!showTabBar && (canGoBack || fromCreate)) ? (
           <Pressable
             onPress={leavePlayer}
             style={styles.topButton}
             accessibilityRole="button"
-            accessibilityLabel="Back">
+            accessibilityLabel="Back to profile">
             <Ionicons name="chevron-back" size={28} color="#FFFFFF" />
           </Pressable>
         ) : null}
-        <Pressable
-          onPress={() => setFeedMenu(true)}
-          style={styles.feedButton}
-          accessibilityRole="button"
-          accessibilityLabel={`Choose the reels feed. Now: ${mode === 'following' ? 'Following' : 'For you'}`}>
-          <Text style={styles.topTitle}>Reels</Text>
-          <Ionicons name="chevron-down" size={18} color="#FFFFFF" />
-        </Pressable>
+        {profileMode ? (
+          <View style={styles.feedButton}>
+            <Text style={styles.topTitle}>@{profileUsername}</Text>
+          </View>
+        ) : (
+          <Pressable
+            onPress={() => setFeedMenu(true)}
+            style={styles.feedButton}
+            accessibilityRole="button"
+            accessibilityLabel={`Choose the reels feed. Now: ${mode === 'following' ? 'Following' : 'For you'}`}>
+            <Text style={styles.topTitle}>Reels</Text>
+            <Ionicons name="chevron-down" size={18} color="#FFFFFF" />
+          </Pressable>
+        )}
         <View style={styles.topRight}>
           <Pressable
             onPress={() => setSpeedOpen(true)}
@@ -813,13 +884,17 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
             accessibilityLabel={`Playback speed, ${speed}x`}>
             <Text style={styles.speedText}>{speed}x</Text>
           </Pressable>
-          <Pressable
-            onPress={() => go('/create/reel')}
-            style={styles.topButton}
-            accessibilityRole="button"
-            accessibilityLabel="Create a reel">
-            <Ionicons name="camera-outline" size={28} color="#FFFFFF" />
-          </Pressable>
+          {!profileMode ? (
+            <Pressable
+              onPress={() => go('/create/reel')}
+              style={styles.topButton}
+              accessibilityRole="button"
+              accessibilityLabel="Create a reel">
+              <Ionicons name="camera-outline" size={28} color="#FFFFFF" />
+            </Pressable>
+          ) : (
+            <View style={styles.topButton} />
+          )}
         </View>
       </View>
 
@@ -871,6 +946,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
           reelId={commentTarget.id}
           totalComments={commentTarget.comments}
           author={commentTarget.username}
+          lockProfiles={profileMode}
           onClose={() => { setCommentReel(null); setSheet(null); }}
         />
       ) : null}
@@ -905,6 +981,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
             onProfile={() => openProfile(currentReel)}
             onEdit={() => {
               setSheet(null);
+              onBeforeLeave?.();
               router.push(`/reel/edit-caption?reelId=${encodeURIComponent(currentReel.id)}` as never);
             }}
             onFollow={() => {

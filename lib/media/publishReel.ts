@@ -14,6 +14,8 @@ export async function publishVideoReel(input: {
   music: CreateMusic | null;
   videoVolume?: number;
   musicVolume?: number;
+  /** True when the Sound button is off: the video keeps the music label but mixes no added music. */
+  musicMuted?: boolean;
   audioId?: string;
   audioName?: string;
   audioArtist?: string;
@@ -62,7 +64,7 @@ export async function publishVideoReel(input: {
     const musicStartMs = Math.max(0, (input.music.startTime ?? 0) * 1000);
     const requestedMusicMs = Math.max(
       1,
-      (input.music.duration ?? Math.min(15, videoDurationMs / 1000)) * 1000,
+      (input.music.duration ?? videoDurationMs / 1000) * 1000,
     );
     const trackRemainingMs = input.music.trackDuration == null
       ? requestedMusicMs
@@ -78,7 +80,7 @@ export async function publishVideoReel(input: {
       musicDurationMs,
       videoDurationMs,
       videoVolume: input.videoVolume ?? 1,
-      musicVolume: input.musicVolume ?? 1,
+      musicVolume: input.musicMuted ? 0 : input.musicVolume ?? 1,
     });
     if (input.signal.aborted) throw new Error('cancelled');
     uploadInput = {
@@ -155,7 +157,7 @@ export async function publishVideoReel(input: {
     posterKey,
     lowKey,
     mediaMetadata: optimized.metadata,
-    caption: input.caption.trim(),
+    caption: input.caption,
     locationId: input.locationId,
     taggedUsers: input.taggedUsers,
     audience: input.audience,
@@ -165,6 +167,7 @@ export async function publishVideoReel(input: {
     publishKey: input.publishKey,
     videoVolume: input.videoVolume ?? 1,
     musicVolume: input.musicVolume ?? 1,
+    musicMuted: input.musicMuted ?? false,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
     audio: input.music
       ? { id: input.music.id, name: input.music.title, artist: input.music.artist, artworkUrl: null }

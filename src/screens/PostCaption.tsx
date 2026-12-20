@@ -24,6 +24,7 @@
  * the photo with crop + filter + caption, then opens Home and shows the toast
  * "Your post was shared".
  */
+import { CAPTION_LIMIT, captionIssue, limitTextEdit } from '@/lib/textLimits';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
@@ -69,6 +70,7 @@ export default function PostCaption() {
   const keyboardPad = useKeyboardPadding();
 
   const caption = useCreateStore((state) => state.caption);
+  const invalidCaption = captionIssue(caption);
   const media = useCreateStore((state) => state.media[0]);
   const setCaption = useCreateStore((state) => state.setCaption);
   const tags = useCreateStore((state) => state.tags);
@@ -105,7 +107,7 @@ export default function PostCaption() {
   const [postingLabel, setPostingLabel] = useState('Posting...');
 
   const onBack = useCallback(() => {
-    if (publishing) return;
+    if (publishing || captionIssue(useCreateStore.getState().caption)) return;
     backToPostFilter();
   }, [publishing]);
 
@@ -159,7 +161,7 @@ export default function PostCaption() {
         <TouchableOpacity
           style={styles.backBtn}
           onPress={onBack}
-          disabled={publishing}
+          disabled={publishing || !!invalidCaption}
           accessibilityRole="button"
           accessibilityLabel="Back to filters">
           <Ionicons name="chevron-back" size={28} color={TEXT} />
@@ -170,7 +172,7 @@ export default function PostCaption() {
         <TouchableOpacity
           style={[styles.shareBtn, { minHeight: touchTarget }, publishing ? styles.disabled : null]}
           onPress={() => void onShare()}
-          disabled={publishing}
+          disabled={publishing || !!invalidCaption}
           accessibilityRole="button"
           accessibilityLabel={scheduledAt ? 'Schedule post' : 'Share post'}>
           <Text style={styles.shareText}>
@@ -207,14 +209,14 @@ export default function PostCaption() {
             <TextInput
               style={styles.captionInput}
               value={caption}
-              onChangeText={setCaption}
+              onChangeText={(value) => setCaption(limitTextEdit(caption, value, CAPTION_LIMIT))}
               placeholder="Write a caption..."
               placeholderTextColor="#9A9A9A"
               multiline
-              maxLength={2200}
               textAlignVertical="top"
               accessibilityLabel="Write a caption"
             />
+            {invalidCaption ? <Text accessibilityLiveRegion="polite">{invalidCaption}</Text> : null}
           </View>
 
           {/* Main rows */}

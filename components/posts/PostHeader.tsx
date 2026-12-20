@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
@@ -16,6 +17,7 @@ import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 import { fonts2026 } from '@/src/theme/fonts2026';
 import { partialProfileFromAuthor, usePrefetchProfile } from '@/lib/profileQueries';
+import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 
 type Props = {
   post: Pick<FeedPost, 'author' | 'audio' | 'location' | 'audience' | 'isSponsored' | 'source'> & {
@@ -24,11 +26,15 @@ type Props = {
   onOpenProfile: () => void;
   onOpenLocation: () => void;
   onOpenOptions: () => void;
-  /** Draw the header over a video clip, in white with a soft shadow. */
+  /** Draw the header over a video clip, in white over a dark fading gradient. */
   overlay?: boolean;
   /** Inline overlay: keep the row in flow inside another overlay block. */
   inline?: boolean;
 };
+
+// Dark at the top edge, transparent at the bottom: the clip shows through.
+const OVERLAY_GRADIENT = ['rgba(0,0,0,0.72)', 'rgba(0,0,0,0.34)', 'rgba(0,0,0,0)'] as const;
+const OVERLAY_GRADIENT_STOPS = [0, 0.55, 1] as const;
 
 
 /**
@@ -64,6 +70,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
   const authorVerified =
     users[post.author.username]?.isVerified ?? post.author.isVerified ?? false;
   const prefetchProfile = usePrefetchProfile();
+  const profileViewer = useProfileViewer();
   const authorProfile = partialProfileFromAuthor({
     userId: post.author.id,
     username: post.author.username,
@@ -86,6 +93,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
   const openAudio = (event?: { stopPropagation?: () => void }) => {
     event?.stopPropagation?.();
     if (!audioId) return;
+    profileViewer.beforeLeave?.();
     router.push(`/reels/audio/${encodeURIComponent(audioId)}` as never);
   };
 
@@ -93,6 +101,14 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
     <View
       style={[styles.header, overlay && !inline ? styles.headerOverlay : null]}
       pointerEvents={overlay ? 'box-none' : 'auto'}>
+      {overlay && !inline ? (
+        <LinearGradient
+          pointerEvents="none"
+          colors={OVERLAY_GRADIENT}
+          locations={OVERLAY_GRADIENT_STOPS}
+          style={styles.headerGradient}
+        />
+      ) : null}
       <View style={styles.author}>
         <Pressable
           onPress={onOpenProfile}
@@ -100,8 +116,8 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
           hitSlop={overlay ? 6 : 8}
           accessibilityRole="button"
           accessibilityLabel={`Open ${post.author.username} profile`}>
-          {/* 40 px, as the brief asks. A video overlay uses a smaller avatar. */}
-          <Avatar source={avatar} name={post.author.username} size={overlay ? 32 : 40} />
+          {/* 40 px, as the brief asks. A video overlay uses a 36 px avatar. */}
+          <Avatar source={avatar} name={post.author.username} size={overlay ? 36 : 40} />
         </Pressable>
         <View style={styles.authorText}>
           <Pressable
@@ -138,23 +154,6 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
               <Text style={[styles.sponsored, { color: mutedColor }]}>Sponsored</Text>
             ) : null}
           </Pressable>
-          {post.location ? (
-            <Pressable
-              onPress={onOpenLocation}
-              hitSlop={12}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${post.location}`}>
-              <Text
-                style={[
-                  styles.secondary,
-                  overlay ? styles.textOverlay : null,
-                  { color: secondaryColor },
-                ]}
-                numberOfLines={1}>
-                {post.location}
-              </Text>
-            </Pressable>
-          ) : null}
           {audioLine ? (
             <Pressable
               onPress={openAudio}
@@ -169,6 +168,23 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
                 ]}
                 numberOfLines={1}>
                 {audioLine}
+              </Text>
+            </Pressable>
+          ) : null}
+          {post.location ? (
+            <Pressable
+              onPress={onOpenLocation}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${post.location}`}>
+              <Text
+                style={[
+                  styles.secondary,
+                  overlay ? styles.textOverlay : null,
+                  { color: secondaryColor },
+                ]}
+                numberOfLines={1}>
+                {post.location}
               </Text>
             </Pressable>
           ) : null}
@@ -218,9 +234,15 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 10,
     elevation: 10,
-    paddingTop: 8,
-    paddingBottom: 8,
-    backgroundColor: 'rgba(0,0,0,0.22)',
+    paddingTop: 10,
+    paddingBottom: 16,
+  },
+  headerGradient: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
   author: {
     flex: 1,
@@ -250,7 +272,7 @@ const styles = StyleSheet.create({
     fontWeight: 'normal',
   },
   usernameOverlay: {
-    fontSize: 14,
+    fontSize: 15,
     textShadowColor: 'rgba(0,0,0,0.65)',
     textShadowRadius: 3,
     textShadowOffset: { width: 0, height: 1 },

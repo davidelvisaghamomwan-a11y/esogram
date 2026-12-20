@@ -69,6 +69,8 @@ export type TextOverlay = {
   scale?: number;
   /** Rotation in radians from the two-finger twist. Default 0. */
   rotation?: number;
+  /** Draw order across texts and stickers. Higher draws on top. Optional so older drafts still load. */
+  z?: number;
   start: number;
   end: number;
   animation: OverlayAnimation;
@@ -96,6 +98,8 @@ export type StickerOverlay = {
   scale?: number;
   /** Rotation in radians from the two-finger twist. Default 0. */
   rotation?: number;
+  /** Draw order across texts and stickers. Higher draws on top. Optional so older drafts still load. */
+  z?: number;
   start: number;
   end: number;
   animation: OverlayAnimation;

@@ -15,11 +15,11 @@ source = source.slice(0, start) + `async function currentUser(request, env) {
   return id ? one(env, 'SELECT * FROM users WHERE id = ?', id) : null;
 }\n` + source.slice(end);
 source += '\nexport { home, storyFeed, storiesByUser, serveMedia, markStorySeen, storyViewers, reactStory, storyReply, threadMessages, markThreadRead, reshareArchivedStory, storyPollVote, storyQuestionAnswer, storySlider, setStoryAudienceMember, createStory, listHighlights, listStoryArchive, listRequestedStoryArchive, archiveExpiredStories, createHighlight, getHighlight, updateHighlight, deleteHighlight };\n';
-const handlers = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const handlers = await import(`data:text/javascript;base64,${Buffer.from(('import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from ' + JSON.stringify(new URL('../lib/textLimits.js', import.meta.url).href) + ';\n') + source).toString('base64')}`);
 const db = new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, is_private INTEGER, deactivated_at TEXT, deletion_requested_at TEXT, avatar_key TEXT, is_verified INTEGER);
-  CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, filter_id TEXT, filter_intensity REAL, photo_scale REAL, photo_x REAL, photo_y REAL, video_volume REAL DEFAULT 1, music_volume REAL DEFAULT 1, music_track_id TEXT, music_start_at REAL, music_duration REAL, music_title TEXT, music_artist TEXT, music_cover_url TEXT, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, link_url TEXT, caption TEXT, save_to_archive INTEGER DEFAULT 1, is_highlighted INTEGER DEFAULT 0, highlight_id TEXT, shared_story_id TEXT, allow_reshare INTEGER DEFAULT 0);
+  CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, filter_id TEXT, filter_intensity REAL, photo_scale REAL, photo_x REAL, photo_y REAL, video_volume REAL DEFAULT 1, music_volume REAL DEFAULT 1, music_muted INTEGER DEFAULT 0, music_track_id TEXT, music_start_at REAL, music_duration REAL, music_title TEXT, music_artist TEXT, music_cover_url TEXT, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, link_url TEXT, caption TEXT, save_to_archive INTEGER DEFAULT 1, is_highlighted INTEGER DEFAULT 0, highlight_id TEXT, shared_story_id TEXT, allow_reshare INTEGER DEFAULT 0);
   CREATE TABLE story_mentions (story_id TEXT, user_id TEXT, PRIMARY KEY(story_id, user_id));
   CREATE TABLE story_archive (story_id TEXT PRIMARY KEY, user_id TEXT, media_key TEXT, created_at TEXT, archived_at TEXT, is_archived INTEGER);
   CREATE TABLE story_highlights (id TEXT PRIMARY KEY, user_id TEXT, title TEXT, cover_key TEXT, created_at TEXT);
@@ -131,6 +131,13 @@ assert.deepEqual(JSON.parse(storedStory.stickers), [locationSticker]);
 assert.equal(new Date(storedStory.expires_at).getTime() - new Date(storedStory.created_at).getTime(), 86400000);
 assert.deepEqual(JSON.parse(db.prepare('SELECT drawings FROM stories WHERE id = ?').get(created.id).drawings), drawing);
 await assert.rejects(() => handlers.createStory(request('owner', 'POST', { media_type: 'TEXT', caption: 'Hello', drawings: ['x'.repeat(500001)] }), env), (error) => error.status === 413);
+await assert.rejects(() => handlers.createStory(request('owner', 'POST', {
+  media_type: 'TEXT', text_layers: [{ text: '👨‍👩‍👧‍👦'.repeat(2201) }],
+}), env), { code: 'story_text_too_long' });
+await assert.rejects(() => handlers.createStory(request('owner', 'POST', {
+  media_type: 'TEXT', text_layers: [{ text: Array.from({ length: 20 }, (_, index) => `@user${index}`).join(' ') }],
+  stickers: [{ type: 'mention', username: 'extra' }],
+}), env), { code: 'too_many_mentions' });
 const framed = await data(await handlers.createStory(request('owner', 'POST', {
   media_type: 'IMAGE', media_key: 'story/owner/framed.jpg', photo_scale: 1.8, photo_x: 0.2, photo_y: -0.3, duration: 15,
   text_layers: [{ id: 'moved', text: 'Story text', x: 0.3, y: 0.6, color: '#FF3040', size: 38, font: 'italic', background: true, alignment: 'right', animated: true }],

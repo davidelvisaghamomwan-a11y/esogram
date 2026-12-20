@@ -18,7 +18,7 @@ const requireClaims = requestClaims;`;
 // credential so this test cannot send a real push.
 const fixtures = `\n${claimFixture}\n
 export { ensureSchema, hashSessionToken, sendMessage, likePost, markThreadRead, listThreads, storyReply,
-  notifications, notify, savePushToken, revokeCurrentAuthSession, requestContexts };
+  notifications, notify, savePushToken, revokeCurrentAuthSession, requestContexts, createPost, updatePost, addComment };
 export function useTestFcmAccessToken() {
   fcmAccessToken = { value: 'test', expires: Date.now() + 3600000 };
 }
@@ -136,4 +136,18 @@ test('Android push: authenticated device, message and like payloads, read sync, 
   assert.deepEqual(db.prepare('SELECT token FROM push_tokens').all().map((row) => row.token), ['separate-phone']);
   assert.equal(routeExports.routeForPushData({ type: 'follow', screen: 'profile', id: 'bob' }), '/profile/bob');
   assert.equal(routeExports.routeForPushData({ type: 'story_reply', screen: 'chat', id: 'chat' }), '/direct/t/chat');
+  const invalids = [
+    ['👋'.repeat(2001), 'Use up to 2,000 characters'],
+    ['#one #two #three #four #five #six', 'You can use up to 5 hashtags'],
+    [Array.from({ length: 21 }, (_, i) => `@user${i}`).join(' '), 'You can use up to 20 mentions'],
+  ];
+  for (const [caption, message] of invalids) {
+    await assert.rejects(call('createPost', 'a', { body: { caption } }), { status: 400, message });
+    await assert.rejects(call('updatePost', 'a', { method: 'PATCH', params: { id: 'post' }, body: { caption } }), { status: 400, message });
+  }
+  const valid = '👋'.repeat(2000);
+  await call('updatePost', 'a', { method: 'PATCH', params: { id: 'post' }, body: { caption: valid } });
+  assert.equal(db.prepare("SELECT caption FROM posts WHERE id='post'").get().caption, valid);
+  await assert.rejects(call('addComment', 'b', { params: { id: 'post' }, body: { body: '👋'.repeat(2201) } }), { status: 400, code: 'comment_too_long' });
+
 });

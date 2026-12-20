@@ -35,6 +35,7 @@
  * Share (top and bottom) -> burns text + stickers, publishes through
  * publishVideoReel, then opens /home (Feed + Profile > Reels).
  */
+import { CAPTION_LIMIT, captionIssue, limitTextEdit } from '@/lib/textLimits';
 import { Ionicons } from '@expo/vector-icons';
 import { ResizeMode, Video } from 'expo-av';
 import { router, useFocusEffect } from 'expo-router';
@@ -125,6 +126,7 @@ export default function ReelShare() {
 
   // Same caption as the former Post Caption page.
   const caption = useCreateStore((state) => state.caption);
+  const invalidCaption = captionIssue(caption);
   const setCaption = useCreateStore((state) => state.setCaption);
   const tags = useCreateStore((state) => state.tags);
   const location = useCreateStore((state) => state.location);
@@ -194,7 +196,7 @@ export default function ReelShare() {
   const appendText = (value: string) => {
     const current = useCreateStore.getState().caption;
     const needsSpace = current.length > 0 && !/\s$/.test(current);
-    setCaption(`${current}${needsSpace ? ' ' : ''}${value}`);
+    setCaption(limitTextEdit(current, `${current}${needsSpace ? ' ' : ''}${value}`, CAPTION_LIMIT));
   };
 
   const onPickGif = (gif: GiphyGif) => {
@@ -231,6 +233,7 @@ export default function ReelShare() {
 
   /* ---------------- Share (top and bottom) ---------------- */
   const onShare = async () => {
+    if (invalidCaption) return;
     if (inFlight.current) return;
     const current = peekReelDraft();
     const store = useCreateStore.getState();
@@ -454,7 +457,7 @@ export default function ReelShare() {
         <Pressable
           style={styles.backBtn}
           onPress={goEditor}
-          disabled={publishing}
+          disabled={publishing || !!invalidCaption}
           accessibilityRole="button"
           accessibilityLabel="Back to Reel Editor">
           <Ionicons name="chevron-back" size={30} color={TEXT} />
@@ -463,7 +466,7 @@ export default function ReelShare() {
         <Pressable
           style={[styles.topShare, publishing ? styles.disabled : null]}
           onPress={() => void onShare()}
-          disabled={publishing}
+          disabled={publishing || !!invalidCaption}
           accessibilityRole="button"
           accessibilityLabel="Share reel">
           <Text style={styles.topShareText}>{publishing ? 'Sharing…' : shareLabel}</Text>
@@ -511,14 +514,14 @@ export default function ReelShare() {
               ref={inputRef}
               style={styles.captionInput}
               value={caption}
-              onChangeText={setCaption}
+              onChangeText={(value) => setCaption(limitTextEdit(caption, value, CAPTION_LIMIT))}
               placeholder="Write a caption..."
               placeholderTextColor={MUTED}
               multiline
-              maxLength={2200}
               textAlignVertical="top"
               accessibilityLabel="Write a caption"
             />
+            {invalidCaption ? <Text accessibilityLiveRegion="polite">{invalidCaption}</Text> : null}
 
             {/* Colored caption icons: image, GIF, smiley, @ mention, location pin */}
             <View style={styles.captionIcons}>
@@ -547,7 +550,7 @@ export default function ReelShare() {
                   <Pressable
                     key={emoji}
                     style={styles.emojiBtn}
-                    onPress={() => setCaption(`${caption}${emoji}`)}
+                    onPress={() => setCaption(limitTextEdit(caption, `${caption}${emoji}`, CAPTION_LIMIT))}
                     accessibilityRole="button"
                     accessibilityLabel={`Add ${emoji}`}>
                     <Text style={styles.emojiText}>{emoji}</Text>
@@ -616,7 +619,7 @@ export default function ReelShare() {
         <Pressable
           style={[styles.shareBtn, { minHeight: touchTarget === 48 ? 52 : 50, maxWidth: pageMax, alignSelf: 'center', width: '100%' }, publishing ? styles.disabled : null]}
           onPress={() => void onShare()}
-          disabled={publishing}
+          disabled={publishing || !!invalidCaption}
           accessibilityRole="button"
           accessibilityLabel="Share reel"
           accessibilityState={{ disabled: publishing }}>

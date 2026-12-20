@@ -40,6 +40,8 @@ export type ReelAudio = {
   videoVolume?: number;
   /** 0 to 1: how loud the added soundtrack is. */
   musicVolume?: number;
+  /** True when the Sound button was off when posted: no added music plays. */
+  musicMuted?: boolean;
 };
 
 export type ReelTagPin = {
@@ -283,6 +285,7 @@ export function mapProfileReel(
       ...parseAudioName(audioName, reel.username),
       videoVolume: reel.videoVolume ?? 1,
       musicVolume: reel.musicVolume ?? 1,
+      musicMuted: reel.musicMuted ?? false,
     },
     hasMusic:
       Boolean(reel.audioId && !reel.audioId.startsWith('audio-original')) ||
@@ -353,6 +356,7 @@ type ReelRow = {
   location_name?: string | null;
   audio_video_volume?: number | null;
   audio_music_volume?: number | null;
+  audio_music_muted?: number | boolean | null;
   likes?: number;
   comments?: number;
   shares?: number;
@@ -451,6 +455,7 @@ export function mapReelRow(row: ReelRow): Reel {
       isOriginal: !hasMusic,
       videoVolume: row.audio_video_volume ?? 1,
       musicVolume: row.audio_music_volume ?? 1,
+      musicMuted: row.audio_music_muted === true || Number(row.audio_music_muted ?? 0) === 1,
     },
     hasMusic,
     mediaKind: row.media_type === 'image' ? 'image' : 'video',
@@ -489,6 +494,7 @@ export function reelFromPostRow(row: PostRow): Reel {
     location_name: row.location_name,
     audio_video_volume: row.audio?.video_volume,
     audio_music_volume: row.audio?.music_volume,
+    audio_music_muted: row.audio?.music_muted,
     created_at: row.created_at,
     likes: row.like_count,
     comments: row.comments?.length,
@@ -519,7 +525,7 @@ export function reelFromFeedPost(post: FeedPost): Reel | null {
     caption: post.caption, audio_id: post.audio?.id, audio_name: post.audio?.name,
     audio_artist: post.audio?.artist, location_id: post.locationId ?? null, location_name: post.location ?? null,
     audio_video_volume: post.audio?.videoVolume,
-    audio_music_volume: post.audio?.musicVolume, created_at: post.createdAt, likes: post.likes,
+    audio_music_volume: post.audio?.musicVolume, audio_music_muted: post.audio?.musicMuted, created_at: post.createdAt, likes: post.likes,
     comments: post.comments.length, liked_by_me: Number(post.likedByMe),
     saved_by_me: Number(post.savedByMe), sensitive: post.sensitive,
     allow_downloads: post.allowDownloads === false ? 0 : 1,

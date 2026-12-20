@@ -19,7 +19,7 @@ export type MusicChoice = {
   title: string;
   artist: string;
   startTime: number;
-  /** Selected photo music clip length in seconds, 15 s at most. */
+  /** Selected music clip length in seconds: the video length, or 15 s at most for a photo. */
   duration?: number;
   trackDuration?: number;
   /** Direct stream URL for original audio attached from an audio page. */
@@ -45,6 +45,8 @@ export type EditorDataSource = {
   music: MusicChoice | null;
   /** 0 to 1: the added sound's level in the mix. */
   musicVolume: number;
+  /** True when the Sound button is off: the added sound is silent and the slider level is kept. */
+  musicMuted?: boolean;
   /** 0 to 1: the video's own sound level in the mix. */
   videoVolume: number;
   /** The recorded voiceover: its level and length. The audio itself is mixed into the video. */
@@ -82,6 +84,7 @@ export function buildEditorData(state: EditorDataSource): Record<string, unknown
     stickers: state.stickers,
     music: state.music,
     music_volume: state.musicVolume,
+    music_muted: state.musicMuted === true,
     voiceover: state.voiceover ? { volume: state.voiceover.volume, duration_ms: state.voiceover.durationMs } : null,
     video_volume: state.videoVolume,
     captions: state.captions,

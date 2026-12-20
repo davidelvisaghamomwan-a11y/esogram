@@ -606,7 +606,7 @@ export default function StoryViewerScreen() {
       <View style={[StyleSheet.absoluteFill, filterStyle(storyParams)]}>
         {/* The music level set in the editor, so the mix here is the mix viewers get. */}
         {story.music ? <StorySoundtrack key={story.id} trackId={story.music.id}
-          volume={story.musicVolume ?? 1} startTime={story.music.startTime}
+          volume={story.musicMuted ? 0 : story.musicVolume ?? 1} startTime={story.music.startTime}
           loop={story.kind === 'video' || story.kind === 'boomerang'}
           duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : barMs / 1000}
           playing={focused && !muted && !paused && !moreOpen && !viewersOpen && !shareOpen} /> : null}

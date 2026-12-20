@@ -42,7 +42,7 @@ export default function PrivacySettingsScreen() {
   /**
    * Private toggle:
    *   - ON asks first, then PATCH /users/me/private.
-   *   - OFF asks, then accepts every pending request at once (Instagram's rule).
+   *   - OFF asks, then accepts every pending request at once.
    *   - A Business or Creator account cannot be private; the alert offers the
    *     account-type screen instead of a dead switch.
    */
@@ -197,7 +197,7 @@ export default function PrivacySettingsScreen() {
         />
         <SettingsToggleRow
           title="Suggest account to others"
-          subtitle="Let Instagram suggest this account to people with similar interests."
+          subtitle="Let Esogram suggest this account to people with similar interests."
           icon="people-outline"
           value={settings.suggestAccount}
           onChange={(value) => updateSetting('suggestAccount', value)}

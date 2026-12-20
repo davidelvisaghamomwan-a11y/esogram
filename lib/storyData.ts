@@ -196,6 +196,8 @@ export type Story = {
   videoVolume?: number;
   /** Music level set in the editor, 0 to 1. Missing means full volume. */
   musicVolume?: number;
+  /** Sound button off in the editor: no added music plays, but the music label stays. */
+  musicMuted?: boolean;
 };
 
 export type StoryDraft = {
@@ -219,6 +221,7 @@ export type StoryDraft = {
   music?: Story['music'];
   videoVolume?: number;
   musicVolume?: number;
+  musicMuted?: boolean;
   audience?: Story['audience'];
 };
 

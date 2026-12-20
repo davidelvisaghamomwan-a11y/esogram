@@ -92,6 +92,8 @@ export type PostAudio = {
   videoVolume?: number;
   /** 0 to 1: the added soundtrack level. */
   musicVolume?: number;
+  /** True when the Sound button was off when posted: no added music plays. */
+  musicMuted?: boolean;
 };
 
 /** An author can carry the blue check; plain feed users do not. */
@@ -189,6 +191,7 @@ export type PostRow = {
     duration?: number | null;
     video_volume?: number | null;
     music_volume?: number | null;
+    music_muted?: number | boolean | null;
   } | null;
   /** The extra slides of a carousel post, in order. Empty for one photo. */
   carousel?: Array<{
@@ -392,6 +395,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
               : Number(row.audio.duration),
           videoVolume: row.audio.video_volume ?? 1,
           musicVolume: row.audio.music_volume ?? 1,
+          musicMuted: row.audio.music_muted === true || Number(row.audio.music_muted ?? 0) === 1,
         }
       : undefined,
   };

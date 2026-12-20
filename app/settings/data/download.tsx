@@ -277,7 +277,7 @@ export default function DataDownloadScreen() {
       <View style={[styles.storage, { backgroundColor: palette.row, borderColor: palette.border }]}>
         <View style={styles.storageTop}>
           <View>
-            <Text style={[styles.totalLabel, { color: palette.secondary }]}>Used by Instagram</Text>
+            <Text style={[styles.totalLabel, { color: palette.secondary }]}>Used by Esogram</Text>
             <Text style={[styles.total, { color: palette.text }]}>{formatBytes(total)}</Text>
           </View>
           <Ionicons name="phone-portrait-outline" size={26} color={palette.secondary} />

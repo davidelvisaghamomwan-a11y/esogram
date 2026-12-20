@@ -41,6 +41,8 @@ import { PostMedia } from './PostMedia';
 import { PostOptionsModal } from './PostOptionsModal';
 import { PostShareSheet } from './PostShareSheet';
 import { PostTimestamp } from './PostTimestamp';
+import { CommentsSheet } from '@/components/profile/CommentsSheet';
+import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 import type { PostLabels } from './types';
 
 const DEFAULT_LABELS: PostLabels = {
@@ -115,7 +117,6 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const hidePost = useFeedStore((state) => state.hidePost);
   const showToast = useFeedStore((state) => state.showToast);
   const rememberPost = useFeedVideoStore((state) => state.rememberPost);
-  const showVideoHeaderOverlay = useFeedVideoStore((state) => state.showVideoHeaderOverlay);
   const rememberPhotoPosts = useFeedPhotoStore((state) => state.rememberPosts);
   const muteUser = useBlockMuteStore((state) => state.muteUser);
   const unmuteUser = useBlockMuteStore((state) => state.unmuteUser);
@@ -123,20 +124,24 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const favoriteAccounts = useFeedViewStore((state) => state.favorites);
   const toggleFavoriteAuthor = useFeedViewStore((state) => state.toggleFavorite);
   const storeComments = usePostComments(post.id);
-  const comments = storeComments.length ? storeComments : post.comments;
+  // Keep comments fetched with the post when local/new comments are added.
+  const comments = storeComments.length
+    ? [...post.comments.filter((item) => !storeComments.some((stored) => stored.id === item.id)), ...storeComments]
+    : post.comments;
 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
   const [taggedPeopleOpen, setTaggedPeopleOpen] = useState(false);
+  const profileViewer = useProfileViewer();
   const [meTagRemoved, setMeTagRemoved] = useState(false);
   const [burst, setBurst] = useState(0);
   const isVideo = post.media.some((item) => item.type === 'video');
-  // A video clip shows the account header over the clip, as Instagram does.
-  // A mixed carousel keeps the normal header above the media.
+  // Every video post shows the account header over the clip, never in a white
+  // bar above it. A mixed carousel keeps the normal header above the media.
   const headerOverVideo =
     isVideo &&
-    showVideoHeaderOverlay &&
     post.media.length > 0 &&
     post.media.every((item) => item.type === 'video');
 
@@ -187,6 +192,8 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   // A tap on the username opens the author's profile; videos open their Reels
   // tab. The partial header fields travel in route params for 0 ms paint.
   const openProfile = () => {
+    // Inside the profile viewer the header always belongs to this profile.
+    if (profileViewer.active) return;
     const author = taggedUsers[post.author.username];
     const partial = partialProfileFromAuthor({
       userId: post.author.id,
@@ -198,6 +205,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
     router.push(profileRoute(partial, headerOverVideo && !post.author.isAi ? { tab: 'reels' } : undefined) as never);
   };
   const openCommentProfile = (username: string) => {
+    if (profileViewer.active) return;
     const comment = comments.find((item) => item.username === username);
     const author = taggedUsers[username];
     const partial = partialProfileFromAuthor({
@@ -209,8 +217,17 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
     });
     router.push(profileRoute(partial) as never);
   };
-  const openComments = () => router.push(`/post/${post.id}/comments` as never);
-  const openLikes = () => router.push(`/post/${post.id}/likes` as never);
+  const openComments = () => {
+    if (profileViewer.active) {
+      setCommentsOpen(true);
+      return;
+    }
+    router.push(`/post/${post.id}/comments` as never);
+  };
+  const openLikes = () => {
+    if (profileViewer.active) return;
+    router.push(`/post/${post.id}/likes` as never);
+  };
   // Share opens over the feed: the post stays where it is.
   const openShare = () => {
     setOptionsOpen(false);
@@ -218,10 +235,14 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   };
   const openReport = () => {
     setOptionsOpen(false);
+    profileViewer.beforeLeave?.();
     router.push(`/report/post/${post.id}` as never);
   };
   const openLocation = () => {
-    if (locationSlug) router.push(`/explore/location/${locationSlug}` as never);
+    if (locationSlug) {
+      profileViewer.beforeLeave?.();
+      router.push(`/explore/location/${locationSlug}` as never);
+    }
   };
   const openOptions = () => setOptionsOpen(true);
 
@@ -518,6 +539,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         onNotInterested={notInterested}
         onEdit={() => {
           setOptionsOpen(false);
+          profileViewer.beforeLeave?.();
           // Edit starts at the caption, never at the photo picker.
           openPostEditor(post);
         }}
@@ -540,6 +562,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
       />
 
       <PostShareSheet post={post} visible={shareOpen} onClose={() => setShareOpen(false)} />
+      <CommentsSheet visible={commentsOpen} postId={post.id} onClose={() => setCommentsOpen(false)} fallbackComments={post.comments} />
     </View>
   );
 }

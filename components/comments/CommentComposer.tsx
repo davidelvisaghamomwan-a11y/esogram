@@ -17,6 +17,7 @@
  * a GIF is `[gif:URL]`. `CommentText` renders both, so the comment stays one
  * plain string that the server can store and every device can show.
  */
+import { COMMENT_LIMIT, characterCount, limitTextEdit } from '@/lib/textLimits';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -77,9 +78,10 @@ export function CommentComposer({
     return () => clearInterval(timer);
   }, [draft, replyTo]);
 
-  const textInput = useCaptionTokens(draft, onChange);
+  const updateDraft = (value: string) => onChange(limitTextEdit(draft, value, COMMENT_LIMIT));
+  const textInput = useCaptionTokens(draft, updateDraft);
 
-  const insert = (value: string) => onChange(`${draft}${value}`);
+  const insert = (value: string) => updateDraft(`${draft}${value}`);
 
   /** The gallery picker. A cancelled or refused pick changes nothing. */
   const pickPicture = async () => {
@@ -161,7 +163,6 @@ export function CommentComposer({
           }
           placeholderTextColor={theme.textMuted}
           multiline
-          maxLength={2200}
           style={[styles.input, { color: theme.text }]}
           accessibilityLabel="Comment text"
         />
@@ -234,7 +235,8 @@ export function CommentComposer({
               <Pressable
                 key={gif.id}
                 onPress={() => {
-                  onChange(`${draft.trim() ? `${draft} ` : ''}[gif:${gif.url}]`);
+                  const next = `${draft.trim() ? `${draft} ` : ''}[gif:${gif.url}]`;
+                  if (characterCount(next) <= COMMENT_LIMIT) onChange(next);
                   setPicker(null);
                 }}
                 style={styles.gifTile}

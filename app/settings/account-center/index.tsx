@@ -1,17 +1,10 @@
 /**
- * Accounts Center — /settings/account-center
+ * Connected accounts — /settings/account-center
  *   esogram://settings/account-center
  *
- * One place for connected accounts and shared settings. Facebook can be
- * connected and disconnected locally; the other cards link to the shared
- * personal-details and security screens.
+ * Lists the accounts connected to this Esogram account. The shared details and
+ * login rows from the old Accounts Center now live in Settings and activity.
  */
-import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { META_ACCOUNTS, type MetaAccount } from '@/lib/mockAll';
-import { useSettingsPalette } from '@/lib/settingsTheme';
-import { useTheme } from '@/lib/theme';
-import { EsogramLogo } from '@/components/EsogramLogo';
 import {
   SectionHeader,
   SettingsGroup,
@@ -20,76 +13,71 @@ import {
   SettingsScreen,
 } from '@/components/settings/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
+import { META_ACCOUNTS } from '@/lib/mockAll';
+import { useProfileStore } from '@/store/profileStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import { go } from '@/utils/navigation';
 
-export default function AccountCenterScreen() {
-  const palette = useSettingsPalette();
-  const { isDark } = useTheme();
+export default function ConnectedAccountsScreen() {
   const { notice, show } = useNotice();
-  const [accounts, setAccounts] = useState<MetaAccount[]>(META_ACCOUNTS);
+  const me = useProfileStore((state) => state.me);
+  const facebookConnected = useSettingsStore((state) => state.facebookConnected);
+  const updateSetting = useSettingsStore((state) => state.updateSetting);
 
-  const facebook = accounts.find((account) => account.provider === 'facebook');
+  const accounts = META_ACCOUNTS.map((account) => {
+    if (account.provider === 'esogram') return { ...account, handle: me || account.handle, connected: true };
+    if (account.provider === 'facebook') return { ...account, connected: facebookConnected };
+    return { ...account, handle: me || account.handle, connected: true };
+  });
 
   const toggleFacebook = () => {
-    setAccounts((rows) =>
-      rows.map((row) =>
-        row.provider === 'facebook' ? { ...row, connected: !row.connected } : row
-      )
-    );
-    show(facebook?.connected ? 'Facebook disconnected' : 'Facebook connected');
+    const next = !facebookConnected;
+    updateSetting('facebookConnected', next);
+    show(next ? 'Facebook connected' : 'Facebook disconnected');
   };
 
   return (
-    <SettingsScreen title="Accounts Center">
-      <View style={[styles.hero, { backgroundColor: palette.row, borderColor: palette.border }]}>
-        <EsogramLogo showWordmark={false} markWidth={40} tone={isDark ? 'light' : 'dark'} />
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.heroTitle, { color: palette.text }]}>Esogram Accounts Center</Text>
-          <Text style={[styles.heroText, { color: palette.secondary }]}>
-            Manage connected experiences and shared details across apps.
-          </Text>
-        </View>
-      </View>
-
+    <SettingsScreen title="Connected accounts">
       <SectionHeader title="Accounts" />
       <SettingsGroup footer="A connected account can share posts and stories across apps.">
         {accounts.map((account) => (
           <SettingsRow
             key={account.provider}
             title={`${account.name} — ${account.handle}`}
-            subtitle={account.provider === 'facebook' ? (account.connected ? 'Connected' : 'Not connected') : 'Connected'}
-            icon={account.provider === 'facebook' ? 'logo-facebook' : account.provider === 'threads' ? 'at-outline' : 'logo-instagram'}
+            subtitle={
+              account.provider === 'facebook'
+                ? account.connected
+                  ? 'Connected'
+                  : 'Not connected'
+                : 'Connected'
+            }
+            icon={
+              account.provider === 'facebook'
+                ? 'logo-facebook'
+                : account.provider === 'threads'
+                  ? 'at-outline'
+                  : 'person-circle-outline'
+            }
             value={account.connected ? 'Connected' : 'Connect'}
-            onPress={account.provider === 'facebook' ? toggleFacebook : () => go(account.provider === 'threads' ? '/settings/account-center/connected' : '/settings/account/personal-details')}
+            onPress={
+              account.provider === 'facebook'
+                ? toggleFacebook
+                : () =>
+                    go(
+                      account.provider === 'threads'
+                        ? '/settings/account-center/connected'
+                        : '/settings/account/personal-details'
+                    )
+            }
           />
         ))}
       </SettingsGroup>
 
-      <SectionHeader title="Shared details" />
-      <SettingsGroup>
-        <SettingsRow title="Personal details" subtitle="Name, email, phone, birthday" icon="person-outline" onPress={() => go('/settings/account/personal-details')} />
-        <SettingsRow title="Password and security" subtitle="Password, 2FA, login activity" icon="lock-closed-outline" onPress={() => go('/settings/security')} />
-        <SettingsRow title="Ad preferences" subtitle="Why you see an ad, hidden topics" icon="options-outline" onPress={() => go('/settings/account-center/ads')} />
-        <SettingsRow title="Connected experiences" subtitle="Share posts and stories across apps" icon="git-network-outline" onPress={() => go('/settings/account-center/connected')} />
-      </SettingsGroup>
-
-      <SectionHeader title="Login" />
-      <SettingsGroup>
-        <SettingsRow title="Facebook login" subtitle="Manage connected login settings" icon="key-outline" onPress={() => go('/settings/account-center/connected')} />
-        <SettingsRow title="Switch account" subtitle={`${accounts.filter((row) => row.connected).length} connected accounts`} icon="swap-horizontal-outline" onPress={() => show('Account switcher opened')} />
-      </SettingsGroup>
-
       <SettingsNote
         icon="shield-checkmark-outline"
-        text="Instagram and Facebook are separate apps with separate passwords. Connecting one does not change the other unless you choose a shared setting."
+        text="Esogram and Facebook are separate apps with separate passwords. Connecting one does not change the other unless you choose a shared setting."
       />
       <Notice message={notice} />
     </SettingsScreen>
   );
 }
-
-const styles = StyleSheet.create({
-  hero: { flexDirection: 'row', alignItems: 'center', gap: 12, margin: 16, padding: 14, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth },
-  heroTitle: { fontSize: 16, fontWeight: '700' },
-  heroText: { fontSize: 12, marginTop: 3, lineHeight: 17 },
-});
