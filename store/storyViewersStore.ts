@@ -35,6 +35,7 @@ import {
   type ViewerRow,
 } from '@/lib/mockStoryViewers';
 import {
+  fetchStoryLikesRemote,
   fetchStoryViewersRemote,
   postStoryLike,
   postStorySeen,
@@ -208,7 +209,10 @@ export const useStoryViewersStore = create<StoryViewersState>((set, get) => ({
     if (!get().canView(storyId)) return false;
     const remoteId = useStoryStore.getState().storyById(storyId)?.remoteId;
     if (!remoteId) return false;
-    const rows = await fetchStoryViewersRemote(remoteId);
+    const [rows, likeRows] = await Promise.all([
+      fetchStoryViewersRemote(remoteId),
+      fetchStoryLikesRemote(remoteId),
+    ]);
     if (!rows) return false;
     const profile = useProfileStore.getState();
     const me = profile.me;
@@ -217,6 +221,26 @@ export const useStoryViewersStore = create<StoryViewersState>((set, get) => ({
     const closeFriends = useSettingsStore.getState().closeFriends;
     set((state) => {
       const previous = state.viewers[storyId] ?? [];
+      const previousLikes = state.likes[storyId] ?? [];
+      const likes = likeRows === null
+        ? previousLikes
+        : likeRows.map((row) => {
+            const user = profile.users[row.username];
+            return {
+              id: row.id,
+              username: row.username,
+              name: row.display_name || user?.displayName || row.username,
+              avatarUrl: row.avatar_url ?? user?.avatar ?? '',
+              isFollowing: following.includes(row.username),
+              isFollower: followers.includes(row.username),
+              viewedAt: timeAgoLabel(row.reacted_at),
+              viewedAtTimestamp: row.reacted_at,
+              liked: true,
+              isCloseFriend: closeFriends.includes(row.username),
+              isVerified: Boolean(user?.isVerified),
+            };
+          });
+      const likedBy = new Set(likes.map((row) => row.username));
       return {
         loaded: { ...state.loaded, [storyId]: true },
         viewers: {
@@ -235,12 +259,13 @@ export const useStoryViewersStore = create<StoryViewersState>((set, get) => ({
               isFollower: followers.includes(row.username),
               viewedAt: timeAgoLabel(row.seen_at),
               viewedAtTimestamp: row.seen_at,
-              liked: previous.find((item) => item.username === row.username)?.liked ?? false,
+              liked: likedBy.has(row.username) || (previous.find((item) => item.username === row.username)?.liked ?? false),
               isCloseFriend: row.is_close_friend || closeFriends.includes(row.username),
               isVerified: Boolean(user?.isVerified),
             };
           }),
         },
+        likes: { ...state.likes, [storyId]: likes },
       };
     });
     save(get());

@@ -54,6 +54,10 @@ export type DmMessage = {
   reelId?: string;
   storyId?: string;
   storyCaption?: string;
+  /** True when this story card is a private reply to someone's story. */
+  storyReply?: boolean;
+  /** The story expired or is no longer visible: the card says Story unavailable. */
+  storyUnavailable?: boolean;
   /** Shared profile, or the person in a story reply. */
   username?: string;
   /** Shared location. */

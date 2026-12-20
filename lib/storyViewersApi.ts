@@ -71,6 +71,31 @@ export async function fetchStoryViewersRemote(storyId: string): Promise<ServerVi
   }
 }
 
+/** One row of GET /api/stories/:id/likes, as the Worker sends it. */
+export type ServerLikeRow = {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+  emoji: string;
+  reacted_at: string;
+};
+
+/**
+ * GET /api/stories/:storyId/likes — owner only. Answers `null` on a failed
+ * request so the sheet keeps its device rows.
+ */
+export async function fetchStoryLikesRemote(storyId: string): Promise<ServerLikeRow[] | null> {
+  try {
+    const rows = await apiRequest<ServerLikeRow[]>(
+      `/api/stories/${encodeURIComponent(storyId)}/likes`
+    );
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return null;
+  }
+}
+
 /** GET /stories/:storyId/likes */
 export function fetchStoryLikes(storyId: string): LikeResult {
   if (!isStoryOwner(storyId)) {

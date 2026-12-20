@@ -123,6 +123,10 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
   const allStories = useStoryStore((state) => state.stories);
 
   const [tab, setTab] = useState<ViewerTab>(initialTab);
+  // The story bottom bar opens this sheet on Viewers or Likes; follow the prop.
+  useEffect(() => {
+    if (visible) setTab(initialTab);
+  }, [initialTab, visible]);
   const [sort, setSort] = useState<ViewerSort>('recent');
   const [sortOpen, setSortOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);

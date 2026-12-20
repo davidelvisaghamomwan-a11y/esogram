@@ -97,6 +97,8 @@ export type StoryFeedRow = {
   is_mine: boolean;
   can_reshare?: boolean;
   original_username?: string | null;
+  reply_privacy?: string | null;
+  can_reply?: boolean | null;
   reaction_count: number;
   my_reaction: string | null;
   answers_count: number;
@@ -272,20 +274,56 @@ export async function fetchViewers(id: string): Promise<string[] | null> {
   }
 }
 
-/** POST /api/stories/:id/like — the ❤️ button. */
-export function likeStoryRemote(id: string, liked: boolean): Promise<boolean> {
-  return send(`/api/stories/${encodeURIComponent(id)}/like`, {
-    method: 'POST',
-    body: JSON.stringify({ liked }),
-  });
+export type StoryReactionResult = {
+  ok: true;
+  reactionCount: number;
+  threadId: string;
+  aiReplying: boolean;
+};
+
+/** POST /api/stories/:id/like — the ❤️ button. It also delivers the heart as a DM. */
+export async function likeStoryRemote(id: string, liked: boolean): Promise<StoryReactionResult | null> {
+  try {
+    const data = await apiRequest<{ ok?: boolean; reaction_count?: number; thread_id?: string | null; ai_replying?: boolean }>(
+      `/api/stories/${encodeURIComponent(id)}/like`,
+      { method: 'POST', body: JSON.stringify({ liked }) }
+    );
+    return {
+      ok: true,
+      reactionCount: Number(data?.reaction_count ?? 0),
+      threadId: typeof data?.thread_id === 'string' ? data.thread_id : '',
+      aiReplying: data?.ai_replying === true,
+    };
+  } catch {
+    return null;
+  }
 }
 
-/** POST /api/stories/:id/reply — a reply becomes a DM. */
-export function replyToStory(id: string, text: string): Promise<boolean> {
-  return send(`/api/stories/${encodeURIComponent(id)}/reply`, {
-    method: 'POST',
-    body: JSON.stringify({ text }),
-  });
+export type StoryReplyResult = {
+  ok: true;
+  threadId: string;
+  messageId: string;
+  aiReplying: boolean;
+};
+
+/** POST /api/stories/:id/reply — a reply becomes a private DM. */
+export async function replyToStory(id: string, text: string): Promise<StoryReplyResult | null> {
+  try {
+    const data = await apiRequest<{ ok?: boolean; thread_id?: string; message_id?: string; ai_replying?: boolean }>(
+      `/api/stories/${encodeURIComponent(id)}/reply`,
+      { method: 'POST', body: JSON.stringify({ text }) }
+    );
+    return data?.ok === true && typeof data.thread_id === 'string'
+      ? {
+          ok: true,
+          threadId: data.thread_id,
+          messageId: String(data.message_id ?? ''),
+          aiReplying: data.ai_replying === true,
+        }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** POST /api/stories/:id/poll — `{ stickerId, optionId }` */

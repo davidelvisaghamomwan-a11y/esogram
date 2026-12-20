@@ -124,6 +124,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
   const definitions = useDmStore((state) => state.drafts[threadId]) ?? '';
   const send = useDmStore((state) => state.send);
   const loadMessages = useDmStore((state) => state.loadMessages);
+  const syncThreadTyping = useDmStore((state) => state.syncThreadTyping);
   const retry = useDmStore((state) => state.retry);
   const setDraft = useDmStore((state) => state.setDraft);
   const setActiveThread = useDmStore((state) => state.setActiveThread);
@@ -257,10 +258,25 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
       setActiveThread(threadId);
       // GET /api/threads/:id/messages: the Worker's rows replace the cache.
       void loadMessages(threadId);
-      const timer = setInterval(() => { void loadMessages(threadId); }, 5000);
+      void syncThreadTyping(threadId);
+      const timer = setInterval(() => {
+        void loadMessages(threadId);
+        void syncThreadTyping(threadId);
+      }, 5000);
       return () => { clearInterval(timer); setActiveThread(null); };
-    }, [threadId, setActiveThread, loadMessages])
+    }, [threadId, setActiveThread, loadMessages, syncThreadTyping])
   );
+
+  // An AI character writing a story reply: refresh fast until the answer lands.
+  const typingCount = typing.length;
+  useEffect(() => {
+    if (!threadId || typingCount === 0) return;
+    const timer = setInterval(() => {
+      void loadMessages(threadId);
+      void syncThreadTyping(threadId);
+    }, 1200);
+    return () => clearInterval(timer);
+  }, [threadId, typingCount, loadMessages, syncThreadTyping]);
 
   const rows = useMemo<Row[]>(() => {
     const result: Row[] = [];

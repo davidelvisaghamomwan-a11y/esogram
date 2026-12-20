@@ -34,7 +34,7 @@ import { previewOf } from '@/lib/dm/format';
 import { notifyRequest } from '@/lib/dm/notifications';
 import { MAX_PINNED, muteLength, type MuteDuration } from '@/data/mockOrganize';
 import { useProfileStore } from '@/store/profileStore';
-import { fetchThreadMessages, fetchThreads, markThreadRead, postThreadMessage, postThreadMedia } from '@/lib/dmApi';
+import { fetchThreadMessages, fetchThreadTyping, fetchThreads, markThreadRead, postThreadMessage, postThreadMedia } from '@/lib/dmApi';
 import { uploadMessageFile } from '@/lib/uploads';
 import { isApiConfigured } from '@/lib/config';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
@@ -117,6 +117,8 @@ export type DmState = {
   markSeenBy: (threadId: string, username: string) => void;
   setActiveThread: (threadId: string | null) => void;
   setTyping: (threadId: string, username: string, typing: boolean) => void;
+  /** GET /api/threads/:id/typing — the server's live typers (AI story replies). */
+  syncThreadTyping: (threadId: string) => Promise<void>;
   /** Start the countdown on a seen disappearing message. */
   armDisappearing: (threadId: string) => void;
   /** Remove the disappearing messages whose countdown has ended. */
@@ -368,6 +370,8 @@ export const useDmStore = create<DmState>()((set, get) => ({
           media: row.kind === 'story_mention' || row.kind === 'story_reply' ? row.story_thumbnail ?? undefined : row.media_url ?? undefined,
           storyId: row.story_id ?? undefined,
           storyCaption: row.story_caption ?? undefined,
+          storyReply: row.kind === 'story_reply',
+          storyUnavailable: row.story_unavailable === true || (row.kind === 'story_reply' && !row.story_id),
           durationMs: row.duration_ms ? Number(row.duration_ms) : undefined,
           reactions: {},
           status: row.is_mine && row.seen ? 'seen' : 'sent',
@@ -641,6 +645,17 @@ export const useDmStore = create<DmState>()((set, get) => ({
         : current.filter((item) => item !== username);
       return { typing: { ...state.typing, [threadId]: next } };
     }),
+
+  syncThreadTyping: async (threadId) => {
+    const usernames = await fetchThreadTyping(threadId);
+    if (usernames === null) return;
+    set((state) => {
+      const current = state.typing[threadId] ?? [];
+      const next = Array.from(new Set(usernames));
+      if (current.length === next.length && current.every((name) => next.includes(name))) return {};
+      return { typing: { ...state.typing, [threadId]: next } };
+    });
+  },
 
   /*
    * Vanish mode: the sender writes `vanishAt` nothing; the receiver's chat
@@ -1191,7 +1206,7 @@ const STORAGE_KEY = 'esogram.dm.v1';
  */
 function persistedFields(state: DmState): Record<string, unknown> {
   const {
-    send, receive, retry, markRead, markSeenBy, setActiveThread, setTyping, armDisappearing, purgeVanished, toggleReaction,
+    send, receive, retry, markRead, markSeenBy, setActiveThread, setTyping, syncThreadTyping, armDisappearing, purgeVanished, toggleReaction,
     deleteMessage, unsendMessage, editMessage, toggleStar, togglePinMessage, forward,
     ensureThreadWith, createGroup, renameGroup, setGroupAvatar, addMembers, removeMember,
     leaveGroup, acceptRequest, declineRequest, hideRequest, unhideRequest, markRequestSpam, unspamRequest, togglePinThread,

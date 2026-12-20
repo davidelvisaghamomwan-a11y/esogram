@@ -38,6 +38,8 @@ export type MessageRow = {
   story_id?: string | null;
   story_thumbnail?: string | null;
   story_caption?: string | null;
+  story_reply?: boolean;
+  story_unavailable?: boolean;
   created_at: string;
   is_mine?: boolean;
   seen?: boolean;
@@ -69,6 +71,18 @@ export async function fetchThreadMessages(threadId: string, limit?: number): Pro
       `/api/threads/${encodeURIComponent(threadId)}/messages${limit ? `?limit=${Math.max(1, Math.round(limit))}` : ''}`
     );
     return Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** GET /api/threads/:id/typing — who is writing an answer right now. */
+export async function fetchThreadTyping(threadId: string): Promise<string[] | null> {
+  try {
+    const data = await apiRequest<{ typing?: unknown }>(`/api/threads/${encodeURIComponent(threadId)}/typing`);
+    return Array.isArray(data?.typing)
+      ? data.typing.filter((name): name is string => typeof name === 'string')
+      : [];
   } catch {
     return null;
   }

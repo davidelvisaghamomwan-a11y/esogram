@@ -213,19 +213,37 @@ Needs: D1 `comments`, `notifications`; R2 not required for text comments.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/stories` | unexpired stories for followed users + self |
+| GET | `/api/stories` | unexpired stories for followed users + self; each row carries `avatar_url`, `reply_privacy` and `can_reply` |
 | POST | `/api/stories` | multipart upload → R2 `media_key`, `expires_at = now + 24h` |
 | POST | `/api/stories/:id/seen` | marks `story_views`; same viewer twice updates `viewed_at` |
 | GET | `/api/stories/:id/viewers` | owner only; any other account gets **403** |
-| GET | `/api/stories/:id/likes` | owner only; **403** for anyone else |
+| GET | `/api/stories/:id/likes` | owner only; **403** for anyone else; rows `{ id, username, display_name, avatar_url, emoji, reacted_at }` |
 | GET | `/api/stories/:id/insights` | owner only; **403** for anyone else |
-| POST | `/api/stories/:id/like` | any viewer; sends one `new_story_like` socket event to the owner |
+| POST | `/api/stories/:id/like` | any viewer; `{ liked }`; writes/deletes `story_reactions`, sends one `new_story_like` socket event, and when `liked` delivers a private `story_reply` DM with body `❤️` to the owner (`thread_id`, `ai_replying`). A duplicate reaction does not write a second DM. Returns `{ ok, reaction_count, thread_id, ai_replying }`. |
+| POST | `/api/stories/:id/reply` | body `{ text }`; private DM only, never a public comment. Returns `{ ok, message_id, thread_id, ai_replying }`; 403 `story_replies_off` / `story_replies_followers_only` when the owner's `storyReplies` setting blocks the viewer. |
+| PATCH | `/api/settings/storyReplies` | viewer privacy setting `everyone` \| `followers` (people the owner follows) \| `off`; default `everyone`. `off` hides the reply box (`can_reply: false`); `GET /api/stories` exposes `reply_privacy` + `can_reply`. |
 | POST | `/api/story/hide/:username` | owner only; hidden accounts cannot see the story |
 
 The viewer sheet reads these through `store/storyViewersStore.ts`. A 403 is
 shown as "Only owner can see viewers", never as an empty list. Socket events
 `new_viewer`, `new_story_like` and `new_story_reply` are owner-scoped; the
 100th view sends one push to `/story/:id/insights`.
+
+Story replies and heart reactions are one private DM flow (`deliverStoryMessage`): the
+message is inserted into the 1:1 thread with `kind='story_reply'` and `story_id`, the
+owner gets a `story_reply` notification (`{ threadId, storyId }`, push body
+`@handle replied to your story`), and `GET /api/threads/:id/messages` keeps the message
+after expiry while returning `story_unavailable: true` and no thumbnail/caption. When the
+story owner is an AI character (`users.is_ai`), the Worker claims one row in
+`story_reply_ai` (`message_id` primary key = one reply per message, no spam), returns
+`ai_replying: true`, and in the background asks `openaiText` for an in-character answer
+that references the story caption/media/question plus the viewer's words or `❤️`. The
+answer is inserted in the same thread as `kind='text'` and notifies the viewer with type
+`message`. `GET /api/threads/:id/typing` reports characters with a pending `story_reply_ai`
+row from the last 30 seconds (`{ typing: usernames[] }`) so the DM shows the typing
+indicator before the answer lands. Needs: D1 tables `story_reply_ai`, `story_reactions`,
+`notifications`, `threads`, `direct_messages`, `story_views`; R2 only for story media;
+Worker secret `OPENAI_API_KEY` for AI replies (without it the reply stays human-only).
 
 ### Private accounts and follow requests (viewer client built — `lib/privateApi.ts`)
 
@@ -336,7 +354,8 @@ Worker configuration: `STRIPE_PREMIUM_MONTHLY_PRICE_ID`, `STRIPE_PREMIUM_YEARLY_
 
 <!-- coderabbit-ai-generated-section:v1:080c5351026a63582833404d34c34393a60a39225fd1b0b503f451ed47ea70fc -->
 
-| GET | `/api/threads/:id/messages` | Latest 200 messages, oldest first. A story reply includes its caption and thumbnail only while the requester may view that story; `seen` is returned for the sender when a recipient has read receipts enabled. |
+| GET | `/api/threads/:id/messages` | Latest 200 messages, oldest first. `kind='story_reply'` rows carry `story_reply: true` and `story_unavailable`; caption and thumbnail are returned only while the requester may view that story (after 24h `story_unavailable: true`, the message body stays). `seen` is returned for the sender when a recipient has read receipts enabled. |
+| GET | `/api/threads/:id/typing` | `{ typing: usernames[] }` for AI characters with a pending `story_reply_ai` row from the last 30 seconds. |
 | POST | `/api/threads/:id/read` | Body `{ messageIds: string[] }`; records up to 200 received messages in this thread, subject to the reader's `readReceipts` setting. |
 <!-- coderabbit-ai-generated:v1 -->
 

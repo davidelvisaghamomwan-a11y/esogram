@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { STORY } from '@/lib/storyTheme';
 import { isApiConfigured } from '@/lib/config';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
+import { useSettingsStore, type Audience } from '@/store/settingsStore';
 import { useStoryStore } from '@/store/storyStore';
 import { Notice, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
@@ -33,7 +34,11 @@ export default function StorySettingsScreen() {
   useEffect(() => {
     let active = true;
     if (isApiConfigured) void loadRemoteSettings().then((remote) => {
-      if (active && typeof remote?.storyAllowSharing === 'boolean') updateSettings({ allowSharing: remote.storyAllowSharing });
+      if (!active) return;
+      if (typeof remote?.storyAllowSharing === 'boolean') updateSettings({ allowSharing: remote.storyAllowSharing });
+      if (remote?.storyReplies === 'everyone' || remote?.storyReplies === 'followers' || remote?.storyReplies === 'off') {
+        updateSettings({ replies: remote.storyReplies });
+      }
     }).finally(() => { if (active) setSharingReady(true); });
     return () => { active = false; };
   }, [updateSettings]);
@@ -60,13 +65,17 @@ export default function StorySettingsScreen() {
             {(['everyone', 'followers', 'off'] as const).map((value) => (
               <Pressable
                 key={value}
-                onPress={() => updateSettings({ replies: value })}
+                onPress={() => {
+                  updateSettings({ replies: value });
+                  // Account-scoped: the Worker enforces storyReplies on reply and reaction.
+                  useSettingsStore.getState().updateSetting('storyReplies', value as Audience);
+                }}
                 style={[styles.segmentButton, settings.replies === value && styles.segmentActive]}
                 accessibilityRole="button"
                 accessibilityLabel={`Replies ${value}`}
               >
                 <Text style={[styles.segmentText, settings.replies === value && styles.segmentTextActive]}>
-                  {value === 'everyone' ? 'Everyone' : value === 'followers' ? 'Followers' : 'Off'}
+                  {value === 'everyone' ? 'Everyone' : value === 'followers' ? 'People I follow' : 'Off'}
                 </Text>
               </Pressable>
             ))}

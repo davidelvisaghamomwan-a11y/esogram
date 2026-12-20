@@ -19,10 +19,13 @@ import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '@/lib/theme';
 import { storyLocationPath } from '@/lib/storyLocation';
 import * as Clipboard from 'expo-clipboard';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
   Animated,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -43,7 +46,7 @@ import { StoryText } from '@/components/story/StoryText';
 import { StoryMedia } from '@/components/story/StoryMedia';
 import { StoryProgress } from '@/components/story/StoryProgress';
 import { StoryStickerView } from '@/components/story/StoryStickerView';
-import { StoryViewersSheet } from '@/components/story/StoryViewersSheet';
+import { StoryViewersSheet, type ViewerTab } from '@/components/story/StoryViewersSheet';
 import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { STORY } from '@/lib/storyTheme';
 import { storyTimeAgo, type Story } from '@/lib/storyData';
@@ -59,7 +62,6 @@ import { useStoryViewersStore } from '@/store/storyViewersStore';
 import { usePrivateStore } from '@/store/privateStore';
 import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useBlockedStore } from '@/store/blockedStore';
-import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { sendStoryReply, storyFromRow, useStoryStore } from '@/store/storyStore';
 import { fetchStoryById, reshareStory } from '@/lib/storyApi';
@@ -89,13 +91,10 @@ export default function StoryViewerScreen() {
   const blockedByOthers = useBlockedStore((state) => state.hasBlockedMe);
   const mutedAccounts = useBlockMuteStore((state) => state.muted);
   const { width, height } = useWindowDimensions();
-  // Tablet: a 9:16 frame with black bars, not a full-width story.
-  const storyFrameWidth = Math.min(width, Math.round((height * 9) / 16));
 
   const storiesByUser = useStoryStore((state) => state.stories);
   const liked = useStoryStore((state) => state.liked);
   const seen = useStoryStore((state) => state.seen);
-  const settings = useStoryStore((state) => state.settings);
   const markSeen = useStoryStore((state) => state.markSeen);
   const toggleLike = useStoryStore((state) => state.toggleLike);
   const deleteStory = useStoryStore((state) => state.deleteStory);
@@ -105,7 +104,6 @@ export default function StoryViewerScreen() {
   const me = useProfileStore((state) => state.me);
   const followingList = useProfileStore((state) => state.following[state.me]);
   const following = followingList ?? [];
-  const toggleFollow = useProfileStore((state) => state.toggleFollow);
   const blocked = useProfileStore((state) => state.blocked);
 
   const direct = useMemo(() => {
@@ -177,11 +175,14 @@ export default function StoryViewerScreen() {
   const [reply, setReply] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
-  const [blockOpen, setBlockOpen] = useState(false);
+  const [viewersTab, setViewersTab] = useState<ViewerTab>('viewers');
   const [shareOpen, setShareOpen] = useState(false);
   const [resharing, setResharing] = useState(false);
 
   const story: Story | undefined = stories[Math.min(index, Math.max(0, stories.length - 1))];
+  // The owner's server-enforced setting decides whether the reply box exists.
+  const canReply = Boolean(story) && !isMine && story?.replyPrivacy !== 'off' && story?.canReply !== false;
+  const typingReply = reply.trim().length > 0;
   const locationSticker = story?.stickers.find((item) => item.type === 'location');
   const canViewStory = Boolean(story) && (isMine || (
     !blocked.includes(owner) &&
@@ -197,6 +198,18 @@ export default function StoryViewerScreen() {
   const held = useRef(false);
   const closed = useRef(false);
   const sendingReply = useRef(false);
+  const aiTimers = useRef<ReturnType<typeof setInterval>[]>([]);
+  const alive = useRef(true);
+
+  // Leaving the viewer stops any reply-typing watch that is still running.
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      for (const timer of aiTimers.current) clearInterval(timer);
+      aiTimers.current = [];
+    };
+  }, []);
 
   // A deep link can land before the home sync: pull the feed once when this
   // story is not in the store yet.
@@ -271,7 +284,7 @@ export default function StoryViewerScreen() {
         : photoMusicMs;
 
   useEffect(() => {
-    if (!focused || !story || !canViewStory || paused || moreOpen || viewersOpen || blockOpen || shareOpen) return;
+    if (!focused || !story || !canViewStory || paused || moreOpen || viewersOpen || shareOpen) return;
     const startedAt = Date.now() - elapsed.current;
     const timer = setInterval(() => {
       elapsed.current = Date.now() - startedAt;
@@ -285,18 +298,18 @@ export default function StoryViewerScreen() {
     return () => clearInterval(timer);
     // `next` closes over the current index; index is in the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, barMs, paused, index, canViewStory, moreOpen, viewersOpen, blockOpen, shareOpen, focused]);
+  }, [story?.id, barMs, paused, index, canViewStory, moreOpen, viewersOpen, shareOpen, focused]);
 
   // Seen after one second: the ring loses its colour and the owner gets a row.
   useEffect(() => {
-    if (!focused || !story || !canViewStory || isMine || paused || moreOpen || viewersOpen || blockOpen || shareOpen) return;
+    if (!focused || !story || !canViewStory || isMine || paused || moreOpen || viewersOpen || shareOpen) return;
     const timer = setTimeout(() => {
       markSeen(story.id);
       if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
     }, 1000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, markSeen, me, canViewStory, isMine, focused, paused, moreOpen, viewersOpen, blockOpen, shareOpen]);
+  }, [story?.id, markSeen, me, canViewStory, isMine, focused, paused, moreOpen, viewersOpen, shareOpen]);
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
@@ -356,20 +369,53 @@ export default function StoryViewerScreen() {
     });
   };
 
+  // An AI character answers a story reply in the same DM: show its typing
+  // indicator at once, then refresh until the answer arrives or time runs out.
+  const watchAiReply = (threadId: string) => {
+    if (!threadId || !alive.current) return;
+    const dm = useDmStore.getState();
+    dm.setTyping(threadId, owner, true);
+    void dm.syncThreadTyping(threadId);
+    void dm.loadMessages(threadId);
+    void dm.syncThreads();
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks += 1;
+      const current = useDmStore.getState();
+      void current.syncThreadTyping(threadId);
+      void current.loadMessages(threadId);
+      void current.syncThreads();
+      const stillTyping = (useDmStore.getState().typing[threadId] ?? []).includes(owner);
+      if (!stillTyping || ticks >= 20) {
+        clearInterval(timer);
+        aiTimers.current = aiTimers.current.filter((item) => item !== timer);
+        if (stillTyping) useDmStore.getState().setTyping(threadId, owner, false);
+      }
+    }, 1000);
+    aiTimers.current.push(timer);
+  };
+
   const submitReply = async () => {
-    if (!story || !reply.trim() || settings.replies === 'off' || sendingReply.current) return;
+    if (!story || !reply.trim() || !canReply || sendingReply.current) return;
     const text = reply.trim();
     sendingReply.current = true;
     try {
-      if (isApiConfigured) {
-        const sent = await sendStoryReply(story.id, text);
-        if (!sent) { flash('Could not send reply. Try again.'); return; }
+      if (isApiConfigured && story.remoteId) {
+        const result = await sendStoryReply(story.id, text);
+        if (!result) { flash('Could not send reply. Try again.'); return; }
+        setReply('');
+        flash('Reply sent');
         void useDmStore.getState().syncThreads();
+        if (result.threadId) {
+          void useDmStore.getState().loadMessages(result.threadId);
+          if (result.aiReplying) watchAiReply(result.threadId);
+        }
       } else {
         sendViaDm({ text, kind: 'story' });
+        setReply('');
+        flash('Reply sent');
       }
-      setReply('');
-      flash('Reply sent');
+      Keyboard.dismiss();
     } finally {
       sendingReply.current = false;
     }
@@ -377,7 +423,12 @@ export default function StoryViewerScreen() {
 
   const like = () => {
     if (!story) return;
-    toggleLike(story.id);
+    // The store flips the heart to solid red before the request leaves.
+    toggleLike(story.id, (result) => {
+      if (!result?.threadId) return;
+      void useDmStore.getState().syncThreads();
+      if (result.aiReplying) watchAiReply(result.threadId);
+    });
   };
 
   const share = async () => {
@@ -536,21 +587,18 @@ export default function StoryViewerScreen() {
 
   return (
     <Animated.View
-      style={[
-        styles.screen,
-        { opacity: fade },
-        width >= 600 ? { width: storyFrameWidth, alignSelf: 'center' } : null,
-      ]}
+      style={[styles.screen, { opacity: fade }]}
       {...swipe.panHandlers}>
+      <StatusBar style="light" />
       <View style={[StyleSheet.absoluteFill, filterStyle(storyParams)]}>
         {/* The music level set in the editor, so the mix here is the mix viewers get. */}
         {story.music ? <StorySoundtrack key={story.id} trackId={story.music.id}
           volume={story.musicVolume ?? 1} startTime={story.music.startTime}
           loop={story.kind === 'video' || story.kind === 'boomerang'}
           duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : barMs / 1000}
-          playing={focused && !muted && !paused && !moreOpen && !viewersOpen && !blockOpen && !shareOpen} /> : null}
+          playing={focused && !muted && !paused && !moreOpen && !viewersOpen && !shareOpen} /> : null}
         <StoryMedia story={story} muted={muted} volume={story.videoVolume ?? 1}
-          paused={!focused || paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
+          paused={!focused || paused || moreOpen || viewersOpen || shareOpen} />
       </View>
 
       {/* The editor filter, redrawn from the same numbers, at the same intensity. */}
@@ -591,8 +639,19 @@ export default function StoryViewerScreen() {
         </View>
       ) : null}
 
-      <View style={styles.topScrim} pointerEvents="none" />
-      <View style={styles.bottomScrim} pointerEvents="none" />
+      {/* Soft fades only behind the top header and the bottom reply bar. */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(0,0,0,0.58)', 'rgba(0,0,0,0.22)', 'rgba(0,0,0,0)']}
+        locations={[0, 0.5, 1]}
+        style={styles.topFade}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.3)', 'rgba(0,0,0,0.66)']}
+        locations={[0, 0.5, 1]}
+        style={styles.bottomFade}
+      />
 
       {/* Tap zones: right = next, left = previous, hold = pause. They sit
           under the header, the stickers and the bottom bar, so those controls
@@ -637,7 +696,7 @@ export default function StoryViewerScreen() {
       {/* Text links sit above the story navigation tap zones. */}
       {story.texts?.map((layer) => (
         <View key={layer.id} pointerEvents={parseCaption(layer.text).some((part) => part.type !== 'text') ? 'box-none' : 'none'} style={[styles.textLayer, { left: `${layer.x * 100}%`, top: `${layer.y * 100}%` }]}>
-          <StoryText layer={layer} interactive paused={!focused || paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
+          <StoryText layer={layer} interactive paused={!focused || paused || moreOpen || viewersOpen || shareOpen} />
         </View>
       ))}
 
@@ -651,7 +710,7 @@ export default function StoryViewerScreen() {
             accessibilityRole="button"
             accessibilityLabel={`Open ${owner}'s profile`}
           >
-            <Avatar source={user?.avatar} name={owner} size={36} />
+            <Avatar source={story.avatarUrl ?? user?.avatar} name={owner} size={36} />
             <Text style={[styles.username, brandFontReady ? { fontFamily: BRAND_FONT } : null]}>
               @{owner}
             </Text>
@@ -733,10 +792,13 @@ export default function StoryViewerScreen() {
         ]}
       >
         {isMine ? (
-          // Your own story: the eye, the count and the arrow up to the list.
+          // Your own story: viewers and likes lists, never a reply box.
           <View style={styles.ownRow}>
             <Pressable
-              onPress={() => setViewersOpen(true)}
+              onPress={() => {
+                setViewersTab('viewers');
+                setViewersOpen(true);
+              }}
               style={styles.viewPill}
               accessibilityRole="button"
               accessibilityLabel={`${viewCount} views. Tap to see who watched`}
@@ -745,10 +807,23 @@ export default function StoryViewerScreen() {
               <Text style={styles.viewPillText}>{`${viewCount} ${
                 viewCount === 1 ? 'View' : 'Views'
               }`}</Text>
-              <Ionicons name="chevron-up" size={18} color={STORY.text} />
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setViewersTab('likes');
+                setViewersOpen(true);
+              }}
+              style={styles.viewPill}
+              accessibilityRole="button"
+              accessibilityLabel={`${story.likes} likes. Tap to see who liked`}
+            >
+              <Ionicons name="heart" size={18} color={STORY.text} />
+              <Text style={styles.viewPillText}>{`${story.likes} ${
+                story.likes === 1 ? 'Like' : 'Likes'
+              }`}</Text>
             </Pressable>
           </View>
-        ) : (
+        ) : canReply ? (
           <View style={styles.replyRow}>
             <View style={[styles.replyBox, { height: width < 380 ? 40 : width > 430 ? 48 : 44 }]}>
               <TextInput
@@ -756,16 +831,12 @@ export default function StoryViewerScreen() {
                 onChangeText={setReply}
                 onFocus={() => setPaused(true)}
                 onBlur={() => setPaused(false)}
-                onSubmitEditing={submitReply}
-                placeholder={
-                  settings.replies === 'off'
-                    ? 'Replies are off'
-                    : `Reply to @${owner}…`
-                }
+                onSubmitEditing={() => void submitReply()}
+                placeholder={`Reply to ${owner}...`}
                 placeholderTextColor="rgba(255,255,255,0.75)"
-                editable={settings.replies !== 'off'}
                 style={styles.replyInput}
                 returnKeyType="send"
+                autoCapitalize="sentences"
                 accessibilityLabel={`Reply to ${owner}`}
               />
             </View>
@@ -777,35 +848,37 @@ export default function StoryViewerScreen() {
             >
               <Ionicons
                 name={liked[story.id] ? 'heart' : 'heart-outline'}
-                size={27}
+                size={28}
                 color={liked[story.id] ? STORY.heart : STORY.text}
               />
             </Pressable>
-            <Pressable
-              onPress={() => setShareOpen(true)}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel="Share story"
-            >
-              <Ionicons name="paper-plane-outline" size={25} color={STORY.text} />
-            </Pressable>
+            {typingReply ? (
+              <Pressable
+                onPress={() => void submitReply()}
+                hitSlop={6}
+                style={styles.sendButton}
+                accessibilityRole="button"
+                accessibilityLabel="Send reply"
+              >
+                <Text style={styles.sendButtonText}>Send</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => setShareOpen(true)}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Send story to a friend"
+              >
+                <Ionicons name="paper-plane-outline" size={25} color={STORY.text} />
+              </Pressable>
+            )}
           </View>
-        )}
+        ) : null}
 
         {story.caption ? <Text style={styles.caption}>{story.caption}</Text> : null}
       </KeyboardAvoidingView>
 
-      {/* More sheet: Report, Mute, Copy Link, Share (and your own actions). */}
-      <BlockConfirmSheet
-        visible={blockOpen}
-        username={owner}
-        onClose={() => setBlockOpen(false)}
-        onBlocked={() => {
-          // Instagram closes the viewer after a block from a story.
-          flash(`@${owner} blocked`);
-          close();
-        }}
-      />
+      {/* More sheet: other people get Mute, Report and View profile. */}
 
       <Modal visible={moreOpen} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setMoreOpen(false)} />
@@ -862,6 +935,15 @@ export default function StoryViewerScreen() {
           ) : (
             <>
               <SheetRow
+                icon="volume-mute-outline"
+                label="Mute"
+                onPress={() => {
+                  useBlockMuteStore.getState().muteUser(owner, { muteStory: true });
+                  setMoreOpen(false);
+                  flash(`Muted @${owner}'s stories`);
+                }}
+              />
+              <SheetRow
                 icon="flag-outline"
                 label="Report"
                 onPress={() => {
@@ -870,50 +952,36 @@ export default function StoryViewerScreen() {
                 }}
               />
               <SheetRow
-                icon="ban-outline"
-                label={`Block @${owner}`}
+                icon="person-outline"
+                label="View profile"
                 onPress={() => {
                   setMoreOpen(false);
-                  setBlockOpen(true);
-                }}
-              />
-              <SheetRow
-                icon="volume-mute-outline"
-                label="Mute story"
-                onPress={() => {
-                  useBlockMuteStore.getState().muteUser(owner, { muteStory: true });
-                  setMoreOpen(false);
-                  flash(`Muted @${owner}'s stories`);
-                  close();
-                }}
-              />
-              <SheetRow
-                icon="person-add-outline"
-                label={following.includes(owner) ? 'Unfollow' : 'Follow'}
-                onPress={() => {
-                  toggleFollow(owner);
-                  setMoreOpen(false);
+                  go(`/profile/${owner}`);
                 }}
               />
             </>
           )}
-          <SheetRow
-            icon="link-outline"
-            label="Copy link"
-            onPress={async () => {
-              await Clipboard.setStringAsync(storyShareUrl(story));
-              setMoreOpen(false);
-              flash('Link copied');
-            }}
-          />
-          <SheetRow
-            icon="share-social-outline"
-            label="Share"
-            onPress={() => {
-              setMoreOpen(false);
-              void share();
-            }}
-          />
+          {isMine ? (
+            <>
+              <SheetRow
+                icon="link-outline"
+                label="Copy link"
+                onPress={async () => {
+                  await Clipboard.setStringAsync(storyShareUrl(story));
+                  setMoreOpen(false);
+                  flash('Link copied');
+                }}
+              />
+              <SheetRow
+                icon="share-social-outline"
+                label="Share"
+                onPress={() => {
+                  setMoreOpen(false);
+                  void share();
+                }}
+              />
+            </>
+          ) : null}
           <Pressable onPress={() => setMoreOpen(false)} style={styles.cancel}>
             <Text style={styles.cancelText}>Cancel</Text>
           </Pressable>
@@ -965,6 +1033,7 @@ export default function StoryViewerScreen() {
       <StoryViewersSheet
         story={story}
         visible={viewersOpen}
+        initialTab={viewersTab}
         onClose={() => setViewersOpen(false)}
       />
     </Animated.View>
@@ -993,21 +1062,19 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: STORY.background,
   },
-  topScrim: {
+  topFade: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    height: 150,
-    backgroundColor: 'rgba(0,0,0,0.25)',
+    height: 170,
   },
-  bottomScrim: {
+  bottomFade: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    height: 180,
-    backgroundColor: 'rgba(0,0,0,0.28)',
+    height: 220,
   },
   top: {
     position: 'absolute',
@@ -1112,6 +1179,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
     paddingVertical: 4,
   },
+  sendButton: {
+    minWidth: 48,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  sendButtonText: {
+    color: STORY.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
   musicPill: {
     position: 'absolute',
     left: 16,
@@ -1134,7 +1213,8 @@ const styles = StyleSheet.create({
   ownRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 44,
+    gap: 10,
+    minHeight: 44,
   },
   // Your own story: eye, the count and the arrow up to the viewers sheet.
   viewPill: {

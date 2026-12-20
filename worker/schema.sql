@@ -202,6 +202,18 @@ CREATE TABLE IF NOT EXISTS story_reactions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_story_reactions_one ON story_reactions (story_id, user_id, emoji);
 
+-- One in-character AI answer per story reply or heart reaction. The row is
+-- claimed before generation, so retries never send a second AI message.
+CREATE TABLE IF NOT EXISTS story_reply_ai (
+  message_id TEXT PRIMARY KEY,
+  story_id TEXT NOT NULL,
+  character_id TEXT NOT NULL,
+  reply_message_id TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  completed_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS story_poll_votes (
   story_id TEXT NOT NULL,
   user_id TEXT NOT NULL,

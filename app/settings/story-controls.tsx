@@ -22,7 +22,7 @@ import { go } from '@/utils/navigation';
 
 const AUDIENCE_OPTIONS: { value: Audience; label: string }[] = [
   { value: 'everyone', label: 'Everyone' },
-  { value: 'followers', label: 'People you follow' },
+  { value: 'followers', label: 'People I follow' },
   { value: 'off', label: 'Off' },
 ];
 

@@ -130,6 +130,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS story_views (story_id TEXT NOT NULL, viewer_id TEXT NOT NULL, seen_at TEXT NOT NULL, PRIMARY KEY (story_id, viewer_id))`,
   `CREATE TABLE IF NOT EXISTS story_reactions (id TEXT PRIMARY KEY, story_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_story_reactions_one ON story_reactions (story_id, user_id, emoji)`,
+  `CREATE TABLE IF NOT EXISTS story_reply_ai (message_id TEXT PRIMARY KEY, story_id TEXT NOT NULL, character_id TEXT NOT NULL, reply_message_id TEXT, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, completed_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS story_poll_votes (story_id TEXT NOT NULL, user_id TEXT NOT NULL, option_index INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (story_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS story_question_answers (id TEXT PRIMARY KEY, story_id TEXT NOT NULL, user_id TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS story_highlights (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, cover_key TEXT, created_at TEXT NOT NULL)`,
@@ -1084,6 +1085,35 @@ function storyVisibilityParams(viewer) {
   const id = viewer?.id ?? '';
   const username = viewer?.username ?? '';
   return [id, id, username, username, id, id, username, now(), id, id, username, username, id, id, username];
+}
+
+// Who may reply or react to a story: everyone, people the owner follows, or nobody.
+const STORY_REPLY_PRIVACY_SQL = `COALESCE((SELECT CASE WHEN json_valid(pref.value) THEN json_extract(pref.value, '$') ELSE pref.value END FROM user_settings pref WHERE pref.user_id = s.user_id AND pref.key = 'storyReplies' LIMIT 1), 'everyone')`;
+
+function storyReplyPrivacy(value) {
+  return value === 'followers' || value === 'off' ? value : 'everyone';
+}
+
+async function storyReplyAccess(env, story, viewer) {
+  if (!viewer || story.user_id === viewer.id) return { privacy: 'everyone', allowed: true };
+  const row = await one(env, "SELECT value FROM user_settings WHERE user_id = ? AND key = 'storyReplies'", story.user_id);
+  let value = 'everyone';
+  try { if (row) value = JSON.parse(row.value); } catch { value = row?.value ?? 'everyone'; }
+  const privacy = storyReplyPrivacy(value);
+  if (privacy === 'off') return { privacy, allowed: false };
+  if (privacy === 'followers') {
+    const follows = await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', story.user_id, viewer.id);
+    return { privacy, allowed: Boolean(follows) };
+  }
+  return { privacy, allowed: true };
+}
+
+function storyReplyDenied(access) {
+  return new HttpError(
+    403,
+    access.privacy === 'off' ? 'story_replies_off' : 'story_replies_followers_only',
+    access.privacy === 'off' ? 'This account does not accept story replies' : 'Only people this account follows can reply'
+  );
 }
 
 async function assertCanViewStory(env, storyId, viewer) {
@@ -3856,6 +3886,7 @@ const POST_AUDIENCES = new Set(['EVERYONE', 'FOLLOWERS_ONLY', 'CLOSE_FRIENDS']);
 
 function mapStoryRow(request, row, viewerId, extras = {}) {
   const mine = viewerId === row.user_id;
+  const replyPrivacy = storyReplyPrivacy(row.reply_privacy);
   return {
     id: row.id,
     user_id: row.user_id,
@@ -3886,6 +3917,8 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
     background_color: row.background_color ?? '#000000',
     audience: row.audience ?? 'EVERYONE',
     visibility_verified: true,
+    reply_privacy: replyPrivacy,
+    can_reply: !mine && (replyPrivacy === 'everyone' || (replyPrivacy === 'followers' && Boolean(extras.ownerFollowsViewer))),
     stickers: parseStoryList(row.stickers),
     text_layers: parseStoryList(row.text_layers),
     drawings: parseStoryList(row.drawings),
@@ -3913,7 +3946,7 @@ async function storyFeedRows(request, env) {
   const viewerId = viewer?.id ?? '';
   const rows = await all(
     env,
-    `SELECT s.*, u.username, u.avatar_key, u.is_verified,
+    `SELECT s.*, u.username, u.avatar_key, u.is_verified, ${STORY_REPLY_PRIVACY_SQL} AS reply_privacy,
             EXISTS(SELECT 1 FROM story_mentions sm WHERE sm.story_id=s.id AND sm.user_id=?) AS is_mentioned,
             (SELECT original_owner.username FROM stories original JOIN users original_owner ON original_owner.id=original.user_id WHERE original.id=s.shared_story_id) AS original_username,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen,
@@ -3957,10 +3990,19 @@ async function storyFeedRows(request, env) {
   }
   const myVote = {};
   for (const row of myVoteRows) myVote[row.story_id] = Number(row.option_index);
+  const ownerFollowsViewer = new Set();
+  if (viewerId) {
+    const follows = await all(env, 'SELECT follower_id FROM follows WHERE following_id = ?', viewerId);
+    for (const follow of follows) ownerFollowsViewer.add(follow.follower_id);
+  }
   return {
     viewerId,
     stories: rows.map((row) =>
-      mapStoryRow(request, row, viewerId, { pollVotes: votesBy[row.id] ?? [], myVote: myVote[row.id] })
+      mapStoryRow(request, row, viewerId, {
+        pollVotes: votesBy[row.id] ?? [],
+        myVote: myVote[row.id],
+        ownerFollowsViewer: ownerFollowsViewer.has(row.user_id),
+      })
     ),
   };
 }
@@ -4013,8 +4055,9 @@ async function storyMentionVisible(env, author, audience, target) {
 async function storyById(request, env, params) {
   const viewer = await requireUser(request, env);
   await assertCanViewStory(env, params.id, viewer);
-  const row = await one(env, 'SELECT s.*,u.username,u.avatar_key,u.is_verified,EXISTS(SELECT 1 FROM story_mentions sm WHERE sm.story_id=s.id AND sm.user_id=?) AS is_mentioned,(SELECT ou.username FROM stories os JOIN users ou ON ou.id=os.user_id WHERE os.id=s.shared_story_id) AS original_username FROM stories s JOIN users u ON u.id=s.user_id WHERE s.id=?', viewer.id, params.id);
-  return json(mapStoryRow(request, row, viewer.id));
+  const row = await one(env, `SELECT s.*,u.username,u.avatar_key,u.is_verified,${STORY_REPLY_PRIVACY_SQL} AS reply_privacy,EXISTS(SELECT 1 FROM story_mentions sm WHERE sm.story_id=s.id AND sm.user_id=?) AS is_mentioned,(SELECT ou.username FROM stories os JOIN users ou ON ou.id=os.user_id WHERE os.id=s.shared_story_id) AS original_username FROM stories s JOIN users u ON u.id=s.user_id WHERE s.id=?`, viewer.id, params.id);
+  const ownerFollowsViewer = Boolean(row && await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', row.user_id, viewer.id));
+  return json(mapStoryRow(request, row, viewer.id, { ownerFollowsViewer }));
 }
 
 async function reshareStory(request, env, params) {
@@ -4273,7 +4316,7 @@ async function storiesByUser(request, env, params) {
   const viewerId = viewer?.id ?? '';
   const rows = await all(
     env,
-    `SELECT s.*, u.username, u.avatar_key,
+    `SELECT s.*, u.username, u.avatar_key, ${STORY_REPLY_PRIVACY_SQL} AS reply_privacy,
             EXISTS(SELECT 1 FROM story_mentions sm WHERE sm.story_id=s.id AND sm.user_id=?) AS is_mentioned,
             (SELECT ou.username FROM stories os JOIN users ou ON ou.id=os.user_id WHERE os.id=s.shared_story_id) AS original_username,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen,
@@ -4294,7 +4337,8 @@ async function storiesByUser(request, env, params) {
     now(),
     ...storyVisibilityParams(viewer)
   );
-  return json(rows.map((row) => mapStoryRow(request, row, viewerId)));
+  const ownerFollowsViewer = Boolean(viewerId && viewerId !== user.id && await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', user.id, viewerId));
+  return json(rows.map((row) => mapStoryRow(request, row, viewerId, { ownerFollowsViewer })));
 }
 
 /** Owner only: who watched this story, newest first. */
@@ -4322,45 +4366,51 @@ async function storyViewers(request, env, params) {
   );
 }
 
-async function reactStory(request, env, params) {
+/** Owner only: who liked this story, newest first. */
+async function storyLikes(request, env, params) {
   const user = await requireUser(request, env);
-  const body = await request.json().catch(() => ({}));
-  await assertCanViewStory(env, params.id, user);
-  const emoji = String(body.emoji ?? '❤️').slice(0, 8);
-  if (body.liked === false) {
-    await run(env, 'DELETE FROM story_reactions WHERE story_id = ? AND user_id = ?', params.id, user.id);
-  } else {
-    await run(
-      env,
-      'INSERT OR IGNORE INTO story_reactions (id, story_id, user_id, emoji, created_at) VALUES (?,?,?,?,?)',
-      crypto.randomUUID(),
-      params.id,
-      user.id,
-      emoji,
-      now()
-    );
-  }
-  const total = await one(env, 'SELECT COUNT(*) AS total FROM story_reactions WHERE story_id = ?', params.id);
-  return json({ ok: true, reaction_count: Number(total?.total ?? 0) });
+  const story = await one(env, 'SELECT user_id FROM stories WHERE id = ?', params.id);
+  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  if (story.user_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the owner can see likes');
+  const rows = await all(
+    env,
+    `SELECT u.id, u.username, u.display_name, u.avatar_key, r.emoji, r.created_at
+       FROM story_reactions r JOIN users u ON u.id = r.user_id
+      WHERE r.story_id = ? ORDER BY r.created_at DESC LIMIT 200`,
+    params.id
+  );
+  return json(
+    rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      display_name: row.display_name ?? row.username,
+      avatar_url: mediaUrl(request, row.avatar_key),
+      emoji: row.emoji,
+      reacted_at: row.created_at,
+    }))
+  );
 }
 
-async function storyReply(request, env, params) {
-  const user = await requireUser(request, env);
-  const body = await request.json().catch(() => ({}));
-  const text = String(body.text ?? '').trim().slice(0, 1000);
-  if (!text) throw new HttpError(400, 'empty_reply', 'Write a reply first');
-  const story = await assertCanViewStory(env, params.id, user);
-  if (story.user_id === user.id) throw new HttpError(400, 'own_story', 'Reply to someone else');
-  let thread = await one(
+/** The one private two-person thread between these accounts, if it exists. */
+async function directThreadBetween(env, userId, peerId) {
+  return one(
     env,
     `SELECT t.id FROM threads t
        JOIN thread_members a ON a.thread_id = t.id AND a.user_id = ?
        JOIN thread_members b ON b.thread_id = t.id AND b.user_id = ?
       WHERE (SELECT COUNT(*) FROM thread_members m WHERE m.thread_id=t.id)=2 LIMIT 1`,
-    user.id,
-    story.user_id
+    userId,
+    peerId
   );
-  const createdAt = now();
+}
+
+/**
+ * Deliver one story reply or heart reaction as a private DM to the story owner.
+ * It never writes a public comment. The owner gets a story_reply notification
+ * with the thread so the push and the in-app row open the same conversation.
+ */
+async function deliverStoryMessage(request, env, story, user, text, createdAt, kind = 'story_reply') {
+  let thread = await directThreadBetween(env, user.id, story.user_id);
   const statements = [];
   if (!thread) {
     thread = { id: crypto.randomUUID() };
@@ -4371,11 +4421,155 @@ async function storyReply(request, env, params) {
       statements.push(env.DB.prepare('INSERT OR IGNORE INTO message_requests (id,thread_id,from_id,to_id,text,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(crypto.randomUUID(), thread.id, user.id, story.user_id, text, 'pending', createdAt));
     }
   }
+  const messageId = crypto.randomUUID();
   statements.push(env.DB.prepare('INSERT INTO messages (id, thread_id, sender_id, body, kind, story_id, created_at) VALUES (?,?,?,?,?,?,?)')
-    .bind(crypto.randomUUID(), thread.id, user.id, text, 'story_reply', params.id, createdAt));
+    .bind(messageId, thread.id, user.id, text, kind, story.id, createdAt));
   await env.DB.batch(statements);
-  await notify(request, env, story.user_id, user.id, 'story_reply', null, { threadId: thread.id });
-  return json({ ok: true, thread_id: thread.id });
+  await notify(request, env, story.user_id, user.id, 'story_reply', null, { threadId: thread.id, storyId: story.id });
+  return { threadId: thread.id, messageId };
+}
+
+/** An AI character row exists for story owners that are AI characters. */
+async function aiCharacterForUser(env, userId) {
+  try {
+    const character = await one(env, 'SELECT id, handle, name, bio FROM ai_characters WHERE id = ?', userId);
+    if (character) return character;
+  } catch { /* Older databases or fixtures may not have ai_characters yet. */ }
+  try {
+    const user = await one(env, 'SELECT id, username, display_name, bio, is_ai FROM users WHERE id = ?', userId);
+    if (user && Number(user.is_ai) === 1) {
+      return { id: user.id, handle: user.username, name: user.display_name || user.username, bio: user.bio || '' };
+    }
+  } catch { /* users.is_ai arrives with the AI character migration. */ }
+  return null;
+}
+
+/** Story content the AI character must mention in its reply. */
+function storyPromptContext(story) {
+  let stickers = [];
+  try { stickers = Array.isArray(story.stickers) ? story.stickers : JSON.parse(story.stickers || '[]'); } catch { stickers = []; }
+  const kind = String(story.media_type || 'IMAGE').toUpperCase();
+  const lines = [kind === 'VIDEO' || kind === 'BOOMERANG' ? 'Your story is a video.' : kind === 'TEXT' ? 'Your story is a text story.' : 'Your story is a photo.'];
+  if (story.caption) lines.push(`Story caption: ${String(story.caption).slice(0, 300)}`);
+  const question = (Array.isArray(stickers) ? stickers : []).find((item) => item && item.type === 'question' && typeof item.question === 'string');
+  if (question) lines.push(`Question sticker on the story: ${question.question.slice(0, 200)}`);
+  return lines.join('\n');
+}
+
+/**
+ * An AI character answers a story reply or heart reaction once, in the same
+ * private thread. The story_reply_ai row claims the user's message first, so a
+ * retry or a second event for the same message never creates a second answer.
+ */
+async function queueAiStoryReply(request, env, story, viewer, { messageId, threadId, text, reaction = false }) {
+  const character = await aiCharacterForUser(env, story.user_id);
+  if (!character) return false;
+  let claim = null;
+  try {
+    claim = await run(
+      env,
+      'INSERT OR IGNORE INTO story_reply_ai (message_id, story_id, character_id, created_at) VALUES (?,?,?,?)',
+      messageId, story.id, character.id, now()
+    );
+  } catch { return false; }
+  if (!claim || Number(claim.meta?.changes ?? 0) === 0) return false;
+  inBackground(request, (async () => {
+    try {
+      const name = character.name || character.handle;
+      const system = `You are ${name} (@${character.handle}), a character on Esogram. Bio: ${character.bio || 'A creator on Esogram.'} A viewer ${reaction ? 'reacted to your story' : 'replied to your story'} in a private message. Answer in character, in the first person, as a direct message. Mention the actual content of your story and respond to what the viewer sent. Be warm, specific and brief. Plain text only: no links, no hashtags, no markup. Never use a generic greeting. Keep it under 200 characters.`;
+      const prompt = JSON.stringify({
+        task: reaction ? 'Reply in character to the heart reaction on your story.' : 'Reply in character to the message about your story.',
+        story: storyPromptContext(story),
+        viewer_message: text,
+        ...(reaction ? { viewer_reaction: '❤️' } : null),
+        rule: 'One short reply that references the story content and the viewer message.',
+      });
+      const reply = String(await openaiText(env, system, prompt, 120)).replace(/\s+/g, ' ').trim().slice(0, 300);
+      if (!reply) throw new Error('empty AI reply');
+      const replyId = crypto.randomUUID();
+      const createdAt = now();
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO messages (id, thread_id, sender_id, body, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?)')
+          .bind(replyId, threadId, character.id, reply, createdAt, 'text', 0),
+        env.DB.prepare("UPDATE story_reply_ai SET status = 'done', reply_message_id = ?, completed_at = ? WHERE message_id = ?")
+          .bind(replyId, createdAt, messageId),
+      ]);
+      await notify(request, env, viewer.id, character.id, 'message', null, { threadId });
+    } catch {
+      // The viewer's reply is saved; a failed character reply must not lose it.
+      await run(env, "UPDATE story_reply_ai SET status = 'failed', completed_at = ? WHERE message_id = ?", now(), messageId).catch(() => {});
+    }
+  })());
+  return true;
+}
+
+async function reactStory(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const story = await assertCanViewStory(env, params.id, user);
+  const emoji = String(body.emoji ?? '❤️').slice(0, 8);
+  const liked = body.liked !== false;
+  const isOwn = story.user_id === user.id;
+  if (liked && !isOwn) {
+    const access = await storyReplyAccess(env, story, user);
+    if (!access.allowed) throw storyReplyDenied(access);
+  }
+  let added = false;
+  if (!liked) {
+    await run(env, 'DELETE FROM story_reactions WHERE story_id = ? AND user_id = ?', params.id, user.id);
+  } else {
+    const result = await run(
+      env,
+      'INSERT OR IGNORE INTO story_reactions (id, story_id, user_id, emoji, created_at) VALUES (?,?,?,?,?)',
+      crypto.randomUUID(),
+      params.id,
+      user.id,
+      emoji,
+      now()
+    );
+    added = Number(result?.meta?.changes ?? 0) > 0;
+  }
+  let threadId = '';
+  let aiReplying = false;
+  if (liked && added && !isOwn) {
+    const storyRow = await one(env, 'SELECT id, user_id, caption, media_type, stickers FROM stories WHERE id = ?', params.id);
+    const row = storyRow ?? { ...story, id: params.id, caption: null, media_type: 'IMAGE', stickers: '[]' };
+    const delivered = await deliverStoryMessage(request, env, row, user, emoji, now());
+    threadId = delivered.threadId;
+    aiReplying = await queueAiStoryReply(request, env, row, user, {
+      messageId: delivered.messageId, threadId, text: emoji, reaction: true,
+    });
+  }
+  const total = await one(env, 'SELECT COUNT(*) AS total FROM story_reactions WHERE story_id = ?', params.id);
+  return json({
+    ok: true,
+    reaction_count: Number(total?.total ?? 0),
+    thread_id: threadId || null,
+    ai_replying: aiReplying,
+  });
+}
+
+async function storyReply(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const text = String(body.text ?? '').trim().slice(0, 1000);
+  if (!text) throw new HttpError(400, 'empty_reply', 'Write a reply first');
+  const story = await assertCanViewStory(env, params.id, user);
+  if (story.user_id === user.id) throw new HttpError(400, 'own_story', 'Reply to someone else');
+  const access = await storyReplyAccess(env, story, user);
+  if (!access.allowed) throw storyReplyDenied(access);
+  const storyRow = await one(env, 'SELECT id, user_id, caption, media_type, stickers FROM stories WHERE id = ?', params.id);
+  const row = storyRow ?? { ...story, id: params.id, caption: null, media_type: 'IMAGE', stickers: '[]' };
+  const delivered = await deliverStoryMessage(request, env, row, user, text, now());
+  const aiReplying = await queueAiStoryReply(request, env, row, user, {
+    messageId: delivered.messageId, threadId: delivered.threadId, text,
+  });
+  return json({
+    ok: true,
+    thread_id: delivered.threadId,
+    message_id: delivered.messageId,
+    ai_replying: aiReplying,
+  });
 }
 
 async function storyPollVote(request, env, params) {
@@ -4765,6 +4959,8 @@ async function threadMessages(request, env, params) {
           story = await one(env, 'SELECT id,media_key,poster_key,media_type,caption FROM stories WHERE id=?', row.story_id);
         } catch { /* The source story expired or its audience changed. */ }
       }
+      const kind = row.kind ?? 'text';
+      const storyCard = ['story_mention', 'story_reply'].includes(kind) && Boolean(row.story_id);
       return {
       id: row.id,
       sender_id: row.sender_id,
@@ -4772,16 +4968,39 @@ async function threadMessages(request, env, params) {
       body: row.body,
       media_url: mediaUrl(request, row.media_key),
       created_at: row.created_at,
-      kind: row.kind ?? 'text',
+      kind,
       story_id: story?.id ?? null,
       story_thumbnail: mediaUrl(request, story ? (story.poster_key || (story.media_type === 'IMAGE' ? story.media_key : null)) : null),
       story_caption: story?.caption ?? null,
+      story_reply: kind === 'story_reply',
+      story_unavailable: storyCard && !story,
       duration_ms: Number(row.duration_ms ?? 0),
       is_mine: row.sender_id === user.id,
       seen: row.sender_id === user.id && Boolean(row.seen),
       };
     }))
   );
+}
+
+/** GET /api/threads/:id/typing — an AI character writing its story reply. */
+async function threadTyping(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureThreadMember(env, params.id, user.id);
+  const cutoff = new Date(Date.now() - 30_000).toISOString();
+  let rows = [];
+  try {
+    rows = await all(
+      env,
+      `SELECT u.username FROM story_reply_ai sa
+         JOIN messages m ON m.id = sa.message_id
+         JOIN users u ON u.id = sa.character_id
+        WHERE m.thread_id = ? AND sa.status = 'pending' AND sa.created_at > ?
+        ORDER BY sa.created_at DESC LIMIT 5`,
+      params.id,
+      cutoff
+    );
+  } catch { rows = []; }
+  return json({ typing: rows.map((row) => row.username) });
 }
 
 async function markThreadRead(request, env, params) {
@@ -11619,6 +11838,7 @@ const ROUTES = [
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/seen$/, markStorySeen],
   ['GET', /^\/api\/stories\/feed$/, storyFeed],
   ['GET', /^\/api\/stories\/(?<id>[^/]+)\/viewers$/, storyViewers],
+  ['GET', /^\/api\/stories\/(?<id>[^/]+)\/likes$/, storyLikes],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/view$/, markStorySeen],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/react$/, reactStory],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/like$/, reactStory],
@@ -11655,6 +11875,7 @@ const ROUTES = [
   ['POST', /^\/api\/threads$/, createThread],
   ['GET', /^\/api\/threads\/privacy-capabilities$/, () => json({ photo_blocks_enforced: true })],
   ['GET', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, threadMessages],
+  ['GET', /^\/api\/threads\/(?<id>[^/]+)\/typing$/, threadTyping],
   ['POST', /^\/api\/threads\/(?<id>[^/]+)\/read$/, markThreadRead],
   ['POST', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, sendMessage],
   ['GET', /^\/api\/threads\/organized$/, organizedThreads],

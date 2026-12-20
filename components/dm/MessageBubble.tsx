@@ -683,19 +683,27 @@ function MessageContent({
   }
 
   if (message.kind === 'story') {
+    const unavailable = Boolean(message.storyUnavailable) || !message.storyId;
+    const title = unavailable
+      ? 'Story unavailable'
+      : message.storyReply
+        ? (mine ? 'Replied to their story' : 'Replied to your story')
+        : 'Story';
     return (
       <View>
       <Pressable
-        onPress={() => message.storyId && go(`/story/${encodeURIComponent(message.storyId)}`)}
+        onPress={() => !unavailable && message.storyId && go(`/story/${encodeURIComponent(message.storyId)}`)}
+        disabled={unavailable}
         style={styles.card}
-        accessibilityRole="button">
-        {message.media ? <Image source={toImageSource(message.media)} style={styles.shareThumb} /> : <View style={[styles.storyIcon, { borderColor: textColor }]}>
+        accessibilityRole="button"
+        accessibilityLabel={title}>
+        {message.media && !unavailable ? <Image source={toImageSource(message.media)} style={styles.shareThumb} /> : <View style={[styles.storyIcon, { borderColor: textColor }]}>
           <Ionicons name="ellipse" size={10} color={textColor} />
         </View>}
         <View style={{ flex: 1 }}>
-          <Text style={{ color: textColor, fontWeight: '600', fontSize: 13 }}>{message.storyId ? 'Story' : 'Story unavailable'}</Text>
+          <Text style={{ color: textColor, fontWeight: '600', fontSize: 13 }}>{title}</Text>
           <Text style={{ color: textColor, fontSize: 11, opacity: 0.75 }} numberOfLines={2}>
-            {message.storyCaption || (message.storyId ? 'Tap to view' : 'This story is no longer available')}
+            {unavailable ? 'This story is no longer available' : message.storyCaption || 'Tap to view'}
           </Text>
         </View>
       </Pressable>

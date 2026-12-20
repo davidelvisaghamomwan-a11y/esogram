@@ -48,6 +48,8 @@ import {
   slideEmoji,
   votePoll,
   type StoryFeedRow,
+  type StoryReactionResult,
+  type StoryReplyResult,
 } from '@/lib/storyApi';
 
 const STORAGE_KEY = 'instaclone.stories.v1';
@@ -142,7 +144,7 @@ export type StoryState = {
   deleteStory: (id: string) => Promise<boolean>;
   archiveStory: (id: string) => void;
   markSeen: (id: string) => void;
-  toggleLike: (id: string) => boolean;
+  toggleLike: (id: string, onResult?: (result: StoryReactionResult | null) => void) => boolean;
   vote: (storyId: string, stickerId: string, optionId: string) => void;
   answerQuiz: (storyId: string, stickerId: string, optionId: string) => void;
   answerQuestion: (storyId: string, stickerId: string, text: string) => void;
@@ -198,6 +200,9 @@ export function storyFromRow(row: StoryFeedRow): Story {
     originalUsername: row.original_username ?? undefined,
     username: row.username,
     isVerified: Boolean(row.is_verified),
+    avatarUrl: row.avatar_url ?? undefined,
+    replyPrivacy: row.reply_privacy === 'followers' || row.reply_privacy === 'off' ? row.reply_privacy : 'everyone',
+    canReply: row.can_reply ?? row.reply_privacy !== 'off',
     kind,
     image: isVideo ? row.thumbnail_url ?? undefined : row.media_url ?? row.thumbnail_url ?? undefined,
     video: isVideo ? row.media_url ?? undefined : undefined,
@@ -605,7 +610,16 @@ export const useStoryStore = create<StoryState>((set, get) => ({
           stories[remote.username] = list.map((item, index) =>
             index === at
               ? backgroundStoryIds.has(item.id) ? remote
-                : { ...item, remoteId: remote.id, visibilityVerified: remote.visibilityVerified, likes: remote.likes, replies: remote.replies }
+                : {
+                    ...item,
+                    remoteId: remote.id,
+                    visibilityVerified: remote.visibilityVerified,
+                    likes: remote.likes,
+                    replies: remote.replies,
+                    avatarUrl: remote.avatarUrl ?? item.avatarUrl,
+                    replyPrivacy: remote.replyPrivacy,
+                    canReply: remote.canReply,
+                  }
               : item
           );
         } else {
@@ -772,9 +786,10 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     if (remoteId) void markStorySeen(remoteId).catch(() => {});
   },
 
-  toggleLike: (id) => {
+  toggleLike: (id, onResult) => {
     const next = !get().liked[id];
     const story = get().storyById(id);
+    // Optimistic: the heart fills red before the network answers.
     set((state) => ({
       liked: { ...state.liked, [id]: next },
       stories: story
@@ -787,7 +802,13 @@ export const useStoryStore = create<StoryState>((set, get) => ({
         : state.stories,
     }));
     persist(get());
-    if (story?.remoteId) void likeStoryRemote(story.remoteId, next).catch(() => {});
+    if (story?.remoteId) {
+      void likeStoryRemote(story.remoteId, next)
+        .then((result) => onResult?.(result ?? null))
+        .catch(() => onResult?.(null));
+    } else {
+      onResult?.(null);
+    }
     return next;
   },
 
@@ -938,10 +959,10 @@ export function hasUnseenStories(
   return list.some((story) => !state.seen[story.id] && !(story.remoteId && state.seen[story.remoteId]));
 }
 
-/** Short reply that becomes a DM: `POST /stories/:id/reply`. */
-export function sendStoryReply(storyId: string, text: string): Promise<boolean> {
+/** Short reply that becomes a private DM: `POST /stories/:id/reply`. */
+export function sendStoryReply(storyId: string, text: string): Promise<StoryReplyResult | null> {
   const remoteId = useStoryStore.getState().storyById(storyId)?.remoteId;
-  return remoteId ? replyToStory(remoteId, text) : Promise.resolve(false);
+  return remoteId ? replyToStory(remoteId, text) : Promise.resolve(null);
 }
 
 if (auth) {

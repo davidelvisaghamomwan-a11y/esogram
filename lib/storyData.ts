@@ -143,6 +143,12 @@ export type Story = {
   visibilityVerified?: boolean;
   username: string;
   isVerified?: boolean;
+  /** The owner's real profile photo from the feed or profile row. */
+  avatarUrl?: string;
+  /** Who may reply or react to this story. */
+  replyPrivacy?: 'everyone' | 'followers' | 'off';
+  /** Server answer: false hides the reply box (privacy Off or followers only). */
+  canReply?: boolean;
   kind: StoryKind;
   /** Photo URL, or the poster for a video. */
   image?: string;
