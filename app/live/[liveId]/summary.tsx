@@ -42,7 +42,6 @@ import {
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { COIN_VALUE_USD, RECEIVER_SHARE } from '@/data/mockGifts';
-import { useAdStore } from '@/store/adStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useTopGifterStore } from '@/store/topGifterStore';
 import { shareLiveLink } from '@/utils/liveDeepLink';
@@ -106,11 +105,6 @@ export default function LiveSummaryScreen() {
       active = false;
     };
   }, [load]);
-
-  // The ad break belongs after the broadcast, never during it.
-  useEffect(() => {
-    useAdStore.getState().showInterstitial('live_end');
-  }, []);
 
   const earningsUSD = (entry?.gifts_coins ?? 0) * RECEIVER_SHARE * COIN_VALUE_USD;
   const hostAvatar = myAvatar || `https://picsum.photos/seed/${encodeURIComponent(me)}/160/160`;
