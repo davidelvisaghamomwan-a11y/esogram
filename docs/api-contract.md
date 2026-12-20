@@ -1869,22 +1869,27 @@ Client pipeline: `lib/media/aiPublish.ts` (WebP photos, H.264 video, `makeLowQua
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/webhooks/creator-ad-revenue` | Signed provider/reporting-backend callback; HMAC-SHA256 hex in `x-esogram-signature`. Never call from the app. |
+| POST | `/api/creator/ad-attribution-token` | Authenticated creator endpoint. Returns a random 30-day opaque token for eligible creator-content ad requests. D1 stores only its SHA-256 hash. |
+| POST | `/api/webhooks/creator-ad-revenue` | Signed reporting-backend callback; HMAC-SHA256 hex in `x-esogram-signature`. Never call from the app. |
 
-The callback requires `CREATOR_AD_REVENUE_WEBHOOK_SECRET` and a finalized report containing
-`event_id, creator_id, provider, currency, net_amount_minor, finalized: true, occurred_at,
-report_reference`. The creator share defaults to 70% of finalized net revenue and can be
-set with `CREATOR_AD_REVENUE_SHARE_PERCENT` (clamped to 0–90%). Event recording and ledger
-credit are committed in one D1 batch and are idempotent by provider event ID. Amounts are
-stored in the provider's currency; the earnings API groups balances by currency.
+The reporting callback requires `CREATOR_AD_REVENUE_WEBHOOK_SECRET`, a mapped
+`attribution_token`, `provider: "google_ad_manager"`, a positive amount in currency minor
+units, `finalized: true`, `reconciled: true`, and source row, network, reporting-period,
+report and finalized-statement references. It rejects creator IDs supplied directly by a
+reporting payload; the creator is resolved only through the opaque token hash in D1.
 
-This is an ingestion contract, not an ad-network integration: no provider is connected by
-this code alone. Configure a provider that contractually permits creator-level revenue
-sharing and delivers trusted finalized revenue reports before setting the webhook secret.
-Client-reported impressions/clicks and AdMob rewarded-ad completions are not cash revenue.
-Withdrawals remain disabled until a supported payout provider is approved and its live
-payout path is implemented and verified.
+Creator cash credits are additionally blocked unless
+`CREATOR_AD_REVENUE_CREDITS_ENABLED=true`. Leave this unset/false until Google reporting
+access, source-row attribution, finalized statement reconciliation, duplicate-import tests,
+and correction handling are verified. The creator share defaults to 70% and is capped at
+90% by `CREATOR_AD_REVENUE_SHARE_PERCENT`. Event and ledger writes are atomic and idempotent
+by the reporting backend's stable event ID. The endpoint is not a Google callback and no
+Google reporting importer is connected by this contract alone.
 
+The token must only be attached to ad requests shown in a specific eligible creator's content.
+Never send Firebase UIDs, usernames, emails or other direct identifiers as Google key-values.
+Clicks and rewarded-ad completions are not creator cash revenue. AdMob reporting estimates
+are not finalized creator cash.
 
 ### Live creator withdrawals — explicit release gate
 
