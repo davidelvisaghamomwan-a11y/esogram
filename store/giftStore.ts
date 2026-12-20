@@ -124,6 +124,7 @@ export const useGiftStore = create<GiftState>((set, get) => ({
         liveId: row.live_id ?? undefined,
         postId: row.post_id ?? undefined,
         postType: row.post_type ?? undefined,
+        creatorUsdCents: row.creator_usd_cents ?? undefined,
         message: '',
         createdAt: row.created_at,
         status: 'accepted',
