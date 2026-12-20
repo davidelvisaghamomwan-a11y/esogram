@@ -7,8 +7,8 @@ source = 'const AI_CHARACTER_SCHEMA = [];\n' + source;
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
-source = source.slice(0, start) + `async function currentUser(request) { const id = request.headers.get('x-test-user'); return id ? { id } : null; }\n` + source.slice(end, source.indexOf('const ROUTES')) + '\nexport { listReels, serveMedia };\n';
-const { listReels, serveMedia } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+source = source.slice(0, start) + `async function currentUser(request) { const id = request.headers.get('x-test-user'); return id ? { id } : null; }\n` + source.slice(end, source.indexOf('const ROUTES')) + '\nexport { listReels, serveMedia, tagPermission, mapPosts };\n';
+const { listReels, serveMedia, tagPermission, mapPosts } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const db = new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
 db.exec(`
@@ -80,3 +80,65 @@ assert.equal((await readClip('post/private/slide.mp4', 'follower')).status, 206)
 assert.equal((await readClip('post/public/followers-slide.mp4')).status, 404);
 assert.equal((await readClip('post/public/followers-slide.mp4', 'follower')).status, 206);
 assert.equal((await readClip('post/public/blocked-slide.mp4', 'public')).status, 404);
+
+// Bottom reel UI data: tagged people by user id, audio flag and comment preview.
+db.exec(`
+  UPDATE users SET display_name = 'Public Creator', avatar_key = 'avatars/public.jpg' WHERE id = 'public';
+  UPDATE users SET display_name = 'Follower Name' WHERE id = 'follower';
+  INSERT INTO users (id, username, display_name, email, avatar_key, is_verified, is_private, created_at) VALUES
+    ('tag-id', 'tagged_person', 'Tagged Person', 'tagged@example.test', 'avatars/tagged.jpg', 1, 0, '2026-01-01');
+  UPDATE posts SET audio_track_id = 'track-1', audio_title = 'Proposal - SNL', audio_artist = 'eo' WHERE id = 'video';
+  INSERT INTO post_tags (id, post_id, user_id, tagged_by, x, y, status, created_at, tag_time, tag_track) VALUES
+    ('tag-1', 'video', 'tag-id', 'public', 0.25, 0.6, 'approved', '2026-01-05T03:00:00Z', 1.5, '[{"t":1.5,"x":0.25,"y":0.6}]');
+  INSERT INTO comments (id, post_id, user_id, body, created_at) VALUES
+    ('comment-1', 'video', 'tag-id', 'first', '2026-01-05T01:00:00Z'),
+    ('comment-2', 'video', 'follower', 'latest', '2026-01-05T02:00:00Z');
+`);
+const rich = (await list('public')).reels.find((reel) => reel.id === 'video');
+assert.ok(rich, 'the public video is listed with its extras');
+assert.equal(rich.user_id, 'public');
+assert.equal(rich.display_name, 'Public Creator');
+assert.equal(rich.has_music, true);
+assert.equal(rich.audio_id, 'track-1');
+assert.equal(rich.audio_name, 'Proposal - SNL');
+assert.equal(rich.audio_artist, 'eo');
+assert.equal(rich.tagged_users.length, 1);
+assert.deepEqual(rich.tagged_users[0], {
+  user_id: 'tag-id',
+  username: 'tagged_person',
+  display_name: 'Tagged Person',
+  avatar_url: 'https://local.test/media/avatars/tagged.jpg',
+  is_verified: true,
+  is_private: false,
+  x: 0.25,
+  y: 0.6,
+  time: 1.5,
+  track: [{ t: 1.5, x: 0.25, y: 0.6 }],
+});
+assert.deepEqual(rich.comment_preview, {
+  username: 'follower',
+  display_name: 'Follower Name',
+  avatar_url: '',
+  is_verified: false,
+});
+assert.equal(rich.comments, 2);
+const withoutMusic = (await list('follower')).reels.find((reel) => reel.id === 'private-video');
+assert.equal(withoutMusic.has_music, false, 'a reel with no selected track hides the music pill');
+assert.deepEqual(withoutMusic.tagged_users, []);
+assert.equal(withoutMusic.comment_preview, null);
+db.exec(`CREATE TABLE IF NOT EXISTS user_blocks (blocker_id TEXT NOT NULL, blocked_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (blocker_id, blocked_id));`);
+const byId = await tagPermission(env, 'public', 'tag-id');
+assert.equal(byId.target.username, 'tagged_person', 'tagging resolves a stable user id');
+const rawVideo = db.prepare('SELECT * FROM posts WHERE id = ?').get('video');
+const [postedRow] = await mapPosts(new Request('https://local.test/api/posts/video'), env, [{
+  ...rawVideo,
+  username: 'public',
+  display_name: 'Public Creator',
+  avatar_key: 'avatars/public.jpg',
+  is_verified: 0,
+  is_private: 0,
+}], 'public');
+assert.equal(postedRow.tagged_users[0].user_id, 'tag-id');
+assert.equal(postedRow.tagged_users[0].display_name, 'Tagged Person', 'a fresh post row carries enriched tags for the sheet');
+assert.equal(postedRow.tagged_users[0].avatar_url, 'https://local.test/media/avatars/tagged.jpg');
+assert.equal(postedRow.tagged_users[0].is_verified, true);

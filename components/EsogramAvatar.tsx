@@ -86,6 +86,7 @@ export function EsogramAvatar({
             contentFit="cover"
             // Memory first, then disk: a photo already seen paints at once.
             cachePolicy="memory-disk"
+            recyclingKey={typeof imageUrl === 'string' ? imageUrl : username}
             transition={120}
             onError={() => setFailed(true)}
             accessibilityIgnoresInvertColors

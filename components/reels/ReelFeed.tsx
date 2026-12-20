@@ -53,6 +53,9 @@ import { orderReels } from '@/lib/exploreViewer';
 import { cacheVideo, hydrateVideoCache } from '@/lib/videoCache';
 import { shouldPrepareReel, watchedReelCacheUrl } from '@/lib/media/reelPlayback';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
+import { partialProfileFromAuthor, profileRoute } from '@/lib/profileQueries';
+import { ensureReelProfile } from '@/lib/reelPeople';
+import { ReelTaggedSheet } from './ReelTaggedSheet';
 import { notifyScroll } from '@/lib/hooks/useOnScreen';
 import { ReelActions } from './ReelActions';
 import { ReelCommentsSheet } from './ReelCommentsSheet';
@@ -66,7 +69,7 @@ import { ReelShareSheet } from './ReelShareSheet';
 import { ReelToast } from './ReelToast';
 import { ReelVideo } from './ReelVideo';
 
-type Sheet = 'comments' | 'share' | 'options' | null;
+type Sheet = 'comments' | 'share' | 'options' | 'tags' | null;
 
 /** The speeds the player offers, slow to fast, as the Android player does. */
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const;
@@ -178,6 +181,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const me = useProfileStore((state) => state.me);
   const followingMap = useProfileStore((state) => state.following);
   const followUser = useFollowStore((state) => state.followUser);
+  const unfollowUser = useFollowStore((state) => state.unfollowUser);
 
   const allReels = useReelsStore((state) => state.reels);
   const cachedPosts = useFeedVideoStore((state) => state.cachedPosts);
@@ -470,6 +474,19 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   const followAuthor = (reel: Reel) => {
     if (!guardRestrictedAction('follow')) return;
+    ensureReelProfile({
+      username: reel.username,
+      userId: reel.authorId,
+      displayName: reel.authorDisplayName,
+      avatarUrl: typeof reel.avatar === 'string' ? reel.avatar : '',
+      isVerified: reel.isVerified,
+      isPrivate: reel.authorIsPrivate,
+    });
+    if (isFollowing(reel)) {
+      unfollowUser(reel.username);
+      showToast(`Unfollowed ${reel.username}`);
+      return;
+    }
     const result = followUser(reel.username);
     showToast(
       result === 'requested'
@@ -506,7 +523,14 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   const openProfile = (reel: Reel) => {
     setSheet(null);
-    go(`/profile/${reel.username}`);
+    const author = profileUsers[reel.username];
+    go(profileRoute(partialProfileFromAuthor({
+      userId: author?.id ?? reel.authorId,
+      username: reel.username,
+      displayName: author?.displayName ?? reel.authorDisplayName,
+      avatarUrl: author?.avatar ?? reel.avatar,
+      isVerified: author?.isVerified ?? reel.isVerified,
+    })));
   };
 
   const notInterested = (reel: Reel) => {
@@ -695,7 +719,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               ) : null}
 
               <ReelScrim edge="top" height={insets.top + 110} maxOpacity={0.6} />
-              <ReelScrim edge="bottom" height={Math.round(pageHeight * 0.5)} maxOpacity={0.8} />
+              <ReelScrim edge="bottom" height={Math.round(pageHeight * 0.58)} maxOpacity={0.86} />
 
               <ReelInfo
                 reel={item}
@@ -703,7 +727,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 bottom={infoBottom}
                 onFollow={() => followAuthor(item)}
                 onOpenProfile={() => openProfile(item)}
+                onComments={() => setSheet('comments')}
                 onAudio={() => openAudio(item)}
+                onPeople={() => setSheet('tags')}
                 onLocation={() => {
                   // Resolve "Kyoto, Japan" to the place id instead of a name slug.
                   const known =
@@ -879,6 +905,11 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               toggleMuted();
               setSheet(null);
             }}
+          />
+          <ReelTaggedSheet
+            visible={sheet === 'tags'}
+            people={currentReel.tagPins}
+            onClose={() => setSheet(null)}
           />
         </>
       ) : null}

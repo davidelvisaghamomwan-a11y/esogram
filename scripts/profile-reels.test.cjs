@@ -18,24 +18,45 @@ const reelLib = load('lib/reels.ts', {
 const video = { id: 'old-video', author: { username: 'alice', avatar: '' }, media: [{ type: 'video', url: 'https://example.test/old', thumbnail: 'https://example.test/poster' }], caption: 'Earlier', createdAt: '2025-01-01', likes: 2, comments: [], likedByMe: false, savedByMe: false, sensitive: true };
 const image = { ...video, id: 'photo', media: [{ type: 'image', url: 'https://example.test/photo' }] };
 let calls = [];
+let detailCalls = [];
 let repeated = false;
 const { loadProfileReels } = load('lib/media/profileReels.ts', {
-  '@/lib/api': { fetchProfilePostsPage: async (user, cursor, limit) => {
-    calls.push([user, cursor, limit]);
-    return cursor ? { posts: [video, video], cursor: repeated ? 'next' : null } : { posts: [image], cursor: 'next' };
-  } },
+  '@/lib/api': {
+    fetchProfileGridPage: async (user, cursor, limit) => {
+      calls.push([user, cursor, limit]);
+      return cursor
+        ? {
+            items: [
+              { id: video.id, thumbUrl: 'https://example.test/poster', type: 'video', duration: 15000 },
+              { id: video.id, thumbUrl: 'https://example.test/poster', type: 'video', duration: 15000 },
+              { id: image.id, thumbUrl: 'https://example.test/photo', type: 'image', duration: null },
+            ],
+            nextCursor: repeated ? 'next' : null,
+          }
+        : {
+            items: [{ id: image.id, thumbUrl: 'https://example.test/photo', type: 'image', duration: null }],
+            nextCursor: 'next',
+          };
+    },
+    fetchPostById: async (id) => {
+      detailCalls.push(id);
+      return video;
+    },
+  },
   '@/lib/reels': reelLib,
 });
 (async () => {
   const pages = [];
   await loadProfileReels('alice', () => true, (items) => pages.push(items));
   assert.deepEqual(calls, [['alice', null, 60], ['alice', 'next', 60]]);
+  assert.deepEqual(detailCalls, ['old-video'], 'full post is fetched lazily only for video tiles');
   assert.deepEqual(pages[0], []);
   assert.equal(pages[1].length, 1, 'deduplicate videos and skip photos');
   assert.equal(pages[1][0].id, 'old-video');
   assert.equal(pages[1][0].sensitive, true);
   assert.equal(pages[1][0].poster, 'https://example.test/poster');
   calls = [];
+  detailCalls = [];
   await loadProfileReels('alice', () => false, () => { throw new Error('stale profile was updated'); });
   assert.equal(calls.length, 1, 'stop fetching when the profile is no longer current');
   repeated = true;

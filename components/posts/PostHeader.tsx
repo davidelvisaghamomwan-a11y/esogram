@@ -14,6 +14,7 @@ import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 import { fonts2026 } from '@/src/theme/fonts2026';
+import { partialProfileFromAuthor, usePrefetchProfile } from '@/lib/profileQueries';
 
 type Props = {
   post: FeedPost;
@@ -56,6 +57,14 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
   };
   const authorVerified =
     users[post.author.username]?.isVerified ?? post.author.isVerified ?? false;
+  const prefetchProfile = usePrefetchProfile();
+  const authorProfile = partialProfileFromAuthor({
+    userId: post.author.id,
+    username: post.author.username,
+    displayName: author?.displayName,
+    avatar: avatar,
+    isVerified: authorVerified,
+  });
   const primaryColor = overlay ? theme.overlayText : theme.text;
   const secondaryColor = overlay ? theme.overlayText : theme.text;
   const mutedColor = overlay ? theme.overlayMuted : theme.textMuted;
@@ -76,6 +85,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
       <Pressable
         style={styles.author}
         onPress={onOpenProfile}
+        onPressIn={() => prefetchProfile(authorProfile)}
         hitSlop={overlay ? 6 : 8}
         accessibilityRole="button"
         accessibilityLabel={`Open ${post.author.username} profile`}>

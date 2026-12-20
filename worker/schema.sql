@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS users (
   location TEXT,
   avatar_key TEXT,
   is_private INTEGER NOT NULL DEFAULT 0,
+  -- Stored profile counters, maintained by the triggers below.
+  followers_count INTEGER NOT NULL DEFAULT 0,
+  following_count INTEGER NOT NULL DEFAULT 0,
+  posts_count INTEGER NOT NULL DEFAULT 0,
   phone TEXT,
   phone_verified INTEGER NOT NULL DEFAULT 0,
   email_verified INTEGER NOT NULL DEFAULT 0,
@@ -109,17 +113,7 @@ CREATE TABLE IF NOT EXISTS likes (
   PRIMARY KEY (post_id, user_id)
 );
 
-CREATE TABLE IF NOT EXISTS post_tags (
-  id TEXT PRIMARY KEY,
-  post_id TEXT NOT NULL,
-  user_id TEXT NOT NULL,
-  tagged_by TEXT NOT NULL,
-  x REAL NOT NULL DEFAULT 0.5,
-  y REAL NOT NULL DEFAULT 0.5,
-  status TEXT NOT NULL DEFAULT 'pending',
-  created_at TEXT NOT NULL,
-  UNIQUE(post_id, user_id)
-);
+CREATE TABLE IF NOT EXISTS post_tags (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, tagged_by TEXT NOT NULL, x REAL NOT NULL DEFAULT 0.5, y REAL NOT NULL DEFAULT 0.5, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, tag_time REAL NOT NULL DEFAULT 0, tag_track TEXT, UNIQUE(post_id, user_id));
 CREATE INDEX IF NOT EXISTS idx_post_tags_post ON post_tags (post_id);
 CREATE INDEX IF NOT EXISTS idx_post_tags_user ON post_tags (user_id, created_at DESC);
 
@@ -456,6 +450,46 @@ CREATE INDEX IF NOT EXISTS idx_push_tokens_session ON push_tokens (session_id);
 
 CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_user ON posts (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_posts_user_created_id ON posts (user_id, created_at DESC, id DESC);
+
+-- One marker row guards the one-time backfill of the stored profile counters.
+CREATE TABLE IF NOT EXISTS profile_counter_backfill (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  completed_at TEXT NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_follows_count_insert AFTER INSERT ON follows BEGIN
+  UPDATE users SET followers_count = followers_count + 1 WHERE id = NEW.following_id;
+  UPDATE users SET following_count = following_count + 1 WHERE id = NEW.follower_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_follows_count_delete AFTER DELETE ON follows BEGIN
+  UPDATE users SET followers_count = followers_count - 1 WHERE id = OLD.following_id AND followers_count > 0;
+  UPDATE users SET following_count = following_count - 1 WHERE id = OLD.follower_id AND following_count > 0;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_posts_count_insert AFTER INSERT ON posts
+WHEN NEW.deleted_at IS NULL AND COALESCE(NEW.moderation_status, 'approved') IN ('approved', 'sensitive') BEGIN
+  UPDATE users SET posts_count = posts_count + 1 WHERE id = NEW.user_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_posts_count_delete AFTER DELETE ON posts
+WHEN OLD.deleted_at IS NULL AND COALESCE(OLD.moderation_status, 'approved') IN ('approved', 'sensitive') BEGIN
+  UPDATE users SET posts_count = posts_count - 1 WHERE id = OLD.user_id AND posts_count > 0;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_posts_count_update AFTER UPDATE ON posts BEGIN
+  UPDATE users SET posts_count = posts_count - 1
+  WHERE id = OLD.user_id AND OLD.deleted_at IS NULL
+    AND COALESCE(OLD.moderation_status, 'approved') IN ('approved', 'sensitive') AND posts_count > 0;
+  UPDATE users SET posts_count = posts_count + 1
+  WHERE id = NEW.user_id AND NEW.deleted_at IS NULL
+    AND COALESCE(NEW.moderation_status, 'approved') IN ('approved', 'sensitive');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_users_count_insert AFTER INSERT ON users BEGIN
+  UPDATE users SET
+    followers_count = (SELECT COUNT(*) FROM follows WHERE following_id = NEW.id),
+    following_count = (SELECT COUNT(*) FROM follows WHERE follower_id = NEW.id),
+    posts_count = (SELECT COUNT(*) FROM posts WHERE user_id = NEW.id AND deleted_at IS NULL
+      AND COALESCE(moderation_status, 'approved') IN ('approved', 'sensitive'))
+  WHERE id = NEW.id;
+END;
 CREATE INDEX IF NOT EXISTS idx_comments_post ON comments (post_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_stories_user ON stories (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, created_at DESC);

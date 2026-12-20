@@ -41,9 +41,13 @@ export type GridItem = {
   createdAt?: string;
   /** A carousel shows the stacked-squares mark in the top-right corner. */
   carousel?: boolean;
+  /** Video length in milliseconds; the slim grid returns it beside type. */
+  duration?: number | null;
 };
 
 const MAX_WIDTH = 600;
+/** Neutral blurred placeholder painted under a loading thumbnail. */
+const GRID_PLACEHOLDER = { blurhash: 'L1R{_R%M00t700t700t7~q00t700', width: 4, height: 4 };
 
 /** Grid tiles always show the 320 px thumbnail/poster, cached on disk. */
 function gridImageSource(source: MediaSource): ImageSource | number {
@@ -60,6 +64,14 @@ function compact(value: number): string {
   if (value >= 10_000) return `${Math.round(value / 1000)}K`;
   if (value >= 1_000) return `${(value / 1000).toFixed(1)}K`;
   return String(value);
+}
+
+function formatDuration(duration?: number | null): string {
+  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return '';
+  const totalSeconds = Math.max(1, Math.round(duration / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 function timeAgo(value?: string): string {
@@ -99,14 +111,28 @@ export function ProfileGrid({
 }) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
-  const { gridColumns, gridMaxWidth } = useLayout();
-  // Phone: 3 columns. Tablet portrait: 4-5. Tablet landscape: 6.
-  const columns = gridColumns;
+  const { gridMaxWidth } = useLayout();
+  // Instagram profile grid: always three fixed square columns.
+  const columns = 3;
   const gap = 2;
   const gridWidth = Math.min(width, gridMaxWidth);
   const tileWidth = Math.floor((gridWidth - gap * (columns - 1)) / columns);
 
   if (items.length === 0) {
+    if (loading) {
+      return (
+        <View
+          style={[styles.skeletonGrid, { width: gridWidth, alignSelf: 'center' }]}
+          accessibilityLabel="Loading posts">
+          {Array.from({ length: 9 }, (_, index) => (
+            <View
+              key={`grid-skeleton-${index}`}
+              style={{ width: tileWidth, aspectRatio: 1, backgroundColor: theme.skeleton }}
+            />
+          ))}
+        </View>
+      );
+    }
     return (
       <View style={[styles.empty, { maxWidth: MAX_WIDTH, alignSelf: 'center' }]}>
         <Ionicons name={tagged ? 'pricetag-outline' : emptyIcon} size={tagged ? 58 : 38} color={theme.textMuted} />
@@ -122,7 +148,7 @@ export function ProfileGrid({
       keyExtractor={(item) => item.key}
       // A new column count remounts the rows, so the measure stays correct.
       key={`grid-${columns}`}
-      numColumns={columns}
+      numColumns={3}
       scrollEnabled={false}
       // The outer ScrollView owns the scroll. Pages arrive 12 at a time, so
       // only the loaded tiles are mounted and the next page is prefetched.
@@ -146,7 +172,7 @@ export function ProfileGrid({
           style={{ width: tileWidth, aspectRatio: 1 }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
-          {item.sensitive ? <View style={[styles.tile, { backgroundColor: theme.skeleton, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="eye-off-outline" size={24} color={theme.textMuted} /></View> : <ExpoImage source={gridImageSource(item.image)} style={[styles.tile, { backgroundColor: theme.skeleton }]} contentFit="cover" cachePolicy="memory-disk" transition={100} recyclingKey={item.key} />}
+          {item.sensitive ? <View style={[styles.tile, { backgroundColor: theme.skeleton, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="eye-off-outline" size={24} color={theme.textMuted} /></View> : <ExpoImage source={gridImageSource(item.image)} style={[styles.tile, { backgroundColor: theme.skeleton }]} contentFit="cover" cachePolicy="memory-disk" transition={100} recyclingKey={item.id} placeholder={GRID_PLACEHOLDER} />}
           {tagged ? (
             <View style={styles.taggedBadge}>
               <Ionicons name="person-outline" size={17} color="#171717" />
@@ -169,7 +195,11 @@ export function ProfileGrid({
           ) : null}
           {!tagged && (item.carousel || item.video) ? (
             <View style={styles.carouselBadge}>
-              <Ionicons name={item.carousel ? "copy-outline" : "videocam"} size={14} color="#FFFFFF" />
+              {item.video && formatDuration(item.duration) ? (
+                <Text style={styles.durationBadge}>{formatDuration(item.duration)}</Text>
+              ) : (
+                <Ionicons name={item.carousel ? "copy-outline" : "videocam"} size={14} color="#FFFFFF" />
+              )}
             </View>
           ) : null}
         </TouchableOpacity>
@@ -182,6 +212,8 @@ const styles = StyleSheet.create({
   // No outer padding: the grid starts flush, with a 2 px gap between tiles.
   grid: { paddingVertical: 0 },
   row: { justifyContent: 'flex-start', gap: 2 },
+  skeletonGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
+  durationBadge: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
   tile: { width: '100%', height: '100%' },
   badge: {
     position: 'absolute',

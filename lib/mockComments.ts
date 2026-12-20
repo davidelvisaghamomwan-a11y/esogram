@@ -13,6 +13,8 @@ export type Comment = {
   /** null for a top-level comment; a comment id for a reply. */
   parentId: string | null;
   username: string;
+  /** Author id when the row came from the Worker; lets profile prefetch match its key. */
+  userId?: string;
   text: string;
   isVerified?: boolean;
   /** ISO time. */

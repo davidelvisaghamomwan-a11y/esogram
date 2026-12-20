@@ -26,7 +26,15 @@ import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
+import { isApiConfigured } from '@/lib/api';
 import { deleteBlock, fetchBlocked, postBlock } from '@/lib/blockedApi';
+import {
+  clearProfileGridQueries,
+  invalidateProfileGridQueries,
+  invalidateProfileQueries,
+  optimisticallyUpdateBlock,
+  peekProfileQuery,
+} from '@/lib/profileQueries';
 import {
   syncEntries,
   type BlockedUser,
@@ -209,6 +217,10 @@ export const useBlockedStore = create<BlockedState>((set, get) => ({
     if (!username || username === profile.me) return;
     const alsoUnfollow = options.alsoUnfollow ?? get().blockAndUnfollowByDefault;
     const reason = options.reason ?? 'Other';
+    const target = { username, userId: profile.users[username]?.id };
+    // Optimistically update cached headers (isFollowing + followersCount) and
+    // keep the rollback for a failed Worker call.
+    const rollbackQuery = optimisticallyUpdateBlock(target, true, peekProfileQuery(target));
 
     // 1. Hide the account everywhere. The blocked list is idempotent.
     profile.blockUser(username);
@@ -232,16 +244,38 @@ export const useBlockedStore = create<BlockedState>((set, get) => ({
     }));
     save(get());
 
-    // 4. POST /block/:username. A 404 is offline mode, not a failure.
-    void postBlock(username, { reason, blockAndUnfollow: alsoUnfollow }).catch(() => {});
+    // 4. POST /block/:username. Roll back the cached profile on a configured
+    //    Worker error; mock/offline mode keeps the local-first result.
+    void postBlock(username, { reason, blockAndUnfollow: alsoUnfollow }).then((result) => {
+      if (!isApiConfigured) return;
+      if (result.ok) {
+        clearProfileGridQueries(target);
+        invalidateProfileQueries();
+        invalidateProfileGridQueries();
+      } else {
+        rollbackQuery();
+        invalidateProfileQueries();
+      }
+    });
     haptic(Haptics.ImpactFeedbackStyle.Medium);
   },
 
   unblockUser: (username) => {
-    useProfileStore.getState().unblock(username);
+    const profile = useProfileStore.getState();
+    const target = { username, userId: profile.users[username]?.id };
+    const rollbackQuery = optimisticallyUpdateBlock(target, false, peekProfileQuery(target));
+    profile.unblock(username);
     set((state) => ({ entries: state.entries.filter((entry) => entry.username !== username) }));
     save(get());
-    void deleteBlock(username).catch(() => {});
+    void deleteBlock(username).then((result) => {
+      if (!isApiConfigured) return;
+      if (result.ok) {
+        invalidateProfileQueries();
+      } else {
+        rollbackQuery();
+        invalidateProfileQueries();
+      }
+    });
     haptic(Haptics.ImpactFeedbackStyle.Light);
     // No follow is restored here on purpose.
   },

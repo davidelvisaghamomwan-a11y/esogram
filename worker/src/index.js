@@ -115,7 +115,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS stripe_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, received_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS billing_risk_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, stripe_customer_id TEXT, payment_intent_id TEXT, created_at TEXT NOT NULL)`,
 
-  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, followers_count INTEGER NOT NULL DEFAULT 0, following_count INTEGER NOT NULL DEFAULT 0, posts_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS profile_counter_backfill (id INTEGER PRIMARY KEY CHECK (id = 1), completed_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, video_volume REAL NOT NULL DEFAULT 1, music_volume REAL NOT NULL DEFAULT 1, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
@@ -219,6 +220,7 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_live_sessions_created ON live_sessions (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_user ON posts (user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_posts_user_created_id ON posts (user_id, created_at DESC, id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_comments_post ON comments (post_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_stories_user ON stories (user_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, created_at DESC)`,
@@ -323,6 +325,9 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE users ADD COLUMN email TEXT');
   // Optional user-declared city/region/country. Never populate this from GPS without consent.
   await addColumn('ALTER TABLE users ADD COLUMN location TEXT');
+  await addColumn('ALTER TABLE users ADD COLUMN followers_count INTEGER NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE users ADD COLUMN following_count INTEGER NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE users ADD COLUMN posts_count INTEGER NOT NULL DEFAULT 0');
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email))')
     .run()
     .catch(() => {});
@@ -481,6 +486,65 @@ async function initializeSchema(env) {
     env.DB.prepare('DROP TABLE IF EXISTS sessions'),
     env.DB.prepare('DROP TABLE IF EXISTS link_attempts'),
   ]).catch(() => {});
+  await ensureProfileCounters(env);
+}
+
+/**
+ * Stored profile counters. The profile header reads these columns instead of
+ * running COUNT(*) on every open. Triggers keep them in sync with follows and
+ * visible posts; one marker row guards the one-time backfill.
+ */
+async function ensureProfileCounters(env) {
+  const triggers = [
+    `CREATE TRIGGER IF NOT EXISTS trg_follows_count_insert AFTER INSERT ON follows BEGIN
+       UPDATE users SET followers_count = followers_count + 1 WHERE id = NEW.following_id;
+       UPDATE users SET following_count = following_count + 1 WHERE id = NEW.follower_id;
+     END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_follows_count_delete AFTER DELETE ON follows BEGIN
+       UPDATE users SET followers_count = followers_count - 1 WHERE id = OLD.following_id AND followers_count > 0;
+       UPDATE users SET following_count = following_count - 1 WHERE id = OLD.follower_id AND following_count > 0;
+     END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_posts_count_insert AFTER INSERT ON posts
+     WHEN NEW.deleted_at IS NULL AND COALESCE(NEW.moderation_status, 'approved') IN ('approved', 'sensitive') BEGIN
+       UPDATE users SET posts_count = posts_count + 1 WHERE id = NEW.user_id;
+     END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_posts_count_delete AFTER DELETE ON posts
+     WHEN OLD.deleted_at IS NULL AND COALESCE(OLD.moderation_status, 'approved') IN ('approved', 'sensitive') BEGIN
+       UPDATE users SET posts_count = posts_count - 1 WHERE id = OLD.user_id AND posts_count > 0;
+     END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_posts_count_update AFTER UPDATE ON posts BEGIN
+       UPDATE users SET posts_count = posts_count - 1
+       WHERE id = OLD.user_id AND OLD.deleted_at IS NULL
+         AND COALESCE(OLD.moderation_status, 'approved') IN ('approved', 'sensitive') AND posts_count > 0;
+       UPDATE users SET posts_count = posts_count + 1
+       WHERE id = NEW.user_id AND NEW.deleted_at IS NULL
+         AND COALESCE(NEW.moderation_status, 'approved') IN ('approved', 'sensitive');
+     END`,
+    `CREATE TRIGGER IF NOT EXISTS trg_users_count_insert AFTER INSERT ON users BEGIN
+       UPDATE users SET
+         followers_count = (SELECT COUNT(*) FROM follows WHERE following_id = NEW.id),
+         following_count = (SELECT COUNT(*) FROM follows WHERE follower_id = NEW.id),
+         posts_count = (SELECT COUNT(*) FROM posts WHERE user_id = NEW.id AND deleted_at IS NULL
+           AND COALESCE(moderation_status, 'approved') IN ('approved', 'sensitive'))
+       WHERE id = NEW.id;
+     END`,
+  ];
+  // Triggers are created after the counter columns exist on older databases.
+  for (const sql of triggers) {
+    await env.DB.prepare(sql).run().catch(() => {});
+  }
+  const marker = await one(env, 'SELECT id FROM profile_counter_backfill WHERE id = 1').catch(() => null);
+  if (!marker) {
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE users SET
+        followers_count = (SELECT COUNT(*) FROM follows f WHERE f.following_id = users.id),
+        following_count = (SELECT COUNT(*) FROM follows f WHERE f.follower_id = users.id),
+        posts_count = (SELECT COUNT(*) FROM posts p WHERE p.user_id = users.id AND p.deleted_at IS NULL
+          AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive'))`),
+      env.DB.prepare('INSERT OR REPLACE INTO profile_counter_backfill (id, completed_at) VALUES (1, ?)').bind(now()),
+    ]);
+  }
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_posts_user_created_id ON posts (user_id, created_at DESC, id DESC)').run().catch(() => {});
 }
 
 /* -------------------------------------------------------------------------- */
@@ -789,6 +853,35 @@ async function applyStaffVerification(env, user) {
   return { ...user, is_verified: 1 };
 }
 
+const PROFILE_METADATA_COLUMNS = `u.id, u.username, u.display_name, u.avatar_key, u.bio, u.is_verified, u.is_private,
+  COALESCE(u.followers_count, 0) AS followers_count, COALESCE(u.following_count, 0) AS following_count, COALESCE(u.posts_count, 0) AS posts_count`;
+
+/** Slim profile header: precomputed counts, no COUNT(*) and no joins beyond the viewer follow check. */
+async function profileMetadataPayload(request, env, userId, viewerId) {
+  const row = await one(
+    env,
+    `SELECT ${PROFILE_METADATA_COLUMNS},
+       EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id) AS is_following
+     FROM users u WHERE u.id = ?`,
+    viewerId ?? '',
+    userId
+  );
+  if (!row) throw new HttpError(404, 'not_found', 'No such profile');
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name || row.username,
+    avatarUrl: mediaUrl(request, row.avatar_key, env) ?? '',
+    bio: row.bio ?? '',
+    isVerified: Boolean(row.is_verified),
+    isPrivate: Boolean(row.is_private),
+    isFollowing: Boolean(row.is_following),
+    followersCount: Number(row.followers_count ?? 0),
+    followingCount: Number(row.following_count ?? 0),
+    postsCount: Number(row.posts_count ?? 0),
+  };
+}
+
 async function profilePayload(request, env, userId, viewerId) {
   const row = await one(
     env,
@@ -1028,7 +1121,8 @@ async function mapPosts(request, env, rows, viewerId) {
   const tagRows = ids.length
     ? await all(
         env,
-        `SELECT t.post_id, t.x, t.y, t.tag_time, t.tag_track, u.username
+        `SELECT t.post_id, t.x, t.y, t.tag_time, t.tag_track,
+                u.id AS user_id, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private
            FROM post_tags t JOIN users u ON u.id = t.user_id
           WHERE t.post_id IN (${ids.map(() => '?').join(',')})`,
         ...ids
@@ -1040,7 +1134,12 @@ async function mapPosts(request, env, rows, viewerId) {
     try { track = JSON.parse(tag.tag_track || '[]'); } catch { track = []; }
     const list = tagsByPost.get(tag.post_id) ?? [];
     list.push({
+      user_id: tag.user_id,
       username: tag.username,
+      display_name: tag.display_name ?? tag.username,
+      avatar_url: mediaUrl(request, tag.avatar_key) ?? '',
+      is_verified: Boolean(tag.is_verified),
+      is_private: Boolean(tag.is_private),
       x: Number(tag.x ?? 0.5),
       y: Number(tag.y ?? 0.5),
       time: Number(tag.tag_time ?? 0),
@@ -2123,24 +2222,43 @@ async function updateMe(request, env) {
 
 async function getUser(request, env, params) {
   const viewer = await currentUser(request, env);
+  const lookup = String(params.username ?? '');
   let row = await one(
     env,
-    'SELECT id FROM users WHERE username = ? AND deactivated_at IS NULL AND deletion_requested_at IS NULL',
-    params.username
+    'SELECT id, is_ai FROM users WHERE username = ? AND deactivated_at IS NULL AND deletion_requested_at IS NULL',
+    lookup
   );
+  if (!row) {
+    // The route also accepts a stable user id so a profile can prefetch before
+    // the username is known.
+    row = await one(
+      env,
+      'SELECT id, is_ai FROM users WHERE id = ? AND deactivated_at IS NULL AND deletion_requested_at IS NULL',
+      lookup
+    );
+  }
   if (!row) {
     // An AI character made before the users mirror existed still opens: create
     // its normal users row on the first profile visit.
-    const character = await one(env, 'SELECT id, handle, name, bio, avatar_key FROM ai_characters WHERE handle = ? AND active = 1', params.username);
+    const character = await one(env, 'SELECT id, handle, name, bio, avatar_key FROM ai_characters WHERE handle = ? AND active = 1', lookup);
     if (character) {
       await run(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
         VALUES (?, ?, ?, ?, ?, 1, 'user', ?)`,
       character.id, character.handle, character.name, character.bio, character.avatar_key ?? null, now());
-      row = { id: character.id };
+      row = { id: character.id, is_ai: 1 };
     }
   }
   if (!row) throw new HttpError(404, 'not_found', 'No such profile');
-  return json({ user: await profilePayload(request, env, row.id, viewer?.id ?? null) });
+  if (viewer && viewer.id !== row.id) {
+    const blocked = await one(
+      env,
+      'SELECT 1 AS ok FROM user_blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?) LIMIT 1',
+      viewer.id, row.id, row.id, viewer.id
+    );
+    if (blocked) throw new HttpError(403, 'account_unavailable', 'This account is unavailable');
+  }
+  if (Number(row.is_ai) === 1) await mirrorAiCharacterPosts(env, row.id);
+  return json({ user: await profileMetadataPayload(request, env, row.id, viewer?.id ?? null) });
 }
 
 async function getMyPosts(request, env) {
@@ -2183,56 +2301,123 @@ async function deleteMyPosts(request, env) {
   return json({ success: true, deleted, permanent: true, media_deleted: true });
 }
 
-async function getUserPosts(request, env, params) {
-  const viewer = await currentUser(request, env);
-  const row = await one(env, 'SELECT id, is_ai FROM users WHERE username = ?', params.username);
-  if (!row) throw new HttpError(404, 'not_found', 'No such profile');
-  // An AI profile keeps its posts in the character table. Copy them into the
-  // normal posts table so the same grid, viewer and comments work.
-  if (Number(row.is_ai) === 1) {
-    const aiPosts = await all(env, 'SELECT id, character_id, body, media_key, media_keys, media_type, poster_key, created_at FROM ai_character_posts WHERE character_id = ?', row.id);
-    for (const post of aiPosts) {
-      let keys = [];
-      if (post.media_keys) {
-        try {
-          const parsed = JSON.parse(post.media_keys);
-          if (Array.isArray(parsed)) keys = parsed.filter((key) => typeof key === 'string');
-        } catch { /* Old single-photo posts use media_key. */ }
-      }
-      if (!keys.length && post.media_key) keys = [post.media_key];
-      if (!keys.length) continue;
-      await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      post.id, post.character_id, keys[0], post.poster_key ?? null, post.media_type === 'video' ? 'video' : 'image', post.body || null, post.created_at);
+async function resolveProfileRow(env, lookup) {
+  const value = String(lookup ?? '');
+  let row = await one(
+    env,
+    'SELECT id, is_ai, is_private FROM users WHERE username = ? AND deactivated_at IS NULL AND deletion_requested_at IS NULL',
+    value
+  );
+  if (!row) {
+    row = await one(
+      env,
+      'SELECT id, is_ai, is_private FROM users WHERE id = ? AND deactivated_at IS NULL AND deletion_requested_at IS NULL',
+      value
+    );
+  }
+  if (!row) {
+    const character = await one(env, 'SELECT id, handle, name, bio, avatar_key FROM ai_characters WHERE handle = ? AND active = 1', value);
+    if (character) {
+      await run(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
+        VALUES (?, ?, ?, ?, ?, 1, 'user', ?)`,
+      character.id, character.handle, character.name, character.bio, character.avatar_key ?? null, now());
+      row = { id: character.id, is_ai: 1, is_private: 0 };
     }
   }
+  return row;
+}
+
+function profileGridThumbUrl(request, env, row) {
+  // Grid tiles use the 320 px thumbnail when available. Videos fall back to
+  // the poster, never to the full video file.
+  const key = row.media_type === 'video'
+    ? (row.thumb_key || row.poster_key || row.preview_key || row.image_key)
+    : (row.thumb_key || row.preview_key || row.image_key);
+  return mediaUrl(request, key, env) ?? '';
+}
+
+// An AI profile keeps its posts in the character table. Copy them into the
+// normal posts table so the same grid, counters, viewer and comments work.
+async function mirrorAiCharacterPosts(env, characterId) {
+  const aiPosts = await all(env, 'SELECT id, character_id, body, media_key, media_keys, media_type, poster_key, created_at FROM ai_character_posts WHERE character_id = ?', characterId);
+  for (const post of aiPosts) {
+    let keys = [];
+    if (post.media_keys) {
+      try {
+        const parsed = JSON.parse(post.media_keys);
+        if (Array.isArray(parsed)) keys = parsed.filter((key) => typeof key === 'string');
+      } catch { /* Old single-photo posts use media_key. */ }
+    }
+    if (!keys.length && post.media_key) keys = [post.media_key];
+    if (!keys.length) continue;
+    await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    post.id, post.character_id, keys[0], post.poster_key ?? null, post.media_type === 'video' ? 'video' : 'image', post.body || null, post.created_at);
+  }
+}
+
+async function getUserPosts(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const row = await resolveProfileRow(env, params.username);
+  if (!row) throw new HttpError(404, 'not_found', 'No such profile');
+  if (Number(row.is_ai) === 1) await mirrorAiCharacterPosts(env, row.id);
   const url = new URL(request.url);
-  const requestedLimit = Number(url.searchParams.get('limit') ?? 15);
+  const requestedLimit = Number(url.searchParams.get('limit') ?? 12);
   const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
     ? Math.min(Math.floor(requestedLimit), 60)
-    : 15;
+    : 12;
   const cursor = decodeCursor(url.searchParams.get('cursor'));
   const viewerId = viewer?.id ?? '';
-  // The profile grid pages the same way the home feed does: (created_at, id)
-  // keeps two posts with one timestamp from being skipped between pages.
+  if (viewer) {
+    const blocked = await one(
+      env,
+      'SELECT 1 AS ok FROM user_blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?) LIMIT 1',
+      viewer.id, row.id, row.id, viewer.id
+    );
+    if (blocked) throw new HttpError(403, 'account_unavailable', 'This account is unavailable');
+  }
+  // A private account the viewer does not follow never sends grid rows.
+  if (Number(row.is_private ?? 0) === 1 && viewer?.id !== row.id) {
+    const following = viewer
+      ? await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', viewer.id, row.id)
+      : null;
+    if (!following) return json({ items: [], nextCursor: null });
+  }
+  const gridColumns = 'p.id, p.media_type, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at';
+  // (created_at DESC, id DESC) matches idx_posts_user_created_id and keeps
+  // two posts with one timestamp from being skipped between pages.
   const rows = cursor?.createdAt && cursor?.id
     ? await all(
         env,
-        `${POST_SELECT} AND p.user_id = ? AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        ...postSelectParams(viewerId), row.id,
-        cursor.createdAt, cursor.createdAt, cursor.id, limit
+        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ? AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        ...visiblePostParams(viewerId), row.id,
+        cursor.createdAt, cursor.createdAt, cursor.id, limit + 1
       )
     : await all(
         env,
-        `SELECT COUNT(*) OVER () AS profile_total, ${POST_COLUMNS} ${VISIBLE_POSTS} AND p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        ...postSelectParams(viewerId), row.id, limit
+        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        ...visiblePostParams(viewerId), row.id, limit + 1
       );
-  const last = rows[rows.length - 1];
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const last = pageRows[pageRows.length - 1];
+  const isAiProfile = Number(row.is_ai) === 1;
   return json({
-    posts: await mapPosts(request, env, rows, viewer?.id ?? null),
-    next_cursor: rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
-    ...(!cursor ? { total: Number(rows[0]?.profile_total ?? 0) } : {}),
+    items: pageRows.map((post) => ({
+      id: post.id,
+      thumbUrl: isAiProfile
+        ? `${originOf(request)}/api/ai/character-media/${post.media_type === 'video' && post.poster_key ? 'poster' : 'post'}/${encodeURIComponent(post.id)}${post.media_type === 'video' && post.poster_key ? '' : '/0'}`
+        : profileGridThumbUrl(request, env, post),
+      type: post.media_type === 'video' ? 'video' : 'image',
+      duration: post.duration_ms === null || post.duration_ms === undefined ? null : Number(post.duration_ms),
+    })),
+    nextCursor: hasMore && last ? encodeCursor(last.created_at, last.id) : null,
   });
+}
+
+async function getPost(request, env, params) {
+  const viewer = await currentUser(request, env);
+  return json({ post: await postPayload(request, env, params.id, viewer?.id ?? null) });
 }
 
 async function setFollow(request, env, params) {
@@ -3046,7 +3231,7 @@ async function createPost(request, env) {
   const tagRows = [];
   const seenTags = new Set();
   if (moderationStatus !== 'blocked') for (const requested of requestedTags) {
-    const { target, status } = await tagPermission(env, user.id, requested?.username);
+    const { target, status } = await tagPermission(env, user.id, requested?.user_id ?? requested?.userId ?? requested?.username);
     if (seenTags.has(target.id)) continue;
     seenTags.add(target.id);
     const x = Number(requested?.x), y = Number(requested?.y);
@@ -3224,7 +3409,7 @@ async function updatePost(request, env, params) {
     await run(env, 'DELETE FROM post_tags WHERE post_id = ?', post.id);
     const seenTags = new Set();
     for (const requested of requestedTags) {
-      const { target, status } = await tagPermission(env, user.id, requested?.username);
+      const { target, status } = await tagPermission(env, user.id, requested?.user_id ?? requested?.userId ?? requested?.username);
       if (seenTags.has(target.id)) continue;
       seenTags.add(target.id);
       const x = Number(requested?.x), y = Number(requested?.y);
@@ -8250,7 +8435,7 @@ async function aiHostChat(request, env) {
 
 const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.caption, p.audience, p.audio_track_id,
          p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume,
-         p.created_at, u.username, u.avatar_key, u.is_verified,
+         p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
@@ -8266,10 +8451,14 @@ const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.captio
        OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
      AND ${POST_AUDIENCE_VISIBILITY}`;
 
-function mapReel(request, row) {
+function mapReel(request, row, taggedUsers = [], commentPreview = null) {
+  const hasMusic = Boolean(row.audio_track_id);
   return {
     id: row.id,
+    user_id: row.user_id ?? null,
     username: row.username,
+    display_name: row.display_name ?? row.username,
+    is_private: Boolean(row.is_private),
     avatar_url: mediaUrl(request, row.avatar_key),
     is_verified: Number(row.is_verified ?? 0),
     video_url: mediaUrl(request, row.image_key),
@@ -8277,8 +8466,9 @@ function mapReel(request, row) {
     caption: row.caption ?? '',
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
     audio_id: row.audio_track_id ?? null,
-    audio_name: row.audio_title ?? `Original audio · ${row.username}`,
-    audio_artist: row.audio_artist ?? row.username,
+    audio_name: row.audio_title || `Original audio · ${row.username}`,
+    audio_artist: row.audio_artist || row.username,
+    has_music: hasMusic,
     audio_video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
     audio_music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
     effects: [],
@@ -8290,7 +8480,63 @@ function mapReel(request, row) {
     views: Number(row.view_count ?? 0),
     liked_by_me: Boolean(row.liked_by_me),
     saved_by_me: Boolean(row.saved_by_me),
+    tagged_users: taggedUsers,
+    comment_preview: commentPreview,
   };
+}
+
+/** Tagged people and latest commenter for a page of reels, fetched in two queries. */
+async function reelViewerExtras(env, request, ids) {
+  const tagsByReel = new Map();
+  const previewsByReel = new Map();
+  if (!ids.length) return { tagsByReel, previewsByReel };
+  const placeholders = ids.map(() => '?').join(',');
+  const tagRows = await all(
+    env,
+    `SELECT t.post_id, t.x, t.y, t.tag_time, t.tag_track,
+            u.id AS user_id, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private
+       FROM post_tags t JOIN users u ON u.id = t.user_id
+      WHERE t.post_id IN (${placeholders})
+      ORDER BY t.created_at ASC`,
+    ...ids
+  );
+  for (const tag of tagRows) {
+    let track = [];
+    try { track = JSON.parse(tag.tag_track || '[]'); } catch { track = []; }
+    const list = tagsByReel.get(tag.post_id) ?? [];
+    list.push({
+      user_id: tag.user_id,
+      username: tag.username,
+      display_name: tag.display_name ?? tag.username,
+      avatar_url: mediaUrl(request, tag.avatar_key) ?? '',
+      is_verified: Boolean(tag.is_verified),
+      is_private: Boolean(tag.is_private),
+      x: Number(tag.x ?? 0.5),
+      y: Number(tag.y ?? 0.5),
+      time: Number(tag.tag_time ?? 0),
+      track: Array.isArray(track) ? track : [],
+    });
+    tagsByReel.set(tag.post_id, list);
+  }
+  const previewRows = await all(
+    env,
+    `SELECT post_id, username, display_name, avatar_key, is_verified FROM (
+       SELECT c.post_id, u.username, u.display_name, u.avatar_key, u.is_verified,
+              ROW_NUMBER() OVER (PARTITION BY c.post_id ORDER BY c.created_at DESC, c.id DESC) AS rn
+         FROM comments c JOIN users u ON u.id = c.user_id
+        WHERE c.deleted_at IS NULL AND c.post_id IN (${placeholders})
+     ) WHERE rn = 1`,
+    ...ids
+  );
+  for (const row of previewRows) {
+    previewsByReel.set(row.post_id, {
+      username: row.username,
+      display_name: row.display_name ?? row.username,
+      avatar_url: mediaUrl(request, row.avatar_key) ?? '',
+      is_verified: Boolean(row.is_verified),
+    });
+  }
+  return { tagsByReel, previewsByReel };
 }
 
 async function listReels(request, env) {
@@ -8306,7 +8552,17 @@ async function listReels(request, env) {
     limit,
     (page - 1) * limit
   );
-  return json({ reels: rows.map((row) => mapReel(request, row)), page, next_cursor: rows.length === limit ? String(page + 1) : null });
+  const extras = await reelViewerExtras(env, request, rows.map((row) => row.id));
+  return json({
+    reels: rows.map((row) => mapReel(
+      request,
+      row,
+      extras.tagsByReel.get(row.id) ?? [],
+      extras.previewsByReel.get(row.id) ?? null
+    )),
+    page,
+    next_cursor: rows.length === limit ? String(page + 1) : null,
+  });
 }
 
 async function deleteReel(request, env, params) {
@@ -9226,8 +9482,11 @@ async function persistTagSettings(env, userId, value) {
   await env.DB.batch(records.map(([key, setting]) => env.DB.prepare('INSERT INTO user_settings (user_id,key,value,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at').bind(userId, key, JSON.stringify(setting), ts)));
 }
 
-async function tagPermission(env, actorId, username) {
-  const target = await one(env, 'SELECT id,username FROM users WHERE lower(username)=? AND deactivated_at IS NULL AND deletion_requested_at IS NULL', String(username ?? '').trim().toLowerCase().replace(/^@/, ''));
+async function tagPermission(env, actorId, usernameOrId) {
+  const raw = String(usernameOrId ?? '').trim().replace(/^@/, '');
+  const target = await one(env,
+    'SELECT id,username FROM users WHERE (lower(username)=? OR id=?) AND deactivated_at IS NULL AND deletion_requested_at IS NULL',
+    raw.toLowerCase(), raw);
   if (!target) throw new HttpError(404, 'not_found', 'No such account');
   if (target.id === actorId) return { target, status: 'approved' };
   const blocked = await one(env, 'SELECT 1 AS hit FROM user_blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)', target.id, actorId, actorId, target.id);
@@ -11155,6 +11414,7 @@ const ROUTES = [
   ['POST', /^\/api\/hashtags\/(?<tag>[^/]+)\/mute$/, muteHashtag],
   ['DELETE', /^\/api\/hashtags\/(?<tag>[^/]+)\/mute$/, muteHashtag],
   ['GET', /^\/api\/saved$/, listSavedPosts],
+  ['GET', /^\/api\/posts\/(?<id>[^/]+)$/, getPost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, listComments],

@@ -31,6 +31,7 @@ import { useExploreStore } from '@/store/exploreStore';
 import { useFeedStore } from '@/store/feedStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
+import type { ReelTagPin } from '@/lib/reels';
 import { fonts2026 } from '../theme/fonts2026';
 
 const WHITE = '#FFFFFF';
@@ -142,13 +143,23 @@ export default function ReelEditCaption() {
     setSaving(true);
     setError(null);
     const text = caption.trim();
-    const pins = tags.map((tag) => ({
-      username: tag.username,
-      x: tag.x,
-      y: tag.y,
-      time: tag.time ?? 0,
-      track: tag.track ?? [],
-    }));
+    const profileUsers = useProfileStore.getState().users;
+    const pins: ReelTagPin[] = tags.map((tag) => {
+      const user = profileUsers[tag.username];
+      return {
+        username: tag.username,
+        ...(user?.id ? { userId: user.id } : {}),
+        ...(user?.displayName ? { displayName: user.displayName } : {}),
+        ...(typeof user?.avatar === 'string' && user.avatar ? { avatarUrl: user.avatar } : {}),
+        ...(typeof user?.isVerified === 'boolean' ? { isVerified: user.isVerified } : {}),
+        ...(typeof user?.isPrivate === 'boolean' ? { isPrivate: user.isPrivate } : {}),
+        ...(user?.verifiedLabel ? { category: user.verifiedLabel } : {}),
+        x: tag.x,
+        y: tag.y,
+        time: tag.time ?? 0,
+        track: tag.track ?? [],
+      };
+    });
     const nextLocation = location
       ? { name: location.name, id: location.id }
       : null;
@@ -159,7 +170,16 @@ export default function ReelEditCaption() {
     try {
       await updatePostCaption(reel.id, text, {
         ...(locationChanged ? { locationId: nextLocation ? nextLocation.id : null } : {}),
-        ...(tagsChanged ? { taggedUsers: pins } : {}),
+        ...(tagsChanged ? {
+          taggedUsers: pins.map((pin) => ({
+            username: pin.username,
+            ...(pin.userId ? { user_id: pin.userId } : {}),
+            x: pin.x,
+            y: pin.y,
+            time: pin.time ?? 0,
+            track: pin.track ?? [],
+          })),
+        } : {}),
       });
       // Export the new caption, tags and location with the same video to
       // Reels, Profile > Reels, Feed and Explore.

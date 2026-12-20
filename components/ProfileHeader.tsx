@@ -36,7 +36,8 @@ import { go } from '@/utils/navigation';
 import { useLayout } from '@/lib/layout';
 import { useResponsive } from '@/hooks/useResponsive';
 import type { ProfileUser } from '@/lib/profileData';
-import { followersOf, useProfileStore } from '@/store/profileStore';
+import { useProfileStore } from '@/store/profileStore';
+import type { ProfileQueryData } from '@/lib/profileQueries';
 import { PrimaryButton } from '@/components/profile/ui';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { StoryThumbnail } from '@/components/story/StoryMedia';
@@ -60,6 +61,8 @@ function compactCount(value: number): string {
 
 export function ProfileHeader({
   username,
+  accountOverride,
+  profile,
   avatarOverride,
   postCount,
   onBack,
@@ -84,8 +87,10 @@ export function ProfileHeader({
   onNewHighlight,
 }: {
   username: string;
+  accountOverride?: ProfileUser;
+  profile?: ProfileQueryData;
   avatarOverride?: string;
-  postCount: number;
+  postCount?: number;
   onBack: () => void;
   onAccountMenu: () => void;
   onBellPress: () => void;
@@ -127,20 +132,33 @@ export function ProfileHeader({
   );
   const unseen = useStoryStore((state) => hasUnseenStories(state, username));
 
-  const account: ProfileUser | undefined = users[username];
+  const account: ProfileUser | undefined = accountOverride ?? users[username];
   if (!account) return null;
 
   const isMe = username === me;
-  const followerCount = followersOf({ users, following }, username).length;
-  const followingCount = (following[username] ?? []).length;
-  const isFollowing = isMe ? false : (following[me] ?? []).includes(username);
+  // Header counts come from the cached slim profile payload; undefined means
+  // the background header query has not answered yet, so a skeleton fills in.
+  const followerCount = typeof profile?.followersCount === 'number' ? profile.followersCount : undefined;
+  const followingCount = typeof profile?.followingCount === 'number' ? profile.followingCount : undefined;
+  const postsCount = typeof profile?.postsCount === 'number' ? profile.postsCount : postCount;
+  const isFollowing = isMe
+    ? false
+    : typeof profile?.isFollowing === 'boolean'
+      ? profile.isFollowing
+      : (following[me] ?? []).includes(account.username);
+  const displayName = profile?.displayName || account.displayName || account.username;
+  const displayNameKnown = Boolean(profile?.displayName || account.displayName);
+  const avatar = profile?.avatarUrl || account.avatar;
+  const bio = typeof profile?.bio === 'string' ? profile.bio : account.bio;
+  const bioKnown = typeof profile?.bio === 'string' || Boolean(account.bio);
+  const isPrivate = Boolean(profile?.isPrivate ?? account.isPrivate);
   const visibleLinks = account.links.filter((link) => link.visible);
   const mutual = isMe ? [] : mutualHandles(me, username, following);
   // The line names the shared accounts themselves: "Followed by lina_bakes".
   const closeFriendViewer = !isMe && isCloseFriendOf(username, me);
   // 90 on a phone, 100 on a tablet (the centred column).
   const avatarSize = isTablet ? 100 : isSmall ? 80 : 90;
-  const showVerified = Boolean(account.isVerified);
+  const showVerified = Boolean(profile?.isVerified ?? account.isVerified);
   // A ring is drawn only for a story this device has not watched yet.
   const showRing = storyCount > 0 && (isMe || unseen);
 
@@ -183,7 +201,7 @@ export function ProfileHeader({
             />
           ) : null}
           {/* A private account shows the lock from Settings → Privacy. */}
-          {account.isPrivate ? (
+          {isPrivate ? (
             <Ionicons
               name="lock-closed"
               size={12}
@@ -259,14 +277,14 @@ export function ProfileHeader({
               gap={3}
               backgroundColor={theme.background}>
               <EsogramAvatar
-                imageUrl={avatarOverride ?? account.avatar}
+                imageUrl={avatarOverride ?? avatar}
                 username={account.username}
                 size={avatarSize}
               />
             </StoryRing>
           ) : (
             <EsogramAvatar
-              imageUrl={avatarOverride ?? account.avatar}
+              imageUrl={avatarOverride ?? avatar}
               username={account.username}
               size={avatarSize}
             />
@@ -283,31 +301,50 @@ export function ProfileHeader({
             onPress={onPostsPress}
             style={styles.stat}
             accessibilityRole="button"
-            accessibilityLabel={`${postCount} posts`}>
-            <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(postCount)}</Text>
+            accessibilityLabel={typeof postsCount === 'number' ? `${postsCount} posts` : 'Posts' }>
+            {typeof postsCount === 'number' ? (
+              <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(postsCount)}</Text>
+            ) : (
+              <View style={[styles.statSkeleton, { backgroundColor: theme.skeleton }]} />
+            )}
             <Text style={[styles.statLabel, { color: theme.text }]}>Posts</Text>
           </Pressable>
           <Pressable
             onPress={onFollowersPress}
             style={styles.stat}
             accessibilityRole="button"
-            accessibilityLabel={`${followerCount} followers`}>
-            <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(followerCount)}</Text>
+            accessibilityLabel={typeof followerCount === 'number' ? `${followerCount} followers` : 'Followers'}>
+            {typeof followerCount === 'number' ? (
+              <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(followerCount)}</Text>
+            ) : (
+              <View style={[styles.statSkeleton, { backgroundColor: theme.skeleton }]} />
+            )}
             <Text style={[styles.statLabel, { color: theme.text }]}>Followers</Text>
           </Pressable>
           <Pressable
             onPress={onFollowingPress}
             style={styles.stat}
             accessibilityRole="button"
-            accessibilityLabel={`${followingCount} following`}>
-            <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(followingCount)}</Text>
+            accessibilityLabel={typeof followingCount === 'number' ? `${followingCount} following` : 'Following'}>
+            {typeof followingCount === 'number' ? (
+              <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(followingCount)}</Text>
+            ) : (
+              <View style={[styles.statSkeleton, { backgroundColor: theme.skeleton }]} />
+            )}
             <Text style={[styles.statLabel, { color: theme.text }]}>Following</Text>
           </Pressable>
         </View>
       </View>
 
       <View style={styles.nameRow}>
-        <Text style={[styles.displayName, { color: theme.text }]}>{account.displayName}</Text>
+        {displayNameKnown ? (
+          <Text style={[styles.displayName, { color: theme.text }]}>{displayName}</Text>
+        ) : (
+          <View
+            style={[styles.nameSkeleton, { backgroundColor: theme.skeleton }]}
+            accessibilityLabel="Loading display name"
+          />
+        )}
       </View>
       {topGifterActive && topGifter ? (
         <View style={[styles.topGifterBadge, { borderColor: theme.rankGold }]}>
@@ -333,11 +370,20 @@ export function ProfileHeader({
       {account.pronouns ? (
         <Text style={[styles.pronouns, { color: theme.textMuted }]}>{account.pronouns}</Text>
       ) : null}
-      <Text style={[styles.bio, { color: theme.text }]} numberOfLines={bioExpanded ? undefined : 4}>
-        {account.bio}
-      </Text>
+      {bioKnown ? (
+        bio ? (
+          <Text style={[styles.bio, { color: theme.text }]} numberOfLines={bioExpanded ? undefined : 4}>
+            {bio}
+          </Text>
+        ) : null
+      ) : (
+        <View style={styles.bioSkeleton} accessibilityLabel="Loading bio">
+          <View style={[styles.bioSkeletonLine, { backgroundColor: theme.skeleton, width: '86%' }]} />
+          <View style={[styles.bioSkeletonLine, { backgroundColor: theme.skeleton, width: '58%' }]} />
+        </View>
+      )}
       {/* Four lines fit above the actions; a longer bio gets one word to open it. */}
-      {!bioExpanded && account.bio.length > 90 ? (
+      {bioKnown && !bioExpanded && bio.length > 90 ? (
         <Pressable
           onPress={() => setBioExpanded(true)}
           style={styles.bioMoreButton}
@@ -463,11 +509,11 @@ export function ProfileHeader({
               </Pressable>
             </View>
             {/* A general gift to the person, not to one post. */}
-            <GiftButton
+                          <GiftButton
               receiverId={account.username}
               postId={null}
               postType="profile"
-              thumbnail={account.avatar}
+              thumbnail={avatar}
               variant="profile"
             />
             <Pressable
@@ -592,6 +638,10 @@ const styles = StyleSheet.create({
   verifiedLabel: { fontSize: 12, fontWeight: '700', marginTop: 2 },
   pronouns: { fontSize: 12, marginTop: 1 },
   bio: { fontSize: 14, lineHeight: 19, marginTop: 3 },
+  statSkeleton: { width: 34, height: 13, borderRadius: 6, marginVertical: 3 },
+  nameSkeleton: { width: 112, height: 13, borderRadius: 6, marginVertical: 2 },
+  bioSkeleton: { gap: 6, marginTop: 6 },
+  bioSkeletonLine: { height: 10, borderRadius: 5 },
   bioMoreButton: { alignSelf: 'flex-start', paddingVertical: 2, minHeight: 20 },
   bioMore: { fontSize: 13, fontWeight: '600' },
   bioLink: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4, paddingVertical: 2 },

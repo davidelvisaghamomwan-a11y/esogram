@@ -68,6 +68,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { useSearchStore } from '@/store/searchStore';
 import { confirm } from '@/utils/confirm';
 import { go, goBack } from '@/utils/navigation';
+import { partialProfileFromAuthor } from '@/lib/profileQueries';
 import { AccountRow, RecentChip } from './SearchRows';
 import { SearchResultsList, type SearchGroup } from './SearchResultsList';
 import { SearchTabs, isDiscoverTab, type DiscoverTab } from './SearchTabs';
@@ -238,7 +239,13 @@ export function DiscoverSearchScreen({
 
   const openPersonResult = (person: SearchPerson) => {
     addRecent(recentFromPerson(person));
-    openPerson(person.username);
+    openPerson(person.username, partialProfileFromAuthor({
+      userId: person.id,
+      username: person.username,
+      displayName: person.name,
+      avatar: person.avatar,
+      isVerified: person.isVerified,
+    }));
   };
   const openTagResult = (tag: SearchTag) => {
     addRecent(recentFromTag(tag));

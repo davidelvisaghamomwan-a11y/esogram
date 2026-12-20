@@ -26,6 +26,7 @@ import { go } from '@/utils/navigation';
 import { ExploreTileCell } from './Tile';
 import { FollowButton } from './ui';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { partialProfileFromAuthor, profileRoute, usePrefetchProfile } from '@/lib/profileQueries';
 
 export type SearchTab = 'top' | 'accounts' | 'hashtags' | 'places' | 'audio' | 'posts';
 
@@ -149,6 +150,8 @@ export function SearchResults({
 }) {
   const palette = useExplorePalette();
   const [tab, setTab] = useState<SearchTab>('top');
+  const prefetchProfile = usePrefetchProfile();
+  const profileUsers = useProfileStore((state) => state.users);
   const following = useProfileStore((state) => state.following[state.me] ?? []);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
   const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
@@ -193,10 +196,20 @@ export function SearchResults({
   }
 
   const accounts = (limit?: number) =>
-    results.users.slice(0, limit).map((user) => (
+    results.users.slice(0, limit).map((user) => {
+      const stored = profileUsers[user.username];
+      const profile = partialProfileFromAuthor({
+        userId: stored?.id,
+        username: user.username,
+        displayName: user.displayName,
+        avatar: stored?.avatar || user.avatar,
+        isVerified: Boolean(user.verified || stored?.isVerified),
+      });
+      return (
       <Pressable
         key={user.username}
-        onPress={() => go(`/profile/${user.username}`)}
+        onPress={() => go(profileRoute(profile))}
+        onPressIn={() => prefetchProfile(profile)}
         style={styles.row}
         accessibilityRole="button"
         accessibilityLabel={user.username}>
@@ -223,7 +236,8 @@ export function SearchResults({
           onPress={() => toggleFollow(user.username)}
         />
       </Pressable>
-    ));
+      );
+    });
 
   const hashtagRows = (limit?: number) =>
     results.hashtags.slice(0, limit).map((item) => (

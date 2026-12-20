@@ -44,6 +44,7 @@ import {
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountStore } from '@/store/accountStore';
 import { ApiError, checkUsernameAvailability, updateMyProfile } from '@/lib/api';
+import { invalidateProfileQueries, optimisticallyUpdateProfileEdit } from '@/lib/profileQueries';
 import { saveAccountField } from '@/lib/settingsApi';
 import { dobProblem, isoFromParts, partsFromISO } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
@@ -233,7 +234,26 @@ export default function EditProfileScreen() {
     setSaving(true);
 
     // Other devices and the next launch read the Worker row, so the photo and
-    // the text are saved there first. The store changes only when both succeed.
+    // the text are saved there first. The cached profile header updates
+    // optimistically and rolls back if the Worker rejects the save.
+    const profileTarget = { userId: account.id, username: account.username };
+    const editSeed = {
+      id: account.id,
+      userId: account.id,
+      username: account.username,
+      displayName: account.displayName,
+      avatarUrl: typeof account.avatar === 'string' ? account.avatar : '',
+      bio: account.bio ?? '',
+      isVerified: Boolean(account.isVerified),
+      isPrivate: Boolean(account.isPrivate),
+    };
+    const nextDisplayName = displayName.trim() || normalizedHandle;
+    const rollbackText = optimisticallyUpdateProfileEdit(profileTarget, {
+      displayName: nextDisplayName,
+      bio,
+      username: handleChanged ? normalizedHandle : undefined,
+    }, editSeed);
+    let rollbackAvatar: (() => void) | null = null;
     let nextAvatar = avatar;
     let photoFailed = false;
     try {
@@ -258,16 +278,21 @@ export default function EditProfileScreen() {
           photoFailed = true;
         }
       }
+      if (nextAvatar !== account.avatar) {
+        rollbackAvatar = optimisticallyUpdateProfileEdit(profileTarget, { avatarUrl: nextAvatar });
+      }
       // Every field here is saved on the Worker, so another phone and the
       // next launch read the same profile.
       await updateMyProfile({
-        displayName: displayName.trim() || normalizedHandle,
+        displayName: nextDisplayName,
         bio,
         username: handleChanged ? normalizedHandle : undefined,
         gender,
         pronouns,
       });
     } catch (error) {
+      rollbackAvatar?.();
+      rollbackText();
       setSaving(false);
       if (error instanceof ApiError && error.code === 'username_taken') {
         const check = await checkUsernameAvailability(normalizedHandle).catch(() => null);
@@ -312,6 +337,7 @@ export default function EditProfileScreen() {
         updateLink(link.id, { title: link.title, url: link.url, visible: link.visible });
       }
     });
+    invalidateProfileQueries();
     savedRef.current = true;
     show(photoFailed ? 'Profile saved, but the photo did not upload. Try the photo again.' : 'Profile Updated');
     setTimeout(() => goBack(`/profile/${normalizedHandle}`), 600);

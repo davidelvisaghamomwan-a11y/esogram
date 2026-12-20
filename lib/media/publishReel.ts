@@ -17,7 +17,9 @@ export async function publishVideoReel(input: {
   audioId?: string;
   audioName?: string;
   taggedUsers?: {
-    username: string;
+    username?: string;
+    userId?: string;
+    user_id?: string;
     x: number;
     y: number;
     time?: number;

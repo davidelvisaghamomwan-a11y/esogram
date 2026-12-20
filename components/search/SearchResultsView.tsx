@@ -43,6 +43,7 @@ import { useExploreStore } from '@/store/exploreStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import { Sheet } from '@/components/profile/ui';
+import { partialProfileFromAuthor, profileRoute, usePrefetchProfile } from '@/lib/profileQueries';
 import { go } from '@/utils/navigation';
 
 export function SearchResultsView({
@@ -429,9 +430,19 @@ function AccountRow({
   onFollow: () => void;
 }) {
   const theme = useTheme();
+  const prefetchProfile = usePrefetchProfile();
+  const stored = useProfileStore((state) => state.users[user.username]);
+  const profile = partialProfileFromAuthor({
+    userId: stored?.id,
+    username: user.username,
+    displayName: user.displayName,
+    avatar: stored?.avatar || user.avatar,
+    isVerified: Boolean(user.verified || stored?.isVerified),
+  });
   return (
     <Pressable
-      onPress={() => go(`/profile/${user.username}`)}
+      onPress={() => go(profileRoute(profile))}
+      onPressIn={() => prefetchProfile(profile)}
       accessibilityRole="button"
       accessibilityLabel={`${user.username} profile`}
       style={styles.row}>

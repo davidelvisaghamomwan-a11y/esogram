@@ -277,25 +277,41 @@ const profilePrefetch = loadTs('lib/profilePrefetch.ts', mocks, cache);
   // 8. Source wiring checks.
   const screen = fs.readFileSync('components/profile/ProfileScreen.tsx', 'utf8');
   for (const needle of [
-    'const GRID_PAGE_SIZE = PROFILE_PAGE_SIZE;',
-    'peekCachedProfile(me, accountName)',
-    'readCachedProfile(me, accountName)',
-    'writeCachedProfile(me, accountName',
-    'prefetchNextProfilePage(accountName',
-    'takeOrPrefetchProfilePage(accountName, cursor)',
+    'const GRID_PAGE_SIZE = PROFILE_GRID_LIMIT;',
+    'useQuery({',
+    "queryKey: ['profile', profileKey]",
+    'placeholderData: profilePlaceholder(profileSeedPartial)',
+    'staleTime: PROFILE_STALE_MS',
+    'useInfiniteQuery({',
+    "queryKey: ['profile-posts', profileKey]",
+    'fetchProfileGridPageFor(profileSeedPartial, pageParam)',
+    'flattenProfileGridPages(gridQuery.data?.pages)',
     'PROFILE_PREFETCH_THRESHOLD_PX',
-    'refreshFirstProfilePage(existing, page)',
+    'privateLocked',
   ]) assert.ok(screen.includes(needle), `ProfileScreen contains ${needle}`);
-  assert.ok(!screen.includes('const GRID_PAGE_SIZE = 15;'));
+  assert.ok(!screen.includes('ActivityIndicator color={theme.textMuted} />\n      </View>'), 'no full-screen spinner while loading');
   const grid = fs.readFileSync('components/ProfileGrid.tsx', 'utf8');
   assert.ok(grid.includes("from 'expo-image'"));
   assert.ok(grid.includes('cachePolicy="memory-disk"'));
-  assert.ok(grid.includes('recyclingKey={item.key}'));
+  assert.ok(grid.includes('recyclingKey={item.id}'));
+  assert.ok(grid.includes('numColumns={3}'));
+  assert.ok(grid.includes('placeholder={GRID_PLACEHOLDER}'));
   assert.ok(!grid.includes('StoryThumbnail'), 'grid uses cached thumbnails everywhere');
   const route = fs.readFileSync('app/profile/[username]/index.tsx', 'utf8');
-  for (const needle of ['peekCachedCharacterProfile', 'readCachedCharacterProfile', 'peekCachedSummary', 'readCachedProfile', 'writeCachedSummary', 'aiCharacters.profile', 'initialProfileState']) {
+  for (const needle of ['peekCachedCharacterProfile', 'readCachedCharacterProfile', 'peekCachedSummary', 'readCachedSummary', 'readCachedProfile', 'partialProfileFromParams', 'ProfileScreen']) {
     assert.ok(route.includes(needle), `profile route contains ${needle}`);
   }
+  assert.ok(!route.includes('ActivityIndicator'), 'profile route never shows a full-screen spinner');
+  const queries = fs.readFileSync('lib/profileQueries.ts', 'utf8');
+  for (const needle of ['usePrefetchProfile', 'prefetchQuery', 'prefetchInfiniteQuery', 'optimisticallyUpdateFollow', 'optimisticallyUpdateBlock', 'optimisticallyUpdateProfileEdit', 'PROFILE_GRID_LIMIT = 12', 'PROFILE_STALE_MS = 60_000']) {
+    assert.ok(queries.includes(needle), `profileQueries contains ${needle}`);
+  }
+  const postHeader = fs.readFileSync('components/posts/PostHeader.tsx', 'utf8');
+  assert.ok(postHeader.includes('onPressIn={() => prefetchProfile(authorProfile)}'), 'feed author starts prefetch on press-in');
+  const commentRow = fs.readFileSync('components/comments/CommentRow.tsx', 'utf8');
+  assert.ok(commentRow.includes('onPressIn={() => prefetchProfile(commentAuthor)}'), 'comment author starts prefetch on press-in');
+  const searchRows = fs.readFileSync('components/discover/SearchRows.tsx', 'utf8');
+  assert.ok(searchRows.includes('prefetchProfile(personProfile)'), 'search rows start prefetch on press-in');
   const config = fs.readFileSync('lib/config.ts', 'utf8');
   assert.ok(config.includes('EXPO_PUBLIC_MEDIA_CDN_URL'));
   assert.ok(config.includes('MEDIA_CDN_URL'));

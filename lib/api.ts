@@ -697,6 +697,7 @@ export type UserProfile = FeedUser & {
   bio: string;
   website: string | null;
   location?: string | null;
+  isPrivate?: boolean;
   posts: number;
   followers: number;
   following: number;
@@ -719,6 +720,59 @@ export type UserPostTile = {
   mediaType?: string;
 };
 
+/** Slim profile header returned by GET /api/users/:username. */
+export type ProfileMetadata = {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string;
+  bio: string;
+  isVerified: boolean;
+  isPrivate: boolean;
+  isFollowing: boolean;
+  followersCount: number;
+  followingCount: number;
+  postsCount: number;
+};
+
+/** Slim grid tile returned by GET /api/users/:username/posts. */
+export type ProfileGridItem = {
+  id: string;
+  thumbUrl: string;
+  type: 'image' | 'video';
+  duration: number | null;
+};
+
+export type ProfileGridPage = {
+  items: ProfileGridItem[];
+  nextCursor: string | null;
+};
+
+type ProfileMetadataRow = {
+  id?: string;
+  username?: string;
+  displayName?: string;
+  display_name?: string | null;
+  avatarUrl?: string | null;
+  avatar_url?: string | null;
+  avatar_key?: string | null;
+  bio?: string | null;
+  isVerified?: boolean | number | null;
+  is_verified?: boolean | number | null;
+  isPrivate?: boolean | number | null;
+  is_private?: boolean | number | null;
+  isFollowing?: boolean | number | null;
+  is_following?: boolean | number | null;
+  followersCount?: number | null;
+  followers_count?: number | null;
+  follower_count?: number | null;
+  followingCount?: number | null;
+  following_count?: number | null;
+  postsCount?: number | null;
+  posts_count?: number | null;
+  post_count?: number | null;
+};
+
 type UserRow = {
   id: string;
   username: string;
@@ -732,6 +786,7 @@ type UserRow = {
   following_count: number;
   is_following: number;
   is_me: number;
+  is_private?: number | boolean | null;
   is_verified?: number | boolean | null;
   email?: string | null;
   location?: string | null;
@@ -744,6 +799,18 @@ type PostTileRow = {
   id: string;
   image_key: string;
   /** Present on newer Worker answers; preferred over the stored key. */
+  image_url?: string | null;
+  media_type?: string | null;
+  poster_url?: string | null;
+};
+
+type ProfileGridRow = {
+  id?: string;
+  thumbUrl?: string | null;
+  thumb_url?: string | null;
+  type?: string | null;
+  duration?: number | null;
+  image_key?: string | null;
   image_url?: string | null;
   media_type?: string | null;
   poster_url?: string | null;
@@ -769,6 +836,7 @@ function mapProfile(row: UserRow): UserProfile {
     displayName: row.display_name ?? row.username,
     bio: row.bio ?? '',
     website: row.website,
+    isPrivate: Boolean(row.is_private),
     posts: Number(row.post_count ?? 0),
     followers: Number(row.follower_count ?? 0),
     following: Number(row.following_count ?? 0),
@@ -783,12 +851,135 @@ function mapProfile(row: UserRow): UserProfile {
   };
 }
 
+function mapProfileMetadata(row: ProfileMetadataRow): ProfileMetadata {
+  return {
+    id: String(row.id ?? ''),
+    username: String(row.username ?? ''),
+    displayName: String(row.displayName ?? row.display_name ?? row.username ?? ''),
+    avatarUrl: String(row.avatarUrl ?? row.avatar_url ?? mediaUrl(row.avatar_key) ?? ''),
+    bio: String(row.bio ?? ''),
+    isVerified: Boolean(row.isVerified ?? row.is_verified ?? false),
+    isPrivate: Boolean(row.isPrivate ?? row.is_private ?? false),
+    isFollowing: Boolean(row.isFollowing ?? row.is_following ?? false),
+    followersCount: Number(row.followersCount ?? row.followers_count ?? row.follower_count ?? 0),
+    followingCount: Number(row.followingCount ?? row.following_count ?? 0),
+    postsCount: Number(row.postsCount ?? row.posts_count ?? row.post_count ?? 0),
+  };
+}
+
+function profileUserFromMetadata(metadata: ProfileMetadata, existing?: UserProfile): UserProfile {
+  const base: UserProfile = existing ?? {
+    id: metadata.id || metadata.username,
+    username: metadata.username,
+    avatar: '',
+    displayName: metadata.username,
+    bio: '',
+    website: null,
+    posts: 0,
+    followers: 0,
+    following: 0,
+    isFollowing: false,
+    isMe: false,
+  };
+  return {
+    ...base,
+    id: metadata.id || existing?.id || metadata.username,
+    username: metadata.username,
+    avatar: metadata.avatarUrl || '',
+    displayName: metadata.displayName || metadata.username,
+    bio: metadata.bio,
+    isPrivate: metadata.isPrivate,
+    posts: metadata.postsCount,
+    followers: metadata.followersCount,
+    following: metadata.followingCount,
+    isFollowing: metadata.isFollowing,
+    isVerified: metadata.isVerified,
+  };
+}
+
+/** Slim profile header for `lookup` (username or user id). */
+export async function fetchProfileMetadata(lookup: string): Promise<ProfileMetadata> {
+  if (!isApiConfigured) {
+    return mapProfileMetadata({
+      id: MOCK_PROFILE.id,
+      username: MOCK_PROFILE.username,
+      displayName: MOCK_PROFILE.displayName,
+      avatarUrl: typeof MOCK_PROFILE.avatar === 'string' ? MOCK_PROFILE.avatar : '',
+      bio: MOCK_PROFILE.bio,
+      isVerified: MOCK_PROFILE.isVerified,
+      isPrivate: false,
+      isFollowing: MOCK_PROFILE.isFollowing,
+      followersCount: MOCK_PROFILE.followers,
+      followingCount: MOCK_PROFILE.following,
+      postsCount: MOCK_PROFILE.posts,
+    });
+  }
+  const data = await apiRequest<{ user: ProfileMetadataRow }>(`/api/users/${encodeURIComponent(lookup)}`);
+  return mapProfileMetadata(data.user);
+}
+
 /** Profile for `username`, or the signed-in user when omitted. */
 export async function fetchProfile(username?: string): Promise<UserProfile> {
   if (!isApiConfigured) return MOCK_PROFILE;
-  const path = username ? `/api/users/${encodeURIComponent(username)}` : '/api/me';
-  const data = await apiRequest<{ user: UserRow }>(path);
-  return mapProfile(data.user);
+  if (!username) {
+    const data = await apiRequest<{ user: UserRow }>('/api/me');
+    return mapProfile(data.user);
+  }
+  return profileUserFromMetadata(await fetchProfileMetadata(username));
+}
+
+/**
+ * One slim page of a profile's grid, newest first (12 tiles by default).
+ * The server returns only id, thumbUrl, type and duration; full posts are
+ * loaded lazily when a tile is opened. Legacy full-post answers are adapted.
+ */
+export async function fetchProfileGridPage(
+  lookup: string,
+  cursor: string | null = null,
+  limit = 12
+): Promise<ProfileGridPage> {
+  if (!isApiConfigured) return { items: [], nextCursor: null };
+  const query = `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+  const data = await apiRequest<
+    { items?: ProfileGridRow[]; posts?: PostRow[]; nextCursor?: string | null; next_cursor?: string | null } | PostRow[]
+  >(`/api/users/${encodeURIComponent(lookup)}/posts?${query}`);
+  if (Array.isArray(data)) {
+    const posts = data.map(feedPostFromRow);
+    return {
+      items: posts.map((post) => {
+        const thumb = profileGridThumbnail(post);
+        const thumbUrl = typeof thumb === 'string' ? thumb : (thumb && typeof thumb === 'object' ? thumb.uri ?? '' : '');
+        return { id: post.id, thumbUrl, type: post.media[0]?.type === 'video' ? 'video' : 'image', duration: null };
+      }),
+      nextCursor: null,
+    };
+  }
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const items: ProfileGridItem[] = rawItems.map((item): ProfileGridItem => ({
+    id: String(item.id ?? ''),
+    thumbUrl: String(item.thumbUrl ?? item.thumb_url ?? item.image_url ?? item.poster_url ?? mediaUrl(item.image_key ?? '') ?? ''),
+    type: (item.type ?? item.media_type) === 'video' ? 'video' : 'image',
+    duration: item.duration === null || item.duration === undefined ? null : Number(item.duration),
+  })).filter((item) => item.id);
+  if (!rawItems.length && Array.isArray(data.posts)) {
+    const posts = data.posts.map(feedPostFromRow);
+    for (const post of posts) {
+      const thumb = profileGridThumbnail(post);
+      const thumbUrl = typeof thumb === 'string' ? thumb : (thumb && typeof thumb === 'object' ? thumb.uri ?? '' : '');
+      items.push({ id: post.id, thumbUrl, type: post.media[0]?.type === 'video' ? 'video' : 'image', duration: null });
+    }
+  }
+  return {
+    items,
+    nextCursor: data.nextCursor ?? data.next_cursor ?? null,
+  };
+}
+
+/** Full post details, fetched only when a grid tile is opened or a reel needs the file. */
+export async function fetchPostById(id: string): Promise<FeedPost | null> {
+  if (!isApiConfigured) return null;
+  const data = await apiRequest<{ post: PostRow }>(`/api/posts/${encodeURIComponent(id)}`);
+  return data?.post ? feedPostFromRow(data.post) : null;
 }
 
 /** Grid tiles for a profile. */
@@ -798,30 +989,24 @@ export async function fetchUserPosts(username: string): Promise<UserPostTile[]> 
 }
 
 /**
- * One page of a profile's posts, newest first (15 tiles by default).
- *
- * `cursor` comes from the page before it; `null` means "already the last page".
- * An older Worker answers with a plain array, which is read as one full page.
+ * Compatibility wrapper over the slim grid endpoint. `posts` stays empty:
+ * callers that need full posts fetch them by id only when opened.
  */
 export async function fetchProfilePostsPage(
   username: string,
   cursor: string | null,
-  limit = 15
+  limit = 12
 ): Promise<{ tiles: UserPostTile[]; posts: FeedPost[]; cursor: string | null; total: number | null }> {
-  if (!isApiConfigured) return { tiles: [], posts: [], cursor: null, total: null };
-  const query = `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-  // The answer carries the whole row, so the viewer can draw the same card the
-  // home feed draws: caption, likes, poster frame and any extra media.
-  const data = await apiRequest<
-    { posts?: PostRow[]; next_cursor?: string | null; total?: number } | PostRow[]
-  >(`/api/users/${encodeURIComponent(username)}/posts?${query}`);
-  const rows = Array.isArray(data) ? data : (data.posts ?? []);
-  const posts = rows.map(feedPostFromRow);
+  const page = await fetchProfileGridPage(username, cursor, limit);
   return {
-    tiles: posts.map((post) => ({ id: post.id, image: profileGridThumbnail(post) })),
-    posts,
-    cursor: Array.isArray(data) ? null : (data.next_cursor ?? null),
-    total: Array.isArray(data) ? null : (data.total ?? null),
+    tiles: page.items.map((item) => ({
+      id: item.id,
+      image: item.thumbUrl,
+      mediaType: item.type,
+    })),
+    posts: [],
+    cursor: page.nextCursor,
+    total: null,
   };
 }
 
@@ -1045,7 +1230,9 @@ export type NewPostInput = {
   caption: string;
   tags: string[];
   taggedUsers?: {
-    username: string;
+    username?: string;
+    userId?: string;
+    user_id?: string;
     x: number;
     y: number;
     time?: number;
@@ -1217,12 +1404,14 @@ export async function updatePostCaption(
   edits?: {
     locationId?: string | null;
     taggedUsers?: {
-      username: string;
+      username?: string;
+      userId?: string;
+      user_id?: string;
       x: number;
       y: number;
       time?: number;
       track?: { t: number; x: number; y: number }[];
-    }[];
+    }[]
   }
 ): Promise<void> {
   if (!isApiConfigured) return;

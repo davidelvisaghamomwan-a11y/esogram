@@ -423,9 +423,18 @@ export default function CreateCaptionScreen() {
           const abort = new AbortController();
           uploadController.current = abort;
           setCanCancel(true);
+          const profileUsers = useProfileStore.getState().users;
           const result = await publishVideoReel({
             media: media[0], cover: reelCover, caption, music, audioId, audioName,
             videoVolume, musicVolume,
+            taggedUsers: tags.map((tag) => ({
+              username: tag.username,
+              ...(profileUsers[tag.username]?.id ? { user_id: profileUsers[tag.username].id } : {}),
+              x: tag.x,
+              y: tag.y,
+              time: tag.time ?? 0,
+              track: tag.track ?? [],
+            })),
             audience: AUDIENCE_VALUE[audience],
             hideFromFeed: settings.hideFromFeed,
             signal: abort.signal,
@@ -469,6 +478,13 @@ export default function CreateCaptionScreen() {
           videoVolume,
           musicVolume,
           tagged: tags.map((tag) => tag.username),
+          tagPins: tags.map((tag) => ({
+            username: tag.username,
+            x: tag.x,
+            y: tag.y,
+            time: tag.time ?? 0,
+            track: tag.track ?? [],
+          })),
           location: location?.name,
         });
         setProgress(100);
@@ -818,7 +834,7 @@ export default function CreateCaptionScreen() {
           ) : null}
 
           <View style={styles.reelRows}>
-            <ReelRow icon="link-outline" title="Tag people" value={tags.length ? tags.map((tag) => `@${tag.username}`).join(', ') : undefined} onPress={() => go('/create/tag-people')} />
+            <ReelRow icon="link-outline" title="Tag people" value={tags.length ? tags.map((tag) => `@${tag.username}`).join(', ') : undefined} onPress={() => go('/create/tag-people?reel=1')} />
             <ReelRow icon="person-outline" title="Add location" value={location?.name} onPress={() => go('/create/add-location')} />
             <ReelRow icon="musical-notes-outline" title="Add music" value={music?.title} onPress={() => go('/create/add-music')} />
             <ReelRow icon="globe-outline" title="Audience" value={audience} onPress={() => setAudienceSheet(true)} last />

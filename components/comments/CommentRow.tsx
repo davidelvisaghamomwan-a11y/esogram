@@ -25,6 +25,8 @@ import { useTheme } from '@/lib/theme';
 import type { Comment } from '@/lib/mockComments';
 import { commentTimeAgo } from '@/lib/mockComments';
 import { CommentText } from '@/components/comments/CommentText';
+import { partialProfileFromAuthor, profileRoute, usePrefetchProfile } from '@/lib/profileQueries';
+import { useProfileStore } from '@/store/profileStore';
 import { go } from '@/utils/navigation';
 
 export function CommentRow({
@@ -59,6 +61,17 @@ export function CommentRow({
   dense?: boolean;
 }) {
   const theme = useTheme();
+  const prefetchProfile = usePrefetchProfile();
+  const users = useProfileStore((state) => state.users);
+  const storedAuthor = users[comment.username];
+  const commentAuthor = partialProfileFromAuthor({
+    userId: comment.userId ?? storedAuthor?.id,
+    username: comment.username,
+    displayName: storedAuthor?.displayName,
+    avatar: avatar ?? storedAuthor?.avatar,
+    isVerified: comment.isVerified ?? storedAuthor?.isVerified,
+  });
+  const openProfile = () => go(profileRoute(commentAuthor));
 
   const longPress = Gesture.LongPress()
     .minDuration(400)
@@ -71,7 +84,8 @@ export function CommentRow({
   return (
     <View style={[styles.row, dense ? styles.rowDense : null]}>
       <Pressable
-        onPress={() => go(`/profile/${comment.username}`)}
+        onPress={openProfile}
+        onPressIn={() => prefetchProfile(commentAuthor)}
         accessibilityRole="button"
         accessibilityLabel={`Open ${comment.username}`}>
         <EsogramAvatar imageUrl={avatar} username={comment.username} size={dense ? 32 : 40} />
@@ -88,7 +102,8 @@ export function CommentRow({
 
         <View style={styles.nameRow}>
           <Pressable
-            onPress={() => go(`/profile/${comment.username}`)}
+            onPress={openProfile}
+            onPressIn={() => prefetchProfile(commentAuthor)}
             accessibilityRole="button"
             accessibilityLabel={`Open ${comment.username}`}>
             <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>

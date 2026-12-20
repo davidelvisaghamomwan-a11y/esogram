@@ -22,6 +22,7 @@ import { setPostLiked, setPostSaved } from '@/lib/feed';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useFeedStore } from '@/store/feedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
+import { partialProfileFromAuthor, profileRoute, usePrefetchProfile } from '@/lib/profileQueries';
 
 function timeAgo(value: string): string {
   const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1000));
@@ -132,13 +133,20 @@ export function AiCharacterPostCard({
   }, [post.id]);
   const cover = images[0];
   const isVideo = post.media_type === 'video';
+  const prefetchProfile = usePrefetchProfile();
   if (!cover && !post.body?.trim()) return null;
   const handle = author?.handle ?? '';
   const name = post.author_name || author?.name || handle || 'Esogram';
   const replies = post.replies ?? [];
   const total = post.reply_count ?? replies.length;
+  const authorProfile = partialProfileFromAuthor({
+    userId: author?.id,
+    username: handle,
+    displayName: name,
+    avatar: author?.avatar_url ?? undefined,
+  });
   const openProfile = () => {
-    if (handle) router.push(`/profile/${encodeURIComponent(handle)}` as never);
+    if (handle) router.push(profileRoute(authorProfile) as never);
   };
   const openComments = () => {
     if (cover) router.push(`/post/${encodeURIComponent(post.id)}/comments` as never);
@@ -192,6 +200,7 @@ export function AiCharacterPostCard({
       <View style={styles.header}>
         <Pressable
           onPress={openProfile}
+          onPressIn={() => prefetchProfile(authorProfile)}
           style={styles.author}
           accessibilityRole="button"
           accessibilityLabel={handle ? `Open ${handle}` : name}>
@@ -322,7 +331,11 @@ export function AiCharacterPostCard({
       {post.body ? (
         <Text style={[styles.caption, { color: theme.text }]}>
           {handle ? (
-            <Text style={styles.captionName} onPress={openProfile} suppressHighlighting>
+            <Text
+              style={styles.captionName}
+              onPress={openProfile}
+              onPressIn={() => prefetchProfile(authorProfile)}
+              suppressHighlighting>
               {handle}{' '}
             </Text>
           ) : null}
@@ -337,15 +350,22 @@ export function AiCharacterPostCard({
           </Text>
         </Pressable>
       ) : null}
-      {replies.slice(-2).map((reply) => (
+      {replies.slice(-2).map((reply) => {
+        const replyProfile = partialProfileFromAuthor({
+          username: reply.author_handle,
+          displayName: reply.author_name,
+          avatar: reply.author_avatar_url ?? undefined,
+        });
+        return (
         <View key={reply.id} style={styles.commentRow}>
           <Text
             style={[styles.commentUser, { color: theme.text }]}
             onPress={() =>
               reply.author_handle
-                ? router.push(`/profile/${encodeURIComponent(reply.author_handle)}` as never)
+                ? router.push(profileRoute(replyProfile) as never)
                 : undefined
             }
+            onPressIn={() => prefetchProfile(replyProfile)}
             suppressHighlighting>
             {reply.author_handle ?? reply.author_name}{' '}
           </Text>
@@ -353,7 +373,8 @@ export function AiCharacterPostCard({
             <CommentText text={reply.body} size={14} numberOfLines={2} />
           </View>
         </View>
-      ))}
+        );
+      })}
 
       <Text style={[styles.time, { color: theme.textMuted }]}>{timeAgo(post.created_at)} ago</Text>
       {!cover ? <AiCharacterComments visible={commentsOpen} onClose={() => setCommentsOpen(false)} post={post} author={author} /> : null}

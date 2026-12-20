@@ -47,7 +47,7 @@ export function profileUserFromApi(profile: UserProfile): ProfileUser {
     website: profile.website ?? null,
     pronouns: profile.pronouns ?? '',
     gender: profile.gender ?? '',
-    isPrivate: false,
+    isPrivate: Boolean(profile.isPrivate),
     isVerified: Boolean(profile.isVerified),
     links: [],
   };

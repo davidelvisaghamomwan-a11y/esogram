@@ -25,6 +25,13 @@ import {
   removeFollowerRemote,
   unfollowRemote,
 } from '@/lib/followApi';
+import { isApiConfigured } from '@/lib/api';
+import {
+  clearProfileGridQueries,
+  invalidateProfileQueries,
+  optimisticallyUpdateFollow,
+  peekProfileQuery,
+} from '@/lib/profileQueries';
 import { useBlockedStore } from '@/store/blockedStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { usePrivateStore } from '@/store/privateStore';
@@ -104,11 +111,23 @@ export const useFollowStore = create<FollowState>((set, get) => ({
     if (useBlockedStore.getState().isBlocked(username)) return 'none';
     // Feed authors may not have been opened as profiles yet. Let the Worker
     // decide public-vs-private, then hydrate the matching local follow state.
+    const target = { username, userId: user?.id };
     if (!user) {
+      // Optimistically update any cached header while the Worker decides
+      // whether this account is public or private.
+      const rollbackQuery = optimisticallyUpdateFollow({ username }, true, peekProfileQuery({ username }));
       void followRemote(username).then((result) => {
         if (!result || useProfileStore.getState().me !== me) return;
         if (result.requested) {
+          rollbackQuery();
           usePrivateStore.getState().recordRequested(username);
+          invalidateProfileQueries();
+          return;
+        }
+        if (isApiConfigured && !result.ok) {
+          rollbackQuery();
+          invalidateProfileQueries();
+          return;
         }
         if (result.following) {
           useProfileStore.setState((state) => {
@@ -118,6 +137,7 @@ export const useFollowStore = create<FollowState>((set, get) => ({
               : { following: { ...state.following, [state.me]: [...current, username] } };
           });
         }
+        if (result.ok) invalidateProfileQueries();
       });
       return 'none';
     }
@@ -134,18 +154,41 @@ export const useFollowStore = create<FollowState>((set, get) => ({
       return 'requested';
     }
 
+    const fallbackSeed = {
+      id: user.id || username,
+      userId: user.id || username,
+      username,
+      displayName: user.displayName || username,
+      avatarUrl: typeof user.avatar === 'string' ? user.avatar : '',
+      isVerified: Boolean(user.isVerified),
+      isPrivate: Boolean(user.isPrivate),
+      isFollowing: false,
+    };
+    const rollbackQuery = optimisticallyUpdateFollow(target, true, peekProfileQuery(target) ?? fallbackSeed);
     profile.toggleFollow(username);
-    // POST /follow/:username. A missing route keeps the optimistic result.
+    // POST /follow/:username. Roll back the optimistic cache and local edge
+    // when the configured Worker rejects the call.
     void followRemote(username).then((result) => {
-      // Privacy may have changed since this profile was cached. Keep the
-      // optimistic follow on failure, as for the other local-first actions.
-      if (!result?.requested) return;
-      const current = useProfileStore.getState();
-      if (current.me !== me || !(current.following[me] ?? []).includes(username)) return;
-      useProfileStore.setState({
-        following: { ...current.following, [me]: current.following[me].filter((item) => item !== username) },
-      });
-      usePrivateStore.getState().recordRequested(username);
+      if (result.requested) {
+        rollbackQuery();
+        const current = useProfileStore.getState();
+        if (current.me === me && (current.following[me] ?? []).includes(username)) {
+          current.toggleFollow(username);
+        }
+        usePrivateStore.getState().recordRequested(username);
+        invalidateProfileQueries();
+        return;
+      }
+      if (isApiConfigured && !result.ok) {
+        rollbackQuery();
+        const current = useProfileStore.getState();
+        if (current.me === me && (current.following[me] ?? []).includes(username)) {
+          current.toggleFollow(username);
+        }
+        invalidateProfileQueries();
+        return;
+      }
+      if (result.ok) invalidateProfileQueries();
     });
     haptic(Haptics.ImpactFeedbackStyle.Medium);
     return 'following';
@@ -155,9 +198,41 @@ export const useFollowStore = create<FollowState>((set, get) => ({
     const profile = useProfileStore.getState();
     const me = profile.me;
     if (!(profile.following[me] ?? []).includes(username)) return;
+    const user = profile.users[username];
+    const target = { username, userId: user?.id };
+    const fallbackSeed = user
+      ? {
+          id: user.id || username,
+          userId: user.id || username,
+          username,
+          displayName: user.displayName || username,
+          avatarUrl: typeof user.avatar === 'string' ? user.avatar : '',
+          isVerified: Boolean(user.isVerified),
+          isPrivate: Boolean(user.isPrivate),
+          isFollowing: true,
+        }
+      : undefined;
+    const seed = peekProfileQuery(target) ?? fallbackSeed;
+    const wasPrivate = Boolean(seed?.isPrivate ?? user?.isPrivate);
+    const rollbackQuery = optimisticallyUpdateFollow(target, false, seed);
     profile.toggleFollow(username);
+    if (wasPrivate) clearProfileGridQueries(target);
     // DELETE /follow/:username
-    void unfollowRemote(username);
+    void unfollowRemote(username).then((result) => {
+      if (isApiConfigured && !result.ok) {
+        rollbackQuery();
+        const current = useProfileStore.getState();
+        if (current.me === me && !(current.following[me] ?? []).includes(username)) {
+          current.toggleFollow(username);
+        }
+        invalidateProfileQueries();
+        return;
+      }
+      if (result.ok) {
+        invalidateProfileQueries();
+        if (wasPrivate) clearProfileGridQueries(target);
+      }
+    });
     const next = { ...get().followedAt };
     delete next[username];
     set({ followedAt: next });

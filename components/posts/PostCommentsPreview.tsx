@@ -8,6 +8,7 @@ import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { splitGifTokens } from '@/lib/mockComments';
+import { partialProfileFromAuthor, usePrefetchProfile } from '@/lib/profileQueries';
 
 type Props = {
   comments: FeedComment[];
@@ -41,6 +42,7 @@ export function PostCommentsPreview({
       !goneAccounts[comment.username] &&
       publicStatuses[comment.username]?.status !== 'suspended'
   );
+  const prefetchProfile = usePrefetchProfile();
   const shown = visible.slice(-2);
   // The server count can include hidden authors. Subtract the rows we know are
   // gone instead of showing their comments or an inflated number.
@@ -63,6 +65,17 @@ export function PostCommentsPreview({
             <Text
               style={[styles.previewUser, { color: theme.text }]}
               onPress={() => onOpenProfile(comment.username)}
+              onPressIn={() =>
+                prefetchProfile(
+                  partialProfileFromAuthor({
+                    userId: comment.userId ?? users[comment.username]?.id,
+                    username: comment.username,
+                    displayName: users[comment.username]?.displayName,
+                    avatar: users[comment.username]?.avatar,
+                    isVerified: comment.isVerified ?? users[comment.username]?.isVerified,
+                  })
+                )
+              }
               suppressHighlighting>
               {comment.username}
             </Text>

@@ -9,6 +9,7 @@ import { ListRow, Sheet } from '@/components/profile/ui';
 import * as Clipboard from 'expo-clipboard';
 import { useNotificationStore } from '@/store/notificationStore';
 import { fonts2026 } from '@/src/theme/fonts2026';
+import { partialProfileFromAuthor, usePrefetchProfile } from '@/lib/profileQueries';
 
 type Props = {
   username: string;
@@ -41,6 +42,14 @@ export function PostCaption({
   const router = useRouter();
   const users = useProfileStore((state) => state.users);
   const authorVerified = Boolean(isVerified || users[username]?.isVerified);
+  const prefetchProfile = usePrefetchProfile();
+  const authorProfile = partialProfileFromAuthor({
+    userId: users[username]?.id,
+    username,
+    displayName: users[username]?.displayName,
+    avatar: users[username]?.avatar,
+    isVerified: authorVerified,
+  });
   const [expanded, setExpanded] = useState(false);
   const [clamped, setClamped] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -68,7 +77,11 @@ export function PostCaption({
       onTextLayout={(event) => {
         if (!expanded && event.nativeEvent.lines.length > 2) setClamped(true);
       }}>
-      <Text style={styles.username} onPress={onOpenProfile} suppressHighlighting>
+      <Text
+        style={styles.username}
+        onPress={onOpenProfile}
+        onPressIn={() => prefetchProfile(authorProfile)}
+        suppressHighlighting>
         {username}
       </Text>
       <VerifiedInline username={username} isVerified={authorVerified} size={12} />{' '}

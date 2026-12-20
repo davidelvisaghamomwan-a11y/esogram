@@ -1,11 +1,8 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { ProfileScreen } from '@/components/profile/ProfileScreen';
 import { ProfileBoundary } from '@/components/profile/ProfileBoundary';
 import { UserNotFound } from '@/components/profile/UserNotFound';
-import { aiCharacters } from '@/lib/aiCharactersApi';
-import { fetchProfile } from '@/lib/api';
 import { refreshOtherAvatar } from '@/lib/profileAvatar';
 import {
   peekCachedCharacterProfile,
@@ -14,166 +11,165 @@ import {
   readCachedCharacterProfile,
   readCachedProfile,
   readCachedSummary,
-  writeCachedSummary,
 } from '@/lib/profileCache';
-import { profileUserFromApi, profileUserFromCharacter, sameProfileHandle } from '@/lib/profileFast';
-import { useTheme } from '@/lib/theme';
+import { sameProfileHandle } from '@/lib/profileFast';
+import { partialProfileFromParams, type PartialProfile } from '@/lib/profileQueries';
 import type { ProfileUser } from '@/lib/profileData';
 import { useProfileStore } from '@/store/profileStore';
 import { goBack } from '@/utils/navigation';
 
 /**
- * /profile/:username — another account, your own handle, or an AI character.
+ * /profile/:username — another account, your own handle, an AI character, or a
+ * direct link whose path value is a user id.
  *
- * Fast path: the row is read from the profile cache (or the AI character
- * directory) and written to the store at once, so the avatar, name and bio
- * draw on the first frame with no spinner. A fresh profile is then fetched in
- * the background and replaces the cached row when it arrives.
+ * There is no loading screen here. The route params seed the store at once (the
+ * profile screen also paints them as placeholderData), disk copies warm the
+ * header when available, and the profile screen's React Query hooks fetch the
+ * slim metadata and 12-tile grid pages. A direct link with no extra params
+ * shows the skeleton header until the metadata query answers.
  */
 
-function currentUser(username: string): ProfileUser | undefined {
-  const users = useProfileStore.getState().users;
-  return users[username] ?? users[username.toLowerCase()];
+function cleanHandle(value?: string | null): string {
+  return String(value ?? '').trim().replace(/^@+/, '');
 }
 
-function seedUser(user: ProfileUser): void {
-  const current = useProfileStore.getState();
-  if (current.users[user.username]) return;
-  useProfileStore.setState({ users: { ...current.users, [user.username]: user } });
+function currentUserRecords() {
+  return useProfileStore.getState().users;
 }
 
-function cachedProfileRow(username: string, me: string): ProfileUser | null {
+function findCached(handle: string, me: string): ProfileUser | null {
   return (
-    peekCachedSummary(me, username) ??
-    peekCachedProfile(me, username)?.profile ??
-    peekCachedCharacterProfile(username)
+    peekCachedSummary(me, handle) ??
+    peekCachedProfile(me, handle)?.profile ??
+    peekCachedCharacterProfile(handle) ??
+    null
   );
 }
 
-function initialProfileState(username: string, me: string): 'loading' | 'missing' | 'ready' {
-  if (!username) return 'missing';
-  if (sameProfileHandle(username, me)) return 'ready';
-  if (currentUser(username)) return 'ready';
-  const cached = cachedProfileRow(username, me);
-  if (cached) {
-    seedUser(cached);
-    return 'ready';
+function findStored(handle: string): ProfileUser | undefined {
+  const users = currentUserRecords();
+  if (users[handle]) return users[handle];
+  const lower = handle.toLowerCase();
+  if (users[lower]) return users[lower];
+  return Object.values(users).find(
+    (user) => user.id === handle || user.username.toLowerCase() === lower
+  );
+}
+
+/** Merge a partial row into profileStore without discarding richer fields. */
+function seedAccount(partial: ProfileUser): void {
+  const state = useProfileStore.getState();
+  const existing = findStored(partial.username) ?? (partial.id ? findStored(partial.id) : undefined);
+  const key = existing?.username ?? partial.username;
+  if (!key) return;
+  const base: ProfileUser = existing ?? {
+    id: partial.id || partial.username,
+    username: key,
+    displayName: '',
+    avatar: '',
+    bio: '',
+    website: null,
+    pronouns: '',
+    gender: '',
+    isPrivate: false,
+    isVerified: false,
+    links: [],
+  };
+  const next: ProfileUser = {
+    ...base,
+    id: partial.id || base.id,
+    username: key,
+    displayName: partial.displayName || base.displayName,
+    avatar: partial.avatar || base.avatar,
+    bio: partial.bio || base.bio,
+    website: partial.website ?? base.website,
+    pronouns: partial.pronouns || base.pronouns,
+    gender: partial.gender || base.gender,
+    isPrivate: partial.isPrivate ?? base.isPrivate,
+    isVerified: partial.isVerified ?? base.isVerified,
+    links: partial.links?.length ? partial.links : base.links,
+  };
+  const changed =
+    !existing ||
+    base.id !== next.id ||
+    base.displayName !== next.displayName ||
+    base.avatar !== next.avatar ||
+    base.bio !== next.bio ||
+    base.isPrivate !== next.isPrivate ||
+    base.isVerified !== next.isVerified;
+  if (changed) {
+    useProfileStore.setState({ users: { ...state.users, [key]: next } });
   }
-  return 'loading';
+}
+
+function accountFromPartial(partial: PartialProfile, handle: string): ProfileUser {
+  return {
+    id: partial.userId || handle,
+    username: partial.username || handle,
+    displayName: partial.displayName || '',
+    avatar: partial.avatarUrl || '',
+    bio: '',
+    website: null,
+    pronouns: '',
+    gender: '',
+    isPrivate: false,
+    isVerified: Boolean(partial.isVerified),
+    links: [],
+  };
 }
 
 export default function ProfileByUsernameScreen() {
-  const params = useLocalSearchParams<{ username?: string; user?: string }>();
+  const params = useLocalSearchParams<{
+    username?: string;
+    user?: string;
+    userId?: string;
+    user_id?: string;
+    id?: string;
+    displayName?: string;
+    display_name?: string;
+    avatarUrl?: string;
+    avatar_url?: string;
+    isVerified?: string;
+  }>();
   const requested = params.username ?? params.user;
-  const username = (typeof requested === 'string' && requested.trim()) || '';
-  const theme = useTheme();
+  const handle = cleanHandle(requested) || cleanHandle(params.userId) || cleanHandle(params.user_id) || cleanHandle(params.id);
   const me = useProfileStore((state) => state.me);
-  const users = useProfileStore((state) => state.users);
-  const known = Boolean(username) && Boolean(users[username] || users[username.toLowerCase()] || username === me);
-  const [state, setState] = useState<'loading' | 'missing' | 'ready'>(() =>
-    initialProfileState(username, useProfileStore.getState().me)
-  );
+  const viewer = me;
+
+  // Synchronous first paint: seed from the in-memory cache or the route params.
+  useState(() => {
+    if (!handle) return true;
+    const cached = findCached(handle, useProfileStore.getState().me);
+    if (cached) seedAccount(cached);
+    const partial = partialProfileFromParams(params as Record<string, unknown>);
+    if (!partial.username && handle) partial.username = handle;
+    seedAccount(accountFromPartial(partial, handle));
+    return true;
+  });
 
   useEffect(() => {
-    if (!known || !username || username === me) return;
+    if (!handle) return;
     let alive = true;
-    void refreshOtherAvatar(username, () => alive).catch(() => {});
+    // Cold start: read the small disk copies so the header fills before network.
+    if (!findStored(handle)) {
+      void readCachedSummary(viewer, handle)
+        .then((user) => { if (alive && user) seedAccount(user); })
+        .catch(() => {});
+      void readCachedProfile(viewer, handle)
+        .then((page) => { if (alive && page?.profile) seedAccount(page.profile); })
+        .catch(() => {});
+      void readCachedCharacterProfile(handle)
+        .then((user) => { if (alive && user) seedAccount(user); })
+        .catch(() => {});
+    }
+    if (viewer && !sameProfileHandle(handle, viewer)) {
+      void refreshOtherAvatar(handle, () => alive).catch(() => {});
+    }
     return () => { alive = false; };
-  }, [known, username, me]);
+  }, [handle, viewer]);
 
-  useEffect(() => {
-    if (!username) {
-      setState('missing');
-      return;
-    }
-    let alive = true;
-    const viewer = useProfileStore.getState().me;
-    // 1. Instant paint from memory (or seed synchronously from the AI directory).
-    const cached = cachedProfileRow(username, viewer);
-    if (cached) {
-      seedUser(cached);
-      setState('ready');
-    } else if (currentUser(username)) {
-      setState('ready');
-    } else {
-      setState('loading');
-    }
-
-    // 2. If memory was cold, read the small disk copies. These resolve before
-    //    the network call and paint the header without a spinner.
-    if (!cached && !currentUser(username)) {
-      void readCachedSummary(viewer, username)
-        .then((user) => {
-          if (!alive || !user) return;
-          seedUser(user);
-          setState('ready');
-        })
-        .catch(() => {});
-      void readCachedProfile(viewer, username)
-        .then((page) => {
-          if (!alive || !page?.profile) return;
-          seedUser(page.profile);
-          setState('ready');
-        })
-        .catch(() => {});
-      void readCachedCharacterProfile(username)
-        .then((user) => {
-          if (!alive || !user) return;
-          seedUser(user);
-          setState('ready');
-        })
-        .catch(() => {});
-    }
-
-    // 3. Background refresh: never blocks the cached screen.
-    const refresh = async () => {
-      try {
-        const profile = await fetchProfile(username);
-        if (!alive) return;
-        // The mock profile and a wrong handle must not stand in for this one.
-        if (!profile?.username || !sameProfileHandle(profile.username, username)) {
-          if (!cached && !currentUser(username)) setState('missing');
-          return;
-        }
-        const user = profileUserFromApi(profile);
-        seedUser(user);
-        const current = useProfileStore.getState();
-        if (current.users[user.username]) {
-          useProfileStore.setState({ users: { ...current.users, [user.username]: { ...current.users[user.username], ...user } } });
-        }
-        void writeCachedSummary(viewer, user.username, user);
-        setState('ready');
-      } catch {
-        // The normal user row may not exist yet for a new AI character: read
-        // the public character directory instead.
-        try {
-          const { character } = await aiCharacters.profile(username);
-          if (!alive) return;
-          const user = profileUserFromCharacter(character);
-          seedUser(user);
-          void writeCachedSummary(viewer, user.username, user);
-          setState('ready');
-        } catch {
-          if (alive && !cached && !currentUser(username)) setState('missing');
-        }
-      }
-    };
-    void refresh();
-
-    return () => {
-      alive = false;
-    };
-  }, [username]);
-
-  if (state === 'missing') {
+  if (!handle) {
     return <UserNotFound onBack={() => goBack('/home')} />;
-  }
-  if (state === 'loading') {
-    return (
-      <View style={[styles.loading, { backgroundColor: theme.background }]}>
-        <ActivityIndicator color={theme.textMuted} />
-      </View>
-    );
   }
 
   return (
@@ -182,7 +178,3 @@ export default function ProfileByUsernameScreen() {
     </ProfileBoundary>
   );
 }
-
-const styles = StyleSheet.create({
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-});

@@ -103,15 +103,16 @@ upload_status`. All of it is NULL on rows made before the engine.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/users/:username` | `UserRow` + `posts, followers, following, is_following` counts/flags; omit username for the session user |
-| GET | `/api/users/:username/posts?limit=15&cursor=` | `{ posts: PostRow[], next_cursor }`; posts sorted `created_at DESC`, 15 per page by default, `next_cursor` is `null` on the last page. An older deployment answers with a plain `PostRow[]` and no cursor. |
+| GET | `/api/users/:username` | Slim profile header: `{ user: { id, username, displayName, avatarUrl, bio, isVerified, isPrivate, isFollowing, followersCount, followingCount, postsCount } }`. The route accepts a username or a user id. `isFollowing` is relative to the authenticated viewer. Counts are stored columns maintained by D1 triggers (`followers_count`, `following_count`, `posts_count`) with a one-time backfill; no live `COUNT(*)` runs on each profile load. Returns 403 `account_unavailable` when either side blocks the other. |
+| GET | `/api/users/:username/posts?limit=12&cursor=` | Slim grid page: `{ items: [{ id, thumbUrl, type, duration }], nextCursor }`, 12 items per page by default (max 60), sorted `(created_at DESC, id DESC)` using `idx_posts_user_created_id`. `thumbUrl` prefers the 320 px thumbnail (videos use the poster), never full media; `nextCursor` is an opaque base64 `(created_at, id)` cursor and `null` on the last page. A private account returns an empty page to viewers who do not follow it. |
+| GET | `/api/posts/:id` | `{ post: PostRow }` — full post details fetched lazily when a grid tile is opened or a video tile becomes a reel. |
 | POST | `/api/users/:id/follow` | body `{ following: boolean }` |
 
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:c13392c6556f6693a007eb939d25782ceeb7a43faf30bbbf0f1c0b92ad1b9adb -->
 
-The first page of `GET /api/users/:username/posts` also returns `total`, the number of posts visible to the viewer before pagination. Older responses without a total are still supported.
+The profile screen loads the header (`GET /api/users/:username`) and the three-column grid (`GET /api/users/:username/posts`) as separate TanStack Query queries (`['profile', userId]` and `['profile-posts', userId]`, both `staleTime: 60_000`). Route params seed a `PartialProfile` placeholder for an immediate header while metadata loads; press-in prefetches both queries. Full posts are never part of the grid response.
 
 Needs: D1 `users`, `follows`, `posts`, `likes`; R2 avatar + post keys.
 
@@ -225,7 +226,7 @@ shown as "Only owner can see viewers", never as an empty list. Socket events
 | Method | Path | Notes |
 | --- | --- | --- |
 | PATCH | `/api/users/me/private` | `{ isPrivate }`; turning it off accepts every pending request |
-| GET | `/api/users/:username` | returns `isPrivate`, `isFollowing`, `hasRequested` |
+| GET | `/api/users/:username` | slim header above; returns `isPrivate`, `isFollowing` (requested state stays in the viewer's `privateStore`) |
 | POST | `/api/follow/:username/request` | private account, creates a pending request |
 | DELETE | `/api/follow/request/:id/cancel` | visitor cancels; no notification |
 | POST | `/api/follow/request/:id/accept` | requester becomes a follower and sees posts |
@@ -1216,12 +1217,21 @@ private accounts (owner or follower only).
 | POST | `/api/reels/:id/report` | `{ reason, details? }` | `{ ok: true }`; writes `platform_reports` |
 | DELETE | `/api/reels/:id` | — | `{ deleted: true }`; own reel only, soft delete |
 
-`ReelRow`: `id, username, avatar_url, video_url, poster_url, caption, audio_id,
-audio_name, audio_artist, created_at, likes, comments, saves, shares, views,
-liked_by_me, saved_by_me`. `shares` and `views` are 0 until those counters exist.
+`ReelRow`: `id, user_id, username, display_name, is_private, avatar_url,
+is_verified, video_url, poster_url, caption, audio_id, audio_name, audio_artist,
+has_music, created_at, likes, comments, saves, shares, views, liked_by_me,
+saved_by_me, tagged_users, comment_preview`. `shares` and `views` are 0 until
+those counters exist. `has_music` is false when `audio_track_id` is null (an
+original-audio reel hides the music pill). `tagged_users` lists accepted tagged
+accounts with `user_id, username, display_name, avatar_url, is_verified,
+is_private, x, y, time, track`; `comment_preview` is the latest non-deleted
+commenter (`username, display_name, avatar_url, is_verified`) or `null`.
 
 A new reel is published through `POST /api/posts` with `media_type: 'video'`
-and an optional poster; it shows in this feed at once.
+and an optional poster; it shows in this feed at once. `POST /api/posts` and
+`PATCH /api/posts/:id` accept `tagged_users: [{ user_id?, userId?, username?,
+x, y, time?, track? }]`; the Worker resolves the target by user id first, then
+username, and stores the tagged user's id in `post_tags`.
 
 ### Follow requests (built)
 

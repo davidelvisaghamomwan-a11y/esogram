@@ -29,6 +29,7 @@ import { GiftButton } from '@/components/gift/GiftButton';
 import { generatePostLink } from '@/utils/deepLink';
 import { openPostEditor } from '@/lib/postEdit';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { partialProfileFromAuthor, profileRoute } from '@/lib/profileQueries';
 import { PostActionBar } from './PostActionBar';
 import { PostAudioRow } from './PostAudioRow';
 import { PostCaption } from './PostCaption';
@@ -182,11 +183,31 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
     setBurst((value) => value + 1);
   };
 
-      // A tap on the username opens the author's profile; videos open their Reels tab.
-  const openProfile = () =>
-    router.push(
-      `/profile/${post.author.username}${headerOverVideo && !post.author.isAi ? '?tab=reels' : ''}` as never
-    );
+  // A tap on the username opens the author's profile; videos open their Reels
+  // tab. The partial header fields travel in route params for 0 ms paint.
+  const openProfile = () => {
+    const author = taggedUsers[post.author.username];
+    const partial = partialProfileFromAuthor({
+      userId: post.author.id,
+      username: post.author.username,
+      displayName: author?.displayName,
+      avatar: author?.avatar || post.author.avatar,
+      isVerified: author?.isVerified ?? post.author.isVerified,
+    });
+    router.push(profileRoute(partial, headerOverVideo && !post.author.isAi ? { tab: 'reels' } : undefined) as never);
+  };
+  const openCommentProfile = (username: string) => {
+    const comment = comments.find((item) => item.username === username);
+    const author = taggedUsers[username];
+    const partial = partialProfileFromAuthor({
+      userId: comment?.userId ?? author?.id,
+      username,
+      displayName: author?.displayName,
+      avatar: author?.avatar,
+      isVerified: author?.isVerified ?? comment?.isVerified,
+    });
+    router.push(profileRoute(partial) as never);
+  };
   const openComments = () => router.push(`/post/${post.id}/comments` as never);
   const openLikes = () => router.push(`/post/${post.id}/likes` as never);
   // Share opens over the feed: the post stays where it is.
@@ -458,7 +479,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         usernames={taggedNames}
         currentUsername={me}
         onClose={() => setTaggedPeopleOpen(false)}
-        onOpenProfile={(username) => router.push(`/profile/${username}` as never)}
+        onOpenProfile={openCommentProfile}
       />
 
       <PostCommentsPreview
@@ -467,7 +488,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         likedIds={likedIds}
         onOpenComments={openComments}
         onToggleCommentLike={toggleCommentLike}
-        onOpenProfile={(username) => router.push(`/profile/${username}` as never)}
+        onOpenProfile={openCommentProfile}
       />
 
       <PostTimestamp

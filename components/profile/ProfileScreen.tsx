@@ -1,3 +1,4 @@
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { cacheMediaUri, freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
 /**
  * The profile screen, shared by both routes that show a profile:
@@ -29,17 +30,27 @@ import { showDeleteError } from '@/utils/deleteError';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { AdBanner } from '@/components/ads/AdBanner';
-import { apiRequest, deletePost, fetchProfilePostsPage, type UserPostTile } from '@/lib/api';
+import { ApiError, apiRequest, deletePost, fetchPostById } from '@/lib/api';
 import { loadProfileReels } from '@/lib/media/profileReels';
 import { refreshOwnBio } from '@/lib/profileBio';
-import { peekCachedProfile, readCachedProfile, writeCachedProfile } from '@/lib/profileCache';
+import { PROFILE_PREFETCH_THRESHOLD_PX } from '@/lib/profileFast';
 import {
-  PROFILE_PAGE_SIZE,
-  PROFILE_PREFETCH_THRESHOLD_PX,
-  appendProfilePage,
-  refreshFirstProfilePage,
-} from '@/lib/profileFast';
-import { prefetchNextProfilePage, takeOrPrefetchProfilePage } from '@/lib/profilePrefetch';
+  PROFILE_GRID_LIMIT,
+  PROFILE_STALE_MS,
+  fetchProfileGridPageFor,
+  fetchProfileMetadataFor,
+  flattenProfileGridPages,
+  invalidateProfileGridQueries,
+  invalidateProfileQueries,
+  normalizePartialProfile,
+  partialProfileFromParams,
+  profileKeyFor,
+  profileLookup,
+  profilePlaceholder,
+  updateProfileQueries,
+  type PartialProfile,
+  type ProfileQueryData,
+} from '@/lib/profileQueries';
 import { savePickedAvatar } from '@/lib/profileAvatar';
 import { feedPostFromRow, type FeedPost, type PostRow } from '@/lib/feed';
 import { profileGridThumbnail } from '@/lib/profileGrid';
@@ -90,8 +101,8 @@ import { SuggestedSection } from '@/components/suggested/SuggestedSection';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { fonts2026 } from '@/src/theme/fonts2026';
 
-// Fast profile: 12 tiles per page, with the next page prefetched ahead.
-const GRID_PAGE_SIZE = PROFILE_PAGE_SIZE;
+// Fast profile: 12 slim tiles per page, with the next page prefetched ahead.
+const GRID_PAGE_SIZE = PROFILE_GRID_LIMIT;
 
 /** A bundled asset, a number or a remote object; the grid only needs a URL. */
 function sourceUri(source: unknown): string {
@@ -102,8 +113,29 @@ function sourceUri(source: unknown): string {
   return '';
 }
 
+function findStoredAccount(users: Record<string, ProfileUser>, handle?: string | null): ProfileUser | undefined {
+  const cleanHandle = String(handle ?? '').trim().replace(/^@+/, '');
+  if (!cleanHandle) return undefined;
+  return (
+    users[cleanHandle] ??
+    users[cleanHandle.toLowerCase()] ??
+    Object.values(users).find(
+      (user) => user.id === cleanHandle || user.username.toLowerCase() === cleanHandle.toLowerCase()
+    )
+  );
+}
+
 export function ProfileScreen() {
-  const params = useLocalSearchParams<{ username?: string; user?: string; tab?: string; publishedPostId?: string }>();
+  const params = useLocalSearchParams<{
+    username?: string;
+    user?: string;
+    userId?: string;
+    displayName?: string;
+    avatarUrl?: string;
+    isVerified?: string;
+    tab?: string;
+    publishedPostId?: string;
+  }>();
   const router = useRouter();
   const theme = useTheme();
   const { contentMax } = useLayout();
@@ -145,9 +177,115 @@ export function ProfileScreen() {
   const toggleRestricted = useSettingsStore((state) => state.toggleInList);
 
   const requested = params.username ?? params.user;
-  const username = (typeof requested === 'string' && requested) || me;
-  const account: ProfileUser | undefined = users[username];
-  const isMe = username === me;
+  const paramUsername = typeof requested === 'string' ? requested.trim().replace(/^@+/, '') : '';
+  const paramUserId = typeof params.userId === 'string' ? params.userId.trim() : '';
+  const routePartial = useMemo(() => {
+    const partial = normalizePartialProfile(partialProfileFromParams(params as Record<string, unknown>)) ?? {};
+    if (paramUsername && !partial.username) partial.username = paramUsername;
+    if (paramUserId && !partial.userId) partial.userId = paramUserId;
+    return partial;
+  }, [params, paramUsername, paramUserId]);
+  const ownAccount = findStoredAccount(users, me);
+  const profileSeedPartial: PartialProfile = useMemo(() => {
+    const partial: PartialProfile = { ...routePartial };
+    if (!partial.username && !partial.userId) {
+      if (ownAccount) {
+        partial.userId = ownAccount.id;
+        partial.username = ownAccount.username;
+        partial.displayName = ownAccount.displayName || undefined;
+        partial.avatarUrl = typeof ownAccount.avatar === 'string' ? ownAccount.avatar || undefined : undefined;
+        partial.isVerified = Boolean(ownAccount.isVerified);
+      } else if (me) {
+        partial.username = me;
+      }
+    }
+    const known = findStoredAccount(users, partial.username) ?? (partial.userId ? findStoredAccount(users, partial.userId) : undefined);
+    if (known) {
+      if (!partial.userId) partial.userId = known.id;
+      if (!partial.displayName && known.displayName) partial.displayName = known.displayName;
+      if (!partial.avatarUrl && typeof known.avatar === 'string' && known.avatar) partial.avatarUrl = known.avatar;
+      if (partial.isVerified === undefined) partial.isVerified = Boolean(known.isVerified);
+    }
+    return partial;
+  }, [routePartial, ownAccount, me, users]);
+  // Key from route params only, so syncing the fetched id into the store
+  // never changes the query key (and never refetches) after the first load.
+  const profileKey = profileKeyFor(routePartial) || (paramUsername || me || '').toLowerCase();
+  const profileLookupValue = profileLookup(profileSeedPartial);
+  // Header query: placeholderData from route params paints the header at once;
+  // the slim metadata arrives in the background and fills in counts and bio.
+  const profileQuery = useQuery({
+    queryKey: ['profile', profileKey],
+    queryFn: () => fetchProfileMetadataFor(profileSeedPartial),
+    placeholderData: profilePlaceholder(profileSeedPartial),
+    staleTime: PROFILE_STALE_MS,
+    enabled: Boolean(profileLookupValue),
+    retry: (failureCount, error) =>
+      !(error instanceof ApiError && (error.status === 404 || error.status === 403)) && failureCount < 1,
+  });
+  const profileData: ProfileQueryData | undefined = profileQuery.data;
+  const metadataLoaded =
+    profileQuery.isSuccess && !profileQuery.isPlaceholderData && typeof profileData?.bio === 'string';
+  const resolvedUsername =
+    profileData?.username || profileSeedPartial.username || paramUsername || (paramUserId ? profileSeedPartial.username : '') || me || '';
+  const storeAccount =
+    findStoredAccount(users, resolvedUsername) ??
+    findStoredAccount(users, paramUserId) ??
+    (paramUsername ? findStoredAccount(users, paramUsername) : undefined);
+  const account: ProfileUser | undefined = useMemo(() => {
+    if (!storeAccount && !resolvedUsername && !profileSeedPartial.userId && !profileSeedPartial.username) return undefined;
+    const usernameValue = resolvedUsername || profileSeedPartial.username || profileSeedPartial.userId || '';
+    const fallback: ProfileUser = storeAccount ?? {
+      id: profileData?.id || profileSeedPartial.userId || usernameValue,
+      username: usernameValue,
+      displayName: '',
+      avatar: '',
+      bio: '',
+      website: null,
+      pronouns: '',
+      gender: '',
+      isPrivate: false,
+      isVerified: false,
+      links: [],
+    };
+    return {
+      ...fallback,
+      id: profileData?.id || fallback.id,
+      username: usernameValue || fallback.username,
+      displayName:
+        typeof profileData?.displayName === 'string' && profileData.displayName
+          ? profileData.displayName
+          : profileSeedPartial.displayName || fallback.displayName || usernameValue,
+      avatar: profileData?.avatarUrl || fallback.avatar || profileSeedPartial.avatarUrl || '',
+      bio: typeof profileData?.bio === 'string' ? profileData.bio : fallback.bio,
+      isPrivate: Boolean(profileData?.isPrivate ?? fallback.isPrivate),
+      isVerified: Boolean(profileData?.isVerified ?? profileSeedPartial.isVerified ?? fallback.isVerified),
+    };
+  }, [storeAccount, resolvedUsername, profileSeedPartial, profileData]);
+  const username = account?.username || resolvedUsername || paramUsername || me;
+  const isMe = Boolean(me && username) && username.toLowerCase() === me.toLowerCase();
+  const isFollowingAccount = isMe
+    ? false
+    : typeof profileData?.isFollowing === 'boolean'
+      ? profileData.isFollowing
+      : (following[me] ?? []).some((handle) => handle.toLowerCase() === username.toLowerCase());
+  const isPrivateAccount = Boolean(profileData?.isPrivate ?? account?.isPrivate ?? false);
+  const privateLocked = !isMe && isPrivateAccount && !isFollowingAccount;
+  const profileErrorStatus = profileQuery.error instanceof ApiError ? profileQuery.error.status : undefined;
+  const accountUnavailable = profileErrorStatus === 404 || profileErrorStatus === 403;
+  const gridEnabled = Boolean(profileLookupValue) && metadataLoaded && !privateLocked && !accountUnavailable;
+  // Grid query: slim pages (id, thumbUrl, type, duration), 12 tiles per page.
+  const gridQuery = useInfiniteQuery({
+    queryKey: ['profile-posts', profileKey],
+    queryFn: ({ pageParam }) => fetchProfileGridPageFor(profileSeedPartial, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    staleTime: PROFILE_STALE_MS,
+    enabled: gridEnabled,
+    retry: (failureCount, error) =>
+      !(error instanceof ApiError && (error.status === 404 || error.status === 403)) && failureCount < 1,
+  });
+  const slimGridItems = useMemo(() => flattenProfileGridPages(gridQuery.data?.pages), [gridQuery.data?.pages]);
   const publishedPostId = isMe && typeof params.publishedPostId === 'string' ? params.publishedPostId : null;
   const publishedPost = useFeedStore((state) =>
     publishedPostId
@@ -179,15 +317,6 @@ export function ProfileScreen() {
     params.tab === 'reels' ? 'reels' : params.tab === 'tagged' ? 'tagged' : 'posts';
   const [tab, setTab] = useState<ProfileTabKey>(initialTab);
   const [visibleGridCount, setVisibleGridCount] = useState(GRID_PAGE_SIZE);
-  // Posts tab: the Worker sends GRID_PAGE_SIZE tiles per page, newest first.
-  const [profileTiles, setProfileTiles] = useState<UserPostTile[]>([]);
-  // The whole rows that came with the tiles. The viewer draws them as the home
-  // feed does, so a caption, a like count and a video poster are all real.
-  const [profileFeed, setProfileFeed] = useState<FeedPost[]>([]);
-  const [profileTotal, setProfileTotal] = useState<{ username: string; count: number } | null>(null);
-  const [profileCursor, setProfileCursor] = useState<string | null>(null);
-  const [gridLoading, setGridLoading] = useState(false);
-  const [gridLoaded, setGridLoaded] = useState(false);
   const [profileReelsLoading, setProfileReelsLoading] = useState(false);
   const [profileReelsError, setProfileReelsError] = useState(false);
   // Tagged tab: other people's posts that carry this account as a tagged
@@ -213,6 +342,51 @@ export function ProfileScreen() {
   const [avatarPhotoOpen, setAvatarPhotoOpen] = useState(false);
   const [aboutSheet, setAboutSheet] = useState(false);
   const notificationsOn = usePostNotificationsStore((state) => Boolean(state.on[username]));
+
+  // Keep the legacy profileStore row in step with the cached slim metadata so
+  // highlights, deep links and older screens see the fresh name, avatar and bio.
+  useEffect(() => {
+    if (!profileData || profileQuery.isPlaceholderData || typeof profileData.bio !== 'string') return;
+    const state = useProfileStore.getState();
+    const handle = String(profileData.username || resolvedUsername || '').trim();
+    if (!handle) return;
+    const existing = findStoredAccount(state.users, handle);
+    const key = state.users[handle] ? handle : existing?.username ?? handle;
+    const base: ProfileUser = existing ?? {
+      id: profileData.id || handle,
+      username: handle,
+      displayName: profileData.displayName || handle,
+      avatar: profileData.avatarUrl || '',
+      bio: '',
+      website: null,
+      pronouns: '',
+      gender: '',
+      isPrivate: false,
+      isVerified: false,
+      links: [],
+    };
+    const next: ProfileUser = {
+      ...base,
+      id: profileData.id || base.id,
+      username: handle,
+      displayName: profileData.displayName || base.displayName,
+      avatar: profileData.avatarUrl || base.avatar,
+      bio: profileData.bio,
+      isPrivate: Boolean(profileData.isPrivate),
+      isVerified: Boolean(profileData.isVerified),
+    };
+    const changed =
+      base.id !== next.id ||
+      base.username !== next.username ||
+      base.displayName !== next.displayName ||
+      base.avatar !== next.avatar ||
+      base.bio !== next.bio ||
+      base.isPrivate !== next.isPrivate ||
+      base.isVerified !== next.isVerified;
+    if (changed) {
+      useProfileStore.setState({ users: { ...state.users, [key]: next } });
+    }
+  }, [profileData, profileQuery.isPlaceholderData, resolvedUsername]);
 
   useFocusEffect(
     useCallback(() => {
@@ -294,121 +468,7 @@ export function ProfileScreen() {
         new Date(right.createdAt ?? 0).getTime() - new Date(left.createdAt ?? 0).getTime()
     );
   }, [account, reels, storeReels, pendingDeleteIds]);
-  // Posts tab: first page from the Worker. When the call fails the device
-  // posts stay on screen, so an offline launch still shows something.
   const accountName = account?.username;
-  const gridFetchAt = useRef(0);
-  useEffect(() => {
-    let alive = true;
-    setVisibleGridCount(GRID_PAGE_SIZE);
-    gridFetchAt.current = Date.now();
-    const cached = accountName ? peekCachedProfile(me, accountName) : null;
-    setProfileTotal(null);
-    setProfileCursor(null);
-    if (!accountName) {
-      setProfileTiles([]);
-      setProfileFeed([]);
-      setGridLoaded(false);
-      setGridLoading(false);
-      return () => {
-        alive = false;
-      };
-    }
-    if (cached) {
-      // First frame paints from memory: no spinner, no empty flash.
-      setProfileTiles(cached.tiles);
-      setProfileFeed(cached.posts);
-      setProfileCursor(cached.cursor);
-      if (cached.total !== null) setProfileTotal({ username: accountName, count: cached.total });
-      setGridLoaded(true);
-      setGridLoading(false);
-    } else {
-      setProfileTiles([]);
-      setProfileFeed([]);
-      setGridLoaded(false);
-      setGridLoading(true);
-      // Cold start: read the small disk copy before the network answers.
-      void readCachedProfile(me, accountName)
-        .then((page) => {
-          if (!alive || !page) return;
-          setProfileTiles(page.tiles);
-          setProfileFeed(page.posts);
-          setProfileCursor(page.cursor);
-          if (page.total !== null) setProfileTotal({ username: accountName, count: page.total });
-          setGridLoaded(true);
-          setGridLoading(false);
-        })
-        .catch(() => {});
-    }
-    // Background refresh: cached tiles stay visible until fresh ones arrive.
-    fetchProfilePostsPage(accountName, null, GRID_PAGE_SIZE)
-      .then((page) => {
-        if (!alive) return;
-        const existing = peekCachedProfile(me, accountName);
-        const merged = refreshFirstProfilePage(existing, page);
-        setProfileTiles(merged.tiles);
-        setProfileFeed(merged.posts);
-        setProfileCursor(merged.cursor);
-        if (page.total !== null) setProfileTotal({ username: accountName, count: page.total });
-        setGridLoaded(true);
-        const state = useProfileStore.getState();
-        const stored = state.users[accountName] ?? state.users[accountName.toLowerCase()] ?? existing?.profile ?? null;
-        void writeCachedProfile(me, accountName, {
-          tiles: merged.tiles,
-          posts: merged.posts,
-          cursor: merged.cursor,
-          total: page.total ?? existing?.total ?? null,
-          profile: stored,
-        });
-        if (merged.cursor) void prefetchNextProfilePage(accountName, merged.cursor);
-      })
-      .catch(() => {
-        if (alive) setGridLoaded(true);
-      })
-      .finally(() => {
-        if (alive) setGridLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [accountName, publishedPostId, me]);
-
-  // Revisiting a profile later: cached tiles paint at once, then refresh quietly.
-  useFocusEffect(
-    useCallback(() => {
-      if (!accountName) return;
-      const cached = peekCachedProfile(me, accountName);
-      const last = Math.max(gridFetchAt.current, cached?.savedAt ?? 0);
-      if (!cached || Date.now() - last < 15000) return;
-      let alive = true;
-      gridFetchAt.current = Date.now();
-      fetchProfilePostsPage(accountName, null, GRID_PAGE_SIZE)
-        .then((page) => {
-          if (!alive) return;
-          const existing = peekCachedProfile(me, accountName);
-          const merged = refreshFirstProfilePage(existing, page);
-          setProfileTiles(merged.tiles);
-          setProfileFeed(merged.posts);
-          setProfileCursor(merged.cursor);
-          if (page.total !== null) setProfileTotal({ username: accountName, count: page.total });
-          setGridLoaded(true);
-          const state = useProfileStore.getState();
-          const stored = state.users[accountName] ?? state.users[accountName.toLowerCase()] ?? existing?.profile ?? null;
-          void writeCachedProfile(me, accountName, {
-            tiles: merged.tiles,
-            posts: merged.posts,
-            cursor: merged.cursor,
-            total: page.total ?? existing?.total ?? null,
-            profile: stored,
-          });
-          if (merged.cursor) void prefetchNextProfilePage(accountName, merged.cursor);
-        })
-        .catch(() => {});
-      return () => {
-        alive = false;
-      };
-    }, [accountName, me])
-  );
 
   // Read this profile's videos, including those outside the global feed page.
   useEffect(() => {
@@ -516,7 +576,11 @@ export function ProfileScreen() {
   const [blockSheetOpen, setBlockSheetOpen] = useState(false);
   const [muteSheetOpen, setMuteSheetOpen] = useState(false);
   // A grid photo opens here, on the profile, instead of on the post page.
+  // Full post rows are fetched lazily by id when a tile is tapped; grid pages
+  // themselves carry only thumbnails.
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [viewerPosts, setViewerPosts] = useState<FeedPost[]>([]);
+  const [viewerLoadingPostId, setViewerLoadingPostId] = useState<string | null>(null);
   const deletingPostIds = useRef(new Set<string>());
   const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
 
@@ -537,6 +601,13 @@ export function ProfileScreen() {
       try {
         await deletePost(post.id);
         removePostEverywhere(post.id);
+        updateProfileQueries({ userId: account?.id, username }, (previous) =>
+          previous && typeof previous.postsCount === 'number'
+            ? { ...previous, postsCount: Math.max(0, previous.postsCount - 1) }
+            : previous
+        );
+        invalidateProfileQueries();
+        invalidateProfileGridQueries();
         show('Post permanently deleted');
       } catch {
         show('Could not confirm deletion. Try again.');
@@ -706,61 +777,83 @@ export function ProfileScreen() {
     return <UserNotFound onBack={() => goBack('/home')} />;
   }
 
+  // A remote block, a deleted account or any other unavailable profile shows
+  // a quiet empty state, never a spinner or a half-drawn grid.
+  if (accountUnavailable || profileData?.isBlockedByMe) {
+    return (
+      <UserNotFound
+        title={profileErrorStatus === 403 ? 'Account unavailable' : undefined}
+        body={profileErrorStatus === 403 ? 'This account is not available right now.' : undefined}
+        onBack={() => goBack('/home')}
+      />
+    );
+  }
+
   /*
    * Privacy gate: a private account that you do not follow shows the lock,
-   * never the header actions, highlights, tabs or grid. The owner and existing
-   * followers skip this branch. An unfollow re-renders and lands here at once.
+   * never the header actions, highlights, tabs or grid. The grid query is
+   * disabled for this state, so no thumbnail request is sent.
    */
-  const isFollowingAccount = (following[me] ?? []).includes(account.username);
-  if (!isMe && account.isPrivate && !isFollowingAccount) {
+  if (privateLocked) {
     return <LockedProfile account={account} />;
   }
 
-  // The Posts tab shows the account's real posts from the Worker, with a post
-  // made on this device on top until the next page includes it.
+  const gridLoading =
+    tab === 'posts'
+      ? (!metadataLoaded && !profileQuery.isError) ||
+        (gridEnabled && gridQuery.isPending) ||
+        gridQuery.isFetchingNextPage
+      : false;
+
+  // Posts tab: slim grid pages from the Worker (id, thumbUrl, type, duration).
+  // A just-published post and offline device posts stay on top until the
+  // server page includes them; no full post rows are fetched for thumbnails.
   const postTiles: GridItem[] = (() => {
-    // An archived or deleted post leaves the grid at once, not on the next load.
-    // Show the acknowledged post while the profile page loads. The page takes
-    // over as soon as it contains that ID, without adding a second grid tile.
-    const rowsById = new Map(profileFeed.map((post) => [post.id, post]));
-    if (publishedPost && !rowsById.has(publishedPost.id)) rowsById.set(publishedPost.id, publishedPost);
-    // A video is a Reel: it belongs on the reels tab only, never on the photos
-    // grid, even when an older build saved it as a post.
-    const isVideo = (id: string, mediaType?: string) =>
-      mediaType === 'video' || rowsById.get(id)?.media[0]?.type === 'video';
-    const tiles = (publishedPost && !profileTiles.some((tile) => tile.id === publishedPost.id)
-      ? [{ id: publishedPost.id, image: profileGridThumbnail(publishedPost) }, ...profileTiles]
-      : profileTiles
-    ).filter((tile) => !isVideo(tile.id, tile.mediaType));
-    const fromServer: GridItem[] = tiles
-      .filter((tile) => !hiddenFeedIds.includes(tile.id))
-      .map((tile) => {
-        const post = rowsById.get(tile.id);
-        return {
-          key: `post-${tile.id}`,
-          id: tile.id,
-          type: 'post' as const,
-          carousel: (post?.media.length ?? 1) > 1,
-          video: post?.media[0]?.type === 'video',
-          sensitive: post?.sensitive,
-          image: tile.image,
-        };
+    const hidden = new Set([...hiddenFeedIds, ...pendingDeletions]);
+    const seen = new Set<string>();
+    const result: GridItem[] = [];
+    const add = (item: GridItem) => {
+      if (!item.id || seen.has(item.id) || hidden.has(item.id)) return;
+      seen.add(item.id);
+      result.push(item);
+    };
+    if (publishedPost && !slimGridItems.some((item) => item.id === publishedPost.id)) {
+      add({
+        key: `post-${publishedPost.id}`,
+        id: publishedPost.id,
+        type: 'post',
+        carousel: publishedPost.media.length > 1,
+        video: publishedPost.media[0]?.type === 'video',
+        sensitive: publishedPost.sensitive,
+        image: profileGridThumbnail(publishedPost),
       });
-    const known = new Set(rowsById.keys());
-    // Older clients added a local cover when they missed the server's response.
-    // Match only the exact uploaded URL; separate uploads have their own keys.
-    const serverCovers = new Set([...rowsById.values()].map((post) => post.media[0]?.url));
-    const fromDevice: GridItem[] = myPosts
-      .filter((post) => post.media?.[0]?.type !== 'video' && !hiddenFeedIds.includes(post.id) && !known.has(post.id) && (post.media?.length || !serverCovers.has(post.image)))
-      .map((post) => ({
-        key: `post-${post.id}`,
-        id: post.id,
-        type: 'post' as const,
-        carousel: (post.media?.length ?? 1) > 1,
-        video: post.media?.[0]?.type === 'video',
-        image: post.media?.length ? profileGridThumbnail(mapProfilePost(post)) : post.image,
-      }));
-    return [...fromServer, ...fromDevice];
+    }
+    for (const item of slimGridItems) {
+      add({
+        key: `post-${item.id}`,
+        id: item.id,
+        type: 'post',
+        carousel: false,
+        video: item.type === 'video',
+        duration: item.duration,
+        image: item.thumbUrl,
+      });
+    }
+    if (isMe) {
+      for (const post of myPosts) {
+        if (seen.has(post.id) || hidden.has(post.id)) continue;
+        const mapped = mapProfilePost(post);
+        add({
+          key: `post-${post.id}`,
+          id: post.id,
+          type: 'post',
+          carousel: (post.media?.length ?? 1) > 1,
+          video: post.media?.[0]?.type === 'video',
+          image: post.media?.length ? profileGridThumbnail(mapped) : post.image,
+        });
+      }
+    }
+    return result;
   })();
 
   // The server is the source of truth for tag approval and privacy.
@@ -787,97 +880,71 @@ export function ProfileScreen() {
   const availableGridItems = gridItems.filter((item) => item.type === 'reel' || !hiddenGridPosts.has(item.id));
 
   const gridEmptyText =
-    tab === 'reels' ? (profileReelsLoading ? 'Loading reels…' : profileReelsError ? 'Could not load reels. Try again later.' : 'No reels yet.')
-      : tab === 'tagged' ? 'No tagged posts yet.' : 'No posts yet.';
+    tab === 'reels'
+      ? profileReelsLoading
+        ? 'Loading reels…'
+        : profileReelsError
+          ? 'Could not load reels. Try again later.'
+          : 'No reels yet.'
+      : tab === 'tagged'
+        ? 'No tagged posts yet.'
+        : profileQuery.isError || gridQuery.isError
+          ? 'Could not load posts. Try again later.'
+          : 'No posts yet.';
   const visibleGridItems = tab === 'posts' ? availableGridItems : availableGridItems.slice(0, visibleGridCount);
 
-  /*
-   * The viewer shows the same cards as the home feed. A Worker row brings its
-   * caption, likes and poster; a post made on this device is mapped from the
-   * store; a tile with neither still opens as a photo.
-   */
-  const viewerPosts: FeedPost[] = (() => {
-    if (tab === 'reels') return [];
-    const hidden = new Set(hiddenFeedIds);
-    // Tagged: each tile opens the original poster's post, never a copy.
-    if (tab === 'tagged' && taggedFeed.length) {
-      const taggedById = new Map(taggedFeed.map((post) => [post.id, post]));
-      for (const hiddenId of hiddenTagged) hidden.add(hiddenId);
-      return visibleGridItems
-        .map((item) => taggedById.get(item.id))
-        .filter((post): post is FeedPost => Boolean(post) && !hidden.has(post!.id));
-    }
-    const fromServer = new Map(profileFeed.map((post) => [post.id, post]));
-    return visibleGridItems
-      .filter((item) => item.type === 'post' && !hidden.has(item.id))
-      .map((item) => {
-        const server = fromServer.get(item.id) ?? (publishedPost?.id === item.id ? publishedPost : undefined);
-        if (server) return server;
-        const stored = posts.find((post) => post.id === item.id);
-        if (stored) {
-          const owner = users[stored.username];
-          return mapProfilePost(stored, {
-            author: owner
-              ? { id: owner.id, avatar: owner.avatar, isVerified: Boolean(owner.isVerified) }
-              : undefined,
-          });
-        }
-        return {
-          id: item.id,
-          author: {
-            id: username,
-            username,
-            avatar: account?.avatar ?? '',
-            isVerified: Boolean(account?.isVerified),
-          },
-          media: [{ id: `${item.id}-media-0`, type: 'image' as const, url: item.image }],
-          image: item.image,
-          caption: '',
-          tags: [],
-          createdAt: new Date().toISOString(),
-          likes: 0,
-          likedByMe: false,
-          savedByMe: false,
-          comments: [],
-        };
-      });
-  })();
   const loadNextGridPage = () => {
     if (tab !== 'posts') {
       setVisibleGridCount((current) => Math.min(current + GRID_PAGE_SIZE, gridItems.length));
       return;
     }
-    if (!accountName || gridLoading || !gridLoaded || profileCursor === null) return;
-    setGridLoading(true);
-    const cursor = profileCursor;
-    // A prefetched page is already in memory; otherwise fetch it now.
-    takeOrPrefetchProfilePage(accountName, cursor)
-      .then((page) => {
-        if (!page) return;
-        setProfileTiles((current) => {
-          const known = new Set(current.map((tile) => tile.id));
-          return [...current, ...page.tiles.filter((tile) => !known.has(tile.id))];
-        });
-        setProfileFeed((current) => {
-          const known = new Set(current.map((post) => post.id));
-          return [...current, ...page.posts.filter((post) => !known.has(post.id))];
-        });
-        setProfileCursor(page.cursor);
-        const existing = peekCachedProfile(me, accountName);
-        const merged = appendProfilePage(existing ?? { tiles: [], posts: [], cursor, total: null }, page);
-        void writeCachedProfile(me, accountName, {
-          tiles: merged.tiles,
-          posts: merged.posts,
-          cursor: merged.cursor,
-          total: page.total ?? existing?.total ?? null,
-          profile: existing?.profile ?? null,
-        });
-        if (page.cursor) void prefetchNextProfilePage(accountName, page.cursor);
+    if (!gridEnabled || gridQuery.isFetchingNextPage || !gridQuery.hasNextPage) return;
+    void gridQuery.fetchNextPage();
+  };
+
+  // Tile tap: tagged posts already carry full rows; device posts live in the
+  // store; remote posts fetch their full row lazily by id at open time only.
+  const openGridPost = (postId: string) => {
+    if (tab === 'tagged' && taggedFeed.length) {
+      const taggedById = new Map(taggedFeed.map((post) => [post.id, post]));
+      const list = visibleGridItems
+        .map((item) => taggedById.get(item.id))
+        .filter((post): post is FeedPost => (post ? !hiddenTagged.includes(post.id) : false));
+      const index = list.findIndex((post) => post.id === postId);
+      if (index >= 0) {
+        setViewerPosts(list);
+        setViewerIndex(index);
+        return;
+      }
+    }
+    const storedPost = posts.find((entry) => entry.id === postId);
+    if (storedPost) {
+      const owner = findStoredAccount(users, storedPost.username);
+      const full = mapProfilePost(storedPost, {
+        author: owner
+          ? { id: owner.id, avatar: owner.avatar, isVerified: Boolean(owner.isVerified) }
+          : undefined,
+      });
+      setViewerPosts([full]);
+      setViewerIndex(0);
+      return;
+    }
+    if (publishedPost?.id === postId) {
+      setViewerPosts([publishedPost]);
+      setViewerIndex(0);
+      return;
+    }
+    if (viewerLoadingPostId === postId) return;
+    setViewerLoadingPostId(postId);
+    show('Opening post…');
+    void fetchPostById(postId)
+      .then((full) => {
+        if (!full) throw new Error('Post unavailable');
+        setViewerPosts([full]);
+        setViewerIndex(0);
       })
-      .catch(() => {
-        // Keep the cursor so the next scroll tries again.
-      })
-      .finally(() => setGridLoading(false));
+      .catch(() => show('Could not open that post. Try again.'))
+      .finally(() => setViewerLoadingPostId((current) => (current === postId ? null : current)));
   };
 
   return (
@@ -914,13 +981,16 @@ export function ProfileScreen() {
         ) : null}
         <ProfileHeader
           username={account.username}
+          accountOverride={account}
+          profile={profileData}
           avatarOverride={avatarOverride}
-          postCount={Math.max(
-            postTiles.length,
-            profileTotal?.username === account.username
-              ? profileTotal.count - profileTiles.filter((tile) => hiddenFeedIds.includes(tile.id)).length
-              : 0
-          )}
+          postCount={
+            typeof profileData?.postsCount === 'number'
+              ? profileData.postsCount
+              : profileQuery.isError
+                ? postTiles.length
+                : undefined
+          }
           onBack={() => goBack('/home')}
           onAccountMenu={() => (isMe ? setAccountSheet(true) : setSafetySheet(true))}
           onBellPress={() => {
@@ -1021,10 +1091,7 @@ export function ProfileScreen() {
           loading={(tab === 'posts' && gridLoading) || (tab === 'tagged' && taggedLoading) || (tab === 'reels' && profileReelsLoading)}
           tagged={tab === 'tagged'}
           emptyDescription={tab === 'tagged' ? 'When someone tags you in a photo or video, it will show here.' : undefined}
-          onPressPost={(postId) => {
-            const index = viewerPosts.findIndex((post) => post.id === postId);
-            if (index >= 0) setViewerIndex(index);
-          }}
+          onPressPost={openGridPost}
           onPressReel={(reelId) => {
             // The full-screen player swipes up and down through this profile's
             // reels only, and starts on the tile that was tapped.
@@ -1420,13 +1487,13 @@ export function ProfileScreen() {
         onRequestClose={() => setViewerIndex(null)}>
         {viewerIndex !== null ? (
           <PostsViewer
-            key={`${username}-${tab}-${viewerIndex}`}
+            key={`${username}-${tab}-${viewerPosts[0]?.id ?? viewerIndex}`}
             posts={viewerPosts}
             startIndex={viewerIndex}
             onClose={() => setViewerIndex(null)}
             onEndReached={loadNextGridPage}
             onDelete={(post) => void deleteProfilePost(post)}
-            loading={gridLoading}
+            loading={tab === 'posts' && gridQuery.isFetchingNextPage}
             title={tab === 'tagged' ? 'Tagged' : 'Posts'}
             tagged={tab === 'tagged'}
           />

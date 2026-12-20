@@ -30,6 +30,7 @@ import { go } from '@/utils/navigation';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { fonts2026 } from '@/src/theme/fonts2026';
+import { partialProfileFromAuthor, profileRoute, usePrefetchProfile } from '@/lib/profileQueries';
 
 type Props = {
   visible: boolean;
@@ -53,6 +54,21 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
   const keyboardPad = useKeyboardPadding();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
+  const prefetchProfile = usePrefetchProfile();
+  const profileForComment = (item: { username: string; isVerified?: boolean; userId?: string }) => {
+    const user = users[item.username];
+    return partialProfileFromAuthor({
+      userId: item.userId ?? user?.id,
+      username: item.username,
+      displayName: user?.displayName,
+      avatar: user?.avatar,
+      isVerified: item.isVerified ?? user?.isVerified,
+    });
+  };
+  const openCommentProfile = (item: { username: string; isVerified?: boolean; userId?: string }) => {
+    onClose();
+    go(profileRoute(profileForComment(item)));
+  };
   const comments = useReelComments(reelId);
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
   const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
@@ -155,10 +171,8 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
             renderItem={({ item }) => (
               <View style={styles.comment}>
                 <Pressable
-                  onPress={() => {
-                    onClose();
-                    go(`/profile/${item.username}`);
-                  }}
+                  onPress={() => openCommentProfile(item)}
+                  onPressIn={() => prefetchProfile(profileForComment(item))}
                   accessibilityRole="button"
                   accessibilityLabel={`Open ${item.username}`}>
                   <EsogramAvatar
@@ -187,10 +201,8 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
                     <Text
                       style={styles.bold}
                       suppressHighlighting
-                      onPress={() => {
-                        onClose();
-                        go(`/profile/${item.username}`);
-                      }}>
+                      onPress={() => openCommentProfile(item)}
+                      onPressIn={() => prefetchProfile(profileForComment(item))}>
                       {item.username}
                     </Text>
                     <VerifiedInline

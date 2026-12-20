@@ -53,6 +53,8 @@ import { initializeMobileAds } from "@/lib/ads/mobileAds";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { auth } from "@/lib/firebase";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { queryClient } from "@/lib/queryClient";
 import { observeStartupSession, startupSplashPolicy, type StartupSession } from "@/lib/startupSplash";
 
 // Keep the native splash up until the branded one is mounted, so there is no
@@ -776,9 +778,10 @@ export default function RootLayout() {
   return (
     // Swipe-to-delete on a recent search needs one root for the gesture tree.
     <GestureHandlerRootView style={styles.root}>
-      <ThemeProvider>
-        <SafeAreaProvider>
-          <LanguageProvider>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <SafeAreaProvider>
+            <LanguageProvider>
             {/* Bottom sheets in the Create flow editor need this host at the root. */}
             <BottomSheetModalProvider>
               {/* A screen that throws shows a message instead of closing the app. */}
@@ -794,9 +797,10 @@ export default function RootLayout() {
             <AudioPreviewPlayer />
             {/* The daily check-in asks once a day, from one place. */}
             <DailyCheckInPrompt />
-          </LanguageProvider>
-        </SafeAreaProvider>
-      </ThemeProvider>
+            </LanguageProvider>
+          </SafeAreaProvider>
+        </ThemeProvider>
+      </QueryClientProvider>
     </GestureHandlerRootView>
   );
 }

@@ -22,6 +22,7 @@ import type { RecentSearch, SearchAudio, SearchPerson, SearchPlace, SearchTag } 
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { FollowPill, HashTile } from './ui';
+import { partialProfileFromAuthor, usePrefetchProfile } from '@/lib/profileQueries';
 
 /**
  * Press handlers for a row that opens on a tap and shows a sheet on a hold.
@@ -78,11 +79,23 @@ export function AccountRow({
 }) {
   const palette = useExplorePalette();
   const press = useRowPress(onOpen, onLongPress);
+  const prefetchProfile = usePrefetchProfile();
+  const personProfile = partialProfileFromAuthor({
+    userId: person.id,
+    username: person.username,
+    displayName: person.name,
+    avatar: person.avatar,
+    isVerified: person.isVerified,
+  });
   const state = person.isRequested ? 'requested' : person.isFollowing ? 'following' : 'follow';
   return (
     <View style={styles.row}>
       <Pressable
         {...press}
+        onPressIn={() => {
+          press.onPressIn();
+          prefetchProfile(personProfile);
+        }}
         accessibilityRole="button"
         accessibilityLabel={`Open ${person.username}`}
         style={styles.rowMain}>
@@ -165,11 +178,20 @@ export function PersonCard({
   onFollow: () => void;
 }) {
   const palette = useExplorePalette();
+  const prefetchProfile = usePrefetchProfile();
+  const personProfile = partialProfileFromAuthor({
+    userId: person.id,
+    username: person.username,
+    displayName: person.name,
+    avatar: person.avatar,
+    isVerified: person.isVerified,
+  });
   const state = person.isRequested ? 'requested' : person.isFollowing ? 'following' : 'follow';
   return (
     <View style={[styles.card, { borderColor: palette.border }]}>
       <Pressable
         onPress={onOpen}
+        onPressIn={() => prefetchProfile(personProfile)}
         accessibilityRole="button"
         accessibilityLabel={`Open ${person.username}`}
         style={styles.cardMain}>

@@ -14,6 +14,7 @@ import { useExplorePalette } from '@/lib/exploreTheme';
 import { usePrivateStore } from '@/store/privateStore';
 import { useProfileStore } from '@/store/profileStore';
 import { go } from '@/utils/navigation';
+import { profileRoute } from '@/lib/profileQueries';
 
 export const FOLLOW_BLUE = '#0095F6';
 export const FOLLOW_GREY = '#EFEFEF';
@@ -215,9 +216,9 @@ export function HashTile({
 }
 
 /** Where a row goes when it is opened from Search. */
-export function openPerson(username: string) {
+export function openPerson(username: string, profile?: import('@/lib/profileQueries').PartialProfile) {
   Haptics.selectionAsync().catch(() => {});
-  go(`/profile/${encodeURIComponent(username)}`);
+  go(profileRoute(profile ? { ...profile, username: profile.username || username } : { username }));
 }
 
 export function openTag(tag: string) {

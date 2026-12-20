@@ -19,6 +19,7 @@ import { trendingAudio } from '@/lib/exploreData';
 import { useProfileStore } from '@/store/profileStore';
 import { go } from '@/utils/navigation';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { partialProfileFromAuthor, profileRoute, usePrefetchProfile } from '@/lib/profileQueries';
 
 export function TrendingNow({ onPickQuery }: { onPickQuery: (query: string) => void }) {
   const theme = useTheme();
@@ -27,6 +28,7 @@ export function TrendingNow({ onPickQuery }: { onPickQuery: (query: string) => v
   const users = useProfileStore((state) => state.users);
   const following = useProfileStore((state) => state.following);
   const me = useProfileStore((state) => state.me);
+  const prefetchProfile = usePrefetchProfile();
 
   const tags = useMemo(() => {
     return SEED_TAGS.map((tag) => {
@@ -93,10 +95,19 @@ export function TrendingNow({ onPickQuery }: { onPickQuery: (query: string) => v
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.cardRow}>
-        {people.map((user) => (
+        {people.map((user) => {
+          const profile = partialProfileFromAuthor({
+            userId: user.id,
+            username: user.username,
+            displayName: user.displayName,
+            avatar: user.avatar,
+            isVerified: user.isVerified,
+          });
+          return (
           <Pressable
             key={user.username}
-            onPress={() => go(`/profile/${user.username}`)}
+            onPress={() => go(profileRoute(profile))}
+            onPressIn={() => prefetchProfile(profile)}
             accessibilityRole="button"
             accessibilityLabel={`Open ${user.username}`}
             style={[styles.personCard, { borderColor: theme.border }]}>
@@ -116,7 +127,8 @@ export function TrendingNow({ onPickQuery }: { onPickQuery: (query: string) => v
               {user.displayName}
             </Text>
           </Pressable>
-        ))}
+          );
+        })}
       </ScrollView>
 
       <Text style={[styles.groupTitle, { color: theme.textMuted }]}>Audio</Text>

@@ -124,11 +124,18 @@ export function CommentSheet({
         const username = typeof row.username === 'string' ? row.username : '';
         const text = typeof row.body === 'string' ? row.body : '';
         if (!id || !username || !text) continue;
+        const remoteRow = row as unknown as { userId?: unknown; user_id?: unknown };
         loaded.push({
           id,
           postId,
           parentId: null,
           username,
+          userId:
+            typeof remoteRow.userId === 'string'
+              ? remoteRow.userId
+              : typeof remoteRow.user_id === 'string'
+                ? remoteRow.user_id
+                : undefined,
           text,
           isVerified: Boolean(Number(row.is_verified ?? 0)),
           createdAt: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),

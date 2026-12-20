@@ -42,10 +42,25 @@ export type ReelAudio = {
 
 export type ReelTagPin = {
   username: string;
+  /** Stable user id, so tags and Follow actions never depend on the handle. */
+  userId?: string;
+  displayName?: string;
+  avatarUrl?: string;
+  isVerified?: boolean;
+  isPrivate?: boolean;
+  /** Optional category or verified label shown under the name in the sheet. */
+  category?: string;
   x: number;
   y: number;
   time?: number;
   track?: { t: number; x: number; y: number }[];
+};
+
+export type ReelCommentPreview = {
+  username: string;
+  displayName?: string;
+  avatarUrl?: string;
+  isVerified?: boolean;
 };
 
 export type Reel = {
@@ -73,6 +88,14 @@ export type Reel = {
   views: number;
   /** Gifts already sent on this reel, shown under the gold gift icon. */
   gifts?: number;
+  /** True only when a soundtrack is attached; no music hides the music pill. */
+  hasMusic?: boolean;
+  /** Author fields let a Reel hydrate its Follow button without a header fetch. */
+  authorId?: string;
+  authorDisplayName?: string;
+  authorIsPrivate?: boolean;
+  /** Latest commenter for the "username and X others commented" preview line. */
+  commentPreview?: ReelCommentPreview | null;
   duration: number;
   likedByMe: boolean;
   savedByMe: boolean;
@@ -218,6 +241,17 @@ export function mapProfileReel(
   context: { avatar: MediaSource; following: boolean; liked: boolean; saved: boolean }
 ): Reel {
   const caption = reel.caption ?? '';
+  const audioName = reel.audioName || `Original audio · ${reel.username}`;
+  const audioId = reel.audioId || `audio-original-${reel.username}`;
+  const tagPins: ReelTagPin[] = reel.tagPins?.length
+    ? reel.tagPins.map((pin) => ({ ...pin }))
+    : (reel.tagged ?? []).map((username, index) => ({
+        username,
+        x: 0.35 + ((index % 3) * 0.15),
+        y: 0.35 + ((index % 4) * 0.1),
+        time: 0,
+        track: [],
+      }));
   return {
     id: reel.id,
     username: reel.username,
@@ -228,16 +262,19 @@ export function mapProfileReel(
     caption,
     tags: (caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)),
     mentions: (caption.match(/@[\w.]+/g) ?? []).map((mention) => mention.slice(1)),
-    tagged: reel.tagged ?? [],
+    tagged: tagPins.map((pin) => pin.username),
     location: reel.location,
     locationId: undefined,
     effects: reel.effects ?? [],
     audio: {
-      id: reel.audioId,
-      ...parseAudioName(reel.audioName, reel.username),
+      id: audioId,
+      ...parseAudioName(audioName, reel.username),
       videoVolume: reel.videoVolume ?? 1,
       musicVolume: reel.musicVolume ?? 1,
     },
+    hasMusic:
+      Boolean(reel.audioId && !reel.audioId.startsWith('audio-original')) ||
+      Boolean(reel.audioName && !/^Original audio/i.test(reel.audioName)),
     createdAt: reel.createdAt ?? new Date().toISOString(),
     likes: Number(reel.likes ?? 0),
     comments: Number(reel.comments ?? 0),
@@ -248,13 +285,8 @@ export function mapProfileReel(
     likedByMe: context.liked,
     savedByMe: context.saved,
     allowDownloads: reel.allowDownloads !== false,
-    tagPins: reel.tagPins ?? (reel.tagged ?? []).map((username, index) => ({
-      username,
-      x: 0.35 + ((index % 3) * 0.15),
-      y: 0.35 + ((index % 4) * 0.1),
-      time: 0,
-      track: [],
-    })),
+    tagPins,
+    commentPreview: null,
   };
 }
 
@@ -270,14 +302,30 @@ export function reelsUsingEffect(reels: Reel[], effectId: string): Reel[] {
 /* Network                                                                    */
 /* -------------------------------------------------------------------------- */
 
+type ReelTagRow = Partial<ReelTagPin> & {
+  username: string;
+  user_id?: string | null;
+  display_name?: string | null;
+  avatar_url?: string | null;
+  is_verified?: number | boolean | null;
+  is_private?: number | boolean | null;
+  x?: number | null;
+  y?: number | null;
+  time?: number | null;
+};
+
 type ReelRow = {
   id: string;
   username: string;
+  user_id?: string | null;
+  display_name?: string | null;
+  is_private?: number | boolean | null;
   avatar_url?: string | null;
   is_verified?: number | boolean | null;
   video_url?: string | null;
   poster_url?: string | null;
   caption?: string | null;
+  has_music?: number | boolean | null;
   audio_id?: string | null;
   audio_name?: string | null;
   audio_artist?: string | null;
@@ -292,12 +340,50 @@ type ReelRow = {
   gifts_count?: number;
   effects?: string | string[] | null;
   created_at?: string;
-  liked_by_me?: number;
-  saved_by_me?: number;
+  liked_by_me?: number | boolean;
+  saved_by_me?: number | boolean;
   sensitive?: boolean;
   allow_downloads?: number | null;
-  tagged_users?: ReelTagPin[];
+  tagged_users?: ReelTagRow[] | null;
+  comment_preview?: {
+    username?: string | null;
+    display_name?: string | null;
+    avatar_url?: string | null;
+    is_verified?: number | boolean | null;
+  } | null;
 };
+
+function normalizeTagPins(rows: ReelTagRow[] | null | undefined): ReelTagPin[] {
+  if (!Array.isArray(rows)) return [];
+  const seen = new Set<string>();
+  const pins: ReelTagPin[] = [];
+  for (const row of rows) {
+    const username = String(row?.username ?? '').trim().replace(/^@/, '');
+    if (!username || seen.has(username.toLowerCase())) continue;
+    seen.add(username.toLowerCase());
+    const x = Number(row.x), y = Number(row.y);
+    const time = Number(row.time);
+    const userId = row.userId ?? row.user_id;
+    const displayName = row.displayName ?? row.display_name;
+    const avatarUrl = row.avatarUrl ?? row.avatar_url;
+    const verified = row.isVerified ?? row.is_verified;
+    const isPrivate = row.isPrivate ?? row.is_private;
+    pins.push({
+      username,
+      ...(userId ? { userId: String(userId) } : {}),
+      ...(displayName ? { displayName: String(displayName) } : {}),
+      ...(avatarUrl ? { avatarUrl: String(avatarUrl) } : {}),
+      ...(verified !== undefined && verified !== null ? { isVerified: Boolean(verified) } : {}),
+      ...(isPrivate !== undefined && isPrivate !== null ? { isPrivate: Boolean(isPrivate) } : {}),
+      ...(row.category ? { category: row.category } : {}),
+      x: Number.isFinite(x) ? Math.max(0.04, Math.min(0.96, x)) : 0.5,
+      y: Number.isFinite(y) ? Math.max(0.08, Math.min(0.92, y)) : 0.5,
+      time: Number.isFinite(time) ? Math.max(0, time) : 0,
+      track: Array.isArray(row.track) ? row.track : [],
+    });
+  }
+  return pins;
+}
 
 function mapRow(row: ReelRow): Reel {
   const effects =
@@ -305,9 +391,26 @@ function mapRow(row: ReelRow): Reel {
       ? row.effects.split(',').map((item) => item.trim()).filter(Boolean)
       : row.effects ?? [];
   const caption = row.caption ?? '';
+  const tagPins = normalizeTagPins(row.tagged_users);
+  const audioId = row.audio_id ?? `audio-original-${row.username}`;
+  const hasMusic =
+    row.has_music !== undefined && row.has_music !== null
+      ? Boolean(row.has_music)
+      : Boolean(row.audio_id && !row.audio_id.startsWith('audio-original'));
+  const preview = row.comment_preview?.username
+    ? {
+        username: String(row.comment_preview.username),
+        displayName: row.comment_preview.display_name ? String(row.comment_preview.display_name) : undefined,
+        avatarUrl: row.comment_preview.avatar_url ? String(row.comment_preview.avatar_url) : undefined,
+        isVerified: Boolean(row.comment_preview.is_verified),
+      }
+    : null;
   return {
     id: row.id,
     username: row.username,
+    authorId: row.user_id ? String(row.user_id) : undefined,
+    authorDisplayName: row.display_name ? String(row.display_name) : undefined,
+    authorIsPrivate: Boolean(row.is_private),
     avatar: row.avatar_url ?? '',
     isVerified: Boolean(row.is_verified),
     sensitive: Boolean(row.sensitive),
@@ -316,18 +419,20 @@ function mapRow(row: ReelRow): Reel {
     caption,
     tags: (caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)),
     mentions: (caption.match(/@[\w.]+/g) ?? []).map((mention) => mention.slice(1)),
-    tagged: [],
+    tagged: tagPins.map((pin) => pin.username),
     location: row.location_name ?? undefined,
     locationId: row.location_id ?? undefined,
     effects: effects.length ? effects : ['glitter'],
     audio: {
-      id: row.audio_id ?? `audio-original-${row.username}`,
-      name: row.audio_name ?? `Original audio · ${row.username}`,
-      artist: row.audio_artist ?? row.username,
-      isOriginal: !row.audio_id || row.audio_id.startsWith('audio-original'),
+      id: audioId,
+      name: row.audio_name || `Original audio · ${row.username}`,
+      artist: row.audio_artist || row.username,
+      isOriginal: !hasMusic,
       videoVolume: row.audio_video_volume ?? 1,
       musicVolume: row.audio_music_volume ?? 1,
     },
+    hasMusic,
+    commentPreview: preview,
     createdAt: row.created_at ?? new Date().toISOString(),
     likes: Number(row.likes ?? 0),
     comments: Number(row.comments ?? 0),
@@ -338,7 +443,7 @@ function mapRow(row: ReelRow): Reel {
     likedByMe: Boolean(row.liked_by_me),
     savedByMe: Boolean(row.saved_by_me),
     allowDownloads: row.allow_downloads === undefined || row.allow_downloads === null ? true : Boolean(row.allow_downloads),
-    tagPins: Array.isArray(row.tagged_users) ? row.tagged_users : [],
+    tagPins,
   };
 }
 
@@ -347,6 +452,7 @@ export function reelFromPostRow(row: PostRow): Reel {
   return mapRow({
     id: row.id,
     username: row.username,
+    user_id: row.user_id ?? null,
     avatar_url: mediaUrl(row.avatar_key),
     is_verified: row.is_verified,
     video_url: row.image_url || mediaUrl(row.image_key),
@@ -366,7 +472,12 @@ export function reelFromPostRow(row: PostRow): Reel {
     saved_by_me: row.saved_by_me,
     sensitive: row.sensitive,
     allow_downloads: row.allow_downloads === undefined || row.allow_downloads === null ? 1 : Number(row.allow_downloads),
-    tagged_users: row.tagged_users ?? [],
+    tagged_users: (row.tagged_users ?? []).map((tag) => ({
+      ...tag,
+      user_id: (tag as { user_id?: string }).user_id ?? null,
+      display_name: (tag as { display_name?: string }).display_name ?? null,
+      avatar_url: (tag as { avatar_url?: string }).avatar_url ?? null,
+    })),
   });
 }
 
@@ -388,7 +499,12 @@ export function reelFromFeedPost(post: FeedPost): Reel | null {
     comments: post.comments.length, liked_by_me: Number(post.likedByMe),
     saved_by_me: Number(post.savedByMe), sensitive: post.sensitive,
     allow_downloads: post.allowDownloads === false ? 0 : 1,
-    tagged_users: [],
+    tagged_users: (post.taggedUsers ?? []).map((username, index) => ({
+      username,
+      x: 0.35 + ((index % 3) * 0.15),
+      y: 0.35 + ((index % 4) * 0.1),
+      time: 0,
+    })),
   });
 }
 
