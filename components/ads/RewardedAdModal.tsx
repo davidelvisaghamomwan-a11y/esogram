@@ -26,6 +26,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
   const [canClose, setCanClose] = useState(false);
   const confetti = useRef(new Animated.Value(0)).current;
   const rewardedRef = useRef(false);
+  const verifyingRef = useRef(false);
   const onRewardedRef = useRef(onRewarded);
 
   useEffect(() => { onRewardedRef.current = onRewarded; }, [onRewarded]);
@@ -33,9 +34,10 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
   useEffect(() => {
     if (!visible || !reward) return;
     let active = true;
-    let ad: ReturnType<NonNullable<ReturnType<typeof getMobileAds>>['RewardedAd']['createForAdRequest']> | null = null;
+    let ad: { load: () => void; show: () => void; addAdEventListener: (event: string, handler: (payload?: unknown) => void) => () => void } | null = null;
     const unsubscribers: Array<() => void> = [];
     rewardedRef.current = false;
+    verifyingRef.current = false;
     setStatus('loading');
     setMessage('Preparing a secure rewarded ad…');
     setAdUnitId('');
@@ -44,6 +46,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
 
     const verifyReward = async (sessionId: string) => {
       if (!active || rewardedRef.current) return;
+      verifyingRef.current = true;
       setStatus('verifying');
       setMessage('Google is confirming your completed ad. Keep Esogram open for a moment.');
       for (let attempt = 0; attempt < 30 && active; attempt += 1) {
@@ -116,7 +119,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
         unsubscribers.push(ad.addAdEventListener(ads.AdEventType.CLOSED, () => {
           if (!active) return;
           setCanClose(true);
-          if (!rewardedRef.current && status !== 'verifying') {
+          if (!rewardedRef.current && !verifyingRef.current) {
             setStatus('error');
             setMessage('The ad closed without a confirmed reward. No points were added.');
           }
