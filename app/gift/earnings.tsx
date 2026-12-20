@@ -26,6 +26,7 @@ import { useGiftStore } from '@/store/giftStore';
 import { useProfileStore } from '@/store/profileStore';
 import { RECEIVER_SHARE } from '@/data/mockGifts';
 import { go, goBack } from '@/utils/navigation';
+import { fetchCreatorEarningsSummary, type CreatorEarningsSummary } from '@/lib/api';
 
 const dayLabel = (iso: string) =>
   new Date(iso).toLocaleDateString('en-US', {
@@ -42,10 +43,16 @@ export default function EarningsScreen() {
   const gifts = useGiftStore((state) => state.gifts);
   const earned = useGiftStore((state) => state.earned);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [cashSummary, setCashSummary] = useState<CreatorEarningsSummary | null>(null);
 
   // GET /api/gifts/balance fills the balance on open.
   useEffect(() => {
     void useGiftStore.getState().syncFromServer();
+    let active = true;
+    fetchCreatorEarningsSummary()
+      .then((summary) => { if (active) setCashSummary(summary); })
+      .catch(() => { if (active) setCashSummary(null); });
+    return () => { active = false; };
   }, []);
 
   const received = useMemo(
@@ -90,13 +97,19 @@ export default function EarningsScreen() {
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.balanceLabel, { color: theme.textMuted }]}>
-                Gift earnings
+                Gift coins
               </Text>
               <Text style={[styles.balanceValue, { color: theme.text }]}>
                 {earned.toLocaleString()} coins
               </Text>
+              <Text style={[styles.balanceLabel, { color: theme.textMuted, marginTop: 12 }]}>
+                Cash earnings
+              </Text>
+              <Text style={[styles.balanceValue, { color: theme.text, fontSize: 24 }]}>
+                €{((cashSummary?.available_cents ?? 0) / 100).toFixed(2)}
+              </Text>
               <Text style={[styles.balanceNote, { color: theme.textMuted }]}>
-                Creator payouts are not available yet.
+                {cashSummary?.message ?? 'Cash earnings are not currently available. Gift coins are not cash.'}
               </Text>
             </View>
           </View>
