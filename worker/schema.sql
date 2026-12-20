@@ -997,3 +997,36 @@ CREATE TABLE IF NOT EXISTS billing_risk_events (
   payment_intent_id TEXT,
   created_at TEXT NOT NULL
 );
+
+
+-- Finalized ad-network revenue reports. Events are accepted only through the
+-- signed server-to-server Worker webhook; mobile clients cannot mint cash.
+CREATE TABLE IF NOT EXISTS creator_ad_revenue_events (
+  event_id TEXT PRIMARY KEY,
+  creator_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  net_amount_minor INTEGER NOT NULL,
+  creator_share_minor INTEGER NOT NULL,
+  share_percent REAL NOT NULL,
+  report_reference TEXT NOT NULL,
+  occurred_at TEXT NOT NULL,
+  received_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_creator_ad_revenue_creator
+  ON creator_ad_revenue_events(creator_id, occurred_at DESC);
+
+CREATE TABLE IF NOT EXISTS creator_cash_ledger (
+  id TEXT PRIMARY KEY,
+  creator_id TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'eur',
+  entry_type TEXT NOT NULL,
+  source_type TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  UNIQUE(source_type, source_id, creator_id)
+);
+CREATE INDEX IF NOT EXISTS idx_creator_cash_ledger_creator
+  ON creator_cash_ledger(creator_id, status, created_at DESC);
