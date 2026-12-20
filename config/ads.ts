@@ -30,8 +30,9 @@ export const AD_UNITS = {
   bannerFeed: process.env.EXPO_PUBLIC_ADMOB_BANNER_FEED || 'ca-app-pub-7512724792621012/3913124882',
   bannerProfile: process.env.EXPO_PUBLIC_ADMOB_BANNER_PROFILE || 'ca-app-pub-7512724792621012/3913124882',
   bannerShop: process.env.EXPO_PUBLIC_ADMOB_BANNER_SHOP || 'ca-app-pub-7512724792621012/3913124882',
-  interstitialPublish: process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_PUBLISH || units.interstitial,
-  interstitialLiveEnd: process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_LIVE_END || units.interstitial,
+  // Full-screen interstitial ads are intentionally disabled in Esogram.
+  interstitialPublish: '',
+  interstitialLiveEnd: '',
   rewardedAI: __DEV__ ? units.rewarded : (process.env.EXPO_PUBLIC_ADMOB_REWARDED_AI || ''),
   rewardedCoins: __DEV__ ? units.rewarded : (process.env.EXPO_PUBLIC_ADMOB_REWARDED_COINS || ''),
   // Production Android native unit supplied for Esogram. Keep iOS on Google's test unit until an iOS unit is provided.
@@ -53,11 +54,11 @@ export const ADMOB_APP_ID = {
  */
 export const PLACEMENTS = {
   feedEvery: 5,
-  /** One full-screen ad page after every 5 Reels. */
-  reelsEvery: 5,
+  /** Interstitials are disabled; never interrupt Reels or publishing. */
+  reelsEvery: 0,
   showBannerIn: ['feed', 'profile', 'shop'] as const,
   hideBannerIn: ['live', 'reels', 'stories', 'camera'] as const,
-  interstitialMinGapMs: 3 * 60 * 1000,
+  interstitialMinGapMs: Number.MAX_SAFE_INTEGER,
   rewardedDurationSec: 15,
   rewardedCloseAfterSec: 5,
 };
