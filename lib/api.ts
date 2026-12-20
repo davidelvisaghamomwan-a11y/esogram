@@ -1474,12 +1474,67 @@ export type CreatorPayoutStatus = {
   connected: boolean;
   onboarding_required?: boolean;
   country?: string;
+  default_currency?: string | null;
   details_submitted?: boolean;
   charges_enabled?: boolean;
   payouts_enabled?: boolean;
   requirements_due?: string[];
   onboarding_complete?: boolean;
 };
+
+export type CreatorEarnings = {
+  currency: 'usd';
+  available_cents: number;
+  pending_cents: number;
+  lifetime_earned_cents: number;
+  paid_cents: number;
+  minimum_payout_cents: number;
+  payout_account_connected: boolean;
+  payouts_enabled: boolean;
+  country: string | null;
+  share_percent: number;
+  hold_days: number;
+  earnings: Array<{
+    id: string;
+    post_id: string;
+    coins: number;
+    gross_usd_cents: number;
+    creator_usd_cents: number;
+    platform_fee_usd_cents: number;
+    status: 'pending' | 'available';
+    available_at: string;
+    created_at: string;
+    gift_name?: string | null;
+    gift_emoji?: string | null;
+  }>;
+  payouts: Array<{
+    id: string;
+    amount_usd_cents: number;
+    transfer_amount: number;
+    currency: string;
+    status: 'pending' | 'transferred' | 'failed';
+    created_at: string;
+    completed_at?: string | null;
+    failure_code?: string | null;
+  }>;
+};
+
+export async function fetchCreatorEarnings(): Promise<CreatorEarnings> {
+  return apiRequest<CreatorEarnings>('/api/creator/earnings');
+}
+
+export async function withdrawCreatorEarnings(): Promise<{
+  status: 'transferred' | 'pending';
+  payout_id: string;
+  stripe_transfer_id?: string;
+  amount_usd_cents?: number;
+  transfer_amount?: number;
+  currency?: string;
+  fx_rate?: number;
+  message?: string;
+}> {
+  return apiRequest('/api/creator/payouts/withdraw', { method: 'POST', body: JSON.stringify({}) });
+}
 
 export async function fetchCreatorPayoutStatus(): Promise<CreatorPayoutStatus> {
   return apiRequest<CreatorPayoutStatus>('/api/creator/payouts');
