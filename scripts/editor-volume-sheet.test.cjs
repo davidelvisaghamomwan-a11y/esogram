@@ -58,10 +58,11 @@ assert.match(editor, /void videoRef\.current\?\.setVolumeAsync\(Math\.max\(0, Ma
 assert.match(editor, /void sound\.setVolumeAsync\(previewMusicVolume\)/, 'dragging Sound changes music sound live');
 assert.match(editor, /volumePageOpen \|\|/, 'chosen music stays live on the Volume page');
 
-/* Volume page keeps the video bright and playing. */
-const soundEffect = slice(editor, '// The sound list previews songs', 'const favoriteTracks = useMemo');
-assert.match(soundEffect, /if \(soundView === 'list'\) \{[\s\S]*?setPlaying\(false\)[\s\S]*?pauseAsync\(\)/, 'the song list pauses the video');
-assert.match(soundEffect, /else \{[\s\S]*?resumeVideoAfterSheet\.current = true;[\s\S]*?setPlaying\(true\)[\s\S]*?player\.playAsync\(\)/, 'the Volume page resumes and plays the video');
+/* The song list keeps the video and the chosen song playing, so Sound can mute mid-song. */
+const soundEffect = slice(editor, '// The song list keeps the video', 'const favoriteTracks = useMemo');
+assert.ok(!soundEffect.includes('setPlaying(false)'), 'the song list does not pause the video');
+assert.ok(!/if \(soundView === 'list'\) \{[\s\S]*?pauseAsync\(\)/.test(soundEffect), 'opening the song list does not pause the video');
+assert.match(soundEffect, /if \(soundView === 'volume'\) \{[\s\S]*?resumeVideoAfterSheet\.current = true;[\s\S]*?setPlaying\(true\)[\s\S]*?player\.playAsync\(\)/, 'the Volume page resumes and plays the video');
 assert.match(editor, /volumeScrim: \{ backgroundColor: 'transparent' \}/, 'the Volume page scrim is not dark');
 
 /* Done saves levels, closes the sheet and resumes the editor. */
@@ -80,7 +81,7 @@ const closeSounds = slice(editor, 'const closeSounds = useCallback', 'const choo
 assert.match(closeSounds, /if \(soundView === 'volume'\) \{[\s\S]*?applyVolumes\(\)/, 'tapping outside on the Volume page saves and closes like Done');
 
 /* Remove music clears the song, resets Original to 100% and closes. */
-const removeSound = slice(editor, 'const removeSound = useCallback', '// Footer Original');
+const removeSound = slice(editor, 'const removeSound = useCallback', '// Footer Sound:');
 assert.match(removeSound, /setMusic\(null\)/, 'Remove music clears the chosen song');
 assert.match(removeSound, /setVideoVolume\(1\)/, 'Remove music resets the real video volume to 100%');
 assert.match(removeSound, /setDraftVideoVolume\(1\)/, 'Remove music resets the Original slider draft to 100%');

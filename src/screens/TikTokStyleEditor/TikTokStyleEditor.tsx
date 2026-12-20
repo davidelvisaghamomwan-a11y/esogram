@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps,
 import { ActivityIndicator, Animated, Easing, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { lightHaptic } from '@/lib/haptics';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -699,10 +699,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   );
   const [musicVolume, setMusicVolume] = useState(1);
   const [videoVolume, setVideoVolume] = useState(1);
-  // The top-bar sound icon mutes the music preview; tapping the song name opens the sound list.
+  // Sound off silences only the added music. The slider level and the playback keep going.
   const [musicMuted, setMusicMuted] = useState(false);
-  // The Sound footer button plays or pauses the chosen library song in the canvas.
-  const [sheetSoundOn, setSheetSoundOn] = useState(false);
   // The trim slider edits this draft; a throttled preview seeks the chosen song.
   const [musicTrimDraft, setMusicTrimDraft] = useState<number | null>(null);
   const [musicTrimAudition, setMusicTrimAudition] = useState(false);
@@ -804,19 +802,22 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const previewVideoVolume = Math.max(0, Math.min(1, volumePageOpen ? draftVideoVolume : videoVolume));
   const previewMusicVolume = Math.max(0, Math.min(1, volumePageOpen ? draftMusicVolume : musicVolume));
   musicVolumeRef.current = previewMusicVolume;
-  // The video's own sound is on while its preview plays (the Original footer button turns it on and off).
-  const originalOn = clip?.type === 'video' && playing;
-  // The chosen song plays during the edit preview, on the Volume page and from the Sound footer button.
+  // Sound off sets only the added music to silence. The slider level never changes.
+  // The Volume page hears its draft mix, so its Sound slider stays audible.
+  const effectiveMusicVolume = musicMuted && !volumePageOpen ? 0 : previewMusicVolume;
+  const effectiveMusicVolumeRef = useRef(effectiveMusicVolume);
+  effectiveMusicVolumeRef.current = effectiveMusicVolume;
+  // The chosen song plays in the editor, behind the open song list and on the Volume page.
+  // A row preview in the list stops the chosen song while it plays.
   const musicLive =
     Boolean(music) &&
     (volumePageOpen ||
-      sheetSoundOn ||
+      (soundOpen && soundView === 'list' && !previewId && (clip?.type === 'video' ? playing : true)) ||
       musicTrimAudition ||
       (step === 'edit' &&
         !drawing &&
         !soundOpen &&
         !voiceOpen &&
-        !musicMuted &&
         (clip?.type === 'video' ? playing : true)));
   const musicLiveRef = useRef(musicLive);
   musicLiveRef.current = musicLive;
@@ -1605,9 +1606,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           ...attachedAudio,
           videoVolume,
           musicVolume,
+          musicMuted,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
-          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
+          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, musicMuted, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -1627,10 +1629,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         music: usingOriginalAudio ? null : music,
         ...attachedAudio,
         musicVolume,
+        musicMuted,
         videoVolume: voiceover && !keepOriginalSound ? 0 : videoVolume,
         voiceover,
         audience,
-        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
+        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, musicMuted, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
@@ -1646,7 +1649,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, captureEditedPhoto, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicVolume, onPosted, photoRatio, photoRatioValue, photoStageHeight, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform]);
+  }, [audience, busy, cover, coverColor, coverText, captureEditedPhoto, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, photoRatio, photoRatioValue, photoStageHeight, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -1706,11 +1709,15 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     async (track: AudioTrack) => {
       if (previewId === track.id) {
         await stopPreview();
+        // The row preview paused the video; stopping it resumes the video when it was playing.
+        if (soundOpen && resumeVideoAfterSheet.current) {
+          setPlaying(true);
+          void videoRef.current?.playAsync().catch(() => {});
+        }
         return;
       }
       await stopPreview();
       // A row preview plays alone, so the chosen song stops while it plays.
-      setSheetSoundOn(false);
       setMusicTrimAudition(false);
       setMusicTrimDraft(null);
       // A song that finishes loading after the sheet or editor closed must not start.
@@ -1741,7 +1748,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         if (previewToken.current === token) setSoundError('Could not play this song. Try again.');
       }
     },
-    [previewId, stopPreview]
+    [previewId, soundOpen, stopPreview]
   );
 
   // The chosen song preview: it plays at the music level, in the editor and on the Volume page.
@@ -1781,7 +1788,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
         const { sound } = await Audio.Sound.createAsync(
           { uri: musicUri },
-          { shouldPlay: false, isLooping: false, progressUpdateIntervalMillis: 50, volume: musicVolumeRef.current }
+          { shouldPlay: false, isLooping: false, progressUpdateIntervalMillis: 50, volume: effectiveMusicVolumeRef.current }
         );
         if (musicSoundToken.current !== token) {
           await sound.unloadAsync().catch(() => {});
@@ -1807,7 +1814,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         const { startMs } = musicWindowRef.current;
         if (startMs > 0) await sound.setPositionAsync(startMs).catch(() => {});
         if (musicSoundToken.current !== token) return;
-        await sound.setVolumeAsync(musicVolumeRef.current).catch(() => {});
+        await sound.setVolumeAsync(effectiveMusicVolumeRef.current).catch(() => {});
         if (musicLiveRef.current) await sound.playAsync().catch(() => {});
       } catch {
         // The preview song is optional; editing keeps working without it.
@@ -1830,12 +1837,16 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     void sound.setPositionAsync(startMs).then(() => sound.playAsync()).catch(() => {});
   }, [musicLive, playing, playbackCycle]);
 
-  // Moving a volume slider on the Volume page changes the preview level at once.
+  // The level follows the slider, or zero while Sound is off. The song never restarts.
   useEffect(() => {
     const sound = musicSound.current;
     if (!sound) return;
+    if (musicMuted && !volumePageOpen) {
+      void sound.setVolumeAsync(0).catch(() => {});
+      return;
+    }
     void sound.setVolumeAsync(previewMusicVolume).catch(() => {});
-  }, [previewMusicVolume, musicLive, music]);
+  }, [previewMusicVolume, musicLive, music, musicMuted, volumePageOpen]);
 
   // Dragging the Original slider changes the video sound at once.
   useEffect(() => {
@@ -1855,13 +1866,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   );
 
   const closeSoundSheet = useCallback(() => {
-    // A library song that was playing from the Sound button keeps playing in the editor.
-    const keepSound = sheetSoundOn;
-    const shouldResume = resumeVideoAfterSheet.current || keepSound;
+    // The song and the video keep playing in the editor. A row preview paused the video, so resume it.
+    const shouldResume = resumeVideoAfterSheet.current;
     resumeVideoAfterSheet.current = false;
     setSoundOpen(false);
     setSoundView('list');
-    setSheetSoundOn(false);
     setMusicTrimAudition(false);
     setMusicTrimDraft(null);
     musicTrimSeekAt.current = 0;
@@ -1871,7 +1880,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       setPlaying(true);
       void videoRef.current?.playAsync().catch(() => {});
     }
-  }, [sheetSoundOn]);
+  }, []);
 
   /** Make a track the chosen sound of the photo or video. */
   const applySound = useCallback((track: AudioTrack) => {
@@ -2007,7 +2016,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     void stopPreview();
     setMusic(null);
     setMusicMuted(false);
-    setSheetSoundOn(false);
     setMusicTrimAudition(false);
     setMusicTrimDraft(null);
     setVideoVolume(1);
@@ -2018,52 +2026,20 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     closeSoundSheet();
   }, [closeSoundSheet, stopPreview]);
 
-  // Footer Original: pause and play the video's own sound in the canvas (video and reel only).
-  const toggleSheetOriginal = useCallback(() => {
-    const player = videoRef.current;
-    if (!player) return;
-    if (playing) {
-      resumeVideoAfterSheet.current = false;
-      void player.pauseAsync().catch(() => {});
-      return;
-    }
-    void stopPreview();
-    resumeVideoAfterSheet.current = true;
-    void player.playAsync().catch(() => {});
-  }, [playing, stopPreview]);
+  // Footer Sound: mute or unmute only the added music, with a light haptic. The video
+  // keeps playing and the song keeps its place, so unmuting continues in sync.
+  const toggleMusicMuted = useCallback(() => {
+    lightHaptic();
+    setMusicMuted((value) => !value);
+  }, []);
 
-  // Footer Sound: pause and play the song chosen from the music library in the canvas.
-  const toggleSheetSound = useCallback(() => {
-    if (sheetSoundOn) {
-      setSheetSoundOn(false);
-      setMusicTrimAudition(false);
-      void stopPreview();
-      return;
-    }
-    const previewing = previewTrackRef.current;
-    if (previewing) {
-      // The song that is playing (or was last chosen) in the list is the selected sound.
-      void stopPreview();
-      applySound(previewing);
-      setMusicMuted(false);
-      setSheetSoundOn(true);
-      return;
-    }
-    if (music) {
-      setMusicMuted(false);
-      setSheetSoundOn(true);
-    }
-  }, [applySound, music, sheetSoundOn, stopPreview]);
-
-  // The sound list previews songs, so the video pauses there; the Volume page plays both.
+  // The song list keeps the video and the chosen song playing, so Sound can be tapped
+  // mid-song. The Volume page also makes sure the video plays under the mix.
   useEffect(() => {
     if (!soundOpen) return;
     const player = videoRef.current;
     if (!player) return;
-    if (soundView === 'list') {
-      setPlaying(false);
-      void player.pauseAsync().catch(() => {});
-    } else {
+    if (soundView === 'volume') {
       resumeVideoAfterSheet.current = true;
       setPlaying(true);
       void player.playAsync().catch(() => {});
@@ -2436,7 +2412,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                 musicStartMs: startMs,
                 musicDurationMs,
                 videoVolume: 0,
-                musicVolume,
+                musicVolume: musicMuted ? 0 : musicVolume,
               });
               output = mixed.uri;
             }
@@ -2469,7 +2445,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           musicStartMs,
           musicDurationMs,
           videoVolume: videoTrackVolume,
-          musicVolume,
+          musicVolume: musicMuted ? 0 : musicVolume,
         });
         if (controller.signal.aborted) return;
         output = mixed.uri;
@@ -2510,7 +2486,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       setCapture(null);
       abortRef.current = null;
     }
-  }, [busy, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicVolume, photoFrameForClip, picked.length, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover]);
+  }, [busy, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover]);
 
   // Story posts the edited current photo, or the edited video, with its music and mix levels.
   const postStory = useCallback(async (targetAudience: PostAudience = audience) => {
@@ -2583,6 +2559,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         audience: targetAudience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
         video_volume: videoVolume,
         music_volume: musicVolume,
+        music_muted: musicMuted,
         music: storyMusic,
       });
       if (!row) throw new Error('Could not post your story.');
@@ -2617,6 +2594,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           music: localMusic,
           videoVolume,
           musicVolume,
+          musicMuted,
         });
       }
       setProgress(null);
@@ -2630,7 +2608,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, captureEditedPhoto, exportEditedVideo, music, musicVolume, onPosted, photoFrameForClip, picked, videoVolume]);
+  }, [audience, captureEditedPhoto, exportEditedVideo, music, musicMuted, musicVolume, onPosted, photoFrameForClip, picked, videoVolume]);
 
   const goNext = useCallback(() => {
     setError(null);
@@ -2811,7 +2789,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                 accessibilityRole="button"
                 accessibilityLabel={musicMuted ? 'Unmute music' : 'Mute music'}
                 accessibilityState={{ selected: musicMuted }}
-                onPress={() => setMusicMuted((value) => !value)}
+                onPress={toggleMusicMuted}
                 disabled={busy}
                 style={styles.soundMuteButton}>
                 <Ionicons name={musicMuted ? 'volume-mute' : 'musical-notes'} size={20} color={musicActive ? colors.danger : SOLID_BLACK} />
@@ -2821,7 +2799,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                 accessibilityLabel={`Change sound, ${music.title}`}
                 onPress={() => {
                   resumeVideoAfterSheet.current = playing;
-                  setSheetSoundOn(false);
                   setSoundView('list');
                   setSearchOpen(false);
                   setSoundQuery('');
@@ -2843,7 +2820,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
               accessibilityLabel="Add music"
               onPress={() => {
                 resumeVideoAfterSheet.current = playing;
-                setSheetSoundOn(false);
                 setSoundView('list');
                 setSearchOpen(false);
                 setSoundQuery('');
@@ -3858,22 +3834,18 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
             <View style={styles.musicFooter}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={originalOn ? 'Pause original sound' : 'Play original sound'}
-                accessibilityState={{ selected: originalOn, disabled: clip.type !== 'video' }}
-                onPress={toggleSheetOriginal}
-                disabled={clip.type !== 'video'}
-                style={[styles.musicFooterButton, clip.type !== 'video' && styles.musicFooterButtonDisabled]}>
-                <Ionicons name={originalOn ? 'mic' : 'mic-outline'} size={25} color={SOLID_BLACK} />
-                <Text style={[styles.musicFooterLabel, originalOn && styles.musicFooterLabelActive]}>Original</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={sheetSoundOn ? 'Pause selected sound' : 'Play selected sound'}
-                accessibilityState={{ selected: sheetSoundOn }}
-                onPress={toggleSheetSound}
+                accessibilityLabel={musicMuted ? 'Sound off' : 'Sound on'}
+                accessibilityState={{ selected: !musicMuted }}
+                onPress={toggleMusicMuted}
                 style={styles.musicFooterButton}>
-                <Ionicons name={sheetSoundOn ? 'musical-notes' : 'musical-notes-outline'} size={25} color={SOLID_BLACK} />
-                <Text style={[styles.musicFooterLabel, sheetSoundOn && styles.musicFooterLabelActive]}>Sound</Text>
+                <MaterialCommunityIcons
+                  name={musicMuted ? 'music-off' : 'music-note'}
+                  size={27}
+                  color={musicMuted ? SHEET_MUTED : colors.danger}
+                />
+                <Text style={[styles.musicFooterLabel, musicMuted ? styles.musicFooterLabelMuted : styles.musicFooterLabelActive]}>
+                  {musicMuted ? 'Sound off' : 'Sound on'}
+                </Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -3887,7 +3859,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                   } else {
                     void stopPreview();
                   }
-                  setSheetSoundOn(false);
                   setDraftVideoVolume(videoVolume);
                   setDraftMusicVolume(musicVolume);
                   setSoundView('volume');
@@ -4353,10 +4324,10 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     musicMeta: { color: SOLID_BLACK, fontSize: 13 },
     musicSaveButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
     musicFooter: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: CHIP_GREY, backgroundColor: SOLID_WHITE, paddingBottom: inset.bottom + 4 },
-    musicFooterButton: { flex: 1, minHeight: TOUCH + 8, alignItems: 'center', justifyContent: 'center', gap: 4 },
-    musicFooterButtonDisabled: { opacity: 0.4 },
+    musicFooterButton: { flex: 1, minHeight: TOUCH + 16, alignItems: 'center', justifyContent: 'center', gap: 4 },
     musicFooterLabel: { color: SOLID_BLACK, fontSize: 14, fontWeight: '500' },
-    musicFooterLabelActive: { fontWeight: '600' },
+    musicFooterLabelActive: { color: colors.danger, fontWeight: '700' },
+    musicFooterLabelMuted: { color: SHEET_MUTED, fontWeight: '500' },
     volumeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
     volumeDone: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
     volumeDoneLabel: { color: SOLID_BLACK, fontSize: 18, fontWeight: '500' },

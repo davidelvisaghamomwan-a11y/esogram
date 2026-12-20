@@ -101,6 +101,8 @@ CREATE TABLE IF NOT EXISTS posts (
   -- Photo music clip: where it starts and how long it plays (15 s at most).
   audio_start_at REAL NOT NULL DEFAULT 0,
   audio_duration REAL,
+  -- Sound button off: the added music stays silent while its label and level remain.
+  music_muted INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   deleted_at TEXT,
   moderation_status TEXT NOT NULL DEFAULT 'approved'
@@ -167,7 +169,9 @@ CREATE TABLE IF NOT EXISTS stories (
   shared_story_id TEXT,
   allow_reshare INTEGER NOT NULL DEFAULT 0,
   moderation_status TEXT NOT NULL DEFAULT 'approved',
-  save_to_archive INTEGER NOT NULL DEFAULT 1
+  save_to_archive INTEGER NOT NULL DEFAULT 1,
+  -- Sound button off: the added music stays silent while its label and level remain.
+  music_muted INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS story_archive (

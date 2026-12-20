@@ -14,6 +14,8 @@ export async function publishVideoReel(input: {
   music: CreateMusic | null;
   videoVolume?: number;
   musicVolume?: number;
+  /** True when the Sound button is off: the video keeps the music label but mixes no added music. */
+  musicMuted?: boolean;
   audioId?: string;
   audioName?: string;
   audioArtist?: string;
@@ -77,7 +79,7 @@ export async function publishVideoReel(input: {
       musicDurationMs,
       videoDurationMs,
       videoVolume: input.videoVolume ?? 1,
-      musicVolume: input.musicVolume ?? 1,
+      musicVolume: input.musicMuted ? 0 : input.musicVolume ?? 1,
     });
     if (input.signal.aborted) throw new Error('cancelled');
     uploadInput = {
@@ -163,6 +165,7 @@ export async function publishVideoReel(input: {
     editorData: input.editorData ?? null,
     videoVolume: input.videoVolume ?? 1,
     musicVolume: input.musicVolume ?? 1,
+    musicMuted: input.musicMuted ?? false,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
     audio: input.music
       ? { id: input.music.id, name: input.music.title, artist: input.music.artist, artworkUrl: null }

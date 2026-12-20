@@ -187,12 +187,13 @@ export function PostVideoPlayer({
   // One global mute choice, with the editor's mix levels under it.
   useEffect(() => {
     const videoLevel = clampVolume(audio?.videoVolume);
-    const musicLevel = clampVolume(audio?.musicVolume);
+    // A post made with Sound off keeps its music label but plays no added music.
+    const musicLevel = audio?.musicMuted ? 0 : clampVolume(audio?.musicVolume);
     player.muted = isMutedGlobal || videoLevel <= 0;
     player.volume = videoLevel;
     audioPlayer.volume = musicLevel;
-    audioPlayer.muted = isMutedGlobal || !audio?.id || musicLevel <= 0;
-  }, [audio?.id, audio?.musicVolume, audio?.videoVolume, audioPlayer, isMutedGlobal, player]);
+    audioPlayer.muted = isMutedGlobal || !audio?.id || audio?.musicMuted || musicLevel <= 0;
+  }, [audio?.id, audio?.musicMuted, audio?.musicVolume, audio?.videoVolume, audioPlayer, isMutedGlobal, player]);
 
   // A disk hit can replace a stream that has not started, but never interrupt
   // a video that is already playing. A failed or stale cache falls back below.
@@ -221,7 +222,7 @@ export function PostVideoPlayer({
   // on that released object crashes Android when a feed card scrolls away.
   useEffect(() => {
     setAudioReady(false);
-    if (!shouldLoadAudio || !audio?.id || audio.id.startsWith('audio-original-') || audio.musicVolume === 0) return;
+    if (!shouldLoadAudio || !audio?.id || audio.id.startsWith('audio-original-') || audio.musicMuted || audio.musicVolume === 0) return;
     const url = getTrackStreamUrl(audio.id);
     if (!url) return;
     try {
@@ -229,7 +230,7 @@ export function PostVideoPlayer({
     } catch {
       // A missing soundtrack must never stop the video.
     }
-  }, [audio?.id, audio?.musicVolume, audioPlayer, shouldLoadAudio]);
+  }, [audio?.id, audio?.musicMuted, audio?.musicVolume, audioPlayer, shouldLoadAudio]);
 
   useEffect(() => {
     if (!audio?.id) return;

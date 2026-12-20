@@ -66,7 +66,7 @@ assert.ok(worker.includes('ALTER TABLE stories ADD COLUMN music_duration REAL'))
 assert.ok(worker.includes('p.audio_start_at, p.audio_duration'));
 assert.ok(worker.includes('start_at: Number(row.audio_start_at ?? 0) || 0'));
 assert.ok(worker.includes('duration: row.music_duration === null'));
-assert.ok(worker.includes('new Array(38).fill(\'?\')'));
+assert.ok(worker.includes('new Array(39).fill(\'?\')'));
 
 const schema = fs.readFileSync('worker/schema.sql', 'utf8');
 assert.ok(schema.includes('audio_start_at REAL NOT NULL DEFAULT 0'));
