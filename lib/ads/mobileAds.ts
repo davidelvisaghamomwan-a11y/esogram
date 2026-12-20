@@ -11,7 +11,7 @@ type AdsModule = {
   BannerAd?: unknown;
   BannerAdSize?: unknown;
   InterstitialAd?: {
-    createForAdRequest: (unitId: string) => {
+    createForAdRequest: (unitId: string, requestOptions?: { serverSideVerificationOptions?: { userId: string; customData: string } }) => {
       load: () => void;
       show: () => void;
       addAdEventListener: (event: string, handler: () => void) => () => void;
