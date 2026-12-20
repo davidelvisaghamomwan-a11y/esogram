@@ -11,7 +11,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import type { Note } from '@/lib/mockAll';

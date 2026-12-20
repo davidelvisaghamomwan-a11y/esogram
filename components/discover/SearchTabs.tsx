@@ -10,7 +10,9 @@
  * the footer keeps its place at the end of the row.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
+import { selectionHaptic } from '@/lib/haptics';
 import { useExplorePalette } from '@/lib/exploreTheme';
 
 export type DiscoverTab = 'top' | 'accounts' | 'audio' | 'tags' | 'places' | 'reels';
@@ -48,7 +50,10 @@ export function SearchTabs({
           return (
             <Pressable
               key={tab.id}
-              onPress={() => onSelect(tab.id)}
+              onPress={() => {
+                if (!selected) selectionHaptic();
+                onSelect(tab.id);
+              }}
               style={[
                 styles.tab,
                 { backgroundColor: selected ? palette.background : palette.searchBg },

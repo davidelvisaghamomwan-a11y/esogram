@@ -11,7 +11,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { StyleSheet, Text, View, Pressable } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useTheme } from '@/lib/theme';
 import { useGiftStore } from '@/store/giftStore';
 import { useDmStore } from '@/store/dmStore';

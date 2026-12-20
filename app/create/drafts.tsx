@@ -7,7 +7,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Alert, FlatList, Image, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Image, Share, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';

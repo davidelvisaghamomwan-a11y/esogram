@@ -14,7 +14,8 @@ import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { Image as ExpoImage } from 'expo-image';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, Platform, Pressable as RNPressable, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Icon } from '@/components/Icon';
 import { LikeAnimation } from '@/components/posts/LikeAnimation';
 import { toImageSource } from '@/lib/feed';
@@ -345,7 +346,7 @@ export function ReelVideo({
           transition={120}
           accessibilityLabel={`Reel by ${reel.username}`}
         />
-        <Pressable
+        <RNPressable
           onPress={() => onDoubleTapLike()}
           onLongPress={onLongPress}
           delayLongPress={450}
@@ -360,7 +361,7 @@ export function ReelVideo({
 
   return (
     <View style={StyleSheet.absoluteFill}>
-      <Pressable
+      <RNPressable
         onPress={handlePress}
         onLongPress={onLongPress}
         delayLongPress={450}
@@ -378,7 +379,7 @@ export function ReelVideo({
           // The player keeps buffering the next reel while paused.
           allowsPictureInPicture={false}
         />
-      </Pressable>
+      </RNPressable>
 
       {/* The poster covers the player until the first video frame is ready, so a
           reel never starts on a black screen. It takes no touch. */}

@@ -21,12 +21,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Modal,
-  Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { usePollStore } from '@/store/pollStore';

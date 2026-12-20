@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { searchAll } from '@/lib/api';
 import { searchLocations } from '@/lib/locationApi';
 import { STORY } from '@/lib/storyTheme';

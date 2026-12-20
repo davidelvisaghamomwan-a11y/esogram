@@ -27,7 +27,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -35,6 +34,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ListRow, Notice, Sheet, useNotice } from '@/components/profile/ui';
 import { useExplorePalette } from '@/lib/exploreTheme';

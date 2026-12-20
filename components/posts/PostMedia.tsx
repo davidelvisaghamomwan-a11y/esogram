@@ -13,7 +13,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchPostTags } from '@/lib/tagApi';
 import type { Tag } from '@/lib/mockTags';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable as RNPressable, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import * as Haptics from 'expo-haptics';
 import { toImageSource, type FeedPost } from '@/lib/feed';
 import { openPostEditor } from '@/lib/postEdit';
@@ -154,7 +155,7 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
           openReelOnTap={post.author.isAi}
         />
       ) : (
-        <Pressable
+        <RNPressable
           onPress={handleTap}
           onLongPress={handleLongPress}
           delayLongPress={350}
@@ -169,7 +170,7 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
           }>
           {/* The thumbnail fills the box while the full picture downloads. */}
           <FeedPhoto source={single.url} placeholder={single.thumbnail} altText={single.altText} />
-        </Pressable>
+        </RNPressable>
       )}
 
       <LikeAnimation trigger={burst} />

@@ -2,23 +2,35 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useIsFocused } from '@react-navigation/native';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks, type AudiusTrack } from '@/lib/audius';
 import { isApiConfigured } from '@/lib/config';
 import { STORY } from '@/lib/storyTheme';
 
 type Soundtrack = { id: string; title: string; artist: string; startTime: number; duration: number };
 
-export function StorySoundtrack({ trackId, playing, volume = 1, startTime = 0 }: { trackId: string; playing: boolean; volume?: number; startTime?: number }) {
+export function StorySoundtrack({ trackId, playing, volume = 1, startTime = 0, duration, loop = true }: {
+  trackId: string;
+  playing: boolean;
+  volume?: number;
+  startTime?: number;
+  /** Selected clip length in seconds. A photo story stops after this length. */
+  duration?: number;
+  /** Video stories loop the song; a photo story plays its selected clip once. */
+  loop?: boolean;
+}) {
   const focused = useIsFocused();
   const player = useAudioPlayer(isApiConfigured ? getAudiusStreamUrl(trackId) : null);
-  const { isLoaded } = useAudioPlayerStatus(player);
+  const { isLoaded, currentTime } = useAudioPlayerStatus(player);
+  // Every visit starts at the saved start time of the selected clip.
   useEffect(() => {
-    if (isLoaded && startTime > 0) void player.seekTo(startTime).catch(() => {});
+    if (!isLoaded) return;
+    void player.seekTo(Math.max(0, startTime)).catch(() => {});
   }, [isLoaded, player, startTime]);
   useEffect(() => {
     try {
-      player.loop = true;
+      player.loop = loop;
       // The editor's Music slider sets this 0 to 1; 1 is the track's own level.
       player.volume = Math.max(0, Math.min(1, volume));
       if (playing && focused && isApiConfigured) player.play();
@@ -26,7 +38,18 @@ export function StorySoundtrack({ trackId, playing, volume = 1, startTime = 0 }:
     } catch {
       // The audio player can be released while the story editor closes.
     }
-  }, [player, playing, focused, volume]);
+  }, [player, playing, focused, volume, loop]);
+  // A photo story plays the full selected clip (15 s at most) and no more.
+  useEffect(() => {
+    if (loop || !isLoaded || !duration || duration <= 0) return;
+    if (playing && (Number(currentTime) || 0) >= Math.max(0, startTime) + duration - 0.02) {
+      try {
+        player.pause();
+      } catch {
+        // The player was released between two stories.
+      }
+    }
+  }, [currentTime, duration, isLoaded, loop, playing, player, startTime]);
   return null;
 }
 

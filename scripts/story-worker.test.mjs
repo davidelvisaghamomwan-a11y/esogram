@@ -19,7 +19,7 @@ const handlers = await import(`data:text/javascript;base64,${Buffer.from(source)
 const db = new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, is_private INTEGER, deactivated_at TEXT, deletion_requested_at TEXT, avatar_key TEXT, is_verified INTEGER);
-  CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, filter_id TEXT, filter_intensity REAL, photo_scale REAL, photo_x REAL, photo_y REAL, video_volume REAL DEFAULT 1, music_volume REAL DEFAULT 1, music_track_id TEXT, music_start_at REAL, music_title TEXT, music_artist TEXT, music_cover_url TEXT, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, link_url TEXT, caption TEXT, save_to_archive INTEGER DEFAULT 1, is_highlighted INTEGER DEFAULT 0, highlight_id TEXT, shared_story_id TEXT, allow_reshare INTEGER DEFAULT 0);
+  CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, filter_id TEXT, filter_intensity REAL, photo_scale REAL, photo_x REAL, photo_y REAL, video_volume REAL DEFAULT 1, music_volume REAL DEFAULT 1, music_track_id TEXT, music_start_at REAL, music_duration REAL, music_title TEXT, music_artist TEXT, music_cover_url TEXT, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, link_url TEXT, caption TEXT, save_to_archive INTEGER DEFAULT 1, is_highlighted INTEGER DEFAULT 0, highlight_id TEXT, shared_story_id TEXT, allow_reshare INTEGER DEFAULT 0);
   CREATE TABLE story_mentions (story_id TEXT, user_id TEXT, PRIMARY KEY(story_id, user_id));
   CREATE TABLE story_archive (story_id TEXT PRIMARY KEY, user_id TEXT, media_key TEXT, created_at TEXT, archived_at TEXT, is_archived INTEGER);
   CREATE TABLE story_highlights (id TEXT PRIMARY KEY, user_id TEXT, title TEXT, cover_key TEXT, created_at TEXT);
@@ -132,9 +132,9 @@ assert.equal(new Date(storedStory.expires_at).getTime() - new Date(storedStory.c
 assert.deepEqual(JSON.parse(db.prepare('SELECT drawings FROM stories WHERE id = ?').get(created.id).drawings), drawing);
 await assert.rejects(() => handlers.createStory(request('owner', 'POST', { media_type: 'TEXT', caption: 'Hello', drawings: ['x'.repeat(500001)] }), env), (error) => error.status === 413);
 const framed = await data(await handlers.createStory(request('owner', 'POST', {
-  media_type: 'IMAGE', media_key: 'story/owner/framed.jpg', photo_scale: 1.8, photo_x: 0.2, photo_y: -0.3,
+  media_type: 'IMAGE', media_key: 'story/owner/framed.jpg', photo_scale: 1.8, photo_x: 0.2, photo_y: -0.3, duration: 15,
   text_layers: [{ id: 'moved', text: 'Story text', x: 0.3, y: 0.6, color: '#FF3040', size: 38, font: 'italic', background: true, alignment: 'right', animated: true }],
-  music: { trackId: 'audio-track', title: 'Fixture audio' },
+  music: { trackId: 'audio-track', title: 'Fixture audio', startAt: 4, duration: 15 },
 }), env));
 assert.equal(framed.story.photo_scale, 1.8);
 assert.equal(framed.story.photo_x, 0.2);
@@ -146,6 +146,9 @@ assert.equal(framedInFeed.photo_y, -0.3);
 assert.equal(framedInFeed.text_layers[0].x, 0.3);
 assert.deepEqual(framedInFeed.text_layers[0], { id: 'moved', text: 'Story text', x: 0.3, y: 0.6, color: '#FF3040', size: 38, font: 'italic', background: true, alignment: 'right', animated: true });
 assert.equal(framedInFeed.music.trackId, 'audio-track');
+assert.equal(framedInFeed.music.startAt, 4);
+assert.equal(framedInFeed.music.duration, 15, 'photo story keeps the selected music clip length');
+assert.equal(framedInFeed.duration, 15, 'photo story holds for the selected music clip');
 assert.equal(created.story.photo_scale, null);
 db.exec(`UPDATE stories SET expires_at = '2000-01-01', poster_key = 'story/owner/poster.jpg' WHERE id = 'close'`);
 const highlightParams = { userId: 'owner', id: 'highlight' };

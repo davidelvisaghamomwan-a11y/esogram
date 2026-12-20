@@ -5,7 +5,8 @@
  * same shape as the Reels tab on a profile.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { formatCount, type Reel } from '@/lib/reels';
 import { REEL_COLORS } from './ReelPage';
 import { fonts2026 } from '@/src/theme/fonts2026';

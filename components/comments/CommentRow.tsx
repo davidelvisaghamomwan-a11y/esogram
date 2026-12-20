@@ -18,7 +18,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { useTheme } from '@/lib/theme';
 import type { Comment } from '@/lib/mockComments';

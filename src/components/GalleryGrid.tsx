@@ -9,10 +9,10 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { colors, radius } from '../theme';
 import type { MediaAsset } from '../types/create';
 import { formatDuration } from '../utils/format';
@@ -128,7 +128,6 @@ export function GalleryGrid({
       const selected = order >= 0;
       return (
         <TouchableOpacity
-          activeOpacity={0.8}
           onPress={() => onPress(item)}
           onLongPress={() => onLongPress(item)}
           delayLongPress={300}

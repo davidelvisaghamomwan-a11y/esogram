@@ -10,7 +10,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AlbumList } from '@/components/AlbumSheet';
 import { PrimaryButton } from '@/components/profile/ui';

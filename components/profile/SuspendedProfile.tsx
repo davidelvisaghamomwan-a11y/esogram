@@ -3,7 +3,8 @@
  * The avatar and name stay, the content and Follow button do not.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Linking, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SUSPENDED_HELP_URL } from '@/data/mockSuspended';
 import type { ProfileUser } from '@/lib/profileData';

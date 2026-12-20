@@ -12,7 +12,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useRef } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Swipeable } from 'react-native-gesture-handler';
 import { useTheme } from '@/lib/theme';
 import type { DmThreadSummary } from '@/lib/dmData';

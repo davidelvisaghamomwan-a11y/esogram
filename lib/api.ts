@@ -43,7 +43,7 @@ import {
   mockSearch,
 } from './mocks';
 
-import { API_BASE_URL as API_BASE, isApiConfigured } from './config';
+import { API_BASE_URL as API_BASE, MEDIA_CDN_URL, isApiConfigured } from './config';
 
 export { isApiConfigured };
 
@@ -179,11 +179,11 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
   }
 }
 
-/** R2 object key -> absolute URL served by the Worker. */
+/** R2 object key -> absolute URL served by the CDN or the Worker. */
 export function mediaUrl(key: string | null | undefined): string {
   if (!key) return '';
   if (/^https?:\/\//.test(key)) return key;
-  return `${API_BASE}/media/${key.replace(/^\/+/, '')}`;
+  return `${MEDIA_CDN_URL || API_BASE}/media/${key.replace(/^\/+/, '')}`;
 }
 
 /**
@@ -1026,6 +1026,9 @@ export type NewPostInput = {
   /** 1080 px feed preview key. */
   previewKey?: string | null;
   previewUrl?: string | null;
+  /** Smaller H.264 video copy key (Data Saver, multiple qualities). */
+  lowKey?: string | null;
+  lowUrl?: string | null;
   /** Sizes, dimensions, duration and format the device measured. */
   mediaMetadata?: import('./media/optimize').MediaMetadata | null;
   /**
@@ -1053,7 +1056,16 @@ export type NewPostInput = {
   videoVolume?: number;
   /** 0 to 1: how loud the added soundtrack is. */
   musicVolume?: number;
-  audio?: { id: string; name: string; artist: string; artworkUrl?: string | null } | null;
+  audio?: {
+    id: string;
+    name: string;
+    artist: string;
+    artworkUrl?: string | null;
+    /** Where the selected clip starts in the song, in seconds. */
+    startTime?: number;
+    /** Selected clip length in seconds (15 s at most for a photo). */
+    duration?: number;
+  } | null;
   /** Who can see the post. Defaults to everyone. */
   audience?: PostAudience;
   /** A reel with `hideFromFeed` stays on Reels and off the home feed. */
@@ -1129,6 +1141,7 @@ export async function createPost(
       poster_key: input.posterKey ?? null,
       thumb_key: input.thumbKey ?? null,
       preview_key: input.previewKey ?? null,
+      low_key: input.lowKey ?? null,
       media_metadata: input.mediaMetadata ?? null,
       media_type: input.mediaType,
       caption: input.caption,

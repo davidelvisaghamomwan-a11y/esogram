@@ -5,7 +5,8 @@
  * It uses the same hook as `/reel/:id/share`, so both show the same link.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import type { Reel } from '@/lib/reels';
 import { ReelSheet, ReelSheetRow } from './ReelSheet';
 import { useReelShare } from './useReelShare';

@@ -2,12 +2,12 @@ import { PostHeader } from '@/components/posts/PostHeader';
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import {
-  Pressable,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Avatar } from '@/components/Avatar';
 import { CaptionText } from '@/components/profile/CaptionText';
 import { formatCount, type Reel } from '@/lib/reels';
@@ -94,6 +94,7 @@ export function ReelInfo({
           <Pressable
             onPress={onLocation}
             style={styles.audioPill}
+            touchSize={30}
             accessibilityRole="button"
             accessibilityLabel={`Open ${reel.location}`}>
             <Ionicons name="location-sharp" size={12} color="#FFFFFF" />

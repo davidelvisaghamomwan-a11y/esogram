@@ -2,7 +2,9 @@
  * The soundtrack for a feed post.
  *
  * A photo post shows a mute / unmute button on the bottom-right corner of the
- * picture, like Instagram. The track plays while the post is on screen.
+ * picture, like Instagram. The selected clip plays from its saved start time
+ * for its saved length (15 s at most) while the post is on screen. A thin
+ * progress bar follows the same clip length.
  * A video post plays its own sound, so this only names the track under it.
  */
 import { Ionicons } from '@expo/vector-icons';
@@ -10,8 +12,10 @@ import { useEvent } from 'expo';
 import { router } from 'expo-router';
 import { useVideoPlayer } from 'expo-video';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
+import { PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import type { PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 
@@ -21,7 +25,7 @@ type Props = {
   active: boolean;
   /** True for a photo post, which owns the sound and its mute button. */
   playable: boolean;
-  /** Draw the button over the photo instead of a row under the post. */
+  /** Draw the controls over the photo instead of a row under the post. */
   overlay?: boolean;
 };
 
@@ -29,43 +33,94 @@ export function PostAudioRow({ audio, active, playable, overlay = false }: Props
   const theme = useTheme();
   const [muted, setMuted] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const startTime = Math.max(0, Number(audio.startTime ?? 0) || 0);
+  const duration =
+    audio.duration && audio.duration > 0
+      ? Math.min(PHOTO_MUSIC_MAX_SECONDS, audio.duration)
+      : PHOTO_MUSIC_MAX_SECONDS;
 
   const player = useVideoPlayer(null, (instance) => {
-    instance.loop = true;
-    instance.timeUpdateEventInterval = 1;
+    // The selected clip loops between startTime and startTime + duration.
+    instance.loop = false;
+    instance.timeUpdateEventInterval = 0.25;
   });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
+  const { currentTime } = useEvent(player, 'timeUpdate', {
+    currentTime: 0,
+    currentLiveTimestamp: null,
+    currentOffsetFromLive: null,
+    bufferedPosition: 0,
+  });
 
   // Load the track once per id.
+  const trackId = audio.id;
+  const streamUrl = getTrackStreamUrl(audio);
   useEffect(() => {
-    if (!playable || !audio.id) return;
+    if (!playable || !trackId) return;
     setFailed(false);
-    const url = getTrackStreamUrl(audio);
-    if (!url) {
+    if (!streamUrl) {
       setFailed(true);
       return;
     }
     try {
-      player.replace({ uri: url });
-      player.volume = clampVolume(audio.musicVolume);
-      player.muted = muted;
+      player.replace({ uri: streamUrl });
     } catch {
       setFailed(true);
     }
-  }, [audio, muted, playable, player]);
+  }, [playable, player, streamUrl, trackId]);
 
-  // Play while the photo is visible, stop when it scrolls away. The mute
-  // button only changes the sound, not whether the track runs.
+  // Volume and mute follow the saved mix and the mute button.
+  useEffect(() => {
+    try {
+      player.volume = clampVolume(audio.musicVolume);
+      player.muted = muted;
+    } catch {
+      // The player can be gone during a route change.
+    }
+  }, [audio.musicVolume, muted, player]);
+
+  // Play while the photo is visible, stop when it scrolls away. Each time the
+  // card becomes visible the clip starts at its saved start time.
   useEffect(() => {
     if (!playable) return;
     try {
       player.muted = muted;
-      if (active && !failed) player.play();
-      else player.pause();
+      if (active && !failed && status !== 'error') {
+        if (startTime > 0 && Math.abs(player.currentTime - startTime) > 0.25) {
+          player.currentTime = startTime;
+        }
+        player.play();
+      } else {
+        player.pause();
+      }
     } catch {
       // The player can be gone during a route change; nothing to stop.
     }
-  }, [active, failed, muted, playable, player, status]);
+  }, [active, failed, muted, playable, player, startTime, status]);
+
+  // Keep the selected clip inside [startTime, startTime + duration], loop it,
+  // and move the progress bar at the same length.
+  const time = Number(currentTime ?? 0) || 0;
+  const clipEnd = startTime + duration;
+  useEffect(() => {
+    if (!playable) return;
+    if (!active) {
+      setProgress(0);
+      return;
+    }
+    if (status === 'readyToPlay' && time >= clipEnd - 0.02) {
+      try {
+        player.currentTime = startTime;
+        player.play();
+      } catch {
+        // A player that is not ready keeps its current position.
+      }
+      setProgress(0);
+      return;
+    }
+    setProgress(Math.min(1, Math.max(0, (time - startTime) / duration)));
+  }, [active, clipEnd, duration, playable, player, startTime, status, time]);
 
   // A video post: just the track name under the card. No "Use audio" button.
   if (!playable && !overlay) {
@@ -91,17 +146,28 @@ export function PostAudioRow({ audio, active, playable, overlay = false }: Props
   }
 
   return (
-    <Pressable
-      onPress={() => setMuted((value) => !value)}
-      style={[styles.muteButton, overlay ? styles.muteOverlay : null]}
-      accessibilityRole="button"
-      accessibilityLabel={muted ? `Unmute ${audio.name}` : `Mute ${audio.name}`}>
-      <Ionicons
-        name={muted || failed ? 'volume-mute' : 'volume-high'}
-        size={18}
-        color="#FFFFFF"
-      />
-    </Pressable>
+    <>
+      <Pressable
+        onPress={() => setMuted((value) => !value)}
+        style={[styles.muteButton, overlay ? styles.muteOverlay : null]}
+        accessibilityRole="button"
+        accessibilityLabel={muted ? `Unmute ${audio.name}` : `Mute ${audio.name}`}>
+        <Ionicons
+          name={muted || failed ? 'volume-mute' : 'volume-high'}
+          size={18}
+          color="#FFFFFF"
+        />
+      </Pressable>
+      {overlay ? (
+        <View
+          pointerEvents="none"
+          style={styles.progressTrack}
+          accessibilityRole="progressbar"
+          accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}>
+          <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
+        </View>
+      ) : null}
+    </>
   );
 }
 
@@ -131,5 +197,18 @@ const styles = StyleSheet.create({
     right: 12,
     bottom: 12,
     zIndex: 5,
+  },
+  progressTrack: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 2,
+    backgroundColor: 'rgba(255,255,255,0.35)',
+    zIndex: 6,
+  },
+  progressFill: {
+    height: 2,
+    backgroundColor: '#FFFFFF',
   },
 });

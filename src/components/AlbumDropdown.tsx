@@ -1,6 +1,7 @@
 /** Album picker shown under the "New Reel" title. */
 import { Ionicons } from '@expo/vector-icons';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { colors, radius } from '../theme';
 
 export type GalleryAlbum = {

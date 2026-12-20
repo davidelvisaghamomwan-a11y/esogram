@@ -14,18 +14,17 @@
  * the outer ScrollView does the scrolling, so there is no second scroll area.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'react-native';
-import { StoryThumbnail } from '@/components/story/StoryMedia';
-import { toImageSource, type MediaSource } from '@/lib/feed';
+import { Image as ExpoImage, type ImageSource } from 'expo-image';
+import type { MediaSource } from '@/lib/feed';
 import {
   ActivityIndicator,
   FlatList,
-  TouchableOpacity,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 
@@ -45,6 +44,16 @@ export type GridItem = {
 };
 
 const MAX_WIDTH = 600;
+
+/** Grid tiles always show the 320 px thumbnail/poster, cached on disk. */
+function gridImageSource(source: MediaSource): ImageSource | number {
+  if (typeof source === 'number') return source;
+  if (typeof source === 'string') return { uri: source };
+  if (source && typeof source === 'object' && 'uri' in source) {
+    return { uri: source.uri, ...(source.headers ? { headers: source.headers } : {}) };
+  }
+  return { uri: '' };
+}
 
 function compact(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
@@ -115,8 +124,11 @@ export function ProfileGrid({
       key={`grid-${columns}`}
       numColumns={columns}
       scrollEnabled={false}
-      // The outer ScrollView owns the scroll, so every tile is rendered now.
+      // The outer ScrollView owns the scroll. Pages arrive 12 at a time, so
+      // only the loaded tiles are mounted and the next page is prefetched.
       initialNumToRender={items.length}
+      maxToRenderPerBatch={12}
+      updateCellsBatchingPeriod={16}
       removeClippedSubviews={false}
       style={{ width: gridWidth, alignSelf: 'center' }}
       contentContainerStyle={styles.grid}
@@ -130,12 +142,11 @@ export function ProfileGrid({
       }
       renderItem={({ item }) => (
         <TouchableOpacity
-          activeOpacity={0.88}
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
           style={{ width: tileWidth, aspectRatio: 1 }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
-          {item.sensitive ? <View style={[styles.tile, { backgroundColor: theme.skeleton, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="eye-off-outline" size={24} color={theme.textMuted} /></View> : typeof item.image === 'string' ? <StoryThumbnail uri={item.image} style={[styles.tile, { backgroundColor: theme.skeleton }]} /> : <Image source={toImageSource(item.image)} style={[styles.tile, { backgroundColor: theme.skeleton }]} resizeMode="cover" />}
+          {item.sensitive ? <View style={[styles.tile, { backgroundColor: theme.skeleton, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="eye-off-outline" size={24} color={theme.textMuted} /></View> : <ExpoImage source={gridImageSource(item.image)} style={[styles.tile, { backgroundColor: theme.skeleton }]} contentFit="cover" cachePolicy="memory-disk" transition={100} recyclingKey={item.key} />}
           {tagged ? (
             <View style={styles.taggedBadge}>
               <Ionicons name="person-outline" size={17} color="#171717" />

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useRouter } from 'expo-router';
 import { useTheme } from '@/lib/theme';
 import { useFeedStore } from '@/store/feedStore';

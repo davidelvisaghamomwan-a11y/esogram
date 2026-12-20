@@ -6,7 +6,7 @@
  * tag state, so the chips stay above the pager (not inside a slide).
  */
 import { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable as RNPressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { mediaAspectRatio } from '@/lib/layout';
 import { toImageSource, type FeedPost, type PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
@@ -115,7 +115,7 @@ export function PostCarousel({
                   openReelOnTap={post.author.isAi}
                 />
               ) : (
-                <Pressable
+                <RNPressable
                   onPress={tapPhoto}
                   onLongPress={onLongPressMedia}
                   delayLongPress={350}
@@ -123,7 +123,7 @@ export function PostCarousel({
                   accessibilityRole="button"
                   accessibilityLabel={post.author.isAi ? "Photo in a carousel. Tap to like" : "Photo in a carousel. Tap for tags, double tap to like"}>
                   <FeedPhoto source={item.url} altText={item.altText} />
-                </Pressable>
+                </RNPressable>
               )}
             </View>
           );

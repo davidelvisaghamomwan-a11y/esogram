@@ -3,7 +3,8 @@
  * It sits above the translucent tab bar, so neither is covered.
  */
 import { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { go } from '@/utils/navigation';
 import { useReelsStore } from '@/store/reelsStore';
 

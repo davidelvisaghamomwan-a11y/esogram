@@ -18,11 +18,13 @@ import {
   Image,
   Linking,
   PanResponder,
-  Pressable,
+  Pressable as RNPressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
+import { lightHaptic } from '@/lib/haptics';
 import { useTheme } from '@/lib/theme';
 import { toImageSource } from '@/lib/feed';
 import { useLayout } from '@/lib/layout';
@@ -201,9 +203,12 @@ export function MessageBubble({
       ) : null}
 
       <View style={[styles.column, { alignItems: mine ? 'flex-end' : 'flex-start' }]}>
-        <Pressable
+        <RNPressable
           onPress={handleTap}
-          onLongPress={() => onLongPress(message)}
+          onLongPress={() => {
+            lightHaptic();
+            onLongPress(message);
+          }}
           delayLongPress={320}
           accessibilityRole="text"
           accessibilityLabel={
@@ -297,7 +302,7 @@ export function MessageBubble({
               onStopLive={onStopLive}
             />
           )}
-        </Pressable>
+        </RNPressable>
 
         {Object.keys(message.reactions).length > 0 ? (
           <Pressable

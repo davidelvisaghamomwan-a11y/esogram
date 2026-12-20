@@ -11,8 +11,9 @@
  * A tap opens `/reel/:id` with the row's order, so swiping moves through the
  * other suggestions, and Back returns to Home without reloading the feed.
  */
-import { useEffect, useMemo, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { memo, useEffect, useMemo, useState } from 'react';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useLayout } from '@/lib/layout';
 import {
   eligibleSuggestedReels,
@@ -30,7 +31,9 @@ import { go } from '@/utils/navigation';
 const GAP = 6;
 const EMPTY: string[] = [];
 
-export function SuggestedReels({ refreshToken = 0 }: { refreshToken?: number }) {
+// Memoized: Home re-renders on scroll and store updates; the row only redraws
+// when its refresh token changes or its own Reels/profile slices change.
+export const SuggestedReels = memo(function SuggestedReels({ refreshToken = 0 }: { refreshToken?: number }) {
   const theme = useTheme();
   const { gutter, width } = useLayout();
   const reels = useReelsStore((state) => state.reels);
@@ -127,7 +130,7 @@ export function SuggestedReels({ refreshToken = 0 }: { refreshToken?: number }) 
       </ScrollView>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   section: { paddingTop: 8, paddingBottom: 14 },

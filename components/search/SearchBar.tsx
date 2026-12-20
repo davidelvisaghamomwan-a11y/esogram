@@ -10,7 +10,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { forwardRef } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useTheme } from '@/lib/theme';
 
 export const SearchBar = forwardRef<
@@ -49,7 +50,7 @@ export const SearchBar = forwardRef<
           style={styles.backButton}
           accessibilityRole="button"
           accessibilityLabel="Back"
-          hitSlop={4}>
+          hitSlop={6}>
           <Ionicons name="chevron-back" size={26} color={theme.text} />
         </Pressable>
       ) : null}
@@ -82,7 +83,7 @@ export const SearchBar = forwardRef<
             }}
             accessibilityRole="button"
             accessibilityLabel="Clear search"
-            hitSlop={8}>
+            hitSlop={14}>
             <Ionicons name="close-circle" size={17} color={theme.textMuted} />
           </Pressable>
         ) : null}

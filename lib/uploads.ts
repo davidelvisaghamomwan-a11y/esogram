@@ -252,6 +252,19 @@ export async function uploadStoryMedia(
 }
 
 /**
+ * AI Character Studio media (compressed main file, thumbnail, preview, poster
+ * and smaller video) goes to the `ai-character/` or private `ai-scheduled/`
+ * R2 namespace. The Worker limits these kinds to studio staff.
+ */
+export async function uploadAiMedia(
+  media: PickedMedia,
+  kind: 'ai-character' | 'ai-scheduled',
+  options: UploadOptions = {}
+): Promise<UploadResult> {
+  return uploadMediaAs(media, kind, options);
+}
+
+/**
  * POSTs one file with XMLHttpRequest rather than fetch, because only XHR
  * reports how much of a 40 MB video has left the device. Abort works the same
  * way, so a cancelled upload stops at once.
@@ -299,7 +312,7 @@ async function postFile(
 
 async function uploadMediaAs(
   media: PickedMedia,
-  kind: 'post' | 'story',
+  kind: 'post' | 'story' | 'ai-character' | 'ai-scheduled',
   options: UploadOptions = {}
 ): Promise<UploadResult> {
   if (!isUploadApiConfigured) {

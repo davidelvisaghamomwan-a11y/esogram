@@ -31,9 +31,10 @@ import {
   Platform,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
+import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
+import { lightHaptic } from '@/lib/haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useStoryStore } from '@/store/storyStore';
 import MediaGalleryPicker from '../components/MediaGalleryPicker';
@@ -327,6 +328,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     holdRef.current = true;
     holdTimer.current = setTimeout(() => {
       if (!holdRef.current) return;
+      lightHaptic();
       runCountdown(() => {
         if (holdRef.current && !recordingRef.current) void startRecording();
       });
@@ -350,6 +352,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const onCapturePress = () => {
     if (canvasMedia || recordingRef.current || busyRef.current) return;
     if (Date.now() - lastReleaseRef.current < 500) return;
+    lightHaptic();
     runCountdown(() => {
       void takePhoto();
     });
@@ -801,7 +804,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             <View style={styles.captureWrap}>
               {recording ? <RecordingRing progress={progress} /> : null}
               <TouchableOpacity
-                activeOpacity={0.9}
                 style={[styles.capture, recording ? styles.captureRecording : null]}
                 onPress={onCapturePress}
                 onPressIn={onCapturePressIn}

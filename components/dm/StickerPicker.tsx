@@ -21,7 +21,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Image,
   Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -29,6 +28,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';

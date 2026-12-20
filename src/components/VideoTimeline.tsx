@@ -15,14 +15,13 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
   Alert,
   PanResponder,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as Pressable, SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import {
   MIN_CLIP_SECONDS,
   clipOutputDuration,
@@ -471,7 +470,6 @@ export function VideoTimeline({
               onPress={(event) => seekFromRuler(event.nativeEvent.locationX)}>
               {overlay ? (
                 <TouchableOpacity
-                  activeOpacity={0.8}
                   onPress={onSelectOverlay}
                   style={[styles.block, styles.overlayBlock, { left: SIDE, width: Math.max(60, total * pps) }]}
                   accessibilityRole="button"
@@ -493,7 +491,6 @@ export function VideoTimeline({
               {texts.map((item) => (
                 <TouchableOpacity
                   key={item.id}
-                  activeOpacity={0.8}
                   onPress={() => onSelectText(item.id)}
                   style={[
                     styles.block,
@@ -523,7 +520,6 @@ export function VideoTimeline({
               {stickers.map((item) => (
                 <TouchableOpacity
                   key={item.id}
-                  activeOpacity={0.8}
                   onPress={() => onSelectSticker(item.id)}
                   style={[
                     styles.block,

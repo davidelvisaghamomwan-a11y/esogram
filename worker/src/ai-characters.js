@@ -13,14 +13,16 @@ export const AI_CHARACTER_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image', created_at TEXT NOT NULL,
-    poster_key TEXT, source TEXT, source_post_id TEXT, source_shortcode TEXT, source_url TEXT, source_position INTEGER, published_at TEXT
+    poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, thumb_keys TEXT, preview_keys TEXT, media_metadata TEXT,
+    source TEXT, source_post_id TEXT, source_shortcode TEXT, source_url TEXT, source_position INTEGER, published_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC)`,
   `CREATE TABLE IF NOT EXISTS ai_character_scheduled_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image',
     scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
-    audio_track_id TEXT, audio_title TEXT, audio_artist TEXT
+    audio_track_id TEXT, audio_title TEXT, audio_artist TEXT,
+    poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, thumb_keys TEXT, preview_keys TEXT, media_metadata TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_due ON ai_character_scheduled_posts(status, scheduled_at, id)`,
   `CREATE TABLE IF NOT EXISTS ai_character_replies (
@@ -219,6 +221,29 @@ async function addAutomaticReplies(env, post, generateText, timestamp) {
   } catch { /* The post is already published. */ }
 }
 
+/** Every stored key of a character post, including thumbnails and video qualities. */
+function jsonKeyList(value) {
+  if (Array.isArray(value)) return value;
+  try {
+    const parsed = JSON.parse(value || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function allPostMediaKeys(post) {
+  if (!post) return [];
+  const keys = [];
+  for (const value of [
+    post.media_key, post.poster_key, post.thumb_key, post.preview_key, post.low_key,
+    ...jsonKeyList(post.media_keys), ...jsonKeyList(post.thumb_keys), ...jsonKeyList(post.preview_keys),
+  ]) {
+    if (typeof value === 'string' && value && !keys.includes(value)) keys.push(value);
+  }
+  return keys;
+}
+
 /** Publish each due item in a single D1 transaction; repeated cron runs are safe. */
 export async function publishDueAiCharacterPosts(env, timestamp = new Date().toISOString(), generateText) {
   const due = await env.DB.prepare(`SELECT s.id, s.character_id, s.body, s.media_key, s.media_type FROM ai_character_scheduled_posts s
@@ -230,12 +255,12 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
     const { id } = post;
     try {
       const [published] = await env.DB.batch([
-        env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
-          SELECT s.id, s.character_id, s.body, s.media_key, s.media_keys, s.media_type, ?
+        env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys, media_metadata)
+          SELECT s.id, s.character_id, s.body, s.media_key, s.media_keys, s.media_type, ?, s.poster_key, s.thumb_key, s.preview_key, s.low_key, s.thumb_keys, s.preview_keys, s.media_metadata
           FROM ai_character_scheduled_posts s JOIN ai_characters c ON c.id=s.character_id AND c.active=1
           WHERE s.id=? AND s.status='pending' AND s.scheduled_at<=?`).bind(timestamp, id, timestamp),
-        env.DB.prepare(`INSERT INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed, audio_track_id, audio_title, audio_artist, music_volume)
-          SELECT p.id, p.character_id, COALESCE(p.media_key, ''), NULL,
+        env.DB.prepare(`INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, media_type, caption, created_at, hide_from_feed, audio_track_id, audio_title, audio_artist, music_volume)
+          SELECT p.id, p.character_id, COALESCE(p.media_key, ''), p.poster_key, p.thumb_key, p.preview_key, p.low_key,
             CASE WHEN COALESCE(p.media_key, '')='' THEN 'text' ELSE p.media_type END,
             NULLIF(p.body, ''), p.created_at, CASE WHEN COALESCE(p.media_key, '')='' THEN 1 ELSE 0 END,
             s.audio_track_id, s.audio_title, s.audio_artist, 0
@@ -252,10 +277,10 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
       console.error('Scheduled character post publication failed', String(error?.message ?? error));
     }
   }
-  const cancelled = await env.DB.prepare("SELECT id, media_key, media_keys FROM ai_character_scheduled_posts WHERE status='cancelled' ORDER BY created_at, id LIMIT 50").all();
+  const cancelled = await env.DB.prepare("SELECT id, media_key, media_keys, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys FROM ai_character_scheduled_posts WHERE status='cancelled' ORDER BY created_at, id LIMIT 50").all();
   for (const post of cancelled.results ?? []) {
     try {
-      for (const key of storedKeys(post)) await env.FILES.delete(key);
+      for (const key of allPostMediaKeys(post)) await env.FILES.delete(key);
       await env.DB.prepare("DELETE FROM ai_character_scheduled_posts WHERE id=? AND status='cancelled'").bind(post.id).run();
     } catch (error) {
       failed = true;
@@ -931,6 +956,20 @@ export async function ensureAiCharacterPhotoColumns(env) {
     'ALTER TABLE ai_character_posts ADD COLUMN media_keys TEXT',
     "ALTER TABLE ai_character_posts ADD COLUMN media_type TEXT NOT NULL DEFAULT 'image'",
     'ALTER TABLE ai_character_posts ADD COLUMN poster_key TEXT',
+    'ALTER TABLE ai_character_posts ADD COLUMN thumb_key TEXT',
+    'ALTER TABLE ai_character_posts ADD COLUMN preview_key TEXT',
+    'ALTER TABLE ai_character_posts ADD COLUMN low_key TEXT',
+    'ALTER TABLE ai_character_posts ADD COLUMN thumb_keys TEXT',
+    'ALTER TABLE ai_character_posts ADD COLUMN preview_keys TEXT',
+    'ALTER TABLE ai_character_posts ADD COLUMN media_metadata TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN poster_key TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN thumb_key TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN preview_key TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN low_key TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN thumb_keys TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN preview_keys TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN media_metadata TEXT',
+    'ALTER TABLE posts ADD COLUMN low_key TEXT',
     'ALTER TABLE ai_character_posts ADD COLUMN source TEXT',
     'ALTER TABLE ai_character_posts ADD COLUMN source_post_id TEXT',
     'ALTER TABLE ai_character_posts ADD COLUMN source_shortcode TEXT',
@@ -955,7 +994,7 @@ export async function ensureAiCharacterPhotoColumns(env) {
     try {
       await env.DB.prepare(sql).run();
     } catch (error) {
-      if (!/duplicate column name/i.test(String(error?.message ?? error))) throw error;
+      if (!/duplicate column name|no such table/i.test(String(error?.message ?? error))) throw error;
     }
   }
   try {
@@ -1040,15 +1079,45 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     if (!Number.isFinite(date.getTime()) || date.toISOString() !== value || date.getTime() <= Date.parse(now())) throw invalid('Choose a future date and time.');
     return date.toISOString();
   };
-  const postUrl = (request, post) => {
-    const keys = keysForPost(post);
+  // Media URLs use the CDN origin when the Worker has MEDIA_CDN_URL set, and
+  // the Worker origin otherwise. `/media/<key>` serves the same R2 object.
+  const mediaOrigin = (request, env) => String(env?.MEDIA_CDN_URL ?? '').trim().replace(/\/+$/, '') || new URL(request.url).origin;
+  const fileUrl = (request, env, key) => (key ? `${mediaOrigin(request, env)}/media/${String(key).replace(/^\/+/, '')}` : null);
+  const postUrl = (request, post, env) => {
+    const { media_key, media_keys, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys, media_metadata, ...rest } = post;
+    const keys = storedKeys({ media_key, media_keys });
     const origin = new URL(request.url).origin;
     const url = `${origin}/api/ai/character-media/post/${post.id}`;
-    return { ...post, media_type: post.media_type === 'video' ? 'video' : 'image',
+    const isVideo = post.media_type === 'video';
+    const posterKey = poster_key ?? null;
+    const coverThumb = thumb_key || (isVideo ? posterKey : keys[0]) || null;
+    const coverPreview = preview_key || (isVideo ? posterKey : null) || null;
+    const thumbList = jsonKeyList(thumb_keys);
+    const previewList = jsonKeyList(preview_keys);
+    const thumbUrl = fileUrl(request, env, coverThumb);
+    const previewUrl = fileUrl(request, env, coverPreview);
+    const lowUrl = fileUrl(request, env, low_key);
+    let metadata = null;
+    if (media_metadata) {
+      try { metadata = typeof media_metadata === 'string' ? JSON.parse(media_metadata) : media_metadata; } catch { metadata = null; }
+    }
+    return { ...rest, media_type: isVideo ? 'video' : 'image',
       media_url: keys.length ? url : null,
       media_urls: keys.map((_, index) => `${url}/${index}`),
-      poster_url: post.poster_key ? `${origin}/api/ai/character-media/poster/${post.id}` : null,
-      media_key: undefined, media_keys: undefined, poster_key: undefined };
+      poster_url: posterKey && post.id ? `${origin}/api/ai/character-media/poster/${post.id}` : null,
+      thumbnail_url: thumbUrl,
+      thumb_url: thumbUrl,
+      preview_url: previewUrl,
+      low_url: lowUrl,
+      thumb_urls: keys.map((key, index) => fileUrl(request, env, thumbList[index] || (isVideo ? posterKey : key))),
+      preview_urls: keys.map((key, index) => fileUrl(request, env, previewList[index] || (isVideo ? posterKey : null))),
+      qualities: isVideo
+        ? [
+            ...(keys[0] ? [{ quality: 'high', label: 'High', url: fileUrl(request, env, keys[0]), mime_type: 'video/mp4' }] : []),
+            ...(low_key ? [{ quality: 'low', label: 'Low', url: lowUrl, mime_type: 'video/mp4' }] : []),
+          ]
+        : [],
+      media_metadata: metadata };
   };
   const changed = (result) => Number(result.meta?.changes ?? 0) > 0;
   // An AI character is also a normal user row. The profile, follow, post and
@@ -1061,13 +1130,18 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       WHERE id=? AND is_ai=1`,
     character.handle, character.name, character.bio, character.avatar_key ?? null, character.id);
   };
-  const mirrorPost = async (env, post, keys, body, isVideo, posterKey = null) => {
+  const mirrorPost = async (env, post, keys, body, isVideo, posterKey = null, thumbKey = null, previewKey = null) => {
     // Text posts need a normal post row for likes, saves and comments. They
     // reach Home through the character feed, avoiding an empty media card in
     // older clients that consume the normal Home API.
-    await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_characters WHERE id=? AND active=1)`,
-    post.id, post.character_id, keys[0] ?? '', posterKey, keys.length ? (isVideo ? 'video' : 'image') : 'text', body || null, post.created_at ?? now(), keys.length ? 0 : 1, post.character_id);
+    await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, media_type, caption, created_at, hide_from_feed)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_characters WHERE id=? AND active=1)`,
+    post.id, post.character_id, keys[0] ?? '', posterKey, thumbKey, previewKey, keys.length ? (isVideo ? 'video' : 'image') : 'text', body || null, post.created_at ?? now(), keys.length ? 0 : 1, post.character_id);
+    // Older mirrored rows predate the fast variants: fill them once they are known.
+    if (thumbKey || previewKey || posterKey) {
+      await run(env, 'UPDATE posts SET thumb_key=COALESCE(thumb_key, ?), preview_key=COALESCE(preview_key, ?), poster_key=COALESCE(poster_key, ?) WHERE id=? AND user_id=?',
+        thumbKey, previewKey, posterKey, post.id, post.character_id);
+    }
   };
   const mirrorComment = async (env, commentId, postId, userId, body, createdAt) => {
     await run(env, 'INSERT OR IGNORE INTO comments (id, post_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)',
@@ -1109,7 +1183,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         ? await one(env, 'SELECT created_at FROM ai_character_posts WHERE id=?', before)
         : null;
       if (before && !cursor) throw missing();
-      const posts = await all(env, `SELECT p.id, p.character_id, p.body, p.media_key, p.media_keys, p.media_type, p.created_at, p.poster_key, p.source, p.source_post_id, p.source_shortcode, p.source_url, p.source_position, p.published_at, c.name AS author_name,
+      const posts = await all(env, `SELECT p.id, p.character_id, p.body, p.media_key, p.media_keys, p.media_type, p.created_at, p.poster_key, p.thumb_key, p.preview_key, p.low_key, p.thumb_keys, p.preview_keys, p.media_metadata, p.source, p.source_post_id, p.source_shortcode, p.source_url, p.source_position, p.published_at, c.name AS author_name,
           mirror.audio_track_id AS audio_id, mirror.audio_title AS audio_name, mirror.audio_artist AS audio_artist,
           (SELECT COUNT(*) FROM likes l WHERE l.post_id=p.id) AS like_count,
           EXISTS(SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked_by_me,
@@ -1142,7 +1216,9 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         }
       }
       for (const post of page) {
-        await mirrorPost(env, post, keysForPost(post), post.body, post.media_type === 'video', post.poster_key ?? null);
+        await mirrorPost(env, post, keysForPost(post), post.body, post.media_type === 'video', post.poster_key ?? null,
+          post.thumb_key ?? (post.media_type === 'video' ? post.poster_key ?? null : keysForPost(post)[0] ?? null),
+          post.preview_key ?? (post.media_type === 'video' ? post.poster_key ?? null : null));
         for (const reply of repliesByPost.get(post.id) ?? []) {
           await mirrorComment(env, reply.id, post.id, reply.character_id, reply.body, reply.created_at);
         }
@@ -1150,7 +1226,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       return json({
         posts: page.map((post) => {
           const replies = repliesByPost.get(post.id) ?? [];
-          return { ...postUrl(request, post), replies, reply_count: replies.length };
+          return { ...postUrl(request, post, env), replies, reply_count: replies.length };
         }),
         next: posts.length > 30 ? posts[29].id : null,
       });
@@ -1350,16 +1426,13 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const admin = await requirePlatformAdmin(request, env);
       const character = await one(env, 'SELECT id, handle, name, avatar_key FROM ai_characters WHERE id=?', params.id);
       if (!character) throw missing();
-      const posts = await all(env, 'SELECT id, media_key, media_keys, poster_key FROM ai_character_posts WHERE character_id=?', params.id);
-      const scheduled = await all(env, 'SELECT media_key, media_keys FROM ai_character_scheduled_posts WHERE character_id=?', params.id);
+      const posts = await all(env, 'SELECT id, media_key, media_keys, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys FROM ai_character_posts WHERE character_id=?', params.id);
+      const scheduled = await all(env, 'SELECT media_key, media_keys, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys FROM ai_character_scheduled_posts WHERE character_id=?', params.id);
       const jobs = await all(env, 'SELECT apify_key FROM ai_character_import_jobs WHERE character_id=?', params.id);
       const mediaKeys = new Set();
       if (character.avatar_key) mediaKeys.add(character.avatar_key);
-      for (const post of posts) {
-        for (const key of storedKeys(post)) mediaKeys.add(key);
-        if (post.poster_key) mediaKeys.add(post.poster_key);
-      }
-      for (const post of scheduled) for (const key of storedKeys(post)) mediaKeys.add(key);
+      for (const post of posts) for (const key of allPostMediaKeys(post)) mediaKeys.add(key);
+      for (const post of scheduled) for (const key of allPostMediaKeys(post)) mediaKeys.add(key);
       for (const job of jobs) if (job.apify_key) mediaKeys.add(job.apify_key);
       await Promise.all([...mediaKeys].map((key) => env.FILES.delete(key).catch(() => {})));
       const ownedPosts = 'SELECT id FROM ai_character_posts WHERE character_id=?';
@@ -1416,48 +1489,143 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     })],
     ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/posts$/, asAdmin(async (request, env, params) => {
       const { body: input, files, videos } = await inputOf(request);
-      const isVideo = videos.length === 1;
-      const hasMedia = files.length > 0 || isVideo;
-      const body = typeof input.body === 'string' && !input.body.trim() ? '' : text(input.body, 500, 'Post');
+      const rawBody = input.body === undefined || input.body === null ? '' : input.body;
+      const body = typeof rawBody === 'string' && !rawBody.trim() ? '' : text(rawBody, 500, 'Post');
       const scheduledAt = Object.prototype.hasOwnProperty.call(input, 'scheduledAt') ? scheduledTime(input.scheduledAt) : null;
-      if (!hasMedia) throw new HttpError(422, 'media_required', 'AI character posts need a photo or video.');
       await findCharacter(env, params.id);
       // The admin may credit a catalogue track already mixed into the video.
       const track = typeof input.audioId === 'string' ? input.audioId.trim() : '';
       const title = typeof input.audioName === 'string' ? input.audioName.trim().slice(0, 160) : '';
       const artist = typeof input.audioArtist === 'string' ? input.audioArtist.trim().slice(0, 160) : '';
-      if (track && (!isVideo || !/^[A-Za-z0-9-]{1,96}$/.test(track) || track.startsWith('audio-original-') || !title || !artist)) {
-        throw invalid('A video soundtrack needs a catalogue track ID, name and artist.');
-      }
+
       const postId = id();
+      const namespace = scheduledAt ? 'ai-scheduled' : 'ai-character';
+      const cleanupKeys = new Set();
+      // Multipart uploads work as before. The fast app path uploads compressed
+      // files and variants to /api/uploads first, then sends their R2 keys here
+      // as JSON; every key is checked to exist in this post's namespace.
+      const objectExists = async (key) => env.FILES.head ? Boolean(await env.FILES.head(key)) : Boolean(await env.FILES.get(key));
+      const checkedKey = async (value, label) => {
+        const key = typeof value === 'string' ? value.trim() : '';
+        if (!key) return null;
+        if (!key.startsWith(`${namespace}/`) || key.includes('..') || key.length > 300 || !(await objectExists(key))) {
+          throw new HttpError(400, `invalid_${label}`, 'Upload the media before publishing.');
+        }
+        cleanupKeys.add(key);
+        return key;
+      };
+      const checkedKeyList = async (value, label) => {
+        let list = value;
+        if (typeof value === 'string' && value.trim()) {
+          try { list = JSON.parse(value); } catch { list = []; }
+        }
+        if (!Array.isArray(list)) return null;
+        if (list.length > 10) throw invalid('Choose at most 10 photos.');
+        const result = [];
+        for (const item of list) result.push((await checkedKey(item, label)) ?? '');
+        return result.length ? JSON.stringify(result) : null;
+      };
+      const isFileVideo = videos.length === 1;
       const keys = [];
+      let isVideo = isFileVideo;
+      let posterKey = null;
+      let coverThumb = null;
+      let coverPreview = null;
+      let lowKey = null;
+      let thumbKeysJson = null;
+      let previewKeysJson = null;
+      let mediaMetadataJson = null;
       try {
-        const namespace = scheduledAt ? 'ai-scheduled' : 'ai-character';
-        if (isVideo) keys.push(await saveVideo(env, videos[0], namespace));
-        else for (const file of files) keys.push(await savePhoto(env, file, namespace));
+        if (files.length > 0 || isFileVideo) {
+          if (isVideo) {
+            const saved = await saveVideo(env, videos[0], namespace);
+            keys.push(saved);
+            cleanupKeys.add(saved);
+          } else {
+            for (const file of files) {
+              const saved = await savePhoto(env, file, namespace);
+              keys.push(saved);
+              cleanupKeys.add(saved);
+            }
+          }
+        } else {
+          let photoKeys = input.media_keys ?? input.mediaKeys;
+          if (typeof photoKeys === 'string' && photoKeys.trim()) {
+            try { photoKeys = JSON.parse(photoKeys); } catch { photoKeys = []; }
+          }
+          if (!Array.isArray(photoKeys)) photoKeys = [];
+          const videoUpload = typeof input.video_key === 'string' && input.video_key.trim();
+          if (photoKeys.length && videoUpload) throw invalid('Choose photos or one video, not both.');
+          if (photoKeys.length > 10) throw invalid('Choose at most 10 photos.');
+          if (videoUpload) {
+            isVideo = true;
+            const saved = await checkedKey(input.video_key, 'video');
+            if (saved) keys.push(saved);
+          } else {
+            for (const item of photoKeys) {
+              const saved = await checkedKey(item, 'media');
+              if (saved) keys.push(saved);
+            }
+          }
+        }
+        if (!keys.length) throw new HttpError(422, 'media_required', 'AI character posts need a photo or video.');
+        posterKey = await checkedKey(input.poster_key, 'poster');
+        const thumbKey = await checkedKey(input.thumb_key, 'thumb');
+        const previewKey = await checkedKey(input.preview_key, 'preview');
+        lowKey = await checkedKey(input.low_key, 'low');
+        thumbKeysJson = await checkedKeyList(input.thumb_keys, 'thumb');
+        previewKeysJson = await checkedKeyList(input.preview_keys, 'preview');
+        if (input.media_metadata !== undefined && input.media_metadata !== null && input.media_metadata !== '') {
+          let value = input.media_metadata;
+          if (typeof value === 'string') {
+            try { value = JSON.parse(value); } catch { value = null; }
+          }
+          if (value && typeof value === 'object' && !Array.isArray(value)) {
+            const json = JSON.stringify(value);
+            if (json.length <= 16384) mediaMetadataJson = json;
+          }
+        }
+        const firstListKey = (json) => {
+          if (!json) return null;
+          try {
+            const list = JSON.parse(json);
+            return Array.isArray(list) ? list.find((value) => typeof value === 'string' && value) ?? null : null;
+          } catch {
+            return null;
+          }
+        };
+        coverThumb = thumbKey ?? (isVideo ? posterKey : firstListKey(thumbKeysJson) ?? keys[0] ?? null);
+        coverPreview = previewKey ?? (isVideo ? posterKey : firstListKey(previewKeysJson));
+        if (track && (!isVideo || !/^[A-Za-z0-9-]{1,96}$/.test(track) || track.startsWith('audio-original-') || !title || !artist)) {
+          throw invalid('A video soundtrack needs a catalogue track ID, name and artist.');
+        }
         if (scheduledAt) {
           scheduledTime(scheduledAt); // Uploads can finish after the selected time.
           const result = await run(env, `INSERT INTO ai_character_scheduled_posts
-            (id, character_id, body, media_key, media_keys, media_type, scheduled_at, created_at, audio_track_id, audio_title, audio_artist)
-            SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
+            (id, character_id, body, media_key, media_keys, media_type, scheduled_at, created_at, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys, media_metadata, audio_track_id, audio_title, audio_artist)
+            SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
           postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null,
-          isVideo ? 'video' : 'image', scheduledAt, now(), track || null, title || null, artist || null, params.id);
+          isVideo ? 'video' : 'image', scheduledAt, now(), posterKey, coverThumb, coverPreview, lowKey,
+          thumbKeysJson, previewKeysJson, mediaMetadataJson, track || null, title || null, artist || null, params.id);
           if (!changed(result)) throw missing();
+          cleanupKeys.clear();
           return json({ id: postId, scheduled_at: scheduledAt }, 201);
         }
         const [result] = await env.DB.batch([
-          env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
-            SELECT ?, id, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`).bind(
-            postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null, isVideo ? 'video' : 'image', now(), params.id),
-          env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed, audio_track_id, audio_title, audio_artist, music_volume)
-            SELECT p.id, p.character_id, COALESCE(p.media_key, ''), NULL,
+          env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys, media_metadata)
+            SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`).bind(
+            postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null, isVideo ? 'video' : 'image', now(),
+            posterKey, coverThumb, coverPreview, lowKey, thumbKeysJson, previewKeysJson, mediaMetadataJson, params.id),
+          env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, media_type, caption, created_at, hide_from_feed, audio_track_id, audio_title, audio_artist, music_volume)
+            SELECT p.id, p.character_id, COALESCE(p.media_key, ''), p.poster_key, p.thumb_key, p.preview_key, p.low_key,
               CASE WHEN COALESCE(p.media_key, '') = '' THEN 'text' ELSE p.media_type END,
               NULLIF(p.body, ''), p.created_at, CASE WHEN COALESCE(p.media_key, '') = '' THEN 1 ELSE 0 END, ?, ?, ?, 0
             FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`).bind(track || null, title || null, artist || null, postId),
         ]);
         if (!changed(result)) throw missing();
+        cleanupKeys.clear();
       } catch (error) {
-        await Promise.all(keys.map((key) => cleanupPhoto(env, key)));
+        await Promise.all([...cleanupKeys].map((key) => cleanupPhoto(env, key)));
         throw error;
       }
       const publishedPost = { id: postId, character_id: params.id, body, media_key: keys[0], media_type: isVideo ? 'video' : 'image' };
@@ -1482,7 +1650,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     })],
     ['DELETE', /^\/api\/admin\/ai-character-posts\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
       const postId = params.id;
-      const post = await one(env, 'SELECT media_key, media_keys, poster_key FROM ai_character_posts WHERE id=?', postId);
+      const post = await one(env, 'SELECT media_key, media_keys, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys FROM ai_character_posts WHERE id=?', postId);
       // Older databases can lack one of the social tables: skip it, but always
       // remove the post itself and every row that stores this post id.
       const removeRows = async (sql) => {
@@ -1503,8 +1671,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       await removeRows('DELETE FROM posts WHERE id=?');
       await run(env, 'DELETE FROM ai_character_posts WHERE id=?', postId);
       if (post) {
-        const keys = [...new Set([...keysForPost(post), ...(post.poster_key ? [post.poster_key] : [])])];
-        await Promise.all(keys.map((key) => cleanupPhoto(env, key)));
+        await Promise.all(allPostMediaKeys(post).map((key) => cleanupPhoto(env, key)));
       }
       return json({ ok: true });
     })],

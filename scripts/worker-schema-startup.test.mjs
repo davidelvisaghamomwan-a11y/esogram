@@ -69,7 +69,7 @@ const cold = await moduleFor(updated, 'cold');
 fresh.calls.alterAdds = 0;
 await Promise.all([cold.ensureSchema(fresh), cold.ensureSchema(fresh), cold.ensureSchema(fresh)]);
 assert.equal(fresh.calls.schemaBatches, 3, 'simultaneous cold requests run one initialization');
-assert.equal(fresh.calls.alterAdds, 28, 'existing schemas also check the three scheduled soundtrack columns');
+assert.equal(fresh.calls.alterAdds, 42, 'existing schemas also check 14 media variant columns and three scheduled soundtrack columns');
 assert.equal(fresh.db.prepare('SELECT username FROM users WHERE id=?').get('u').username, 'person');
 async function legacyDatabase(name) {
   const fixture = database();

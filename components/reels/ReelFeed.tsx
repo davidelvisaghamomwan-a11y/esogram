@@ -23,7 +23,6 @@ import {
   FlatList,
   Modal,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   View,
@@ -31,6 +30,8 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
+import { lightHaptic } from '@/lib/haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useProfileStore } from '@/store/profileStore';
 import { useFollowStore } from '@/store/followStore';
@@ -668,7 +669,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 rate={speed}
                 labels={LABELS}
                 onLongPress={() => {
-                  if (active) setSheet('options');
+                  if (!active) return;
+                  lightHaptic();
+                  setSheet('options');
                 }}
                 onDoubleTapLike={() => likeCurrent(item)}
                 onStarted={active ? () => setStartedId(item.id) : undefined}

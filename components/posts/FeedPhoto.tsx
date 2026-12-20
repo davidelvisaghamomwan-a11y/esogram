@@ -13,7 +13,8 @@
  */
 import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Ionicons } from '@expo/vector-icons';
 import { toImageSource, type MediaSource } from '@/lib/feed';
 

@@ -8,7 +8,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Modal, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ExploreTile } from '@/lib/exploreData';
 import { useExplorePalette } from '@/lib/exploreTheme';

@@ -6,7 +6,8 @@
  * it too, so the row reads as a normal chat bar.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useTheme } from '@/lib/theme';
 import type { DmThread } from '@/lib/dmData';
 import { ThreadAvatar } from '@/components/dm/ui';
@@ -69,6 +70,7 @@ export function ChatHeader({
       <Pressable
         onPress={onBack}
         style={styles.iconButton}
+        touchSize={38}
         accessibilityRole="button"
         accessibilityLabel="Back">
         <Ionicons name="chevron-back" size={26} color={theme.text} />
@@ -125,6 +127,7 @@ export function ChatHeader({
           <Pressable
             onPress={onAudioCall}
             style={styles.iconButton}
+        touchSize={38}
             accessibilityRole="button"
             accessibilityLabel="Voice call">
             <Ionicons name="call-outline" size={23} color={theme.text} />
@@ -132,6 +135,7 @@ export function ChatHeader({
           <Pressable
             onPress={onVideoCall}
             style={styles.iconButton}
+        touchSize={38}
             accessibilityRole="button"
             accessibilityLabel="Video call">
             <Ionicons name="videocam-outline" size={25} color={theme.text} />
@@ -142,6 +146,7 @@ export function ChatHeader({
         <Pressable
           onPress={onGift}
           style={styles.iconButton}
+        touchSize={38}
           accessibilityRole="button"
           accessibilityLabel="Send gift">
           <Ionicons name="gift-outline" size={23} color={theme.text} />
@@ -150,6 +155,7 @@ export function ChatHeader({
       <Pressable
         onPress={onOpenInfo}
         style={styles.iconButton}
+        touchSize={38}
         accessibilityRole="button"
         accessibilityLabel="Chat details">
         <Ionicons name="information-circle-outline" size={25} color={theme.text} />

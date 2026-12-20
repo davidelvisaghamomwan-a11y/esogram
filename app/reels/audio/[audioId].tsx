@@ -9,6 +9,9 @@
  * reels as a grid. [Use audio] opens the reel camera with this sound attached,
  * so the page is a route into creating, not a dead end.
  */
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useIsFocused } from '@react-navigation/native';
+import { getTrackStreamUrl } from '@/lib/audioPlayback';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
@@ -53,6 +56,12 @@ export default function ReelAudioScreen() {
     return () => { active = false; };
   }, [audioId]);
   const audio = loaded?.id === audioId ? loaded.data : undefined;
+  const focused = useIsFocused();
+  const player = useAudioPlayer(audio?.reusable ? getTrackStreamUrl(audioId) : null);
+  const playback = useAudioPlayerStatus(player);
+  useEffect(() => {
+    if (!focused) player.pause();
+  }, [focused, player]);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -97,12 +106,25 @@ export default function ReelAudioScreen() {
               </Text>
             </Pressable>
             <Text style={styles.meta}>
-              {formatCount(plays)} plays · {matches.length} {count === 1 ? 'reel' : 'reels'}
+              {formatCount(plays)} plays · {count} {count === 1 ? 'reel' : 'reels'}
             </Text>
           </View>
         </View>
 
         <View style={styles.actions}>
+          {audio?.reusable && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={playback.playing ? 'Pause audio' : 'Play audio'}
+              style={styles.iconButton}
+              onPress={async () => {
+                if (player.playing) return player.pause();
+                if (player.duration > 0 && player.currentTime >= player.duration) await player.seekTo(0);
+                player.play();
+              }}>
+              <Ionicons name={playback.playing ? 'pause' : 'play'} size={22} color={REEL_COLORS.text} />
+            </Pressable>
+          )}
           <Pressable
             disabled={!audio?.reusable}
             onPress={() => {

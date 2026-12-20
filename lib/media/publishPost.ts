@@ -10,6 +10,7 @@ import { feedPostFromRow, type PostRow } from '@/lib/feed';
 import { attachPostLocation } from '@/lib/locationApi';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { preparePostMedia } from '@/lib/media/postPhoto';
+import { photoMusicSelection } from '@/lib/media/photoMusic';
 import { isUploadApiConfigured, uploadMedia, validateMedia } from '@/lib/uploads';
 import {
   useCreateStore,
@@ -166,7 +167,17 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       audience: AUDIENCE_VALUE[audience],
       hideFromFeed: settings?.hideFromFeed ?? false,
       audio: music
-        ? { id: music.id, name: music.title, artist: music.artist, artworkUrl: null }
+        ? (() => {
+            const window = photoMusicSelection(music.trackDuration, music.startTime);
+            return {
+              id: music.id,
+              name: music.title,
+              artist: music.artist,
+              artworkUrl: null,
+              startTime: window.startTime,
+              duration: window.duration,
+            };
+          })()
         : null,
     });
     if (moderation?.status === 'blocked') {

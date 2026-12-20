@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Animated, Platform, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { FilterCircle } from '@/components/filters/FilteredLayer';
 import { scaleParams, type Filter } from '@/lib/filters';
 import { STORY } from '@/lib/storyTheme';

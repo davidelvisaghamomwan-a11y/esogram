@@ -14,7 +14,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
-import { Animated, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Platform, StyleSheet, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useTheme } from '@/lib/theme';
 

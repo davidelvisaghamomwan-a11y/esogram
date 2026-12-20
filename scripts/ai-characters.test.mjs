@@ -220,8 +220,14 @@ if (preview) {
   oldPost.run('legacy-ai', a.id, 'ai-character/fixture/video.mp4', 'video', scheduleFor);
   oldPost.run('real-video', realId, 'post/fixture/video.mp4', 'video', scheduleFor);
   oldPost.run('plain-photo', realId, 'post/fixture/photo.jpg', 'image', scheduleFor);
+  oldPost.run('legacy-song', a.id, 'ai-character/fixture/song.mp4', 'video', scheduleFor);
+  db.exec("UPDATE posts SET audio_track_id='known', audio_title='Song', audio_artist='Artist' WHERE id='legacy-song'");
   await ensurePostAudio(env);
   await ensurePostAudio(env);
+  const audit = db.prepare('SELECT pending, remaining FROM post_audio_migration').get();
+  assert.equal(audit.pending, 1);
+  assert.equal(audit.remaining, 0);
+  assert.deepEqual(Object.values(db.prepare("SELECT audio_track_id,audio_title,audio_artist FROM posts WHERE id='legacy-song'").get()), ['known', 'Song', 'Artist']);
   const getAudio = db.prepare("SELECT audio_track_id, audio_title, audio_artist FROM posts WHERE id = ?");
   for (const [postId, userId] of [['legacy-ai', a.id], ['real-video', realId]]) {
     const record = db.prepare("SELECT * FROM original_audio WHERE source_post_id=?").get(postId);

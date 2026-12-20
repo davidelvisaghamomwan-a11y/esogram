@@ -295,7 +295,7 @@ async function initializeSchema(env) {
   // A mature database already has most columns. Read their names in one D1
   // round trip, avoiding dozens of failed ALTER requests on every cold start.
   // If introspection fails, run the original migration statements instead.
-  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens'];
+  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration'];
   const knownColumns = new Map();
   try {
     const results = await env.DB.batch(tables.map((table) => env.DB.prepare(`PRAGMA table_info(${table})`)));
@@ -360,7 +360,10 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE posts ADD COLUMN audio_title TEXT');
   await addColumn('ALTER TABLE posts ADD COLUMN audio_artist TEXT');
   await addColumn('ALTER TABLE posts ADD COLUMN audio_artwork_url TEXT');
-  await ensurePostAudio(env);
+  // Photo music: where the selected clip starts and how long it plays (15 s at most).
+  await addColumn('ALTER TABLE posts ADD COLUMN audio_start_at REAL NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE posts ADD COLUMN audio_duration REAL');
+  if (!knownColumns.has('post_audio_migration')) await ensurePostAudio(env);
   // Editor mix: how loud the clip's own sound and the added music play.
   await addColumn('ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1');
   await addColumn('ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1');
@@ -405,6 +408,7 @@ async function initializeSchema(env) {
     'ALTER TABLE stories ADD COLUMN music_volume REAL NOT NULL DEFAULT 1',
     'ALTER TABLE stories ADD COLUMN music_track_id TEXT',
     'ALTER TABLE stories ADD COLUMN music_start_at INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE stories ADD COLUMN music_duration REAL',
     'ALTER TABLE stories ADD COLUMN music_title TEXT',
     'ALTER TABLE stories ADD COLUMN music_artist TEXT',
     'ALTER TABLE stories ADD COLUMN music_cover_url TEXT',
@@ -690,7 +694,10 @@ async function requireProfileUser(request, env) {
 /* -------------------------------------------------------------------------- */
 
 const originOf = (request) => new URL(request.url).origin;
-const mediaUrl = (request, key) => (key ? `${originOf(request)}/media/${key}` : null);
+// Optional CDN origin in front of the Worker (env.MEDIA_CDN_URL). Media paths
+// keep the `/media/<key>` shape, so the same R2 object is served either way.
+const mediaOrigin = (request, env) => String(env?.MEDIA_CDN_URL ?? '').trim().replace(/\/+$/, '') || originOf(request);
+const mediaUrl = (request, key, env) => (key ? `${mediaOrigin(request, env)}/media/${key}` : null);
 
 /**
  * Where a provider picture may come from.
@@ -817,7 +824,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.editor_data, p.created_at,
+         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.editor_data, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
@@ -1048,14 +1055,14 @@ async function mapPosts(request, env, rows, viewerId) {
     const list = slidesByPost.get(slide.post_id) ?? [];
     list.push({
       image_key: slide.image_key,
-      image_url: mediaUrl(request, slide.image_key),
+      image_url: mediaUrl(request, slide.image_key, env),
       media_type: slide.media_type ?? 'image',
       poster_key: slide.poster_key ?? null,
-      poster_url: mediaUrl(request, slide.poster_key),
+      poster_url: mediaUrl(request, slide.poster_key, env),
       thumb_key: slide.thumb_key ?? null,
-      thumb_url: mediaUrl(request, slide.thumb_key),
+      thumb_url: mediaUrl(request, slide.thumb_key, env),
       preview_key: slide.preview_key ?? null,
-      preview_url: mediaUrl(request, slide.preview_key),
+      preview_url: mediaUrl(request, slide.preview_key, env),
     });
     slidesByPost.set(slide.post_id, list);
   }
@@ -1088,19 +1095,22 @@ async function mapPosts(request, env, rows, viewerId) {
     user_id: row.user_id,
     username: row.username,
     avatar_key: row.avatar_key ?? null,
-    avatar_url: mediaUrl(request, row.avatar_key),
+    avatar_url: mediaUrl(request, row.avatar_key, env),
     is_verified: Number(row.is_verified ?? 0),
     is_ai: Number(row.is_ai ?? 0),
     image_key: row.image_key,
-    image_url: mediaUrl(request, row.image_key),
+    image_url: mediaUrl(request, row.image_key, env),
     poster_key: row.poster_key ?? null,
-    poster_url: mediaUrl(request, row.poster_key),
+    poster_url: mediaUrl(request, row.poster_key, env),
     // The 320 px and 1080 px copies. Null on rows made before the engine, so
     // the app keeps using image_url for those.
     thumb_key: row.thumb_key ?? null,
-    thumb_url: mediaUrl(request, row.thumb_key),
+    thumb_url: mediaUrl(request, row.thumb_key, env),
     preview_key: row.preview_key ?? null,
-    preview_url: mediaUrl(request, row.preview_key),
+    preview_url: mediaUrl(request, row.preview_key, env),
+    // The smaller H.264 video copy (Data Saver), when one was stored.
+    low_key: row.low_key ?? null,
+    low_url: mediaUrl(request, row.low_key, env),
     media_type: row.media_type ?? 'image',
     // What the device measured and what it did to the file.
     media: {
@@ -1126,6 +1136,8 @@ async function mapPosts(request, env, rows, viewerId) {
       name: row.audio_title ?? '',
       artist: row.audio_artist ?? '',
       artwork_url: row.audio_artwork_url ?? null,
+      start_at: Number(row.audio_start_at ?? 0) || 0,
+      duration: row.audio_duration === null || row.audio_duration === undefined ? null : Number(row.audio_duration),
       video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
       music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
     } : null,
@@ -1415,6 +1427,9 @@ async function notify(request, env, userId, actorId, type, postId = null, extra 
  * adding a secret to confirm it reached the Worker.
  */
 async function health(_request, env) {
+  if (new URL(_request.url).searchParams.get('migration') === 'post-audio') {
+    return json(await one(env, 'SELECT pending - remaining AS backfilled, remaining FROM post_audio_migration WHERE version = 1'));
+  }
   return json({
     ok: true,
     service: 'esogram-api',
@@ -2873,7 +2888,8 @@ async function createPost(request, env) {
   // and must exist in R2 before the post is published.
   const thumbKey = String(body.thumb_key ?? '');
   const previewKey = String(body.preview_key ?? '');
-  for (const [label, key] of [['thumb', thumbKey], ['preview', previewKey]]) {
+  const lowKey = String(body.low_key ?? '');
+  for (const [label, key] of [['thumb', thumbKey], ['preview', previewKey], ['low', lowKey]]) {
     if (!key) continue;
     if (!key.startsWith(`post/${user.id}/`) || !(await env.FILES.head(key))) {
       throw new HttpError(400, `invalid_${label}`, 'Upload the media variants before publishing');
@@ -2932,6 +2948,14 @@ async function createPost(request, env) {
   const audioTrackId = String(audio?.id ?? '').trim().slice(0, 128) || null;
   const audioTitle = audioTrackId ? String(audio?.name ?? '').trim().slice(0, 160) : null;
   const audioArtist = audioTrackId ? String(audio?.artist ?? '').trim().slice(0, 160) : null;
+  // Photo music clip: start time and duration in seconds (15 s at most).
+  const audioStartAt = audioTrackId
+    ? Math.max(0, Number(audio?.startAt ?? audio?.start_at ?? audio?.startTime ?? 0) || 0)
+    : 0;
+  const rawAudioDuration = Number(audio?.duration ?? audio?.audio_duration);
+  const audioDuration = audioTrackId && Number.isFinite(rawAudioDuration) && rawAudioDuration > 0
+    ? Math.max(1, Math.min(15, rawAudioDuration))
+    : null;
   // Editor levels: 0 is a real value (muted), so only a missing field means 1.
   const level = (value) => {
     if (value === undefined || value === null || value === '') return 1;
@@ -2960,13 +2984,13 @@ async function createPost(request, env) {
   const editorDataJson = serializeEditorData(body.editor_data ?? body.editorData);
   const timestamp = now();
   const cover = env.DB.prepare(
-    `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, original_key, media_type,
+    `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, original_key, media_type,
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
-                        video_volume, music_volume,
+                        audio_start_at, audio_duration, video_volume, music_volume,
                         created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads, editor_data)
-     VALUES (${new Array(35).fill('?').join(',')})`,
+     VALUES (${new Array(38).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -2974,6 +2998,7 @@ async function createPost(request, env) {
     posterKey || null,
     thumbKey || null,
     previewKey || null,
+    lowKey || null,
     originalKey,
     mediaType,
     mediaMetadata?.mimeType ?? null,
@@ -2994,6 +3019,8 @@ async function createPost(request, env) {
     audioTitle,
     audioArtist,
     audioArtworkUrl,
+    audioStartAt,
+    audioDuration,
     videoVolume,
     musicVolume,
     timestamp,
@@ -3540,6 +3567,7 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
       ? {
           trackId: row.music_track_id,
           startAt: Number(row.music_start_at ?? 0),
+          duration: row.music_duration === null || row.music_duration === undefined ? null : Number(row.music_duration),
           title: row.music_title ?? null,
           artist: row.music_artist ?? null,
           coverUrl: row.music_cover_url ?? null,
@@ -3704,8 +3732,8 @@ async function reshareStory(request, env, params) {
   try {
     const mediaKey = await copy(original.media_key);
     const posterKey = await copy(original.poster_key);
-    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,shared_story_id,allow_reshare,photo_x,photo_y)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,'EVERYONE',original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',0,original.photo_scale,original.id,0,original.photo_x ?? null,original.photo_y ?? null);
+    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_duration,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,shared_story_id,allow_reshare,photo_x,photo_y)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_duration ?? null,original.music_title,original.music_artist,original.music_cover_url,original.background_color,'EVERYONE',original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',0,original.photo_scale,original.id,0,original.photo_x ?? null,original.photo_y ?? null);
   } catch (error) {
     await Promise.all(copied.map((key) => env.FILES.delete(key).catch(() => {})));
     throw error;
@@ -3737,8 +3765,8 @@ async function reshareArchivedStory(request, env, params) {
   try {
     const mediaKey = await copy(original.media_key);
     const posterKey = await copy(original.poster_key);
-    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,allow_reshare,photo_x,photo_y)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,original.audience,original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',original.save_to_archive,original.photo_scale,0,original.photo_x ?? null,original.photo_y ?? null);
+    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_duration,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,allow_reshare,photo_x,photo_y)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_duration ?? null,original.music_title,original.music_artist,original.music_cover_url,original.background_color,original.audience,original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',original.save_to_archive,original.photo_scale,0,original.photo_x ?? null,original.photo_y ?? null);
   } catch (error) {
     await Promise.all(copied.map((key) => env.FILES.delete(key).catch(() => {})));
     throw error;
@@ -3808,12 +3836,17 @@ async function createStory(request, env) {
   try { if (sharingSetting && JSON.parse(sharingSetting.value) === false) sharingAllowed = false; } catch { sharingAllowed = false; }
   const posterKey = String(body.poster_key ?? body.posterKey ?? '').trim() || null;
   const link = String(body.link_url ?? body.linkUrl ?? '').trim().slice(0, 500) || null;
+  const musicTrackId = String(music.trackId ?? music.track_id ?? '').slice(0, 120) || null;
+  const rawMusicDuration = Number(music.duration ?? music.music_duration);
+  const musicDuration = musicTrackId && Number.isFinite(rawMusicDuration) && rawMusicDuration > 0
+    ? Math.max(1, Math.min(15, rawMusicDuration))
+    : null;
   const insert = env.DB.prepare(
     `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
-       music_track_id, music_start_at, music_title, music_artist, music_cover_url, background_color, audience,
+       music_track_id, music_start_at, music_duration, music_title, music_artist, music_cover_url, background_color, audience,
        stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive, photo_scale, allow_reshare,
        video_volume, music_volume, photo_x, photo_y)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).bind(
     id,
     user.id,
@@ -3823,8 +3856,9 @@ async function createStory(request, env) {
     Math.max(1, Math.min(15, Number(body.duration ?? 5) || 5)),
     String(body.filter_id ?? body.filterId ?? '').slice(0, 40) || null,
     Number(body.filter_intensity ?? body.filterIntensity ?? 1) || 1,
-    String(music.trackId ?? music.track_id ?? '').slice(0, 120) || null,
+    musicTrackId,
     Number(music.startAt ?? music.start_at ?? 0) || 0,
+    musicDuration,
     String(music.title ?? '').slice(0, 120) || null,
     String(music.artist ?? '').slice(0, 120) || null,
     String(music.coverUrl ?? music.cover_url ?? '').slice(0, 500) || null,
@@ -4596,8 +4630,13 @@ async function upload(request, env) {
     throw new HttpError(400, 'missing_file', 'No file in the request');
   }
   const kind = String(form.get('kind') ?? 'post');
-  if (!['post', 'story', 'avatar', 'message'].includes(kind)) {
+  if (!['post', 'story', 'avatar', 'message', 'ai-character', 'ai-scheduled'].includes(kind)) {
     throw new HttpError(400, 'invalid_kind', 'Unknown upload kind');
+  }
+  // AI Character Studio media lives in its own public (or scheduled, private)
+  // namespace, so only studio staff may upload there.
+  if (kind === 'ai-character' || kind === 'ai-scheduled') {
+    await requireAiCharacterAdmin(request, env);
   }
   const type = file.type || 'application/octet-stream';
   // HEIC arrives only when the device could not convert it to WebP.
@@ -4618,7 +4657,7 @@ async function upload(request, env) {
   const ext = isAudio && subtype === 'mp4' ? 'm4a' : subtype;
   const key = `${kind}/${user.id}/${crypto.randomUUID()}.${ext}`;
   await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
-  return json({ key, url: `${originOf(request)}/media/${key}`, size: bytes.byteLength }, 201);
+  return json({ key, url: mediaUrl(request, key, env), size: bytes.byteLength }, 201);
 }
 
 async function setAvatar(request, env) {
@@ -4691,8 +4730,11 @@ async function serveMedia(request, env, params) {
     // them. Check all carousel slides as well as the first photo.
     const visible = await one(env, `SELECT 1 AS ok WHERE EXISTS (
       SELECT 1 FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1
-      WHERE p.media_key=? OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.media_keys) THEN p.media_keys ELSE '[]' END) item WHERE item.value=?)
-    )`, key, key);
+      WHERE p.media_key=? OR p.poster_key=? OR p.thumb_key=? OR p.preview_key=? OR p.low_key=?
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.media_keys) THEN p.media_keys ELSE '[]' END) item WHERE item.value=?)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.thumb_keys) THEN p.thumb_keys ELSE '[]' END) item WHERE item.value=?)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.preview_keys) THEN p.preview_keys ELSE '[]' END) item WHERE item.value=?)
+    )`, key, key, key, key, key, key, key, key);
     if (!visible) return new Response('Not found', { status: 404, headers: CORS });
   } else if (kind === 'ai' || kind === 'ai-character') {
     // A random key, like an avatar. The app draws the image with a plain <Image>,
@@ -4703,7 +4745,8 @@ async function serveMedia(request, env, params) {
     // token check and the extra queries and the first frame arrives sooner.
     const post = await one(
       env,
-      "SELECT p.id, p.user_id, COALESCE(p.audience, 'EVERYONE') AS audience, COALESCE(u.is_private, 0) AS author_private FROM posts p JOIN users u ON u.id = p.user_id WHERE (p.image_key = ? OR p.poster_key = ? OR p.thumb_key = ? OR p.preview_key = ?) AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')",
+      "SELECT p.id, p.user_id, COALESCE(p.audience, 'EVERYONE') AS audience, COALESCE(u.is_private, 0) AS author_private FROM posts p JOIN users u ON u.id = p.user_id WHERE (p.image_key = ? OR p.poster_key = ? OR p.thumb_key = ? OR p.preview_key = ? OR p.low_key = ?) AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')",
+      key,
       key,
       key,
       key,
@@ -4771,7 +4814,10 @@ async function serveMedia(request, env, params) {
   // hour; a story or a message stays private, with no stored copy.
   headers.set(
     'cache-control',
-    kind === 'avatar' ? 'public, max-age=86400' : kind === 'post' ? 'private, max-age=3600' : 'private, no-store'
+    kind === 'avatar' ? 'public, max-age=86400'
+      : kind === 'ai-character' ? 'public, max-age=31536000, immutable'
+        : kind === 'post' || kind === 'ai-scheduled' ? 'private, max-age=3600'
+          : 'private, no-store'
   );
   // HEAD asks for the headers only: a player probes the size before it streams.
   const body = request.method === 'HEAD' ? null : object.body;

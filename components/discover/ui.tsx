@@ -8,7 +8,8 @@
  */
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useExplorePalette } from '@/lib/exploreTheme';
 import { usePrivateStore } from '@/store/privateStore';
 import { useProfileStore } from '@/store/profileStore';

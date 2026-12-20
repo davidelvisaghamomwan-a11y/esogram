@@ -7,6 +7,7 @@ import { ActivityIndicator, Pressable, Share, StyleSheet, Text, View } from 'rea
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
 import { StoryMedia } from '@/components/story/StoryMedia';
+import { StorySoundtrack } from '@/components/story/StoryMusic';
 import { StoryProgress } from '@/components/story/StoryProgress';
 import { StoryStickerView } from '@/components/story/StoryStickerView';
 import { findBuiltIn } from '@/config/filters';
@@ -63,7 +64,12 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
   const focused = useIsFocused();
   const touchX = useRef<number | null>(null);
   const story = storyFromRow(stories[index]);
-  const duration = story.durationMs || 5000;
+  const isPhoto = story.kind === 'photo';
+  // A photo with music stays for its selected clip, up to 15 s (full song if shorter).
+  const photoMusicMs = isPhoto && story.music
+    ? Math.min(15_000, Math.max(1_000, (Number(story.music.duration) || 15) * 1000))
+    : 0;
+  const duration = photoMusicMs || story.durationMs || 5000;
   const next = useCallback(() => {
     if (index === stories.length - 1) close();
     else { setIndex(index + 1); setProgress(0); }
@@ -86,6 +92,12 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
     <SafeAreaView style={styles.screen}>
       <View style={styles.canvas} onLayout={({ nativeEvent }) => setFrame(nativeEvent.layout)}>
         <View style={[StyleSheet.absoluteFill, params && filterStyle(params)]}>
+          {story.music ? (
+            <StorySoundtrack key={story.id} trackId={story.music.id}
+              volume={story.musicVolume ?? 1} startTime={story.music.startTime}
+              loop={!isPhoto} duration={isPhoto ? duration / 1000 : undefined}
+              playing={focused && !paused && !sharing && !muted} />
+          ) : null}
           <StoryMedia key={story.id} story={story} paused={paused || !focused || sharing} muted={muted} volume={story.videoVolume ?? 1} />
         </View>
         {params && <FilterOverlay params={params} />}
@@ -120,7 +132,7 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
           <StoryProgress count={stories.length} index={index} progress={progress} />
           <View style={styles.row}>
             <Text style={[styles.label, { flex: 1 }]} numberOfLines={1}>{title} · @{username}</Text>
-            {story.video && <Pressable style={styles.button} onPress={() => setMuted(!muted)} accessibilityRole="button"
+            {(story.video || story.music) && <Pressable style={styles.button} onPress={() => setMuted(!muted)} accessibilityRole="button"
               accessibilityLabel={muted ? 'Turn sound on' : 'Mute sound'}>
               <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={22} color={STORY.text} />
             </Pressable>}

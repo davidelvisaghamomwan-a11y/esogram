@@ -23,7 +23,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -31,6 +30,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { GifSticker, type GifStickerTransform } from '@/components/giphy/GifSticker';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
@@ -387,6 +387,7 @@ export default function CreateReelScreen() {
           duration,
         },
       ]);
+      if (audioId && music?.id === audioId) useCreateStore.getState().setMusic(music);
       setRecording(false);
     } catch {
       show('Could not open your photos.');
@@ -458,6 +459,7 @@ export default function CreateReelScreen() {
           onCapture={(captured) => {
             setKind('reel');
             setMedia([{ ...captured, duration }]);
+            if (audioId && music?.id === audioId) useCreateStore.getState().setMusic(music);
             setRecording(false);
           }}
         />

@@ -23,7 +23,7 @@
  * back to the bundled sample feed, so the home page keeps working offline.
  */
 
-import { API_BASE_URL as API_BASE, isApiConfigured as isFeedApiConfigured } from './config';
+import { API_BASE_URL as API_BASE, MEDIA_CDN_URL, isApiConfigured as isFeedApiConfigured } from './config';
 import { loadSession } from './session';
 import { getMediaAuthHeaders, setMediaAuthToken } from './media-auth';
 
@@ -64,6 +64,8 @@ export type PostMediaItem = {
   url: MediaSource;
   /** Poster frame for a video. */
   thumbnail?: MediaSource;
+  /** Smaller H.264 copy used when Data Saver is on. */
+  lowUrl?: MediaSource;
   width?: number;
   height?: number;
   /** Seconds, videos only. */
@@ -76,6 +78,10 @@ export type PostAudio = {
   name: string;
   artist: string;
   artworkUrl?: string | null;
+  /** Where the selected clip starts in the song, in seconds. */
+  startTime?: number;
+  /** Selected clip length in seconds (15 s at most for a photo). */
+  duration?: number;
   /** 0 to 1: the clip's own sound level. */
   videoVolume?: number;
   /** 0 to 1: the added soundtrack level. */
@@ -171,6 +177,8 @@ export type PostRow = {
     name: string;
     artist: string;
     artwork_url?: string | null;
+    start_at?: number | null;
+    duration?: number | null;
     video_volume?: number | null;
     music_volume?: number | null;
   } | null;
@@ -202,6 +210,9 @@ export type PostRow = {
   /** 1080 px copy of a photo. */
   preview_key?: string | null;
   preview_url?: string | null;
+  /** Smaller H.264 video copy (Data Saver). */
+  low_key?: string | null;
+  low_url?: string | null;
   /** What the device measured and did to the file. */
   media?: {
     mime_type?: string | null;
@@ -269,7 +280,8 @@ function mediaUrl(key: string | null | undefined): string {
   if (!key || typeof key !== 'string') return '';
   // Already a URL: http(s) from R2, or a device URI (blob:, data:, file:).
   if (ABSOLUTE_URI.test(key)) return key;
-  return `${API_BASE}/media/${key.replace(/^\/+/, '')}`;
+  // The CDN in front of the Worker serves the same /media/<key> paths.
+  return `${MEDIA_CDN_URL || API_BASE}/media/${key.replace(/^\/+/, '')}`;
 }
 
 function splitTags(raw: string | null): string[] {
@@ -319,7 +331,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     },
     // Text-only character posts have no media; stored slides form a carousel.
     media: row.media_type === 'text' ? [] : [
-      { id: `${row.id}-media-0`, type, url, thumbnail, width, height },
+      { id: `${row.id}-media-0`, type, url, thumbnail, lowUrl: row.low_url || mediaUrl(row.low_key) || undefined, width, height },
       ...(Array.isArray(row.carousel) ? row.carousel : []).filter((slide) => slide && typeof slide === 'object').map((slide, index) => {
         const slideType: PostMediaKind = slide.media_type === 'video' ? 'video' : 'image';
         const slidePoster = slide.poster_url || mediaUrl(slide.poster_key) || undefined;
@@ -352,6 +364,11 @@ export function feedPostFromRow(row: PostRow): FeedPost {
           name: row.audio.name,
           artist: row.audio.artist,
           artworkUrl: row.audio.artwork_url ?? null,
+          startTime: Number(row.audio.start_at ?? 0) || 0,
+          duration:
+            row.audio.duration === null || row.audio.duration === undefined
+              ? undefined
+              : Number(row.audio.duration),
           videoVolume: row.audio.video_volume ?? 1,
           musicVolume: row.audio.music_volume ?? 1,
         }
@@ -521,8 +538,9 @@ export function toImageSource(media: MediaSource | null | undefined) {
   // Bundled asset: pass straight through (Image accepts both forms).
   if (typeof media !== 'string') return media;
   if (ABSOLUTE_URI.test(media)) {
-    const workerMediaPrefix = `${API_BASE.replace(/\/+$/, '')}/media/`;
-    const headers = media.startsWith(workerMediaPrefix) ? getMediaAuthHeaders() : undefined;
+    const mediaPrefixes = [`${API_BASE.replace(/\/+$/, '')}/media/`];
+    if (MEDIA_CDN_URL) mediaPrefixes.push(`${MEDIA_CDN_URL}/media/`);
+    const headers = mediaPrefixes.some((prefix) => prefix.length > 1 && media.startsWith(prefix)) ? getMediaAuthHeaders() : undefined;
     return { uri: media, headers };
   }
   const url = mediaUrl(media);

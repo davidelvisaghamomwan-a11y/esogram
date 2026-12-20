@@ -9,7 +9,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useCreateStore } from '@/store/createStore';
@@ -19,6 +20,7 @@ import { MUSIC_CATEGORIES, type MusicCategory } from '@/lib/musicDiscovery';
 import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks, type AudiusTrack } from '@/lib/audius';
 import { goBack } from '@/utils/navigation';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
+import { photoMusicSelection } from '@/lib/media/photoMusic';
 
 const PAGE_SIZE = 25;
 type Row = {
@@ -46,6 +48,10 @@ export default function AddMusicScreen() {
   const theme = useTheme();
   const selected = useCreateStore((state) => state.music);
   const setMusic = useCreateStore((state) => state.setMusic);
+  const kind = useCreateStore((state) => state.kind);
+  const draftMedia = useCreateStore((state) => state.media);
+  // Photo posts play a 15 s clip at most; reels keep their own clip lengths.
+  const isPhotoDraft = draftMedia.length > 0 ? draftMedia.every((item) => item.type === 'image') : kind === 'post';
   const [query, setQuery] = useState('');
   const [pendingTrack, setPendingTrack] = useState<Row | null>(null);
   const [clipLength, setClipLength] = useState<number>(selected?.duration ?? 15);
@@ -115,6 +121,14 @@ export default function AddMusicScreen() {
     };
   }, [category, fetchPage, query]);
 
+  // A saved photo post music choice older than 15 s becomes a full 15 s clip.
+  useEffect(() => {
+    if (!isPhotoDraft || !selected) return;
+    const window = photoMusicSelection(selected.trackDuration, selected.startTime);
+    setClipLength(window.duration);
+    setStartTime(String(window.startTime));
+  }, [isPhotoDraft, selected]);
+
   // Invalidate pending catalogue requests on unmount. Do not call player.pause()
   // here: useVideoPlayer releases the native player itself, and a pause on the
   // released shared object crashes Android after a track is chosen.
@@ -138,11 +152,31 @@ export default function AddMusicScreen() {
 
   const chooseTrack = (row: Row) => {
     setPendingTrack(row);
+    if (isPhotoDraft) {
+      const window = photoMusicSelection(row.duration, 0);
+      setClipLength(window.duration);
+      setStartTime(String(window.startTime));
+      return;
+    }
     setClipLength(Math.max(1, Math.min(15, Math.floor(row.duration))));
     setStartTime('0');
   };
 
   const applyTrack = (row: Row) => {
+    if (isPhotoDraft) {
+      const window = photoMusicSelection(row.duration, Number(startTime) || 0);
+      setMusic({
+        id: row.id,
+        title: row.title,
+        artist: row.artist,
+        previewUrl: row.previewUrl,
+        startTime: window.startTime,
+        duration: window.duration,
+        trackDuration: row.duration,
+      });
+      goBack('/create/caption');
+      return;
+    }
     const start = Math.max(0, Math.min(
       Math.floor(Number(startTime) || 0),
       Math.max(0, row.duration - clipLength),
@@ -160,16 +194,20 @@ export default function AddMusicScreen() {
     goBack('/create/caption');
   };
 
+  const selectedWindow = selected ? photoMusicSelection(selected.trackDuration, selected.startTime) : null;
   const currentSelection = pendingTrack ?? (selected ? {
     ...selected,
     artworkUrl: null,
     previewUrl: selected.previewUrl ?? null,
+    startTime: selectedWindow?.startTime ?? selected.startTime ?? 0,
     duration: selected.trackDuration ?? selected.duration ?? 15,
   } : null);
   const clipOptions = pendingTrack
-    ? ([5, 10, 15, 30].filter((seconds) => seconds <= pendingTrack.duration).length
-      ? [5, 10, 15, 30].filter((seconds) => seconds <= pendingTrack.duration)
-      : [Math.max(1, Math.floor(pendingTrack.duration))])
+    ? isPhotoDraft
+      ? [photoMusicSelection(pendingTrack.duration, 0).duration]
+      : ([5, 10, 15, 30].filter((seconds) => seconds <= pendingTrack.duration).length
+        ? [5, 10, 15, 30].filter((seconds) => seconds <= pendingTrack.duration)
+        : [Math.max(1, Math.floor(pendingTrack.duration))])
     : [];
 
   return (
@@ -310,8 +348,12 @@ export default function AddMusicScreen() {
         ) : null}
         {pendingTrack ? (
           <View style={[styles.trimPanel, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={[styles.trimTitle, { color: theme.text }]}>Edit music clip</Text>
-            <Text style={[styles.trimLabel, { color: theme.textMuted }]}>Clip length</Text>
+            <Text style={[styles.trimTitle, { color: theme.text }]}>
+              {isPhotoDraft ? 'Edit photo music (15s max)' : 'Edit music clip'}
+            </Text>
+            <Text style={[styles.trimLabel, { color: theme.textMuted }]}>
+              {isPhotoDraft ? 'Clip length (15s max, full song if shorter)' : 'Clip length'}
+            </Text>
             <View style={styles.trimChips}>
               {clipOptions.map((seconds) => {
                 const active = clipLength === seconds;
@@ -334,7 +376,10 @@ export default function AddMusicScreen() {
               onChangeText={setStartTime}
               onEndEditing={() => {
                 if (pendingTrack?.previewUrl && previewWanted && playingId === pendingTrack.id) {
-                  previewPlay({ id: pendingTrack.id, title: pendingTrack.title, artist: pendingTrack.artist, url: pendingTrack.previewUrl, startAt: Math.max(0, Number(startTime) || 0) });
+                  const startAt = isPhotoDraft
+                    ? photoMusicSelection(pendingTrack.duration, Number(startTime) || 0).startTime
+                    : Math.max(0, Number(startTime) || 0);
+                  previewPlay({ id: pendingTrack.id, title: pendingTrack.title, artist: pendingTrack.artist, url: pendingTrack.previewUrl, startAt });
                 }
               }}
               keyboardType="number-pad"
@@ -347,7 +392,11 @@ export default function AddMusicScreen() {
               Choose a segment from 0 to {Math.max(0, Math.floor(pendingTrack.duration - clipLength))} seconds.
             </Text>
             <Text style={[styles.trimHint, { color: theme.textMuted }]}>
-              This selected segment is mixed into the final exported Reel.
+              {isPhotoDraft
+                ? pendingTrack.duration <= 15
+                  ? `This song is ${Math.round(clipLength * 10) / 10}s long, so the full song plays on the photo post.`
+                  : 'This 15s clip plays on the photo post. Set the start time to pick any 15s part of the song.'
+                : 'This selected segment is mixed into the final exported Reel.'}
             </Text>
           </View>
         ) : null}

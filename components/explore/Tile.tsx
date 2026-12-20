@@ -9,7 +9,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
-import { Animated, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Image, StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { toImageSource } from '@/lib/feed';
 import { formatViews, type ExploreTile } from '@/lib/exploreData';
 import { useExplorePalette } from '@/lib/exploreTheme';

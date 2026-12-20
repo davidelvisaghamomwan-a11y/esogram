@@ -8,7 +8,6 @@ import {
   Image,
   Modal,
   Platform,
-  Pressable,
   RefreshControl,
   ScrollView,
   Share,
@@ -17,6 +16,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useFonts } from 'expo-font';
 import { fonts2026, fonts2026Assets } from '@/src/theme/fonts2026';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -70,6 +70,7 @@ import { readAndroidHomePreview, registerAndroidHomeRefresh } from '@/lib/androi
 import { mergeHomeCharacterPosts } from '@/lib/homeCharacterFeed';
 import { nextFeedImageUris, nextFeedVideoToPrepare } from '@/lib/media/feedPlayback';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
+import { shouldRefreshHomeAfterBackground } from '@/lib/homeRefreshPolicy';
 import { useFeedStore } from '@/store/feedStore';
 import { useStaffStore } from '@/store/staffStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
@@ -286,6 +287,15 @@ const Home = () => {
   const [newHashtagPosts, setNewHashtagPosts] = useState(0);
   const queuedHome = useRef(null);
   const [newHomeCount, setNewHomeCount] = useState(0);
+  // Cold start refreshes to the latest page at the top. A background pause of
+  // 60+ seconds refreshes the same way; a shorter pause keeps the scroll.
+  const coldStartRefresh = useRef(true);
+  const resumeRefreshDue = useRef(false);
+  const backgroundedAt = useRef(null);
+  const homeFocused = useRef(false);
+  const feedViewReadyRef = useRef(feedViewReady);
+  feedViewReadyRef.current = feedViewReady;
+  const refreshHomeOnResume = useRef(() => {});
 
   useEffect(() => { seenHashtagPosts.current = null; setNewHashtagPosts(0); }, [me]);
   useEffect(() => {
@@ -364,7 +374,15 @@ const Home = () => {
     setNewHomeCount(0);
   }, [feedView]);
 
-  const loadFirstPage = useCallback(async () => {
+  const scrollHomeToTop = useCallback(() => {
+    queuedHome.current = null;
+    setNewHomeCount(0);
+    homeScrollOffset.current = 0;
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, []);
+
+  const loadFirstPage = useCallback(async (options) => {
+    const forceLatest = options?.forceLatest === true;
     const generation = ++feedGeneration.current;
     let networkDone = false;
     const isCurrent = () => {
@@ -419,13 +437,14 @@ const Home = () => {
         const previousIds = new Set(previous.map((post) => post.id));
         const anchor = filtered.findIndex((post) => post.id === currentViewportPost.current);
         const incoming = anchor > 0 ? filtered.slice(0, anchor).filter((post) => !previousIds.has(post.id)).length : 0;
-        if (Platform.OS !== 'web' && visibleIndex > 0 && incoming > 0) {
+        if (!forceLatest && Platform.OS !== 'web' && visibleIndex > 0 && incoming > 0) {
           queuedHome.current = filtered;
           setNewHomeCount(incoming);
         } else {
           queuedHome.current = null;
           setNewHomeCount(0);
           setPosts(filtered);
+          if (forceLatest) scrollHomeToTop();
         }
       } else {
         setPosts((current) => current.length ? current : filtered);
@@ -447,13 +466,31 @@ const Home = () => {
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [feedView, hiddenPostIds, me, suggestionOwnerId, showNote]);
+  }, [feedView, hiddenPostIds, me, suggestionOwnerId, scrollHomeToTop, showNote]);
+
+  // Refresh every Home section after a 60+ second background pause. The main
+  // focus effect below reloads AI posts itself when Home regains focus.
+  const refreshHomeSections = useCallback((includeAi) => {
+    scrollHomeToTop();
+    setSuggestedRefresh((value) => value + 1);
+    void loadFirstPage({ forceLatest: true });
+    if (includeAi) void loadAiFirstPage();
+    void useSuggestedStore.getState().refreshSuggested(true).catch(() => {});
+    void useReelsStore.getState().refresh().catch(() => {});
+  }, [loadAiFirstPage, loadFirstPage, scrollHomeToTop]);
+  refreshHomeOnResume.current = () => refreshHomeSections(true);
 
   // Tabs keep Home mounted while users open the post composer. Refresh
   // whenever Home regains focus so newly published D1 posts appear immediately.
+  // A cold start forces the latest page at the top. A resume after 60+ seconds
+  // in the background does the same; under 60 seconds does nothing, so the
+  // loaded posts and scroll position stay as they were.
   useFocusEffect(
     useCallback(() => {
-      if (!feedViewReady) return;
+      homeFocused.current = true;
+      if (!feedViewReady) {
+        return () => { homeFocused.current = false; };
+      }
       if (shouldPreserveHomeFeed()) {
         // Back from a suggested reel: keep the loaded posts and the scroll
         // position. Only the suggested reels get a new order.
@@ -462,20 +499,41 @@ const Home = () => {
         if (offset > 0) {
           requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset, animated: false }));
         }
+      } else if (resumeRefreshDue.current) {
+        resumeRefreshDue.current = false;
+        coldStartRefresh.current = false;
+        refreshHomeSections(false);
       } else {
-        void loadFirstPage();
+        const coldStart = coldStartRefresh.current;
+        coldStartRefresh.current = false;
+        void loadFirstPage(coldStart ? { forceLatest: true } : undefined);
       }
-      let wasActive = AppState.currentState === 'active';
-      const resumed = Platform.OS === 'web' ? null : AppState.addEventListener('change', (state) => {
-        if (state === 'active' && !wasActive) void loadFirstPage();
-        wasActive = state === 'active';
-      });
       return () => {
-        resumed?.remove();
+        homeFocused.current = false;
         feedGeneration.current += 1;
       };
-    }, [feedViewReady, loadFirstPage])
+    }, [feedViewReady, loadFirstPage, refreshHomeSections])
   );
+
+  // Track background time while Home is mounted. Only a pause of 60 seconds
+  // or more refreshes Home; a shorter pause keeps the current feed and scroll.
+  useEffect(() => {
+    let previous = AppState.currentState ?? 'active';
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background' && previous !== 'background') {
+        backgroundedAt.current = Date.now();
+      } else if (state === 'active' && previous !== 'active') {
+        const since = backgroundedAt.current;
+        backgroundedAt.current = null;
+        if (shouldRefreshHomeAfterBackground(since, Date.now())) {
+          if (homeFocused.current && feedViewReadyRef.current) refreshHomeOnResume.current();
+          else resumeRefreshDue.current = true;
+        }
+      }
+      previous = state;
+    });
+    return () => subscription.remove();
+  }, []);
 
   // Android uses the scheduled refresh and its Data and storage toggle.
   // Preserve the existing cache refresh on other platforms.
@@ -889,7 +947,7 @@ const Home = () => {
       {!desktopWeb ? <View
         style={[
           styles.header,
-          { borderBottomColor: theme.border, paddingHorizontal: gutter, backgroundColor: theme.background },
+          { borderBottomColor: theme.border, backgroundColor: theme.background },
         ]}>
         <Pressable
           onPress={() => setFeedMenuOpen(true)}
@@ -1213,6 +1271,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: 56,
+    paddingHorizontal: 16,
     paddingVertical: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
@@ -1221,11 +1281,12 @@ const styles = StyleSheet.create({
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
     flexShrink: 1,
   },
   feedTitle: {
-    fontSize: 27,
+    fontSize: 24,
+    lineHeight: 29,
     fontWeight: '800',
     fontStyle: 'italic',
     letterSpacing: -1.15,
@@ -1250,11 +1311,11 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
     minHeight: TOUCH_TARGET,
-    gap: 4,
-    marginRight: 8,
+    gap: 6,
   },
-  // Every header control is at least 48 x 48 for a comfortable tap.
+  // Heart and message icons use the same 48dp box and 28dp glyph, centred.
   iconButton: {
     width: TOUCH_TARGET,
     height: TOUCH_TARGET,

@@ -9,7 +9,8 @@
  * the picker for the current mode (Story by default), with the preview updated.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PickerCamera } from '@/components/media-picker/PickerCamera';
 import { PICKER_CONFIG } from '@/lib/mediaPickerData';

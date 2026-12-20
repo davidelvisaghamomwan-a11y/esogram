@@ -183,6 +183,13 @@ export function storyFromRow(row: StoryFeedRow): Story {
     row.music && typeof row.music === 'object'
       ? (row.music as { trackId?: string; title?: string; artist?: string; startTime?: number; startAt?: number; duration?: number })
       : null;
+  const savedDuration = Math.max(1, Number(row.duration ?? 5) || 5);
+  const musicSeconds = Number(music?.duration);
+  // A photo with music stays for its selected clip, never more than 15 s.
+  const durationSeconds =
+    kind === 'photo' && Number.isFinite(musicSeconds) && musicSeconds > 0
+      ? Math.max(1, Math.min(15, musicSeconds))
+      : savedDuration;
   return {
     id: row.id,
     remoteId: row.id,
@@ -196,7 +203,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
     video: isVideo ? row.media_url ?? undefined : undefined,
     text: kind === 'text' ? row.caption ?? undefined : undefined,
     background: row.background_color,
-    durationMs: Math.max(1000, Number(row.duration ?? 5) * 1000),
+    durationMs: Math.max(1000, durationSeconds * 1000),
     createdAt: row.created_at,
     audience: row.audience === 'CLOSE_FRIENDS' ? 'close_friends' : 'everyone',
     caption: row.caption ?? undefined,
@@ -375,7 +382,12 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     media_key: mediaKey,
     save_to_archive: Boolean(story.archived),
     allow_reshare: Boolean(story.allowReshare),
-    duration: Math.max(1, Math.round((story.durationMs ?? 5000) / 1000)),
+    duration:
+      story.kind === 'video' || story.kind === 'boomerang'
+        ? Math.max(1, Math.round((story.durationMs ?? 5000) / 1000))
+        : story.music?.duration
+          ? Math.max(1, Math.min(15, story.music.duration))
+          : Math.max(1, Math.round((story.durationMs ?? 5000) / 1000)),
     filter_id: story.filter ?? null,
     filter_intensity: story.filterIntensity ?? 1,
     photo_scale: story.photoScale,
@@ -390,7 +402,19 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     text_layers: story.texts ?? [],
     drawings: story.drawings ?? [],
     caption: story.caption ?? story.text ?? null,
-    music: story.music ? { trackId: story.music.id, title: story.music.title, artist: story.music.artist, startTime: story.music.startTime ?? 0, startAt: story.music.startTime ?? 0, duration: story.music.duration ?? Math.max(1, story.durationMs / 1000) } : null,
+    music: story.music
+      ? {
+          trackId: story.music.id,
+          title: story.music.title,
+          artist: story.music.artist,
+          startTime: story.music.startTime ?? 0,
+          startAt: story.music.startTime ?? 0,
+          duration: Math.max(
+            1,
+            Math.min(15, story.music.duration ?? (isVideo ? story.durationMs / 1000 : 15))
+          ),
+        }
+      : null,
     video_volume: story.videoVolume,
     music_volume: story.musicVolume,
   });

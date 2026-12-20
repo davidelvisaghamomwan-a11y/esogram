@@ -1,5 +1,5 @@
 import { createPost, type PostAudience } from '@/lib/api';
-import { optimizeMedia, DEFAULT_QUALITY } from '@/lib/media';
+import { optimizeMedia, makeLowQualityVideo, DEFAULT_QUALITY } from '@/lib/media';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import AudioMixer from '@esogram/audio-mixer';
@@ -115,6 +115,18 @@ export async function publishVideoReel(input: {
     signal: input.signal,
     onProgress: (value) => input.onProgress(Math.round(40 + value * 48), 'Uploading video'),
   });
+  // A smaller H.264 copy is encoded and uploaded beside the poster in the
+  // background of this publish. A failure only drops the second quality.
+  input.onProgress(88, 'Preparing video qualities');
+  const lowTask = (async (): Promise<string | null> => {
+    try {
+      const low = await makeLowQualityVideo(uploadInput, { signal: input.signal });
+      if (!low) return null;
+      return (await uploadMedia(low, { signal: input.signal })).key;
+    } catch {
+      return null;
+    }
+  })();
   const poster = input.cover
     ? { uri: input.cover, kind: 'image' as const, fileName: 'reel-cover.jpg', mimeType: 'image/jpeg', width: 0, height: 0, fileSize: null, durationMs: null }
     : optimized.poster;
@@ -127,6 +139,7 @@ export async function publishVideoReel(input: {
       if (input.cover || input.signal.aborted) throw error;
     }
   }
+  const lowKey = await lowTask;
   if (input.signal.aborted) throw new Error('cancelled');
   input.onPublish();
   input.onProgress(95, 'Publishing reel');
@@ -135,6 +148,7 @@ export async function publishVideoReel(input: {
     mediaUrl: video.url,
     mediaType: 'video',
     posterKey,
+    lowKey,
     mediaMetadata: optimized.metadata,
     caption: input.caption.trim(),
     locationId: input.locationId,
