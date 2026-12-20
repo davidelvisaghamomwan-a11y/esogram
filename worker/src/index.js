@@ -5409,25 +5409,15 @@ async function giftSend(request, env) {
   const receiver = receiverId
     ? await one(env, 'SELECT username FROM users WHERE id = ?', receiverId)
     : null;
-  await run(
-    env,
-    `INSERT INTO gift_sends
+  if (liveId && receiverId) await coinsFor(env, receiverId);
+
+  const statements = [
+    env.DB.prepare(`INSERT INTO gift_sends
       (id, sender_id, receiver_id, receiver_username, gift_id, gift_name, gift_emoji, coins, thread_id, live_id, post_id, message, status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?)`,
-    id,
-    user.id,
-    receiverId,
-    receiver?.username ?? null,
-    giftId,
-    gift.name,
-    gift.emoji,
-    gift.coins,
-    threadId,
-    liveId,
-    postId,
-    body.message ? String(body.message).slice(0, 200) : null,
-    createdAt
-  );
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?)`)
+      .bind(id, user.id, receiverId, receiver?.username ?? null, giftId, gift.name, gift.emoji,
+        gift.coins, threadId, liveId, postId, body.message ? String(body.message).slice(0, 200) : null, createdAt),
+  ];
 
   // Reel gifts create a separate USD creator-earnings ledger entry.
   // 1 coin = $0.01 and creators receive 70%; AdMob reward points never enter this wallet.
@@ -5435,36 +5425,32 @@ async function giftSend(request, env) {
     const creatorCents = Math.floor(gift.coins * 0.7);
     const platformCents = gift.coins - creatorCents;
     const availableAt = new Date(Date.parse(createdAt) + 7 * 24 * 60 * 60 * 1000).toISOString();
-    await run(
-      env,
-      "INSERT OR IGNORE INTO creator_earnings (id,creator_id,gift_send_id,post_id,coins,gross_usd_cents,creator_usd_cents,platform_fee_usd_cents,status,available_at,created_at) VALUES (?,?,?,?,?,?,?,?, 'pending',?,?)",
-      crypto.randomUUID(), receiverId, id, postId, gift.coins, gift.coins, creatorCents, platformCents, availableAt, createdAt
-    );
+    statements.push(env.DB.prepare(
+      "INSERT OR IGNORE INTO creator_earnings (id,creator_id,gift_send_id,post_id,coins,gross_usd_cents,creator_usd_cents,platform_fee_usd_cents,status,available_at,created_at) VALUES (?,?,?,?,?,?,?,?, 'pending',?,?)"
+    ).bind(crypto.randomUUID(), receiverId, id, postId, gift.coins, gift.coins, creatorCents, platformCents, availableAt, createdAt));
   }
 
   if (liveId) {
-    await run(
-      env,
-      'INSERT INTO live_gifts (id, live_id, sender_id, gift_id, gift_name, gift_emoji, coins, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      id,
-      liveId,
-      user.id,
-      giftId,
-      gift.name,
-      gift.emoji,
-      gift.coins,
-      createdAt
-    );
+    statements.push(env.DB.prepare(
+      'INSERT INTO live_gifts (id, live_id, sender_id, gift_id, gift_name, gift_emoji, coins, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).bind(id, liveId, user.id, giftId, gift.name, gift.emoji, gift.coins, createdAt));
     if (receiverId && hostShare > 0) {
-      await run(
-        env,
-        'UPDATE user_coins SET balance = balance + ?, total_earned = total_earned + ?, updated_at = ? WHERE user_id = ?',
-        hostShare,
-        hostShare,
-        createdAt,
-        receiverId
-      );
+      statements.push(env.DB.prepare(
+        'UPDATE user_coins SET balance = balance + ?, total_earned = total_earned + ?, updated_at = ? WHERE user_id = ?'
+      ).bind(hostShare, hostShare, createdAt, receiverId));
     }
+  }
+
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    // The coin debit happened before the write batch; restore it if any gift or
+    // creator-ledger write fails so the sender never pays for a missing gift.
+    await run(env,
+      'UPDATE user_coins SET balance = balance + ?, total_spent = MAX(0, total_spent - ?), updated_at = ? WHERE user_id = ?',
+      gift.coins, gift.coins, now(), user.id
+    );
+    throw error;
   }
 
   const wallet = await one(env, 'SELECT balance FROM user_coins WHERE user_id = ?', user.id);
