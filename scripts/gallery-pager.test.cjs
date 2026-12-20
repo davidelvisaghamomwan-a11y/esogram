@@ -127,3 +127,44 @@ async function main() {
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });
+
+// Verify the query options passed to MediaStore and the limited-access route.
+const queryCode = ts.transpileModule(fs.readFileSync('src/lib/galleryLibrary.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText;
+const queryModule = { exports: {} };
+const queries = [];
+const platform = { OS: 'android' };
+const sorts = { addedTime: 'addedTime', default: 'default', modificationTime: 'modificationTime', creationTime: 'creationTime' };
+let settingsOpened = 0;
+let reselectFailed = false;
+let reselected;
+new Function('module', 'exports', 'require', queryCode)(queryModule, queryModule.exports, (name) =>
+  name === 'react-native'
+    ? { Platform: platform, Linking: { openSettings: async () => { settingsOpened++; } } }
+    : { SortBy: sorts, getAssetsAsync: async (opts) => { queries.push(opts); }, presentPermissionsPickerAsync: async (types) => {
+      if (reselectFailed) throw new Error('Unavailable');
+      reselected = types;
+    } });
+void (async () => {
+  const { getGalleryAssets, manageGalleryAccess } = queryModule.exports;
+  await getGalleryAssets({ first: 100 });
+  assert.deepEqual(queries[0], {
+    first: 100, mediaType: ['photo', 'video'],
+    sortBy: [['addedTime', false], ['modificationTime', false], ['default', false]],
+  });
+  await getGalleryAssets({ first: 100, after: '100', album: 'downloads' });
+  assert.equal(queries[1].after, '100');
+  assert.equal(queries[1].album, 'downloads');
+  delete sorts.addedTime;
+  await getGalleryAssets({ first: 100 });
+  assert.deepEqual(queries[2].sortBy, [['modificationTime', false], ['default', false]]);
+  platform.OS = 'ios';
+  await getGalleryAssets({ first: 100 });
+  assert.deepEqual(queries[3].sortBy, [['creationTime', false]]);
+  await manageGalleryAccess();
+  assert.deepEqual(reselected, ['photo', 'video']);
+  reselectFailed = true;
+  await manageGalleryAccess();
+  assert.equal(settingsOpened, 1);
+})().catch((error) => { console.error(error); process.exitCode = 1; });

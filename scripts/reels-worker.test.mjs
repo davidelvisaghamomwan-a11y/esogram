@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8').replace(/^import .*?;\n/gm, '');
-source = 'const AI_CHARACTER_SCHEMA = [];\n' + source;
+source = `import { hasReusableEdits, parseReusableEditorTemplate } from ${JSON.stringify(new URL('../lib/media/reusableEditorTemplate.js', import.meta.url).href)};\nconst AI_CHARACTER_SCHEMA = [];\n` + source;
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
@@ -14,9 +14,12 @@ const db = new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
 db.exec(`
   ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0;
+  ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE';
   ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1;
   ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1;
+  ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE posts ADD COLUMN editor_data TEXT;
   INSERT INTO users (id, username, email, is_private, created_at) VALUES
     ('public', 'public', 'public@example.test', 0, '2026-01-01'),
     ('private', 'private', 'private@example.test', 1, '2026-01-01'),
@@ -89,6 +92,7 @@ db.exec(`
   INSERT INTO users (id, username, display_name, email, avatar_key, is_verified, is_private, created_at) VALUES
     ('tag-id', 'tagged_person', 'Tagged Person', 'tagged@example.test', 'avatars/tagged.jpg', 1, 0, '2026-01-01');
   UPDATE posts SET audio_track_id = 'track-1', audio_title = 'Proposal - SNL', audio_artist = 'eo' WHERE id = 'video';
+  UPDATE posts SET editor_data = '{"template_v1":{"version":1,"slots":[{"kind":"video","filter":"Paris"}]}}' WHERE id = 'video';
   INSERT INTO post_tags (id, post_id, user_id, tagged_by, x, y, status, created_at, tag_time, tag_track) VALUES
     ('tag-1', 'video', 'tag-id', 'public', 0.25, 0.6, 'approved', '2026-01-05T03:00:00Z', 1.5, '[{"t":1.5,"x":0.25,"y":0.6}]');
   INSERT INTO comments (id, post_id, user_id, body, created_at) VALUES
@@ -103,6 +107,7 @@ assert.equal(rich.has_music, true);
 assert.equal(rich.audio_id, 'track-1');
 assert.equal(rich.audio_name, 'Proposal - SNL');
 assert.equal(rich.audio_artist, 'eo');
+assert.equal(rich.has_editor_template, true);
 assert.equal(rich.tagged_users.length, 1);
 assert.deepEqual(rich.tagged_users[0], {
   user_id: 'tag-id',
@@ -161,10 +166,8 @@ assert.equal(postedRow.tagged_users[0].is_verified, true);
 // Audio detail and sound reuse must enforce the same visibility as Reels.
 // Reset the earlier rich-row fixture: this section checks the legacy video with no credit.
 db.exec("UPDATE posts SET audio_track_id = NULL, audio_title = NULL, audio_artist = NULL WHERE id = 'video'");
-db.exec(`ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0;
+db.exec(`
   ALTER TABLE posts ADD COLUMN allow_downloads INTEGER NOT NULL DEFAULT 1;
-  ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0;
-  ALTER TABLE posts ADD COLUMN editor_data TEXT;
   INSERT INTO posts (id,user_id,image_key,media_type,created_at,audio_track_id,audio_title,audio_artist)
   VALUES ('photo-music','public','post/public/song.jpg','image','2026-01-05','song','Song name','Artist');`);
 await ensurePostAudio({ DB: { prepare: (sql) => sql, batch: (sql) => sql.forEach(statement => db.exec(statement)) } });

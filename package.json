@@ -3,7 +3,7 @@
   "main": "index.js",
   "version": "1.0.0",
   "scripts": {
-    "postinstall": "node scripts/copy-tiktok-fonts.mjs && node scripts/android/patch-expo-video-media3.mjs",
+    "postinstall": "node scripts/copy-tiktok-fonts.mjs && node scripts/android/patch-expo-video-media3.mjs && node scripts/android/patch-expo-gallery-sort.mjs",
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",
@@ -19,6 +19,7 @@
   "dependencies": {
     "@config-plugins/react-native-webrtc": "13.0.0",
     "@esogram/audio-mixer": "file:modules/esogram-audio-mixer",
+    "@esogram/inmobi": "file:modules/esogram-inmobi",
     "@esogram/theme": "file:modules/esogram-theme",
     "@expo-google-fonts/caveat": "^0.4.2",
     "@expo-google-fonts/dm-mono": "^0.4.2",
@@ -98,8 +99,8 @@
     "react-native-webrtc": "124.0.6",
     "react-native-worklets": "0.5.1",
     "socket.io-client": "^4.8.4",
-    "zustand": "^5.0.8",
-    "@esogram/inmobi": "file:modules/esogram-inmobi"
+    "unicode-segmenter": "0.17.3",
+    "zustand": "^5.0.8"
   },
   "devDependencies": {
     "@types/qrcode": "^1.5.6",
@@ -113,7 +114,8 @@
     "autolinking": {
       "android": {
         "buildFromSource": [
-          "expo-video"
+          "expo-video",
+          "expo-media-library"
         ]
       }
     }

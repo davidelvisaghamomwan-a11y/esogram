@@ -47,7 +47,7 @@ export type EditorClip = {
   end: number;
 };
 
-export type TextFont = 'Classic' | 'Modern' | 'Bold' | 'Typewriter';
+export type TextFont = 'Classic' | 'Modern' | 'Bold' | 'Typewriter' | 'Elegance' | 'Neon' | 'Retro' | 'Comic';
 
 export type OverlayAnimation = 'None' | 'Fade In' | 'Pop' | 'Slide' | 'Bounce';
 
@@ -59,6 +59,8 @@ export type TextOverlay = {
   id: string;
   text: string;
   font: TextFont;
+  align?: 'left' | 'center' | 'right';
+  appearance?: 'plain' | 'glow' | 'outline';
   color: string;
   background: boolean;
   x: number;

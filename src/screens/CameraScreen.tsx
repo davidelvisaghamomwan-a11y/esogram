@@ -22,6 +22,7 @@ import {
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
+import { getGalleryAssets } from '@/src/lib/galleryLibrary';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -191,10 +192,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       try {
         const permission = await MediaLibrary.getPermissionsAsync(false, ['photo', 'video']);
         if (!permission.granted) return;
-        const page = await MediaLibrary.getAssetsAsync({
+        const page = await getGalleryAssets({
           first: 1,
           mediaType: ['photo'],
-          sortBy: 'creationTime',
         });
         if (alive) setGalleryUri(page.assets[0]?.uri ?? null);
       } catch {

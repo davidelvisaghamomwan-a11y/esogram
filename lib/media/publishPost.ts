@@ -52,6 +52,7 @@ export type PublishPostInput = {
   settings?: CreateSettings;
   /** Editor settings saved with the post (filter, drawing, cover text). */
   editorData?: Record<string, unknown> | null;
+  publishKey?: string;
   signal?: AbortSignal;
   onProgress?: (value: number, label: string) => void;
 };
@@ -163,7 +164,7 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
         thumbKey: slide.thumbKey,
         previewKey: slide.previewKey,
       })),
-      caption: caption.trim(),
+      caption,
       tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
       taggedUsers: tags.map((tag) => ({ username: tag.username, x: tag.x, y: tag.y })),
       locationId: location?.id ?? undefined,
@@ -171,6 +172,7 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       musicVolume: input.musicVolume ?? 1,
       musicMuted: input.musicMuted ?? false,
       editorData: input.editorData ?? null,
+      publishKey: input.publishKey,
       audience: AUDIENCE_VALUE[audience],
       hideFromFeed: settings?.hideFromFeed ?? false,
       audio: music

@@ -78,6 +78,7 @@ export type Reel = {
   cachedVideo?: string;
   poster: MediaSource;
   caption: string;
+  hasEditorTemplate?: boolean;
   tags: string[];
   mentions: string[];
   tagged: string[];
@@ -344,6 +345,7 @@ type ReelRow = {
   video_url?: string | null;
   poster_url?: string | null;
   caption?: string | null;
+  has_editor_template?: boolean;
   has_music?: number | boolean | null;
   audio_id?: string | null;
   audio_name?: string | null;
@@ -439,6 +441,7 @@ export function mapReelRow(row: ReelRow): Reel {
     video: row.video_url ?? undefined,
     poster: reelPoster(row.poster_url ?? '', row.video_url ?? undefined),
     caption,
+    hasEditorTemplate: row.has_editor_template === true,
     tags: (caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)),
     mentions: (caption.match(/@[\w.]+/g) ?? []).map((mention) => mention.slice(1)),
     tagged: tagPins.map((pin) => pin.username),
@@ -483,6 +486,7 @@ export function reelFromPostRow(row: PostRow): Reel {
     video_url: row.image_url || mediaUrl(row.image_key),
     poster_url: row.poster_url || mediaUrl(row.poster_key),
     caption: row.caption,
+    has_editor_template: row.has_editor_template,
     audio_id: row.audio?.id,
     audio_name: row.audio?.name,
     audio_artist: row.audio?.artist,

@@ -6,6 +6,7 @@
  * pages. Only caption, tagged people and location can change. Video, music,
  * cover, audience and advanced settings stay locked after Share.
  */
+import { CAPTION_LIMIT, captionIssue, limitTextEdit } from '@/lib/textLimits';
 import { Ionicons } from '@expo/vector-icons';
 import { ResizeMode, Video } from 'expo-av';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -69,6 +70,7 @@ export default function ReelEditCaption() {
   const location = useCreateStore((state) => state.location);
 
   const [caption, setCaption] = useState('');
+  const invalidCaption = captionIssue(caption);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const seeded = useRef<string | null>(null);
@@ -138,11 +140,11 @@ export default function ReelEditCaption() {
   };
 
   const onDone = async () => {
-    if (!reel || inFlight.current) return;
+    if (!reel || inFlight.current || invalidCaption) return;
     inFlight.current = true;
     setSaving(true);
     setError(null);
-    const text = caption.trim();
+    const text = caption;
     const profileUsers = useProfileStore.getState().users;
     const pins: ReelTagPin[] = tags.map((tag) => {
       const user = profileUsers[tag.username];
@@ -248,7 +250,7 @@ export default function ReelEditCaption() {
         <Pressable
           style={styles.topIcon}
           onPress={() => void onDone()}
-          disabled={saving}
+          disabled={saving || !!invalidCaption}
           accessibilityRole="button"
           accessibilityLabel="Done, save caption">
           <Text style={[styles.topDone, saving ? styles.disabled : null]}>{saving ? 'Saving…' : 'Done'}</Text>
@@ -297,15 +299,15 @@ export default function ReelEditCaption() {
             <TextInput
               style={styles.captionInput}
               value={caption}
-              onChangeText={setCaption}
+              onChangeText={(value) => setCaption(limitTextEdit(caption, value, CAPTION_LIMIT))}
               placeholder="Edit caption..."
               placeholderTextColor={MUTED}
               multiline
-              maxLength={2200}
               textAlignVertical="top"
               editable={!saving}
               accessibilityLabel="Edit caption"
             />
+            {invalidCaption ? <Text accessibilityLiveRegion="polite">{invalidCaption}</Text> : null}
           </View>
 
           {/* Editable rows: Tag people + Add location */}
@@ -343,7 +345,7 @@ export default function ReelEditCaption() {
         <Pressable
           style={[styles.doneBtn, { minHeight: touchTarget === 48 ? 52 : 50, maxWidth: pageMax, alignSelf: 'center', width: '100%' }, saving ? styles.disabled : null]}
           onPress={() => void onDone()}
-          disabled={saving}
+          disabled={saving || !!invalidCaption}
           accessibilityRole="button"
           accessibilityLabel="Done, save caption">
           <Text style={styles.doneText}>{saving ? 'Saving…' : 'Done'}</Text>

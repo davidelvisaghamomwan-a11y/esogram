@@ -15,7 +15,7 @@ source = source.slice(0, start) + `async function currentUser(request, env) {
   return id ? one(env, 'SELECT * FROM users WHERE id = ?', id) : null;
 }\n` + source.slice(end);
 source += '\nexport { home, storyFeed, storiesByUser, serveMedia, markStorySeen, storyViewers, reactStory, storyReply, threadMessages, markThreadRead, reshareArchivedStory, storyPollVote, storyQuestionAnswer, storySlider, setStoryAudienceMember, createStory, listHighlights, listStoryArchive, listRequestedStoryArchive, archiveExpiredStories, createHighlight, getHighlight, updateHighlight, deleteHighlight };\n';
-const handlers = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const handlers = await import(`data:text/javascript;base64,${Buffer.from(('import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from ' + JSON.stringify(new URL('../lib/textLimits.js', import.meta.url).href) + ';\n') + source).toString('base64')}`);
 const db = new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, is_private INTEGER, deactivated_at TEXT, deletion_requested_at TEXT, avatar_key TEXT, is_verified INTEGER);
@@ -131,6 +131,13 @@ assert.deepEqual(JSON.parse(storedStory.stickers), [locationSticker]);
 assert.equal(new Date(storedStory.expires_at).getTime() - new Date(storedStory.created_at).getTime(), 86400000);
 assert.deepEqual(JSON.parse(db.prepare('SELECT drawings FROM stories WHERE id = ?').get(created.id).drawings), drawing);
 await assert.rejects(() => handlers.createStory(request('owner', 'POST', { media_type: 'TEXT', caption: 'Hello', drawings: ['x'.repeat(500001)] }), env), (error) => error.status === 413);
+await assert.rejects(() => handlers.createStory(request('owner', 'POST', {
+  media_type: 'TEXT', text_layers: [{ text: '👨‍👩‍👧‍👦'.repeat(2201) }],
+}), env), { code: 'story_text_too_long' });
+await assert.rejects(() => handlers.createStory(request('owner', 'POST', {
+  media_type: 'TEXT', text_layers: [{ text: Array.from({ length: 20 }, (_, index) => `@user${index}`).join(' ') }],
+  stickers: [{ type: 'mention', username: 'extra' }],
+}), env), { code: 'too_many_mentions' });
 const framed = await data(await handlers.createStory(request('owner', 'POST', {
   media_type: 'IMAGE', media_key: 'story/owner/framed.jpg', photo_scale: 1.8, photo_x: 0.2, photo_y: -0.3, duration: 15,
   text_layers: [{ id: 'moved', text: 'Story text', x: 0.3, y: 0.6, color: '#FF3040', size: 38, font: 'italic', background: true, alignment: 'right', animated: true }],

@@ -15,6 +15,7 @@
  * position and rotation with the committed scale baked into the font size so
  * text stays sharp.
  */
+import { characterCount } from '@/lib/textLimits';
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Image,
@@ -60,10 +61,14 @@ export function clampOverlayScale(scale: number): number {
   return Math.min(MAX_OVERLAY_SCALE, Math.max(MIN_OVERLAY_SCALE, scale));
 }
 
-function fontStyle(font: TextFont): TextStyle {
+export function fontStyle(font: TextFont): TextStyle {
   if (font === 'Classic') {
     return { fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }), fontWeight: '600' };
   }
+  if (font === 'Elegance') return { fontFamily: Platform.select({ ios: 'Georgia', android: 'serif', default: 'Georgia' }), fontStyle: 'italic' };
+  if (font === 'Neon') return { fontWeight: '800', letterSpacing: 1.6 };
+  if (font === 'Retro') return { fontFamily: Platform.select({ ios: 'Courier', android: 'monospace', default: 'monospace' }), fontWeight: '800', fontStyle: 'italic' };
+  if (font === 'Comic') return { fontFamily: Platform.select({ ios: 'Chalkboard SE', android: 'casual', default: 'cursive' }), fontWeight: '700' };
   if (font === 'Bold') return { fontWeight: '900' };
   if (font === 'Typewriter') {
     return { fontFamily: Platform.select({ ios: 'Courier', android: 'monospace' }), fontWeight: '700' };
@@ -76,26 +81,35 @@ function fontStyle(font: TextFont): TextStyle {
  * the font and padding size (not a GPU transform), so the text renders sharp at
  * every size.
  */
-export function textOverlayStyle(item: TextOverlay, frameWidth = OVERLAY_BASE_WIDTH): TextStyle {
+export function textOverlayStyle(item: TextOverlay, frameWidth = OVERLAY_BASE_WIDTH, frameHeight?: number): TextStyle {
   const unit = overlayUnit(frameWidth);
-  const size = unit * clampOverlayScale(item.scale ?? 1);
+  let size = unit * clampOverlayScale(item.scale ?? 1);
+  if (frameHeight && characterCount(item.text) > 120) {
+    // Fit long text in the central safe area. Account for explicit line breaks
+    // and reserve enough space for wide glyphs and font padding.
+    const lines = item.text.split(/\r\n|[\r\n]/).map(characterCount);
+    const maxWidth = frameWidth * 0.8;
+    const maxHeight = frameHeight * 0.58;
+    const lineCount = (font: number) => {
+      const perLine = Math.max(1, Math.floor(maxWidth / (font * 1.12)));
+      return lines.reduce((count, length) => count + Math.max(1, Math.ceil(length / perLine)), 0);
+    };
+    while (size > 0.001 && lineCount(TEXT_BASE_SIZE * size) * TEXT_BASE_SIZE * size * 1.35 > maxHeight) size *= 0.88;
+  }
   return {
     color: item.color,
     fontSize: TEXT_BASE_SIZE * size,
+    textAlign: item.align ?? 'center',
+    ...(frameHeight && characterCount(item.text) > 120 ? { width: frameWidth * 0.8 } : {}),
     ...fontStyle(item.font),
     ...(item.background
-      ? {
-          backgroundColor: 'rgba(0,0,0,0.62)',
-          paddingHorizontal: 8 * size,
-          paddingVertical: 4 * size,
-          borderRadius: 6 * size,
-          overflow: 'hidden',
-        }
-      : {
-          textShadowColor: 'rgba(0,0,0,0.85)',
-          textShadowOffset: { width: 0, height: 1 * size },
-          textShadowRadius: 4 * size,
-        }),
+      ? { backgroundColor: 'rgba(0,0,0,0.62)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, overflow: 'hidden' }
+      : { textShadowColor: 'rgba(0,0,0,0.85)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 }),
+    ...(item.appearance === 'glow'
+      ? { textShadowColor: item.color, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 8 }
+      : item.appearance === 'outline'
+        ? { textShadowColor: item.color === '#000000' ? '#FFFFFF' : '#000000', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 1 }
+        : {}),
   };
 }
 
@@ -139,13 +153,15 @@ export function TextOverlayNode({
   item,
   selected,
   frameWidth = OVERLAY_BASE_WIDTH,
+  frameHeight,
 }: {
   item: TextOverlay;
   selected?: boolean;
   frameWidth?: number;
+  frameHeight?: number;
 }) {
   return (
-    <Text style={[textOverlayStyle(item, frameWidth), selected ? styles.selected : null]}>
+    <Text style={[textOverlayStyle(item, frameWidth, frameHeight), selected ? styles.selected : null]}>
       {item.text || 'Text'}
     </Text>
   );

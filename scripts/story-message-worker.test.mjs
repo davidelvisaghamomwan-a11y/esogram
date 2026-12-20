@@ -16,7 +16,7 @@ source = source.slice(0, start) + `async function currentUser(request, env) {
 }\n` + source.slice(end);
 source = source.replace(/async function notify\(request, env, userId, actorId, type, postId = null, extra = \{\}\) \{[\s\S]*?\n\}/, 'async function notify() {}');
 source += '\nexport { ROUTES, createThread, sendMessage, home, storyFeed, storiesByUser, serveMedia, markStorySeen, storyViewers, reactStory, storyReply, threadMessages, markThreadRead, reshareArchivedStory, storyPollVote, storyQuestionAnswer, storySlider, setStoryAudienceMember, createStory, listHighlights, listStoryArchive, listRequestedStoryArchive, archiveExpiredStories, createHighlight, getHighlight, updateHighlight, deleteHighlight };\n';
-const handlers = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const handlers = await import(`data:text/javascript;base64,${Buffer.from(('import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from ' + JSON.stringify(new URL('../lib/textLimits.js', import.meta.url).href) + ';\n') + source).toString('base64')}`);
 const db = new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, is_private INTEGER, deactivated_at TEXT, deletion_requested_at TEXT, avatar_key TEXT, is_verified INTEGER);

@@ -14,6 +14,7 @@ export default function CreateFlowEditorRoute() {
   // Fill the store from the handoff during the first render, so the editor
   // never draws with an empty clip list before its mount effect runs.
   const handoffRef = useRef<EditorHandoff | null>(null);
+  const backHandler = useRef<(() => void) | null>(null);
   if (handoffRef.current === null) {
     const handoff = peekEditorHandoff();
     handoffRef.current = handoff;
@@ -40,16 +41,18 @@ export default function CreateFlowEditorRoute() {
     <>
       <Stack.Screen options={{ headerShown: false }} />
       {/* Full screen, in its own window: nothing from the tabs or the Home header can draw over it. */}
-      <Modal visible animationType="slide" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={close}>
-        {/* A Modal is its own native window, so it needs its own gesture root on Android. */}
+      <Modal visible animationType="slide" presentationStyle="fullScreen" statusBarTranslucent
+        onRequestClose={() => (backHandler.current ?? close)()}>
         <GestureHandlerRootView style={styles.root}>
           <TikTokStyleEditor
             assets={assets}
+            draft={handoff.draft}
             initialSpeed={speed}
             storyMode={handoff.storyMode === true}
             initialAudience={handoff.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE'}
             initialAudio={handoff.audio ?? null}
             onClose={close}
+            backHandler={backHandler}
             onPosted={() => router.replace('/home' as Href)}
           />
         </GestureHandlerRootView>

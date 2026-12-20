@@ -18,6 +18,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
+import { LimitedGalleryAccess } from './LimitedGalleryAccess';
+import { getGalleryAssets } from '@/src/lib/galleryLibrary';
 import { StatusBar } from 'expo-status-bar';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -214,10 +216,10 @@ export default function MediaGalleryPicker({
   useEffect(() => {
     if (isWeb) return;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && !permission?.granted) void getPermission().catch(() => {});
+      if (state === 'active') void getPermission().then(() => setReloadKey((key) => key + 1)).catch(() => {});
     });
     return () => subscription.remove();
-  }, [getPermission, isWeb, permission?.granted]);
+  }, [getPermission, isWeb]);
 
   // Ask for photo and video access once when the picker opens.
   useEffect(() => {
@@ -233,10 +235,9 @@ export default function MediaGalleryPicker({
     const request = ++albumRequest.current;
     try {
       const [recentPage, folderList] = await Promise.all([
-        MediaLibrary.getAssetsAsync({
+        getGalleryAssets({
           first: 1,
           mediaType: ['photo', 'video'],
-          sortBy: [[MediaLibrary.SortBy.creationTime, false]],
         }),
         MediaLibrary.getAlbumsAsync({ includeSmartAlbums: false }),
       ]);
@@ -256,11 +257,10 @@ export default function MediaGalleryPicker({
           seen.add(album.id);
           try {
             // Only folders that have media are listed; this reads their cover and count.
-            const page = await MediaLibrary.getAssetsAsync({
+            const page = await getGalleryAssets({
               album: album.id,
               first: 1,
               mediaType: ['photo', 'video'],
-              sortBy: [[MediaLibrary.SortBy.creationTime, false]],
             });
             const cover = page.assets[0];
             if (!cover) return null;
@@ -286,7 +286,7 @@ export default function MediaGalleryPicker({
   useEffect(() => {
     if (isWeb || !granted) return;
     void loadAlbums();
-  }, [foldersOpen, granted, isWeb, loadAlbums]);
+  }, [foldersOpen, granted, isWeb, loadAlbums, reloadKey]);
 
   /* ---------------------------------- Grid ---------------------------------- */
 
@@ -302,10 +302,9 @@ export default function MediaGalleryPicker({
     setHasMore(false);
     void (async () => {
       try {
-        const page = await MediaLibrary.getAssetsAsync({
+        const page = await getGalleryAssets({
           first: PAGE_SIZE,
           mediaType: mediaTypesFor(tab),
-          sortBy: [[MediaLibrary.SortBy.creationTime, false]],
           ...(albumId !== 'recents' ? { album: albumId } : {}),
         });
         if (request !== gridRequest.current) return;
@@ -330,11 +329,10 @@ export default function MediaGalleryPicker({
     const cursor = endCursor;
     setLoadingMore(true);
     try {
-      const page = await MediaLibrary.getAssetsAsync({
+      const page = await getGalleryAssets({
         first: PAGE_SIZE,
         after: cursor,
         mediaType: mediaTypesFor(tab),
-        sortBy: [[MediaLibrary.SortBy.creationTime, false]],
         ...(albumId !== 'recents' ? { album: albumId } : {}),
       });
       if (request !== gridRequest.current) return;
@@ -482,6 +480,12 @@ export default function MediaGalleryPicker({
         <View style={styles.iconBtn} />
       </View>
 
+      {permission.accessPrivileges === 'limited' ? (
+        <LimitedGalleryAccess
+          color={WHITE}
+          onChange={() => { void getPermission().then(() => setReloadKey((key) => key + 1)).catch(() => {}); }}
+        />
+      ) : null}
       {foldersOpen ? (
         <FlatList
           data={albums}

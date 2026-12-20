@@ -33,6 +33,7 @@ import { partialProfileFromAuthor, profileRoute } from '@/lib/profileQueries';
 import { PostActionBar } from './PostActionBar';
 import { PostAudioRow } from './PostAudioRow';
 import { PostCaption } from './PostCaption';
+import { UseEditorTemplate } from './UseEditorTemplate';
 import { PostCommentsPreview } from './PostCommentsPreview';
 import { PostHeader } from './PostHeader';
 import { PostLikes } from './PostLikes';
@@ -473,6 +474,8 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         onOpenProfile={openProfile}
         onReport={openReport}
       />
+
+      {post.hasEditorTemplate && post.audio?.id ? <UseEditorTemplate postId={post.id} audioId={post.audio.id} color={theme.accent} /> : null}
 
       {/* Tappable tagged-people summary, matching the native Instagram feed. */}
       {taggedNames.length ? (

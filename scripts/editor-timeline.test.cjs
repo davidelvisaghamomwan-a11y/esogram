@@ -94,3 +94,42 @@ test('renders every Video Size choice at the selected aspect ratio, including la
     assert.equal(editor.nativeCalls.at(-1).height, result.height);
   }
 });
+
+test('adding and removing slides keeps the surviving photo overlays on their original photos', () => {
+  const raw = fs.readFileSync('src/store/editorStore.ts', 'utf8');
+  const js = ts.transpileModule(raw, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText;
+  const mod = { exports: {} };
+  const format = {};
+  new Function('exports', ts.transpileModule(fs.readFileSync('src/utils/format.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText)(format);
+  new Function('require', 'exports', js)((id) => {
+    if (id === 'zustand') return require('zustand');
+    if (id === '../utils/format') return format;
+    if (id === '@react-native-async-storage/async-storage') return {};
+    if (id === '@/lib/audius' || id === '../data/editorPresets') return {};
+    throw new Error(id);
+  }, mod.exports);
+  const store = mod.exports.useEditorStore;
+  const photo = (id) => ({ id, type: 'photo', uri: `file:///${id}.jpg`, width: 360, height: 640, duration: 0 });
+  store.getState().initEditor([photo('a'), photo('b')], 'post');
+  store.getState().setCurrentClip(1);
+  const overlay = store.getState().addText({ text: 'Only on B', font: 'Classic', color: '#ffffff', background: false });
+  store.getState().appendMedia([photo('c'), { ...photo('video'), type: 'video', duration: 4 }]);
+  assert.deepEqual(store.getState().clips.map(({ uri }) => uri), ['file:///a.jpg', 'file:///b.jpg', 'file:///c.jpg']);
+  assert.equal(store.getState().texts[0].id, overlay);
+  assert.equal(store.getState().texts[0].start, 3);
+  store.getState().discardClip(0);
+  assert.deepEqual(store.getState().texts.map(({ id, start, end }) => ({ id, start, end })), [{ id: overlay, start: 0, end: 3 }]);
+  store.getState().discardClip(0);
+  assert.equal(store.getState().texts.length, 0);
+
+  store.getState().initEditor([
+    { ...photo('video-a'), type: 'video', duration: 4 },
+    { ...photo('video-b'), type: 'video', duration: 2 },
+  ], 'reel');
+  store.getState().addText({ text: 'Only on A', font: 'Classic', color: '#ffffff', background: false }, 'slide');
+  assert.deepEqual(store.getState().texts.map(({ start, end }) => ({ start, end })), [{ start: 0, end: 4 }]);
+});

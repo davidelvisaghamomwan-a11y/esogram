@@ -132,10 +132,20 @@ assert.match(read('app/story/camera.tsx'), /Redirect href="\/create-flow\/camera
 
 // ---- Both entries post through the same Story code -------------------------
 const editor = read('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx');
-assert.match(editor, /const postStory = useCallback\(async \(targetAudience: PostAudience = audience\) => \{/, 'Story post uses one shared postStory function');
-assert.match(editor, /const row = await createStory\(\{/, 'Story post saves the same Story row type');
+assert.match(editor, /const postStory = useCallback\(async \(targetAudience: 'EVERYONE' \| 'CLOSE_FRIENDS'\) => \{/, 'both entries share one Story publisher');
+assert.match(editor, /const row = await createStory\(\{[\s\S]+?audience: targetAudience,/, 'the API receives the checked Story audience');
 assert.match(editor, /useStoryStore\.getState\(\)\.receiveStory\(\{/, 'the posted Story enters the tray immediately');
-assert.match(editor, /accessibilityLabel="Your Story"[\s\S]{0,160}void postStory\('EVERYONE'\)/, 'Your Story button posts an EVERYONE Story');
-assert.match(editor, /accessibilityLabel="Close Friends"[\s\S]{0,160}void postStory\('CLOSE_FRIENDS'\)/, 'Close Friends button posts a CLOSE_FRIENDS Story');
+assert.match(editor, /const storyAudience = storyAudienceForPost\(audience\);[\s\S]{0,300}void postStory\(storyAudience\)/, 'Your Story publishes the audience chosen in Settings');
+const audienceJs = ts.transpileModule(read('src/screens/TikTokStyleEditor/storyAudience.ts'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText;
+const audienceModule = { exports: {} };
+new Function('exports', audienceJs)(audienceModule.exports);
+const { storyAudienceForPost } = audienceModule.exports;
+assert.equal(storyAudienceForPost('EVERYONE'), 'EVERYONE');
+assert.equal(storyAudienceForPost('CLOSE_FRIENDS'), 'CLOSE_FRIENDS');
+assert.equal(storyAudienceForPost('FOLLOWERS_ONLY'), null, 'unsupported audiences cannot be broadened');
+assert.equal(storyAudienceForPost(undefined), null);
+assert.equal(storyAudienceForPost('SUBSCRIBERS'), null);
 
 console.log('Story Create flow checks passed: Home Your story and + use the same picker/editor; old Story editor is deleted and unreachable.');

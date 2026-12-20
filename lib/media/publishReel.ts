@@ -37,6 +37,7 @@ export async function publishVideoReel(input: {
   allowDownloads?: boolean;
   /** Editor settings saved with the reel (filter, drawing, cover text). */
   editorData?: Record<string, unknown> | null;
+  publishKey?: string;
   /** A recorded voiceover: its file, level and length. Mixed over the video's sound. */
   voiceover?: { uri: string; volume: number; durationMs: number } | null;
   signal: AbortSignal;
@@ -156,13 +157,14 @@ export async function publishVideoReel(input: {
     posterKey,
     lowKey,
     mediaMetadata: optimized.metadata,
-    caption: input.caption.trim(),
+    caption: input.caption,
     locationId: input.locationId,
     taggedUsers: input.taggedUsers,
     audience: input.audience,
     hideFromFeed: input.hideFromFeed,
     allowDownloads: input.allowDownloads,
     editorData: input.editorData ?? null,
+    publishKey: input.publishKey,
     videoVolume: input.videoVolume ?? 1,
     musicVolume: input.musicVolume ?? 1,
     musicMuted: input.musicMuted ?? false,

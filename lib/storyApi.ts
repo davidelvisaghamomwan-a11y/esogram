@@ -149,6 +149,7 @@ export type StoryPayload = {
   audience?: 'EVERYONE' | 'CLOSE_FRIENDS' | 'HIDE';
   stickers?: unknown[];
   text_layers?: unknown[];
+  mention_usernames?: string[];
   drawings?: unknown[];
   link_url?: string | null;
   caption?: string | null;

@@ -5,6 +5,8 @@
  * colours only those words blue and makes them links, so the feed splits the
  * text into pieces instead of styling the whole caption.
  */
+import { hashtagPattern, mentionPattern } from './textLimits';
+
 export type CaptionSegment = {
   type: 'text' | 'hashtag' | 'mention';
   /** The word itself, with or without its # or @. */
@@ -12,13 +14,12 @@ export type CaptionSegment = {
   key: string;
 };
 
-const TOKEN = /(#[\p{L}\p{N}_]+|@[A-Za-z0-9._]+)/gu;
+const TOKEN = new RegExp(`${hashtagPattern.source}|${mentionPattern.source}`, 'gu');
 
 /** Splits a caption into plain text, hashtags and mentions. */
 export function parseCaption(caption: string): CaptionSegment[] {
   const segments: CaptionSegment[] = [];
   let lastIndex = 0;
-  let match: RegExpExecArray | null;
 
   // `matchAll` keeps the order and gives us indexes for the plain text.
   for (const found of caption.matchAll(TOKEN)) {

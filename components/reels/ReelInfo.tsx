@@ -9,10 +9,13 @@
  * Every line stops before the right-hand action rail (`maxWidth = width - 84`),
  * and the bottom scrim plus text shadows keep white text readable on any frame.
  */
+import { truncateCharacters } from '@/lib/textLimits';
 import { Ionicons } from '@expo/vector-icons';
+import { UseEditorTemplate } from '@/components/posts/UseEditorTemplate';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -74,7 +77,7 @@ export function ReelInfo({
   onLocation,
   lockLinks = false,
 }: Props) {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
@@ -101,7 +104,7 @@ export function ReelInfo({
   const avatarUrl = author?.avatar || reel.avatar;
 
   const caption = reel.caption ?? '';
-  const segments = useMemo(() => parseCaption(caption), [caption]);
+  const segments = useMemo(() => parseCaption(expanded ? caption : truncateCharacters(caption, 100)), [caption, expanded]);
 
   const latestComment = comments.reduce<typeof comments[number] | undefined>((latest, item) => {
     if (!latest) return item;
@@ -134,7 +137,12 @@ export function ReelInfo({
     })));
   };
 
-  return (
+  return (<>
+    {expanded ? (
+      <Pressable style={[StyleSheet.absoluteFill, { zIndex: 2 }]} accessibilityRole="button"
+        accessibilityLabel="Close expanded caption" onPress={() => setExpanded(false)} />
+    ) : null}
+
     <View style={[styles.wrap, { bottom, maxWidth: Math.max(180, width - 84) }]}>
       {/* 1. Avatar + username + Follow / Following */}
       <View style={styles.ownerRow}>
@@ -186,9 +194,10 @@ export function ReelInfo({
 
       {/* 2. One-line caption with "..." until tapped; links stay tappable. */}
       {caption ? (
+        <ScrollView scrollEnabled={expanded} nestedScrollEnabled style={expanded ? { maxHeight: height * 0.45, backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 8 } : undefined}>
         <Text
           style={styles.caption}
-          numberOfLines={expanded ? undefined : 1}
+          numberOfLines={expanded ? undefined : 2}
           ellipsizeMode="tail"
           onPress={() => setExpanded((value) => !value)}
           suppressHighlighting
@@ -226,6 +235,8 @@ export function ReelInfo({
             );
           })}
         </Text>
+        {!expanded ? <Text style={styles.link} accessibilityRole="button" onPress={() => setExpanded(true)}>...more</Text> : null}
+        </ScrollView>
       ) : null}
 
       {/* 3. Comment preview: hidden when the reel has no comments. */}
@@ -260,6 +271,7 @@ export function ReelInfo({
       ) : null}
 
       {/* 4. Bottom pills: music only when present, people only when tagged. */}
+      {reel.hasEditorTemplate && reel.audio?.id ? <UseEditorTemplate postId={reel.id} audioId={reel.audio.id} color="#FFFFFF" /> : null}
       {audioText || taggedPeople.length > 0 || reel.location ? (
         <View style={styles.pillsRow}>
           {reel.audio?.id && audioText ? (
@@ -306,6 +318,7 @@ export function ReelInfo({
         </View>
       ) : null}
     </View>
+    </>
   );
 }
 

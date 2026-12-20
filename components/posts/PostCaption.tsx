@@ -1,3 +1,4 @@
+import { characterCount, truncateCharacters } from '@/lib/textLimits';
 import { useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -60,7 +61,8 @@ export function PostCaption({
     .map((tag) => (tag.startsWith('#') ? tag : `#${tag}`))
     .join(' ');
   const text = extraTags ? `${caption} ${extraTags}` : caption;
-  const segments = parseCaption(text);
+  const truncated = characterCount(text) > 100;
+  const segments = parseCaption(expanded ? text : truncateCharacters(text, 100));
 
   const mention = segments.find((segment) => segment.type === 'mention');
   const hashtag = segments.find((segment) => segment.type === 'hashtag');
@@ -104,13 +106,12 @@ export function PostCaption({
           </Text>
         );
       })}
-      {clamped && !expanded ? (
-        <Text style={{ color: theme.textMuted }} onPress={() => setExpanded(true)}>
-          {' '}
-          … {moreLabel}
+    </Text>
+      {(clamped || truncated) ? (
+        <Text style={{ color: theme.textMuted }} accessibilityRole="button" onPress={() => setExpanded((value) => !value)}>
+          {expanded ? 'Show less' : `...${moreLabel}`}
         </Text>
       ) : null}
-    </Text>
     <Sheet visible={actionsOpen} onClose={() => setActionsOpen(false)} title="Caption">
       <ListRow title="Copy Caption" onPress={() => void copy(caption)} />
       {mention ? <ListRow title="Copy Mention Link" onPress={() => void copy(`https://esogram.com${mentionRoute(mention.value)}`)} /> : null}
