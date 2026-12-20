@@ -33,5 +33,5 @@ The support endpoints are part of the existing Worker entry point in `worker/src
 - Moderator replies and status changes are recorded in `moderation_audit`.
 - Resend sends a notification to `esogramsupportapp@gmail.com` when a new ticket or user follow-up arrives.
 - The user receives a confirmation when opening a ticket, and an email when a moderator replies or resolves/dismisses it.
-- Email sends use `RESEND_API_KEY` and `MAIL_FROM`; `MAIL_FROM` must be a sender address on a domain verified in Resend. The support recipient can be overridden with `SUPPORT_EMAIL`; otherwise it defaults to `esogramsupportapp@gmail.com`.
+- Email sends use `RESEND_API_KEY` and `MAIL_FROM`; `MAIL_FROM` must be a sender address on a domain verified in Resend. The support recipient can be overridden with `SUPPORT_EMAIL`; otherwise it defaults to `esogramsupportapp@gmail.com`. The production Worker currently has `RESEND_API_KEY`, but `MAIL_FROM` is not configured and the `esogram.com` DNS zone has no Resend verification records yet. Email delivery therefore remains disabled until `support@esogram.com` (or another sender) is verified in Resend and configured as `MAIL_FROM`.
 - Email delivery failures are logged and do not undo a saved support message. In-app conversations remain the source of truth.
