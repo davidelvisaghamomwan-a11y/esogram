@@ -20,6 +20,7 @@ export type AdEarnings = {
   clicks: number;
   rewards: number;
   coins: number;
+  reward_coins: number;
   ai_credits: number;
   by_placement: { placement: string; impressions: number; clicks: number }[];
   by_type: { type: AdType; impressions: number }[];
@@ -78,30 +79,36 @@ export function recordAdClick(input: {
     .catch(() => false);
 }
 
-export type RewardClaim = {
-  granted: boolean;
+export type AdRewardSession = {
+  id: string;
+  userId: string;
+  adUnitId: string;
   rewardType: 'COINS' | 'AI_GENERATION';
   rewardAmount: number;
+  rewardItem: string;
+  expiresAt: string;
+};
+export type AdRewardSessionStatus = {
+  id: string;
+  status: 'pending' | 'granted' | 'expired';
+  rewardType: 'COINS' | 'AI_GENERATION';
+  rewardAmount: number;
+  expiresAt: string;
   balance: number;
   aiCredits: number;
-  alreadyClaimed: boolean;
-  message?: string;
 };
 
-/** POST /api/ads/reward/claim */
-export async function claimAdReward(input: {
-  adUnitId: string;
-  placement: AdPlacement;
-  rewardType: 'COINS' | 'AI_GENERATION';
-}): Promise<RewardClaim | null> {
-  try {
-    return await apiRequest<RewardClaim>('/api/ads/reward/claim', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  } catch {
-    return null;
-  }
+/** POST /api/ads/reward/session — create a short-lived, account-bound SSV session. */
+export async function createAdRewardSession(rewardType: 'COINS' | 'AI_GENERATION'): Promise<AdRewardSession> {
+  return apiRequest<AdRewardSession>('/api/ads/reward/session', {
+    method: 'POST',
+    body: JSON.stringify({ rewardType }),
+  });
+}
+
+/** GET /api/ads/reward/session/:id — wait for Google's signed callback. */
+export async function fetchAdRewardSession(id: string): Promise<AdRewardSessionStatus> {
+  return apiRequest<AdRewardSessionStatus>(`/api/ads/reward/session/${encodeURIComponent(id)}`);
 }
 
 /** GET /api/ads/earnings */
