@@ -97,6 +97,10 @@ export async function creatorEarningsSummary(request, env, user) {
     lifetime_earned_minor: Number(row.lifetime_earned_minor || 0),
   }));
   const eur = currencies.find((row) => row.currency === 'eur');
+  const payoutAccount = await env.DB.prepare('SELECT payouts_enabled FROM creator_payout_accounts WHERE user_id = ?')
+    .bind(user.id).first();
+  const withdrawalsEnabled = String(env.STRIPE_CONNECT_MODE || 'test').toLowerCase() === 'live' &&
+    env.CREATOR_LIVE_PAYOUTS_ENABLED === 'true' && Number(payoutAccount?.payouts_enabled || 0) === 1;
   return json({
     currency: 'eur',
     available_cents: eur?.available_minor || 0,
@@ -104,7 +108,7 @@ export async function creatorEarningsSummary(request, env, user) {
     balances: currencies,
     entries: recent.results || [],
     cash_earnings_enabled: currencies.some((row) => row.available_minor > 0),
-    withdrawals_enabled: false,
+    withdrawals_enabled: withdrawalsEnabled,
     message: 'Verified ad revenue is recorded by currency. Withdrawals will be enabled when an approved payout route is configured for your country. Gift coins are not cash.',
   });
 }
