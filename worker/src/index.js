@@ -228,7 +228,7 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_ai_live_moderation_status ON ai_live_moderation_jobs (status, updated_at DESC)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_moderation_provider_event ON ai_moderation_items (provider_request_id) WHERE provider_request_id IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_coin_purchases_user ON coin_purchases (user_id, created_at DESC)`,
-  `CREATE TABLE IF NOT EXISTS coin_ledger (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, delta INTEGER NOT NULL, reason TEXT NOT NULL, reference_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS coin_ledger (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, delta INTEGER NOT NULL, reason TEXT NOT NULL, reference_id TEXT NOT NULL UNIQUE, stripe_mode TEXT NOT NULL DEFAULT 'test', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_coin_ledger_user ON coin_ledger (user_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_live_sessions_created ON live_sessions (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC)`,
@@ -308,7 +308,7 @@ async function initializeSchema(env) {
   // A mature database already has most columns. Read their names in one D1
   // round trip, avoiding dozens of failed ALTER requests on every cold start.
   // If introspection fails, run the original migration statements instead.
-  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration', 'creator_payout_accounts', 'creator_earnings', 'creator_payouts'];
+  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration', 'creator_payout_accounts', 'creator_earnings', 'creator_payouts', 'coin_ledger'];
   const knownColumns = new Map();
   try {
     const results = await env.DB.batch(tables.map((table) => env.DB.prepare(`PRAGMA table_info(${table})`)));
@@ -334,6 +334,7 @@ async function initializeSchema(env) {
   await addColumn("ALTER TABLE creator_payout_accounts ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test'");
   await addColumn("ALTER TABLE creator_earnings ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test'");
   await addColumn("ALTER TABLE creator_payouts ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test'");
+  await addColumn("ALTER TABLE coin_ledger ADD COLUMN stripe_mode TEXT NOT NULL DEFAULT 'test'");
   await env.DB.prepare(`INSERT OR IGNORE INTO creator_payout_accounts_by_mode
     (user_id,stripe_mode,stripe_account_id,country,details_submitted,charges_enabled,payouts_enabled,requirements_due_json,created_at,updated_at)
     SELECT user_id,CASE WHEN stripe_mode='live' THEN 'live' ELSE 'test' END,stripe_account_id,country,
@@ -5441,8 +5442,8 @@ async function giftSend(request, env) {
 
   const statements = [];
   if (paidSpend > 0) {
-    statements.push(env.DB.prepare('INSERT INTO coin_ledger (id,user_id,delta,reason,reference_id,created_at) VALUES (?,?,?,?,?,?)')
-      .bind(crypto.randomUUID(), user.id, -paidSpend, 'gift_send', `gift-send:${id}`, createdAt));
+    statements.push(env.DB.prepare('INSERT INTO coin_ledger (id,user_id,delta,reason,reference_id,stripe_mode,created_at) VALUES (?,?,?,?,?,?,?)')
+      .bind(crypto.randomUUID(), user.id, -paidSpend, 'gift_send', `gift-send:${id}`, senderWallet.stripe_mode, createdAt));
   }
   statements.push(env.DB.prepare(`INSERT INTO gift_sends
       (id, sender_id, receiver_id, receiver_username, gift_id, gift_name, gift_emoji, coins, thread_id, live_id, post_id, message, status, created_at)
@@ -7526,7 +7527,7 @@ async function coinsFor(env, userId) {
     one(env,`SELECT
       COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0) AS total_earned,
       COALESCE(SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END),0) AS total_spent
-      FROM coin_ledger WHERE user_id=?`,userId),
+      FROM coin_ledger WHERE user_id=? AND stripe_mode=?`,userId,stripeMode),
   ]);
   const paidBalance = Number(paid?.coin_balance ?? 0);
   const bonusBalance = Number(bonus?.balance ?? 0);
