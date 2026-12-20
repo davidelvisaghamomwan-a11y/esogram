@@ -166,10 +166,10 @@ async function creditPaidPurchase(env, session) {
 
   await env.DB.batch([
     env.DB.prepare(`INSERT OR IGNORE INTO coin_ledger
-      (id, user_id, delta, reason, reference_id, created_at)
-      SELECT ?, user_id, coins, 'stripe_purchase', stripe_session_id, ?
+      (id, user_id, delta, reason, reference_id, stripe_mode, created_at)
+      SELECT ?, user_id, coins, 'stripe_purchase', stripe_session_id, ?, ?
       FROM coin_purchases WHERE stripe_session_id = ? AND status = 'paid'`)
-      .bind(crypto.randomUUID(), creditedAt, session.id),
+      .bind(crypto.randomUUID(), stripeMode, creditedAt, session.id),
     env.DB.prepare(`UPDATE purchased_coin_wallets SET coin_balance = coin_balance +
       (SELECT delta FROM coin_ledger WHERE reference_id = ?), updated_at = ?
       WHERE user_id = ? AND stripe_mode = ? AND changes() > 0`)
