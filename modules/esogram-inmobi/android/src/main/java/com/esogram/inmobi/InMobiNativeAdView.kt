@@ -67,7 +67,7 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
         initializing = false
         if (error != null) {
           requested = false
-          emit("onAdFailed", mapOf("message" to (error.message ?: "InMobi initialization failed")))
+          emit("onAdFailed", mapOf("message" to error.toString()))
         } else {
           initialized = true
           loadAd()
@@ -136,7 +136,7 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
 private object InMobiSdkInitializer {
   private var initializedAccountId: String? = null
   private var initializingAccountId: String? = null
-  private val waiting = mutableListOf<(Error?) -> Unit>()
+  private val waiting = mutableListOf<(Any?) -> Unit>()
 
   fun initialize(context: Context, accountId: String, callback: (Error?) -> Unit) {
     if (initializedAccountId == accountId) {
