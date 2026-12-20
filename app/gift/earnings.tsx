@@ -105,9 +105,11 @@ export default function EarningsScreen() {
               <Text style={[styles.balanceLabel, { color: theme.textMuted, marginTop: 12 }]}>
                 Cash earnings
               </Text>
-              <Text style={[styles.balanceValue, { color: theme.text, fontSize: 24 }]}>
-                €{((cashSummary?.available_cents ?? 0) / 100).toFixed(2)}
-              </Text>
+              {(cashSummary?.balances?.length ? cashSummary.balances : [{ currency: 'eur', available_minor: cashSummary?.available_cents ?? 0 }]).map((balance) => (
+                <Text key={balance.currency} style={[styles.balanceValue, { color: theme.text, fontSize: 24 }]}>
+                  {new Intl.NumberFormat(undefined, { style: 'currency', currency: balance.currency.toUpperCase() }).format(balance.available_minor / 100)}
+                </Text>
+              ))}
               <Text style={[styles.balanceNote, { color: theme.textMuted }]}>
                 {cashSummary?.message ?? 'Cash earnings are not currently available. Gift coins are not cash.'}
               </Text>
