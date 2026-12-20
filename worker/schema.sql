@@ -1018,6 +1018,8 @@ CREATE TABLE IF NOT EXISTS creator_ad_revenue_events (
   report_period_end TEXT,
   reconciliation_reference TEXT
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_creator_ad_revenue_source_row
+  ON creator_ad_revenue_events(provider, network_code, source_row_id, report_period_start, report_period_end);
 CREATE INDEX IF NOT EXISTS idx_creator_ad_revenue_creator
   ON creator_ad_revenue_events(creator_id, occurred_at DESC);
 
