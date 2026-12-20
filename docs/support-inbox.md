@@ -31,4 +31,7 @@ The support endpoints are part of the existing Worker entry point in `worker/src
 - `support_reports` stores the ticket, owner, subject, original message, status and creation time.
 - `support_report_replies` stores each user or moderator message in the conversation.
 - Moderator replies and status changes are recorded in `moderation_audit`.
-- Replies are delivered in-app and remain available in the user's support history. This does not claim email delivery.
+- Resend sends a notification to `esogramsupportapp@gmail.com` when a new ticket or user follow-up arrives.
+- The user receives a confirmation when opening a ticket, and an email when a moderator replies or resolves/dismisses it.
+- Email sends use `RESEND_API_KEY` and `MAIL_FROM`; `MAIL_FROM` must be a sender address on a domain verified in Resend. The support recipient can be overridden with `SUPPORT_EMAIL`; otherwise it defaults to `esogramsupportapp@gmail.com`.
+- Email delivery failures are logged and do not undo a saved support message. In-app conversations remain the source of truth.
