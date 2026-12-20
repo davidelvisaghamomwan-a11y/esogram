@@ -107,7 +107,7 @@ export default function EarningsScreen() {
               </Text>
               {(cashSummary?.balances?.length ? cashSummary.balances : [{ currency: 'eur', available_minor: cashSummary?.available_cents ?? 0 }]).map((balance) => (
                 <Text key={balance.currency} style={[styles.balanceValue, { color: theme.text, fontSize: 24 }]}>
-                  {new Intl.NumberFormat(undefined, { style: 'currency', currency: balance.currency.toUpperCase() }).format(balance.available_minor / 100)}
+                  {(() => { const currency = balance.currency.toUpperCase(); const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency }); const digits = formatter.resolvedOptions().maximumFractionDigits; return formatter.format(balance.available_minor / (10 ** digits)); })()}
                 </Text>
               ))}
               <Text style={[styles.balanceNote, { color: theme.textMuted }]}>
