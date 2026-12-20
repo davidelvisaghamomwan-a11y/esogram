@@ -1,35 +1,35 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import type { ReactNode } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 
-export function EditorWhiteSheet({ title, close, children, accessory }: {
+export function EditorWhiteSheet({ title, close, children, accessory, canvasInteraction = false }: {
   title: string;
   close: () => void;
   children: ReactNode;
   accessory?: ReactNode;
+  canvasInteraction?: boolean;
 }) {
   const { bottom } = useSafeAreaInsets();
   return (
-    <Modal visible transparent statusBarTranslucent animationType="slide" onRequestClose={close}>
-      <View style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel={`Dismiss ${title}`} onPress={close} />
-        <View style={[styles.sheet, { paddingBottom: bottom + 8 }]}>
-          <View style={styles.header}>
-            <Pressable onPress={close} accessibilityRole="button" accessibilityLabel={`Close ${title}`} style={styles.close}>
-              <Ionicons name="close" size={24} color="#555" />
-            </Pressable>
-            <Text accessibilityRole="header" style={styles.title}>{title}</Text>
-            <View style={styles.accessory}>{accessory}</View>
-          </View>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-            {children}
-          </ScrollView>
+    <View style={styles.backdrop} pointerEvents="box-none">
+      {canvasInteraction ? <View style={styles.scrim} pointerEvents="none" /> :
+        <Pressable style={styles.scrim} accessibilityRole="button" accessibilityLabel={`Dismiss ${title}`} onPress={close} />}
+      <View style={[styles.sheet, { paddingBottom: bottom + 8 }]}>
+        <View style={styles.header}>
+          <Pressable onPress={close} accessibilityRole="button" accessibilityLabel={`Close ${title}`} style={styles.close}>
+            <Ionicons name="close" size={24} color="#555" />
+          </Pressable>
+          <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+          <View style={styles.accessory}>{accessory}</View>
         </View>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+          {children}
+        </ScrollView>
       </View>
-    </Modal>
+    </View>
   );
 }
 
@@ -39,7 +39,8 @@ export function EditorSlidePreview({ uri, video, label }: { uri?: string; video?
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.30)' },
+  backdrop: { ...StyleSheet.absoluteFillObject, zIndex: 8, justifyContent: 'flex-end' },
+  scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.30)' },
   sheet: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 8, maxHeight: '80%' },
   header: { paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48 },
   title: { color: '#171717', fontSize: 18, fontWeight: '800' },

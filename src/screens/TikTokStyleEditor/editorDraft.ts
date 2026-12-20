@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { copyDraftMedia } from '@/lib/media/copyDraftMedia';
 import type { PostAudience } from '@/lib/api';
+import type { Location } from '@/lib/mockLocations';
 import type { VideoSize, VideoTransform } from '@/lib/media/editorTimeline';
 import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/types/create';
 import type { CaptionItem, DrawStroke, MusicChoice } from './editorData';
@@ -15,6 +16,7 @@ export type SharedEditorDraft = {
   storyMode: boolean;
   audience: PostAudience;
   caption: string;
+  postLocation?: Location | null;
   music: MusicChoice | null;
   musicMuted: boolean;
   musicLevel: number;
