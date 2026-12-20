@@ -3,7 +3,6 @@ package com.esogram.inmobi
 import android.content.Context
 import android.graphics.Color
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
@@ -15,6 +14,8 @@ import com.inmobi.ads.InMobiAdRequestStatus
 import com.inmobi.ads.InMobiNative
 import com.inmobi.media.ads.nativeAd.InMobiNativeViewData
 import com.inmobi.ads.listeners.NativeAdEventListener
+import com.inmobi.sdk.InMobiSdk
+import com.inmobi.sdk.SdkInitializationListener
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import expo.modules.kotlin.viewevent.EventDispatcher
@@ -138,7 +139,7 @@ private object InMobiSdkInitializer {
   private var initializingAccountId: String? = null
   private val waiting = mutableListOf<(Any?) -> Unit>()
 
-  fun initialize(context: Context, accountId: String, callback: (Error?) -> Unit) {
+  fun initialize(context: Context, accountId: String, callback: (Any?) -> Unit) {
     if (initializedAccountId == accountId) {
       callback(null)
       return
