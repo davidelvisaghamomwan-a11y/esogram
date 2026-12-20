@@ -1327,7 +1327,10 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const rows = await all(env, `SELECT c.id, c.post_id, c.user_id AS character_id, c.body, c.parent_id, c.created_at,
         u.display_name AS author_name, u.username AS author_handle, u.avatar_key, u.is_ai
         FROM comments c JOIN users u ON u.id=c.user_id
-        WHERE c.post_id=? AND c.deleted_at IS NULL ORDER BY c.created_at, c.id`, params.id);
+        LEFT JOIN ai_characters ch ON ch.id=c.user_id
+        WHERE c.post_id=? AND c.deleted_at IS NULL
+          AND (COALESCE(u.is_ai, 0)=0 OR ch.active=1)
+        ORDER BY c.created_at, c.id`, params.id);
       const origin = new URL(request.url).origin;
       const mediaBase = mediaOrigin(request, env);
       const replies = rows.map((row) => ({
