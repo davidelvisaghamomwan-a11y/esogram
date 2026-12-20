@@ -9,6 +9,7 @@ const links = [
   { title: 'Characters', subtitle: 'View characters; the administrator manages profiles and posts', icon: '◉', route: '/studio/characters' },
   { title: 'AI content moderation', subtitle: 'Review sensitive photos and videos flagged by AI', icon: '✦', route: '/moderator/ai' },
   { title: 'Reports inbox', subtitle: 'Review reports and evidence', icon: '⚑', route: '/moderator/reports', key: 'open' },
+  { title: 'Support inbox', subtitle: 'Read user messages, reply and resolve support requests', icon: '✉', route: '/moderator/support' },
   { title: 'User investigations', subtitle: 'Account profiles and report history', icon: '◉', route: '/moderator/users' },
   { title: 'Verified requests', subtitle: 'Approve or reject public verification applications', icon: '✓', route: '/moderator/verified' },
   { title: 'Account appeals', subtitle: 'Review disabled-account appeals and restore access', icon: '⚖', route: '/moderator/account-appeals' },
