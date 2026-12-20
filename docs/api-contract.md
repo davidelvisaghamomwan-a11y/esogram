@@ -1397,24 +1397,35 @@ Client: `config/ads.ts` (units and placement rules), `store/adStore.ts`,
 | GET | `/api/ads/config` | unit ids from env, placement rules, reward table, daily cap (5) |
 | POST | `/api/ads/impression` | `{ adUnitId, placement, type, rewardType?, rewardAmount? }` → `{ id }` |
 | POST | `/api/ads/click` | `{ adUnitId, placement, type, impressionId? }` |
-| POST | `/api/ads/reward/claim` | `{ adUnitId, placement, rewardType }`; Worker grants +50 coins or +1 AI credit |
+| POST | `/api/ads/reward/session` | Authenticated; creates a short-lived, account-bound reward session for one configured rewarded unit. |
+| GET | `/api/ads/reward/session/:id` | Authenticated; polls for the verified reward status. |
+| GET | `/api/ads/ssv` | Public Google AdMob server-side verification callback; verifies Google's ECDSA signature before crediting a reward. |
 | GET | `/api/ads/earnings` | impressions, clicks, rewards, coins, AI credits, by placement/type, recent |
 | GET/PATCH | `/api/ads/settings` | `personalizedAds`, `hideAds`, `hiddenAds`, `mutedAdvertisers` |
 | POST | `/api/ads/premium/remove-ads` | sets `hide_ads = 1` (entitlement flag; the store purchase is separate) |
 | POST | `/api/ads/hide` | hides one unit, optionally mutes its advertiser |
 | POST | `/api/ads/report` | reason kept in `admob_reports` |
 
-Tables: `ad_impressions`, `user_coins`, `user_ad_credits`, `ad_settings`,
-`ad_rewards`, `admob_reports`. `GET /api/ads/config` reads the unit ids from
+Tables: `ad_impressions`, `user_coins`, `user_reward_coins`, `user_ad_credits`, `ad_settings`,
+`ad_rewards`, `ad_reward_sessions`, `admob_ssv_events`, `admob_reports`. `GET /api/ads/config` reads the unit ids from
 `ADMOB_BANNER_FEED`, `ADMOB_BANNER_PROFILE`, `ADMOB_BANNER_SHOP`,
 `ADMOB_INTERSTITIAL_PUBLISH`, `ADMOB_INTERSTITIAL_LIVE_END`,
 `ADMOB_REWARDED_AI`, `ADMOB_REWARDED_COINS`, `ADMOB_NATIVE_FEED`,
 `ADMOB_NATIVE_REELS`. Network revenue needs `ADMOB_PUBLISHER_ID` and
 `ADMOB_OAUTH_TOKEN`; without them earnings report app-side numbers only.
 
-Rewarded ads need a dev/release build for the native SDK. In Expo Go and on
-web the same flow runs with a designed player, so impression, claim and
-countdown can be used before the build.
+Rewarded ads require an installed native build and real rewarded unit IDs. There is
+no simulated player or client-side claim fallback. The SDK sends the authenticated
+account ID and one-time session ID to AdMob SSV; only a verified Google signature
+can credit the separate `user_reward_coins` or AI-credit balance. Reward points
+are non-transferable, cannot buy gifts for other users, and cannot be withdrawn.
+
+Configure the AdMob SSV callback URL on each rewarded ad unit as
+`https://esogram-api.davidelvisaghamomwan.workers.dev/api/ads/ssv`.
+Set the COINS unit reward to amount `50`, item `coins`; set the AI unit reward
+to amount `1`, item `ai_generation`. Configure matching app build variables
+`EXPO_PUBLIC_ADMOB_REWARDED_COINS` / `EXPO_PUBLIC_ADMOB_REWARDED_AI` and
+Worker secrets `ADMOB_REWARDED_COINS` / `ADMOB_REWARDED_AI`.
 
 ## GIPHY — built
 
