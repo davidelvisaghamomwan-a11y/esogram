@@ -88,8 +88,10 @@ Never put a Worker secret in the app: the bundle is public.
 | `MAIL_FROM_NAME` | The sender name | The address is used alone |
 | `GOOGLE_TRANSLATE_API_KEY` | Text and UI translation (comments, captions, live text and on-demand app strings) | Translation answers `503` |
 | `DEEPGRAM_API_KEY` | Live speech transcription and live audio translation | Live translation answers `503` |
-| `ADMOB_PUBLISHER_ID` | AdMob network revenue in the creator report | The report says AdMob is not connected |
-| `ADMOB_OAUTH_TOKEN` | Same, the access token | Same |
+| `CREATOR_AD_REVENUE_WEBHOOK_SECRET` | HMAC-SHA256 authentication for finalized ad-network revenue reports sent by the trusted reporting backend | Revenue ingestion rejects requests; do not set until the approved Google reporting pipeline is connected |
+| `CREATOR_AD_REVENUE_SHARE_PERCENT` | Creator share of finalized provider net revenue (default 70%, hard-capped at 90%) | Default 70% applies |
+
+Google Ad Manager 360 is the selected provider, but it is not connected by these Worker secrets alone. The reporting backend still needs an approved Ad Manager 360 network, report access, and a server-side import process. See `docs/google-ad-manager-360-setup.md`. AdMob impression/click analytics and rewarded-ad completions are not creator cash revenue.
 
 `GET /api/health` answers `true` or `false` for most of these, so you can check a
 deployment without signing in.
