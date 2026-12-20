@@ -151,7 +151,7 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_account_data_requests_user ON account_data_requests (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS support_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, topic TEXT NOT NULL, message TEXT NOT NULL, has_screenshot INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC)`,
-  `CREATE TABLE IF NOT EXISTS support_report_replies (id TEXT PRIMARY KEY, report_id TEXT NOT NULL, moderator_id TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS support_report_replies (id TEXT PRIMARY KEY, report_id TEXT NOT NULL, moderator_id TEXT, sender_id TEXT NOT NULL, sender_role TEXT NOT NULL DEFAULT 'moderator' CHECK(sender_role IN ('user','moderator')), message TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_support_report_replies_ticket ON support_report_replies (report_id, created_at ASC)`,
   `CREATE TABLE IF NOT EXISTS follow_requests (requester_id TEXT NOT NULL, target_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (requester_id, target_id))`,
   `CREATE INDEX IF NOT EXISTS idx_follow_requests_target ON follow_requests (target_id, created_at DESC)`,
@@ -5994,9 +5994,9 @@ async function listMySupportReports(request, env) {
     'SELECT id, topic, message, status, created_at FROM support_reports WHERE user_id = ? ORDER BY created_at DESC LIMIT 50',
     user.id
   );
-  const replies = await all(env, `SELECT rr.id, rr.report_id, rr.message, rr.created_at, u.username AS moderator_username
+  const replies = await all(env, `SELECT rr.id, rr.report_id, rr.message, rr.created_at, rr.sender_role, u.username AS sender_username
     FROM support_report_replies rr
-    LEFT JOIN users u ON u.id = rr.moderator_id
+    LEFT JOIN users u ON u.id = rr.sender_id
     WHERE rr.report_id IN (SELECT id FROM support_reports WHERE user_id = ?)
     ORDER BY rr.created_at ASC`, user.id);
   const byTicket = new Map();
@@ -6004,7 +6004,8 @@ async function listMySupportReports(request, env) {
     if (!byTicket.has(reply.report_id)) byTicket.set(reply.report_id, []);
     byTicket.get(reply.report_id).push(reply);
   }
-  return json({ tickets: tickets.map(ticket => ({ ...ticket, replies: byTicket.get(ticket.id) ?? [] })) });
+  const requests = tickets.map(ticket => ({ ...ticket, replies: byTicket.get(ticket.id) ?? [] }));
+  return json({ requests, tickets: requests });
 }
 
 async function moderationSupportInbox(request, env) {
@@ -6020,10 +6021,10 @@ async function moderationSupportInbox(request, env) {
     ${where}
     ORDER BY CASE r.status WHEN 'open' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END, r.created_at DESC
     LIMIT 200`, ...(requestedStatus === 'all' ? [] : [requestedStatus]));
-  const replies = await all(env, `SELECT rr.id, rr.report_id, rr.moderator_id, rr.message, rr.created_at,
-      u.username AS moderator_username
+  const replies = await all(env, `SELECT rr.id, rr.report_id, rr.moderator_id, rr.sender_role, rr.message, rr.created_at,
+      u.username AS sender_username
     FROM support_report_replies rr
-    LEFT JOIN users u ON u.id = rr.moderator_id
+    LEFT JOIN users u ON u.id = rr.sender_id
     WHERE rr.report_id IN (SELECT r.id FROM support_reports r ${where})
     ORDER BY rr.created_at ASC`, ...(requestedStatus === 'all' ? [] : [requestedStatus]));
   const byTicket = new Map();
@@ -6048,8 +6049,8 @@ async function updateSupportTicket(request, env, params) {
   if (body.reply != null && reply.length < 2) throw new HttpError(400, 'reply_too_short', 'Write a reply before sending');
   const timestamp = now();
   if (body.reply != null) {
-    await run(env, 'INSERT INTO support_report_replies (id, report_id, moderator_id, message, created_at) VALUES (?,?,?,?,?)',
-      `sr_reply_${crypto.randomUUID()}`, ticket.id, moderator.id, reply, timestamp);
+    await run(env, 'INSERT INTO support_report_replies (id, report_id, moderator_id, sender_id, sender_role, message, created_at) VALUES (?,?,?,?,?,?,?)',
+      `sr_reply_${crypto.randomUUID()}`, ticket.id, moderator.id, moderator.id, 'moderator', reply, timestamp);
   }
   if (nextStatus !== ticket.status) {
     await run(env, 'UPDATE support_reports SET status = ? WHERE id = ?', nextStatus, ticket.id);
@@ -6063,6 +6064,23 @@ async function updateSupportTicket(request, env, params) {
       crypto.randomUUID(), moderator.id, ticket.user_id, 'support_status_changed', `${ticket.status} → ${nextStatus} · ${ticket.id}`, timestamp);
   }
   return json({ ok: true, id: ticket.id, status: nextStatus, replied: body.reply != null });
+}
+
+async function createUserSupportReply(request, env, params) {
+  const user = await requireIdentityUser(request, env);
+  const ticket = await one(env, 'SELECT id, status FROM support_reports WHERE id = ? AND user_id = ?', params.id, user.id);
+  if (!ticket) throw new HttpError(404, 'support_not_found', 'Support request not found');
+  const body = await request.json().catch(() => ({}));
+  const message = String(body.message ?? '').trim();
+  if (message.length < 2) throw new HttpError(400, 'reply_too_short', 'Write at least 2 characters');
+  if (message.length > 4000) throw new HttpError(400, 'reply_too_long', 'Replies must be 4,000 characters or fewer');
+  const timestamp = now();
+  await run(env, 'INSERT INTO support_report_replies (id, report_id, moderator_id, sender_id, sender_role, message, created_at) VALUES (?,?,?,?,?,?,?)',
+    `sr_reply_${crypto.randomUUID()}`, ticket.id, null, user.id, 'user', message, timestamp);
+  if (ticket.status === 'resolved' || ticket.status === 'dismissed') {
+    await run(env, 'UPDATE support_reports SET status = ? WHERE id = ?', 'open', ticket.id);
+  }
+  return json({ ok: true, id: ticket.id, status: ticket.status === 'resolved' || ticket.status === 'dismissed' ? 'open' : ticket.status });
 }
 
 async function accountStatus(request, env) {
@@ -11143,6 +11161,7 @@ const ROUTES = [
   ['POST', /^\/api\/settings\/data-download$/, requestAccountDataDownload],
   ['POST', /^\/api\/settings\/report$/, supportReport],
   ['GET', /^\/api\/settings\/support$/, listMySupportReports],
+  ['POST', /^\/api\/settings\/support\/(?<id>[^/]+)\/replies$/, createUserSupportReply],
   ['GET', /^\/api\/moderation\/support$/, moderationSupportInbox],
   ['PATCH', /^\/api\/moderation\/support\/(?<id>[^/]+)$/, updateSupportTicket],
   ['POST', /^\/api\/ai\/caption$/, (r, e) => aiGenerate(r, e, 'CAPTION')],
