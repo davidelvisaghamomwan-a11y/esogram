@@ -208,7 +208,7 @@ export default function EarningsScreen() {
                   </Text>
                 </View>
                 <Text style={[styles.amount, { color: theme.closeFriend }]}>
-                  +{cashEarning ? `${(cashCents / 100).toFixed(2)}` : bonusCoins > 0 ? `+${bonusCoins.toLocaleString()} bonus coins` : 'No cash share'}
+                  {amountLabel}
                 </Text>
               </Pressable>
             );
