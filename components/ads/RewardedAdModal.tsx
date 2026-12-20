@@ -49,7 +49,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
       verifyingRef.current = true;
       setStatus('verifying');
       setMessage('Google is confirming your completed ad. Keep Esogram open for a moment.');
-      for (let attempt = 0; attempt < 30 && active; attempt += 1) {
+      for (let attempt = 0; attempt < 60 && active; attempt += 1) {
         try {
           const result = await fetchAdRewardSession(sessionId);
           if (result.status === 'granted') {
@@ -118,8 +118,12 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
       if (ads?.AdEventType?.CLOSED) {
         unsubscribers.push(ad.addAdEventListener(ads.AdEventType.CLOSED, () => {
           if (!active) return;
+          if (verifyingRef.current && !rewardedRef.current) {
+            setCanClose(false);
+            return;
+          }
           setCanClose(true);
-          if (!rewardedRef.current && !verifyingRef.current) {
+          if (!rewardedRef.current) {
             setStatus('error');
             setMessage('The ad closed without a confirmed reward. No points were added.');
           }
