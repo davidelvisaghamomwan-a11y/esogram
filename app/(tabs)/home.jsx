@@ -683,10 +683,9 @@ const Home = () => {
     router.push(`/story/${encodeURIComponent(me)}`);
   }, [me, router]);
   const handleAddStory = useCallback(() => {
-    if (!guardRestrictedAction('post')) return;
-    // The "Your story" plus starts the Story flow, not the post uploader.
-    router.push('/create/story');
-  }, [router]);
+    // The "Your story" plus is the same Create action as the centre + in the bottom bar.
+    openCamera();
+  }, [openCamera]);
   const handleOpenComments = useCallback(
     (post) => router.push(`/comments?postId=${encodeURIComponent(post.id)}`),
     [router]
