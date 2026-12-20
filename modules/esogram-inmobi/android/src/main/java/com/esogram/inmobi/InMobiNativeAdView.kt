@@ -13,14 +13,15 @@ import androidx.core.view.setPadding
 import com.inmobi.ads.AdMetaInfo
 import com.inmobi.ads.InMobiAdRequestStatus
 import com.inmobi.ads.InMobiNative
-import com.inmobi.ads.InMobiNativeViewData
+import com.inmobi.media.ads.nativeAd.InMobiNativeViewData
 import com.inmobi.ads.InMobiSdk
-import com.inmobi.ads.NativeAdEventListener
+import com.inmobi.ads.listeners.NativeAdEventListener
 import com.inmobi.sdk.SdkInitializationListener
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import expo.modules.kotlin.viewevent.EventDispatcher
 import com.inmobi.sdk.InMobiSdk
+import com.inmobi.sdk.SdkInitializationListener
 
 class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   var accountId: String = ""
@@ -82,8 +83,7 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
   private fun loadAd() {
     if (!initialized || nativeAd != null) return
     val ad = InMobiNative(context, placementId, object : NativeAdEventListener() {
-      override fun onAdReceived(ad: InMobiNative) {}
-      override fun onAdLoadSucceeded(ad: InMobiNative) {
+      override fun onAdLoadSucceeded(ad: InMobiNative, info: AdMetaInfo) {
         nativeAd = ad
         title.text = ad.adTitle ?: ""
         advertiser.text = ad.advertiserName ?: "Advertiser"
