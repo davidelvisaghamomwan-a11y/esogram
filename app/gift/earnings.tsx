@@ -8,7 +8,7 @@
  * The balance shows the server-backed Reel creator ledger. Gift rows open their details.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Image,
   Modal,
@@ -53,13 +53,6 @@ export default function EarningsScreen() {
   const availableCents = creatorData?.available_cents ?? 0;
   const pendingCents = creatorData?.pending_cents ?? 0;
   const minimumCents = creatorData?.minimum_payout_cents ?? 1000;
-  const cashByGiftId = useMemo(() => {
-    const entries: [string, number][] = (creatorData?.earnings ?? []).map((earning) => [
-      earning.gift_send_id,
-      earning.creator_usd_cents,
-    ]);
-    return new Map<string, number>(entries);
-  }, [creatorData]);
   const formatUsd = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
 
   const requestWithdrawal = async () => {
@@ -188,7 +181,7 @@ export default function EarningsScreen() {
                     ? 'Gift from profile'
                     : '';
             const avatar = gift.postThumbnail || senderAvatar;
-            const cashCents = cashByGiftId.get(gift.id);
+            const cashCents = gift.creatorUsdCents;
             const bonusCoins = gift.liveId ? Math.floor(gift.priceCoins * 0.8) : 0;
             const amountLabel = cashCents !== undefined
               ? '+' + String.fromCharCode(36) + (cashCents / 100).toFixed(2)
