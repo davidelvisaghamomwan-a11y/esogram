@@ -14,15 +14,16 @@
  * with its filter, text and stickers and captured as one image.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { lightHaptic } from '@/lib/haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { BlurView } from 'expo-blur';
 import * as MediaLibrary from 'expo-media-library';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Audio, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
@@ -38,7 +39,7 @@ import { publishVideoReel } from '@/lib/media/publishReel';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import AudioMixer from '@esogram/audio-mixer';
-import { photoMusicMaxStart, photoMusicSelection, photoMusicStorySeconds, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
+import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, photoMusicStorySeconds, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { uploadMedia, validateMedia } from '@/lib/uploads';
 import { createStory } from '@/lib/storyApi';
@@ -102,8 +103,13 @@ const TEXT_FONTS: TextFont[] = ['Classic', 'Modern', 'Bold', 'Typewriter'];
 const SOLID_WHITE = '#FFFFFF';
 const SOLID_BLACK = '#000000';
 const CHIP_GREY = '#EFEFEF';
+const SHEET_MUTED = '#6B6B6B';
 /** How long a photo with music becomes when it is downloaded as a video. */
 const PHOTO_MUSIC_EXPORT_MS = 15000;
+/** Marquee timing for a long song name inside the top music pill. */
+const MARQUEE_START_PAUSE_MS = 900;
+const MARQUEE_GAP = 28;
+const MARQUEE_PIXELS_PER_SECOND = 45;
 
 /** Photo post shapes: the whole photo by default, or square, portrait feed or tall story. */
 type PhotoRatio = '1:1' | '4:5' | '9:16';
@@ -127,8 +133,10 @@ const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34
 /** A press at least this long is a hold: releasing it stops the recording. */
 const VOICE_HOLD_MS = 350;
 const CAPTION_BACKGROUNDS =['transparent', 'rgba(0,0,0,0.55)', 'rgba(255,255,255,0.85)', '#FF3B30', '#007AFF'];
-const CAPTURE_WIDTH = 360;
-const CAPTURE_HEIGHT = 640;
+// Overlay layers are drawn at the export resolution (1080 px wide) so text and
+// stickers stay sharp instead of being upscaled from a small preview bitmap.
+const CAPTURE_WIDTH = 1080;
+const CAPTURE_HEIGHT = 1920;
 /** Photos are posted at this width; the height follows the screen's shape. */
 const PHOTO_EXPORT_WIDTH = 1080;
 /** A voiceover is at most a minute, and never longer than the video. */
@@ -201,6 +209,84 @@ function TrackTexts({
   );
 }
 
+/** One-line song title. It stays still when the music is inactive; when active, a title wider than the pill scrolls in a loop with a short pause at the start. */
+function ScrollingTitle({
+  text,
+  active,
+  color,
+  styles,
+}: {
+  text: string;
+  active: boolean;
+  color: string;
+  styles: EditorStyles;
+}) {
+  const translateX = useRef(new Animated.Value(0)).current;
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const [textWidth, setTextWidth] = useState(0);
+  const canScroll = active && viewportWidth > 0 && textWidth > viewportWidth + 1;
+
+  useEffect(() => {
+    translateX.stopAnimation();
+    translateX.setValue(0);
+    if (!canScroll) return;
+    // Two copies with a gap make the loop seamless: the second copy is in the
+    // start position when the first copy moves out of view.
+    const travel = textWidth + MARQUEE_GAP;
+    const duration = Math.max(1600, Math.round((travel / MARQUEE_PIXELS_PER_SECOND) * 1000));
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.delay(MARQUEE_START_PAUSE_MS),
+        Animated.timing(translateX, {
+          toValue: -travel,
+          duration,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }),
+        // Jump back by one copy in a single frame; the second copy makes it seamless.
+        Animated.timing(translateX, {
+          toValue: 0,
+          duration: 1,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }),
+      ]),
+      { resetBeforeIteration: true }
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+      translateX.setValue(0);
+    };
+  }, [canScroll, textWidth, translateX]);
+
+  return (
+    <View
+      style={styles.marqueeViewport}
+      onLayout={(event) => {
+        const next = Math.round(event.nativeEvent.layout.width);
+        setViewportWidth((current) => (current === next ? current : next));
+      }}>
+      <Animated.View style={[styles.marqueeRow, { transform: [{ translateX }] }]}>
+        <Animated.Text
+          style={[styles.marqueeTitle, { color }]}
+          numberOfLines={1}
+          onLayout={(event) => {
+            const next = Math.round(event.nativeEvent.layout.width);
+            setTextWidth((current) => (current === next ? current : next));
+          }}>
+          {text}
+        </Animated.Text>
+        {canScroll ? (
+          <Animated.Text style={[styles.marqueeTitle, { color }]} numberOfLines={1} accessible={false}>
+            {text}
+          </Animated.Text>
+        ) : null}
+      </Animated.View>
+    </View>
+  );
+}
+
 export type TikTokStyleEditorProps = {
   assets: MediaAsset[];
   /** Speed chosen on the camera (0.5, 1 or 2). Used only when the timeline starts. */
@@ -216,6 +302,9 @@ export type TikTokStyleEditorProps = {
 
 type Progress = { value: number; label: string };
 type Selection = { kind: 'text' | 'sticker'; id: string } | null;
+type DeletedOverlay =
+  | { kind: 'text'; item: TextOverlay; index: number }
+  | { kind: 'sticker'; item: StickerOverlay; index: number };
 type Panel = 'stickers' | 'filters' | 'effects' | null;
 
 /** Playback speeds offered in the Time tool. The store keeps one speed for the whole timeline. */
@@ -301,6 +390,29 @@ function withAlpha(hex: string, alpha: number): string {
 /** Overlays that are on screen during a time range (a photo slide or the whole timeline). */
 function overlaysIn<T extends { start: number; end: number }>(items: T[], span: { start: number; end: number }): T[] {
   return items.filter((item) => item.end > span.start && item.start < span.end);
+}
+
+type OrderedOverlay =
+  | { kind: 'text'; item: TextOverlay; order: number; tie: number }
+  | { kind: 'sticker'; item: StickerOverlay; order: number; tie: number };
+
+/**
+ * Texts and stickers in one draw order, lowest first. Higher z draws on top, so
+ * a tapped text can sit above a sticker and the export uses the same order as
+ * the preview. Older items without z fall back to their list position.
+ */
+function overlayDrawOrder(texts: TextOverlay[], stickers: StickerOverlay[]): OrderedOverlay[] {
+  const rows: OrderedOverlay[] = [
+    ...texts.map((item, index) => ({ kind: 'text' as const, item, order: item.z ?? index, tie: index })),
+    ...stickers.map((item, index) => ({
+      kind: 'sticker' as const,
+      item,
+      order: item.z ?? texts.length + index,
+      tie: texts.length + index,
+    })),
+  ];
+  rows.sort((a, b) => a.order - b.order || a.tie - b.tie);
+  return rows;
 }
 
 /** A cover image with optional text in the middle. Used for the preview and for capture. */
@@ -467,18 +579,19 @@ function StaticFrame({
       />
       {layer ? <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} /> : null}
       <DrawingLayer strokes={strokes} width={width} height={height} />
-      {effect ? <EffectOverlay effect={effect} rounded={0} /> : null}
+      {effect ? <EffectOverlay effect={effect} rounded={0} frameWidth={width} /> : null}
       <CaptionLayer captions={captions} width={width} />
-      {texts.map((item) => (
-        <OverlayPlacement key={item.id} x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-          <TextOverlayNode item={item} />
-        </OverlayPlacement>
-      ))}
-      {stickers.map((item) => (
-        <OverlayPlacement key={item.id} x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-          <StickerOverlayNode item={item} />
-        </OverlayPlacement>
-      ))}
+      {overlayDrawOrder(texts, stickers).map((row) =>
+        row.kind === 'text' ? (
+          <OverlayPlacement key={row.item.id} x={row.item.x} y={row.item.y} rotation={row.item.rotation}>
+            <TextOverlayNode item={row.item} frameWidth={width} />
+          </OverlayPlacement>
+        ) : (
+          <OverlayPlacement key={row.item.id} x={row.item.x} y={row.item.y} rotation={row.item.rotation}>
+            <StickerOverlayNode item={row.item} frameWidth={width} />
+          </OverlayPlacement>
+        )
+      )}
     </View>
   );
 }
@@ -528,6 +641,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const duplicateClip = useEditorStore((state) => state.duplicateClip);
   const setStickerSpan = useEditorStore((state) => state.setStickerSpan);
   const removeSticker = useEditorStore((state) => state.removeSticker);
+  const bringOverlayToFront = useEditorStore((state) => state.bringOverlayToFront);
+  const restoreOverlay = useEditorStore((state) => state.restoreOverlay);
   const setOverlayTransform = useEditorStore((state) => state.setOverlayTransform);
   const setFilter = useEditorStore((state) => state.setFilter);
   const setFilterIntensity = useEditorStore((state) => state.setFilterIntensity);
@@ -566,6 +681,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const [photoPinching, setPhotoPinching] = useState(false);
   const [playing, setPlaying] = useState(true);
   const [dragging, setDragging] = useState(false);
+  const [trashHover, setTrashHover] = useState(false);
+  const [overlayGesture, setOverlayGesture] = useState(false);
+  const overlayGestureActive = useSharedValue(false);
+  const [deletedOverlay, setDeletedOverlay] = useState<DeletedOverlay | null>(null);
+  const deleteToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [caption, setCaption] = useState('');
   const [audience, setAudience] = useState<PostAudience>(initialAudience);
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -612,10 +732,13 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   );
   const [musicVolume, setMusicVolume] = useState(1);
   const [videoVolume, setVideoVolume] = useState(1);
-  // The top-bar sound icon mutes the music preview; tapping the song name opens the sound list.
+  // Sound off silences only the added music. The slider level and the playback keep going.
   const [musicMuted, setMusicMuted] = useState(false);
-  // The Sound footer button plays or pauses the chosen library song in the canvas.
-  const [sheetSoundOn, setSheetSoundOn] = useState(false);
+  // The trim slider edits this draft; a throttled preview seeks the chosen song.
+  const [musicTrimDraft, setMusicTrimDraft] = useState<number | null>(null);
+  const [musicTrimAudition, setMusicTrimAudition] = useState(false);
+  // Bumped when the video preview loops, so the chosen music restarts at its start.
+  const [playbackCycle, setPlaybackCycle] = useState(0);
   // Volume page drafts: the sliders edit these, and Done applies them.
   const [draftVideoVolume, setDraftVideoVolume] = useState(1);
   const [draftMusicVolume, setDraftMusicVolume] = useState(1);
@@ -627,7 +750,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const musicSound = useRef<Audio.Sound | null>(null);
   const musicSoundToken = useRef(0);
   const musicVolumeRef = useRef(1);
-  const [sheetOriginalMuted, setSheetOriginalMuted] = useState(false);
+  const musicWindowRef = useRef({ startMs: 0, durationMs: 15000 });
+  const musicTrimSeekAt = useRef(0);
+  const resumeVideoAfterSheet = useRef(false);
   const savedIds = useMusicStore((state) => state.savedIds);
   const savedTracks = useMusicStore((state) => state.savedTracks);
   const recentIds = useMusicStore((state) => state.recentIds);
@@ -659,6 +784,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const [textEditing, setTextEditing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
+  // Clear the undo toast timer when the editor closes.
+  useEffect(
+    () => () => {
+      if (deleteToastTimer.current) clearTimeout(deleteToastTimer.current);
+    },
+    []
+  );
+
   // Start a fresh timeline from the picked media; the store is shared app-wide.
   useEffect(() => {
     if (picked.length) useEditorStore.getState().initEditor(picked, picked[0].type === 'photo' ? 'post' : 'reel', { speed: initialSpeed });
@@ -679,28 +812,50 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const totalSeconds = timelineDuration(clips, speed);
   const clipSeconds = clip ? clipOutputDuration(clip, speed) : 0;
   const busy = progress !== null;
+  // A photo plays 15 s of music; a video plays a music segment as long as the video.
+  const musicSegmentSeconds = photoMode ? PHOTO_MUSIC_MAX_SECONDS : Math.max(0.1, totalSeconds);
+  const musicTrimStart = musicTrimDraft ?? music?.startTime ?? 0;
+  const musicTrimSelection = music
+    ? musicSegmentSelection(music.trackDuration, musicTrimStart, musicSegmentSeconds)
+    : null;
+  const musicTrim = music && musicTrimSelection
+    ? {
+        ...musicTrimSelection,
+        maxStart: musicSegmentMaxStart(music.trackDuration, musicSegmentSeconds),
+        trackDuration: music.trackDuration ?? 0,
+        segmentSeconds: musicSegmentSeconds,
+      }
+    : null;
+  musicWindowRef.current = {
+    startMs: Math.round((musicTrim?.startTime ?? 0) * 1000),
+    durationMs: Math.max(1, Math.round((musicTrim?.duration ?? musicSegmentSeconds) * 1000)),
+  };
   // The Volume page edits drafts and Done applies them; the preview hears the mix.
   const volumePageOpen = soundOpen && soundView === 'volume';
   const previewVideoVolume = Math.max(0, Math.min(1, volumePageOpen ? draftVideoVolume : videoVolume));
   const previewMusicVolume = Math.max(0, Math.min(1, volumePageOpen ? draftMusicVolume : musicVolume));
   musicVolumeRef.current = previewMusicVolume;
-  // The video's own sound is on while its preview plays (the Original footer button turns it on and off).
-  const originalOn = clip?.type === 'video' && playing && !sheetOriginalMuted && !previewId;
-  // The chosen song plays during the edit preview, on the Volume page and from the Sound footer button.
+  // Sound off sets only the added music to silence. The slider level never changes.
+  // The Volume page hears its draft mix, so its Sound slider stays audible.
+  const effectiveMusicVolume = musicMuted && !volumePageOpen ? 0 : previewMusicVolume;
+  const effectiveMusicVolumeRef = useRef(effectiveMusicVolume);
+  effectiveMusicVolumeRef.current = effectiveMusicVolume;
+  // The chosen song plays in the editor, behind the open song list and on the Volume page.
+  // A row preview in the list stops the chosen song while it plays.
   const musicLive =
     Boolean(music) &&
     (volumePageOpen ||
-      sheetSoundOn ||
+      (soundOpen && soundView === 'list' && !previewId && (clip?.type === 'video' ? playing : true)) ||
+      musicTrimAudition ||
       (step === 'edit' &&
         !drawing &&
         !soundOpen &&
-        !textEditing &&
-        !captionsOpen &&
         !voiceOpen &&
-        !coverOpen &&
-        !busy &&
-        !musicMuted &&
         (clip?.type === 'video' ? playing : true)));
+  const musicLiveRef = useRef(musicLive);
+  musicLiveRef.current = musicLive;
+  // The top pill is red and scrolls only while the chosen song is actually playing.
+  const musicActive = Boolean(music) && musicLive && !musicMuted;
   const selectedText = selection?.kind === 'text' ? texts.find((item) => item.id === selection.id) : undefined;
   const slide = clip?.type === 'photo' ? photoSlideSpan(clips, currentClip, speed) : null;
   const layer = filterLayer(filter, filterIntensity);
@@ -787,7 +942,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       })
       .onUpdate((event) => {
         const meta = photoGestureMeta.current;
-        if (meta.busy || meta.drawing) return;
+        if (meta.busy || meta.drawing || overlayGestureActive.value) return;
         const base = pinchStart.current;
         const scale = clamp(base.scale * event.scale, 1, 6);
         const max = (scale - 1) / 2;
@@ -806,7 +961,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       })
       .onUpdate((event) => {
         const meta = photoGestureMeta.current;
-        if (meta.busy || meta.drawing) return;
+        if (meta.busy || meta.drawing || overlayGestureActive.value) return;
         const base = panStart.current;
         const max = (meta.transform.scale - 1) / 2;
         applyTransform({
@@ -816,7 +971,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         });
       });
     return Gesture.Simultaneous(pinch, pan);
-  }, []);
+  }, [overlayGestureActive]);
 
   // Pinch and drag the video inside its frame. Scale stays at 1 or more, so the frame is always covered and never stretched.
   const videoGestureMeta = useRef({
@@ -853,7 +1008,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       })
       .onUpdate((event) => {
         const meta = videoGestureMeta.current;
-        if (!meta.video || !meta.editStep || meta.busy || meta.drawing) return;
+        if (!meta.video || !meta.editStep || meta.busy || meta.drawing || overlayGestureActive.value) return;
         const base = videoPinchStart.current;
         const scale = clampNumber(base.scale * event.scale, 1, 6);
         const max = (scale - 1) / 2;
@@ -868,7 +1023,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       })
       .onUpdate((event) => {
         const meta = videoGestureMeta.current;
-        if (!meta.video || !meta.editStep || meta.busy || meta.drawing) return;
+        if (!meta.video || !meta.editStep || meta.busy || meta.drawing || overlayGestureActive.value) return;
         const max = (meta.transform.scale - 1) / 2;
         if (max <= 0) return;
         const base = videoPanStart.current;
@@ -879,7 +1034,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         });
       });
     return Gesture.Simultaneous(pinch, pan);
-  }, []);
+  }, [overlayGestureActive]);
 
   // The dip-to-black (or flash-to-white) transition at the playhead, as a 0..1 strength.
   const transitionAlpha = useMemo(() => {
@@ -910,14 +1065,17 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       const state = useEditorStore.getState();
       // Ignore late status events from the clip that was just left.
       if (state.currentClip !== currentClip) return;
-      setPlaying(status.isPlaying);
       const position = (status.positionMillis ?? 0) / 1000;
-      if (status.isPlaying && position >= trimEnd - 0.05) {
+      const reachedEnd = position >= trimEnd - 0.05;
+      // Keep the preview looping while it plays. didJustFinish also covers the
+      // last frame of an untrimmed clip, so playback never stops at the end.
+      if ((status.isPlaying && reachedEnd) || (status.didJustFinish && playing)) {
         const nextIndex = state.currentClip + 1 < state.clips.length ? state.currentClip + 1 : 0;
         if (nextIndex !== state.currentClip) {
           // Play through the timeline: move to the next clip (or back to the first at the end).
           state.setCurrentClip(nextIndex);
           setPlaying(true);
+          if (nextIndex === 0) setPlaybackCycle((value) => value + 1);
           const next = state.clips[nextIndex];
           if (next?.type === 'video') {
             const target = Math.max(0, next.start) * 1000;
@@ -929,13 +1087,24 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           }
           return;
         }
-        void videoRef.current?.setPositionAsync(trimStart * 1000);
+        // A single clip loops back to the trimmed start and keeps playing.
+        setPlaying(true);
+        setPlaybackCycle((value) => value + 1);
+        setPlayhead(timelineStartOf(state.clips, state.currentClip, state.speed));
+        const player = videoRef.current;
+        if (player) {
+          void player
+            .setPositionAsync(Math.max(0, trimStart) * 1000)
+            .then(() => player.playAsync())
+            .catch(() => {});
+        }
         return;
       }
+      setPlaying(status.isPlaying);
       const base = timelineStartOf(state.clips, state.currentClip, state.speed);
       setPlayhead(base + Math.max(0, position - trimStart) / state.speed);
     },
-    [currentClip, setPlayhead, trimEnd, trimStart]
+    [currentClip, playing, setPlayhead, trimEnd, trimStart]
   );
 
   const togglePlay = useCallback(() => {
@@ -962,7 +1131,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       setPanel(null);
       setSelection(null);
       setError(null);
-      pauseVideo();
+      // Trim and Split hold the frame they edit; every other tool keeps playback running.
+      if (tool === 'trim' || tool === 'split') pauseVideo();
       setVideoTool(tool);
     },
     [pauseVideo]
@@ -1098,12 +1268,75 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     [addSticker, clip.type, setStickerSpan, totalSeconds]
   );
 
+  // Deletes one text or sticker, with haptic feedback and an Undo toast.
+  const deleteOverlay = useCallback(
+    (kind: 'text' | 'sticker', id: string) => {
+      const state = useEditorStore.getState();
+      const index = (kind === 'text' ? state.texts : state.stickers).findIndex((item) => item.id === id);
+      if (index < 0) return;
+      if (kind === 'text') {
+        const item = state.texts[index];
+        removeText(id);
+        setDeletedOverlay({ kind: 'text', item, index });
+      } else {
+        const item = state.stickers[index];
+        removeSticker(id);
+        setDeletedOverlay({ kind: 'sticker', item, index });
+      }
+      setSelection((current) => (current && current.id === id ? null : current));
+      setDragging(false);
+      setTrashHover(false);
+      lightHaptic();
+      if (deleteToastTimer.current) clearTimeout(deleteToastTimer.current);
+      deleteToastTimer.current = setTimeout(() => {
+        setDeletedOverlay(null);
+        deleteToastTimer.current = null;
+      }, 6000);
+    },
+    [removeSticker, removeText]
+  );
+
+  const undoDeleteOverlay = useCallback(() => {
+    if (!deletedOverlay) return;
+    restoreOverlay(deletedOverlay.kind, deletedOverlay.item, deletedOverlay.index);
+    setSelection({ kind: deletedOverlay.kind, id: deletedOverlay.item.id });
+    setDeletedOverlay(null);
+    if (deleteToastTimer.current) {
+      clearTimeout(deleteToastTimer.current);
+      deleteToastTimer.current = null;
+    }
+    lightHaptic();
+  }, [deletedOverlay, restoreOverlay]);
+
   const removeSelected = useCallback(() => {
     if (!selection) return;
-    if (selection.kind === 'text') removeText(selection.id);
-    else removeSticker(selection.id);
-    setSelection(null);
-  }, [removeSticker, removeText, selection]);
+    deleteOverlay(selection.kind, selection.id);
+  }, [deleteOverlay, selection]);
+
+  // A tap selects and raises an overlay. A second tap on a selected text opens
+  // the text editor with its current text, font, colour and background.
+  const selectOverlay = useCallback(
+    (kind: 'text' | 'sticker', id: string) => {
+      bringOverlayToFront(kind, id);
+      if (kind === 'sticker') {
+        setSelection((current) =>
+          current && current.kind === 'sticker' && current.id === id ? current : { kind: 'sticker', id }
+        );
+        return;
+      }
+      if (selection && selection.kind === 'text' && selection.id === id) setTextEditing(true);
+      else setSelection({ kind: 'text', id });
+    },
+    [bringOverlayToFront, selection]
+  );
+
+  // Starting a drag, pinch or twist selects the overlay without opening an editor.
+  // It is raised when the gesture ends, so the view order never changes mid-gesture.
+  const activateOverlay = useCallback((kind: 'text' | 'sticker', id: string) => {
+    setSelection((current) =>
+      current && current.kind === kind && current.id === id ? current : { kind, id }
+    );
+  }, []);
 
   // Draws one video overlay off-screen, captures it as a transparent PNG and returns it with its timing.
   const captureOverlay = useCallback(
@@ -1160,13 +1393,13 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   );
 
   // Draws one edited photo slide with its filter, texts, stickers, captions, effect and zoom.
+  // It is laid out at the export size, so text and stickers are rendered sharp
+  // and every relative position and size matches the preview exactly.
   const captureEditedPhoto = useCallback(
     async (
       slideClip: EditorClip,
       span: { start: number; end: number },
       state: ReturnType<typeof useEditorStore.getState>,
-      frameWidth: number,
-      frameHeight: number,
       outWidth: number,
       outHeight: number
     ) => {
@@ -1181,11 +1414,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           captions={overlaysIn(captions, span).filter((item) => item.text.trim())}
           effect={activeEffect}
           imageTransform={photoTransforms[slideClip.id] ?? DEFAULT_PHOTO_TRANSFORM}
-          width={frameWidth}
-          height={frameHeight}
+          width={outWidth}
+          height={outHeight}
         />,
-        frameWidth,
-        frameHeight,
+        outWidth,
+        outHeight,
         outWidth,
         outHeight
       );
@@ -1242,7 +1475,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       if (!edited) return media;
       const timeline = { ...state, videoSize, videoTransform };
       makeTimelineExportPlan(timeline, []);
-      // Layer order matches the live preview: filter, effect, drawing, captions, text, stickers, transitions.
+      // Layer order matches the live preview: filter, effect, drawing, captions, then texts and stickers in z order, then transitions.
       const layers: { start: number; end: number; node: ReactNode }[] = [];
       if (stateLayer) {
         layers.push({
@@ -1257,7 +1490,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           end: total,
           node: (
             <View style={{ width: capW, height: capH }}>
-              <EffectOverlay effect={activeEffect} rounded={0} />
+              <EffectOverlay effect={activeEffect} rounded={0} frameWidth={capW} />
             </View>
           ),
         });
@@ -1284,26 +1517,20 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           ),
         });
       }
-      for (const item of textLayers) {
+      for (const row of overlayDrawOrder(textLayers, stickerLayers)) {
         layers.push({
-          start: item.start,
-          end: item.end,
-          node: (
-            <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-              <TextOverlayNode item={item} />
-            </OverlayPlacement>
-          ),
-        });
-      }
-      for (const item of stickerLayers) {
-        layers.push({
-          start: item.start,
-          end: item.end,
-          node: (
-            <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-              <StickerOverlayNode item={item} />
-            </OverlayPlacement>
-          ),
+          start: row.item.start,
+          end: row.item.end,
+          node:
+            row.kind === 'text' ? (
+              <OverlayPlacement x={row.item.x} y={row.item.y} rotation={row.item.rotation}>
+                <TextOverlayNode item={row.item} frameWidth={capW} />
+              </OverlayPlacement>
+            ) : (
+              <OverlayPlacement x={row.item.x} y={row.item.y} rotation={row.item.rotation}>
+                <StickerOverlayNode item={row.item} frameWidth={capW} />
+              </OverlayPlacement>
+            ),
         });
       }
       const overlays: TimelineOverlay[] = [];
@@ -1397,10 +1624,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
               : photoRatioValue;
           const exportWidth = PHOTO_EXPORT_WIDTH;
           const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / slideRatio);
-          // Draw the slide at the same frame size the preview uses, so overlays, drawing and zoom match it.
-          const slideFrameWidth = Math.min(screenWidth, photoStageHeight * slideRatio);
-          const slideFrameHeight = slideFrameWidth / slideRatio;
-          const uri = await captureEditedPhoto(slideClip, span, state, slideFrameWidth, slideFrameHeight, exportWidth, exportHeight);
+          const uri = await captureEditedPhoto(slideClip, span, state, exportWidth, exportHeight);
           frames.push({ uri, type: 'image', width: exportWidth, height: exportHeight });
         }
         if (controller.signal.aborted) return;
@@ -1423,9 +1647,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           ...attachedAudio,
           videoVolume,
           musicVolume,
+          musicMuted,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
-          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
+          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, musicMuted, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -1445,10 +1670,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         music: usingOriginalAudio ? null : music,
         ...attachedAudio,
         musicVolume,
+        musicMuted,
         videoVolume: voiceover && !keepOriginalSound ? 0 : videoVolume,
         voiceover,
         audience,
-        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
+        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, musicMuted, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
@@ -1464,7 +1690,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, captureEditedPhoto, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicVolume, onPosted, photoRatio, photoRatioValue, photoStageHeight, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform]);
+  }, [audience, busy, cover, coverColor, coverText, captureEditedPhoto, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, photoRatio, photoRatioValue, photoStageHeight, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -1524,11 +1750,17 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     async (track: AudioTrack) => {
       if (previewId === track.id) {
         await stopPreview();
+        // The row preview paused the video; stopping it resumes the video when it was playing.
+        if (soundOpen && resumeVideoAfterSheet.current) {
+          setPlaying(true);
+          void videoRef.current?.playAsync().catch(() => {});
+        }
         return;
       }
       await stopPreview();
       // A row preview plays alone, so the chosen song stops while it plays.
-      setSheetSoundOn(false);
+      setMusicTrimAudition(false);
+      setMusicTrimDraft(null);
       // A song that finishes loading after the sheet or editor closed must not start.
       const token = ++previewToken.current;
       try {
@@ -1555,7 +1787,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         if (previewToken.current === token) setSoundError('Could not play this song. Try again.');
       }
     },
-    [previewId, stopPreview]
+    [previewId, soundOpen, stopPreview]
   );
 
   // The chosen song preview: it plays at the music level, in the editor and on the Volume page.
@@ -1573,12 +1805,13 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     }
   }, []);
 
+  // The chosen song loads once per track. It plays the selected segment and loops back to its start.
+  const musicUri = music ? music.previewUrl || getAudiusStreamUrl(music.id) : null;
   useEffect(() => {
-    if (!music || !musicLive) return;
-    // A load that ends after a close or a track change must not start an old song.
+    if (!musicUri) return;
+    // A load that ends after a track change must not start an old song.
     const token = musicSoundToken.current + 1;
     musicSoundToken.current = token;
-    const startMs = Math.round(Math.max(0, music.startTime) * 1000);
     void (async () => {
       const previous = musicSound.current;
       musicSound.current = null;
@@ -1593,18 +1826,35 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       try {
         await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
         const { sound } = await Audio.Sound.createAsync(
-          { uri: music.previewUrl || getAudiusStreamUrl(music.id) },
-          { shouldPlay: false, isLooping: true, volume: musicVolumeRef.current }
+          { uri: musicUri },
+          { shouldPlay: false, isLooping: false, progressUpdateIntervalMillis: 50, volume: effectiveMusicVolumeRef.current }
         );
         if (musicSoundToken.current !== token) {
           await sound.unloadAsync().catch(() => {});
           return;
         }
         musicSound.current = sound;
+        let seeking = false;
+        sound.setOnPlaybackStatusUpdate((status) => {
+          if (!status.isLoaded || seeking || !musicLiveRef.current) return;
+          const { startMs, durationMs } = musicWindowRef.current;
+          const passedEnd = durationMs > 0 && status.positionMillis >= startMs + durationMs - 60;
+          if (passedEnd && (status.isPlaying || status.didJustFinish)) {
+            seeking = true;
+            void sound
+              .setPositionAsync(startMs)
+              .then(() => sound.playAsync())
+              .catch(() => {})
+              .finally(() => {
+                seeking = false;
+              });
+          }
+        });
+        const { startMs } = musicWindowRef.current;
         if (startMs > 0) await sound.setPositionAsync(startMs).catch(() => {});
         if (musicSoundToken.current !== token) return;
-        await sound.setVolumeAsync(musicVolumeRef.current).catch(() => {});
-        await sound.playAsync().catch(() => {});
+        await sound.setVolumeAsync(effectiveMusicVolumeRef.current).catch(() => {});
+        if (musicLiveRef.current) await sound.playAsync().catch(() => {});
       } catch {
         // The preview song is optional; editing keeps working without it.
       }
@@ -1612,14 +1862,36 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     return () => {
       void stopMusicSound();
     };
-  }, [music, musicLive, stopMusicSound]);
+  }, [musicUri, stopMusicSound]);
 
-  // Moving a volume slider on the Volume page changes the preview level at once.
+  // Start, pause and restart the loaded song with the editor preview.
   useEffect(() => {
     const sound = musicSound.current;
     if (!sound) return;
+    if (!musicLive) {
+      void sound.pauseAsync().catch(() => {});
+      return;
+    }
+    const { startMs } = musicWindowRef.current;
+    void sound.setPositionAsync(startMs).then(() => sound.playAsync()).catch(() => {});
+  }, [musicLive, playing, playbackCycle]);
+
+  // The level follows the slider, or zero while Sound is off. The song never restarts.
+  useEffect(() => {
+    const sound = musicSound.current;
+    if (!sound) return;
+    if (musicMuted && !volumePageOpen) {
+      void sound.setVolumeAsync(0).catch(() => {});
+      return;
+    }
     void sound.setVolumeAsync(previewMusicVolume).catch(() => {});
-  }, [previewMusicVolume, musicLive, music]);
+  }, [previewMusicVolume, musicLive, music, musicMuted, volumePageOpen]);
+
+  // Dragging the Original slider changes the video sound at once.
+  useEffect(() => {
+    if (!volumePageOpen) return;
+    void videoRef.current?.setVolumeAsync(Math.max(0, Math.min(1, draftVideoVolume))).catch(() => {});
+  }, [draftVideoVolume, volumePageOpen]);
 
   // Leaving the editor (close, back, or post) stops every sound it started.
   useEffect(
@@ -1633,23 +1905,33 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   );
 
   const closeSoundSheet = useCallback(() => {
+    // The song and the video keep playing in the editor. A row preview paused the video, so resume it.
+    const shouldResume = resumeVideoAfterSheet.current;
+    resumeVideoAfterSheet.current = false;
     setSoundOpen(false);
     setSoundView('list');
-    setSheetSoundOn(false);
-    setSheetOriginalMuted(false);
+    setMusicTrimAudition(false);
+    setMusicTrimDraft(null);
+    musicTrimSeekAt.current = 0;
     setSearchOpen(false);
     setSoundQuery('');
+    if (shouldResume) {
+      setPlaying(true);
+      void videoRef.current?.playAsync().catch(() => {});
+    }
   }, []);
 
   /** Make a track the chosen sound of the photo or video. */
   const applySound = useCallback((track: AudioTrack) => {
-    const window = photoMusicSelection(track.durationSec, 0);
+    const window = musicSegmentSelection(track.durationSec, 0, musicSegmentSeconds);
+    setMusicTrimDraft(null);
+    setMusicTrimAudition(false);
     setMusic({
       id: track.id,
       title: track.title,
       artist: track.artist,
-      startTime: photoMode ? window.startTime : 0,
-      duration: photoMode ? window.duration : undefined,
+      startTime: window.startTime,
+      duration: window.duration,
       trackDuration: track.durationSec,
     });
     setMusicMuted(false);
@@ -1658,28 +1940,107 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       tracks: store.tracks.some((item) => item.id === track.id) ? store.tracks : [track, ...store.tracks],
     });
     store.remember(track.id, track);
-  }, [photoMode]);
+  }, [musicSegmentSeconds]);
 
-  /** Move the 15 s photo music clip to another part of the chosen song. */
+  /** Move the chosen music segment to another part of the song. */
   const updatePhotoMusicStart = useCallback((seconds: number) => {
     setMusic((current) => {
       if (!current) return current;
-      const window = photoMusicSelection(current.trackDuration, seconds);
+      const window = musicSegmentSelection(current.trackDuration, seconds, musicSegmentSeconds);
       return { ...current, startTime: window.startTime, duration: window.duration };
     });
-  }, []);
+  }, [musicSegmentSeconds]);
+
+  // Keep the saved music clip matched to the current photo or video length.
+  useEffect(() => {
+    setMusic((current) => {
+      if (!current) return current;
+      const window = musicSegmentSelection(current.trackDuration, current.startTime, musicSegmentSeconds);
+      if (current.startTime === window.startTime && current.duration === window.duration) return current;
+      return { ...current, startTime: window.startTime, duration: window.duration };
+    });
+  }, [musicSegmentSeconds]);
+
+  // Jump the preview song to a new start while the trim knob moves or is released.
+  const seekMusicPreview = useCallback(
+    (seconds: number) => {
+      if (!music) return;
+      const window = musicSegmentSelection(music.trackDuration, seconds, musicSegmentSeconds);
+      const startMs = Math.round(window.startTime * 1000);
+      musicWindowRef.current = {
+        startMs,
+        durationMs: Math.max(1, Math.round(window.duration * 1000)),
+      };
+      const sound = musicSound.current;
+      if (sound) {
+        void sound.setPositionAsync(startMs).then(() => sound.playAsync()).catch(() => {});
+      }
+    },
+    [music, musicSegmentSeconds]
+  );
+
+  const auditionMusicStart = useCallback(
+    (seconds: number) => {
+      if (!music) return;
+      void stopPreview();
+      setMusicTrimAudition(true);
+      seekMusicPreview(seconds);
+    },
+    [music, seekMusicPreview, stopPreview]
+  );
+
+  // The label follows every drag frame; the audio seek is throttled.
+  const handleMusicTrimChange = useCallback(
+    (value: number) => {
+      if (!musicTrim) return;
+      const next = Math.max(0, Math.min(musicTrim.maxStart, Number(value) || 0));
+      setMusicTrimDraft(next);
+      const now = Date.now();
+      if (now - musicTrimSeekAt.current < 150) return;
+      musicTrimSeekAt.current = now;
+      auditionMusicStart(next);
+    },
+    [auditionMusicStart, musicTrim]
+  );
+
+  const handleMusicTrimEnd = useCallback(
+    (value: number) => {
+      if (!musicTrim) return;
+      const next = Math.max(0, Math.min(musicTrim.maxStart, Number(value) || 0));
+      musicTrimSeekAt.current = Date.now();
+      setMusicTrimDraft(next);
+      auditionMusicStart(next);
+      updatePhotoMusicStart(next);
+    },
+    [auditionMusicStart, musicTrim, updatePhotoMusicStart]
+  );
+
+  // Done on the Volume page: the draft levels become the editor and export levels.
+  const applyVolumes = useCallback(() => {
+    setVideoVolume(Math.max(0, Math.min(1, draftVideoVolume)));
+    setMusicVolume(Math.max(0, Math.min(1, draftMusicVolume)));
+    setMusicMuted(false);
+    void stopPreview();
+    resumeVideoAfterSheet.current = true;
+    closeSoundSheet();
+  }, [closeSoundSheet, draftMusicVolume, draftVideoVolume, stopPreview]);
 
   const closeSounds = useCallback(() => {
+    if (soundView === 'volume') {
+      // Tapping outside the volume sheet saves the shown levels, like Done.
+      applyVolumes();
+      return;
+    }
     // Tapping outside the sheet saves the song that is playing to the photo or video.
-    const playing = previewTrackRef.current;
-    if (playing) {
+    const previewing = previewTrackRef.current;
+    if (previewing) {
       void stopPreview();
-      applySound(playing);
+      applySound(previewing);
     } else {
       void stopPreview();
     }
     closeSoundSheet();
-  }, [applySound, closeSoundSheet, stopPreview]);
+  }, [applySound, applyVolumes, closeSoundSheet, soundView, stopPreview]);
 
   const chooseSound = useCallback(
     (track: AudioTrack) => {
@@ -1690,52 +2051,39 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     [applySound, closeSoundSheet, stopPreview]
   );
 
-  // Done on the Volume page: the draft levels become the editor and export levels.
-  const applyVolumes = useCallback(() => {
-    setVideoVolume(Math.max(0, Math.min(1, draftVideoVolume)));
-    setMusicVolume(Math.max(0, Math.min(1, draftMusicVolume)));
-    setMusicMuted(false);
-    void stopPreview();
-    closeSoundSheet();
-  }, [closeSoundSheet, draftMusicVolume, draftVideoVolume, stopPreview]);
-
   const removeSound = useCallback(() => {
     void stopPreview();
     setMusic(null);
     setMusicMuted(false);
-    setSheetSoundOn(false);
-  }, [stopPreview]);
+    setMusicTrimAudition(false);
+    setMusicTrimDraft(null);
+    setVideoVolume(1);
+    setDraftVideoVolume(1);
+    setMusicVolume(1);
+    setDraftMusicVolume(1);
+    resumeVideoAfterSheet.current = true;
+    closeSoundSheet();
+  }, [closeSoundSheet, stopPreview]);
 
-  const toggleSheetOriginal = useCallback(() => {
-    if (previewId) {
-      void stopPreview();
-      setSheetOriginalMuted(false);
-      return;
-    }
-    setSheetOriginalMuted((muted) => !muted);
-  }, [previewId, stopPreview]);
+  // Footer Sound: mute or unmute only the added music, with a light haptic. The video
+  // keeps playing and the song keeps its place, so unmuting continues in sync.
+  const toggleMusicMuted = useCallback(() => {
+    lightHaptic();
+    setMusicMuted((value) => !value);
+  }, []);
 
-  // Footer Sound: pause and play the song chosen from the music library in the canvas.
-  const toggleSheetSound = useCallback(() => {
-    if (sheetSoundOn) {
-      setSheetSoundOn(false);
-      void stopPreview();
-      return;
+  // The song list keeps the video and the chosen song playing, so Sound can be tapped
+  // mid-song. The Volume page also makes sure the video plays under the mix.
+  useEffect(() => {
+    if (!soundOpen) return;
+    const player = videoRef.current;
+    if (!player) return;
+    if (soundView === 'volume') {
+      resumeVideoAfterSheet.current = true;
+      setPlaying(true);
+      void player.playAsync().catch(() => {});
     }
-    const previewing = previewTrackRef.current;
-    if (previewing) {
-      // The song that is playing (or was last chosen) in the list is the selected sound.
-      void stopPreview();
-      applySound(previewing);
-      setMusicMuted(false);
-      setSheetSoundOn(true);
-      return;
-    }
-    if (music) {
-      setMusicMuted(false);
-      setSheetSoundOn(true);
-    }
-  }, [applySound, music, sheetSoundOn, stopPreview]);
+  }, [soundOpen, soundView]);
 
   const favoriteTracks = useMemo(
     () =>
@@ -2089,15 +2437,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           const frame = photoFrameForClip(slideClip);
           const exportWidth = PHOTO_EXPORT_WIDTH;
           const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / frame.ratio);
-          const uri = await captureEditedPhoto(
-            slideClip,
-            span,
-            state,
-            frame.width,
-            frame.height,
-            exportWidth,
-            exportHeight
-          );
+          const uri = await captureEditedPhoto(slideClip, span, state, exportWidth, exportHeight);
           let output = uri;
           if (music && Platform.OS === 'android') {
             const window = photoMusicSelection(music.trackDuration, music.startTime);
@@ -2111,7 +2451,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                 musicStartMs: startMs,
                 musicDurationMs,
                 videoVolume: 0,
-                musicVolume,
+                musicVolume: musicMuted ? 0 : musicVolume,
               });
               output = mixed.uri;
             }
@@ -2144,7 +2484,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           musicStartMs,
           musicDurationMs,
           videoVolume: videoTrackVolume,
-          musicVolume,
+          musicVolume: musicMuted ? 0 : musicVolume,
         });
         if (controller.signal.aborted) return;
         output = mixed.uri;
@@ -2185,7 +2525,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       setCapture(null);
       abortRef.current = null;
     }
-  }, [busy, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicVolume, photoFrameForClip, picked.length, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover]);
+  }, [busy, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover]);
 
   // Story posts the edited current photo, or the edited video, with its music and mix levels.
   const postStory = useCallback(async (targetAudience: PostAudience = audience) => {
@@ -2216,7 +2556,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         const frame = photoFrameForClip(slideClip);
         const exportWidth = PHOTO_EXPORT_WIDTH;
         const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / frame.ratio);
-        const uri = await captureEditedPhoto(slideClip, span, state, frame.width, frame.height, exportWidth, exportHeight);
+        const uri = await captureEditedPhoto(slideClip, span, state, exportWidth, exportHeight);
         preparedMedia = await preparePostMedia({ uri, type: 'image', width: exportWidth, height: exportHeight, duration: 0 });
         storyDuration = music ? photoMusicStorySeconds(music.trackDuration, music.startTime) : 5;
       } else {
@@ -2260,6 +2600,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         audience: targetAudience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
         video_volume: videoVolume,
         music_volume: musicVolume,
+        music_muted: musicMuted,
         music: storyMusic,
       });
       if (!row) throw new Error('Could not post your story.');
@@ -2294,6 +2635,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           music: localMusic,
           videoVolume,
           musicVolume,
+          musicMuted,
         });
       }
       setProgress(null);
@@ -2307,7 +2649,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, captureEditedPhoto, exportEditedVideo, music, musicVolume, onPosted, photoFrameForClip, picked, videoVolume]);
+  }, [audience, captureEditedPhoto, exportEditedVideo, music, musicMuted, musicVolume, onPosted, photoFrameForClip, picked, videoVolume]);
 
   const goNext = useCallback(() => {
     setError(null);
@@ -2328,18 +2670,13 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     );
   }
 
-  const visibleTexts = texts.filter(isVisible);
+  // Keep the selected overlay on screen while the video keeps playing, so a
+  // long move or resize cannot make it vanish when its time window ends.
+  const visibleTexts = texts.filter((item) => isVisible(item) || selection?.id === item.id);
   // While the cover text is typed, keep the cover small so the field stays above the keys.
   const typingCover = keyboardLift > 0 && coverOpen;
   const coverPreviewWidth = Math.round(screenWidth * (typingCover ? 0.26 : 0.5));
-  const visibleStickers = stickers.filter(isVisible);
-  const musicTrim = photoMode && music
-    ? {
-        ...photoMusicSelection(music.trackDuration, music.startTime),
-        maxStart: photoMusicMaxStart(music.trackDuration),
-        trackDuration: music.trackDuration ?? 0,
-      }
-    : null;
+  const visibleStickers = stickers.filter((item) => isVisible(item) || selection?.id === item.id);
   const syncPhotoCarousel = (offsetX: number) => {
     const next = Math.round(offsetX / Math.max(1, screenWidth));
     const clamped = Math.max(0, Math.min(clips.length - 1, next));
@@ -2355,52 +2692,45 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       {layer ? (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} />
       ) : null}
-      {activeEffect ? <EffectOverlay effect={activeEffect} rounded={0} /> : null}
+      {activeEffect ? <EffectOverlay effect={activeEffect} rounded={0} frameWidth={frameWidth} /> : null}
       <DrawingLayer strokes={liveStroke ? [...strokes, liveStroke] : strokes} width={frameWidth} height={frameHeight} />
       <CaptionLayer captions={visibleCaptions} width={frameWidth} />
-      {visibleTexts.map((item) => (
-        <DraggableOverlay
-          key={item.id}
-          x={item.x}
-          y={item.y}
-          scale={item.scale}
-          rotation={item.rotation}
-          selected={selection?.id === item.id}
-          disabled={busy}
-          unit={{ width: frameWidth, height: frameHeight }}
-          onSelect={() => {
-            setSelection({ kind: 'text', id: item.id });
-            setTextEditing(true);
-          }}
-          onCommit={(next) => setOverlayTransform('text', item.id, next)}
-          onDelete={() => {
-            removeText(item.id);
-            setSelection(null);
-          }}
-          onDragChange={setDragging}>
-          <TextOverlayNode item={item} selected={selection?.id === item.id} />
-        </DraggableOverlay>
-      ))}
-      {visibleStickers.map((item) => (
-        <DraggableOverlay
-          key={item.id}
-          x={item.x}
-          y={item.y}
-          scale={item.scale}
-          rotation={item.rotation}
-          selected={selection?.id === item.id}
-          disabled={busy}
-          unit={{ width: frameWidth, height: frameHeight }}
-          onSelect={() => setSelection({ kind: 'sticker', id: item.id })}
-          onCommit={(next) => setOverlayTransform('sticker', item.id, next)}
-          onDelete={() => {
-            removeSticker(item.id);
-            setSelection(null);
-          }}
-          onDragChange={setDragging}>
-          <StickerOverlayNode item={item} selected={selection?.id === item.id} />
-        </DraggableOverlay>
-      ))}
+      {overlayDrawOrder(visibleTexts, visibleStickers).map((row) => {
+        const item = row.item;
+        const isSelected = selection?.kind === row.kind && selection.id === item.id;
+        return (
+          <DraggableOverlay
+            key={item.id}
+            x={item.x}
+            y={item.y}
+            scale={item.scale}
+            rotation={item.rotation}
+            selected={isSelected}
+            disabled={busy}
+            unit={{ width: frameWidth, height: frameHeight }}
+            gestureActive={overlayGestureActive}
+            onSelect={() => selectOverlay(row.kind, item.id)}
+            onActivate={() => activateOverlay(row.kind, item.id)}
+            onCommit={(next) => {
+              setOverlayTransform(row.kind, item.id, next);
+              bringOverlayToFront(row.kind, item.id);
+            }}
+            onDelete={() => deleteOverlay(row.kind, item.id)}
+            onDeletePress={() => deleteOverlay(row.kind, item.id)}
+            onDragChange={(active) => {
+              setDragging(active);
+              if (!active) setTrashHover(false);
+            }}
+            onTrashHoverChange={setTrashHover}
+            onGestureChange={setOverlayGesture}>
+            {row.kind === 'text' ? (
+              <TextOverlayNode item={row.item} selected={isSelected} frameWidth={frameWidth} />
+            ) : (
+              <StickerOverlayNode item={row.item} selected={isSelected} frameWidth={frameWidth} />
+            )}
+          </DraggableOverlay>
+        );
+      })}
     </>
   );
 
@@ -2433,7 +2763,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                   resizeMode={ResizeMode.COVER}
                   shouldPlay={playing}
                   rate={speed}
-                  volume={soundOpen && soundView === 'list' && (sheetOriginalMuted || previewId) ? 0 : previewVideoVolume}
+                  progressUpdateIntervalMillis={100}
+                  volume={previewVideoVolume}
                   onPlaybackStatusUpdate={onPlaybackStatus}
                 />
               </Pressable>
@@ -2494,21 +2825,21 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         </Pressable>
         {step === 'edit' ? (
           music ? (
-            <View style={[styles.soundButton, styles.soundPill]}>
+            <View style={[styles.soundButton, styles.soundPill, styles.soundPillWide]}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={musicMuted ? 'Unmute music' : 'Mute music'}
                 accessibilityState={{ selected: musicMuted }}
-                onPress={() => setMusicMuted((value) => !value)}
+                onPress={toggleMusicMuted}
                 disabled={busy}
                 style={styles.soundMuteButton}>
-                <Ionicons name={musicMuted ? 'volume-mute' : 'musical-notes'} size={20} color={musicMuted ? colors.danger : SOLID_BLACK} />
+                <Ionicons name={musicMuted ? 'volume-mute' : 'musical-notes'} size={20} color={musicActive ? colors.danger : SOLID_BLACK} />
               </Pressable>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Change sound, ${music.title}`}
                 onPress={() => {
-                  setSheetSoundOn(false);
+                  resumeVideoAfterSheet.current = playing;
                   setSoundView('list');
                   setSearchOpen(false);
                   setSoundQuery('');
@@ -2516,23 +2847,28 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                 }}
                 disabled={busy}
                 style={styles.soundNameButton}>
-                <Text style={styles.soundLabel} numberOfLines={1}>{music.title}</Text>
+                <ScrollingTitle
+                  text={music.title}
+                  active={musicActive}
+                  color={musicActive ? colors.danger : SOLID_BLACK}
+                  styles={styles}
+                />
               </Pressable>
             </View>
           ) : (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Add sound"
+              accessibilityLabel="Add music"
               onPress={() => {
-                setSheetSoundOn(false);
+                resumeVideoAfterSheet.current = playing;
                 setSoundView('list');
                 setSearchOpen(false);
                 setSoundQuery('');
                 setSoundOpen(true);
               }}
               disabled={busy}
-              style={styles.soundButton}>
-              <Text style={styles.soundLabel} numberOfLines={1}>♫ Add sound</Text>
+              style={[styles.soundButton, styles.soundPillWide]}>
+              <Text style={styles.soundLabel} numberOfLines={1}>♫ Add music</Text>
             </Pressable>
           )
         ) : music ? (
@@ -2544,9 +2880,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         )}
         {step === 'edit' ? (
           <View style={styles.topActions}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Download edited media" onPress={() => void downloadEdited()} disabled={busy} style={styles.iconButton}>
-              <Text style={styles.iconLabel}>⤓</Text>
-            </Pressable>
             {!storyMode ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Next" onPress={goNext} disabled={busy} style={styles.publishButton}>
                 <Text style={styles.topPrimaryLabel}>Next</Text>
@@ -2571,7 +2904,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
             nestedScrollEnabled
             directionalLockEnabled
             showsHorizontalScrollIndicator={false}
-            scrollEnabled={!photoPinching && !drawing && !busy && clips.length > 1}
+            scrollEnabled={!photoPinching && !dragging && !overlayGesture && !drawing && !busy && clips.length > 1}
             scrollEventThrottle={16}
             onMomentumScrollEnd={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
             onScrollEndDrag={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
@@ -2691,9 +3024,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           </Pressable>
           <View style={styles.gridRow}>
             <GridTool styles={styles} label="Draw" icon="pencil-outline" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
-            <GridTool styles={styles} label="Cover" icon="image-outline" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); pauseVideo(); setCoverOpen(true); }} />
+            <GridTool styles={styles} label="Cover" icon="image-outline" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCoverOpen(true); }} />
             <GridTool styles={styles} label="Voiceover" icon="ellipse" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); pauseVideo(); voiceSnapshot.current = { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume }; setVoiceOpen(true); }} />
-            <GridTool styles={styles} label="Captions" glyph="CC" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); pauseVideo(); setCaptionsOpen(true); }} />
+            <GridTool styles={styles} label="Captions" glyph="CC" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
             {clip.type === 'video' ? (
               <>
                 <GridTool styles={styles} label={`Speed ${speed}x`} icon="timer-outline" disabled={busy} onPress={() => openVideoTool('speed')} />
@@ -2703,6 +3036,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                 <GridTool styles={styles} label="Time" icon="time-outline" disabled={busy} onPress={() => openVideoTool('time')} />
               </>
             ) : null}
+            <GridTool styles={styles} label="Download" icon="download-outline" disabled={busy} onPress={() => { setMoreOpen(false); void downloadEdited(); }} />
           </View>
         </SwipeSheet>
       ) : null}
@@ -2768,7 +3102,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                     accessibilityRole="button"
                     accessibilityLabel={`Edit clip ${index + 1}`}
                     accessibilityState={{ selected }}
-                    onPress={() => { setCurrentClip(index); pauseVideo(); }}
+                    onPress={() => { setCurrentClip(index); if (videoTool === 'trim' || videoTool === 'split') pauseVideo(); }}
                     disabled={busy}
                     style={[styles.sheetOption, selected && styles.sheetOptionSelected]}>
                     <Text style={[styles.sheetOptionLabel, selected && styles.sheetOptionLabelSelected]}>Clip {index + 1}</Text>
@@ -2908,6 +3242,16 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
               <Text style={styles.progressLabel}>{progress?.label} {Math.round(progress?.value ?? 0)}%</Text>
             </View>
           ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Video size ${videoSize}`}
+            onPress={() => { setMoreOpen(false); setVideoTool(null); setVideoSizeOpen(true); }}
+            disabled={busy}
+            style={styles.videoSizeButton}>
+            <Ionicons name="resize-outline" size={18} color={SOLID_BLACK} />
+            <Text style={styles.videoSizeLabel}>Video Size · {videoSize}</Text>
+            <Ionicons name="chevron-up" size={16} color={SOLID_BLACK} />
+          </Pressable>
         </View>
       ) : null}
 
@@ -3350,9 +3694,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         </View>
       ) : null}
 
-      {/* A separate modal keeps the music keyboard and Android back behavior. */}
-      <Modal visible={soundOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={closeSounds}>
-        <View style={[styles.musicScrim, { paddingBottom: (storyFooterVisible ? storyFooterHeight : 0) + keyboardLift }]}>
+      {/* Music sheet: the song list and the volume page, in its own gesture root. */}
+      <Modal visible={soundOpen} transparent animationType="slide" statusBarTranslucent onRequestClose={closeSounds}>
+        {/* A Modal is a separate native window, so its sliders need a gesture root inside it. */}
+        <GestureHandlerRootView style={styles.modalRoot}>
+        <View style={[styles.musicScrim, soundView === 'volume' && styles.volumeScrim, keyboardLift > 0 && { marginBottom: keyboardLift }]}>
           <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Close music" onPress={closeSounds} />
           <View style={soundView === 'volume' ? styles.volumeSheet : styles.musicSheet}>
             <GlassBackdrop />
@@ -3410,27 +3756,33 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                 {musicTrim && music ? (
                   <View style={styles.musicTrim}>
                     <View style={styles.musicTrimRow}>
-                      <Text style={styles.musicTrimTitle}>Photo music · {musicTrim.duration}s</Text>
+                      <Text style={styles.musicTrimTitle}>
+                        {photoMode ? 'Photo music' : 'Video music'} · {Math.round(musicTrim.duration * 10) / 10}s
+                      </Text>
                       <Text style={styles.musicTrimMeta}>
                         {formatTrackTime(musicTrim.startTime)}–{formatTrackTime(musicTrim.startTime + musicTrim.duration)}
                       </Text>
                     </View>
                     {musicTrim.maxStart > 0 ? (
                       <>
-                        <Text style={styles.musicTrimHint}>Slide to pick any {PHOTO_MUSIC_MAX_SECONDS}s part of the song.</Text>
+                        <Text style={styles.musicTrimHint}>
+                          Slide or tap to pick any {Math.round(musicTrim.duration * 10) / 10}s part of the song.
+                        </Text>
                         <CustomSlider
                           value={Math.min(musicTrim.maxStart, musicTrim.startTime)}
                           min={0}
                           max={musicTrim.maxStart}
+                          step={0.1}
                           fillColor={colors.danger}
-                          onChangeEnd={updatePhotoMusicStart}
+                          onChange={handleMusicTrimChange}
+                          onChangeEnd={handleMusicTrimEnd}
                         />
                       </>
                     ) : (
                       <Text style={styles.musicTrimHint}>
-                        {musicTrim.trackDuration > 0 && musicTrim.trackDuration <= PHOTO_MUSIC_MAX_SECONDS
-                          ? 'This song is shorter than 15s, so the full song plays.'
-                          : 'This photo plays the first 15 seconds of the song.'}
+                        {musicTrim.trackDuration > 0 && musicTrim.trackDuration <= musicTrim.segmentSeconds
+                          ? `This song is ${Math.round(musicTrim.duration * 10) / 10}s long, so the full song plays.`
+                          : `This ${photoMode ? 'photo' : 'video'} plays the first ${Math.round(musicTrim.duration * 10) / 10}s of the song.`}
                       </Text>
                     )}
                   </View>
@@ -3513,8 +3865,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                 <View style={styles.volumePage}>
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelRow}>
-                      <Ionicons name="mic-outline" size={22} color={SOLID_WHITE} />
-                      <Text style={styles.volumeLabel}>Original</Text>
+                      <View style={styles.volumeLabelLeft}>
+                        <Ionicons name="mic-outline" size={22} color={SOLID_WHITE} />
+                        <Text style={styles.volumeLabel}>Original</Text>
+                      </View>
+                      <Text style={styles.volumeValue}>{Math.round(draftVideoVolume * 100)}%</Text>
                     </View>
                     <CustomSlider
                       pill
@@ -3522,13 +3877,17 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                       min={0}
                       max={100}
                       fillColor={colors.danger}
+                      onChange={(value) => setDraftVideoVolume(Math.round(value) / 100)}
                       onChangeEnd={(value) => setDraftVideoVolume(Math.round(value) / 100)}
                     />
                   </View>
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelRow}>
-                      <Ionicons name="musical-note" size={22} color={SOLID_WHITE} />
-                      <Text style={styles.volumeLabel}>Sound</Text>
+                      <View style={styles.volumeLabelLeft}>
+                        <Ionicons name="musical-note" size={22} color={SOLID_WHITE} />
+                        <Text style={styles.volumeLabel}>Sound</Text>
+                      </View>
+                      <Text style={styles.volumeValue}>{Math.round(draftMusicVolume * 100)}%</Text>
                     </View>
                     <CustomSlider
                       pill
@@ -3536,6 +3895,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                       min={0}
                       max={100}
                       fillColor={colors.danger}
+                      onChange={(value) => setDraftMusicVolume(Math.round(value) / 100)}
                       onChangeEnd={(value) => setDraftMusicVolume(Math.round(value) / 100)}
                     />
                   </View>
@@ -3551,22 +3911,18 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
             <View style={styles.musicFooter}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={originalOn ? 'Pause original sound' : 'Play original sound'}
-                accessibilityState={{ selected: originalOn, disabled: clip.type !== 'video' }}
-                onPress={toggleSheetOriginal}
-                disabled={clip.type !== 'video'}
-                style={[styles.musicFooterButton, clip.type !== 'video' && styles.musicFooterButtonDisabled]}>
-                <Ionicons name={originalOn ? 'mic' : 'mic-outline'} size={25} color={SOLID_WHITE} />
-                <Text style={[styles.musicFooterLabel, originalOn && styles.musicFooterLabelActive]}>Original</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={sheetSoundOn ? 'Pause selected sound' : 'Play selected sound'}
-                accessibilityState={{ selected: sheetSoundOn }}
-                onPress={toggleSheetSound}
+                accessibilityLabel={musicMuted ? 'Sound off' : 'Sound on'}
+                accessibilityState={{ selected: !musicMuted }}
+                onPress={toggleMusicMuted}
                 style={styles.musicFooterButton}>
-                <Ionicons name={sheetSoundOn ? 'musical-notes' : 'musical-notes-outline'} size={25} color={SOLID_WHITE} />
-                <Text style={[styles.musicFooterLabel, sheetSoundOn && styles.musicFooterLabelActive]}>Sound</Text>
+                <MaterialCommunityIcons
+                  name={musicMuted ? 'music-off' : 'music-note'}
+                  size={27}
+                  color={musicMuted ? SHEET_MUTED : colors.danger}
+                />
+                <Text style={[styles.musicFooterLabel, musicMuted ? styles.musicFooterLabelMuted : styles.musicFooterLabelActive]}>
+                  {musicMuted ? 'Sound off' : 'Sound on'}
+                </Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -3580,7 +3936,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                   } else {
                     void stopPreview();
                   }
-                  setSheetSoundOn(false);
                   setDraftVideoVolume(videoVolume);
                   setDraftMusicVolume(musicVolume);
                   setSoundView('volume');
@@ -3593,6 +3948,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
             ) : null}
           </View>
         </View>
+        </GestureHandlerRootView>
       </Modal>
 
       {/* Full-screen text screen, opened by the Text button or by tapping a text. */}
@@ -3690,11 +4046,28 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         </View>
       ) : null}
 
-      {/* Trash zone, bottom centre, while an overlay is dragged. */}
+      {/* Undo toast after an overlay is deleted. */}
+      {deletedOverlay && !dragging && !overlayGesture && !textEditing && !drawing && !captionsOpen && !voiceOpen && !coverOpen ? (
+        <View pointerEvents="box-none" style={styles.undoToastWrap}>
+          <View style={styles.undoToast}>
+            <Text style={styles.undoToastLabel}>{deletedOverlay.kind === 'text' ? 'Text deleted' : 'Sticker deleted'}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Undo delete"
+              onPress={undoDeleteOverlay}
+              style={styles.undoToastButton}>
+              <Text style={styles.undoToastAction}>Undo</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Trash target, bottom centre, while an overlay is dragged. */}
       {dragging ? (
         <View pointerEvents="none" style={[styles.trashZone, { height: TRASH_ZONE_HEIGHT }]}>
-          <View style={styles.trashTarget}>
-            <Text style={styles.trashLabel}>🗑 Drop to delete</Text>
+          <View style={[styles.trashTarget, trashHover && styles.trashTargetActive]}>
+            <Ionicons name="trash-outline" size={22} color={SOLID_WHITE} />
+            <Text style={styles.trashLabel}>{trashHover ? 'Release to delete' : 'Drop to delete'}</Text>
           </View>
         </View>
       ) : null}
@@ -3923,10 +4296,10 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     message: { color: colors.text, textAlign: 'center', marginTop: 120, fontSize: 16 },
     textButton: { alignSelf: 'center', marginTop: 16, minHeight: TOUCH, justifyContent: 'center' },
     textButtonLabel: { color: colors.accent, fontSize: 16, fontWeight: '600' },
-    topBar: { height: 56 + inset.top, paddingTop: inset.top, paddingHorizontal: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    topBar: { height: 56 + inset.top, paddingTop: inset.top, paddingHorizontal: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
     topSpacer: { width: TOUCH, height: TOUCH },
-    topActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    publishButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    topActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 },
+    publishButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
     postRow: { flexDirection: 'row', gap: 8 },
     postHalf: { flex: 1 },
     photoBarStory: { paddingBottom: 10 },
@@ -3939,11 +4312,16 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     closeFriendsButton: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     closeFriendsLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
     starCircle: { width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
-    soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    // The edit-step sound pill takes all space between the close button and Next.
+    soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center', flexShrink: 1 },
     soundPill: { flexDirection: 'row', paddingHorizontal: 0 },
-    soundMuteButton: { width: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    soundNameButton: { minHeight: TOUCH, justifyContent: 'center', paddingLeft: 2, paddingRight: 16, flexShrink: 1 },
+    soundPillWide: { flex: 1, maxWidth: '100%', minWidth: 0 },
+    soundMuteButton: { width: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+    soundNameButton: { flex: 1, minWidth: 0, minHeight: TOUCH, justifyContent: 'center', paddingLeft: 2, paddingRight: 16 },
     soundLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '600' },
+    marqueeViewport: { flex: 1, minWidth: 0, overflow: 'hidden' },
+    marqueeRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: MARQUEE_GAP },
+    marqueeTitle: { color: SOLID_BLACK, fontSize: 15, fontWeight: '600', flexShrink: 0 },
 
     postWide: { minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     // Solid white drawing sheet with black readable labels; no transparent bar over the video.
@@ -3958,6 +4336,8 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     },
     // Solid bottom dock for active tools and status messages.
     videoDock: { marginTop: 'auto', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10 + inset.bottom, gap: 8, backgroundColor: colors.background, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+    videoSizeButton: { alignSelf: 'center', minHeight: 48, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, borderWidth: 1, borderColor: '#E2E2E2', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+    videoSizeLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '700' },
     moreAction: { flexDirection: 'row', alignItems: 'center', minHeight: TOUCH, gap: 10, paddingHorizontal: 8 },
     moreActionLabel: { ...GLASS_LABEL, flex: 1, fontSize: 15, },
     moreActionValue: { ...GLASS_LABEL, fontSize: 14 },
@@ -3992,8 +4372,10 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     filterTile: { width: TOUCH * 1.5, alignItems: 'center', gap: 8, paddingVertical: 4 },
     filterThumb: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, overflow: 'hidden', backgroundColor: '#263247', borderWidth: 3, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     filterThumbSelected: { borderColor: '#428BFF', borderWidth: 4, transform: [{ scale: 1.06 }] },
-    filterName: { ...GLASS_LABEL, ...GLASS_LABEL, fontSize: 13 },
+    filterName: { ...GLASS_LABEL, fontSize: 13 },
+    modalRoot: { flex: 1 },
     musicScrim: { flex: 1, justifyContent: 'flex-end' },
+    volumeScrim: { backgroundColor: 'transparent' },
     musicSheet: { height: '64%', maxHeight: '72%', minHeight: 0, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8, overflow: 'hidden' },
     volumeSheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8, paddingBottom: inset.bottom + 24, overflow: 'hidden' },
     musicHandle: { alignSelf: 'center', width: 44, height: 4, borderRadius: 2, backgroundColor: '#D1D1D1', marginBottom: 4 },
@@ -4028,18 +4410,20 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     musicTitle: { ...GLASS_LABEL, flexShrink: 1, fontSize: 16, },
     musicMeta: { ...GLASS_LABEL, fontSize: 13 },
     musicSaveButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    musicFooter: { backgroundColor: GLASS_CONTROL, flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: CHIP_GREY, paddingBottom: inset.bottom + 4 },
-    musicFooterButton: { flex: 1, minHeight: TOUCH + 8, alignItems: 'center', justifyContent: 'center', gap: 4 },
-    musicFooterButtonDisabled: { opacity: 0.4 },
-    musicFooterLabel: { ...GLASS_LABEL, fontSize: 14, },
-    musicFooterLabelActive: { textDecorationLine: 'underline' },
+    musicFooter: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: CHIP_GREY, backgroundColor: SOLID_WHITE, paddingBottom: inset.bottom + 4 },
+    musicFooterButton: { flex: 1, minHeight: TOUCH + 16, alignItems: 'center', justifyContent: 'center', gap: 4 },
+    musicFooterLabel: { color: SOLID_BLACK, fontSize: 14, fontWeight: '500' },
+    musicFooterLabelActive: { color: colors.danger, fontWeight: '700' },
+    musicFooterLabelMuted: { color: SHEET_MUTED, fontWeight: '500' },
     volumeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
     volumeDone: { borderRadius: radius.pill, marginRight: 12, backgroundColor: GLASS_CONTROL, minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
     volumeDoneLabel: { ...GLASS_LABEL, fontSize: 18, },
     volumePage: { paddingHorizontal: 16, paddingTop: 8, gap: 22 },
     volumeRow: { gap: 10 },
-    volumeLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8 },
-    volumeLabel: { ...GLASS_LABEL, fontSize: 17, },
+    volumeLabelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 },
+    volumeLabelLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    volumeLabel: { ...GLASS_LABEL, fontSize: 17 },
+    volumeValue: { ...GLASS_LABEL, fontSize: 15 },
     musicRemove: { alignSelf: 'flex-start', minHeight: TOUCH, justifyContent: 'center' },
     musicRemoveText: { ...GLASS_LABEL, fontSize: 14, textDecorationLine: 'underline' },
     soundList: { flexShrink: 1 },
@@ -4099,7 +4483,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     trimRange: { position: 'absolute', top: 0, bottom: 0, borderRadius: 8, backgroundColor: SOLID_BLACK },
     trimHandle: { position: 'absolute', top: -4, width: 28, height: 52, marginLeft: -14, borderRadius: 10, borderWidth: 2, borderColor: SOLID_BLACK, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     trimHandleGrip: { width: 4, height: 22, borderRadius: 2, backgroundColor: SOLID_BLACK },
-    iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
     iconLabel: { color: SOLID_BLACK, fontSize: 20 },
     duration: {
       color: SOLID_BLACK,
@@ -4173,8 +4557,14 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     progressLabel: { color: colors.text, fontSize: 14 },
     captureLayer: { position: 'absolute', left: 0, top: 0, width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT, backgroundColor: 'transparent' },
     photoCaptureLayer: { position: 'absolute', left: 0, top: 0 },
-    trashZone: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
-    trashTarget: { minHeight: TOUCH, paddingHorizontal: 20, borderRadius: radius.pill, backgroundColor: colors.danger, justifyContent: 'center' },
-    trashLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
+    trashZone: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: inset.bottom + 24 },
+    trashTarget: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 56, paddingHorizontal: 20, borderRadius: radius.pill, backgroundColor: 'rgba(17,24,39,0.9)', borderWidth: 2, borderColor: SOLID_WHITE, elevation: 8 },
+    trashTargetActive: { backgroundColor: colors.danger, borderColor: SOLID_WHITE, transform: [{ scale: 1.18 }] },
+    trashLabel: { color: SOLID_WHITE, fontSize: 14, fontWeight: '700' },
+    undoToastWrap: { position: 'absolute', left: 16, right: 16, bottom: inset.bottom + 132, alignItems: 'center', zIndex: 40, elevation: 40 },
+    undoToast: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingLeft: 16, paddingRight: 6, borderRadius: radius.pill, backgroundColor: colors.text, elevation: 12, shadowColor: '#000000', shadowOpacity: 0.25, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } },
+    undoToastLabel: { color: colors.background, fontSize: 14, fontWeight: '600' },
+    undoToastButton: { minHeight: 36, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+    undoToastAction: { color: colors.accent, fontSize: 14, fontWeight: '800' },
   });
 }

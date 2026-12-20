@@ -117,16 +117,50 @@ export function useLayout(): Layout {
   };
 }
 
+/** Tallest feed video box: vertical clips fill a 9:16 frame. */
+export const FEED_VIDEO_MAX_ASPECT_RATIO = 9 / 16;
+/** Vertical feed videos take about 76% of the window height (75-80% band). */
+export const FEED_VERTICAL_VIDEO_SCREEN_RATIO = 0.76;
+/** Widest landscape feed media: 16:9. */
+export const FEED_LANDSCAPE_MAX_ASPECT_RATIO = 16 / 9;
+
 /**
- * The size a feed media card should use: its own ratio when the uploader
- * recorded one, otherwise 4:5 for both a photo and a video. The result is
- * clamped so a very tall file stops at 4:5 and a very wide one at 1.91:1.
+ * The size a feed photo or carousel slide should use: its own ratio when the
+ * uploader recorded one, otherwise 4:5. A tall photo stops at 4:5 and a wide
+ * one at 16:9. Vertical videos use `feedMediaHeight` instead.
  */
 export function mediaAspectRatio(width?: number, height?: number): number {
   if (width && height) {
     const ratio = width / height;
-    return Math.min(1.91, Math.max(0.8, ratio));
+    return Math.min(FEED_LANDSCAPE_MAX_ASPECT_RATIO, Math.max(0.8, ratio));
   }
   // A photo or a video without file dimensions uses the 4:5 portrait frame.
   return 4 / 5;
+}
+
+export type FeedMediaShape = { type?: string; width?: number; height?: number };
+
+/**
+ * Height of one feed media box at `width`.
+ *
+ *  - A vertical video fills a tall 9:16 box, centre-cropped to fill it, and
+ *    stops at about 76% of the window height so the action row and bottom
+ *    navigation stay on screen. It is not full screen.
+ *  - A landscape video or photo keeps its ratio, capped at 16:9.
+ *  - A photo is never taller than 4:5, so photos are not forced to 9:16.
+ *  - A carousel passes its first slide, so every slide shares that box.
+ */
+export function feedMediaHeight(media: FeedMediaShape | undefined, width: number, screenHeight: number): number {
+  if (!media || width <= 0) return 0;
+  const sourceWidth = Number(media.width) || 0;
+  const sourceHeight = Number(media.height) || 0;
+  const hasSize = sourceWidth > 0 && sourceHeight > 0;
+  // A clip with no size metadata is treated as a phone video (vertical).
+  const vertical = !hasSize || sourceHeight > sourceWidth;
+  if (media.type === 'video' && vertical) {
+    const tall = Math.round(width / FEED_VIDEO_MAX_ASPECT_RATIO);
+    const cap = Math.round(screenHeight * FEED_VERTICAL_VIDEO_SCREEN_RATIO);
+    return Math.min(tall, cap);
+  }
+  return Math.round(width / mediaAspectRatio(media.width, media.height));
 }

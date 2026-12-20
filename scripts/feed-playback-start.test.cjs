@@ -133,7 +133,8 @@ function render() {
 }
 let visibility = render();
 assert.equal(visibility.viewabilityConfig.minimumViewTime, 100);
-assert.equal(visibility.viewabilityConfig.itemVisiblePercentThreshold, 50);
+assert.equal(visibility.viewabilityConfig.viewAreaCoveragePercentThreshold, 60, 'tall cards play when they cover most of the viewport');
+assert.equal(visibility.viewabilityConfig.itemVisiblePercentThreshold, undefined, 'a tall card that is taller than the screen can still count as visible');
 visibility.onViewableItemsChanged({ viewableItems: [{ item: { id: 'one' } }] });
 assert.equal(playing, 'one');
 assert.equal(render().visibleId, 'one');

@@ -7,7 +7,6 @@
  */
 import { useRef, useState } from 'react';
 import { Pressable as RNPressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { mediaAspectRatio } from '@/lib/layout';
 import { toImageSource, type FeedPost, type PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { PostVideoPlayer } from './PostVideoPlayer';
@@ -94,8 +93,6 @@ export function PostCarousel({
           updatePage(event.nativeEvent.contentOffset.x);
         }}>
         {media.map((item, index) => {
-          const ratio = mediaAspectRatio(item.width, item.height);
-          const slideHeight = Math.round(width / ratio);
           return (
             <View key={item.id} style={{ width, height }}>
               {item.type === 'video' ? (
@@ -103,7 +100,7 @@ export function PostCarousel({
                   source={toImageSource(item.url) as never}
                   poster={item.thumbnail}
                   width={width}
-                  height={slideHeight}
+                  height={height}
                   active={active && page === index}
                   prepare={prepare && index === 0}
                   onPlaybackStarted={onPlaybackStarted}

@@ -97,6 +97,8 @@ export type NewStoryInput = {
   /** Editor levels, 0 to 1; the viewer plays the story at the same mix. */
   videoVolume?: number;
   musicVolume?: number;
+  /** Sound button off: no added music plays, but the music label stays. */
+  musicMuted?: boolean;
 };
 
 export type PublishStoryResult =
@@ -236,6 +238,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
       : undefined,
     videoVolume: typeof row.video_volume === 'number' ? row.video_volume : undefined,
     musicVolume: typeof row.music_volume === 'number' ? row.music_volume : undefined,
+    musicMuted: row.music_muted === true || Number(row.music_muted ?? 0) === 1,
   };
 }
 
@@ -253,7 +256,7 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
       musicDurationMs: Math.min(videoDurationMs, requestedMusicMs),
       videoDurationMs,
       videoVolume: story.videoVolume ?? 1,
-      musicVolume: story.musicVolume ?? 1,
+      musicVolume: story.musicMuted ? 0 : story.musicVolume ?? 1,
     });
     source = mixed.uri;
   }
@@ -428,6 +431,7 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
       : null,
     video_volume: story.videoVolume,
     music_volume: story.musicVolume,
+    music_muted: story.musicMuted === true,
   });
   return created?.id ? created : null;
 }
@@ -690,6 +694,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       music: input.music,
       videoVolume: input.videoVolume,
       musicVolume: input.musicVolume,
+      musicMuted: input.musicMuted,
     };
     if (isApiConfigured && !(await isStoryPrivacyEnforced())) {
       return { status: 'failed', message: 'Story privacy is not available on the server yet. Try again later.' };

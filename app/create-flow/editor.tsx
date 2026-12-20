@@ -1,7 +1,8 @@
 /** Create flow - Editor route (/create-flow/editor). Uses the TikTok-style editor. */
 import { router, Stack, type Href } from 'expo-router';
 import { useEffect, useMemo, useRef } from 'react';
-import { Modal } from 'react-native';
+import { Modal, StyleSheet } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { clearEditorHandoff, peekEditorHandoff, type EditorHandoff } from '@/src/navigation/createFlow';
 import TikTokStyleEditor from '@/src/screens/TikTokStyleEditor/TikTokStyleEditor';
 import { useEditorStore } from '@/src/store/editorStore';
@@ -40,16 +41,23 @@ export default function CreateFlowEditorRoute() {
       <Stack.Screen options={{ headerShown: false }} />
       {/* Full screen, in its own window: nothing from the tabs or the Home header can draw over it. */}
       <Modal visible animationType="slide" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={close}>
-        <TikTokStyleEditor
-          assets={assets}
-          initialSpeed={speed}
-          storyMode={handoff.storyMode === true}
-          initialAudience={handoff.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE'}
-          initialAudio={handoff.audio ?? null}
-          onClose={close}
-          onPosted={() => router.replace('/home' as Href)}
-        />
+        {/* A Modal is its own native window, so it needs its own gesture root on Android. */}
+        <GestureHandlerRootView style={styles.root}>
+          <TikTokStyleEditor
+            assets={assets}
+            initialSpeed={speed}
+            storyMode={handoff.storyMode === true}
+            initialAudience={handoff.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE'}
+            initialAudio={handoff.audio ?? null}
+            onClose={close}
+            onPosted={() => router.replace('/home' as Href)}
+          />
+        </GestureHandlerRootView>
       </Modal>
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+});

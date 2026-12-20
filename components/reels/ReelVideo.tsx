@@ -120,7 +120,7 @@ export function ReelVideo({
 
   // Added music plays next to the video, with the mix saved from the editor.
   // Original-audio reels carry their sound in the video file itself.
-  const musicId = reel.audio.isOriginal || reel.audio.musicVolume === 0 ? null : reel.audio.id;
+  const musicId = reel.audio.isOriginal || reel.audio.musicMuted || reel.audio.musicVolume === 0 ? null : reel.audio.id;
   const musicUrl = musicId ? getTrackStreamUrl(musicId) : null;
   const audioPlayer = useVideoPlayer(null, (instance) => {
     instance.loop = true;
@@ -214,10 +214,10 @@ export function ReelVideo({
   }, [audioPlayer, musicUrl, playingActive]);
 
   useEffect(() => {
-    const level = clampVolume(reel.audio.musicVolume);
+    const level = reel.audio.musicMuted ? 0 : clampVolume(reel.audio.musicVolume);
     audioPlayer.volume = (ducked ? 0.25 : 1) * level;
     audioPlayer.muted = muted || !musicUrl || level <= 0;
-  }, [audioPlayer, ducked, musicUrl, muted, reel.audio.musicVolume]);
+  }, [audioPlayer, ducked, musicUrl, muted, reel.audio.musicMuted, reel.audio.musicVolume]);
 
   // Music follows the video: play while the reel is on screen, pause with it.
   useEffect(() => {

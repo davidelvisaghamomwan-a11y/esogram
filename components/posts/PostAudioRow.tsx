@@ -31,7 +31,8 @@ type Props = {
 
 export function PostAudioRow({ audio, active, playable, overlay = false }: Props) {
   const theme = useTheme();
-  const [muted, setMuted] = useState(false);
+  // A photo post made with Sound off starts silent; the music label stays visible.
+  const [muted, setMuted] = useState(Boolean(audio.musicMuted));
   const [failed, setFailed] = useState(false);
   const [progress, setProgress] = useState(0);
   const startTime = Math.max(0, Number(audio.startTime ?? 0) || 0);

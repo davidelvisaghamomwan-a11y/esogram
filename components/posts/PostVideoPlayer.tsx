@@ -3,10 +3,12 @@ import { loadSession } from '@/lib/session';
  * One video in the feed.
  *
  * Rules that make it feel like Instagram:
- *   - It keeps the post's own ratio (4:5, 1:1 or 16:9) and the full media width.
+ *   - It fills the full media width with no side margins and centre-crops the
+ *     clip to its box (9:16 tall for vertical video, capped at 76% of the
+ *     screen height; 16:9 or less for landscape).
  *   - It plays only while the card is visible (the feed gives `active`), and it
  *     always starts muted. The speaker button changes the sound for every feed
- *     video.
+ *     video. A tap opens the full-screen Reel; Back returns to the same feed spot.
  *   - One tap opens the full-screen Reel player on this post; a double tap
  *     likes. With Auto-play turned off, the first tap starts the clip instead.
  *   - The 2px progress bar sits at the bottom. Tap it to seek.
@@ -45,6 +47,7 @@ import { useTheme } from '@/lib/theme';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { canReuseFeedVideoCache, feedVideoSource, isWorkerVideo } from '@/lib/media/feedPlayback';
+import { prepareFeedReelOpen } from '@/lib/feedReelOpen';
 import { API_BASE_URL } from '@/lib/config';
 import { getCachedVideoUri, getCachedVideoUriSync } from '@/lib/videoCache';
 import {
@@ -187,12 +190,13 @@ export function PostVideoPlayer({
   // One global mute choice, with the editor's mix levels under it.
   useEffect(() => {
     const videoLevel = clampVolume(audio?.videoVolume);
-    const musicLevel = clampVolume(audio?.musicVolume);
+    // A post made with Sound off keeps its music label but plays no added music.
+    const musicLevel = audio?.musicMuted ? 0 : clampVolume(audio?.musicVolume);
     player.muted = isMutedGlobal || videoLevel <= 0;
     player.volume = videoLevel;
     audioPlayer.volume = musicLevel;
-    audioPlayer.muted = isMutedGlobal || !audio?.id || musicLevel <= 0;
-  }, [audio?.id, audio?.musicVolume, audio?.videoVolume, audioPlayer, isMutedGlobal, player]);
+    audioPlayer.muted = isMutedGlobal || !audio?.id || audio?.musicMuted || musicLevel <= 0;
+  }, [audio?.id, audio?.musicMuted, audio?.musicVolume, audio?.videoVolume, audioPlayer, isMutedGlobal, player]);
 
   // A disk hit can replace a stream that has not started, but never interrupt
   // a video that is already playing. A failed or stale cache falls back below.
@@ -221,7 +225,7 @@ export function PostVideoPlayer({
   // on that released object crashes Android when a feed card scrolls away.
   useEffect(() => {
     setAudioReady(false);
-    if (!shouldLoadAudio || !audio?.id || audio.id.startsWith('audio-original-') || audio.musicVolume === 0) return;
+    if (!shouldLoadAudio || !audio?.id || audio.id.startsWith('audio-original-') || audio.musicMuted || audio.musicVolume === 0) return;
     const url = getTrackStreamUrl(audio.id);
     if (!url) return;
     try {
@@ -229,7 +233,7 @@ export function PostVideoPlayer({
     } catch {
       // A missing soundtrack must never stop the video.
     }
-  }, [audio?.id, audio?.musicVolume, audioPlayer, shouldLoadAudio]);
+  }, [audio?.id, audio?.musicMuted, audio?.musicVolume, audioPlayer, shouldLoadAudio]);
 
   useEffect(() => {
     if (!audio?.id) return;
@@ -342,6 +346,7 @@ export function PostVideoPlayer({
    */
   const handlePress = () => {
     if (openReelOnTap && postId) {
+      prepareFeedReelOpen();
       router.push(`/reel/${encodeURIComponent(postId)}` as never);
       return;
     }
@@ -366,6 +371,7 @@ export function PostVideoPlayer({
     if (!postId || openTimer.current) return;
     openTimer.current = setTimeout(() => {
       openTimer.current = null;
+      prepareFeedReelOpen();
       router.push(`/reel/${postId}` as never);
     }, 280);
   };
@@ -488,7 +494,10 @@ export function PostVideoPlayer({
 
       {longClip ? (
         <Pressable
-          onPress={() => router.push(`/reel/${postId ?? ''}` as never)}
+          onPress={() => {
+            prepareFeedReelOpen();
+            router.push(`/reel/${postId ?? ''}` as never);
+          }}
           style={styles.watchMore}
           accessibilityRole="button"
           accessibilityLabel="Watch more in the full-screen player">

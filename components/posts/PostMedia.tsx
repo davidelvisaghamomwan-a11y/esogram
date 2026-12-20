@@ -18,7 +18,7 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import * as Haptics from 'expo-haptics';
 import { toImageSource, type FeedPost } from '@/lib/feed';
 import { openPostEditor } from '@/lib/postEdit';
-import { mediaAspectRatio, useLayout } from '@/lib/layout';
+import { feedMediaHeight, useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
@@ -44,7 +44,7 @@ type Props = {
 };
 
 export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = false, onPlaybackStarted, labels, burst, onDoubleTapLike }: Props) {
-  const { mediaWidth: defaultMediaWidth } = useLayout();
+  const { mediaWidth: defaultMediaWidth, height: windowHeight } = useLayout();
   const mediaWidth = widthOverride ?? defaultMediaWidth;
   const theme = useTheme();
   // The AI scan can mark a post sensitive. It stays in the feed, but a cover
@@ -71,8 +71,9 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
 
   const single = post.media[0];
   const isCarousel = post.media.length > 1;
-  const ratio = mediaAspectRatio(single.width, single.height);
-  const height = Math.round(mediaWidth / ratio);
+  // Vertical videos are tall (capped at 76% of the screen); photos stay at 4:5
+  // or less; landscape media stays at 16:9 or less; a carousel uses slide 1.
+  const height = feedMediaHeight(single, mediaWidth, windowHeight);
   const hasTags = savedTags.length > 0;
   const altText = (isCarousel ? post.media[page] : single)?.altText;
 
@@ -99,7 +100,7 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
 
   if (post.sensitive && !revealed) {
     return (
-      <View style={{ width: mediaWidth, aspectRatio: ratio, maxWidth: '100%' }}>
+      <View style={{ width: mediaWidth, height, maxWidth: '100%' }}>
         <Pressable
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -121,7 +122,7 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
   }
 
   return (
-    <View style={{ width: mediaWidth, aspectRatio: ratio, maxWidth: '100%' }}>
+    <View style={{ width: mediaWidth, height, maxWidth: '100%' }}>
       {isCarousel ? (
         <PostCarousel
           post={post}

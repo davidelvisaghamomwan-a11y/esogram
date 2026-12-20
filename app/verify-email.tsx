@@ -58,7 +58,7 @@ export default function VerifyEmailScreen() {
         {error ? <Text style={[styles.error, { color: theme.danger }]}>{error}</Text> : null}
         {busy ? <ActivityIndicator color={theme.accent} style={styles.spinner} /> : null}
         <Pressable disabled={busy} onPress={() => void checkVerification()} style={[styles.primary, { backgroundColor: theme.accent, opacity: busy ? 0.6 : 1 }]}>
-          <Text style={[styles.primaryText, { color: theme.onAccent }]}>I've verified my email</Text>
+          <Text style={[styles.primaryText, { color: theme.onAccent }]}>I&apos;ve verified my email</Text>
         </Pressable>
         <Pressable disabled={busy} onPress={() => void resend()} style={styles.secondary}>
           <Text style={[styles.secondaryText, { color: theme.accent }]}>Resend confirmation email</Text>

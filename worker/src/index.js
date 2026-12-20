@@ -386,6 +386,8 @@ async function initializeSchema(env) {
   // Editor mix: how loud the clip's own sound and the added music play.
   await addColumn('ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1');
   await addColumn('ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1');
+  // Sound button off: the post keeps its music label and slider level but plays no added music.
+  await addColumn('ALTER TABLE posts ADD COLUMN music_muted INTEGER NOT NULL DEFAULT 0');
   // Phase 2 editor data saved with the post: drawing, filter, cover text and later edits.
   await addColumn('ALTER TABLE posts ADD COLUMN editor_data TEXT');
   await addColumn("ALTER TABLE posts ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'");
@@ -425,6 +427,7 @@ async function initializeSchema(env) {
     'ALTER TABLE stories ADD COLUMN photo_y REAL',
     'ALTER TABLE stories ADD COLUMN video_volume REAL NOT NULL DEFAULT 1',
     'ALTER TABLE stories ADD COLUMN music_volume REAL NOT NULL DEFAULT 1',
+    'ALTER TABLE stories ADD COLUMN music_muted INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE stories ADD COLUMN music_track_id TEXT',
     'ALTER TABLE stories ADD COLUMN music_start_at INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE stories ADD COLUMN music_duration REAL',
@@ -1005,7 +1008,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.editor_data, p.created_at,
+         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.music_muted, p.editor_data, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
@@ -1414,6 +1417,7 @@ async function mapPosts(request, env, rows, viewerId) {
         duration: row.audio_duration === null || row.audio_duration === undefined ? null : Number(row.audio_duration),
         video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
         music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
+        music_muted: Number(row.music_muted ?? 0) === 1,
       };
     })(),
     editor_data: parseEditorData(row.editor_data),
@@ -3336,6 +3340,7 @@ async function createPost(request, env) {
   };
   const videoVolume = level(body.video_volume ?? audio?.video_volume ?? audio?.videoVolume);
   const musicVolume = level(body.music_volume ?? audio?.music_volume ?? audio?.musicVolume);
+  const musicMuted = body.music_muted === true || body.music_muted === 1 || body.music_muted === 'true' || body.music_muted === '1' || audio?.music_muted === true || audio?.musicMuted === true ? 1 : 0;
   let audioArtworkUrl = null;
   if (audioTrackId && audio?.artworkUrl) {
     try {
@@ -3381,9 +3386,9 @@ async function createPost(request, env) {
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
-                        audio_start_at, audio_duration, video_volume, music_volume,
+                        audio_start_at, audio_duration, video_volume, music_volume, music_muted,
                         created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads, editor_data)
-     VALUES (${new Array(38).fill('?').join(',')})`,
+     VALUES (${new Array(39).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -3416,6 +3421,7 @@ async function createPost(request, env) {
     audioDuration,
     videoVolume,
     musicVolume,
+    musicMuted,
     timestamp,
     moderationStatus,
     locationId || null,
@@ -3957,6 +3963,7 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
     photo_y: row.photo_y ?? null,
     video_volume: Number(row.video_volume ?? 1),
     music_volume: Number(row.music_volume ?? 1),
+    music_muted: Number(row.music_muted ?? 0) === 1,
     music: row.music_track_id
       ? {
           trackId: row.music_track_id,
@@ -4251,8 +4258,8 @@ async function createStory(request, env) {
     `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
        music_track_id, music_start_at, music_duration, music_title, music_artist, music_cover_url, background_color, audience,
        stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive, photo_scale, allow_reshare,
-       video_volume, music_volume, photo_x, photo_y)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       video_volume, music_volume, music_muted, photo_x, photo_y)
+     VALUES (${new Array(32).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -4284,6 +4291,7 @@ async function createStory(request, env) {
     sharingAllowed ? 1 : 0,
     level(body.video_volume ?? body.videoVolume),
     level(body.music_volume ?? body.musicVolume),
+    body.music_muted === true || body.music_muted === 1 || body.music_muted === 'true' || body.music_muted === '1' || body.musicMuted === true || music.muted === true ? 1 : 0,
     mediaType === 'IMAGE' && Number.isFinite(body.photo_x) ? Math.max(-1, Math.min(1, body.photo_x)) : null,
     mediaType === 'IMAGE' && Number.isFinite(body.photo_y) ? Math.max(-1, Math.min(1, body.photo_y)) : null
   );
@@ -9047,7 +9055,7 @@ async function aiHostChat(request, env) {
 /* -------------------------------------------------------------------------- */
 
 const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audience, p.audio_track_id,
-         p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume,
+         p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.music_muted,
          p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
@@ -9088,6 +9096,7 @@ function mapReel(request, row, taggedUsers = [], commentPreview = null) {
     has_music: hasMusic,
     audio_video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
     audio_music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
+    audio_music_muted: Number(row.music_muted ?? 0) === 1,
     effects: [],
     created_at: row.created_at,
     likes: Number(row.like_count ?? 0),
@@ -9441,7 +9450,7 @@ async function listAudioReels(request, env, params) {
   const rows = await all(
     env,
     `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audio_track_id,
-            p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume,
+            p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.music_muted,
             p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
             COALESCE(p.moderation_status, 'approved') AS moderation_status,
             (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,

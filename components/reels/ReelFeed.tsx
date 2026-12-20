@@ -319,6 +319,15 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     void hydrateVideoCache();
   }, [status, load]);
 
+  // Closing the Reel returns to the feed with the mute choice made here, so
+  // the feed video keeps playing muted or unmuted as the viewer left it.
+  useEffect(
+    () => () => {
+      useFeedVideoStore.getState().setMuted(useReelsStore.getState().muted);
+    },
+    []
+  );
+
   // Cache the watched reel after most of it has played. Neighbours are
   // buffered by their players rather than downloaded as complete extra files.
   useEffect(() => {

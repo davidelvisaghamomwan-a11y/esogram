@@ -46,6 +46,8 @@ export type PublishPostInput = {
   /** Editor mix levels, 0 to 1. */
   videoVolume?: number;
   musicVolume?: number;
+  /** True when the Sound button is off: the post keeps the music label but plays no added music. */
+  musicMuted?: boolean;
   audience: CreateAudience;
   settings?: CreateSettings;
   /** Editor settings saved with the post (filter, drawing, cover text). */
@@ -167,6 +169,7 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       locationId: location?.id ?? undefined,
       videoVolume: input.videoVolume ?? 1,
       musicVolume: input.musicVolume ?? 1,
+      musicMuted: input.musicMuted ?? false,
       editorData: input.editorData ?? null,
       audience: AUDIENCE_VALUE[audience],
       hideFromFeed: settings?.hideFromFeed ?? false,

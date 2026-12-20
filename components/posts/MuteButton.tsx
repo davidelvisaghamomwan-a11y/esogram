@@ -25,10 +25,11 @@ export function MuteButton({ muted, onPress, label }: Props) {
 
 const styles = StyleSheet.create({
   // A 48 x 48 target around the small circle, so the corner stays easy to hit.
+  // It sits above the 18 px progress touch strip and off the right edge.
   wrap: {
     position: 'absolute',
-    right: 0,
-    bottom: 0,
+    right: 6,
+    bottom: 18,
     width: 48,
     height: 48,
     alignItems: 'center',

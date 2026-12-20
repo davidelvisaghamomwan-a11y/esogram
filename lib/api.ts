@@ -399,8 +399,9 @@ export async function verifyLoginTwoFactor(code: string): Promise<void> {
 /** Signs in with email and password, then loads the profile from the Worker. */
 export async function signIn(email: string, password: string): Promise<UserProfile> {
   const instance = authInstance();
+  let credential: Awaited<ReturnType<typeof signInWithEmailAndPassword>>;
   try {
-    const credential = await signInWithEmailAndPassword(instance, email.trim(), password);
+    credential = await signInWithEmailAndPassword(instance, email.trim(), password);
     const authenticatedEmail = credential.user.email?.trim().toLowerCase() ?? '';
     if (authenticatedEmail !== email.trim().toLowerCase()) {
       await firebaseSignOut(instance).catch(() => {});
@@ -1255,6 +1256,8 @@ export type NewPostInput = {
   videoVolume?: number;
   /** 0 to 1: how loud the added soundtrack is. */
   musicVolume?: number;
+  /** True when the Sound button is off: no added music is heard, but its label stays. */
+  musicMuted?: boolean;
   audio?: {
     id: string;
     name: string;
@@ -1323,6 +1326,7 @@ export async function createPost(
               ...input.audio,
               videoVolume: input.videoVolume ?? 1,
               musicVolume: input.musicVolume ?? 1,
+              musicMuted: input.musicMuted ?? false,
             }
           : undefined,
       },
@@ -1349,6 +1353,7 @@ export async function createPost(
       location_id: input.locationId ?? null,
       video_volume: input.videoVolume ?? 1,
       music_volume: input.musicVolume ?? 1,
+      music_muted: input.musicMuted ?? false,
       audio: input.audio ?? null,
       audience: input.audience ?? 'EVERYONE',
       hide_from_feed: input.hideFromFeed ?? false,
