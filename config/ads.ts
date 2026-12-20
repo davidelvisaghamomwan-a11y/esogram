@@ -32,8 +32,8 @@ export const AD_UNITS = {
   bannerShop: process.env.EXPO_PUBLIC_ADMOB_BANNER_SHOP || 'ca-app-pub-7512724792621012/3913124882',
   interstitialPublish: process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_PUBLISH || units.interstitial,
   interstitialLiveEnd: process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_LIVE_END || units.interstitial,
-  rewardedAI: process.env.EXPO_PUBLIC_ADMOB_REWARDED_AI || units.rewarded,
-  rewardedCoins: process.env.EXPO_PUBLIC_ADMOB_REWARDED_COINS || units.rewarded,
+  rewardedAI: process.env.EXPO_PUBLIC_ADMOB_REWARDED_AI || (__DEV__ ? units.rewarded : ''),
+  rewardedCoins: process.env.EXPO_PUBLIC_ADMOB_REWARDED_COINS || (__DEV__ ? units.rewarded : ''),
   // Production Android native unit supplied for Esogram. Keep iOS on Google's test unit until an iOS unit is provided.
   nativeFeed: process.env.EXPO_PUBLIC_ADMOB_NATIVE_FEED || (Platform.OS === 'android' ? 'ca-app-pub-7512724792621012/3968965209' : units.native),
   nativeReels: process.env.EXPO_PUBLIC_ADMOB_NATIVE_REELS || (Platform.OS === 'android' ? 'ca-app-pub-7512724792621012/3968965209' : units.native),
@@ -89,8 +89,8 @@ export const AD_REWARDS: AdReward[] = [
   {
     type: 'COINS',
     amount: 50,
-    label: '+50 Coins',
-    detail: 'Spend coins on gifts and boosts.',
+    label: '+50 Reward points',
+    detail: 'Personal in-app rewards only. Cannot be gifted or withdrawn.',
     unit: 'rewardedCoins',
   },
   {
