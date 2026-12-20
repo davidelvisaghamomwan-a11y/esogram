@@ -19,7 +19,7 @@ export type MusicChoice = {
   title: string;
   artist: string;
   startTime: number;
-  /** Selected photo music clip length in seconds, 15 s at most. */
+  /** Selected music clip length in seconds: the video length, or 15 s at most for a photo. */
   duration?: number;
   trackDuration?: number;
   /** Direct stream URL for original audio attached from an audio page. */

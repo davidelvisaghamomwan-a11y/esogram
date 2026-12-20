@@ -61,7 +61,7 @@ export async function publishVideoReel(input: {
     const musicStartMs = Math.max(0, (input.music.startTime ?? 0) * 1000);
     const requestedMusicMs = Math.max(
       1,
-      (input.music.duration ?? Math.min(15, videoDurationMs / 1000)) * 1000,
+      (input.music.duration ?? videoDurationMs / 1000) * 1000,
     );
     const trackRemainingMs = input.music.trackDuration == null
       ? requestedMusicMs

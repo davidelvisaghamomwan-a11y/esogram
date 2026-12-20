@@ -31,7 +31,7 @@ assert.match(soundModal, /<Pressable style=\{styles\.sheetBackdrop\}[^>]*onPress
 
 /* Sliders report live values while dragging and show percentages. */
 assert.match(slider, /onChange\?: \(value: number\) => void;/, 'the slider has an optional live change callback');
-assert.match(slider, /runOnJS\(notifyChange\)\(rounded\)/, 'onUpdate sends rounded live values to JS');
+assert.match(slider, /runOnJS\(notifyChange\)\(Math\.round\(unit \* safeStep \* 1000\) \/ 1000\)/, 'onUpdate sends snapped live values to JS');
 assert.match(slider, /runOnJS\(notifyEnd\)\(progress\.value\)/, 'onEnd still commits the final value');
 const volumeView = slice(editor, "soundView === 'volume' ? styles.volumeSheet", 'musicFooter');
 assert.match(

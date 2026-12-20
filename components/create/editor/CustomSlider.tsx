@@ -21,7 +21,9 @@ type Props = {
   value: number;
   min?: number;
   max?: number;
-  /** Called while dragging, with the rounded value, so live previews follow the finger. */
+  /** Snap step. Use 0.1 for time in seconds; the default is 1. */
+  step?: number;
+  /** Called while touching or dragging, with the snapped value, so live previews follow the finger. */
   onChange?: (value: number) => void;
   /** Called once when the drag ends. */
   onChangeEnd: (value: number) => void;
@@ -41,6 +43,7 @@ export function CustomSlider({
   value,
   min = 0,
   max = 100,
+  step = 1,
   onChange,
   onChangeEnd,
   sharedValue,
@@ -53,11 +56,13 @@ export function CustomSlider({
   const localValue = useSharedValue(value);
   const progress = sharedValue ?? localValue;
   const trackWidth = useSharedValue(0);
-  const startValue = useSharedValue(value);
-  const lastReported = useSharedValue(Math.round(value));
+  const safeStep = Number.isFinite(step) && step > 0 ? step : 1;
+  const lastReported = useSharedValue(Math.round(value / safeStep));
   const range = max - min;
+  const stepRef = useRef(safeStep);
   const onChangeRef = useRef(onChange);
   const onChangeEndRef = useRef(onChangeEnd);
+  stepRef.current = safeStep;
   onChangeRef.current = onChange;
   onChangeEndRef.current = onChangeEnd;
 
@@ -65,40 +70,55 @@ export function CustomSlider({
     onChangeRef.current?.(next);
   }, []);
   const notifyEnd = useCallback((next: number) => {
-    onChangeEndRef.current(Math.round(next));
+    const unit = Math.round(next / stepRef.current);
+    onChangeEndRef.current(Math.round(unit * stepRef.current * 1000) / 1000);
   }, []);
 
   // When the parent switches filter or adjustment, jump to its stored value.
   useEffect(() => {
     progress.value = value;
-    lastReported.value = Math.round(value);
-  }, [progress, value, min, max, lastReported]);
+    lastReported.value = Math.round(value / safeStep);
+  }, [progress, value, min, max, safeStep, lastReported]);
 
   // Keep the gesture stable while the parent re-renders with live values.
+  // The touch x position sets the value, so a tap on the track jumps there
+  // and a drag follows the finger from any point on the track.
   const pan = useMemo(
     () =>
       Gesture.Pan()
         .minDistance(0)
-        .onBegin(() => {
-          startValue.value = progress.value;
-          lastReported.value = Math.round(progress.value);
+        .hitSlop({ top: 8, bottom: 8, left: 8, right: 8 })
+        .shouldCancelWhenOutside(false)
+        .onBegin((event) => {
+          if (trackWidth.value <= 0 || range <= 0) return;
+          const ratio = Math.max(0, Math.min(1, event.x / trackWidth.value));
+          let next = min + ratio * range;
+          if (bipolar && Math.abs(next) < 2.5) next = 0;
+          let clamped = Math.max(min, Math.min(max, Math.round(next / safeStep) * safeStep));
+          if (bipolar && Math.abs(clamped) < 2.5) clamped = 0;
+          progress.value = clamped;
+          const unit = Math.round(clamped / safeStep);
+          lastReported.value = unit;
+          runOnJS(notifyChange)(Math.round(unit * safeStep * 1000) / 1000);
         })
         .onUpdate((event) => {
           if (trackWidth.value <= 0 || range <= 0) return;
-          const next = startValue.value + (event.translationX / trackWidth.value) * range;
-          let clamped = Math.max(min, Math.min(max, next));
+          const ratio = Math.max(0, Math.min(1, event.x / trackWidth.value));
+          let next = min + ratio * range;
+          if (bipolar && Math.abs(next) < 2.5) next = 0;
+          let clamped = Math.max(min, Math.min(max, Math.round(next / safeStep) * safeStep));
           if (bipolar && Math.abs(clamped) < 2.5) clamped = 0;
           progress.value = clamped;
-          const rounded = Math.round(clamped);
-          if (rounded !== lastReported.value) {
-            lastReported.value = rounded;
-            runOnJS(notifyChange)(rounded);
+          const unit = Math.round(clamped / safeStep);
+          if (unit !== lastReported.value) {
+            lastReported.value = unit;
+            runOnJS(notifyChange)(Math.round(unit * safeStep * 1000) / 1000);
           }
         })
         .onEnd(() => {
           runOnJS(notifyEnd)(progress.value);
         }),
-    [bipolar, lastReported, max, min, notifyChange, notifyEnd, progress, range, startValue, trackWidth]
+    [bipolar, lastReported, max, min, notifyChange, notifyEnd, progress, range, safeStep, trackWidth]
   );
 
   const fillStyle = useAnimatedStyle(() => {
@@ -143,8 +163,8 @@ export function CustomSlider({
 }
 
 const styles = StyleSheet.create({
-  root: { height: 36, justifyContent: 'center', paddingHorizontal: 8 },
-  area: { height: 36, justifyContent: 'center' },
+  root: { height: 48, justifyContent: 'center', paddingHorizontal: 8 },
+  area: { height: 48, justifyContent: 'center' },
   track: {
     height: 2,
     width: '100%',

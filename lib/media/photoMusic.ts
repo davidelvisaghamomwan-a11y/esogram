@@ -1,10 +1,10 @@
 /**
- * Photo music timing shared by the editor, photo posts, photo stories and the
- * players.
+ * Music timing shared by the editor, photo posts, videos, photo stories and
+ * the players.
  *
- * A photo with music plays for 15 seconds at most: the selected 15 s segment
- * that starts at `startTime`. When the song is shorter than 15 s, the whole
- * song plays from the start. Videos keep their own music timing.
+ * A photo with music plays for 15 seconds at most. A video with music plays a
+ * segment as long as the video. The selected segment starts at `startTime`.
+ * When the song is shorter than the segment, the whole song plays from 0.
  */
 export const PHOTO_MUSIC_MAX_SECONDS = 15;
 
@@ -18,37 +18,60 @@ export type PhotoMusicSelection = {
 const roundMs = (value: number) => Math.round(value * 1000) / 1000;
 
 /**
- * Clamp a start time and duration to the photo music window.
+ * Clamp a start time and duration to a music segment.
  *
- * `trackDuration` is the full song length in seconds, when known. A song that
- * is 15 s or shorter always plays in full from 0. A longer song plays 15 s and
- * the start can move from 0 to `trackDuration - 15`.
+ * `trackDuration` is the full song length in seconds, when known.
+ * `segmentSeconds` is the wanted clip length: 15 s for a photo, the video
+ * length for a video. A song that is no longer than the segment always plays
+ * in full from 0. A longer song plays the segment and the start can move from
+ * 0 to `trackDuration - segmentSeconds`.
  */
-export function photoMusicSelection(
-  trackDuration?: number | null,
-  startTime?: number | null
+export function musicSegmentSelection(
+  trackDuration: number | null | undefined,
+  startTime: number | null | undefined,
+  segmentSeconds: number
 ): PhotoMusicSelection {
   const total = Number(trackDuration);
   const wanted = Number(startTime);
   const start = Number.isFinite(wanted) ? Math.max(0, wanted) : 0;
+  const wantedSegment = Number(segmentSeconds);
+  const segment = Number.isFinite(wantedSegment) && wantedSegment > 0 ? wantedSegment : PHOTO_MUSIC_MAX_SECONDS;
   if (Number.isFinite(total) && total > 0) {
-    if (total <= PHOTO_MUSIC_MAX_SECONDS) {
+    if (total <= segment) {
       return { startTime: 0, duration: roundMs(Math.max(1, total)) };
     }
-    const maxStart = Math.max(0, total - PHOTO_MUSIC_MAX_SECONDS);
+    const maxStart = Math.max(0, total - segment);
     return {
       startTime: roundMs(Math.min(start, maxStart)),
-      duration: PHOTO_MUSIC_MAX_SECONDS,
+      duration: roundMs(segment),
     };
   }
-  return { startTime: roundMs(start), duration: PHOTO_MUSIC_MAX_SECONDS };
+  return { startTime: roundMs(start), duration: roundMs(segment) };
 }
 
 /** Largest start time the trim control offers for the song, in seconds. */
-export function photoMusicMaxStart(trackDuration?: number | null): number {
+export function musicSegmentMaxStart(
+  trackDuration: number | null | undefined,
+  segmentSeconds: number
+): number {
   const total = Number(trackDuration);
-  if (!Number.isFinite(total) || total <= PHOTO_MUSIC_MAX_SECONDS) return 0;
-  return Math.floor((total - PHOTO_MUSIC_MAX_SECONDS) * 10) / 10;
+  const wantedSegment = Number(segmentSeconds);
+  const segment = Number.isFinite(wantedSegment) && wantedSegment > 0 ? wantedSegment : PHOTO_MUSIC_MAX_SECONDS;
+  if (!Number.isFinite(total) || total <= segment) return 0;
+  return Math.floor((total - segment) * 10) / 10;
+}
+
+/** Clamp a start time and duration to the 15 s photo music window. */
+export function photoMusicSelection(
+  trackDuration?: number | null,
+  startTime?: number | null
+): PhotoMusicSelection {
+  return musicSegmentSelection(trackDuration, startTime, PHOTO_MUSIC_MAX_SECONDS);
+}
+
+/** Largest start time the photo trim control offers for the song, in seconds. */
+export function photoMusicMaxStart(trackDuration?: number | null): number {
+  return musicSegmentMaxStart(trackDuration, PHOTO_MUSIC_MAX_SECONDS);
 }
 
 /** Selected photo music clip length in milliseconds. */
