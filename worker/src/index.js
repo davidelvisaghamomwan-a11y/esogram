@@ -5289,8 +5289,8 @@ async function giftHistory(request, env) {
   const rows = await all(
     env,
     `SELECT g.id, g.live_id, g.thread_id, g.post_id, g.gift_id, g.gift_name, g.gift_emoji, g.coins,
-       g.created_at, g.status, s.username AS sender_username, g.receiver_username
-     FROM gift_sends g JOIN users s ON s.id = g.sender_id
+       g.created_at, g.status, s.username AS sender_username, g.receiver_username, p.media_type AS post_media_type
+     FROM gift_sends g JOIN users s ON s.id = g.sender_id LEFT JOIN posts p ON p.id = g.post_id
      WHERE g.sender_id = ? OR g.receiver_id = ?
      ORDER BY g.created_at DESC LIMIT 200`,
     user.id,
@@ -5302,6 +5302,7 @@ async function giftHistory(request, env) {
       live_id: row.live_id,
       thread_id: row.thread_id,
       post_id: row.post_id,
+      post_type: row.post_id ? (String(row.post_media_type || '').toLowerCase() === 'video' ? 'video' : 'photo') : null,
       item_id: row.gift_id,
       name: row.gift_name,
       emoji: row.gift_emoji,
