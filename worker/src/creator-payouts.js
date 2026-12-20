@@ -112,6 +112,31 @@ export async function withdrawCreatorEarnings(request, env, user) {
     return json({ error: { code: 'payout_verification_required', message: 'Complete Stripe identity and bank verification before withdrawing.' } }, 409);
   }
 
+  const pendingPayout = await env.DB.prepare("SELECT id,amount_usd_cents,transfer_amount,currency,idempotency_key FROM creator_payouts WHERE user_id=? AND status='pending' ORDER BY created_at ASC LIMIT 1")
+    .bind(user.id).first();
+  if (pendingPayout) {
+    const retryParams = new URLSearchParams();
+    retryParams.set('amount', String(pendingPayout.transfer_amount));
+    retryParams.set('currency', pendingPayout.currency);
+    retryParams.set('destination', row.stripe_account_id);
+    retryParams.set('metadata[esogram_payout_id]', pendingPayout.id);
+    retryParams.set('metadata[creator_user_id]', user.id);
+    retryParams.set('metadata[platform]', 'esogram');
+    try {
+      const transfer = await stripeRequest(env, 'transfers', 'POST', retryParams, pendingPayout.idempotency_key);
+      await env.DB.prepare("UPDATE creator_payouts SET status='transferred',stripe_transfer_id=?,completed_at=? WHERE id=? AND status='pending'")
+        .bind(transfer.id, new Date().toISOString(), pendingPayout.id).run();
+      return json({ status: 'transferred', payout_id: pendingPayout.id, stripe_transfer_id: transfer.id, amount_usd_cents: Number(pendingPayout.amount_usd_cents), transfer_amount: Number(pendingPayout.transfer_amount), currency: pendingPayout.currency });
+    } catch (error) {
+      if (error?.status && error.status < 500) {
+        await env.DB.prepare("UPDATE creator_payouts SET status='failed',failure_code=? WHERE id=? AND status='pending'")
+          .bind(String(error.code || 'stripe_error').slice(0,100), pendingPayout.id).run();
+        return json({ error: { code: 'stripe_transfer_failed', message: 'Stripe declined this transfer. Your earnings remain available.' } }, 502);
+      }
+      return json({ status: 'pending', payout_id: pendingPayout.id, message: 'Stripe is still processing this transfer. The same safe request will be retried next time.' }, 202);
+    }
+  }
+
   const totals = await creatorTotals(env, user.id);
   const amountUsdCents = totals.available_cents;
   if (amountUsdCents < MIN_PAYOUT_USD_CENTS) {
