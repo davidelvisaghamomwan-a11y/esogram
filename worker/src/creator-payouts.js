@@ -55,19 +55,27 @@ async function ensureCreatorCashLedger(env) {
 
 export async function creatorEarningsSummary(request, env, user) {
   await ensureCreatorCashLedger(env);
-  const balance = await env.DB.prepare(`SELECT
-    COALESCE(SUM(CASE WHEN status = 'available' AND entry_type = 'earning' THEN amount_cents ELSE 0 END), 0) AS available_cents,
-    COALESCE(SUM(CASE WHEN entry_type = 'earning' THEN amount_cents ELSE 0 END), 0) AS lifetime_earned_cents
-    FROM creator_cash_ledger WHERE creator_id = ?`).bind(user.id).first();
+  const balances = await env.DB.prepare(`SELECT currency,
+    COALESCE(SUM(CASE WHEN status = 'available' AND entry_type = 'earning' THEN amount_cents ELSE 0 END), 0) AS available_minor,
+    COALESCE(SUM(CASE WHEN entry_type = 'earning' THEN amount_cents ELSE 0 END), 0) AS lifetime_earned_minor
+    FROM creator_cash_ledger WHERE creator_id = ? GROUP BY currency ORDER BY currency`).bind(user.id).all();
   const recent = await env.DB.prepare(`SELECT id, amount_cents, currency, entry_type, source_type, status, created_at
     FROM creator_cash_ledger WHERE creator_id = ? ORDER BY created_at DESC LIMIT 50`).bind(user.id).all();
+  const currencies = (balances.results || []).map((row) => ({
+    currency: String(row.currency || 'eur').toLowerCase(),
+    available_minor: Number(row.available_minor || 0),
+    lifetime_earned_minor: Number(row.lifetime_earned_minor || 0),
+  }));
+  const eur = currencies.find((row) => row.currency === 'eur');
   return json({
     currency: 'eur',
-    available_cents: Number(balance?.available_cents || 0),
-    lifetime_earned_cents: Number(balance?.lifetime_earned_cents || 0),
+    available_cents: eur?.available_minor || 0,
+    lifetime_earned_cents: eur?.lifetime_earned_minor || 0,
+    balances: currencies,
     entries: recent.results || [],
-    cash_earnings_enabled: false,
-    message: 'Cash earnings will appear only after a verified, eligible revenue event is recorded. Gift coins are not cash.',
+    cash_earnings_enabled: currencies.some((row) => row.available_minor > 0),
+    withdrawals_enabled: false,
+    message: 'Verified ad revenue is recorded by currency. Withdrawals will be enabled when an approved payout route is configured for your country. Gift coins are not cash.',
   });
 }
 
