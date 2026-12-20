@@ -8,7 +8,8 @@
  */
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
-import { Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import QRCode from 'qrcode';
 import { useSettingsPalette } from '@/lib/settingsTheme';
 import {
   disableTwoFactorRemote,
@@ -63,11 +64,22 @@ export default function TwoFactorScreen() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState('');
+  const [otpauth, setOtpauth] = useState('');
+  const [qrData, setQrData] = useState('');
   const [codesOpen, setCodesOpen] = useState(false);
   // Turning it off, or setting a second method, needs the current code.
   const [disabling, setDisabling] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [remoteDevices, setRemoteDevices] = useState<TwoFactorDevice[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    if (!otpauth) { setQrData(''); return; }
+    void QRCode.toDataURL(otpauth, { errorCorrectionLevel: 'M', margin: 2, width: 240 })
+      .then((uri) => { if (alive) setQrData(uri); })
+      .catch(() => { if (alive) setQrData(''); });
+    return () => { alive = false; };
+  }, [otpauth]);
 
   // The server owns the secret, the spare codes and the trusted devices.
   useEffect(() => {
@@ -232,9 +244,26 @@ export default function TwoFactorScreen() {
           value={twoFactor}
           onChange={(value) => {
             if (value) {
-              setMethod(null);
+              setMethod('authenticator');
               setCode('');
               setError('');
+              setSecret('');
+              setOtpauth('');
+              if (!isApiConfigured) {
+                show('Connect to your account to set up two-factor authentication.');
+                return;
+              }
+              setBusy(true);
+              void startTwoFactorSetup('authenticator').then((setup) => {
+                setBusy(false);
+                if (setup?.secret && setup.otpauth) {
+                  setSecret(setup.secret);
+                  setOtpauth(setup.otpauth);
+                } else {
+                  setMethod(null);
+                  show('Could not start setup. Check your connection and try again.');
+                }
+              });
               return;
             }
             void turnOff();
@@ -290,6 +319,7 @@ export default function TwoFactorScreen() {
                   if (busy) return;
                   setMethod(null);
                   setSecret('');
+                  setOtpauth('');
                   setCode('');
                   setError('');
                   if (!isApiConfigured) {
@@ -297,15 +327,16 @@ export default function TwoFactorScreen() {
                     return;
                   }
                   if (item.value !== 'authenticator') {
-                    show('Text message and WhatsApp codes are not available yet. Use the authenticator app.');
+                    show('This method is not enabled yet. Please use an authenticator app.');
                     return;
                   }
                   // The server makes the secret; the screen must not invent one.
                   setBusy(true);
                   void startTwoFactorSetup(item.value).then((setup) => {
                     setBusy(false);
-                    if (setup?.secret) {
+                    if (setup?.secret && setup.otpauth) {
                       setSecret(setup.secret);
+                      setOtpauth(setup.otpauth);
                       setMethod(item.value);
                     } else show('Could not start setup. Check your connection.');
                   });
@@ -320,9 +351,10 @@ export default function TwoFactorScreen() {
           </SettingsGroup>
 
           {method === 'authenticator' ? (
-            <SettingsGroup footer="Enter the setup key in your authenticator app.">
+            <SettingsGroup footer="Scan this QR code with Google Authenticator, 1Password or Authy. If scanning is unavailable, enter the setup key manually.">
               <View style={styles.qrWrap}>
-                <Text style={[styles.secretLabel, { color: palette.secondary }]}>Setup key</Text>
+                {qrData ? <Image source={{ uri: qrData }} style={styles.qrImage} accessibilityLabel="Authenticator setup QR code" /> : <Text style={[styles.secretLabel, { color: palette.secondary }]}>Preparing secure QR code…</Text>}
+                <Text style={[styles.secretLabel, { color: palette.secondary }]}>Manual setup key</Text>
                 <Text style={[styles.secret, { color: palette.text }]}>{secret}</Text>
                 <SettingsInlineButton
                   label="Copy key"
@@ -491,7 +523,8 @@ export default function TwoFactorScreen() {
 }
 
 const styles = StyleSheet.create({
-  qrWrap: { alignItems: 'center', paddingVertical: 18, gap: 6 },
+  qrWrap: { alignItems: 'center', paddingVertical: 18, gap: 10 },
+  qrImage: { width: 240, height: 240, backgroundColor: '#FFFFFF', padding: 8 },
   secretLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 6 },
   secret: { fontSize: 18, fontWeight: '700', letterSpacing: 2 },
   codeBlock: { paddingHorizontal: 16, paddingTop: 18, gap: 8 },
