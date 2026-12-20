@@ -5,8 +5,7 @@
  * sent. Only the account that owns it can open it from the profile menu
  * (Monetization → Earnings).
  *
- * The balance shows gift earnings. Gift rows open their details.
- * Payouts are not available yet.
+ * The balance shows the server-backed Reel creator ledger. Gift rows open their details.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
@@ -24,7 +23,6 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useGiftStore } from '@/store/giftStore';
 import { useProfileStore } from '@/store/profileStore';
-import { COIN_VALUE_USD, RECEIVER_SHARE } from '@/data/mockGifts';
 import { fetchCreatorEarnings, withdrawCreatorEarnings, type CreatorEarnings } from '@/lib/api';
 import { useNotificationStore } from '@/store/notificationStore';
 import { go, goBack } from '@/utils/navigation';
@@ -55,6 +53,7 @@ export default function EarningsScreen() {
   const availableCents = creatorData?.available_cents ?? 0;
   const pendingCents = creatorData?.pending_cents ?? 0;
   const minimumCents = creatorData?.minimum_payout_cents ?? 1000;
+  const cashByGiftId = useMemo(() => new Map((creatorData?.earnings ?? []).map((earning) => [earning.gift_send_id, earning.creator_usd_cents])), [creatorData]);
   const formatUsd = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
 
   const requestWithdrawal = async () => {
@@ -149,7 +148,7 @@ export default function EarningsScreen() {
             </Text>
           </Pressable>
           <Text style={[styles.balanceNote, { color: theme.textMuted, marginTop: 10 }]}>
-            Reel gifts pay 70% to creators. Earnings become available after a 7-day safety hold.
+            Only purchased coins used for Reel gifts generate cash earnings: creators receive 70%, after a 7-day safety hold. Bonus and reward points are not withdrawable.
           </Text>
         </View>
 
@@ -183,9 +182,9 @@ export default function EarningsScreen() {
                     ? 'Gift from profile'
                     : '';
             const avatar = gift.postThumbnail || senderAvatar;
-            const creatorCoins = Math.floor(gift.priceCoins * RECEIVER_SHARE);
-            const creatorUsd = (creatorCoins * COIN_VALUE_USD).toFixed(2);
-            const cashEarning = gift.postType === 'video';
+            const cashCents = cashByGiftId.get(gift.id);
+            const cashEarning = typeof cashCents === 'number';
+            const bonusCoins = gift.liveId ? Math.floor(gift.priceCoins * 0.8) : 0;
             return (
               <Pressable
                 key={gift.id}
@@ -208,7 +207,7 @@ export default function EarningsScreen() {
                   </Text>
                 </View>
                 <Text style={[styles.amount, { color: theme.closeFriend }]}>
-                  +{cashEarning ? `${creatorUsd}` : `${creatorCoins.toLocaleString()} coins`}
+                  +{cashEarning ? `${(cashCents / 100).toFixed(2)}` : bonusCoins > 0 ? `+${bonusCoins.toLocaleString()} bonus coins` : 'No cash share'}
                 </Text>
               </Pressable>
             );
