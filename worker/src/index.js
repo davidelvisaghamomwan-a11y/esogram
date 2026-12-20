@@ -306,7 +306,8 @@ async function initializeSchema(env) {
   // A mature database already has most columns. Read their names in one D1
   // round trip, avoiding dozens of failed ALTER requests on every cold start.
   // If introspection fails, run the original migration statements instead.
-  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration'];
+  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration',
+    'comments', 'post_tags', 'ai_characters', 'ai_character_posts', 'ai_character_scheduled_posts', 'ai_character_import_jobs'];
   const knownColumns = new Map();
   try {
     const results = await env.DB.batch(tables.map((table) => env.DB.prepare(`PRAGMA table_info(${table})`)));
@@ -325,7 +326,7 @@ async function initializeSchema(env) {
     }).catch(() => {});
   };
   // Existing AI character tables may predate optional photo support.
-  await ensureAiCharacterPhotoColumns(env);
+  await ensureAiCharacterPhotoColumns(env, knownColumns);
   // One threaded comment table for people and AI characters. Older rows have
   // no parent; the backfill below fills old AI reply chains once per database.
   await addColumn('ALTER TABLE comments ADD COLUMN parent_id TEXT');
@@ -495,7 +496,9 @@ async function initializeSchema(env) {
     .catch(() => {});
   // The D1 password sign-in is gone. Try to drop its column: where D1 refuses
   // (older SQLite), the column stays and `insertUser` fills it with ''.
-  await env.DB.prepare('ALTER TABLE users DROP COLUMN password_hash').run().catch(() => {});
+  if (!knownColumns.has('users') || knownColumns.get('users').has('password_hash')) {
+    await env.DB.prepare('ALTER TABLE users DROP COLUMN password_hash').run().catch(() => {});
+  }
   await env.DB.batch([
     env.DB.prepare('DROP TABLE IF EXISTS password_resets'),
     env.DB.prepare('DROP TABLE IF EXISTS sessions'),
@@ -6596,12 +6599,14 @@ async function sendResendSupportEmail(env, { to, subject, text, html, idempotenc
 }
 
 async function supportReport(request, env) {
-  const user = await requireIdentityUser(request, env);
+  const claims = await requireClaims(request, env);
+  const user = await userForClaims(claims, env);
+  if (!user) throw new HttpError(401, 'unauthorized', 'Sign in first');
   const body = await request.json().catch(() => ({}));
-  const message = String(body.message ?? '').trim();
+  const message = String(body.message ?? body.description ?? '').trim();
   if (message.length < 10) throw new HttpError(400, 'message_too_short', 'Describe the problem in at least 10 characters');
   const id = `sr_${crypto.randomUUID()}`;
-  const topic = String(body.topic ?? 'other').replace(/[\r\n]+/g, ' ').slice(0, 60);
+  const topic = String(body.topic ?? body.type ?? 'other').replace(/[\r\n]+/g, ' ').slice(0, 60);
   const reportMessage = message.slice(0, 4000);
   const createdAt = now();
   await run(
@@ -6616,7 +6621,11 @@ async function supportReport(request, env) {
     createdAt
   );
 
-  const requesterEmail = user.email_verified ? String(user.email ?? '').trim() : '';
+  // Firebase verification and Esogram's separate email-code verification
+  // are independent. Never accept a recipient supplied by the form.
+  const requesterEmail = claims.email_verified === true && claims.email
+    ? String(claims.email).trim()
+    : Number(user.email_verified) === 1 ? String(user.email ?? '').trim() : '';
   const validRequesterEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(requesterEmail) &&
     requesterEmail.length <= 254 ? requesterEmail : '';
   const username = String(user.username ?? user.id).slice(0, 80);
@@ -6678,10 +6687,15 @@ async function supportReport(request, env) {
     }
   }
 
-  await run(env, `UPDATE support_email_notifications
-    SET support_status = ?, support_email_id = ?, requester_status = ?, requester_email_id = ?, last_error = ?, updated_at = ?
-    WHERE report_id = ?`,
-    supportStatus, supportEmailId, requesterStatus, requesterEmailId, errors.join('; ').slice(0, 500) || null, now(), id);
+  // A webhook can arrive while the second email is still being sent.
+  // Reconcile stored events in the same transaction that links the IDs.
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE support_email_notifications
+      SET support_status = ?, support_email_id = ?, requester_status = ?, requester_email_id = ?, last_error = ?, updated_at = ?
+      WHERE report_id = ?`).bind(supportStatus, supportEmailId, requesterStatus, requesterEmailId,
+        errors.join('; ').slice(0, 500) || null, now(), id),
+    ...[supportEmailId, requesterEmailId].filter(Boolean).map(emailId => syncSupportStatus(env, emailId)),
+  ]);
 
   return json({
     ok: true,
@@ -6700,6 +6714,27 @@ function constantTimeEqual(a, b) {
   let diff = 0;
   for (let i = 0; i < a.length; i += 1) diff |= a[i] ^ b[i];
   return diff === 0;
+}
+
+// Resend may deliver events out of order. A late sent/delayed event must
+// never undo a terminal outcome. Only signed events enter this table.
+function syncSupportStatus(env, emailId) {
+  return env.DB.prepare(`WITH outcome AS (
+    SELECT CASE event_type
+      WHEN 'email.delivery_delayed' THEN 'delayed'
+      ELSE substr(event_type, 7) END AS status
+    FROM resend_webhook_events WHERE email_id = ?
+      AND event_type IN ('email.sent','email.delivered','email.delivery_delayed',
+                         'email.bounced','email.failed','email.complained','email.suppressed')
+    ORDER BY CASE event_type WHEN 'email.complained' THEN 4 WHEN 'email.delivered' THEN 2
+      WHEN 'email.delivery_delayed' THEN 1 WHEN 'email.sent' THEN 0 ELSE 3 END DESC, received_at DESC
+    LIMIT 1
+  ) UPDATE support_email_notifications SET
+    support_status = CASE WHEN support_email_id = ? THEN (SELECT status FROM outcome) ELSE support_status END,
+    requester_status = CASE WHEN requester_email_id = ? THEN (SELECT status FROM outcome) ELSE requester_status END,
+    updated_at = ?
+    WHERE (support_email_id = ? OR requester_email_id = ?) AND EXISTS (SELECT 1 FROM outcome)`)
+    .bind(emailId, emailId, emailId, now(), emailId, emailId);
 }
 
 async function resendWebhook(request, env) {
@@ -6735,28 +6770,12 @@ async function resendWebhook(request, env) {
   const emailId = String(data.email_id ?? data.id ?? '').slice(0, 200);
   const recipients = Array.isArray(data.to) ? data.to : data.to ? [data.to] : [];
   const recipient = String(recipients[0] ?? data.email ?? '').slice(0, 254);
-  const inserted = await run(env,
-    'INSERT OR IGNORE INTO resend_webhook_events (event_id, event_type, email_id, recipient, payload_json, received_at) VALUES (?, ?, ?, ?, ?, ?)',
-    eventId, eventType, emailId || null, recipient || null, JSON.stringify(event).slice(0, 12000), now());
+  const [inserted] = await env.DB.batch([
+    env.DB.prepare('INSERT OR IGNORE INTO resend_webhook_events (event_id, event_type, email_id, recipient, payload_json, received_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(eventId, eventType, emailId || null, recipient || null, JSON.stringify(event).slice(0, 12000), now()),
+    ...(emailId ? [syncSupportStatus(env, emailId)] : []),
+  ]);
   if (Number(inserted?.meta?.changes ?? 0) === 0) return json({ ok: true, duplicate: true });
-  const statusByEvent = {
-    'email.sent': 'sent',
-    'email.delivered': 'delivered',
-    'email.delivery_delayed': 'delayed',
-    'email.bounced': 'bounced',
-    'email.failed': 'failed',
-    'email.complained': 'complained',
-    'email.suppressed': 'suppressed',
-  };
-  const status = statusByEvent[eventType];
-  if (emailId && status) {
-    await run(env, `UPDATE support_email_notifications SET
-      support_status = CASE WHEN support_email_id = ? THEN ? ELSE support_status END,
-      requester_status = CASE WHEN requester_email_id = ? THEN ? ELSE requester_status END,
-      updated_at = ?
-      WHERE support_email_id = ? OR requester_email_id = ?`,
-      emailId, status, emailId, status, now(), emailId, emailId);
-  }
   return json({ ok: true, event: eventType });
 }
 
@@ -12514,6 +12533,20 @@ export default {
       }
       if (websiteHost && !backendPath && (request.method === 'GET' || request.method === 'HEAD') && env.ASSETS) {
         return await env.ASSETS.fetch(request);
+      }
+      // Older installed clients posted outside /api. Normalize before session,
+      // enforcement and two-factor checks, not just at handler dispatch.
+      if (request.method === 'POST' && ['/report/problem', '/api/report/problem'].includes(url.pathname)) {
+        url.pathname = '/api/settings/report';
+      }
+      // Probe D1 on every health request, without replaying migrations on
+      // every cold isolate. New databases and migration diagnostics still
+      // go through the full initialization path.
+      if (request.method === 'GET' && url.pathname === '/api/health' &&
+          !url.searchParams.has('migration') && !request.headers.has('authorization')) {
+        const tables = await one(env, `SELECT COUNT(*) AS present FROM sqlite_master
+          WHERE type='table' AND name IN ('support_reports','support_email_notifications','resend_webhook_events')`);
+        if (tables?.present === 3) return health(request, env);
       }
       await ensureSchema(env);
       const recoveryRoute =
