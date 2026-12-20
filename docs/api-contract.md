@@ -299,15 +299,27 @@ Details the Worker must honour:
 - Both grids render through `components/PostGrid.tsx` (shared with the profile screen), so
   all three only need `{ id, image }` per tile.
 
-### Creator Studio (insights)
+### Creator Studio, Reel earnings and Stripe Connect payouts
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/creator/insights` | Authenticated creator summary for the last 30 days: follower and post totals, likes/comments received, Live sessions/viewers, gifts/coins, and five recent Live sessions. |
+| GET | `/api/creator/insights` | Authenticated creator summary for the last 30 days. |
+| GET | `/api/creator/earnings` | Authoritative Reel gift ledger: pending, available, lifetime and paid USD-cent balances; recent gifts and transfers. |
+| GET | `/api/creator/payouts` | Refreshes the connected Stripe account's identity and payout capabilities. |
+| POST | `/api/creator/payouts/onboarding` | Creates or resumes a Stripe Express onboarding link for the creator's legal country. |
+| POST | `/api/creator/payouts/withdraw` | Reserves the available balance and creates an idempotent Stripe Connect transfer to the verified connected account. |
 
-Metrics are derived from existing D1 tables and scoped to the signed-in creator. Gift coins
-are activity metrics, not withdrawable cash. Subscription billing and payouts remain disabled
-until Stripe Connect onboarding and payout configuration are completed.
+Only gifts sent to video posts/Reels create cash earnings. The conversion is 1 coin = $0.01;
+the creator receives 70% and Esogram retains 30%. Earnings remain pending for 7 days, then
+become available. The minimum withdrawal is $10.00. AdMob reward points and AI credits are
+separate and never enter the creator ledger. A successful transfer moves funds to the creator's
+Stripe balance; the connected account's Stripe payout schedule controls bank delivery.
+
+D1 tables: `creator_earnings`, `creator_payouts`, `creator_payout_accounts`. USD is the
+ledger currency. For an EUR-default connected account, set Worker secret
+`CREATOR_EUR_PER_USD` to the current USD-to-EUR conversion rate; other payout currencies are
+not enabled. Stripe transfers require a live or test `STRIPE_SECRET_KEY`, a verified
+connected account, and sufficient available platform balance.
 
 ### Stripe Premium subscriptions
 
