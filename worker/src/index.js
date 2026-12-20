@@ -6717,7 +6717,7 @@ async function resendWebhook(request, env) {
   let secretBytes;
   try { secretBytes = base64Bytes(secret.slice('whsec_'.length)); }
   catch { throw new HttpError(503, 'webhook_not_configured', 'Invalid webhook secret'); }
-  const key = await crypto.subtle.importKey('raw', secretBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  const key = await crypto.subtle.importKey('raw', secretBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const signedContent = new TextEncoder().encode(`${id}.${timestamp}.${rawBody}`);
   const expected = new Uint8Array(await crypto.subtle.sign('HMAC', key, signedContent));
   const signatures = signature.split(' ').map((part) => part.split(',')).filter((parts) => parts[0] === 'v1').map((parts) => {
