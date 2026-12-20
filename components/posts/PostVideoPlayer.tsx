@@ -50,10 +50,10 @@ import { canReuseFeedVideoCache, feedVideoSource, isWorkerVideo } from '@/lib/me
 import { prepareFeedReelOpen } from '@/lib/feedReelOpen';
 import { API_BASE_URL } from '@/lib/config';
 import { getCachedVideoUri, getCachedVideoUriSync } from '@/lib/videoCache';
-import {
-  formatVideoTime,
+import { formatVideoTime,
   needsWatchMore,
 } from '@/lib/mockFeedVideo';
+import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
@@ -95,6 +95,7 @@ export function PostVideoPlayer({
   taggedUsers = [],
 }: Props) {
   const theme = useTheme();
+  const profileViewer = useProfileViewer();
   const isMutedGlobal = useFeedVideoStore((state) => state.isMutedGlobal);
   const autoplay = useFeedVideoStore((state) => state.autoplay);
   const dataSaver = useFeedVideoStore((state) => state.dataSaver);
@@ -345,6 +346,26 @@ export function PostVideoPlayer({
    * still counts as a like. With Auto-play off, the first tap starts the clip.
    */
   const handlePress = () => {
+    if (profileViewer.active) {
+      const now = Date.now();
+      if (now - lastTap.current < 300) {
+        lastTap.current = 0;
+        if (openTimer.current) {
+          clearTimeout(openTimer.current);
+          openTimer.current = null;
+        }
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        onDoubleTapLike();
+        return;
+      }
+      lastTap.current = now;
+      // Inside the profile viewer a single tap toggles sound; it never opens
+      // the global Reel page.
+      toggleMute();
+      flashFeedback();
+      showTagChips();
+      return;
+    }
     if (openReelOnTap && postId) {
       prepareFeedReelOpen();
       router.push(`/reel/${encodeURIComponent(postId)}` as never);
@@ -476,7 +497,9 @@ export function PostVideoPlayer({
           {taggedUsers.slice(0, 4).map((username) => (
             <Pressable
               key={username}
-              onPress={() => router.push(`/profile/${username}` as never)}
+              onPress={() => {
+                if (!profileViewer.active) router.push(`/profile/${username}` as never);
+              }}
               style={styles.tagChip}
               accessibilityRole="button"
               accessibilityLabel={`Open ${username} profile`}>
@@ -492,7 +515,7 @@ export function PostVideoPlayer({
         </View>
       ) : null}
 
-      {longClip ? (
+      {longClip && !profileViewer.active ? (
         <Pressable
           onPress={() => {
             prepareFeedReelOpen();

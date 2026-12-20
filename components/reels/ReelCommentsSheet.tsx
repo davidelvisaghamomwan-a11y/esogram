@@ -42,6 +42,8 @@ type Props = {
   /** The reel's author, so their comments carry the Author badge. */
   author?: string;
   onClose: () => void;
+  /** Profile viewer: commenter names stay on the same reel. */
+  lockProfiles?: boolean;
 };
 
 /** The input placeholder cycles, as the Reels spec asks. */
@@ -51,7 +53,7 @@ const PLACEHOLDERS = [
   'What do you think of this?',
 ];
 
-export function ReelCommentsSheet({ visible, reelId, totalComments, author, onClose }: Props) {
+export function ReelCommentsSheet({ visible, reelId, totalComments, author, onClose, lockProfiles = false }: Props) {
   const insets = useSafeAreaInsets();
   // Android adds the keyboard height itself; iOS uses KeyboardAvoidingView.
   const keyboardPad = useKeyboardPadding();
@@ -69,6 +71,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
     });
   };
   const openCommentProfile = (item: { username: string; isVerified?: boolean; userId?: string }) => {
+    if (lockProfiles) return;
     onClose();
     go(profileRoute(profileForComment(item)));
   };

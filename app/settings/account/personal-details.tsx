@@ -192,7 +192,7 @@ export default function PersonalDetailsScreen() {
       return;
     }
     if (nextAge < MIN_AGE) {
-      show(`You must be at least ${MIN_AGE} to use Instagram.`);
+      show(`You must be at least ${MIN_AGE} to use Esogram.`);
       return;
     }
     setBirthday(iso);
@@ -212,7 +212,7 @@ export default function PersonalDetailsScreen() {
       return;
     }
     if (age === null || age < MIN_AGE) {
-      setError(`You must be at least ${MIN_AGE} to use Instagram.`);
+      setError(`You must be at least ${MIN_AGE} to use Esogram.`);
       return;
     }
     updatePersonal({ email: cleanEmail, phone: cleanPhone, birthday });
@@ -220,7 +220,7 @@ export default function PersonalDetailsScreen() {
     void saveAccountField('email', cleanEmail).catch(() => {});
     void saveAccountField('phone', cleanPhone).catch(() => {});
     show('Personal details saved');
-    setTimeout(() => goBack('/settings/account'), 500);
+    setTimeout(() => goBack('/settings'), 500);
   };
 
   return (

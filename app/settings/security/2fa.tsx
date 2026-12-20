@@ -194,10 +194,10 @@ export default function TwoFactorScreen() {
   };
 
   const downloadCodes = async () => {
-    const body = `Instagram backup codes for this account\n\n${backupCodes.join('\n')}\n\nEach code works once.`;
+    const body = `Esogram backup codes for this account\n\n${backupCodes.join('\n')}\n\nEach code works once.`;
     await Clipboard.setStringAsync(body);
     try {
-      await Share.share({ message: body, title: 'Instagram backup codes' });
+      await Share.share({ message: body, title: 'Esogram backup codes' });
       show('Backup codes ready to save');
     } catch {
       show('Backup codes copied. Paste them in a safe note.');

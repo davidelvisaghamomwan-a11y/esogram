@@ -125,7 +125,7 @@ export default function DeleteAccountScreen() {
 
   return (
     <DeletedScreen>
-      <DeletedHeader title="Delete Account" onBack={() => goBack('/settings/account')} />
+      <DeletedHeader title="Delete Account" onBack={() => goBack('/settings')} />
       <DeletedTitle tone="red">Delete Account</DeletedTitle>
       <DeletedWarning
         title="This is permanent"
@@ -141,7 +141,7 @@ export default function DeleteAccountScreen() {
         <DeletedStep
           number={1}
           title="Choose a reason"
-          detail="Only you and Instagram see this."
+          detail="Only you and Esogram see this."
           done={step1Done}
         />
         <DeletedStep

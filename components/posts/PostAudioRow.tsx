@@ -18,6 +18,7 @@ import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import { PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import type { PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
+import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 
 type Props = {
   audio: PostAudio;
@@ -31,6 +32,7 @@ type Props = {
 
 export function PostAudioRow({ audio, active, playable, overlay = false }: Props) {
   const theme = useTheme();
+  const profileViewer = useProfileViewer();
   // A photo post made with Sound off starts silent; the music label stays visible.
   const [muted, setMuted] = useState(Boolean(audio.musicMuted));
   const [failed, setFailed] = useState(false);
@@ -137,7 +139,10 @@ export function PostAudioRow({ audio, active, playable, overlay = false }: Props
       <View style={[styles.row, { borderTopColor: theme.border }]}>
         <Ionicons name="musical-notes-outline" size={18} color={theme.text} />
         <Pressable
-          onPress={() => router.push(`/reels/audio/${encodeURIComponent(audio.id)}` as never)}
+          onPress={() => {
+            profileViewer.beforeLeave?.();
+            router.push(`/reels/audio/${encodeURIComponent(audio.id)}` as never);
+          }}
           style={styles.main}
           accessibilityRole="link"
           accessibilityLabel={`Open audio ${audio.name}`}>

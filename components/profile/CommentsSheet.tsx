@@ -21,11 +21,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
+import type { PostComment } from '@/lib/profileData';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import { go } from '@/utils/navigation';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
+import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 import { fonts2026 } from '@/src/theme/fonts2026';
 
 /** Shared empty list: a selector must return the same reference for a stable store. */
@@ -35,18 +37,26 @@ export function CommentsSheet({
   visible,
   postId,
   onClose,
+  fallbackComments,
 }: {
   visible: boolean;
   postId: string;
   onClose: () => void;
+  /** Comments already fetched with the post, shown until new ones are added. */
+  fallbackComments?: PostComment[];
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const profileViewer = useProfileViewer();
   // Edge-to-edge: the window never moves. KeyboardAvoidingView lifts the sheet.
   const bottomPad = Math.max(insets.bottom, 8) + useKeyboardPadding();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
-  const comments = useProfileStore((state) => state.comments[postId] ?? NO_COMMENTS);
+  const addedComments = useProfileStore((state) => state.comments[postId] ?? NO_COMMENTS);
+  const baseComments: PostComment[] = fallbackComments ?? [];
+  const comments = addedComments.length
+    ? [...baseComments.filter((item) => !addedComments.some((added) => added.id === item.id)), ...addedComments]
+    : baseComments;
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
   const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
   const visibleComments = comments.filter(
@@ -65,6 +75,8 @@ export function CommentsSheet({
   };
 
   const openProfile = (username: string) => {
+    // Keep comment taps inside the profile viewer; close stays on the same post.
+    if (profileViewer.active) return;
     onClose();
     go(`/profile/${username}`);
   };

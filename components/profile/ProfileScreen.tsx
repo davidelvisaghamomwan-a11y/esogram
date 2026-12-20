@@ -97,6 +97,8 @@ import { useStoryStore } from '@/store/storyStore';
 import { ProfileTabs, type ProfileTabKey } from '@/components/ProfileTabs';
 import { ProfileGrid, type GridItem } from '@/components/ProfileGrid';
 import { PostsViewer } from '@/components/profile/PostsViewer';
+import { ReelFeed } from '@/components/reels/ReelFeed';
+import { StatusBar } from 'expo-status-bar';
 import { SuggestedSection } from '@/components/suggested/SuggestedSection';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { fonts2026 } from '@/src/theme/fonts2026';
@@ -468,6 +470,7 @@ export function ProfileScreen() {
         new Date(right.createdAt ?? 0).getTime() - new Date(left.createdAt ?? 0).getTime()
     );
   }, [account, reels, storeReels, pendingDeleteIds]);
+  const myReelOrder = useMemo(() => myReels.map((reel) => reel.id), [myReels]);
   const accountName = account?.username;
 
   // Read this profile's videos, including those outside the global feed page.
@@ -578,11 +581,63 @@ export function ProfileScreen() {
   // A grid photo opens here, on the profile, instead of on the post page.
   // Full post rows are fetched lazily by id when a tile is tapped; grid pages
   // themselves carry only thumbnails.
-  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
-  const [viewerPosts, setViewerPosts] = useState<FeedPost[]>([]);
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const [viewerStartId, setViewerStartId] = useState<string | null>(null);
+  const [viewerPostIds, setViewerPostIds] = useState<string[]>([]);
+  const [viewerPostMap, setViewerPostMap] = useState<Record<string, FeedPost>>({});
+  const viewerPostCache = useRef<Record<string, FeedPost>>({});
+  const pendingViewerReopen = useRef(false);
   const [viewerLoadingPostId, setViewerLoadingPostId] = useState<string | null>(null);
+  const [reelsViewerOpen, setReelsViewerOpen] = useState(false);
+  const [reelsViewerStartId, setReelsViewerStartId] = useState<string | null>(null);
+  const pendingReelsReopen = useRef(false);
+  const syncViewerGridRef = useRef<() => void>(() => {});
   const deletingPostIds = useRef(new Set<string>());
   const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
+
+  // Runs after every render; the callback below returns at once unless the
+  // profile viewer needs new grid pages added to its list.
+  useEffect(() => {
+    syncViewerGridRef.current();
+  });
+
+  const closeViewer = useCallback(() => {
+    pendingViewerReopen.current = false;
+    setViewerOpen(false);
+    setViewerStartId(null);
+  }, []);
+
+  const closeReelsViewer = useCallback(() => {
+    pendingReelsReopen.current = false;
+    setReelsViewerOpen(false);
+    setReelsViewerStartId(null);
+  }, []);
+
+  /** Close the modal before an allowed external page opens; reopen on return. */
+  const suspendViewerForRoute = useCallback(() => {
+    if (!viewerStartId) return;
+    pendingViewerReopen.current = true;
+    setViewerOpen(false);
+  }, [viewerStartId]);
+
+  const suspendReelsForRoute = useCallback(() => {
+    if (!reelsViewerStartId) return;
+    pendingReelsReopen.current = true;
+    setReelsViewerOpen(false);
+  }, [reelsViewerStartId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (pendingViewerReopen.current && viewerStartId) {
+        pendingViewerReopen.current = false;
+        setViewerOpen(true);
+      }
+      if (pendingReelsReopen.current && reelsViewerStartId) {
+        pendingReelsReopen.current = false;
+        setReelsViewerOpen(true);
+      }
+    }, [viewerStartId, reelsViewerStartId])
+  );
 
   const deleteProfilePost = async (post: FeedPost) => {
     if (!me || post.author.username !== me || deletingPostIds.current.has(post.id)) return;
@@ -596,7 +651,7 @@ export function ProfileScreen() {
       });
       if (!accepted) return;
 
-      setViewerIndex(null);
+      closeViewer();
       setPendingDeletions((ids) => [...ids, post.id]);
       try {
         await deletePost(post.id);
@@ -902,22 +957,16 @@ export function ProfileScreen() {
     void gridQuery.fetchNextPage();
   };
 
-  // Tile tap: tagged posts already carry full rows; device posts live in the
-  // store; remote posts fetch their full row lazily by id at open time only.
-  const openGridPost = (postId: string) => {
-    if (tab === 'tagged' && taggedFeed.length) {
-      const taggedById = new Map(taggedFeed.map((post) => [post.id, post]));
-      const list = visibleGridItems
-        .map((item) => taggedById.get(item.id))
-        .filter((post): post is FeedPost => (post ? !hiddenTagged.includes(post.id) : false));
-      const index = list.findIndex((post) => post.id === postId);
-      if (index >= 0) {
-        setViewerPosts(list);
-        setViewerIndex(index);
-        return;
-      }
+  /** Full row for one grid tile; cached after the first fetch. */
+  const resolvePostById = async (id: string): Promise<FeedPost | null> => {
+    const cached = viewerPostCache.current[id];
+    if (cached) return cached;
+    const taggedPost = taggedFeed.find((entry) => entry.id === id);
+    if (taggedPost && !hiddenTagged.includes(id)) {
+      viewerPostCache.current[id] = taggedPost;
+      return taggedPost;
     }
-    const storedPost = posts.find((entry) => entry.id === postId);
+    const storedPost = posts.find((entry) => entry.id === id);
     if (storedPost) {
       const owner = findStoredAccount(users, storedPost.username);
       const full = mapProfilePost(storedPost, {
@@ -925,23 +974,70 @@ export function ProfileScreen() {
           ? { id: owner.id, avatar: owner.avatar, isVerified: Boolean(owner.isVerified) }
           : undefined,
       });
-      setViewerPosts([full]);
-      setViewerIndex(0);
+      viewerPostCache.current[id] = full;
+      return full;
+    }
+    if (publishedPost?.id === id) {
+      viewerPostCache.current[id] = publishedPost;
+      return publishedPost;
+    }
+    const fetched = await fetchPostById(id).catch(() => null);
+    if (fetched) viewerPostCache.current[id] = fetched;
+    return fetched;
+  };
+
+  const viewerPosts = viewerPostIds
+    .map((id) => viewerPostMap[id])
+    .filter((post): post is FeedPost => Boolean(post));
+  const viewerIndex = viewerStartId ? viewerPosts.findIndex((post) => post.id === viewerStartId) : -1;
+
+  // While the viewer is open, fetch new grid pages into the same profile order.
+  syncViewerGridRef.current = () => {
+    if (!viewerOpen || tab !== 'posts') return;
+    const ids = visibleGridItems.filter((item) => item.type === 'post').map((item) => item.id);
+    if (!ids.length) return;
+    const missing = ids.filter((id) => !viewerPostMap[id]);
+    if (!missing.length) {
+      setViewerPostIds((previous) =>
+        previous.length === ids.length && previous.every((id, index) => id === ids[index])
+          ? previous
+          : ids
+      );
       return;
     }
-    if (publishedPost?.id === postId) {
-      setViewerPosts([publishedPost]);
-      setViewerIndex(0);
-      return;
-    }
+    void Promise.all(missing.map(async (id) => ({ id, post: await resolvePostById(id) }))).then((rows) => {
+      if (!viewerOpen) return;
+      const additions: Record<string, FeedPost> = {};
+      for (const row of rows) if (row.post) additions[row.id] = row.post;
+      setViewerPostMap((previous) => ({ ...previous, ...additions }));
+      setViewerPostIds(ids);
+    });
+  };
+
+  // Tile tap: load every post of this profile in grid order, then open the
+  // in-profile viewer on the tapped tile. Remote rows are fetched once by id.
+  const openGridPost = (postId: string) => {
     if (viewerLoadingPostId === postId) return;
+    const gridIds = visibleGridItems.filter((item) => item.type === 'post').map((item) => item.id);
+    const orderedIds = gridIds.includes(postId) ? gridIds : [postId, ...gridIds];
     setViewerLoadingPostId(postId);
-    show('Opening post…');
-    void fetchPostById(postId)
-      .then((full) => {
-        if (!full) throw new Error('Post unavailable');
-        setViewerPosts([full]);
-        setViewerIndex(0);
+    void Promise.all(orderedIds.map(async (id) => ({ id, post: await resolvePostById(id) })))
+      .then((rows) => {
+        const map: Record<string, FeedPost> = {};
+        const foundIds: string[] = [];
+        for (const row of rows) {
+          if (!row.post) continue;
+          map[row.id] = row.post;
+          foundIds.push(row.id);
+        }
+        if (!map[postId]) {
+          show('Could not open that post. Try again.');
+          return;
+        }
+        setViewerPostIds(foundIds);
+        setViewerPostMap(map);
+        setViewerStartId(postId);
+        setViewerOpen(true);
       })
       .catch(() => show('Could not open that post. Try again.'))
       .finally(() => setViewerLoadingPostId((current) => (current === postId ? null : current)));
@@ -1093,10 +1189,10 @@ export function ProfileScreen() {
           emptyDescription={tab === 'tagged' ? 'When someone tags you in a photo or video, it will show here.' : undefined}
           onPressPost={openGridPost}
           onPressReel={(reelId) => {
-            // The full-screen player swipes up and down through this profile's
-            // reels only, and starts on the tile that was tapped.
-            const order = myReels.map((reel) => reel.id).join(',');
-            go('/reel/' + reelId + (order ? '?order=' + encodeURIComponent(order) : ''));
+            // Open inside the profile: swipes only through this account's
+            // reels and Back returns to the same Reels grid position.
+            setReelsViewerStartId(reelId);
+            setReelsViewerOpen(true);
           }}
         />
       </ScrollView>
@@ -1478,25 +1574,48 @@ export function ProfileScreen() {
 
       {/*
         * A tap on a grid photo opens the posts viewer. Every post is the card
-        * the home feed draws, so a post with several photos or videos swipes
-        * sideways, and its menu carries Edit and Delete for the owner.
+        * the home feed draws, in this profile's grid order. The viewer is a
+        * modal over the profile, so Back keeps the tab and scroll position.
         */}
       <Modal
-        visible={viewerIndex !== null}
+        visible={viewerOpen && viewerIndex >= 0}
         animationType="slide"
-        onRequestClose={() => setViewerIndex(null)}>
-        {viewerIndex !== null ? (
+        onRequestClose={closeViewer}>
+        {viewerOpen && viewerIndex >= 0 ? (
           <PostsViewer
-            key={`${username}-${tab}-${viewerPosts[0]?.id ?? viewerIndex}`}
+            key={`${username}-${tab}-${viewerStartId}`}
             posts={viewerPosts}
             startIndex={viewerIndex}
-            onClose={() => setViewerIndex(null)}
-            onEndReached={loadNextGridPage}
+            onClose={closeViewer}
+            onEndReached={tab === 'posts' ? loadNextGridPage : undefined}
             onDelete={(post) => void deleteProfilePost(post)}
             loading={tab === 'posts' && gridQuery.isFetchingNextPage}
             title={tab === 'tagged' ? 'Tagged' : 'Posts'}
+            username={username}
+            onBeforeLeave={suspendViewerForRoute}
             tagged={tab === 'tagged'}
           />
+        ) : null}
+      </Modal>
+
+      {/* Profile Reels viewer: only this account's reels, no ads, no global feed. */}
+      <Modal
+        visible={reelsViewerOpen && Boolean(reelsViewerStartId)}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={closeReelsViewer}>
+        {reelsViewerStartId ? (
+          <>
+            <StatusBar style="light" />
+            <ReelFeed
+              key={`${account.username}-reels-${reelsViewerStartId}`}
+              initialReelId={reelsViewerStartId}
+              profileUsername={account.username}
+              profileReelOrder={myReelOrder}
+              onExit={closeReelsViewer}
+              onBeforeLeave={suspendReelsForRoute}
+            />
+          </>
         ) : null}
       </Modal>
 

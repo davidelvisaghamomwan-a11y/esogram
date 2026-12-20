@@ -114,7 +114,7 @@ export default function DeactivateAccountScreen() {
 
   return (
     <DeletedScreen>
-      <DeletedHeader title="Deactivate Account" onBack={() => goBack('/settings/account')} />
+      <DeletedHeader title="Deactivate Account" onBack={() => goBack('/settings')} />
       <DeletedTitle>Deactivate Account</DeletedTitle>
       <DeletedBody>
         This is temporary. Your profile, photos, comments and likes will be hidden until you log

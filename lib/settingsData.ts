@@ -19,6 +19,10 @@ export type SettingsLink = {
   url?: string;
   /** Extra words the search should match. */
   keywords?: string;
+  /** A live value shown on the right of the row. */
+  valueKey?: 'language' | 'theme' | 'private' | 'twoFactor' | 'blocked' | 'closeFriends' | 'activeAccounts';
+  /** An action that runs without a route change. */
+  action?: 'share-profile';
   destructive?: boolean;
 };
 
@@ -34,7 +38,93 @@ export type SettingsGroup = {
  */
 export const SETTINGS_GROUPS: SettingsGroup[] = [
   {
-    title: 'How you use Instagram',
+    title: 'Account',
+    rows: [
+      {
+        key: 'edit-profile',
+        title: 'Edit profile',
+        subtitle: 'Name, username, bio, links and photo',
+        icon: 'person-outline',
+        path: '/profile/:username/edit',
+        keywords: 'name username bio links photo',
+      },
+      {
+        key: 'share-profile',
+        title: 'Share profile',
+        subtitle: 'Send your profile link to someone',
+        icon: 'share-social-outline',
+        action: 'share-profile',
+        keywords: 'profile link share send',
+      },
+      {
+        key: 'personal-details',
+        title: 'Personal details',
+        subtitle: 'Name, email, phone and birthday',
+        icon: 'card-outline',
+        path: '/settings/account/personal-details',
+        keywords: 'email phone birthday gender verify age',
+      },
+      {
+        key: 'password',
+        title: 'Password',
+        subtitle: 'Change your password and log out other devices',
+        icon: 'key-outline',
+        path: '/settings/account/password',
+        keywords: 'change password forgot reset current new',
+      },
+      {
+        key: 'two-factor',
+        title: 'Two-factor authentication',
+        subtitle: 'Authenticator, SMS, WhatsApp and backup codes',
+        icon: 'shield-checkmark-outline',
+        path: '/settings/security/2fa',
+        valueKey: 'twoFactor',
+        keywords: '2fa authenticator sms whatsapp backup codes',
+      },
+      {
+        key: 'login-activity',
+        title: 'Login activity',
+        subtitle: 'Where this account is signed in',
+        icon: 'phone-portrait-outline',
+        path: '/settings/security/login-activity',
+        keywords: 'devices sessions where logged in',
+      },
+      {
+        key: 'saved-login',
+        title: 'Saved login info',
+        subtitle: 'Keep the login and biometrics on this device',
+        icon: 'save-outline',
+        path: '/settings/security',
+        keywords: 'password save device autofill biometric',
+      },
+      {
+        key: 'connected-accounts',
+        title: 'Connected accounts',
+        subtitle: 'Esogram, Facebook and Threads',
+        icon: 'people-circle-outline',
+        path: '/settings/account-center',
+        keywords: 'accounts center facebook threads connect disconnect',
+      },
+      {
+        key: 'ad-preferences',
+        title: 'Ad preferences',
+        subtitle: 'Why you see an ad and hidden topics',
+        icon: 'options-outline',
+        path: '/settings/account-center/ads',
+        keywords: 'ads topics hide advertisers',
+      },
+      {
+        key: 'connected-experiences',
+        title: 'Connected experiences',
+        subtitle: 'Share posts and stories across apps',
+        icon: 'git-network-outline',
+        path: '/settings/account-center/connected',
+        keywords: 'facebook login sync profile across apps',
+      },
+    ],
+  },
+  {
+    title: 'How you use Esogram',
     rows: [
       {
         key: 'saved',
@@ -51,6 +141,14 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         keywords: 'hidden posts stories',
       },
       {
+        key: 'your-posts',
+        title: 'Your posts',
+        subtitle: 'Manage and delete your posts',
+        icon: 'images-outline',
+        path: '/settings/account/posts',
+        keywords: 'delete all pictures photos remove bulk',
+      },
+      {
         key: 'activity',
         title: 'Your activity',
         subtitle: 'Likes, comments, posts and recently deleted',
@@ -64,6 +162,22 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         icon: 'notifications-outline',
         path: '/settings/notifications',
         keywords: 'push likes comments follow email sound badge quiet',
+      },
+      {
+        key: 'email-notifications',
+        title: 'Email notifications',
+        subtitle: 'Security alerts, product updates and tips',
+        icon: 'mail-outline',
+        path: '/settings/security',
+        keywords: 'email alerts security updates tips',
+      },
+      {
+        key: 'dm-notifications',
+        title: 'DM notifications',
+        subtitle: 'Direct messages, requests and receipts',
+        icon: 'chatbubble-ellipses-outline',
+        path: '/settings/messages',
+        keywords: 'direct messages requests receipts dm',
       },
       {
         key: 'time-spent',
@@ -83,6 +197,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         title: 'Account privacy',
         icon: 'lock-closed-outline',
         path: '/settings/privacy',
+        valueKey: 'private',
         keywords: 'private public followers requests',
       },
       {
@@ -107,6 +222,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         subtitle: 'Share stories with a smaller list',
         icon: 'star-outline',
         path: '/settings/close-friends',
+        valueKey: 'closeFriends',
         keywords: 'story list green',
       },
       {
@@ -114,6 +230,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         title: 'Blocked',
         icon: 'ban-outline',
         path: '/settings/blocked',
+        valueKey: 'blocked',
         keywords: 'block unblock users',
       },
       {
@@ -194,6 +311,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         subtitle: 'Language of the app',
         icon: 'language-outline',
         path: '/settings/language',
+        valueKey: 'language',
         keywords: 'english spanish french german',
       },
       {
@@ -202,6 +320,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         subtitle: 'Light or dark',
         icon: 'moon-outline',
         path: '/settings/theme',
+        valueKey: 'theme',
         keywords: 'dark mode appearance light',
       },
       {
@@ -298,27 +417,38 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
 /** The account block at the bottom of the main screen. */
 export const ACCOUNT_LINKS: SettingsLink[] = [
   {
-    key: 'account',
-    title: 'Account Center',
-    subtitle: 'Password, personal details and connected accounts',
-    icon: 'person-circle-outline',
-    path: '/settings/account',
-    keywords: 'email phone birthday password',
-  },
-  {
     key: 'switch-account',
     title: 'Switch account',
     subtitle: 'Change to another account on this device',
     icon: 'people-outline',
     path: '/settings/account/switch',
+    valueKey: 'activeAccounts',
     keywords: 'multi account change profile',
   },
   {
     key: 'add-account',
     title: 'Add account',
+    subtitle: 'Log in or create another account',
     icon: 'add-circle-outline',
     path: '/settings/account/add',
     keywords: 'switch account login signup',
+  },
+  {
+    key: 'deactivate-account',
+    title: 'Deactivate account',
+    subtitle: 'Hide the profile until you log in again',
+    icon: 'pause-circle-outline',
+    path: '/settings/account/deactivate',
+    keywords: 'hide temporarily deactivate',
+  },
+  {
+    key: 'delete-account',
+    title: 'Delete account',
+    subtitle: 'Delete the account permanently',
+    icon: 'trash-outline',
+    path: '/settings/account/delete',
+    destructive: true,
+    keywords: 'deactivate delete permanently',
   },
   {
     key: 'logout',
@@ -326,15 +456,6 @@ export const ACCOUNT_LINKS: SettingsLink[] = [
     icon: 'log-out-outline',
     destructive: true,
     keywords: 'sign out',
-  },
-  {
-    key: 'delete-account',
-    title: 'Delete account',
-    subtitle: 'Deactivate or delete permanently',
-    icon: 'trash-outline',
-    path: '/settings/account/delete',
-    destructive: true,
-    keywords: 'deactivate delete permanently',
   },
 ];
 
@@ -442,7 +563,7 @@ export function daysLeftToDelete(deletedAt: string): number {
 /* -------------------------------------------------------------------------- */
 
 export const DELETE_ACCOUNT_REASONS = [
-  'I spend too much time on Instagram',
+  'I spend too much time on Esogram',
   'I have another account',
   'I have privacy concerns',
   'I get too many ads',

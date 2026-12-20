@@ -17,6 +17,7 @@ import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 import { fonts2026 } from '@/src/theme/fonts2026';
 import { partialProfileFromAuthor, usePrefetchProfile } from '@/lib/profileQueries';
+import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 
 type Props = {
   post: Pick<FeedPost, 'author' | 'audio' | 'location' | 'audience' | 'isSponsored' | 'source'> & {
@@ -69,6 +70,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
   const authorVerified =
     users[post.author.username]?.isVerified ?? post.author.isVerified ?? false;
   const prefetchProfile = usePrefetchProfile();
+  const profileViewer = useProfileViewer();
   const authorProfile = partialProfileFromAuthor({
     userId: post.author.id,
     username: post.author.username,
@@ -91,6 +93,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
   const openAudio = (event?: { stopPropagation?: () => void }) => {
     event?.stopPropagation?.();
     if (!audioId) return;
+    profileViewer.beforeLeave?.();
     router.push(`/reels/audio/${encodeURIComponent(audioId)}` as never);
   };
 

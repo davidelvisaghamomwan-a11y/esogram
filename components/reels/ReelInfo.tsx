@@ -44,6 +44,8 @@ type Props = {
   onAudio: () => void;
   onPeople: () => void;
   onLocation: () => void;
+  /** Profile viewer: caption links and place stay on the same reel. */
+  lockLinks?: boolean;
 };
 
 function uniqueTaggedPeople(pins: ReelTagPin[] | undefined): ReelTagPin[] {
@@ -70,6 +72,7 @@ export function ReelInfo({
   onAudio,
   onPeople,
   onLocation,
+  lockLinks = false,
 }: Props) {
   const { width } = useWindowDimensions();
   const { offline, checked } = useNetworkStatus();
@@ -120,6 +123,7 @@ export function ReelInfo({
       : '';
 
   const openMention = (username: string) => {
+    if (lockLinks) return;
     const profile = users[username];
     go(profileRoute(partialProfileFromAuthor({
       userId: profile?.id,
@@ -201,7 +205,7 @@ export function ReelInfo({
                   style={styles.link}
                   onPress={(event) => {
                     event.stopPropagation?.();
-                    go(hashtagRoute(segment.value));
+                    if (!lockLinks) go(hashtagRoute(segment.value));
                   }}
                   suppressHighlighting>
                   {`#${segment.value}`}

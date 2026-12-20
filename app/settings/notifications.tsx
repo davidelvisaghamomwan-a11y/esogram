@@ -146,7 +146,7 @@ export default function NotificationsSettingsScreen() {
           />
           <ToggleRow
             title="Suggested for you"
-            subtitle="Accounts Instagram thinks you may know."
+            subtitle="Accounts Esogram thinks you may know."
             value={settings.suggested}
             onChange={(value) => set('suggested', value)}
             disabled={activityDisabled}
