@@ -32,14 +32,14 @@ const sections = [
     paragraphs: [
       'Firebase Authentication, provided by Google, is used to authenticate accounts. Firebase Cloud Messaging may process device tokens and notification data to deliver push notifications.',
       'Cloudflare provides infrastructure used by Esogram to process application requests and store application data and media. This includes Cloudflare Workers, D1 database storage, and R2 object storage.',
-      'Google Mobile Ads (AdMob) is used to request and display advertisements. Google and its advertising partners may process device identifiers, IP address, ad interaction information, and other data described in Google’s own disclosures and consent choices.',
+      'Google Mobile Ads (AdMob) and InMobi are used to request and display advertisements. Google, InMobi, and their advertising partners may process device identifiers, IP address, ad interaction information, and other data described in their disclosures and the advertising consent choices you make.',
       'These providers process information to provide their services to Esogram, subject to their terms, privacy documentation, and applicable data protection requirements. We do not sell your personal information.',
     ],
   },
   {
     title: '5. Advertising and consent in Europe',
     paragraphs: [
-      'For users in the European Economic Area, the United Kingdom, and Switzerland, Esogram uses Google’s User Messaging Platform (UMP) to present relevant consent choices before requesting ads when required. Depending on your choices and applicable requirements, ads may be personalized or non-personalized, or ad requests may be limited.',
+      'For users in the European Economic Area, the United Kingdom, and Switzerland, Esogram uses Google’s User Messaging Platform (UMP) to present relevant consent choices before requesting ads when required. Where a valid IAB Transparency and Consent Framework signal is available, the InMobi SDK reads the applicable consent signal. Esogram does not request InMobi ads until its consent gate allows ad requests. Depending on your choices and applicable requirements, ads may be personalized or non-personalized, or ad requests may be limited.',
       'You can review or change available advertising consent choices through the consent message when it is presented. You can also use your device settings to limit advertising identifiers where your operating system provides that option.',
       'Google explains its data practices in the Google Privacy Policy at https://policies.google.com/privacy and its advertising controls at https://adssettings.google.com/.',
     ],
