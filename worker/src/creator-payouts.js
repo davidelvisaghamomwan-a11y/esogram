@@ -72,7 +72,7 @@ export async function creatorEarnings(request, env, user) {
   const [totals, account, recent, payouts] = await Promise.all([
     creatorTotals(env, user.id),
     env.DB.prepare('SELECT country, payouts_enabled, details_submitted FROM creator_payout_accounts WHERE user_id=?').bind(user.id).first(),
-    env.DB.prepare(`SELECT e.id,e.post_id,e.coins,e.gross_usd_cents,e.creator_usd_cents,e.platform_fee_usd_cents,e.status,e.available_at,e.created_at,g.gift_name,g.gift_emoji
+    env.DB.prepare(`SELECT e.id,e.gift_send_id,e.post_id,e.coins,e.gross_usd_cents,e.creator_usd_cents,e.platform_fee_usd_cents,e.status,e.available_at,e.created_at,g.gift_name,g.gift_emoji
       FROM creator_earnings e LEFT JOIN gift_sends g ON g.id=e.gift_send_id
       WHERE e.creator_id=? ORDER BY e.created_at DESC LIMIT 25`).bind(user.id).all(),
     env.DB.prepare('SELECT id,amount_usd_cents,transfer_amount,currency,status,created_at,completed_at,failure_code FROM creator_payouts WHERE user_id=? ORDER BY created_at DESC LIMIT 10').bind(user.id).all(),
