@@ -309,8 +309,10 @@ Details the Worker must honour:
 | POST | `/api/creator/payouts/onboarding` | Creates or resumes a Stripe Express onboarding link for the creator's legal country. |
 | POST | `/api/creator/payouts/withdraw` | Reserves the available balance and creates an idempotent Stripe Connect transfer to the verified connected account. |
 
-Only gifts sent to video posts/Reels create cash earnings. The conversion is 1 coin = $0.01;
-the creator receives 70% and Esogram retains 30%. Earnings remain pending for 7 days, then
+Only gifts sent to video posts/Reels create cash earnings. The conversion is 1 purchased coin = $0.01;
+the creator receives 70% of the purchased-coin portion and Esogram retains 30%. Bonus/legacy
+coins are spent first and do not create cash earnings. AdMob reward points are isolated from
+gift coins and cannot be transferred. Earnings remain pending for 7 days, then
 become available. The minimum withdrawal is $10.00. AdMob reward points and AI credits are
 separate and never enter the creator ledger. A successful transfer moves funds to the creator's
 Stripe balance; the connected account's Stripe payout schedule controls bank delivery.
@@ -407,7 +409,7 @@ Worker configuration: `STRIPE_PREMIUM_MONTHLY_PRICE_ID`, `STRIPE_PREMIUM_YEARLY_
 | POST | `/api/gifts/buy-coins` | Legacy mock purchase endpoint. Authenticated requests receive HTTP 410 and no coins are credited; web purchases use Stripe Checkout. |
 
 <!-- /coderabbit-ai-generated:v1 -->
-| POST | `/api/gifts/send` | **live.** body `{ gift_id, thread_id?, live_id?, post_id?, message? }`; the Worker holds the price, takes the coins from `user_coins` in one update, writes `gift_sends`, and pays a Live host 80%; returns `{ gift, balance }`, `402 insufficient_coins` when the wallet is short |
+| POST | `/api/gifts/send` | **live.** body `{ gift_id, thread_id?, live_id?, post_id?, message? }`; the Worker spends non-cashable bonus coins first, then purchased coins from `live_wallets`; writes `gift_sends` and `coin_ledger`; only purchased coins used for Reel gifts create withdrawable creator earnings; Live hosts receive 80% in non-cashable bonus coins |
 | POST | `/api/threads/:id/gift` | body `{ giftId, message, receiverId }`; takes the coins, returns the gift (not built; use `/api/gifts/send`) |
 | POST | `/api/gift/:id/accept` | receiver only; status `accepted`, writes "Thank you! ❤️" in the chat |
 | POST | `/api/gift/:id/claim` | receiver only; moves an accepted gift to the collection (`claimed`) |
