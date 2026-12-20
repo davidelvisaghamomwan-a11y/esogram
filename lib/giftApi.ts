@@ -21,6 +21,7 @@ export type GiftHistoryRow = {
   live_id: string | null;
   thread_id?: string | null;
   post_id?: string | null;
+  post_type?: 'video' | 'photo' | null;
   item_id: string;
   name: string;
   emoji: string;
