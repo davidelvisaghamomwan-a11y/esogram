@@ -1,5 +1,5 @@
 name = "esogram-api"
-main = "src/index.js"
+main = "src/support-entry.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
 
