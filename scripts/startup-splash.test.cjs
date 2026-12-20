@@ -84,7 +84,7 @@ function rootTree(platform, session, fontsReady) {
   const vars = {
     require: name => { if (name === 'react/jsx-runtime') return { jsx: make, jsxs: make }; throw Error(name); },
     useFonts: () => [fontsReady], fonts2026Assets: {}, useTheme: () => ({ background: 'white' }),
-    useState: initial => [++stateIndex === 3 ? session : initial, () => {}],
+    useState: initial => [typeof initial === 'string' && (initial === 'pending' || initial === 'unknown') ? session : initial, () => {}],
     useRef: value => ({ current: value }), Animated: { Value: class {}, View: 'AnimatedView' },
     useBrandFont: () => fontsReady, useIconFont: () => fontsReady, useEffect: () => {},
     Platform: { OS: platform }, useDeepLinks: () => {}, usePathname: () => '/',
@@ -190,10 +190,9 @@ test('Android native splash hides on the first app frame and only once', () => {
   let nextFrame = 0;
   function run() {
     const mod = { exports: null };
-    new Function('module', 'Platform', 'splashReady', 'startupSession', 'pathname',
-      'nativeSplashHidden', 'NativeSplash', 'setTimeout', 'clearTimeout', 'requestAnimationFrame',
-      'cancelAnimationFrame', hideJs)(
-      mod, { OS: 'android' }, true, 'pending', '/', nativeSplashHidden,
+    new Function('module', 'Platform', 'instagramFontsLoaded', 'brandFontReady', 'iconsReady',
+      'nativeSplashHidden', 'NativeSplash', 'requestAnimationFrame', 'cancelAnimationFrame', hideJs)(
+      mod, { OS: 'android' }, true, true, true, nativeSplashHidden,
       { hideAsync: async () => { hidden += 1; } },
       () => 0,
       () => {},
