@@ -15,8 +15,9 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -48,7 +49,8 @@ import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { GiftSheet } from '@/components/gift/GiftSheet';
 import { uploadCommentPicture, withPictureToken } from '@/lib/commentMedia';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
-import { fetchComments } from '@/lib/commentApi';
+import type { FeedComment } from '@/lib/feed';
+import { useCommentThread } from '@/lib/useCommentThread';
 import type { PickedMedia } from '@/lib/uploads';
 import { go } from '@/utils/navigation';
 import { confirm } from '@/utils/confirm';
@@ -60,6 +62,8 @@ export function CommentSheet({
   visible = true,
   onClose,
   inline = false,
+  commentCount,
+  fallbackComments,
 }: {
   postId: string;
   /** Owner of the post: only they can pin and open the comment settings. */
@@ -67,6 +71,10 @@ export function CommentSheet({
   visible?: boolean;
   onClose?: () => void;
   inline?: boolean;
+  /** Total already shown on the feed/post; never show an empty sheet under it. */
+  commentCount?: number;
+  /** Feed rows shown while the canonical comment fetch is in flight. */
+  fallbackComments?: FeedComment[];
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -78,7 +86,6 @@ export function CommentSheet({
   const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
   const globalHideOffensive = useSettingsStore((state) => state.hideOffensiveComments);
 
-  const comments = useCommentStore((state) => state.comments);
   const addComment = useCommentStore((state) => state.addComment);
   const likeComment = useCommentStore((state) => state.likeComment);
   const deleteComment = useCommentStore((state) => state.deleteComment);
@@ -102,9 +109,16 @@ export function CommentSheet({
   const keyboardPad = useKeyboardPadding();
   const { notice, show } = useNotice();
   const [sort, setSort] = useState<CommentSort>('top');
-  // Comments saved on the Worker (including AI character replies) are loaded
-  // when the sheet opens. The local store only holds seeds and this device's rows.
-  const [serverComments, setServerComments] = useState<Comment[]>([]);
+  // The canonical Worker comments (AI and human together), hydrated with
+  // profile rows and synced back to the feed preview.
+  const {
+    comments: allComments,
+    loading: commentsLoading,
+    error: commentsError,
+    loaded: commentsLoaded,
+    total: threadTotal,
+    reload: reloadComments,
+  } = useCommentThread(postId, { enabled: Boolean(visible && postId), fallbackComments });
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
   const [menuFor, setMenuFor] = useState<Comment | null>(null);
@@ -113,55 +127,9 @@ export function CommentSheet({
   const [sending, setSending] = useState(false);
   const [blockTarget, setBlockTarget] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!visible || !postId) return;
-    let active = true;
-    void fetchComments(postId).then((rows) => {
-      if (!active) return;
-      const loaded: Comment[] = [];
-      for (const row of rows) {
-        const id = typeof row.id === 'string' ? row.id : '';
-        const username = typeof row.username === 'string' ? row.username : '';
-        const text = typeof row.body === 'string' ? row.body : '';
-        if (!id || !username || !text) continue;
-        const remoteRow = row as unknown as { userId?: unknown; user_id?: unknown };
-        loaded.push({
-          id,
-          postId,
-          parentId: null,
-          username,
-          userId:
-            typeof remoteRow.userId === 'string'
-              ? remoteRow.userId
-              : typeof remoteRow.user_id === 'string'
-                ? remoteRow.user_id
-                : undefined,
-          text,
-          isVerified: Boolean(Number(row.is_verified ?? 0)),
-          createdAt: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
-          likedBy: [],
-          pinned: false,
-          hidden: false,
-          reported: false,
-        });
-      }
-      setServerComments(loaded);
-    });
-    return () => {
-      active = false;
-    };
-  }, [postId, visible]);
-
   const isPostOwner = postAuthor === me;
-  const allComments = useMemo(() => {
-    const ids = new Set(comments.map((comment) => comment.id));
-    const signatures = new Set(comments.map((comment) => `${comment.username}|${comment.text}`));
-    const remote = serverComments.filter(
-      (comment) => !ids.has(comment.id) && !signatures.has(`${comment.username}|${comment.text}`)
-    );
-    return [...remote, ...comments];
-  }, [comments, serverComments]);
-  const total = countFor(allComments, postId);
+  const total = Math.max(countFor(allComments, postId), threadTotal, commentCount ?? 0);
+  const knownCount = total;
 
   const { rows, hiddenByFilter } = useMemo(() => {
     const top = topLevelFor(allComments, postId, sort);
@@ -236,7 +204,6 @@ export function CommentSheet({
     });
     if (!ok) return;
     deleteComment(comment.id);
-    setServerComments((list) => list.filter((row) => row.id !== comment.id));
     show('Comment deleted');
   };
 
@@ -249,12 +216,43 @@ export function CommentSheet({
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={styles.list}
       ListEmptyComponent={
-        <View style={styles.empty}>
-          <Text style={[styles.emptyTitle, { color: theme.text }]}>No comments yet</Text>
-          <Text style={[styles.emptyBody, { color: theme.textMuted }]}>
-            Be the first to comment.
-          </Text>
-        </View>
+        commentsLoading || (!commentsLoaded && !commentsError) ? (
+          <View style={styles.empty}>
+            <ActivityIndicator color={theme.textMuted} />
+            <Text style={[styles.emptyBody, { color: theme.textMuted }]}>Loading comments…</Text>
+          </View>
+        ) : commentsError ? (
+          <View style={styles.empty}>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>Couldn&apos;t load comments</Text>
+            <Text style={[styles.emptyBody, { color: theme.textMuted }]}>
+              Check your connection and try again.
+            </Text>
+            <Pressable onPress={reloadComments} accessibilityRole="button" style={styles.retryButton}>
+              <Text style={[styles.retryLabel, { color: theme.accent }]}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : knownCount > 0 || hiddenByFilter > 0 ? (
+          <View style={styles.empty}>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>
+              {hiddenByFilter > 0 ? 'Comments are hidden by your filters' : 'Comments could not be shown'}
+            </Text>
+            <Text style={[styles.emptyBody, { color: theme.textMuted }]}>
+              {knownCount > 0
+                ? `${knownCount} ${knownCount === 1 ? 'comment exists' : 'comments exist'} on this post.`
+                : 'Your filters hide the comments on this post.'}
+            </Text>
+            <Pressable onPress={reloadComments} accessibilityRole="button" style={styles.retryButton}>
+              <Text style={[styles.retryLabel, { color: theme.accent }]}>Refresh</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.empty}>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>No comments yet</Text>
+            <Text style={[styles.emptyBody, { color: theme.textMuted }]}>
+              Be the first to comment.
+            </Text>
+          </View>
+        )
       }
       ListFooterComponent={
         hiddenByFilter > 0 ? (
@@ -267,7 +265,7 @@ export function CommentSheet({
       renderItem={({ item }) => (
         <CommentRow
           comment={item}
-          avatar={users[item.username]?.avatar}
+          avatar={item.avatarUrl ?? users[item.username]?.avatar}
           myAvatar={users[me]?.avatar}
           liked={item.likedBy.includes(me)}
           replies={repliesFor(allComments, item.id).filter(
@@ -275,9 +273,16 @@ export function CommentSheet({
               !goneAccounts[reply.username] &&
               publicStatuses[reply.username]?.status !== 'suspended'
           )}
-          replyAvatars={Object.fromEntries(
-            Object.keys(users).map((username) => [username, users[username]?.avatar])
-          )}
+          replyAvatars={{
+            ...Object.fromEntries(
+              Object.keys(users).map((username) => [username, users[username]?.avatar])
+            ),
+            ...Object.fromEntries(
+              allComments
+                .filter((comment) => Boolean(comment.avatarUrl))
+                .map((comment) => [comment.username, comment.avatarUrl])
+            ),
+          }}
           onLike={() => likeComment(item.id)}
           onReply={() => {
             setReplyTo(item);
@@ -577,6 +582,8 @@ const styles = StyleSheet.create({
   empty: { alignItems: 'center', paddingVertical: 48, gap: 6 },
   emptyTitle: { fontSize: 17, fontWeight: '700' },
   emptyBody: { fontSize: 13 },
+  retryButton: { minHeight: 40, paddingHorizontal: 16, justifyContent: 'center' },
+  retryLabel: { fontSize: 14, fontWeight: '700' },
   filterNote: { fontSize: 11, textAlign: 'center', paddingVertical: 14, paddingHorizontal: 24 },
   sheetRow: {
     flexDirection: 'row',

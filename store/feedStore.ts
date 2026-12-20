@@ -75,6 +75,8 @@ export type FeedState = {
   toggleLike: (postId: string) => void;
   toggleSave: (postId: string) => void;
   addComment: (postId: string, text: string) => void;
+  /** Replace a post's canonical comment list so preview, count and sheet match. */
+  setPostComments: (postId: string, comments: FeedComment[]) => void;
   toggleCommentLike: (commentId: string) => void;
   /** Write a new caption into the device copy of a post. */
   updateCaption: (postId: string, caption: string) => void;
@@ -200,7 +202,8 @@ function mergeRemote(posts: FeedPost[], hiddenIds: string[]): FeedPost[] {
     .map((post) => ({
       ...post,
       likes: Number(post.likes ?? 0),
-      comments: [],
+      // Keep the canonical comments returned with the feed post.
+      comments: Array.isArray(post.comments) ? post.comments : [],
     }));
 }
 
@@ -253,6 +256,9 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
         likedByMe: Boolean(likedIds[post.id] ?? post.likedByMe),
         savedByMe: savedIds.includes(post.id) || post.savedByMe,
       }));
+      for (const post of posts) {
+        if (post.comments.length) comments[post.id] = post.comments;
+      }
       savedIds = [...new Set([...savedIds, ...posts.filter((post) => post.savedByMe).map((post) => post.id)])];
       set({
         posts,
@@ -301,11 +307,18 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
       const incoming = mergeRemote(page.posts, hidden).filter(
         (post) => !posts.some((item) => item.id === post.id)
       );
-      set((state) => ({
-        posts: [...state.posts, ...incoming],
-        cursor: page.cursor,
-        page: state.page + 1,
-      }));
+      set((state) => {
+        const comments = { ...state.comments };
+        for (const post of incoming) {
+          if (post.comments.length) comments[post.id] = post.comments;
+        }
+        return {
+          posts: [...state.posts, ...incoming],
+          comments,
+          cursor: page.cursor,
+          page: state.page + 1,
+        };
+      });
     } catch {
       // Keep the cursor so the next scroll tries again.
     } finally {
@@ -407,6 +420,31 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
       ),
     }));
   },
+
+  setPostComments: (postId, list) =>
+    set((state) => {
+      const existing = state.comments[postId];
+      const same =
+        existing &&
+        existing.length === list.length &&
+        existing.every((comment, index) => {
+          const next = list[index];
+          return (
+            comment.id === next.id &&
+            comment.username === next.username &&
+            comment.text === next.text &&
+            (comment.parentId ?? null) === (next.parentId ?? null) &&
+            (comment.avatarUrl ?? '') === (next.avatarUrl ?? '')
+          );
+        });
+      if (same) return state;
+      return {
+        comments: { ...state.comments, [postId]: list },
+        posts: state.posts.map((post) =>
+          post.id === postId ? { ...post, comments: list } : post
+        ),
+      };
+    }),
 
   toggleCommentLike: (commentId) => {
     if (!guardRestrictedAction('like')) return;

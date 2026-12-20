@@ -1,81 +1,154 @@
 /**
  * Comment API calls.
  *
- * Endpoints from the brief. The Worker may not have them yet, so every call
- * tolerates a 404/405 and the store keeps the change on the device.
- *
- *   GET    /posts/:id/comments
- *   POST   /posts/:id/comments
- *   POST   /comments/:id/like
- *   DELETE /comments/:id
- *   POST   /comments/:id/reply
- *   POST   /comments/:id/report
- *   POST   /posts/:id/comments/off
+ * Every post and reel comment, including AI character comments, lives in the
+ * Worker comments table. These calls use the same `/api/...` helper as the rest
+ * of the app; failures are returned to the caller so a sheet can show an error
+ * instead of an empty "No comments yet" state.
  */
 import { ApiError, apiRequest } from '@/lib/api';
+import type { Comment } from '@/lib/mockComments';
 
-export type CommentResult = { ok: true } | { ok: false; offline: boolean; message: string };
+export type CommentApiRow = {
+  id: string;
+  post_id?: string;
+  user_id?: string;
+  author_id?: string;
+  userId?: string;
+  username: string;
+  display_name?: string | null;
+  avatar_url?: string | null;
+  is_verified?: number | boolean | null;
+  is_ai?: number | boolean | null;
+  body?: string;
+  text?: string;
+  parent_id?: string | null;
+  created_at: string;
+};
+
+export type CommentResult =
+  | { ok: true; row?: CommentApiRow | null }
+  | { ok: false; offline: boolean; message: string };
+
+function failure(error: unknown): CommentResult {
+  if (error instanceof ApiError) {
+    return {
+      ok: false,
+      offline: error.status === 404 || error.status === 405,
+      message: error.message,
+    };
+  }
+  return { ok: false, offline: true, message: 'No connection' };
+}
 
 async function send(path: string, init?: RequestInit): Promise<CommentResult> {
   try {
     await apiRequest(path, init);
     return { ok: true };
   } catch (error) {
-    if (error instanceof ApiError) {
-      const offline = error.status === 404 || error.status === 405;
-      return { ok: false, offline, message: error.message };
-    }
-    return { ok: false, offline: true, message: 'No connection' };
+    return failure(error);
   }
 }
 
-/** GET /posts/:id/comments — a cold start can ask for the thread first. */
-export async function fetchComments(postId: string): Promise<Record<string, unknown>[]> {
+export type CommentResource = 'posts' | 'reels';
+
+/** GET /api/posts/:id/comments or /api/reels/:id/comments. Throws on failure. */
+export async function fetchThreadComments(
+  resource: CommentResource,
+  postId: string
+): Promise<CommentApiRow[]> {
+  const data = await apiRequest<CommentApiRow[]>(
+    `/api/${resource}/${encodeURIComponent(postId)}/comments`
+  );
+  return Array.isArray(data) ? data : [];
+}
+
+/** GET /api/posts/:id/comments — the post comment thread. */
+export function fetchComments(postId: string): Promise<CommentApiRow[]> {
+  return fetchThreadComments('posts', postId);
+}
+
+/** Convert one Worker comment row into the single comment shape the UI uses. */
+export function commentFromApiRow(row: CommentApiRow, postId: string): Comment | null {
+  if (!row || typeof row !== 'object') return null;
+  const id = typeof row.id === 'string' ? row.id : '';
+  const username = typeof row.username === 'string' ? row.username.trim() : '';
+  const text = typeof row.body === 'string' ? row.body : typeof row.text === 'string' ? row.text : '';
+  if (!id || !username || !text) return null;
+  const userId = row.user_id ?? row.author_id ?? row.userId;
+  return {
+    id,
+    postId: typeof row.post_id === 'string' && row.post_id ? row.post_id : postId,
+    parentId: typeof row.parent_id === 'string' && row.parent_id ? row.parent_id : null,
+    username,
+    ...(userId ? { userId: String(userId) } : {}),
+    text,
+    isVerified: Boolean(Number(row.is_verified ?? 0)),
+    ...(typeof row.display_name === 'string' && row.display_name ? { displayName: row.display_name } : {}),
+    ...(typeof row.avatar_url === 'string' && row.avatar_url ? { avatarUrl: row.avatar_url } : {}),
+    isAi: Boolean(Number(row.is_ai ?? 0)),
+    createdAt: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
+    likedBy: [],
+    pinned: false,
+    hidden: false,
+    reported: false,
+  };
+}
+
+/** POST /api/posts/:id/comments with an optional parent_id to thread a reply. */
+export async function postComment(
+  postId: string,
+  text: string,
+  parentId?: string | null,
+  resource: CommentResource = 'posts'
+): Promise<CommentResult> {
   try {
-    const data = await apiRequest<Record<string, unknown>[]>(
-      `/posts/${encodeURIComponent(postId)}/comments`
+    const row = await apiRequest<CommentApiRow>(
+      `/api/${resource}/${encodeURIComponent(postId)}/comments`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          body: text,
+          ...(parentId ? { parent_id: parentId } : {}),
+        }),
+      }
     );
-    return Array.isArray(data) ? data : [];
-  } catch {
-    return [];
+    return { ok: true, row };
+  } catch (error) {
+    return failure(error);
   }
 }
 
-export function postComment(postId: string, text: string): Promise<CommentResult> {
-  return send(`/posts/${encodeURIComponent(postId)}/comments`, {
-    method: 'POST',
-    body: JSON.stringify({ text }),
-  });
-}
-
-export function postReply(commentId: string, text: string): Promise<CommentResult> {
-  return send(`/comments/${encodeURIComponent(commentId)}/reply`, {
-    method: 'POST',
-    body: JSON.stringify({ text }),
-  });
+export function postReply(
+  postId: string,
+  parentId: string,
+  text: string,
+  resource: CommentResource = 'posts'
+): Promise<CommentResult> {
+  return postComment(postId, text, parentId, resource);
 }
 
 export function likeCommentRequest(commentId: string, liked: boolean): Promise<CommentResult> {
-  return send(`/comments/${encodeURIComponent(commentId)}/like`, {
+  return send(`/api/comments/${encodeURIComponent(commentId)}/like`, {
     method: 'POST',
     body: JSON.stringify({ liked }),
   });
 }
 
 export function deleteCommentRequest(commentId: string): Promise<CommentResult> {
-  return send(`/comments/${encodeURIComponent(commentId)}`, { method: 'DELETE' });
+  return send(`/api/comments/${encodeURIComponent(commentId)}`, { method: 'DELETE' });
 }
 
 export function reportCommentRequest(commentId: string, reason: string): Promise<CommentResult> {
-  return send(`/comments/${encodeURIComponent(commentId)}/report`, {
+  return send(`/api/comments/${encodeURIComponent(commentId)}/report`, {
     method: 'POST',
     body: JSON.stringify({ reason }),
   });
 }
 
-/** POST /posts/:id/comments/off — Turn Off Commenting. */
+/** POST /api/posts/:id/comments/off — Turn Off Commenting. */
 export function setCommentingOff(postId: string, off: boolean): Promise<CommentResult> {
-  return send(`/posts/${encodeURIComponent(postId)}/comments/off`, {
+  return send(`/api/posts/${encodeURIComponent(postId)}/comments/off`, {
     method: 'POST',
     body: JSON.stringify({ off }),
   });

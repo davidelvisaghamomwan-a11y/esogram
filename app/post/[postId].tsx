@@ -30,7 +30,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedStore } from '@/store/feedStore';
-import { loadHomeFeed } from '@/lib/feed';
+import { loadHomeFeed, type FeedComment } from '@/lib/feed';
 import { orderPhotoPosts } from '@/lib/exploreViewer';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { showDeleteError } from '@/utils/deleteError';
@@ -42,11 +42,14 @@ import { useStaffStore } from '@/store/staffStore';
 import { buildPostShare } from '@/components/profile/share';
 import { CaptionText } from '@/components/profile/CaptionText';
 import { LikeAnimation } from '@/components/posts/LikeAnimation';
-import { CommentsSheet } from '@/components/profile/CommentsSheet';
+import { CommentSheet } from '@/components/CommentSheet';
+import { useCommentThread } from '@/lib/useCommentThread';
 import { ListRow, Notice, ScreenHeader, Sheet, useNotice } from '@/components/profile/ui';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { go, goBack } from '@/utils/navigation';
+
+const EMPTY_COMMENTS: FeedComment[] = [];
 
 export default function PostDetailScreen() {
   const { postId: rawId, from, order } = useLocalSearchParams<{ postId?: string; from?: string; order?: string }>();
@@ -61,6 +64,9 @@ export default function PostDetailScreen() {
   const likedPosts = useProfileStore((state) => state.likedPosts);
   const savedPostIds = useFeedStore((state) => state.savedIds);
   const toggleSave = useFeedStore((state) => state.toggleSave);
+  const feedComments = useFeedStore(
+    (state) => state.comments[postId] ?? state.posts.find((item) => item.id === postId)?.comments ?? EMPTY_COMMENTS
+  );
   const toggleLikePost = useProfileStore((state) => state.toggleLikePost);
   const me = useProfileStore((state) => state.me);
   const following = useProfileStore((state) => state.following);
@@ -85,7 +91,12 @@ export default function PostDetailScreen() {
   const author = post ? users[post.username] : undefined;
   const liked = Boolean(likedPosts[postId]);
   const saved = savedPostIds.includes(postId) || Boolean(post?.savedByMe);
-  const commentCount = (comments[postId] ?? []).length;
+  // The post's count and its Comments sheet read the same canonical thread.
+  const { total: threadCommentCount } = useCommentThread(postId, {
+    enabled: Boolean(postId),
+    fallbackComments: feedComments,
+  });
+  const commentCount = Math.max(threadCommentCount, (comments[postId] ?? []).length);
 
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
@@ -466,7 +477,14 @@ export default function PostDetailScreen() {
 
       </ScrollView>
 
-      <CommentsSheet visible={commentsOpen} postId={post.id} onClose={() => setCommentsOpen(false)} />
+      <CommentSheet
+        visible={commentsOpen}
+        postId={post.id}
+        postAuthor={post.username}
+        commentCount={commentCount}
+        fallbackComments={feedComments}
+        onClose={() => setCommentsOpen(false)}
+      />
 
       <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title="Post options">
         {post.username === me ? (

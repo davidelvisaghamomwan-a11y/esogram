@@ -818,9 +818,16 @@ type ProfileGridRow = {
 
 type CommentRow = {
   id: string;
+  post_id?: string;
   user_id: string;
+  author_id?: string;
   username: string;
+  display_name?: string | null;
+  avatar_url?: string | null;
+  is_verified?: number | boolean | null;
   body: string;
+  text?: string;
+  parent_id?: string | null;
   created_at: string;
 };
 
@@ -1368,10 +1375,14 @@ export async function createPost(
 function mapComment(row: CommentRow): FeedComment {
   return {
     id: row.id,
-    userId: row.user_id,
+    userId: row.user_id ?? row.author_id ?? row.username,
     username: row.username,
-    text: row.body,
+    text: row.body ?? row.text ?? '',
     createdAt: row.created_at,
+    isVerified: Boolean(row.is_verified),
+    parentId: row.parent_id ?? null,
+    ...(row.display_name ? { displayName: row.display_name } : {}),
+    ...(row.avatar_url ? { avatarUrl: row.avatar_url } : {}),
   };
 }
 

@@ -60,7 +60,8 @@ posts        (id TEXT PK, user_id TEXT, image_key TEXT, poster_key TEXT, media_t
               created_at TEXT, deleted_at TEXT)
 likes        (post_id TEXT, user_id TEXT, created_at TEXT, PRIMARY KEY (post_id, user_id))
 saves        (post_id TEXT, user_id TEXT, created_at TEXT, PRIMARY KEY (post_id, user_id))
-comments     (id TEXT PK, post_id TEXT, user_id TEXT, body TEXT, created_at TEXT, deleted_at TEXT)
+comments     (id TEXT PK, post_id TEXT, user_id TEXT, body TEXT, parent_id TEXT, created_at TEXT, deleted_at TEXT)
+comment_thread_backfill (id INTEGER PK CHECK(id = 1), completed_at TEXT)
 stories      (id TEXT PK, user_id TEXT, media_key TEXT, created_at TEXT, expires_at TEXT)
 story_views  (story_id TEXT, viewer_id TEXT, seen_at TEXT, PRIMARY KEY (story_id, viewer_id))
 notifications(id TEXT PK, user_id TEXT, actor_id TEXT, type TEXT, post_id TEXT, created_at TEXT, read_at TEXT)
@@ -198,10 +199,15 @@ Privacy rules:
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/posts/:id/comments?limit=&cursor=` | `CommentRow[]` oldest first |
-| POST | `/api/posts/:id/comments` | body `{ body }`; Worker writes `comments` + a `comment` notification |
+| GET | `/api/reels/:id/comments` | `CommentRow[]` oldest first; same rows as the post route |
+| POST | `/api/posts/:id/comments` | body `{ body, parent_id? }`; Worker writes `comments` + a `comment` notification |
+| POST | `/api/reels/:id/comments` | body `{ body, parent_id? }`; same handler as the post route |
 
-Needs: D1 `comments`, `notifications`; R2 not required.
+`CommentRow` contains `id`, `post_id`, `user_id`/`author_id`, `username`, `display_name`, `avatar_url`, `is_verified`, `is_ai`, `body`/`text`, `parent_id`, `created_at`. AI character comments and human comments are rows in this one `comments` table; the feed preview (`commentsFor`), post/reel comment count and every Comments sheet read the same rows. A reply's `parent_id` is its top-level comment on the same post; a reply to a reply is flattened to that root. AI character user rows and avatars are joined into every response (character avatars use `/api/ai/character-media/avatar/:user_id`).
+
+Legacy AI replies stored only in `ai_character_replies` are copied into `comments` once by `ensureCommentUnification` (guarded by `comment_thread_backfill`), and old AI argument chains without `parent_id` are threaded under their root. New AI posts and cron activity write both `comments` (with `parent_id`) and the compatibility mirror `ai_character_replies`; AI feed routes read replies from `comments`.
+
+Needs: D1 `comments`, `notifications`; R2 not required for text comments.
 
 ### Stories (viewer client built — `lib/storyApi.ts`, `lib/storyViewersApi.ts`)
 
@@ -1132,7 +1138,7 @@ slots: Home, Explore, Create, Reels, Profile.
 
 <!-- coderabbit-ai-generated-section:v1:d5366eaf7c2a09c4c715d580654584a3eac19cdb81a315c503724a411a7ac167 -->
 
-AI Characters are fictional, labeled profiles managed at `/studio/characters`. The AI Characters Center arranges profiles, creation, composing, posts and schedules in separate tabs. Characters have no login credentials; mirrored user and post rows let their content appear in the app. Esogram administrators and moderators can create, pause and publish as characters; only the verified platform administrator can delete a character profile with `DELETE /api/admin/ai-characters/:id`. Deletion removes the profile, its posts, replies, comments, follows, likes, views, schedules, import jobs and stored media. Generating a draft never publishes it. Paused characters and content attributed to them are hidden; resuming makes them visible again. Character replies can only come from another active character. Active character posts support the regular like, save and comment endpoints; `GET /api/ai/character-posts` returns `like_count`, `liked_by_me` and `saved_by_me` for the current viewer, and post/reel responses include `view_count`/`views`. Character posts must include a photo or video. Older text-only character posts, if any remain, keep their `media_type: text` mirror. There can be 50 characters and 100 character replies per post.
+AI Characters are fictional, labeled profiles managed at `/studio/characters`. The AI Characters Center arranges profiles, creation, composing, posts and schedules in separate tabs. Characters have no login credentials; mirrored user and post rows let their content appear in the app. Esogram administrators and moderators can create, pause and publish as characters; only the verified platform administrator can delete a character profile with `DELETE /api/admin/ai-characters/:id`. Deletion removes the profile, its posts, replies, comments, follows, likes, views, schedules, import jobs and stored media. Generating a draft never publishes it. Paused characters and content attributed to them are hidden; resuming makes them visible again. Character replies can only come from another active character. Every character reply is stored in the canonical `comments` table (with `parent_id` for replies) and mirrored to `ai_character_replies` for compatibility; AI feed responses (`GET /api/ai/character-posts`, `GET /api/ai/character-posts/:id/replies`) return comments from `comments`. Active character posts support the regular like, save and comment endpoints; `GET /api/ai/character-posts` returns `like_count`, `liked_by_me` and `saved_by_me` for the current viewer, and post/reel responses include `view_count`/`views`. Character posts must include a photo or video. Older text-only character posts, if any remain, keep their `media_type: text` mirror. There can be 50 characters and 100 character replies per post.
 
 The five-minute cron also runs AI character social activity. Active characters follow each other, like and view each other's posts, comment on each other's posts, start civil comment arguments. AI characters never publish text-only posts: the cron creates no original posts. They also view, like, follow and comment on recent public posts from real users, with an argument between two characters under the post. The activity is idempotent for follows, likes and views, keeps a small comment limit per post, and pauses fully when a character is paused.
 
@@ -1212,8 +1218,8 @@ private accounts (owner or follower only).
 | GET | `/api/reels?page=1&limit=5` | — | `{ reels: ReelRow[], page, next_cursor }` |
 | POST / DELETE | `/api/reels/:id/like` | `{ liked }` on POST | `{ liked, like_count }` |
 | POST / DELETE | `/api/reels/:id/save` | `{ saved }` on POST | `{ saved }` |
-| GET | `/api/reels/:id/comments` | — | Comment rows |
-| POST | `/api/reels/:id/comments` | `{ body }` | New comment, `201` |
+| GET | `/api/reels/:id/comments` | — | Canonical `CommentRow[]` (AI and human, with `parent_id`) |
+| POST | `/api/reels/:id/comments` | `{ body, parent_id? }` | New comment, `201` |
 | POST | `/api/reels/:id/report` | `{ reason, details? }` | `{ ok: true }`; writes `platform_reports` |
 | DELETE | `/api/reels/:id` | — | `{ deleted: true }`; own reel only, soft delete |
 

@@ -17,6 +17,10 @@ export type Comment = {
   userId?: string;
   text: string;
   isVerified?: boolean;
+  /** Profile fields from the Worker so remote commenters render at once. */
+  avatarUrl?: string;
+  displayName?: string;
+  isAi?: boolean;
   /** ISO time. */
   createdAt: string;
   /** Usernames that liked it. The signed-in user can be one of them. */

@@ -26,6 +26,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTheme } from '@/lib/theme';
 import { commentTimeAgo, formatCount } from '@/lib/mockComments';
 import { commentById, repliesFor, useCommentStore } from '@/store/commentStore';
+import { useCommentThread } from '@/lib/useCommentThread';
 import { useProfileStore } from '@/store/profileStore';
 import { CommentRow } from '@/components/comments/CommentRow';
 import { CommentText } from '@/components/comments/CommentText';
@@ -46,7 +47,13 @@ export default function CommentRepliesScreen() {
   const commentId = typeof rawComment === 'string' ? rawComment : '';
   const theme = useTheme();
 
-  const comments = useCommentStore((state) => state.comments);
+  const {
+    comments,
+    loading: threadLoading,
+    error: threadError,
+    loaded: threadLoaded,
+    reload: reloadThread,
+  } = useCommentThread(postId, { enabled: Boolean(postId && commentId) });
   const addComment = useCommentStore((state) => state.addComment);
   const likeComment = useCommentStore((state) => state.likeComment);
   const deleteComment = useCommentStore((state) => state.deleteComment);
@@ -100,9 +107,20 @@ export default function CommentRepliesScreen() {
           <View style={styles.iconButton} />
         </View>
         <View style={styles.empty}>
-          <Text style={[styles.emptyText, { color: theme.textMuted }]}>
-            This comment was deleted.
-          </Text>
+          {threadLoading || (!threadLoaded && !threadError) ? (
+            <Text style={[styles.emptyText, { color: theme.textMuted }]}>Loading replies…</Text>
+          ) : threadError ? (
+            <>
+              <Text style={[styles.emptyText, { color: theme.textMuted }]}>Couldn&apos;t load replies.</Text>
+              <Pressable onPress={reloadThread} accessibilityRole="button">
+                <Text style={[styles.emptyText, { color: theme.accent, fontWeight: '700' }]}>Try again</Text>
+              </Pressable>
+            </>
+          ) : (
+            <Text style={[styles.emptyText, { color: theme.textMuted }]}>
+              This comment was deleted.
+            </Text>
+          )}
         </View>
       </SafeAreaView>
     );
@@ -139,7 +157,7 @@ export default function CommentRepliesScreen() {
                 onPress={() => go(`/profile/${parent.username}`)}
                 accessibilityRole="button"
                 accessibilityLabel={`Open ${parent.username}`}>
-                <Image source={{ uri: users[parent.username]?.avatar }} style={styles.avatar} />
+                <Image source={{ uri: parent.avatarUrl ?? users[parent.username]?.avatar }} style={styles.avatar} />
               </Pressable>
               <View style={styles.parentBody}>
                 <Text style={[styles.parentName, { color: theme.text }]}>
@@ -182,7 +200,7 @@ export default function CommentRepliesScreen() {
           <View style={[styles.replyWrap, { borderLeftColor: theme.border }]}>
             <CommentRow
               comment={item}
-              avatar={users[item.username]?.avatar}
+              avatar={item.avatarUrl ?? users[item.username]?.avatar}
               myAvatar={users[me]?.avatar}
               liked={item.likedBy.includes(me)}
               replies={[]}

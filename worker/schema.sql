@@ -129,8 +129,14 @@ CREATE TABLE IF NOT EXISTS comments (
   post_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   body TEXT NOT NULL,
+  parent_id TEXT,
   created_at TEXT NOT NULL,
   deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments (parent_id, created_at);
+CREATE TABLE IF NOT EXISTS comment_thread_backfill (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  completed_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS stories (

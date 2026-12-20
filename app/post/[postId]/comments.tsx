@@ -71,7 +71,13 @@ export default function PostCommentsScreen() {
         ) : null}
       </View>
 
-      <CommentSheet postId={postId} postAuthor={author} inline />
+      <CommentSheet
+        postId={postId}
+        postAuthor={author}
+        inline
+        commentCount={post?.comments?.length ?? 0}
+        fallbackComments={post?.comments}
+      />
     </SafeAreaView>
   );
 }

@@ -181,6 +181,9 @@ async function addAutomaticLikes(env, post, timestamp) {
 async function addAutomaticReplies(env, post, generateText, timestamp) {
   if (!post.media_key || typeof generateText !== 'function') return;
   try {
+    // Commenters need their normal user row for the canonical comments join.
+    await socialTryRun(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
+      SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE active=1`);
     const result = await env.DB.prepare('SELECT id, name, bio FROM ai_characters WHERE active=1 AND id!=? ORDER BY RANDOM() LIMIT 2').bind(post.character_id).all();
     const kind = post.media_type === 'video' ? 'video' : 'photo';
     const postSeed = textSeed(`${post.id}|${post.body ?? ''}`);
@@ -367,9 +370,14 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
       ORDER BY p.created_at DESC, p.id DESC LIMIT 12`);
     const limit = 3;
     for (const [index, post] of aiPosts.entries()) {
-      const existing = await socialAll(env, `SELECT r.character_id, r.body, c.handle, c.name
-        FROM ai_character_replies r JOIN ai_characters c ON c.id=r.character_id AND c.active=1
-        WHERE r.post_id=? ORDER BY r.created_at, r.id`, post.id);
+      // The comments table is the single source of truth for AI and human
+      // replies. Legacy ai_character_replies rows are backfilled into it once.
+      const existing = await socialAll(env, `SELECT c.id, c.user_id AS character_id, c.body, c.parent_id,
+          u.username AS handle, u.display_name AS name
+        FROM comments c JOIN users u ON u.id=c.user_id
+        JOIN ai_characters ch ON ch.id=c.user_id AND ch.active=1
+        WHERE c.post_id=? AND c.deleted_at IS NULL AND COALESCE(u.is_ai,0)=1
+        ORDER BY c.created_at, c.id`, post.id);
       if (existing.length >= limit) continue;
       let added = 0;
       let previous = existing[existing.length - 1] ?? null;
@@ -401,18 +409,19 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         );
         const commentId = crypto.randomUUID();
         const createdAt = new Date(Date.parse(timestamp) + (existing.length + added) * 1000).toISOString();
+        const parentId = previous ? (previous.parent_id ?? previous.id) : null;
         const [inserted] = await env.DB.batch([
           env.DB.prepare(`INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at)
             SELECT ?, p.id, c.id, ?, ? FROM ai_character_posts p JOIN ai_characters c ON c.id=? AND c.active=1 WHERE p.id=?`)
             .bind(commentId, body, createdAt, actor.id, post.id),
-          env.DB.prepare('INSERT OR IGNORE INTO comments (id, post_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)')
-            .bind(commentId, post.id, actor.id, body, createdAt),
+          env.DB.prepare('INSERT OR IGNORE INTO comments (id, post_id, user_id, body, parent_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .bind(commentId, post.id, actor.id, body, parentId, createdAt),
         ]);
         if (changes(inserted) === 0) break;
         used.push(body);
         added += 1;
         summary.comments += 1;
-        previous = { character_id: actor.id, handle: actor.handle, name: actor.name, body };
+        previous = { id: commentId, character_id: actor.id, handle: actor.handle, name: actor.name, body, parent_id: parentId };
       }
     }
   } catch { /* Existing replies remain visible if generation fails. */ }
@@ -447,7 +456,8 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)', character.id, post.user_id, timestamp), 'follows');
       }
       // Comment and let another character disagree to start an argument.
-      const existing = await socialAll(env, `SELECT c.user_id AS character_id, c.body, u.username AS handle, u.display_name AS name
+      const existing = await socialAll(env, `SELECT c.id, c.user_id AS character_id, c.body, c.parent_id,
+          u.username AS handle, u.display_name AS name
         FROM comments c JOIN users u ON u.id=c.user_id
         WHERE c.post_id=? AND c.deleted_at IS NULL AND u.is_ai=1
         ORDER BY c.created_at, c.id`, post.id);
@@ -481,10 +491,11 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         );
         const commentId = crypto.randomUUID();
         const createdAt = new Date(Date.parse(timestamp) + (existing.length + added) * 1000).toISOString();
+        const parentId = previous ? (previous.parent_id ?? previous.id) : null;
         try {
           await env.DB.batch([
-            env.DB.prepare('INSERT INTO comments (id, post_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)')
-              .bind(commentId, post.id, actor.id, body, createdAt),
+            env.DB.prepare('INSERT INTO comments (id, post_id, user_id, body, parent_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+              .bind(commentId, post.id, actor.id, body, parentId, createdAt),
             env.DB.prepare('INSERT INTO notifications (id, user_id, actor_id, type, post_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
               .bind(crypto.randomUUID(), post.user_id, actor.id, 'comment', post.id, createdAt),
           ]);
@@ -493,7 +504,7 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         added += 1;
         summary.comments += 1;
         commenters.add(actor.id);
-        previous = { character_id: actor.id, handle: actor.handle, name: actor.name, body };
+        previous = { id: commentId, character_id: actor.id, handle: actor.handle, name: actor.name, body, parent_id: parentId };
       }
     }
   } catch { /* Real-user engagement is best effort. */ }
@@ -1138,9 +1149,13 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         thumbKey, previewKey, posterKey, post.id, post.character_id);
     }
   };
-  const mirrorComment = async (env, commentId, postId, userId, body, createdAt) => {
-    await run(env, 'INSERT OR IGNORE INTO comments (id, post_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)',
-      commentId, postId, userId, body, createdAt ?? now());
+  const mirrorComment = async (env, commentId, postId, userId, body, createdAt, parentId = null) => {
+    // A character must have a normal user row so the canonical comments join
+    // returns its username and avatar.
+    await run(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
+      SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE id = ?`, userId).catch(() => {});
+    await run(env, 'INSERT OR IGNORE INTO comments (id, post_id, user_id, body, parent_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      commentId, postId, userId, body, parentId, createdAt ?? now());
   };
   // Generated text is plain words only: no markup, links or media tokens.
   const asAdmin = (handler) => async (request, env, params) => {
@@ -1192,18 +1207,32 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       // without one request per post.
       const repliesByPost = new Map();
       if (page.length) {
+        // Character rows must exist in users before the comments join runs.
+        await run(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
+          SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE active=1`).catch(() => {});
+        await run(env, `UPDATE users SET username=(SELECT handle FROM ai_characters WHERE id=users.id),
+          display_name=(SELECT name FROM ai_characters WHERE id=users.id),
+          bio=(SELECT bio FROM ai_characters WHERE id=users.id),
+          avatar_key=(SELECT avatar_key FROM ai_characters WHERE id=users.id), is_ai=1
+          WHERE id IN (SELECT id FROM ai_characters)`).catch(() => {});
         const ids = page.map((post) => post.id);
-        const rows = await all(env, `SELECT r.id, r.post_id, r.character_id, r.body, r.created_at,
-          c.name AS author_name, c.handle AS author_handle, c.avatar_key
-          FROM ai_character_replies r JOIN ai_characters c ON c.id=r.character_id AND c.active=1
-          WHERE r.post_id IN (${ids.map(() => '?').join(',')}) ORDER BY r.created_at, r.id`, ...ids);
+        // Preview comments come from the same comments table the sheet reads.
+        const rows = await all(env, `SELECT c.id, c.post_id, c.user_id AS character_id, c.body, c.parent_id, c.created_at,
+          u.display_name AS author_name, u.username AS author_handle, u.avatar_key, u.is_ai
+          FROM comments c JOIN users u ON u.id=c.user_id
+          WHERE c.deleted_at IS NULL AND c.post_id IN (${ids.map(() => '?').join(',')}) ORDER BY c.created_at, c.id`, ...ids);
         const origin = new URL(request.url).origin;
+        const mediaBase = mediaOrigin(request, env);
         for (const row of rows) {
           const list = repliesByPost.get(row.post_id) ?? [];
+          const isAi = Number(row.is_ai) === 1;
           list.push({
             ...row,
-            author_avatar_url: row.avatar_key ? `${origin}/api/ai/character-media/avatar/${row.character_id}` : null,
+            author_avatar_url: row.avatar_key
+              ? (isAi ? `${origin}/api/ai/character-media/avatar/${row.character_id}` : `${mediaBase}/media/${String(row.avatar_key).replace(/^\/+/, '')}`)
+              : null,
             avatar_key: undefined,
+            is_ai: undefined,
           });
           repliesByPost.set(row.post_id, list);
         }
@@ -1212,9 +1241,6 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         await mirrorPost(env, post, keysForPost(post), post.body, post.media_type === 'video', post.poster_key ?? null,
           post.thumb_key ?? (post.media_type === 'video' ? post.poster_key ?? null : keysForPost(post)[0] ?? null),
           post.preview_key ?? (post.media_type === 'video' ? post.poster_key ?? null : null));
-        for (const reply of repliesByPost.get(post.id) ?? []) {
-          await mirrorComment(env, reply.id, post.id, reply.character_id, reply.body, reply.created_at);
-        }
       }
       return json({
         posts: page.map((post) => {
@@ -1291,15 +1317,19 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     }],
     ['GET', /^\/api\/ai\/character-posts\/(?<id>[\w-]+)\/replies$/, async (request, env, params) => {
       await findPost(env, params.id);
-      const rows = await all(env, `SELECT r.id, r.character_id, r.body, r.created_at, c.name AS author_name, c.handle AS author_handle, c.avatar_key
-        FROM ai_character_replies r JOIN ai_characters c ON c.id=r.character_id AND c.active=1
-        JOIN ai_character_posts p ON p.id=r.post_id JOIN ai_characters author ON author.id=p.character_id AND author.active=1
-        WHERE r.post_id=? ORDER BY r.created_at, r.id`, params.id);
+      const rows = await all(env, `SELECT c.id, c.post_id, c.user_id AS character_id, c.body, c.parent_id, c.created_at,
+        u.display_name AS author_name, u.username AS author_handle, u.avatar_key, u.is_ai
+        FROM comments c JOIN users u ON u.id=c.user_id
+        WHERE c.post_id=? AND c.deleted_at IS NULL ORDER BY c.created_at, c.id`, params.id);
       const origin = new URL(request.url).origin;
+      const mediaBase = mediaOrigin(request, env);
       const replies = rows.map((row) => ({
         ...row,
-        author_avatar_url: row.avatar_key ? `${origin}/api/ai/character-media/avatar/${row.character_id}` : null,
+        author_avatar_url: row.avatar_key
+          ? (Number(row.is_ai) === 1 ? `${origin}/api/ai/character-media/avatar/${row.character_id}` : `${mediaBase}/media/${String(row.avatar_key).replace(/^\/+/, '')}`)
+          : null,
         avatar_key: undefined,
+        is_ai: undefined,
       }));
       return json({ replies });
     }],

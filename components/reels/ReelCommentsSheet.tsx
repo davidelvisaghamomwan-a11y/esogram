@@ -7,6 +7,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import {
+  ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -23,8 +24,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
-import { useReelComments, useReelsStore } from '@/store/reelsStore';
-import { formatCount, reelTimeAgo } from '@/lib/reels';
+import { useReelsStore } from '@/store/reelsStore';
+import { useCommentStore } from '@/store/commentStore';
+import { useCommentThread } from '@/lib/useCommentThread';
+import { formatCount, reelTimeAgo, type ReelComment } from '@/lib/reels';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { go } from '@/utils/navigation';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
@@ -69,7 +72,30 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
     onClose();
     go(profileRoute(profileForComment(item)));
   };
-  const comments = useReelComments(reelId);
+  // Same canonical comments table as the post sheet and the reel counter.
+  const {
+    comments: threadComments,
+    loading: commentsLoading,
+    error: commentsError,
+    loaded: commentsLoaded,
+    total: threadTotal,
+    reload: reloadComments,
+  } = useCommentThread(reelId, { enabled: visible, resource: 'reels' });
+  const comments = useMemo<ReelComment[]>(() =>
+    threadComments.map((comment) => ({
+      id: comment.id,
+      username: comment.username,
+      text: comment.text,
+      createdAt: comment.createdAt,
+      isVerified: comment.isVerified,
+      parentId: comment.parentId,
+      ...(comment.displayName ? { displayName: comment.displayName } : {}),
+      ...(comment.avatarUrl ? { avatarUrl: comment.avatarUrl } : {}),
+      likes: 0,
+    })),
+    [threadComments]
+  );
+  const knownTotal = Math.max(threadTotal, totalComments);
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
   const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
   const visibleComments = comments.filter(
@@ -77,13 +103,14 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
       !goneAccounts[comment.username] &&
       publicStatuses[comment.username]?.status !== 'suspended'
   );
-  const addComment = useReelsStore((state) => state.addComment);
+  const addComment = useCommentStore((state) => state.addComment);
   const commentLikes = useReelsStore((state) => state.commentLikes);
   const toggleCommentLike = useReelsStore((state) => state.toggleCommentLike);
   const showToast = useReelsStore((state) => state.showToast);
 
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<string | null>(null);
+  const [replyToId, setReplyToId] = useState<string | null>(null);
   // Top comments first, or the newest first.
   const [sort, setSort] = useState<'top' | 'newest'>('top');
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
@@ -99,25 +126,51 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
   }, [visible, text]);
 
   const sorted = useMemo(() => {
-    const items = [...visibleComments];
+    type ThreadRow = ReelComment & { depth?: number };
+    const ids = new Set(visibleComments.map((comment) => comment.id));
+    const tops = visibleComments.filter(
+      (comment) => !comment.parentId || !ids.has(comment.parentId)
+    );
     if (sort === 'newest') {
-      items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      tops.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     } else {
-      items.sort(
+      tops.sort(
         (a, b) =>
           b.likes + (commentLikes[b.id] ? 1 : 0) - (a.likes + (commentLikes[a.id] ? 1 : 0))
       );
     }
-    return items;
+    const out: ThreadRow[] = [];
+    const seen = new Set<string>();
+    for (const top of tops) {
+      if (seen.has(top.id)) continue;
+      seen.add(top.id);
+      out.push(top);
+      const replies = visibleComments
+        .filter((comment) => comment.parentId === top.id)
+        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+      for (const reply of replies) {
+        if (seen.has(reply.id)) continue;
+        seen.add(reply.id);
+        out.push({ ...reply, depth: 1 });
+      }
+    }
+    return out;
   }, [commentLikes, sort, visibleComments]);
 
   const send = () => {
     const body = text.trim();
     if (!body) return;
     if (!guardRestrictedAction('comment')) return;
-    addComment(reelId, replyTo ? `@${replyTo} ${body}` : body);
+    addComment(
+      reelId,
+      replyTo ? `@${replyTo} ${body}` : body,
+      replyToId,
+      undefined,
+      'reels'
+    );
     setText('');
     setReplyTo(null);
+    setReplyToId(null);
   };
 
   return (
@@ -143,8 +196,8 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
               <Ionicons name="close" size={22} color="#FFFFFF" />
             </Pressable>
             <Text style={styles.title} numberOfLines={1}>
-              {visibleComments.length
-                ? `${formatCount(visibleComments.length)} ${visibleComments.length === 1 ? 'comment' : 'comments'}`
+              {knownTotal
+                ? `${formatCount(knownTotal)} ${knownTotal === 1 ? 'comment' : 'comments'}`
                 : 'Comments'}
             </Text>
             <Pressable
@@ -163,22 +216,57 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
             style={styles.list}
             keyboardShouldPersistTaps="handled"
             ListEmptyComponent={
-              <View style={styles.empty}>
-                <Text style={styles.emptyTitle}>No comments yet</Text>
-                <Text style={styles.emptyBody}>Start the conversation.</Text>
-              </View>
+              commentsLoading || (!commentsLoaded && !commentsError) ? (
+                <View style={styles.empty}>
+                  <ActivityIndicator color="#D3D3D3" />
+                  <Text style={styles.emptyBody}>Loading comments…</Text>
+                </View>
+              ) : commentsError ? (
+                <View style={styles.empty}>
+                  <Text style={styles.emptyTitle}>Couldn&apos;t load comments</Text>
+                  <Text style={styles.emptyBody}>Check your connection and try again.</Text>
+                  <Pressable
+                    onPress={reloadComments}
+                    accessibilityRole="button"
+                    accessibilityLabel="Try loading comments again">
+                    <Text style={[styles.emptyBody, { color: '#0095F6', fontWeight: '700' }]}>
+                      Try again
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : knownTotal > 0 ? (
+                <View style={styles.empty}>
+                  <Text style={styles.emptyTitle}>Comments could not be shown</Text>
+                  <Text style={styles.emptyBody}>
+                    {knownTotal} {knownTotal === 1 ? 'comment exists' : 'comments exist'} on this reel.
+                  </Text>
+                  <Pressable
+                    onPress={reloadComments}
+                    accessibilityRole="button"
+                    accessibilityLabel="Refresh comments">
+                    <Text style={[styles.emptyBody, { color: '#0095F6', fontWeight: '700' }]}>
+                      Refresh
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <View style={styles.empty}>
+                  <Text style={styles.emptyTitle}>No comments yet</Text>
+                  <Text style={styles.emptyBody}>Start the conversation.</Text>
+                </View>
+              )
             }
             renderItem={({ item }) => (
-              <View style={styles.comment}>
+              <View style={[styles.comment, item.depth ? styles.replyRow : null]}>
                 <Pressable
                   onPress={() => openCommentProfile(item)}
                   onPressIn={() => prefetchProfile(profileForComment(item))}
                   accessibilityRole="button"
                   accessibilityLabel={`Open ${item.username}`}>
                   <EsogramAvatar
-                    imageUrl={users[item.username]?.avatar}
+                    imageUrl={item.avatarUrl ?? users[item.username]?.avatar}
                     username={item.username}
-                    size={32}
+                    size={item.depth ? 26 : 32}
                   />
                 </Pressable>
                 <View style={styles.body}>
@@ -217,6 +305,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
                     <Pressable
                       onPress={() => {
                         setReplyTo(item.username);
+                        setReplyToId(item.parentId ?? item.id);
                         showToast(`Replying to ${item.username}`);
                       }}
                       accessibilityRole="button"
@@ -238,13 +327,6 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
                 </Pressable>
               </View>
             )}
-            ListFooterComponent={
-              comments.length > 0 && totalComments > comments.length ? (
-                <Text style={styles.footer}>
-                  {formatCount(totalComments - comments.length)} more comments on this reel
-                </Text>
-              ) : null
-            }
           />
 
           {replyTo ? (
@@ -253,7 +335,10 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
                 Replying to @{replyTo}
               </Text>
               <Pressable
-                onPress={() => setReplyTo(null)}
+                onPress={() => {
+                  setReplyTo(null);
+                  setReplyToId(null);
+                }}
                 accessibilityRole="button"
                 accessibilityLabel="Cancel reply">
                 <Ionicons name="close" size={16} color="#D3D3D3" />
@@ -328,6 +413,7 @@ const styles = StyleSheet.create({
   // Content-sized: a short thread keeps a short sheet.
   list: { flex: 1, minHeight: 120, maxHeight: 380 },
   comment: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 9 },
+  replyRow: { marginLeft: 34, paddingLeft: 12, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: '#2A2A2A' },
   avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#262626' },
   body: { flex: 1 },
   badges: { flexDirection: 'row', gap: 6, marginBottom: 3 },

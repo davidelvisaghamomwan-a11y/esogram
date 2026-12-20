@@ -121,7 +121,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, video_volume REAL NOT NULL DEFAULT 1, music_volume REAL NOT NULL DEFAULT 1, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
-  `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS comment_thread_backfill (id INTEGER PRIMARY KEY CHECK (id = 1), completed_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS stories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, shared_story_id TEXT, allow_reshare INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS story_archive (story_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, archived_at TEXT NOT NULL, is_archived INTEGER NOT NULL DEFAULT 1)`,
   `CREATE INDEX IF NOT EXISTS idx_story_archive_owner ON story_archive (user_id, created_at DESC)`,
@@ -316,6 +317,10 @@ async function initializeSchema(env) {
   };
   // Existing AI character tables may predate optional photo support.
   await ensureAiCharacterPhotoColumns(env);
+  // One threaded comment table for people and AI characters. Older rows have
+  // no parent; the backfill below fills old AI reply chains once per database.
+  await addColumn('ALTER TABLE comments ADD COLUMN parent_id TEXT');
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_id, created_at)').run().catch(() => {});
   await addColumn("ALTER TABLE ads ADD COLUMN source TEXT NOT NULL DEFAULT 'ADVERTISER'");
   await addColumn('ALTER TABLE ads ADD COLUMN advertiser_label TEXT');
   await addColumn('ALTER TABLE ads ADD COLUMN media_key TEXT');
@@ -487,6 +492,78 @@ async function initializeSchema(env) {
     env.DB.prepare('DROP TABLE IF EXISTS link_attempts'),
   ]).catch(() => {});
   await ensureProfileCounters(env);
+  await ensureCommentUnification(env).catch((error) => console.error('comment thread backfill skipped', error));
+}
+
+/**
+ * One-time backfill that makes the comments table the only thread storage.
+ *
+ * Old AI-post replies may exist only in ai_character_replies; they are copied
+ * into comments. Old AI argument chains have no parent_id; a reply that names
+ * the previous AI author is attached to that thread's top-level comment. The
+ * marker row stops the scan from running on every cold start.
+ */
+function commentMentionsHandle(body, handle) {
+  const text = String(body ?? '').toLowerCase();
+  const needle = `@${String(handle ?? '').toLowerCase()}`;
+  if (!handle || needle === '@') return false;
+  let index = text.indexOf(needle);
+  while (index >= 0) {
+    const next = text[index + needle.length] ?? '';
+    if (!next || !/[a-z0-9._]/.test(next)) return true;
+    index = text.indexOf(needle, index + 1);
+  }
+  return false;
+}
+
+async function ensureCommentUnification(env) {
+  const done = await one(env, 'SELECT 1 AS done FROM comment_thread_backfill WHERE id = 1');
+  if (done) return;
+  // Characters are ordinary users in the comments join; restore missing rows.
+  await run(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
+    SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE active=1`).catch(() => {});
+  await run(env, `UPDATE users SET
+      display_name = COALESCE(NULLIF(display_name, ''), (SELECT name FROM ai_characters WHERE id = users.id)),
+      avatar_key = COALESCE(avatar_key, (SELECT avatar_key FROM ai_characters WHERE id = users.id)),
+      is_ai = 1
+    WHERE id IN (SELECT id FROM ai_characters)`).catch(() => {});
+  // Replies created before comments mirroring existed still belong to posts.
+  await run(env, `INSERT OR IGNORE INTO comments (id, post_id, user_id, body, created_at)
+    SELECT r.id, r.post_id, r.character_id, r.body, r.created_at FROM ai_character_replies r`).catch(() => {});
+  let rows = [];
+  try {
+    rows = await all(env, `SELECT c.id, c.post_id, c.user_id, c.body, c.created_at, u.username
+      FROM comments c JOIN users u ON u.id = c.user_id
+      WHERE c.deleted_at IS NULL AND COALESCE(u.is_ai, 0) = 1
+      ORDER BY c.post_id ASC, c.created_at ASC, c.id ASC`);
+  } catch { rows = []; }
+  const byPost = new Map();
+  for (const row of rows) {
+    const list = byPost.get(row.post_id) ?? [];
+    list.push(row);
+    byPost.set(row.post_id, list);
+  }
+  for (const list of byPost.values()) {
+    let rootId = null;
+    let previous = null;
+    for (const row of list) {
+      if (previous) {
+        if (commentMentionsHandle(row.body, previous.username)) {
+          const parentId = rootId ?? previous.id;
+          if (parentId !== row.id) {
+            await run(env, 'UPDATE comments SET parent_id = ? WHERE id = ? AND parent_id IS NULL', parentId, row.id).catch(() => {});
+          }
+          rootId = parentId;
+        } else {
+          rootId = row.id;
+        }
+      } else {
+        rootId = row.id;
+      }
+      previous = row;
+    }
+  }
+  await run(env, 'INSERT OR IGNORE INTO comment_thread_backfill (id, completed_at) VALUES (1, ?)', now()).catch(() => {});
 }
 
 /**
@@ -1056,26 +1133,73 @@ async function assertCanViewPost(env, postId, viewerId) {
   return post;
 }
 
-async function commentsFor(env, postIds) {
-  if (postIds.length === 0) return new Map();
+/**
+ * The one read path for every comment view: feed preview, post/reel detail and
+ * the Comments sheet. AI characters and people are both ordinary users in this
+ * table, and replies point at their top-level parent through parent_id.
+ */
+async function commentRowsForPostIds(env, postIds) {
+  if (!postIds.length) return [];
   const placeholders = postIds.map(() => '?').join(',');
-  const rows = await all(
+  return all(
     env,
-    `SELECT c.id, c.post_id, c.user_id, u.username, u.is_verified, c.body, c.created_at
+    `SELECT c.id, c.post_id, c.user_id, u.username, u.display_name, u.avatar_key,
+            u.is_verified,
+            CASE WHEN EXISTS (SELECT 1 FROM ai_characters ac WHERE ac.id = u.id) THEN 1 ELSE 0 END AS is_ai,
+            c.body, c.parent_id, c.created_at
        FROM comments c JOIN users u ON u.id = c.user_id
       WHERE c.deleted_at IS NULL AND c.post_id IN (${placeholders})
-      ORDER BY c.created_at ASC`,
+      ORDER BY c.created_at ASC, c.id ASC`,
     ...postIds
   );
+}
+
+function commentAvatarUrl(request, env, row) {
+  if (!row.avatar_key) return '';
+  // Character avatars live behind the character media route.
+  if (Number(row.is_ai) === 1) {
+    return `${originOf(request)}/api/ai/character-media/avatar/${encodeURIComponent(row.user_id)}`;
+  }
+  return mediaUrl(request, row.avatar_key, env) ?? '';
+}
+
+function mapCommentRow(request, env, row) {
+  return {
+    id: row.id,
+    post_id: row.post_id,
+    user_id: row.user_id,
+    author_id: row.user_id,
+    username: row.username,
+    display_name: row.display_name ?? row.username,
+    avatar_url: commentAvatarUrl(request, env, row),
+    is_verified: Number(row.is_verified ?? 0),
+    is_ai: Number(row.is_ai ?? 0),
+    body: row.body,
+    text: row.body,
+    parent_id: row.parent_id ?? null,
+    created_at: row.created_at,
+  };
+}
+
+async function commentsFor(env, postIds, request) {
   const grouped = new Map();
+  if (!postIds.length) return grouped;
+  const rows = await commentRowsForPostIds(env, postIds);
   for (const row of rows) {
     const list = grouped.get(row.post_id) ?? [];
-    list.push({
+    list.push(request ? mapCommentRow(request, env, row) : {
       id: row.id,
+      post_id: row.post_id,
       user_id: row.user_id,
+      author_id: row.user_id,
       username: row.username,
+      display_name: row.display_name ?? row.username,
+      avatar_url: '',
       is_verified: Number(row.is_verified ?? 0),
+      is_ai: Number(row.is_ai ?? 0),
       body: row.body,
+      text: row.body,
+      parent_id: row.parent_id ?? null,
       created_at: row.created_at,
     });
     grouped.set(row.post_id, list);
@@ -1107,7 +1231,7 @@ function parseEditorData(raw) {
 
 async function mapPosts(request, env, rows, viewerId) {
   const ids = rows.map((row) => row.id);
-  const comments = await commentsFor(env, ids);
+  const comments = await commentsFor(env, ids, request);
   // The extra slides of a carousel, in the order they were picked.
   const slideRows = ids.length
     ? await all(
@@ -2674,24 +2798,8 @@ async function listSavedPosts(request, env) {
 async function listComments(request, env, params) {
   const viewer = await currentUser(request, env);
   await assertCanViewPost(env, params.id, viewer?.id ?? null);
-  const rows = await all(
-    env,
-    `SELECT c.id, c.post_id, c.user_id, u.username, u.is_verified, c.body, c.created_at
-       FROM comments c JOIN users u ON u.id = c.user_id
-      WHERE c.post_id = ? AND c.deleted_at IS NULL ORDER BY c.created_at ASC LIMIT 200`,
-    params.id
-  );
-  return json(
-    rows.map((row) => ({
-      id: row.id,
-      post_id: row.post_id,
-      user_id: row.user_id,
-      username: row.username,
-      is_verified: Number(row.is_verified ?? 0),
-      body: row.body,
-      created_at: row.created_at,
-    }))
-  );
+  const rows = await commentRowsForPostIds(env, [params.id]);
+  return json(rows.map((row) => mapCommentRow(request, env, row)));
 }
 
 async function addComment(request, env, params) {
@@ -2700,16 +2808,31 @@ async function addComment(request, env, params) {
   const text = String(body.body ?? body.text ?? '').trim();
   if (!text) throw new HttpError(400, 'empty_comment', 'Write something first');
   const post = await assertCanViewPost(env, params.id, user.id);
+  // A reply is stored flat under its top-level comment, matching the app's
+  // one-level thread model. A parent must belong to this same post.
+  const requestedParent = String(body.parent_id ?? body.parentId ?? body.reply_to_id ?? '').trim();
+  let parentId = null;
+  if (requestedParent) {
+    const parent = await one(env,
+      'SELECT id, post_id, parent_id FROM comments WHERE id = ? AND deleted_at IS NULL',
+      requestedParent);
+    if (!parent || parent.post_id !== params.id) {
+      throw new HttpError(400, 'invalid_parent', 'The comment you replied to is no longer available');
+    }
+    parentId = parent.parent_id ?? parent.id;
+  }
   const mentionTargets = await captionMentionTargets(env, user, text.slice(0, 2000), false);
   const id = crypto.randomUUID();
+  const createdAt = now();
   await run(
     env,
-    'INSERT INTO comments (id, post_id, user_id, body, created_at) VALUES (?,?,?,?,?)',
+    'INSERT INTO comments (id, post_id, user_id, body, parent_id, created_at) VALUES (?,?,?,?,?,?)',
     id,
     params.id,
     user.id,
     text.slice(0, 2000),
-    now()
+    parentId,
+    createdAt
   );
   await notify(request, env, post.user_id, user.id, 'comment', params.id, { target: 'comments' });
   // An AI author answers the comment in character, after the response goes out.
@@ -2721,7 +2844,8 @@ async function addComment(request, env, params) {
         const prompt = JSON.stringify({ task: 'Reply to this comment on your post.', comment: text });
         const reply = String(await openaiText(env, system, prompt, 120)).replace(/\s+/g, ' ').trim().slice(0, 300);
         if (!reply) return;
-        await run(env, 'INSERT INTO comments (id, post_id, user_id, body, created_at) VALUES (?,?,?,?,?)', crypto.randomUUID(), params.id, author.id, reply, now());
+        await run(env, 'INSERT INTO comments (id, post_id, user_id, body, parent_id, created_at) VALUES (?,?,?,?,?,?)',
+          crypto.randomUUID(), params.id, author.id, reply, parentId ?? id, now());
         await notify(request, env, user.id, author.id, 'comment', params.id, { target: 'comments' });
       } catch {
         // The AI reply is extra; the user comment is already saved.
@@ -2741,10 +2865,16 @@ async function addComment(request, env, params) {
       id,
       post_id: params.id,
       user_id: user.id,
+      author_id: user.id,
       username: user.username,
+      display_name: user.display_name ?? user.username,
+      avatar_url: user.avatar_key ? (mediaUrl(request, user.avatar_key, env) ?? '') : '',
       is_verified: Number(user.is_verified ?? 0),
+      is_ai: Number(user.is_ai ?? 0),
       body: text,
-      created_at: now(),
+      text,
+      parent_id: parentId,
+      created_at: createdAt,
     },
     201
   );
@@ -8520,8 +8650,9 @@ async function reelViewerExtras(env, request, ids) {
   }
   const previewRows = await all(
     env,
-    `SELECT post_id, username, display_name, avatar_key, is_verified FROM (
-       SELECT c.post_id, u.username, u.display_name, u.avatar_key, u.is_verified,
+    `SELECT post_id, user_id, username, display_name, avatar_key, is_verified, is_ai FROM (
+       SELECT c.post_id, u.id AS user_id, u.username, u.display_name, u.avatar_key, u.is_verified,
+              CASE WHEN EXISTS (SELECT 1 FROM ai_characters ac WHERE ac.id = u.id) THEN 1 ELSE 0 END AS is_ai,
               ROW_NUMBER() OVER (PARTITION BY c.post_id ORDER BY c.created_at DESC, c.id DESC) AS rn
          FROM comments c JOIN users u ON u.id = c.user_id
         WHERE c.deleted_at IS NULL AND c.post_id IN (${placeholders})
@@ -8532,7 +8663,11 @@ async function reelViewerExtras(env, request, ids) {
     previewsByReel.set(row.post_id, {
       username: row.username,
       display_name: row.display_name ?? row.username,
-      avatar_url: mediaUrl(request, row.avatar_key) ?? '',
+      avatar_url: row.avatar_key
+        ? (Number(row.is_ai) === 1
+          ? `${originOf(request)}/api/ai/character-media/avatar/${encodeURIComponent(row.user_id)}`
+          : mediaUrl(request, row.avatar_key, env) ?? '')
+        : '',
       is_verified: Boolean(row.is_verified),
     });
   }

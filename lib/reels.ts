@@ -112,6 +112,10 @@ export type ReelComment = {
   createdAt: string;
   isVerified?: boolean;
   likes: number;
+  /** Top-level comment id when this row is a reply. */
+  parentId?: string | null;
+  displayName?: string;
+  avatarUrl?: string;
   /** The author pinned this comment to the top. */
   pinned?: boolean;
 };

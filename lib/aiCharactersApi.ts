@@ -13,7 +13,7 @@ export type ManagedAiCharacter = AiCharacter & {
 };
 export type InstagramSyncResult = { ok: boolean; characterId: string; username: string; imported: number; skipped: number; failed: number };
 export type AiCharacterReply = {
-  id: string; post_id: string; character_id: string; body: string; created_at: string;
+  id: string; post_id: string; character_id: string; body: string; parent_id?: string | null; created_at: string;
   author_name: string; author_handle?: string; author_avatar_url?: string | null;
 };
 export type AiCharacterEntry = {

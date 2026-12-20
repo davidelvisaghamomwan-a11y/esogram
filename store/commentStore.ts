@@ -46,7 +46,13 @@ type CommentState = Persisted & {
   status: 'idle' | 'ready';
   hydrate: () => Promise<void>;
   /** Adds a comment, or a reply when `parentId` is given. */
-  addComment: (postId: string, text: string, parentId?: string | null) => Comment | null;
+  addComment: (
+    postId: string,
+    text: string,
+    parentId?: string | null,
+    _username?: string,
+    resource?: 'posts' | 'reels'
+  ) => Comment | null;
   deleteComment: (id: string) => void;
   likeComment: (id: string) => void;
   /** Pins a comment and unpins any other on the same post. */
@@ -140,7 +146,7 @@ export const useCommentStore = create<CommentState>((set, get) => ({
     set({ ...data, status: 'ready' });
   },
 
-  addComment: (postId, text, parentId = null) => {
+  addComment: (postId, text, parentId = null, _username, resource = 'posts') => {
     if (!guardRestrictedAction('comment')) return null;
     const body = text.trim();
     if (!body) return null;
@@ -160,12 +166,36 @@ export const useCommentStore = create<CommentState>((set, get) => ({
     };
     set({ comments: [...get().comments, comment] });
     save({ comments: get().comments, settings: get().settings });
-    if (parentId) fire(postReply(parentId, body));
-    else {
-      fire(postComment(postId, body));
+    if (!parentId && resource === 'posts') {
       // The post's preview reads the profile store, so keep one list visible.
       profile.addComment(postId, body);
     }
+    // Save to the canonical comments table. When the Worker answers with the
+    // stored row, swap the optimistic id for the server id so reopen and reply
+    // routes point at the same row.
+    const write = parentId
+      ? postReply(postId, parentId, body, resource)
+      : postComment(postId, body, null, resource);
+    void write.then((result) => {
+      if (!result.ok || !result.row) return;
+      const savedId = typeof result.row.id === 'string' ? result.row.id : '';
+      if (!savedId || savedId === comment.id) return;
+      const rows = get().comments.map((row) => {
+        if (row.id === comment.id) {
+          return {
+            ...row,
+            id: savedId,
+            userId: result.row?.user_id ?? result.row?.author_id ?? row.userId,
+            createdAt: result.row?.created_at ?? row.createdAt,
+            parentId: result.row?.parent_id ?? row.parentId,
+          };
+        }
+        if (row.parentId === comment.id) return { ...row, parentId: savedId };
+        return row;
+      });
+      set({ comments: rows });
+      save({ comments: rows, settings: get().settings });
+    }).catch(() => {});
     return comment;
   },
 

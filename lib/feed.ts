@@ -53,6 +53,10 @@ export type FeedComment = {
   text: string;
   createdAt: string;
   isVerified?: boolean;
+  /** Top-level comment id for replies, null for top-level comments. */
+  parentId?: string | null;
+  displayName?: string;
+  avatarUrl?: string;
 };
 
 export type PostMediaKind = 'image' | 'video';
@@ -246,9 +250,16 @@ export type PostRow = {
 
 type CommentRow = {
   id: string;
+  post_id?: string;
   user_id: string;
+  author_id?: string;
   username: string;
+  display_name?: string | null;
+  avatar_url?: string | null;
+  is_ai?: number | boolean | null;
   body: string;
+  text?: string;
+  parent_id?: string | null;
   created_at: string;
   is_verified?: number | boolean | null;
 };
@@ -294,11 +305,14 @@ function splitTags(raw: string | null): string[] {
 function mapComment(row: CommentRow): FeedComment {
   return {
     id: row.id,
-    userId: row.user_id,
+    userId: row.user_id ?? row.author_id ?? row.username,
     username: row.username,
-    text: row.body,
+    text: row.body ?? row.text ?? '',
     createdAt: row.created_at,
     isVerified: Boolean(row.is_verified),
+    parentId: row.parent_id ?? null,
+    ...(row.display_name ? { displayName: row.display_name } : {}),
+    ...(row.avatar_url ? { avatarUrl: row.avatar_url } : {}),
   };
 }
 
