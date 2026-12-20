@@ -8,8 +8,8 @@
  */
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
-import { Share, StyleSheet, Text, TextInput, View } from 'react-native';
-import QRCode from 'qrcode';
+import { Image, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { qrPngDataUrl } from '@/lib/qrPng';
 import { useSettingsPalette } from '@/lib/settingsTheme';
 import {
   disableTwoFactorRemote,
@@ -65,7 +65,7 @@ export default function TwoFactorScreen() {
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState('');
   const [otpauth, setOtpauth] = useState('');
-  const [qrMatrix, setQrMatrix] = useState<boolean[][]>([]);
+  const [qrData, setQrData] = useState('');
   const [codesOpen, setCodesOpen] = useState(false);
   // Turning it off, or setting a second method, needs the current code.
   const [disabling, setDisabling] = useState(false);
@@ -73,17 +73,12 @@ export default function TwoFactorScreen() {
   const [remoteDevices, setRemoteDevices] = useState<TwoFactorDevice[]>([]);
 
   useEffect(() => {
-    if (!otpauth) { setQrMatrix([]); return; }
-    try {
-      const qr = QRCode.create(otpauth, { errorCorrectionLevel: 'M' });
-      const size = qr.modules.size;
-      const data = qr.modules.data;
-      setQrMatrix(Array.from({ length: size }, (_, row) =>
-        Array.from({ length: size }, (_, column) => Boolean(data[row * size + column]))
-      ));
-    } catch {
-      setQrMatrix([]);
-    }
+    let alive = true;
+    if (!otpauth) { setQrData(''); return; }
+    void qrPngDataUrl(otpauth, 8)
+      .then((uri) => { if (alive) setQrData(uri); })
+      .catch(() => { if (alive) setQrData(''); });
+    return () => { alive = false; };
   }, [otpauth]);
 
   // The server owns the secret, the spare codes and the trusted devices.
@@ -358,17 +353,7 @@ export default function TwoFactorScreen() {
           {method === 'authenticator' ? (
             <SettingsGroup footer="Scan this QR code with Google Authenticator, 1Password or Authy. If scanning is unavailable, enter the setup key manually.">
               <View style={styles.qrWrap}>
-                {qrMatrix.length ? (
-                  <View accessibilityLabel="Authenticator setup QR code" style={styles.qrCode}>
-                    {qrMatrix.map((line, rowIndex) => (
-                      <View key={`qr-row-${rowIndex}`} style={styles.qrLine}>
-                        {line.map((dark, columnIndex) => (
-                          <View key={`qr-cell-${rowIndex}-${columnIndex}`} style={[styles.qrCell, { backgroundColor: dark ? '#111111' : '#FFFFFF' }]} />
-                        ))}
-                      </View>
-                    ))}
-                  </View>
-                ) : <Text style={[styles.secretLabel, { color: palette.secondary }]}>Preparing secure QR code…</Text>}
+                {qrData ? <Image source={{ uri: qrData }} style={styles.qrImage} accessibilityLabel="Authenticator setup QR code" /> : <Text style={[styles.secretLabel, { color: palette.secondary }]}>Preparing secure QR code…</Text>}
                 <Text style={[styles.secretLabel, { color: palette.secondary }]}>Manual setup key</Text>
                 <Text style={[styles.secret, { color: palette.text }]}>{secret}</Text>
                 <SettingsInlineButton
@@ -539,9 +524,7 @@ export default function TwoFactorScreen() {
 
 const styles = StyleSheet.create({
   qrWrap: { alignItems: 'center', paddingVertical: 18, gap: 10 },
-  qrCode: { padding: 10, backgroundColor: '#FFFFFF', alignSelf: 'center' },
-  qrLine: { flexDirection: 'row' },
-  qrCell: { width: 5, height: 5 },
+  qrImage: { width: 240, height: 240, backgroundColor: '#FFFFFF' },
   secretLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 6 },
   secret: { fontSize: 18, fontWeight: '700', letterSpacing: 2 },
   codeBlock: { paddingHorizontal: 16, paddingTop: 18, gap: 8 },
