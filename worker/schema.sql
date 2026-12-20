@@ -1030,3 +1030,23 @@ CREATE TABLE IF NOT EXISTS creator_cash_ledger (
 );
 CREATE INDEX IF NOT EXISTS idx_creator_cash_ledger_creator
   ON creator_cash_ledger(creator_id, status, created_at DESC);
+
+
+-- A withdrawal is reserved in the cash ledger before the provider transfer.
+-- The unique creator/idempotency pair prevents repeat submissions.
+CREATE TABLE IF NOT EXISTS creator_withdrawals (
+  id TEXT PRIMARY KEY,
+  creator_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  provider_transfer_id TEXT,
+  failure_code TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(creator_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_creator_withdrawals_creator
+  ON creator_withdrawals(creator_id, created_at DESC);
