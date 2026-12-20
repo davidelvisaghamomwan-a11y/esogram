@@ -412,6 +412,11 @@ export async function signIn(email: string, password: string): Promise<UserProfi
     // create a second identity and route the user into the wrong profile flow.
     throw firebaseError(err);
   }
+  if (credential.user.providerData.some((provider) => provider.providerId === 'password') && !credential.user.emailVerified) {
+    // Keep the Firebase session so the verification screen can resend the link
+    // and refresh the user after the email link is opened.
+    throw new ApiError('Verify your email address before signing in.', 403, 'email_not_verified');
+  }
   try {
     const data = await apiRequest<AuthResponse>('/api/me');
     return mapProfile(data.user);
@@ -475,7 +480,7 @@ export async function signUp(
     await updateProfile(credential.user, { displayName: displayName.trim() });
     // Old D1 accounts are linked by email, so a verified address is useful from
     // the start. A failure here must not stop the sign-up itself.
-    await sendEmailVerification(credential.user).catch(() => {});
+    await sendEmailVerification(credential.user);
     const data = await apiRequest<AuthResponse>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({ username, display_name: displayName ?? username }),
