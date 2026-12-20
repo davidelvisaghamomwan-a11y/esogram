@@ -48,7 +48,7 @@ async function getEurPerUsd(env) {
   }
   // ECB reference data is published on business days. The series is USD per EUR,
   // so invert it to obtain EUR per USD for the connected account's transfer.
-  const url = 'https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?format=csvdata&lastNObservations=5';
+  const url = 'https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?format=csvdata&lastNObservations=5&detail=dataonly';
   const response = await fetch(url, { cf: { cacheTtl: 21600, cacheEverything: true } });
   if (!response.ok) throw new Error('ECB reference rate unavailable');
   const csv = await response.text();
