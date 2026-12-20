@@ -1,5 +1,5 @@
-import { Platform, requireNativeViewManager } from 'expo-modules-core';
-import type { ComponentType } from 'react';
+import { Platform, requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
+import { createElement, type ComponentType } from 'react';
 
 export type InMobiNativeAdProps = {
   accountId: string;
@@ -12,7 +12,7 @@ export type InMobiNativeAdProps = {
 };
 
 let NativeInMobiView: ComponentType<InMobiNativeAdProps> | null = null;
-if (Platform.OS === 'android') {
+if (Platform.OS === 'android' && requireOptionalNativeModule('EsogramInMobi')) {
   try {
     NativeInMobiView = requireNativeViewManager<InMobiNativeAdProps>('EsogramInMobi');
   } catch {
@@ -28,5 +28,5 @@ export function isInMobiNativeAvailable(): boolean {
 /** In-feed native placement. No interstitial or full-screen format is exposed. */
 export function InMobiNativeAd(props: InMobiNativeAdProps) {
   if (!NativeInMobiView) return null;
-  return <NativeInMobiView {...props} />;
+  return createElement(NativeInMobiView, props);
 }

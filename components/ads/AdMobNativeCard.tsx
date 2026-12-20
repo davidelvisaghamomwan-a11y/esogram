@@ -5,7 +5,7 @@ import { getMobileAds } from '@/lib/ads/mobileAds';
 import { useAdStore } from '@/store/adStore';
 import { useTheme } from '@/lib/theme';
 
-type Props = { placement: 'feed' | 'reels'; onHidden?: () => void };
+type Props = { placement: 'feed' | 'reels'; onHidden?: () => void; placeholder?: React.ReactNode };
 
 type NativeAdObject = {
   headline?: string;
@@ -16,7 +16,7 @@ type NativeAdObject = {
   destroy?: () => void;
 };
 
-export function AdMobNativeCard({ placement, onHidden }: Props) {
+export function AdMobNativeCard({ placement, onHidden, placeholder = null }: Props) {
   const theme = useTheme();
   const hiddenAds = useAdStore((state) => state.hiddenAds);
   const adsRemoved = useAdStore((state) => state.adsRemoved);
@@ -61,7 +61,7 @@ export function AdMobNativeCard({ placement, onHidden }: Props) {
 
   if (adsRemoved || isPremium || closed || hiddenAds.includes(unitId) || failed || !nativeAd ||
       !NativeAdView || !NativeAsset || !NativeMediaView || !NativeAssetType) {
-    return null;
+    return placeholder;
   }
 
   const close = () => {

@@ -21,33 +21,36 @@ import expo.modules.kotlin.views.ExpoView
 import expo.modules.kotlin.viewevent.EventDispatcher
 
 class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+  override val shouldUseAndroidLayout = true
+  private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
   var accountId: String = ""
     set(value) { field = value; maybeLoad() }
   var placementId: Long = 0L
     set(value) { field = value; maybeLoad() }
 
   private val title = TextView(context).apply {
-    textSize = 15f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD)
+    maxLines = 1; textSize = 15f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD)
   }
-  private val advertiser = TextView(context).apply { textSize = 11f; setTextColor(Color.LTGRAY) }
-  private val description = TextView(context).apply { textSize = 13f; setTextColor(Color.LTGRAY) }
+  private val advertiser = TextView(context).apply { maxLines = 1; textSize = 11f; setTextColor(Color.LTGRAY) }
+  private val description = TextView(context).apply { maxLines = 2; textSize = 13f; setTextColor(Color.LTGRAY) }
   private val media = FrameLayout(context)
   private val adChoice = FrameLayout(context)
   private val cta = Button(context).apply { isAllCaps = false }
   private val content = LinearLayout(context).apply {
     orientation = LinearLayout.VERTICAL
-    setPadding(14)
+    setPadding(dp(12))
     setBackgroundColor(Color.rgb(25, 25, 25))
     addView(LinearLayout(context).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
       addView(TextView(context).apply { text = "Sponsored · Ad"; textSize = 11f; setTextColor(Color.LTGRAY) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-      addView(adChoice, LinearLayout.LayoutParams(32, 24))
+      addView(adChoice, LinearLayout.LayoutParams(dp(32), dp(24)))
     })
     addView(title)
     addView(advertiser)
     addView(description)
-    addView(media, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 360).apply { topMargin = 10 })
+    addView(media, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = 10 })
     addView(cta, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8; gravity = Gravity.END })
   }
 
@@ -57,11 +60,11 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
   private var requested = false
 
   init {
-    addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
   }
 
   private fun maybeLoad() {
-    if (requested || accountId.isBlank() || placementId <= 0L) return
+    if (!isAttachedToWindow || requested || accountId.isBlank() || placementId <= 0L) return
     requested = true
     if (initialized) loadAd() else initialize()
   }
@@ -70,8 +73,10 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
     if (initializing) return
     initializing = true
     post {
-      InMobiSdkInitializer.initialize(context.applicationContext, accountId) { error ->
+      if (!isAttachedToWindow) { initializing = false; return@post }
+      InMobiSdkInitializer.initialize(context.applicationContext, accountId) ready@{ error ->
         initializing = false
+        if (!isAttachedToWindow) return@ready
         if (error != null) {
           requested = false
           emit("onAdFailed", mapOf("message" to error.toString()))
@@ -87,18 +92,18 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
     if (!initialized || nativeAd != null) return
     val ad = InMobiNative(context, placementId, object : NativeAdEventListener() {
       override fun onAdLoadSucceeded(ad: InMobiNative, info: AdMetaInfo) {
-        nativeAd = ad
-        title.text = ad.adTitle ?: ""
-        advertiser.text = ad.advertiserName ?: "Advertiser"
-        description.text = ad.adDescription ?: ""
-        cta.text = ad.ctaText ?: "Learn more"
+        if (nativeAd !== ad) return
+        title.text = ad.getAdTitle() ?: ""
+        advertiser.text = ad.getAdvertiserName() ?: "Advertiser"
+        description.text = ad.getAdDescription() ?: ""
+        cta.text = ad.getCtaText() ?: "Learn more"
         adChoice.removeAllViews()
-        ad.adChoiceIcon?.let { choice ->
+        ad.getAdChoiceIcon()?.let { choice ->
           (choice.parent as? ViewGroup)?.removeView(choice)
           adChoice.addView(choice, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         media.removeAllViews()
-        ad.mediaView?.let { view ->
+        ad.getMediaView()?.let { view ->
           (view.parent as? ViewGroup)?.removeView(view)
           media.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
@@ -106,15 +111,17 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
           .setTitleView(title)
           .setDescriptionView(description)
           .setCTAView(cta)
-          .setExtraViews(listOf(advertiser))
+          .setAdvertiserView(advertiser)
           .build()
         ad.registerViewForTracking(tracking)
-        emit("onAdLoaded", mapOf("title" to (ad.adTitle ?: ""), "advertiser" to (ad.advertiserName ?: ""), "description" to (ad.adDescription ?: "")))
+        emit("onAdLoaded", mapOf("title" to (ad.getAdTitle() ?: ""), "advertiser" to (ad.getAdvertiserName() ?: ""), "description" to (ad.getAdDescription() ?: "")))
       }
       override fun onAdLoadFailed(ad: InMobiNative, status: InMobiAdRequestStatus) {
+        if (nativeAd !== ad) return
         nativeAd = null
+        ad.destroy()
         requested = false
-        emit("onAdFailed", mapOf("message" to status.message))
+        emit("onAdFailed", mapOf("message" to status.message.orEmpty()))
       }
       override fun onAdImpression(ad: InMobiNative) { emit("onAdImpression", emptyMap<String, Any>()) }
       override fun onAdClicked(ad: InMobiNative) { emit("onAdClicked", emptyMap<String, Any>()) }
@@ -143,8 +150,11 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
   }
 
   override fun onDetachedFromWindow() {
-    nativeAd?.destroy()
+    val oldAd = nativeAd
     nativeAd = null
+    oldAd?.destroy()
+    media.removeAllViews()
+    adChoice.removeAllViews()
     requested = false
     super.onDetachedFromWindow()
   }
@@ -170,12 +180,14 @@ private object InMobiSdkInitializer {
     }
     initializingAccountId = accountId
     waiting.add(callback)
-    InMobiSdk.init(context, accountId, null, SdkInitializationListener { error ->
-      if (error == null) initializedAccountId = accountId
-      initializingAccountId = null
-      val callbacks = waiting.toList()
-      waiting.clear()
-      callbacks.forEach { it(error) }
+    InMobiSdk.init(context, accountId, null, object : SdkInitializationListener {
+      override fun onInitializationComplete(error: Error?) {
+        if (error == null) initializedAccountId = accountId
+        initializingAccountId = null
+        val callbacks = waiting.toList()
+        waiting.clear()
+        callbacks.forEach { it(error) }
+      }
     })
   }
 }

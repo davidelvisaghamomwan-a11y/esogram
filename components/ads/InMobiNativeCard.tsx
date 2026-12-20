@@ -2,47 +2,61 @@ import { useEffect, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { InMobiNativeAd, isInMobiNativeAvailable } from '@esogram/inmobi';
 import { initializeMobileAds } from '@/lib/ads/mobileAds';
+import { useAdStore } from '@/store/adStore';
+import { AD_UNITS } from '@/config/ads';
 import { AdMobNativeCard } from './AdMobNativeCard';
 
 const INMOBI_ACCOUNT_ID = '68186f3734764728a496310f21827591';
 const INMOBI_NATIVE_PLACEMENT_ID = 10000937021;
 
-type Props = { placement: 'feed' | 'reels'; onHidden?: () => void };
+type Props = { placement: 'feed' | 'reels'; onHidden?: () => void; placeholder?: React.ReactNode };
 
 /** Direct InMobi native placement on Android; AdMob remains the fallback and iOS provider. */
-export function InMobiNativeCard({ placement, onHidden }: Props) {
-  const [fallback, setFallback] = useState(Platform.OS !== 'android');
+export function InMobiNativeCard({ placement, onHidden, placeholder = null }: Props) {
+  const unit = placement === 'feed' ? AD_UNITS.nativeFeed : AD_UNITS.nativeReels;
+  const disabled = useAdStore(s => s.adsRemoved || s.isPremium || s.hiddenAds.includes(unit));
+  const [closed, setClosed] = useState(false);
+  const [fallback, setFallback] = useState(Platform.OS !== 'android' || !isInMobiNativeAvailable());
   const [loaded, setLoaded] = useState(false);
-  const [consentReady, setConsentReady] = useState(Platform.OS !== 'android');
+  const [allowed, setAllowed] = useState(false);
 
   useEffect(() => {
-    if (Platform.OS === 'android' && !isInMobiNativeAvailable()) {
-      setFallback(true);
-      return;
-    }
-    if (Platform.OS === 'android') {
-      let active = true;
-      void initializeMobileAds().then((allowed) => { if (active) setConsentReady(allowed); });
-      return () => { active = false; };
-    }
-    return undefined;
-  }, []);
+    if (disabled || closed) return;
+    let active = true;
+    void initializeMobileAds().then(ready => { if (active) setAllowed(ready); });
+    return () => { active = false; };
+  }, [disabled, closed]);
 
-  if (fallback) return <AdMobNativeCard placement={placement} onHidden={onHidden} />;
-  if (!consentReady) return null;
+  useEffect(() => {
+    if (!allowed || disabled || closed || loaded || fallback) return;
+    const timer = setTimeout(() => setFallback(true), 15000);
+    return () => clearTimeout(timer);
+  }, [allowed, disabled, closed, loaded, fallback]);
+
+  if (disabled || closed || !allowed) return placeholder;
+  const hide = () => {
+    setClosed(true);
+    onHidden?.();
+  };
+  if (fallback) return <AdMobNativeCard placement={placement} onHidden={hide} placeholder={placeholder} />;
 
   return (
-    <View style={{ width: '100%', minHeight: loaded ? 240 : 0, overflow: 'hidden', borderRadius: 14 }}>
-      <InMobiNativeAd
-        accountId={INMOBI_ACCOUNT_ID}
-        placementId={INMOBI_NATIVE_PLACEMENT_ID}
-        style={{ width: '100%' }}
-        onAdLoaded={() => setLoaded(true)}
-        onAdFailed={() => setFallback(true)}
-      />
-      <Pressable onPress={onHidden} accessibilityRole="button" accessibilityLabel={`Hide ${placement} advertisement`} style={{ position: 'absolute', top: 6, right: 6, zIndex: 2, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12, backgroundColor: '#555' }}>
-        <Text style={{ color: '#fff', fontSize: 14 }}>×</Text>
-      </Pressable>
+    <View style={{ width: '100%', overflow: 'hidden', borderRadius: 14 }}>
+      {!loaded && placeholder}
+      <View style={loaded ? undefined : { position: 'absolute', width: '100%', opacity: 0 }} pointerEvents={loaded ? 'auto' : 'none'}>
+        <InMobiNativeAd
+          accountId={INMOBI_ACCOUNT_ID}
+          placementId={INMOBI_NATIVE_PLACEMENT_ID}
+          style={{ width: '100%', height: 320 }}
+          onAdLoaded={() => setLoaded(true)}
+          onAdFailed={() => setFallback(true)}
+        />
+      </View>
+      {loaded && (
+        <Pressable onPress={hide} accessibilityRole="button" accessibilityLabel={`Hide ${placement} advertisement`} style={{ position: 'absolute', top: 4, right: 54, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: '#555' }}>
+          <Text style={{ color: '#fff', fontSize: 14 }}>×</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
