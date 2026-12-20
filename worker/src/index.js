@@ -6036,7 +6036,7 @@ async function moderationSupportInbox(request, env) {
 
 async function updateSupportTicket(request, env, params) {
   const moderator = await requireModerator(request, env);
-  const ticket = await one(env, 'SELECT id, status FROM support_reports WHERE id = ?', params.id);
+  const ticket = await one(env, 'SELECT id, user_id, status FROM support_reports WHERE id = ?', params.id);
   if (!ticket) throw new HttpError(404, 'support_not_found', 'Support request not found');
   const body = await request.json().catch(() => ({}));
   const reply = String(body.reply ?? '').trim();
@@ -6053,6 +6053,14 @@ async function updateSupportTicket(request, env, params) {
   }
   if (nextStatus !== ticket.status) {
     await run(env, 'UPDATE support_reports SET status = ? WHERE id = ?', nextStatus, ticket.id);
+  }
+  if (body.reply != null) {
+    await run(env, 'INSERT INTO moderation_audit (id, moderator_id, target_user_id, action, reason, created_at) VALUES (?,?,?,?,?,?)',
+      crypto.randomUUID(), moderator.id, ticket.user_id, 'support_reply', `Replied to support request ${ticket.id}`, timestamp);
+  }
+  if (nextStatus !== ticket.status) {
+    await run(env, 'INSERT INTO moderation_audit (id, moderator_id, target_user_id, action, reason, created_at) VALUES (?,?,?,?,?,?)',
+      crypto.randomUUID(), moderator.id, ticket.user_id, 'support_status_changed', `${ticket.status} → ${nextStatus} · ${ticket.id}`, timestamp);
   }
   return json({ ok: true, id: ticket.id, status: nextStatus, replied: body.reply != null });
 }
