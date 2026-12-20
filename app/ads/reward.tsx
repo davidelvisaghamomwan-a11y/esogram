@@ -10,7 +10,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AD_REWARDS, type AdReward } from '@/config/ads';
+import { AD_REWARDS, AD_UNITS, type AdReward } from '@/config/ads';
 import { RewardedAdModal } from '@/components/ads/RewardedAdModal';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
@@ -33,6 +33,10 @@ export default function RewardScreen() {
   const aiCredits = useAdStore((state) => state.aiCredits);
 
   const start = () => {
+    if (!AD_UNITS[selected.unit]) {
+      useNotificationStore.getState().flash('Rewarded ads are not configured for this app build yet.');
+      return;
+    }
     const allowed = useAdStore.getState().showRewarded(selected);
     if (!allowed) {
       useNotificationStore.getState().flash('Ads are off for this account');
