@@ -90,6 +90,7 @@ Never put a Worker secret in the app: the bundle is public.
 | `DEEPGRAM_API_KEY` | Live speech transcription and live audio translation | Live translation answers `503` |
 | `CREATOR_AD_REVENUE_WEBHOOK_SECRET` | HMAC-SHA256 authentication for finalized ad-network revenue reports sent by the trusted reporting backend | Revenue ingestion rejects requests; do not set until the approved Google reporting pipeline is connected |
 | `CREATOR_AD_REVENUE_SHARE_PERCENT` | Creator share of finalized provider net revenue (default 70%, hard-capped at 90%) | Default 70% applies |
+| `CREATOR_AD_REVENUE_CREDITS_ENABLED` | Explicit release gate for creator cash ledger credits | Credits remain disabled unless exactly `true` |
 
 Google Ad Manager is the reporting platform under evaluation; Ad Manager 360 and Data Transfer are not assumed or approved. Standard Ad Manager Interactive Reports may be the initial route if the account exposes the required creator-attribution dimension and revenue metrics. Keep `CREATOR_AD_REVENUE_CREDITS_ENABLED` unset/false. Do not configure the webhook secret until Google access, a server-side importer, and statement reconciliation have passed. AdMob impression/click analytics and rewarded-ad completions are not creator cash revenue.
 
