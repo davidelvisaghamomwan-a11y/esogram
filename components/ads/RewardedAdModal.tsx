@@ -22,7 +22,6 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
   const insets = useSafeAreaInsets();
   const [status, setStatus] = useState<Status>('loading');
   const [message, setMessage] = useState('Preparing a secure rewarded ad…');
-  const [adUnitId, setAdUnitId] = useState('');
   const [canClose, setCanClose] = useState(false);
   const confetti = useRef(new Animated.Value(0)).current;
   const rewardedRef = useRef(false);
@@ -40,7 +39,6 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
     verifyingRef.current = false;
     setStatus('loading');
     setMessage('Preparing a secure rewarded ad…');
-    setAdUnitId('');
     setCanClose(false);
     confetti.setValue(0);
 
@@ -92,15 +90,6 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
 
       const session = await createAdRewardSession(reward.type);
       if (!active) return;
-      setAdUnitId(session.adUnitId);
-      void recordAdImpression({
-        adUnitId: session.adUnitId,
-        placement: 'ai_studio',
-        type: 'REWARDED',
-        rewardType: reward.type,
-        rewardAmount: reward.amount,
-      });
-
       ad = Rewarded.createForAdRequest(session.adUnitId, {
         serverSideVerificationOptions: {
           userId: session.userId,
@@ -116,6 +105,22 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
       unsubscribers.push(ad.addAdEventListener(events.EARNED_REWARD, () => {
         if (active) void verifyReward(session.id);
       }));
+      if (ads?.AdEventType?.IMPRESSION) {
+        unsubscribers.push(ad.addAdEventListener(ads.AdEventType.IMPRESSION, () => {
+          void recordAdImpression({
+            adUnitId: session.adUnitId,
+            placement: 'ai_studio',
+            type: 'REWARDED',
+            rewardType: reward.type,
+            rewardAmount: reward.amount,
+          });
+        }));
+      }
+      if (ads?.AdEventType?.CLICKED) {
+        unsubscribers.push(ad.addAdEventListener(ads.AdEventType.CLICKED, () => {
+          void recordAdClick({ adUnitId: session.adUnitId, placement: 'ai_studio', type: 'REWARDED' });
+        }));
+      }
       if (ads?.AdEventType?.CLOSED) {
         unsubscribers.push(ad.addAdEventListener(ads.AdEventType.CLOSED, () => {
           if (!active) return;
@@ -180,11 +185,6 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
 
         <View style={[styles.bottom, { paddingBottom: insets.bottom + 16 }]}>
           <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${progress}%` }]} /></View>
-          {adUnitId ? (
-            <Pressable onPress={() => void recordAdClick({ adUnitId, placement: 'ai_studio', type: 'REWARDED' })} accessibilityRole="link" accessibilityLabel="Visit the advertiser">
-              <Text style={styles.learnMore}>Learn more</Text>
-            </Pressable>
-          ) : null}
           {canClose ? (
             <Pressable onPress={onClose} style={styles.doneButton} accessibilityRole="button"><Text style={styles.doneText}>{status === 'granted' ? 'Done' : 'Close'}</Text></Pressable>
           ) : null}
@@ -216,7 +216,6 @@ const styles = StyleSheet.create({
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 20, gap: 12 },
   progressTrack: { height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.25)', overflow: 'hidden' },
   progressFill: { height: 4, backgroundColor: '#FFFFFF' },
-  learnMore: { color: '#FFFFFF', fontSize: 12, fontWeight: '700', textAlign: 'center' },
   doneButton: { backgroundColor: '#FFFFFF', borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
   doneText: { color: '#111111', fontWeight: '800' },
   toast: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(0,0,0,0.85)', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 10 },
