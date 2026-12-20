@@ -674,8 +674,8 @@ function RootNavigator() {
       nativeSplashHidden.current = true;
       NativeSplash.hideAsync().catch(() => {});
     };
-    // Remove the native launch window on the first app frame. Never hold it
-    // for the session, theme or fonts, so a signed-in launch has no splash.
+    // Keep the native launch window visible until every required font is ready;
+    // this prevents system-font flashes and text reflow on the first screen.
     const frame = requestAnimationFrame(hide);
     return () => cancelAnimationFrame(frame);
   }, [instagramFontsLoaded, brandFontReady, iconsReady]);
