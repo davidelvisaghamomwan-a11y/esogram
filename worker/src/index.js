@@ -1721,6 +1721,7 @@ async function health(_request, env) {
       ),
       email_brevo: Boolean(env.BREVO_API_KEY && env.MAIL_FROM),
       email_resend: Boolean(env.RESEND_API_KEY && env.MAIL_FROM),
+      support_email_webhook: Boolean(env.RESEND_WEBHOOK_SECRET),
     },
   });
 }
