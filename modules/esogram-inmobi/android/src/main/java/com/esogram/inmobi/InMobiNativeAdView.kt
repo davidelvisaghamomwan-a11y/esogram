@@ -19,6 +19,8 @@ import com.inmobi.ads.NativeAdEventListener
 import com.inmobi.sdk.SdkInitializationListener
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
+import expo.modules.kotlin.viewevent.EventDispatcher
+import com.inmobi.sdk.InMobiSdk
 
 class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   var accountId: String = ""
