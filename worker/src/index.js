@@ -6595,7 +6595,7 @@ async function supportReport(request, env) {
   const message = String(body.message ?? '').trim();
   if (message.length < 10) throw new HttpError(400, 'message_too_short', 'Describe the problem in at least 10 characters');
   const id = `sr_${crypto.randomUUID()}`;
-  const topic = String(body.topic ?? 'other').replace(/[\\r\\n]+/g, ' ').slice(0, 60);
+  const topic = String(body.topic ?? 'other').replace(/[\r\n]+/g, ' ').slice(0, 60);
   const reportMessage = message.slice(0, 4000);
   const createdAt = now();
   await run(
@@ -6611,7 +6611,7 @@ async function supportReport(request, env) {
   );
 
   const requesterEmail = String(user.email ?? '').trim();
-  const validRequesterEmail = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(requesterEmail) &&
+  const validRequesterEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(requesterEmail) &&
     requesterEmail.length <= 254 ? requesterEmail : '';
   const username = String(user.username ?? user.id).slice(0, 80);
   const displayName = String(user.display_name ?? username).slice(0, 120);
@@ -6631,7 +6631,7 @@ async function supportReport(request, env) {
     screenshotText,
     '',
     reportMessage,
-  ].join('\\n');
+  ].join('\n');
   const supportHtml = `<div style="font-family:Arial,sans-serif;line-height:1.55;color:#222"><h2>New Esogram support request</h2><p><strong>Reference:</strong> ${id}</p><p><strong>Topic:</strong> ${safeTopic}</p><p><strong>User:</strong> ${safeName} (@${safeUsername})</p><p><strong>Email:</strong> ${safeEmail}</p><p><strong>Submitted:</strong> ${createdAt}</p><p>${supportHtmlEscape(screenshotText)}</p><hr/><p style="white-space:pre-wrap">${safeMessage}</p></div>`;
   await run(env, 'INSERT OR REPLACE INTO support_email_notifications (report_id, support_status, requester_status, updated_at) VALUES (?, ?, ?, ?)',
     id, 'pending', validRequesterEmail && validRequesterEmail.toLowerCase() !== SUPPORT_TEAM_EMAIL ? 'pending' : 'skipped', createdAt);
@@ -6661,7 +6661,7 @@ async function supportReport(request, env) {
       requesterEmailId = await sendResendSupportEmail(env, {
         to: validRequesterEmail,
         subject: 'We received your Esogram support request',
-        text: `Hello ${displayName},\\n\\nWe received your support request (${id}). Our support team will review it. You do not need to submit it again.\\n\\nEsogram Support`,
+        text: `Hello ${displayName},\n\nWe received your support request (${id}). Our support team will review it. You do not need to submit it again.\n\nEsogram Support`,
         html: `<div style="font-family:Arial,sans-serif;line-height:1.55;color:#222"><p>Hello ${safeName},</p><p>We received your Esogram support request.</p><p><strong>Reference:</strong> ${id}</p><p>Our support team will review it. You do not need to submit it again.</p><p>Esogram Support</p></div>`,
         idempotencyKey: `esogram-support-receipt-${id}`,
       });
