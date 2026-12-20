@@ -91,7 +91,7 @@ Never put a Worker secret in the app: the bundle is public.
 | `CREATOR_AD_REVENUE_WEBHOOK_SECRET` | HMAC-SHA256 authentication for finalized ad-network revenue reports sent by the trusted reporting backend | Revenue ingestion rejects requests; do not set until the approved Google reporting pipeline is connected |
 | `CREATOR_AD_REVENUE_SHARE_PERCENT` | Creator share of finalized provider net revenue (default 70%, hard-capped at 90%) | Default 70% applies |
 
-Google Ad Manager 360 is the selected provider, but it is not connected by these Worker secrets alone. The reporting backend still needs an approved Ad Manager 360 network, report access, and a server-side import process. See `docs/google-ad-manager-360-setup.md`. AdMob impression/click analytics and rewarded-ad completions are not creator cash revenue.
+Google Ad Manager is the reporting platform under evaluation; Ad Manager 360 and Data Transfer are not assumed or approved. Standard Ad Manager Interactive Reports may be the initial route if the account exposes the required creator-attribution dimension and revenue metrics. Keep `CREATOR_AD_REVENUE_CREDITS_ENABLED` unset/false. Do not configure the webhook secret until Google access, a server-side importer, and statement reconciliation have passed. AdMob impression/click analytics and rewarded-ad completions are not creator cash revenue.
 
 `GET /api/health` answers `true` or `false` for most of these, so you can check a
 deployment without signing in.
