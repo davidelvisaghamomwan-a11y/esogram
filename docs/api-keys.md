@@ -103,7 +103,7 @@ or creator cash earnings.
 Stripe Connect creator transfers use the live or test `STRIPE_SECRET_KEY`. Reel gift earnings
 are calculated in USD cents; for EUR-default accounts the Worker fetches the latest ECB
 reference rate and stores the applied rate with each transfer. `CREATOR_EUR_PER_USD` is an
-optional override, and should only be set to a current, verified rate.
+optional override, and should only be set to a current, verified rate. Test and live coin wallets, creator earnings and Connect accounts are stored separately; test purchases never become withdrawable live earnings.
 
 `GET /api/health` answers `true` or `false` for most of these, so you can check a
 deployment without signing in.
