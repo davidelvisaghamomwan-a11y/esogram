@@ -188,6 +188,7 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_live_invites_guest ON live_guest_invites (guest_id, status, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS live_reports (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, reporter_id TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS live_wallets (user_id TEXT PRIMARY KEY, coin_balance INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS coin_wallet_migrations (user_id TEXT PRIMARY KEY, migrated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS live_settings (owner_id TEXT PRIMARY KEY, allow_gifts INTEGER NOT NULL DEFAULT 1, allow_hearts INTEGER NOT NULL DEFAULT 1, allow_comments INTEGER NOT NULL DEFAULT 1, allow_guests INTEGER NOT NULL DEFAULT 1, guest_approval_required INTEGER NOT NULL DEFAULT 1, save_replay_by_default INTEGER NOT NULL DEFAULT 1, show_gift_banner INTEGER NOT NULL DEFAULT 1, heart_sound INTEGER NOT NULL DEFAULT 0, auto_delete_replay_days INTEGER NOT NULL DEFAULT 7, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS live_gifts (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, sender_id TEXT NOT NULL, gift_id TEXT NOT NULL, gift_name TEXT NOT NULL, gift_emoji TEXT NOT NULL, coins INTEGER NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_gifts_live ON live_gifts (live_id, created_at DESC)`,
@@ -5398,9 +5399,9 @@ async function giftSend(request, env) {
   await coinsFor(env, user.id);
   const createdAt = now();
   const debit = await env.DB.prepare(
-    'UPDATE user_coins SET balance = balance - ?, total_spent = total_spent + ?, updated_at = ? WHERE user_id = ? AND balance >= ?'
+    'UPDATE live_wallets SET coin_balance = coin_balance - ?, updated_at = ? WHERE user_id = ? AND coin_balance >= ?'
   )
-    .bind(gift.coins, gift.coins, createdAt, user.id, gift.coins)
+    .bind(gift.coins, createdAt, user.id, gift.coins)
     .run();
   if (!debit.meta?.changes) {
     throw new HttpError(402, 'insufficient_coins', 'You do not have enough coins');
@@ -5413,6 +5414,8 @@ async function giftSend(request, env) {
   if (liveId && receiverId) await coinsFor(env, receiverId);
 
   const statements = [
+    env.DB.prepare('INSERT INTO coin_ledger (id,user_id,delta,reason,reference_id,created_at) VALUES (?,?,?,?,?,?)')
+      .bind(crypto.randomUUID(), user.id, -gift.coins, 'gift_send', `gift-send:${id}`, createdAt),
     env.DB.prepare(`INSERT INTO gift_sends
       (id, sender_id, receiver_id, receiver_username, gift_id, gift_name, gift_emoji, coins, thread_id, live_id, post_id, message, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?)`)
@@ -5437,8 +5440,11 @@ async function giftSend(request, env) {
     ).bind(id, liveId, user.id, giftId, gift.name, gift.emoji, gift.coins, createdAt));
     if (receiverId && hostShare > 0) {
       statements.push(env.DB.prepare(
-        'UPDATE user_coins SET balance = balance + ?, total_earned = total_earned + ?, updated_at = ? WHERE user_id = ?'
-      ).bind(hostShare, hostShare, createdAt, receiverId));
+        'UPDATE live_wallets SET coin_balance = coin_balance + ?, updated_at = ? WHERE user_id = ?'
+      ).bind(hostShare, createdAt, receiverId));
+      statements.push(env.DB.prepare(
+        'INSERT INTO coin_ledger (id,user_id,delta,reason,reference_id,created_at) VALUES (?,?,?,?,?,?)'
+      ).bind(crypto.randomUUID(), receiverId, hostShare, 'live_gift_earning', `live-gift:${id}`, createdAt));
     }
   }
 
@@ -5448,13 +5454,13 @@ async function giftSend(request, env) {
     // The coin debit happened before the write batch; restore it if any gift or
     // creator-ledger write fails so the sender never pays for a missing gift.
     await run(env,
-      'UPDATE user_coins SET balance = balance + ?, total_spent = MAX(0, total_spent - ?), updated_at = ? WHERE user_id = ?',
-      gift.coins, gift.coins, now(), user.id
+      'UPDATE live_wallets SET coin_balance = coin_balance + ?, updated_at = ? WHERE user_id = ?',
+      gift.coins, now(), user.id
     );
     throw error;
   }
 
-  const wallet = await one(env, 'SELECT balance FROM user_coins WHERE user_id = ?', user.id);
+  const wallet = await coinsFor(env, user.id);
   return json(
     {
       gift: {
@@ -7444,13 +7450,33 @@ async function adSettingsFor(env, userId) {
 }
 
 async function coinsFor(env, userId) {
-  await run(
-    env,
-    'INSERT OR IGNORE INTO user_coins (user_id, balance, total_earned, total_spent, updated_at) VALUES (?,0,0,0,?)',
-    userId,
-    now()
-  );
-  return one(env, 'SELECT * FROM user_coins WHERE user_id = ?', userId);
+  const timestamp = now();
+  await run(env, 'INSERT OR IGNORE INTO user_coins (user_id,balance,total_earned,total_spent,updated_at) VALUES (?,0,0,0,?)', userId, timestamp);
+  await run(env, 'INSERT OR IGNORE INTO live_wallets (user_id,coin_balance,updated_at) VALUES (?,0,?)', userId, timestamp);
+  const migrated = await one(env, 'SELECT user_id FROM coin_wallet_migrations WHERE user_id = ?', userId);
+  if (!migrated) {
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE live_wallets SET coin_balance=coin_balance+
+        (SELECT balance FROM user_coins WHERE user_id=?),updated_at=?
+        WHERE user_id=? AND NOT EXISTS(SELECT 1 FROM coin_wallet_migrations WHERE user_id=?)`)
+        .bind(userId,timestamp,userId,userId),
+      env.DB.prepare(`INSERT OR IGNORE INTO coin_ledger(id,user_id,delta,reason,reference_id,created_at)
+        SELECT ?,user_id,balance,'legacy_wallet_migration',?,? FROM user_coins
+        WHERE user_id=? AND balance>0 AND NOT EXISTS(SELECT 1 FROM coin_wallet_migrations WHERE user_id=?)`)
+        .bind(crypto.randomUUID(),`legacy-wallet-migration:${userId}`,timestamp,userId,userId),
+      env.DB.prepare(`UPDATE user_coins SET balance=0,updated_at=?
+        WHERE user_id=? AND NOT EXISTS(SELECT 1 FROM coin_wallet_migrations WHERE user_id=?)`)
+        .bind(timestamp,userId,userId),
+      env.DB.prepare('INSERT OR IGNORE INTO coin_wallet_migrations(user_id,migrated_at) VALUES(?,?)')
+        .bind(userId,timestamp),
+    ]);
+  }
+  const wallet = await one(env, 'SELECT coin_balance AS balance FROM live_wallets WHERE user_id = ?', userId);
+  const totals = await one(env,`SELECT
+    COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0) AS total_earned,
+    COALESCE(SUM(CASE WHEN delta<0 THEN -delta ELSE 0 END),0) AS total_spent
+    FROM coin_ledger WHERE user_id=?`,userId);
+  return { balance: Number(wallet?.balance ?? 0), total_earned: Number(totals?.total_earned ?? 0), total_spent: Number(totals?.total_spent ?? 0) };
 }
 
 async function adCreditsFor(env, userId) {
