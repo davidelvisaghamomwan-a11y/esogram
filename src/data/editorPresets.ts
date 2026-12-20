@@ -28,6 +28,12 @@ export type FilterPresetDef = {
 /** November 2026 filter list. Saudade, Cafuné and Borogodó are the new presets. */
 export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: 'Normal', tint: 'transparent', opacity: 0 },
+  { name: 'Clarendon', tint: '#B9D4FF', opacity: 0.18, tab: 'Landscape' },
+  { name: 'Juno', tint: '#FFD9A0', opacity: 0.16, tab: 'Portrait' },
+  { name: 'Lark', tint: '#CFF5D8', opacity: 0.14, tab: 'Landscape' },
+  { name: 'Moon', tint: '#D8D8D8', opacity: 0.3, tab: 'Vibe' },
+  { name: 'Gingham', tint: '#FFF2D6', opacity: 0.22, tab: 'Portrait' },
+  { name: 'Valencia', tint: '#FFC9A3', opacity: 0.2, tab: 'Food' },
   { name: 'Saudade', tint: '#5F7CFF', opacity: 0.24, isNew: true, tab: 'Landscape' },
   { name: 'Cafuné', tint: '#FFAE85', opacity: 0.24, isNew: true, tab: 'Portrait' },
   { name: 'Borogodó', tint: '#FF5FA8', opacity: 0.2, isNew: true, tab: 'Vibe' },

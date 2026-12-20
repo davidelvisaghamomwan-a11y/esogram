@@ -129,7 +129,7 @@ export function openCreateStoryFlow(
 export function openCreatePostEditor(assets: MediaAsset[], options: { replace?: boolean } = {}): boolean {
   if (!assets.length || !guardRestrictedAction('post')) return false;
   editorHandoff = {
-    assets, type: assets[0].type === 'video' ? 'reel' : 'post',
+    assets, type: assets.some((asset) => asset.type === 'photo') ? 'post' : 'reel',
     storyMode: false, audience: 'EVERYONE', audio: createAudioPreset,
   };
   if (options.replace) router.replace('/create-flow/editor' as Href);
@@ -147,6 +147,7 @@ export function resumeSharedEditorDraft(draft: SharedEditorDraft, options: { rep
       width: clip.width ?? 0, height: clip.height ?? 0, trim: { start: clip.start, end: clip.end },
     })),
     storyMode: draft.storyMode,
+    type: draft.postMode ? 'post' : undefined,
     speed: draft.speed,
     audience: draft.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
   };
@@ -176,7 +177,7 @@ function routeTo(name: string, params: unknown, replace: boolean): void {
       : null;
     editorHandoff = {
       assets,
-      type: assets[0]?.type === 'photo' ? 'post' : 'reel',
+      type: assets.some((asset) => asset.type === 'photo') ? 'post' : 'reel',
       speed: typeof record.speed === 'number' ? record.speed : undefined,
       storyMode,
       audience: record.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',

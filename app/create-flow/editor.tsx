@@ -21,7 +21,7 @@ export default function CreateFlowEditorRoute() {
     // Videos (a reel) or one photo (a photo post) both start the timeline.
     const picked = handoff.assets ?? [];
     if (picked.length > 0) {
-      const type = picked[0].type === 'photo' ? 'post' : 'reel';
+      const type = handoff.type === 'post' || picked.some((asset) => asset.type === 'photo') ? 'post' : 'reel';
       useEditorStore.getState().initEditor(picked, type, { speed: handoff.speed ?? 1 });
     }
   }
@@ -49,6 +49,7 @@ export default function CreateFlowEditorRoute() {
             draft={handoff.draft}
             initialSpeed={speed}
             storyMode={handoff.storyMode === true}
+            postMode={handoff.type === 'post' && handoff.storyMode !== true}
             initialAudience={handoff.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE'}
             initialAudio={handoff.audio ?? null}
             onClose={close}

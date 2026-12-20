@@ -11,6 +11,7 @@ import { toImageSource, type FeedPost, type PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { PostVideoPlayer } from './PostVideoPlayer';
 import { FeedPhoto } from './FeedPhoto';
+import { PostAudioRow } from './PostAudioRow';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
@@ -126,6 +127,10 @@ export function PostCarousel({
           );
         })}
       </ScrollView>
+
+      {audio && media[page]?.type === 'image' ? (
+        <PostAudioRow audio={audio} active={active} playable overlay sharedMute={media.some((item) => item.type === 'video')} />
+      ) : null}
 
       {media.length > 1 ? (
         <View style={[styles.badge, { backgroundColor: theme.scrim }]} pointerEvents="none">

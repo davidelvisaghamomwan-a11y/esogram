@@ -53,6 +53,15 @@ test('camera photo without a direct flag and audio presets still reach the share
   assert.deepEqual(calls, []);
 });
 
+test('mixed selections and video-first Posts retain their order and Post mode', () => {
+  const mixed = [video, photo('two')];
+  nav.openCreatePostEditor(mixed);
+  assert.deepEqual(nav.peekEditorHandoff().assets, mixed);
+  assert.equal(nav.peekEditorHandoff().type, 'post');
+  nav.createRouterNavigation().navigate('Editor', { assets: mixed, type: 'post' });
+  assert.deepEqual(nav.peekEditorHandoff().assets, mixed);
+});
+
 test('both photo pickers call the common handoff and the old Reel component is removed', () => {
   assert.match(read('src/screens/PostPicker.tsx'), /openCreatePostEditor\(ordered\.map/);
   assert.match(read('components/media-picker/MediaPickerScreen.tsx'), /openCreatePostEditor\(assets\.map/);

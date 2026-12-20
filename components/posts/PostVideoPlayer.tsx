@@ -147,6 +147,7 @@ export function PostVideoPlayer({
   });
 
   const [audioReady, setAudioReady] = useState(false);
+  const audioSelection = useRef<string | null>(null);
   // Only used when Auto-play is off: the first tap starts this card.
   const [startedByUser, setStartedByUser] = useState(false);
   const [showTags, setShowTags] = useState(false);
@@ -172,6 +173,9 @@ export function PostVideoPlayer({
   }, [active, isPlaying, postId]);
   const { status: audioStatus } = useEvent(audioPlayer, 'statusChange', {
     status: audioPlayer.status,
+  });
+  const { currentTime: audioTime } = useEvent(audioPlayer, 'timeUpdate', {
+    currentTime: 0, currentLiveTimestamp: null, currentOffsetFromLive: null, bufferedPosition: 0,
   });
   // The player reports every 250ms, so the bar and the clock move smoothly.
   const { currentTime, bufferedPosition } = useEvent(player, 'timeUpdate', {
@@ -230,6 +234,7 @@ export function PostVideoPlayer({
     const url = getTrackStreamUrl(audio.id);
     if (!url) return;
     try {
+      audioSelection.current = null;
       audioPlayer.replace({ uri: url });
     } catch {
       // A missing soundtrack must never stop the video.
@@ -240,6 +245,27 @@ export function PostVideoPlayer({
     if (!audio?.id) return;
     setAudioReady(audioStatus === 'readyToPlay');
   }, [audio?.id, audioStatus]);
+
+  // The editor stores the selected music segment separately from the video.
+  useEffect(() => {
+    if (!audioReady) return;
+    try {
+      const selection = JSON.stringify([audio?.id, audio?.startTime, audio?.duration]);
+      if (audioSelection.current === selection) return;
+      const start = Math.max(0, Number(audio?.startTime) || 0);
+      audioPlayer.loop = !(audio?.duration && audio.duration > 0);
+      audioPlayer.timeUpdateEventInterval = 0.25;
+      audioPlayer.currentTime = start;
+      audioSelection.current = selection;
+    } catch { /* A released player is already stopping. */ }
+  }, [audio?.duration, audio?.id, audio?.startTime, audioPlayer, audioReady]);
+
+  useEffect(() => {
+    const start = Math.max(0, Number(audio?.startTime) || 0);
+    const duration = Number(audio?.duration) || 0;
+    if (!audioReady || !active || duration <= 0 || audioTime < start + duration - 0.02) return;
+    try { audioPlayer.currentTime = start; } catch { /* The player may have been released. */ }
+  }, [active, audio?.duration, audio?.startTime, audioPlayer, audioReady, audioTime]);
 
   /**
    * Autoplay ON: play when visible, muted. Autoplay OFF: wait for a tap, and do

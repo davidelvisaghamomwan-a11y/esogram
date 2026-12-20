@@ -19,6 +19,7 @@ import { PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import type { PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
 
 type Props = {
   audio: PostAudio;
@@ -28,13 +29,18 @@ type Props = {
   playable: boolean;
   /** Draw the controls over the photo instead of a row under the post. */
   overlay?: boolean;
+  /** Mixed carousels share their mute setting with the video slides. */
+  sharedMute?: boolean;
 };
 
-export function PostAudioRow({ audio, active, playable, overlay = false }: Props) {
+export function PostAudioRow({ audio, active, playable, overlay = false, sharedMute = false }: Props) {
   const theme = useTheme();
   const profileViewer = useProfileViewer();
   // A photo post made with Sound off starts silent; the music label stays visible.
   const [muted, setMuted] = useState(Boolean(audio.musicMuted));
+  const globalMuted = useFeedVideoStore((state) => state.isMutedGlobal);
+  const toggleGlobalMute = useFeedVideoStore((state) => state.toggleMute);
+  const effectiveMuted = sharedMute ? globalMuted || Boolean(audio.musicMuted) : muted;
   const [failed, setFailed] = useState(false);
   const [progress, setProgress] = useState(0);
   const startTime = Math.max(0, Number(audio.startTime ?? 0) || 0);
@@ -77,11 +83,11 @@ export function PostAudioRow({ audio, active, playable, overlay = false }: Props
   useEffect(() => {
     try {
       player.volume = clampVolume(audio.musicVolume);
-      player.muted = muted;
+      player.muted = effectiveMuted;
     } catch {
       // The player can be gone during a route change.
     }
-  }, [audio.musicVolume, muted, player]);
+  }, [audio.musicVolume, effectiveMuted, player]);
 
   // Stop the outgoing media before the next card starts or Expo releases it.
   useLayoutEffect(() => {
@@ -96,7 +102,7 @@ export function PostAudioRow({ audio, active, playable, overlay = false }: Props
   useEffect(() => {
     if (!playable) return;
     try {
-      player.muted = muted;
+      player.muted = effectiveMuted;
       if (active && !failed && status !== 'error') {
         if (startTime > 0 && Math.abs(player.currentTime - startTime) > 0.25) {
           player.currentTime = startTime;
@@ -108,7 +114,7 @@ export function PostAudioRow({ audio, active, playable, overlay = false }: Props
     } catch {
       // The player can be gone during a route change; nothing to stop.
     }
-  }, [active, failed, muted, playable, player, startTime, status]);
+  }, [active, failed, effectiveMuted, playable, player, startTime, status]);
 
   // Keep the selected clip inside [startTime, startTime + duration], loop it,
   // and move the progress bar at the same length.
@@ -162,12 +168,12 @@ export function PostAudioRow({ audio, active, playable, overlay = false }: Props
   return (
     <>
       <Pressable
-        onPress={() => setMuted((value) => !value)}
+        onPress={() => sharedMute ? toggleGlobalMute() : setMuted((value) => !value)}
         style={[styles.muteButton, overlay ? styles.muteOverlay : null]}
         accessibilityRole="button"
-        accessibilityLabel={muted ? `Unmute ${audio.name}` : `Mute ${audio.name}`}>
+        accessibilityLabel={effectiveMuted ? `Unmute ${audio.name}` : `Mute ${audio.name}`}>
         <Ionicons
-          name={muted || failed ? 'volume-mute' : 'volume-high'}
+          name={effectiveMuted || failed ? 'volume-mute' : 'volume-high'}
           size={18}
           color="#FFFFFF"
         />

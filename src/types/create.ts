@@ -26,6 +26,11 @@ export type MediaAsset = {
   thumbnail?: string | null;
   /** "Trim on Import": only this source range enters the timeline. */
   trim?: ImportTrim;
+  /** Edits applied in the picker before entering the editor. */
+  initialPhotoRatio?: 'original' | '1:1' | '4:5' | '9:16';
+  initialFilter?: FilterName;
+  initialMuted?: boolean;
+  initialSpeed?: number;
   /** Captured with the LOG video mode in the camera. */
   isLog?: boolean;
 };
@@ -40,6 +45,9 @@ export type EditorClip = {
   type: MediaKind;
   /** Full length of the source file in seconds. */
   sourceDuration: number;
+  /** Picker chose to mute this video slide. */
+  initialMuted?: boolean;
+  initialSpeed?: number;
   /** Natural size of the source file in pixels, when known. */
   width?: number;
   height?: number;
@@ -159,7 +167,8 @@ export type FilterName =
   | 'Borogodó'
   | 'Paris'
   | 'Los Angeles'
-  | 'Oslo';
+  | 'Oslo'
+  | 'Clarendon' | 'Juno' | 'Lark' | 'Moon' | 'Gingham' | 'Valencia';
 
 export type EffectName = 'Normal' | '4K' | '8K' | 'Blur' | 'Zoom' | 'Shake' | 'Glitch';
 

@@ -132,4 +132,18 @@ test('adding and removing slides keeps the surviving photo overlays on their ori
   ], 'reel');
   store.getState().addText({ text: 'Only on A', font: 'Classic', color: '#ffffff', background: false }, 'slide');
   assert.deepEqual(store.getState().texts.map(({ start, end }) => ({ start, end })), [{ start: 0, end: 4 }]);
+
+  store.getState().initEditor([photo('mixed-photo')], 'post');
+  store.getState().appendMedia([{ ...photo('mixed-video'), type: 'video', duration: 10,
+    trim: { start: 2, end: 8 }, initialSpeed: 2, initialMuted: true }], { allowMixed: true });
+  const mixed = store.getState();
+  assert.deepEqual(mixed.clips.map(({ type }) => type), ['photo', 'video']);
+  assert.equal(mixed.clips[1].initialMuted, true);
+  assert.equal(mod.exports.clipOutputDuration(mixed.clips[1], 1), 3);
+  assert.deepEqual(mod.exports.sourceAtTimeline(mixed.clips, 4, 1), { index: 1, source: 4 });
+  mixed.addText({ text: 'Video only', font: 'Classic', color: '#ffffff', background: false }, 'slide');
+  assert.deepEqual(store.getState().texts.map(({ start, end }) => ({ start, end })), [{ start: 3, end: 6 }]);
+  store.getState().discardClip(0);
+  assert.equal(store.getState().createType, 'post');
+  assert.deepEqual(store.getState().texts.map(({ start, end }) => ({ start, end })), [{ start: 0, end: 3 }]);
 });
