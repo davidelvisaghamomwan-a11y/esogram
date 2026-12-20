@@ -1,3 +1,4 @@
+import { ensurePostAudio } from './post-audio.js';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
@@ -301,7 +302,7 @@ async function initializeSchema(env) {
   // A mature database already has most columns. Read their names in one D1
   // round trip, avoiding dozens of failed ALTER requests on every cold start.
   // If introspection fails, run the original migration statements instead.
-  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens'];
+  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration'];
   const knownColumns = new Map();
   try {
     const results = await env.DB.batch(tables.map((table) => env.DB.prepare(`PRAGMA table_info(${table})`)));
@@ -376,6 +377,7 @@ async function initializeSchema(env) {
   // Photo music: where the selected clip starts and how long it plays (15 s at most).
   await addColumn('ALTER TABLE posts ADD COLUMN audio_start_at REAL NOT NULL DEFAULT 0');
   await addColumn('ALTER TABLE posts ADD COLUMN audio_duration REAL');
+  if (!knownColumns.has('post_audio_migration')) await ensurePostAudio(env);
   // Editor mix: how loud the clip's own sound and the added music play.
   await addColumn('ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1');
   await addColumn('ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1');
@@ -1687,6 +1689,9 @@ async function notify(request, env, userId, actorId, type, postId = null, extra 
  * adding a secret to confirm it reached the Worker.
  */
 async function health(_request, env) {
+  if (new URL(_request.url).searchParams.get('migration') === 'post-audio') {
+    return json(await one(env, 'SELECT pending - remaining AS backfilled, remaining FROM post_audio_migration WHERE version = 1'));
+  }
   return json({
     ok: true,
     service: 'esogram-api',
@@ -3336,8 +3341,11 @@ async function createPost(request, env) {
   // Phase 2 editor data (drawing, filter, cover text, ...) is kept with the post.
   const editorDataJson = serializeEditorData(body.editor_data ?? body.editorData);
   const timestamp = now();
-  // One audio row per audio_id: metadata for the audio page and the owner for reports.
-  const audioStatement = audioTrackId
+  // One audio row per new sound or catalogue track. A reused original sound
+  // already has its row (or resolves from the creator's post), so the first
+  // creator stays the owner.
+  const createsOriginalAudio = mediaType === 'video' && !requestedAudioId;
+  const audioStatement = audioTrackId && (!audioOriginal || createsOriginalAudio)
     ? env.DB.prepare(
         `INSERT OR IGNORE INTO audios (id, owner_id, title, artist, artwork_url, is_original, source_post_id, source_key, duration, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?)`,
@@ -8954,6 +8962,46 @@ async function listReels(request, env) {
   });
 }
 
+async function getPostAudio(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const binds = postSelectParams(viewer?.id);
+  const [track, reels, count] = await Promise.all([
+    one(env, `${POST_SELECT} AND p.audio_track_id = ? ORDER BY p.created_at DESC LIMIT 1`, ...binds, params.id),
+    all(env, `${REEL_SELECT} AND p.audio_track_id = ? ORDER BY p.created_at DESC LIMIT 100`, ...binds, params.id),
+    one(env, `SELECT COUNT(*) AS count ${VISIBLE_POSTS}
+      AND p.media_type = 'video' AND p.audio_track_id = ?`, ...visiblePostParams(viewer?.id), params.id),
+  ]);
+  if (!track) throw new HttpError(404, 'audio_not_found', 'Audio not found');
+  const original = params.id.startsWith('audio-original-');
+  const reusable = !original || Boolean(await publicAudioSource(env, params.id));
+  return json({
+    name: track.audio_title,
+    artist: track.audio_artist,
+    is_original: original,
+    reusable,
+    count: Number(count?.count ?? 0),
+    reels: reels.map((row) => mapReel(request, row)),
+  });
+}
+
+function publicAudioSource(env, id) {
+  return one(env, `SELECT p.image_key FROM original_audio a JOIN posts p ON p.id = a.source_post_id
+    JOIN users u ON u.id = a.owner_id AND p.user_id = u.id
+    WHERE a.id = ? AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') = 'approved'
+    AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE' AND COALESCE(p.allow_downloads, 1) = 1
+    AND COALESCE(u.is_private, 0) = 0 AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+    AND (COALESCE(u.is_ai, 0) = 0 OR EXISTS (SELECT 1 FROM ai_characters c WHERE c.id=u.id AND c.active=1))`, id);
+}
+
+async function streamOriginalAudio(request, env, params) {
+  const source = await publicAudioSource(env, params.id);
+  if (!source) throw new HttpError(404, 'audio_not_found', 'Audio not found');
+  const response = await serveMedia(request, env, { key: source.image_key });
+  // Recheck the source post on every request, including after a privacy change.
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
+}
+
 async function deleteReel(request, env, params) {
   const user = await requireUser(request, env);
   const row = await one(
@@ -9046,8 +9094,25 @@ async function resolveAudioRow(env, audioId) {
       avatarKey: row.avatar_key ?? null,
     };
   }
-  // Legacy original-audio reels saved no track id: the id names the creator.
+  // Original-audio ids either name the creator (old rows with no track id) or
+  // point at the first post after the legacy audio backfill.
   if (id.startsWith(AUDIO_ORIGINAL_PREFIX)) {
+    const migrated = await one(
+      env,
+      `SELECT p.id, p.user_id, p.image_key, p.created_at, u.username, u.avatar_key
+         FROM posts p JOIN users u ON u.id = p.user_id
+        WHERE p.audio_track_id = ? AND p.deleted_at IS NULL
+        ORDER BY p.created_at ASC LIMIT 1`,
+      id
+    );
+    if (migrated) {
+      return {
+        id, ownerId: migrated.user_id, title: 'Original audio', artist: migrated.username,
+        artworkUrl: null, isOriginal: true, sourcePostId: migrated.id, sourceKey: migrated.image_key,
+        duration: null, createdAt: migrated.created_at ?? null, username: migrated.username,
+        avatarKey: migrated.avatar_key ?? null,
+      };
+    }
     const username = id.slice(AUDIO_ORIGINAL_PREFIX.length);
     const owner = await one(env, 'SELECT id, username, avatar_key FROM users WHERE username = ?', username);
     if (!owner) return null;
@@ -12117,6 +12182,9 @@ const ROUTES = [
   ['DELETE', /^\/api\/audio\/(?<id>[^/]+)\/save$/, saveAudio],
   ['POST', /^\/api\/audio\/(?<id>[^/]+)\/report$/, reportAudio],
   ['GET', /^\/api\/audio\/(?<id>[^/]+)$/, getAudio],
+  ['GET', /^\/api\/reels\/audio\/(?<id>[\w-]+)$/, getPostAudio],
+  ['GET', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)\/stream$/, streamOriginalAudio],
+  ['HEAD', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)\/stream$/, streamOriginalAudio],
   ['GET', /^\/api\/reels$/, listReels],
   ['GET', /^\/api\/reels\/(?<id>[^/]+)\/comments$/, listComments],
   ['POST', /^\/api\/reels\/(?<id>[^/]+)\/comments$/, addComment],

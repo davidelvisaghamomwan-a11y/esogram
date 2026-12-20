@@ -48,15 +48,15 @@ assert.match(info, /otherComments > 0/);
 assert.match(info, /others commented/);
 assert.match(info, /onPress=\{onComments\}/);
 
-/* Pills: music hidden without music, people hidden with no tags. */
-assert.match(info, /hasMusic && audioText \? \(/);
+/* Pills: every reel has an audio id (song or original sound), people hidden with no tags. */
+assert.match(info, /reel\.audio\?\.id && audioText \? \(/);
 assert.match(info, /name="musical-note"/);
 assert.match(info, /onPress=\{onAudio\}/);
 assert.match(info, /taggedPeople\.length > 0 \? \(/);
 assert.match(info, /name="person"/);
 assert.match(info, /taggedPeople\.length === 1 \? 'person' : 'people'/);
 assert.match(info, /onPress=\{onPeople\}/);
-assert.match(info, /reelHasMusic/);
+assert.doesNotMatch(info, /reelHasMusic/, 'original audio also shows the tappable pill');
 assert.match(info, /maxWidth: Math\.max\(180, width - 84\)/);
 
 /* Tagged sheet like photo 1. */

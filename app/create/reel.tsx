@@ -387,6 +387,7 @@ export default function CreateReelScreen() {
           duration,
         },
       ]);
+      if (audioId && music?.id === audioId) useCreateStore.getState().setMusic(music);
       setRecording(false);
     } catch {
       show('Could not open your photos.');
@@ -458,6 +459,7 @@ export default function CreateReelScreen() {
           onCapture={(captured) => {
             setKind('reel');
             setMedia([{ ...captured, duration }]);
+            if (audioId && music?.id === audioId) useCreateStore.getState().setMusic(music);
             setRecording(false);
           }}
         />

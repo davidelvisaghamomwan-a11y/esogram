@@ -17,6 +17,7 @@ export type AiUploadJob = {
   characterId: string;
   characterName: string;
   body: string;
+  soundtrack?: { audioId: string; audioName: string; audioArtist: string };
   scheduledAt: string | null;
   photos: PickedMedia[];
   video: PickedMedia | null;

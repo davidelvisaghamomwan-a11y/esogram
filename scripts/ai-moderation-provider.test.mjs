@@ -61,11 +61,12 @@ try {
     httpMetadata: { contentType: key.endsWith('.jpg') ? 'image/jpeg' : 'video/mp4' },
     arrayBuffer: async () => media.bytes,
   });
+  const editorHelpers = source.slice(source.indexOf('const EDITOR_DATA_LIMIT'), source.indexOf('function parseEditorData('));
   const createStart = source.indexOf('async function createPost(');
   const createEnd = source.indexOf('async function permanentlyDeletePostMedia(', createStart);
   assert.ok(createStart >= 0 && createEnd > createStart);
   const create = new Function('requireUser', 'postHashtags', 'inspectR2Media', 'HttpError',
-    source.slice(createStart, createEnd) + '\nreturn createPost;')(
+    editorHelpers + source.slice(createStart, createEnd) + '\nreturn createPost;')(
     async () => ({ id: 'synthetic-user' }), () => [], inspect, HttpError
   );
   response = { status: 'failure', error: { code: 1, message: 'synthetic-secret' } };
@@ -86,7 +87,7 @@ try {
   };
   const publish = new Function('requireUser', 'postHashtags', 'inspectR2Media', 'HttpError',
     'combineModerationResults', 'now', 'captionMentionTargets', 'saveAiModerationItem', 'postPayload', 'json', 'POST_AUDIENCES',
-    source.slice(createStart, createEnd) + '\nreturn createPost;')(
+    editorHelpers + source.slice(createStart, createEnd) + '\nreturn createPost;')(
     async () => ({ id: 'synthetic-user' }), () => [], inspect, HttpError, combine,
     () => '2026-01-01T00:00:00.000Z', async () => [], async () => null,
     async (_request, _env, id) => ({ id }), (payload, status) => ({ payload, status }),

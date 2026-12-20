@@ -24,7 +24,7 @@ for (const statement of [
   "ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'", 'ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE posts ADD COLUMN allow_downloads INTEGER NOT NULL DEFAULT 1',
   'ALTER TABLE posts ADD COLUMN audio_start_at REAL NOT NULL DEFAULT 0', 'ALTER TABLE posts ADD COLUMN audio_duration REAL',
-  'ALTER TABLE posts ADD COLUMN editor_data TEXT',
+  'ALTER TABLE posts ADD COLUMN editor_data TEXT', 'ALTER TABLE posts ADD COLUMN low_key TEXT',
   'ALTER TABLE post_tags ADD COLUMN tag_time REAL NOT NULL DEFAULT 0', 'ALTER TABLE post_tags ADD COLUMN tag_track TEXT',
   'ALTER TABLE posts ADD COLUMN mime_type TEXT', 'ALTER TABLE posts ADD COLUMN original_bytes INTEGER', 'ALTER TABLE posts ADD COLUMN optimized_bytes INTEGER',
   'ALTER TABLE posts ADD COLUMN original_width INTEGER', 'ALTER TABLE posts ADD COLUMN original_height INTEGER', 'ALTER TABLE posts ADD COLUMN optimized_width INTEGER',

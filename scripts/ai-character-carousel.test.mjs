@@ -22,7 +22,7 @@ db.exec(`
 `);
 const all = async (_env, sql, ...args) => db.prepare(sql).all(...args);
 const mapPosts = new Function('commentsFor', 'all', 'mediaUrl', 'originOf',
-  `return (${source.slice(start, end)})`)(
+  `${source.slice(source.indexOf('function parseEditorData('), start)} return (${source.slice(start, end)})`)(
   async () => new Map(), all,
   (request, key) => key ? `${new URL(request.url).origin}/media/${key}` : null,
   request => new URL(request.url).origin,

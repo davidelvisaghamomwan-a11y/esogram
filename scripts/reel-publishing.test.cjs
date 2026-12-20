@@ -18,6 +18,7 @@ let failUpload = false;
 let generatedPoster = null;
 const picked = { uri: 'local-video', kind: 'video', fileName: 'video.mp4', mimeType: 'video/mp4', width: 720, height: 1280, fileSize: 1024, durationMs: 5000 };
 const mocks = {
+  '@esogram/audio-mixer': {},
   '@/lib/api': { createPost: async (input) => { calls.push(['create', input]); return { row: { id: 'server-id' }, mocked: false }; } },
   '@/lib/media': { DEFAULT_QUALITY: 'balanced', optimizeMedia: async (media) => { calls.push(['optimize', media.uri]); return { media, poster: generatedPoster, metadata: { kind: 'video' } }; } },
   '@/lib/media/postPhoto': { preparePostMedia: async () => picked },

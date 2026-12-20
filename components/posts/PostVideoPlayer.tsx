@@ -221,7 +221,7 @@ export function PostVideoPlayer({
   // on that released object crashes Android when a feed card scrolls away.
   useEffect(() => {
     setAudioReady(false);
-    if (!shouldLoadAudio || !audio?.id) return;
+    if (!shouldLoadAudio || !audio?.id || audio.id.startsWith('audio-original-') || audio.musicVolume === 0) return;
     const url = getTrackStreamUrl(audio.id);
     if (!url) return;
     try {
@@ -229,7 +229,7 @@ export function PostVideoPlayer({
     } catch {
       // A missing soundtrack must never stop the video.
     }
-  }, [audio?.id, audioPlayer, shouldLoadAudio]);
+  }, [audio?.id, audio?.musicVolume, audioPlayer, shouldLoadAudio]);
 
   useEffect(() => {
     if (!audio?.id) return;

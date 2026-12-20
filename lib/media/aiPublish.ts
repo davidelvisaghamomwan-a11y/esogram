@@ -86,6 +86,7 @@ export async function uploadPreparedAiPost(
   input: {
     characterId: string;
     body: string;
+    soundtrack?: { audioId: string; audioName: string; audioArtist: string };
     scheduledAt?: string | null;
     photos?: PickedMedia[];
     video?: PickedMedia | null;
@@ -216,6 +217,7 @@ export async function uploadPreparedAiPost(
   const result = await aiCharacters.publishPrepared({
     characterId: input.characterId,
     body: input.body ?? '',
+    soundtrack: input.soundtrack,
     scheduledAt: input.scheduledAt ?? undefined,
     mediaKeys: prepared.mediaKeys,
     videoKey: prepared.videoKey,

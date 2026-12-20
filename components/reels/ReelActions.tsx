@@ -24,7 +24,6 @@ type Props = {
   onComment: () => void;
   onShare: () => void;
   onSave: () => void;
-  onMore: () => void;
   onAudio: () => void;
   /** Gifts already sent on this reel. */
   gifts: number;
@@ -42,7 +41,6 @@ export function ReelActions({
   onComment,
   onShare,
   onSave,
-  onMore,
   onAudio,
   gifts,
   onGift,
@@ -93,14 +91,6 @@ export function ReelActions({
           size={27}
           color="#FFFFFF"
         />
-      </Pressable>
-
-      <Pressable
-        onPress={onMore}
-        style={styles.item}
-        accessibilityRole="button"
-        accessibilityLabel="More options">
-        <Icon name="more" size={26} color="#FFFFFF" />
       </Pressable>
 
       {/* The gold gift: the bottom of the icon stack, as on Instagram. */}

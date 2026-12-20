@@ -26,7 +26,7 @@ for (const table of ['ai_characters', 'ai_character_instagram_seen']) {
 
 // Older databases get the connection and story columns through the migration.
 const legacy = new DatabaseSync(':memory:');
-legacy.exec('CREATE TABLE users (id TEXT PRIMARY KEY); CREATE TABLE ai_characters (id TEXT PRIMARY KEY); CREATE TABLE ai_character_posts (id TEXT PRIMARY KEY)');
+legacy.exec('CREATE TABLE users (id TEXT PRIMARY KEY); CREATE TABLE ai_characters (id TEXT PRIMARY KEY); CREATE TABLE ai_character_posts (id TEXT PRIMARY KEY); CREATE TABLE ai_character_scheduled_posts (id TEXT PRIMARY KEY)');
 await ensureAiCharacterPhotoColumns({ DB: { prepare: (sql) => ({ run: async () => legacy.exec(sql) }) } });
 const legacyColumns = legacy.prepare('PRAGMA table_info(ai_characters)').all().map((column) => column.name);
 for (const column of ['instagram_username', 'instagram_checked_at', 'instagram_last_error', 'instagram_auto_sync', 'story_post_id', 'instagram_sync_lock', 'instagram_sync_lock_until']) {

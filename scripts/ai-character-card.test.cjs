@@ -28,6 +28,8 @@ const mod = { exports: {} };
 new Function('require', 'module', 'exports', js)((id) => {
   if (id === 'react' || id === 'react/jsx-runtime') return require(id);
   if (id === 'react-native') return native;
+  if (id === '@/components/SmartPressable') return { SmartPressable: native.Pressable };
+  if (id === '@/components/posts/PostHeader') return { PostHeader: host('header') };
   if (id === '@react-navigation/native') return { useIsFocused: () => true };
   if (id === '@/store/feedVideoStore') return { useFeedVideoStore };
   if (id === '@/components/posts/MuteButton') return { MuteButton };
@@ -41,6 +43,11 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === '@/lib/feed') return { setPostLiked: async () => {}, setPostSaved: async () => {} };
   if (id === '@/lib/restrictedActions') return { guardRestrictedAction: () => true };
   if (id === '@/store/feedStore') return { useFeedStore: { getState: () => ({ loadSaved: async () => {} }) } };
+  if (id === '@/lib/profileQueries') return {
+    partialProfileFromAuthor: (profile) => profile,
+    profileRoute: (profile) => `/profile/${encodeURIComponent(profile.username)}`,
+    usePrefetchProfile: () => () => {},
+  };
   throw new Error(`Unexpected import ${id}`);
 }, mod, mod.exports);
 
@@ -59,7 +66,7 @@ const albumHtml = renderToStaticMarkup(React.createElement(mod.exports.AiCharact
 assert.match(albumHtml, /1\/2/);
 assert.doesNotMatch(albumHtml, /Next photo|Previous photo/, 'carousel photos have no arrow buttons');
 const videoHtml = renderToStaticMarkup(React.createElement(mod.exports.AiCharacterPostCard, {
-  post: { ...post, id: 'clip', media_type: 'video', media_url: 'https://example.test/video.mp4' }, author: character,
+  post: { ...post, id: 'clip', audio_id: 'audio-original-clip', audio_name: 'Original audio', audio_artist: 'nova', media_type: 'video', media_url: 'https://example.test/video.mp4' }, author: character,
 }));
 assert.match(videoHtml, /aria-label="Turn sound on"/, 'AI video cards have a sound button');
 // Exercise the real comment button handler for a text-only post.
@@ -73,6 +80,8 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === 'react') return { ...React, useState: initial => [initial, value => updates.push(value)], useRef: initial => ({ current: initial }), useEffect() {} };
   if (id === 'react/jsx-runtime') return { jsx: fakeJsx, jsxs: fakeJsx };
   if (id === 'react-native') return native;
+  if (id === '@/components/SmartPressable') return { SmartPressable: native.Pressable };
+  if (id === '@/components/posts/PostHeader') return { PostHeader: host('header') };
   if (id === '@react-navigation/native') return { useIsFocused: () => true };
   if (id === '@/store/feedVideoStore') return { useFeedVideoStore };
   if (id === '@/components/posts/MuteButton') return { MuteButton: ({ muted, onPress, label }) => ({ type: 'button', props: { accessibilityLabel: label, muted, onClick: onPress } }) };
@@ -86,6 +95,11 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === '@/lib/feed') return { setPostLiked: async (...args) => { requests.push(['like', ...args]); if (failLike) throw Error('offline'); }, setPostSaved: async (...args) => requests.push(['save', ...args]) };
   if (id === '@/lib/restrictedActions') return { guardRestrictedAction: () => true };
   if (id === '@/store/feedStore') return { useFeedStore: { getState: () => ({ loadSaved: async () => {} }) } };
+  if (id === '@/lib/profileQueries') return {
+    partialProfileFromAuthor: (profile) => profile,
+    profileRoute: (profile) => `/profile/${encodeURIComponent(profile.username)}`,
+    usePrefetchProfile: () => () => {},
+  };
   throw new Error(`Unexpected import ${id}`);
 }, simulated, simulated.exports);
 function find(node, label) {
@@ -154,9 +168,12 @@ assert.deepEqual(routes, []);
   await find(album, 'Photo 3 of 5 by Nova. Like photo').props.onPress();
   assert.deepEqual(requests.at(-1), ['like', 'photo', true], 'tapping a carousel photo still likes the post');
   find(photo, 'Comments').props.onPress();
-  find(photo, 'Open nova').props.onPress();
-  const videoPost = { ...post, id: 'clip', media_type: 'video', media_url: 'https://example.test/video.mp4' };
+  const header = collect(photo, node => node.props?.onOpenProfile)[0];
+  assert.equal(header.props.post.author.username, 'nova');
+  header.props.onOpenProfile();
+  const videoPost = { ...post, id: 'clip', audio_id: 'audio-original-clip', audio_name: 'Original audio', audio_artist: 'nova', media_type: 'video', media_url: 'https://example.test/video.mp4' };
   const video = simulated.exports.AiCharacterPostCard({ post: videoPost, author: character });
+  assert.equal(collect(video, node => node.props?.onOpenProfile)[0].props.post.audio.id, 'audio-original-clip');
   assert.equal(videoMuted(video), true, 'AI video starts muted like other feed videos');
   find(video, 'Turn sound on').props.onPress();
   assert.equal(feedVideoState.isMutedGlobal, false, 'the sound button turns feed sound on');

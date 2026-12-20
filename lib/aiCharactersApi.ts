@@ -18,6 +18,7 @@ export type AiCharacterReply = {
 };
 export type AiCharacterEntry = {
   id: string; character_id: string; author_name: string; body: string; created_at: string; media_url?: string | null; media_urls?: string[]; media_type?: 'image' | 'video';
+  audio_id?: string | null; audio_name?: string | null; audio_artist?: string | null;
   poster_url?: string | null;
   /** 320 px thumbnail (always present for new photos and videos). */
   thumbnail_url?: string | null;
@@ -134,8 +135,8 @@ export const aiCharacters = {
     write<InstagramSyncResult>(`${adminPath}/${encodeURIComponent(character)}/instagram/sync`, 'POST', {}, 180000),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
   remove: (character: string) => write<{ ok: boolean; deleted: string }>(`${adminPath}/${encodeURIComponent(character)}`, 'DELETE'),
-  publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string) =>
-    withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}) }, photos, video),
+  publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string, soundtrack?: { audioId: string; audioName: string; audioArtist: string }) =>
+    withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}), ...soundtrack }, photos, video),
   /**
    * Publishes a post whose compressed files and variants are already in R2
    * (`POST /api/uploads` kind ai-character|ai-scheduled). The Worker checks
@@ -146,8 +147,9 @@ export const aiCharacters = {
     mediaKeys?: string[]; videoKey?: string; posterKey?: string; thumbKey?: string;
     previewKey?: string; lowKey?: string; thumbKeys?: string[]; previewKeys?: string[];
     mediaMetadata?: object | null;
+    soundtrack?: { audioId: string; audioName: string; audioArtist: string };
   }) => {
-    const payload: Record<string, unknown> = { body: input.body ?? '' };
+    const payload: Record<string, unknown> = { body: input.body ?? '', ...input.soundtrack };
     if (input.scheduledAt) payload.scheduledAt = input.scheduledAt;
     if (input.mediaKeys?.length) payload.media_keys = input.mediaKeys;
     if (input.videoKey) payload.video_key = input.videoKey;

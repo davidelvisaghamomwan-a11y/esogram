@@ -58,7 +58,7 @@ for (const table of ['ai_characters', 'ai_character_posts', 'ai_character_replie
   assert.equal(completeSchema.prepare(statement).get().sql, db.prepare(statement).get().sql, `${table} matches schema.sql`);
 }
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
-db.exec("ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'; ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0");
+db.exec("ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'; ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0; ALTER TABLE posts ADD COLUMN music_volume REAL DEFAULT 1");
 db.prepare("INSERT INTO users (id, username, display_name, bio, created_at, is_ai, role) VALUES ('c1', 'nova_ai', 'Nova', 'AI star', ?, 1, 'user')").run(NOW);
 db.prepare("INSERT INTO ai_characters (id, handle, name, bio, active, created_at) VALUES ('c1', 'nova_ai', 'Nova', 'AI star', 1, ?)").run(NOW);
 db.prepare("INSERT INTO users (id, username, display_name, bio, created_at, is_ai, role) VALUES ('c2', 'orion', 'Orion', 'Second', ?, 1, 'user')").run(NOW);

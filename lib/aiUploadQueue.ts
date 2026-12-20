@@ -23,6 +23,7 @@ export type EnqueueAiPostInput = {
   characterId: string;
   characterName: string;
   body: string;
+  soundtrack?: { audioId: string; audioName: string; audioArtist: string };
   photos?: PickedMedia[];
   video?: PickedMedia | null;
   scheduledAt?: string | null;
@@ -48,6 +49,7 @@ export function enqueueAiPost(input: EnqueueAiPostInput): AiUploadJob {
     characterId: input.characterId,
     characterName: input.characterName,
     body: input.body ?? '',
+    soundtrack: input.soundtrack,
     scheduledAt: input.scheduledAt ?? null,
     photos,
     video,
@@ -82,6 +84,7 @@ async function runJob(id: string): Promise<void> {
     const result = await uploadPreparedAiPost({
       characterId: job.characterId,
       body: job.body,
+      soundtrack: job.soundtrack,
       scheduledAt: job.scheduledAt ?? undefined,
       photos: job.photos,
       video: job.video,

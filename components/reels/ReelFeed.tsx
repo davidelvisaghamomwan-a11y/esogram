@@ -754,7 +754,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                   haptic();
                   toggleSave(item.id);
                 }}
-                onMore={() => setSheet('options')}
                 onAudio={() => openAudio(item)}
                 gifts={giftsOnReel(item)}
                 onGift={() => setGiftOpen(true)}

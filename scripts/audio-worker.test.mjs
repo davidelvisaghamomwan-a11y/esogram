@@ -136,6 +136,20 @@ assert.equal(legacy.username, 'other');
 assert.equal(legacy.reels_count, 1);
 assert.deepEqual((await listAudioJson('audio-original-other')).reels.map((row) => row.id), ['post6']);
 
+// The legacy audio backfill names each old video by its own post id.
+db.exec(`
+  INSERT INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, moderation_status, audience) VALUES
+    ('post8', 'other', 'post/other/post8.mp4', 'post/other/post8.jpg', 'video', 'migrated original', '2025-12-29T00:00:00Z', 'approved', 'EVERYONE');
+  UPDATE posts SET audio_track_id = 'audio-original-post8', audio_title = 'Original audio', audio_artist = 'other' WHERE id = 'post8';
+`);
+const migrated = (await getAudioJson('audio-original-post8')).audio;
+assert.equal(migrated.is_original, true);
+assert.equal(migrated.username, 'other');
+assert.equal(migrated.username, 'other');
+assert.equal(migrated.reels_count, 1);
+assert.equal(migrated.stream_url, 'https://local.test/media/post/other/post8.mp4');
+assert.deepEqual((await listAudioJson('audio-original-post8')).reels.map((row) => row.id), ['post8']);
+
 // Save and unsave are stored in audio_saves; report writes platform_reports.
 const saved = await (await saveAudio(request('/api/audio/orig_post1/save', 'fan', { method: 'POST', body: JSON.stringify({ saved: true }) }), env, { id: 'orig_post1' })).json();
 assert.equal(saved.saved, true);
@@ -155,6 +169,7 @@ await assert.rejects(() => getAudio(request('/api/audio/missing'), env, { id: 'm
 // Source contract checks for the write path and no name-text lookup.
 const rawWorker = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
 assert.match(rawWorker, /const audioTrackId = requestedAudioId \|\| \(mediaType === 'video' \? `orig_\$\{id\}` : null\)/, 'every video gets an audio id; a new original audio is created from the first video');
+assert.match(rawWorker, /const createsOriginalAudio = mediaType === 'video' && !requestedAudioId;/, 'reusing an original sound keeps its first creator as owner');
 assert.match(rawWorker, /INSERT OR IGNORE INTO audios \(id, owner_id, title, artist, artwork_url, is_original, source_post_id, source_key, duration, created_at\)/, 'the audio row is created with its owner');
 assert.match(rawWorker, /function audioMatchSql[\s\S]*?audio_track_id = \?/, 'count, grid and audio matching use the audio id, never the title or name text');
 assert.doesNotMatch(rawWorker.slice(rawWorker.indexOf('function audioMatchSql'), rawWorker.indexOf('async function resolveAudioRow')), /audio_title|audio_name/, 'audio lookup does not search name text');

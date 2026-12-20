@@ -18,12 +18,16 @@ import { fonts2026 } from '@/src/theme/fonts2026';
 import { partialProfileFromAuthor, usePrefetchProfile } from '@/lib/profileQueries';
 
 type Props = {
-  post: FeedPost;
+  post: Pick<FeedPost, 'author' | 'audio' | 'location' | 'audience' | 'isSponsored' | 'source'> & {
+    media?: FeedPost['media'];
+  };
   onOpenProfile: () => void;
   onOpenLocation: () => void;
   onOpenOptions: () => void;
   /** Draw the header over a video clip, in white with a soft shadow. */
   overlay?: boolean;
+  /** Inline overlay: keep the row in flow inside another overlay block. */
+  inline?: boolean;
 };
 
 
@@ -32,7 +36,7 @@ type Props = {
  * The avatar is 32 px and the row is 12 px from the screen edge, as in the
  * Instagram feed. The whole author block opens the profile.
  */
-export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions, overlay = false }: Props) {
+export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions, overlay = false, inline = false }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const { offline, checked } = useNetworkStatus();
@@ -70,7 +74,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
   const primaryColor = overlay ? theme.overlayText : theme.text;
   const secondaryColor = overlay ? theme.overlayText : theme.text;
   const mutedColor = overlay ? theme.overlayMuted : theme.textMuted;
-  const hasVideo = post.media.some((item) => item.type === 'video');
+  const hasVideo = post.media?.some((item) => item.type === 'video') ?? false;
   const audioId = post.audio?.id ?? `audio-original-${post.author.username}`;
   const audioLine = post.audio
     ? post.audio.name === 'Original audio'
@@ -87,7 +91,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
 
   return (
     <View
-      style={[styles.header, overlay ? styles.headerOverlay : null]}
+      style={[styles.header, overlay && !inline ? styles.headerOverlay : null]}
       pointerEvents={overlay ? 'box-none' : 'auto'}>
       <View style={styles.author}>
         <Pressable

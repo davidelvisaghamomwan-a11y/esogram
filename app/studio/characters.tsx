@@ -42,6 +42,9 @@ export default function AiCharactersScreen() {
   const [bio, setBio] = useState('');
   const [avatar, setAvatar] = useState<PickedMedia | null>(null);
   const [photos, setPhotos] = useState<PickedMedia[]>([]);
+  const [audioId, setAudioId] = useState('');
+  const [audioName, setAudioName] = useState('');
+  const [audioArtist, setAudioArtist] = useState('');
   const [video, setVideo] = useState<PickedMedia | null>(null);
   const [concept, setConcept] = useState('');
   const [instagramUrl, setInstagramUrl] = useState('');
@@ -217,6 +220,9 @@ export default function AiCharactersScreen() {
     setBrief('');
     setPhotos([]);
     setVideo(null);
+    setAudioId('');
+    setAudioName('');
+    setAudioArtist('');
     setScheduleEnabled(false);
   }
   async function selectPhoto(set: (value: PickedMedia | null) => void) {
@@ -650,8 +656,15 @@ export default function AiCharactersScreen() {
                     </ScrollView>}
                     {video ? <View style={styles.actions}>
                       <Text style={{ color: theme.text }} numberOfLines={1}>Video: {video.fileName}</Text>
-                      {button('Remove post video', () => setVideo(null), false, false, true)}
+                      {button('Remove post video', () => { setVideo(null); setAudioId(''); setAudioName(''); setAudioArtist(''); }, false, false, true)}
                     </View> : null}
+                    {video ? <>
+                      {input('Soundtrack ID (optional; already mixed into video)', audioId, setAudioId, 96)}
+                      {audioId.trim() ? <>
+                        {input('Song name', audioName, setAudioName, 160)}
+                        {input('Artist', audioArtist, setAudioArtist, 160)}
+                      </> : null}
+                    </> : null}
                     <View style={styles.actions}>
                       {button('Post now', () => setScheduleEnabled(false), false, !scheduleEnabled)}
                       {button('Schedule for later', () => setScheduleEnabled(true), false, scheduleEnabled)}
@@ -694,6 +707,7 @@ export default function AiCharactersScreen() {
                       photos,
                       video,
                       scheduledAt: when ?? null,
+                      soundtrack: video && audioId.trim() ? { audioId, audioName, audioArtist } : undefined,
                       previewUri: photos[0]?.uri ?? null,
                     });
                     resetComposer();

@@ -181,7 +181,7 @@ assert.match(
 );
 assert.match(
   home,
-  /else \{\s*void loadFirstPage\(\);\s*\}\s*let wasActive/,
+  /else \{\s*const coldStart = coldStartRefresh\.current;\s*coldStartRefresh\.current = false;\s*void loadFirstPage\(coldStart \? \{ forceLatest: true \} : undefined\);\s*\}/,
   'a normal Home focus still loads the feed'
 );
 assert.match(home, /setSuggestedRefresh\(\(value\) => value \+ 1\);[\s\S]{0,600}useReelsStore\.getState\(\)\.refresh\(\)/, 'pull to refresh reloads and reshuffles suggested reels');
