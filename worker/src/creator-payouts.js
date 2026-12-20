@@ -35,6 +35,42 @@ async function readBody(request) {
   try { return await request.json(); } catch { return null; }
 }
 
+
+async function ensureCreatorCashLedger(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS creator_cash_ledger (
+    id TEXT PRIMARY KEY,
+    creator_id TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'eur',
+    entry_type TEXT NOT NULL,
+    source_type TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    UNIQUE(source_type, source_id, creator_id)
+  )`).run();
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_creator_cash_ledger_creator
+    ON creator_cash_ledger(creator_id, status, created_at DESC)`).run();
+}
+
+export async function creatorEarningsSummary(request, env, user) {
+  await ensureCreatorCashLedger(env);
+  const balance = await env.DB.prepare(`SELECT
+    COALESCE(SUM(CASE WHEN status = 'available' AND entry_type = 'earning' THEN amount_cents ELSE 0 END), 0) AS available_cents,
+    COALESCE(SUM(CASE WHEN entry_type = 'earning' THEN amount_cents ELSE 0 END), 0) AS lifetime_earned_cents
+    FROM creator_cash_ledger WHERE creator_id = ?`).bind(user.id).first();
+  const recent = await env.DB.prepare(`SELECT id, amount_cents, currency, entry_type, source_type, status, created_at
+    FROM creator_cash_ledger WHERE creator_id = ? ORDER BY created_at DESC LIMIT 50`).bind(user.id).all();
+  return json({
+    currency: 'eur',
+    available_cents: Number(balance?.available_cents || 0),
+    lifetime_earned_cents: Number(balance?.lifetime_earned_cents || 0),
+    entries: recent.results || [],
+    cash_earnings_enabled: false,
+    message: 'Cash earnings will appear only after a verified, eligible revenue event is recorded. Gift coins are not cash.',
+  });
+}
+
 export async function creatorPayoutStatus(request, env, user) {
   const row = await env.DB.prepare(`SELECT stripe_account_id, country, details_submitted,
     charges_enabled, payouts_enabled, requirements_due_json, created_at, updated_at
