@@ -256,14 +256,19 @@ export default function StoryViewerScreen() {
     setProgress(0);
   }, [story?.id]);
 
-  // A photo holds 5 s, a video 15 s at most (a longer clip moves on, as on
-  // Instagram), a boomerang 3 s. Pausing freezes the bar.
+  // A photo without music holds 5 s. A photo with music holds its selected clip
+  // for up to 15 s (the full song when it is shorter). A video holds 15 s at
+  // most (a longer clip moves on, as on Instagram), a boomerang 3 s. Pausing
+  // freezes the bar, and the bar always matches the time before the next story.
+  const photoMusicMs = story?.music
+    ? Math.min(15_000, Math.max(1_000, (Number(story.music.duration) || 15) * 1000))
+    : 5_000;
   const barMs =
     story?.kind === 'video'
       ? Math.min(15_000, Math.max(1_000, story.durationMs || 15_000))
       : story?.kind === 'boomerang'
         ? 3_000
-        : 5_000;
+        : photoMusicMs;
 
   useEffect(() => {
     if (!focused || !story || !canViewStory || paused || moreOpen || viewersOpen || blockOpen || shareOpen) return;
@@ -541,6 +546,8 @@ export default function StoryViewerScreen() {
         {/* The music level set in the editor, so the mix here is the mix viewers get. */}
         {story.music ? <StorySoundtrack key={story.id} trackId={story.music.id}
           volume={story.musicVolume ?? 1} startTime={story.music.startTime}
+          loop={story.kind === 'video' || story.kind === 'boomerang'}
+          duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : barMs / 1000}
           playing={focused && !muted && !paused && !moreOpen && !viewersOpen && !blockOpen && !shareOpen} /> : null}
         <StoryMedia story={story} muted={muted} volume={story.videoVolume ?? 1}
           paused={!focused || paused || moreOpen || viewersOpen || blockOpen || shareOpen} />

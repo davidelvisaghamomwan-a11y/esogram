@@ -1056,7 +1056,16 @@ export type NewPostInput = {
   videoVolume?: number;
   /** 0 to 1: how loud the added soundtrack is. */
   musicVolume?: number;
-  audio?: { id: string; name: string; artist: string; artworkUrl?: string | null } | null;
+  audio?: {
+    id: string;
+    name: string;
+    artist: string;
+    artworkUrl?: string | null;
+    /** Where the selected clip starts in the song, in seconds. */
+    startTime?: number;
+    /** Selected clip length in seconds (15 s at most for a photo). */
+    duration?: number;
+  } | null;
   /** Who can see the post. Defaults to everyone. */
   audience?: PostAudience;
   /** A reel with `hideFromFeed` stays on Reels and off the home feed. */

@@ -13,12 +13,14 @@ export type DrawStroke = {
   points: [number, number][];
 };
 
-/** The added sound: which track, where its clip starts, and the track's length. */
+/** The added sound: which track, where its clip starts, its length and the track's length. */
 export type MusicChoice = {
   id: string;
   title: string;
   artist: string;
   startTime: number;
+  /** Selected photo music clip length in seconds, 15 s at most. */
+  duration?: number;
   trackDuration?: number;
 };
 

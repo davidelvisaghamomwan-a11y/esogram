@@ -94,6 +94,9 @@ CREATE TABLE IF NOT EXISTS posts (
   audio_title TEXT,
   audio_artist TEXT,
   audio_artwork_url TEXT,
+  -- Photo music clip: where it starts and how long it plays (15 s at most).
+  audio_start_at REAL NOT NULL DEFAULT 0,
+  audio_duration REAL,
   created_at TEXT NOT NULL,
   deleted_at TEXT,
   moderation_status TEXT NOT NULL DEFAULT 'approved'

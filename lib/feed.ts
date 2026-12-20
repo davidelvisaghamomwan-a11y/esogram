@@ -78,6 +78,10 @@ export type PostAudio = {
   name: string;
   artist: string;
   artworkUrl?: string | null;
+  /** Where the selected clip starts in the song, in seconds. */
+  startTime?: number;
+  /** Selected clip length in seconds (15 s at most for a photo). */
+  duration?: number;
   /** 0 to 1: the clip's own sound level. */
   videoVolume?: number;
   /** 0 to 1: the added soundtrack level. */
@@ -173,6 +177,8 @@ export type PostRow = {
     name: string;
     artist: string;
     artwork_url?: string | null;
+    start_at?: number | null;
+    duration?: number | null;
     video_volume?: number | null;
     music_volume?: number | null;
   } | null;
@@ -358,6 +364,11 @@ export function feedPostFromRow(row: PostRow): FeedPost {
           name: row.audio.name,
           artist: row.audio.artist,
           artworkUrl: row.audio.artwork_url ?? null,
+          startTime: Number(row.audio.start_at ?? 0) || 0,
+          duration:
+            row.audio.duration === null || row.audio.duration === undefined
+              ? undefined
+              : Number(row.audio.duration),
           videoVolume: row.audio.video_volume ?? 1,
           musicVolume: row.audio.music_volume ?? 1,
         }

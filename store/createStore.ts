@@ -61,7 +61,7 @@ export type CreateMusic = {
   previewUrl?: string | null;
   /** Start position within the source track, in seconds. */
   startTime?: number;
-  /** Selected soundtrack clip length, in seconds. */
+  /** Selected soundtrack clip length, in seconds (15 s at most for a photo). */
   duration?: number;
   /** Full source track length from the live Audius catalogue, in seconds. */
   trackDuration?: number;

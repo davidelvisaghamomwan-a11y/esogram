@@ -693,11 +693,14 @@ Trending also accepts optional `genre` and `offset` parameters. Track search acc
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-Tracks use `{ id, name, artist, artworkUrl, duration }`. Video posts may include
+Tracks use `{ id, name, artist, artworkUrl, duration }`. Photo posts may include
+`audio: { id, name, artist, artworkUrl, startTime, duration }`; the Worker stores the
+start time and clip length in `posts.audio_start_at` and `posts.audio_duration` and
+resolves the stream through Audius when playback starts. A photo with music plays for
+the selected 15 seconds at most (the full song when it is shorter). Video posts keep
 `audio: { id, name, artist, artworkUrl }`; the Worker stores only this attribution
-metadata in D1 and resolves the stream through Audius when playback starts. Existing
-posts are migrated in place with nullable soundtrack columns. If Audius is unavailable,
-the video remains playable without its soundtrack.
+metadata in D1. Existing posts are migrated in place with nullable soundtrack columns.
+If Audius is unavailable, the media remains playable without its soundtrack.
 
 Required deployment secret: `AUDIUS_API_KEY`. The
 `.github/workflows/worker-deploy.yml` workflow maps the GitHub Actions secret of the
@@ -1318,6 +1321,9 @@ Story publishing accepts `save_to_archive` (default true, including existing row
 
 POST body: `media_type` (IMAGE/VIDEO/TEXT/BOOMERANG), `media_key` (not needed
 for TEXT), `duration` 1-15, `filter_id`, `filter_intensity`, `music` (trackId,
+startAt, duration, title, artist, coverUrl — `music_start_at` and `music_duration`
+keep the selected clip in D1; a photo story with music uses that clip length, up to
+15 seconds and the full song when shorter, as its `duration`)
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:94eb23e9aaba0389b8251ea03ebfff11370890287e33793a020a88d4e0910262 -->

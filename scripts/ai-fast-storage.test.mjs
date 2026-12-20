@@ -339,7 +339,7 @@ assert.ok(indexSource.includes('p.low_key=?'));
 assert.ok(indexSource.includes("json_valid(p.thumb_keys)"));
 assert.ok(indexSource.includes('low_key: input.lowKey') === false, 'client field lives in lib/api.ts');
 assert.ok(indexSource.includes('lowKey || null'));
-assert.ok(indexSource.includes("new Array(36).fill('?')"));
+assert.ok(indexSource.includes("new Array(38).fill('?')"));
 const schemaSource = readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8');
 assert.ok(schemaSource.includes('media_metadata TEXT'));
 assert.ok(schemaSource.includes('low_key TEXT'));

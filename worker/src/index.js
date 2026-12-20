@@ -359,6 +359,9 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE posts ADD COLUMN audio_title TEXT');
   await addColumn('ALTER TABLE posts ADD COLUMN audio_artist TEXT');
   await addColumn('ALTER TABLE posts ADD COLUMN audio_artwork_url TEXT');
+  // Photo music: where the selected clip starts and how long it plays (15 s at most).
+  await addColumn('ALTER TABLE posts ADD COLUMN audio_start_at REAL NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE posts ADD COLUMN audio_duration REAL');
   // Editor mix: how loud the clip's own sound and the added music play.
   await addColumn('ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1');
   await addColumn('ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1');
@@ -403,6 +406,7 @@ async function initializeSchema(env) {
     'ALTER TABLE stories ADD COLUMN music_volume REAL NOT NULL DEFAULT 1',
     'ALTER TABLE stories ADD COLUMN music_track_id TEXT',
     'ALTER TABLE stories ADD COLUMN music_start_at INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE stories ADD COLUMN music_duration REAL',
     'ALTER TABLE stories ADD COLUMN music_title TEXT',
     'ALTER TABLE stories ADD COLUMN music_artist TEXT',
     'ALTER TABLE stories ADD COLUMN music_cover_url TEXT',
@@ -818,7 +822,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.editor_data, p.created_at,
+         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.editor_data, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
@@ -1130,6 +1134,8 @@ async function mapPosts(request, env, rows, viewerId) {
       name: row.audio_title ?? '',
       artist: row.audio_artist ?? '',
       artwork_url: row.audio_artwork_url ?? null,
+      start_at: Number(row.audio_start_at ?? 0) || 0,
+      duration: row.audio_duration === null || row.audio_duration === undefined ? null : Number(row.audio_duration),
       video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
       music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
     } : null,
@@ -2937,6 +2943,14 @@ async function createPost(request, env) {
   const audioTrackId = String(audio?.id ?? '').trim().slice(0, 128) || null;
   const audioTitle = audioTrackId ? String(audio?.name ?? '').trim().slice(0, 160) : null;
   const audioArtist = audioTrackId ? String(audio?.artist ?? '').trim().slice(0, 160) : null;
+  // Photo music clip: start time and duration in seconds (15 s at most).
+  const audioStartAt = audioTrackId
+    ? Math.max(0, Number(audio?.startAt ?? audio?.start_at ?? audio?.startTime ?? 0) || 0)
+    : 0;
+  const rawAudioDuration = Number(audio?.duration ?? audio?.audio_duration);
+  const audioDuration = audioTrackId && Number.isFinite(rawAudioDuration) && rawAudioDuration > 0
+    ? Math.max(1, Math.min(15, rawAudioDuration))
+    : null;
   // Editor levels: 0 is a real value (muted), so only a missing field means 1.
   const level = (value) => {
     if (value === undefined || value === null || value === '') return 1;
@@ -2969,9 +2983,9 @@ async function createPost(request, env) {
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
-                        video_volume, music_volume,
+                        audio_start_at, audio_duration, video_volume, music_volume,
                         created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads, editor_data)
-     VALUES (${new Array(36).fill('?').join(',')})`,
+     VALUES (${new Array(38).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -3000,6 +3014,8 @@ async function createPost(request, env) {
     audioTitle,
     audioArtist,
     audioArtworkUrl,
+    audioStartAt,
+    audioDuration,
     videoVolume,
     musicVolume,
     timestamp,
@@ -3546,6 +3562,7 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
       ? {
           trackId: row.music_track_id,
           startAt: Number(row.music_start_at ?? 0),
+          duration: row.music_duration === null || row.music_duration === undefined ? null : Number(row.music_duration),
           title: row.music_title ?? null,
           artist: row.music_artist ?? null,
           coverUrl: row.music_cover_url ?? null,
@@ -3710,8 +3727,8 @@ async function reshareStory(request, env, params) {
   try {
     const mediaKey = await copy(original.media_key);
     const posterKey = await copy(original.poster_key);
-    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,shared_story_id,allow_reshare,photo_x,photo_y)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,'EVERYONE',original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',0,original.photo_scale,original.id,0,original.photo_x ?? null,original.photo_y ?? null);
+    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_duration,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,shared_story_id,allow_reshare,photo_x,photo_y)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_duration ?? null,original.music_title,original.music_artist,original.music_cover_url,original.background_color,'EVERYONE',original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',0,original.photo_scale,original.id,0,original.photo_x ?? null,original.photo_y ?? null);
   } catch (error) {
     await Promise.all(copied.map((key) => env.FILES.delete(key).catch(() => {})));
     throw error;
@@ -3743,8 +3760,8 @@ async function reshareArchivedStory(request, env, params) {
   try {
     const mediaKey = await copy(original.media_key);
     const posterKey = await copy(original.poster_key);
-    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,allow_reshare,photo_x,photo_y)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,original.audience,original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',original.save_to_archive,original.photo_scale,0,original.photo_x ?? null,original.photo_y ?? null);
+    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_duration,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,allow_reshare,photo_x,photo_y)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_duration ?? null,original.music_title,original.music_artist,original.music_cover_url,original.background_color,original.audience,original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',original.save_to_archive,original.photo_scale,0,original.photo_x ?? null,original.photo_y ?? null);
   } catch (error) {
     await Promise.all(copied.map((key) => env.FILES.delete(key).catch(() => {})));
     throw error;
@@ -3814,12 +3831,17 @@ async function createStory(request, env) {
   try { if (sharingSetting && JSON.parse(sharingSetting.value) === false) sharingAllowed = false; } catch { sharingAllowed = false; }
   const posterKey = String(body.poster_key ?? body.posterKey ?? '').trim() || null;
   const link = String(body.link_url ?? body.linkUrl ?? '').trim().slice(0, 500) || null;
+  const musicTrackId = String(music.trackId ?? music.track_id ?? '').slice(0, 120) || null;
+  const rawMusicDuration = Number(music.duration ?? music.music_duration);
+  const musicDuration = musicTrackId && Number.isFinite(rawMusicDuration) && rawMusicDuration > 0
+    ? Math.max(1, Math.min(15, rawMusicDuration))
+    : null;
   const insert = env.DB.prepare(
     `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
-       music_track_id, music_start_at, music_title, music_artist, music_cover_url, background_color, audience,
+       music_track_id, music_start_at, music_duration, music_title, music_artist, music_cover_url, background_color, audience,
        stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive, photo_scale, allow_reshare,
        video_volume, music_volume, photo_x, photo_y)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).bind(
     id,
     user.id,
@@ -3829,8 +3851,9 @@ async function createStory(request, env) {
     Math.max(1, Math.min(15, Number(body.duration ?? 5) || 5)),
     String(body.filter_id ?? body.filterId ?? '').slice(0, 40) || null,
     Number(body.filter_intensity ?? body.filterIntensity ?? 1) || 1,
-    String(music.trackId ?? music.track_id ?? '').slice(0, 120) || null,
+    musicTrackId,
     Number(music.startAt ?? music.start_at ?? 0) || 0,
+    musicDuration,
     String(music.title ?? '').slice(0, 120) || null,
     String(music.artist ?? '').slice(0, 120) || null,
     String(music.coverUrl ?? music.cover_url ?? '').slice(0, 500) || null,
