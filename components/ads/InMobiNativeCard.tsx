@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { InMobiNativeAd } from '@esogram/inmobi';
 import { initializeMobileAds } from '@/lib/ads/mobileAds';
 import { AdMobNativeCard } from './AdMobNativeCard';
@@ -36,6 +36,9 @@ export function InMobiNativeCard({ placement, onHidden }: Props) {
         onAdLoaded={() => setLoaded(true)}
         onAdFailed={() => setFallback(true)}
       />
+      <Pressable onPress={onHidden} accessibilityRole="button" accessibilityLabel={`Hide ${placement} advertisement`} style={{ position: 'absolute', top: 6, right: 6, zIndex: 2, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12, backgroundColor: '#555' }}>
+        <Text style={{ color: '#fff', fontSize: 14 }}>×</Text>
+      </Pressable>
     </View>
   );
 }
