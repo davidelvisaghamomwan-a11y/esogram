@@ -18,6 +18,8 @@ import { findReelEffect, type ReelEffect } from '@/lib/reelEffects';
 type Props = {
   effect: ReelEffect | { id: string; name: string } | null;
   rounded?: number;
+  /** Frame width in pixels. Fixed-size decals scale with it, so preview and 1080 px export match. */
+  frameWidth?: number;
 };
 
 const SPARKLES: { top: string; left: string; size: number; color: string; icon: 'sparkles' | 'star' | 'star-outline' }[] = [
@@ -40,10 +42,13 @@ const GRAIN = Array.from({ length: 42 }, (_, index) => ({
 
 const STREAKS = [16, 30, 44, 58, 70, 84];
 
-export default function EffectOverlay({ effect, rounded = 0 }: Props) {
+const EFFECT_REFERENCE_WIDTH = 360;
+
+export default function EffectOverlay({ effect, rounded = 0, frameWidth = EFFECT_REFERENCE_WIDTH }: Props) {
   const item = findReelEffect(effect?.id);
   const kind = item?.kind ?? 'normal';
   if (kind === 'normal') return null;
+  const s = Math.max(0.25, frameWidth / EFFECT_REFERENCE_WIDTH);
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.wrap, { borderRadius: rounded }]} pointerEvents="none">
@@ -57,7 +62,7 @@ export default function EffectOverlay({ effect, rounded = 0 }: Props) {
           />
           {SPARKLES.map((star, index) => (
             <View key={`pos-${index}`} style={[styles.starAbs, { top: star.top as never, left: star.left as never }]}>
-              <Ionicons name={star.icon} size={star.size} color={star.color} />
+              <Ionicons name={star.icon} size={star.size * s} color={star.color} />
             </View>
           ))}
         </>
@@ -72,9 +77,9 @@ export default function EffectOverlay({ effect, rounded = 0 }: Props) {
             style={StyleSheet.absoluteFill}
           />
           <View style={styles.glowCenter}>
-            <View style={styles.glowRingOuter} />
-            <View style={styles.glowRingMid} />
-            <View style={styles.glowCore} />
+            <View style={[styles.glowRingOuter, { width: 210 * s, height: 210 * s, borderRadius: 105 * s }]} />
+            <View style={[styles.glowRingMid, { width: 138 * s, height: 138 * s, borderRadius: 69 * s }]} />
+            <View style={[styles.glowCore, { width: 76 * s, height: 76 * s, borderRadius: 38 * s }]} />
           </View>
         </>
       ) : null}
@@ -90,10 +95,10 @@ export default function EffectOverlay({ effect, rounded = 0 }: Props) {
           {GRAIN.map((dot, index) => (
             <View
               key={index}
-              style={[styles.grainDot, { top: dot.top, left: dot.left, opacity: dot.opacity }]}
+              style={[styles.grainDot, { top: dot.top, left: dot.left, opacity: dot.opacity, width: 2.5 * s, height: 2.5 * s, borderRadius: 1.5 * s }]}
             />
           ))}
-          <View style={styles.vintageLine} />
+          <View style={[styles.vintageLine, { height: Math.max(1, s) }]} />
         </>
       ) : null}
 
@@ -106,9 +111,20 @@ export default function EffectOverlay({ effect, rounded = 0 }: Props) {
             style={StyleSheet.absoluteFill}
           />
           {STREAKS.map((top, index) => (
-            <View key={index} style={[styles.blurStreak, { top: `${top}%` as never, width: `${50 + ((index * 13) % 40)}%` as never }]} />
+            <View
+              key={index}
+              style={[
+                styles.blurStreak,
+                {
+                  top: `${top}%` as never,
+                  width: `${50 + ((index * 13) % 40)}%` as never,
+                  height: 10 * s,
+                  borderRadius: 5 * s,
+                },
+              ]}
+            />
           ))}
-          <View style={styles.blurCore} />
+          <View style={[styles.blurCore, { width: 120 * s, height: 120 * s, borderRadius: 60 * s }]} />
         </>
       ) : null}
 
@@ -120,7 +136,7 @@ export default function EffectOverlay({ effect, rounded = 0 }: Props) {
             end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFill}
           />
-          <View style={styles.neonRing} />
+          <View style={[styles.neonRing, { width: 150 * s, height: 150 * s, borderRadius: 75 * s, borderWidth: 3 * s }]} />
         </>
       ) : null}
 
@@ -132,8 +148,8 @@ export default function EffectOverlay({ effect, rounded = 0 }: Props) {
             end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFill}
           />
-          <View style={styles.dreamyBubbleOne} />
-          <View style={styles.dreamyBubbleTwo} />
+          <View style={[styles.dreamyBubbleOne, { width: 140 * s, height: 140 * s, borderRadius: 70 * s }]} />
+          <View style={[styles.dreamyBubbleTwo, { width: 110 * s, height: 110 * s, borderRadius: 55 * s }]} />
         </>
       ) : null}
 
@@ -145,8 +161,8 @@ export default function EffectOverlay({ effect, rounded = 0 }: Props) {
             end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFill}
           />
-          <View style={styles.filmBarTop} />
-          <View style={styles.filmBarBottom} />
+          <View style={[styles.filmBarTop, { height: 22 * s }]} />
+          <View style={[styles.filmBarBottom, { height: 22 * s }]} />
         </>
       ) : null}
     </View>

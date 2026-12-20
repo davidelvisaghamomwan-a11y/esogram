@@ -21,6 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Audio, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
@@ -129,8 +130,10 @@ const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34
 /** A press at least this long is a hold: releasing it stops the recording. */
 const VOICE_HOLD_MS = 350;
 const CAPTION_BACKGROUNDS =['transparent', 'rgba(0,0,0,0.55)', 'rgba(255,255,255,0.85)', '#FF3B30', '#007AFF'];
-const CAPTURE_WIDTH = 360;
-const CAPTURE_HEIGHT = 640;
+// Overlay layers are drawn at the export resolution (1080 px wide) so text and
+// stickers stay sharp instead of being upscaled from a small preview bitmap.
+const CAPTURE_WIDTH = 1080;
+const CAPTURE_HEIGHT = 1920;
 /** Photos are posted at this width; the height follows the screen's shape. */
 const PHOTO_EXPORT_WIDTH = 1080;
 /** A voiceover is at most a minute, and never longer than the video. */
@@ -312,6 +315,9 @@ export type TikTokStyleEditorProps = {
 
 type Progress = { value: number; label: string };
 type Selection = { kind: 'text' | 'sticker'; id: string } | null;
+type DeletedOverlay =
+  | { kind: 'text'; item: TextOverlay; index: number }
+  | { kind: 'sticker'; item: StickerOverlay; index: number };
 type Panel = 'stickers' | 'filters' | 'effects' | null;
 
 /** Playback speeds offered in the Time tool. The store keeps one speed for the whole timeline. */
@@ -371,6 +377,29 @@ function withAlpha(hex: string, alpha: number): string {
 /** Overlays that are on screen during a time range (a photo slide or the whole timeline). */
 function overlaysIn<T extends { start: number; end: number }>(items: T[], span: { start: number; end: number }): T[] {
   return items.filter((item) => item.end > span.start && item.start < span.end);
+}
+
+type OrderedOverlay =
+  | { kind: 'text'; item: TextOverlay; order: number; tie: number }
+  | { kind: 'sticker'; item: StickerOverlay; order: number; tie: number };
+
+/**
+ * Texts and stickers in one draw order, lowest first. Higher z draws on top, so
+ * a tapped text can sit above a sticker and the export uses the same order as
+ * the preview. Older items without z fall back to their list position.
+ */
+function overlayDrawOrder(texts: TextOverlay[], stickers: StickerOverlay[]): OrderedOverlay[] {
+  const rows: OrderedOverlay[] = [
+    ...texts.map((item, index) => ({ kind: 'text' as const, item, order: item.z ?? index, tie: index })),
+    ...stickers.map((item, index) => ({
+      kind: 'sticker' as const,
+      item,
+      order: item.z ?? texts.length + index,
+      tie: texts.length + index,
+    })),
+  ];
+  rows.sort((a, b) => a.order - b.order || a.tie - b.tie);
+  return rows;
 }
 
 /** A cover image with optional text in the middle. Used for the preview and for capture. */
@@ -537,18 +566,19 @@ function StaticFrame({
       />
       {layer ? <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} /> : null}
       <DrawingLayer strokes={strokes} width={width} height={height} />
-      {effect ? <EffectOverlay effect={effect} rounded={0} /> : null}
+      {effect ? <EffectOverlay effect={effect} rounded={0} frameWidth={width} /> : null}
       <CaptionLayer captions={captions} width={width} />
-      {texts.map((item) => (
-        <OverlayPlacement key={item.id} x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-          <TextOverlayNode item={item} />
-        </OverlayPlacement>
-      ))}
-      {stickers.map((item) => (
-        <OverlayPlacement key={item.id} x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-          <StickerOverlayNode item={item} />
-        </OverlayPlacement>
-      ))}
+      {overlayDrawOrder(texts, stickers).map((row) =>
+        row.kind === 'text' ? (
+          <OverlayPlacement key={row.item.id} x={row.item.x} y={row.item.y} rotation={row.item.rotation}>
+            <TextOverlayNode item={row.item} frameWidth={width} />
+          </OverlayPlacement>
+        ) : (
+          <OverlayPlacement key={row.item.id} x={row.item.x} y={row.item.y} rotation={row.item.rotation}>
+            <StickerOverlayNode item={row.item} frameWidth={width} />
+          </OverlayPlacement>
+        )
+      )}
     </View>
   );
 }
@@ -598,6 +628,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const duplicateClip = useEditorStore((state) => state.duplicateClip);
   const setStickerSpan = useEditorStore((state) => state.setStickerSpan);
   const removeSticker = useEditorStore((state) => state.removeSticker);
+  const bringOverlayToFront = useEditorStore((state) => state.bringOverlayToFront);
+  const restoreOverlay = useEditorStore((state) => state.restoreOverlay);
   const setOverlayTransform = useEditorStore((state) => state.setOverlayTransform);
   const setFilter = useEditorStore((state) => state.setFilter);
   const setFilterIntensity = useEditorStore((state) => state.setFilterIntensity);
@@ -616,6 +648,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const [photoPinching, setPhotoPinching] = useState(false);
   const [playing, setPlaying] = useState(true);
   const [dragging, setDragging] = useState(false);
+  const [trashHover, setTrashHover] = useState(false);
+  const [overlayGesture, setOverlayGesture] = useState(false);
+  const overlayGestureActive = useSharedValue(false);
+  const [deletedOverlay, setDeletedOverlay] = useState<DeletedOverlay | null>(null);
+  const deleteToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [caption, setCaption] = useState('');
   const [audience, setAudience] = useState<PostAudience>(initialAudience);
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -715,6 +752,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const voicePlayer = useRef<Audio.Sound | null>(null);
   const [textEditing, setTextEditing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+
+  // Clear the undo toast timer when the editor closes.
+  useEffect(
+    () => () => {
+      if (deleteToastTimer.current) clearTimeout(deleteToastTimer.current);
+    },
+    []
+  );
 
   // Start a fresh timeline from the picked media; the store is shared app-wide.
   useEffect(() => {
@@ -861,7 +906,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       })
       .onUpdate((event) => {
         const meta = photoGestureMeta.current;
-        if (meta.busy || meta.drawing) return;
+        if (meta.busy || meta.drawing || overlayGestureActive.value) return;
         const base = pinchStart.current;
         const scale = clamp(base.scale * event.scale, 1, 6);
         const max = (scale - 1) / 2;
@@ -880,7 +925,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       })
       .onUpdate((event) => {
         const meta = photoGestureMeta.current;
-        if (meta.busy || meta.drawing) return;
+        if (meta.busy || meta.drawing || overlayGestureActive.value) return;
         const base = panStart.current;
         const max = (meta.transform.scale - 1) / 2;
         applyTransform({
@@ -890,7 +935,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         });
       });
     return Gesture.Simultaneous(pinch, pan);
-  }, []);
+  }, [overlayGestureActive]);
 
   // Pinch and drag the video inside its frame. Scale stays at 1 or more, so the frame is always covered and never stretched.
   const videoGestureMeta = useRef({
@@ -927,7 +972,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       })
       .onUpdate((event) => {
         const meta = videoGestureMeta.current;
-        if (!meta.video || !meta.editStep || meta.busy || meta.drawing) return;
+        if (!meta.video || !meta.editStep || meta.busy || meta.drawing || overlayGestureActive.value) return;
         const base = videoPinchStart.current;
         const scale = clampNumber(base.scale * event.scale, 1, 6);
         const max = (scale - 1) / 2;
@@ -942,7 +987,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       })
       .onUpdate((event) => {
         const meta = videoGestureMeta.current;
-        if (!meta.video || !meta.editStep || meta.busy || meta.drawing) return;
+        if (!meta.video || !meta.editStep || meta.busy || meta.drawing || overlayGestureActive.value) return;
         const max = (meta.transform.scale - 1) / 2;
         if (max <= 0) return;
         const base = videoPanStart.current;
@@ -953,7 +998,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         });
       });
     return Gesture.Simultaneous(pinch, pan);
-  }, []);
+  }, [overlayGestureActive]);
 
   // The dip-to-black (or flash-to-white) transition at the playhead, as a 0..1 strength.
   const transitionAlpha = useMemo(() => {
@@ -1187,12 +1232,75 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     [addSticker, clip.type, setStickerSpan, totalSeconds]
   );
 
+  // Deletes one text or sticker, with haptic feedback and an Undo toast.
+  const deleteOverlay = useCallback(
+    (kind: 'text' | 'sticker', id: string) => {
+      const state = useEditorStore.getState();
+      const index = (kind === 'text' ? state.texts : state.stickers).findIndex((item) => item.id === id);
+      if (index < 0) return;
+      if (kind === 'text') {
+        const item = state.texts[index];
+        removeText(id);
+        setDeletedOverlay({ kind: 'text', item, index });
+      } else {
+        const item = state.stickers[index];
+        removeSticker(id);
+        setDeletedOverlay({ kind: 'sticker', item, index });
+      }
+      setSelection((current) => (current && current.id === id ? null : current));
+      setDragging(false);
+      setTrashHover(false);
+      lightHaptic();
+      if (deleteToastTimer.current) clearTimeout(deleteToastTimer.current);
+      deleteToastTimer.current = setTimeout(() => {
+        setDeletedOverlay(null);
+        deleteToastTimer.current = null;
+      }, 6000);
+    },
+    [removeSticker, removeText]
+  );
+
+  const undoDeleteOverlay = useCallback(() => {
+    if (!deletedOverlay) return;
+    restoreOverlay(deletedOverlay.kind, deletedOverlay.item, deletedOverlay.index);
+    setSelection({ kind: deletedOverlay.kind, id: deletedOverlay.item.id });
+    setDeletedOverlay(null);
+    if (deleteToastTimer.current) {
+      clearTimeout(deleteToastTimer.current);
+      deleteToastTimer.current = null;
+    }
+    lightHaptic();
+  }, [deletedOverlay, restoreOverlay]);
+
   const removeSelected = useCallback(() => {
     if (!selection) return;
-    if (selection.kind === 'text') removeText(selection.id);
-    else removeSticker(selection.id);
-    setSelection(null);
-  }, [removeSticker, removeText, selection]);
+    deleteOverlay(selection.kind, selection.id);
+  }, [deleteOverlay, selection]);
+
+  // A tap selects and raises an overlay. A second tap on a selected text opens
+  // the text editor with its current text, font, colour and background.
+  const selectOverlay = useCallback(
+    (kind: 'text' | 'sticker', id: string) => {
+      bringOverlayToFront(kind, id);
+      if (kind === 'sticker') {
+        setSelection((current) =>
+          current && current.kind === 'sticker' && current.id === id ? current : { kind: 'sticker', id }
+        );
+        return;
+      }
+      if (selection && selection.kind === 'text' && selection.id === id) setTextEditing(true);
+      else setSelection({ kind: 'text', id });
+    },
+    [bringOverlayToFront, selection]
+  );
+
+  // Starting a drag, pinch or twist selects the overlay without opening an editor.
+  // It is raised when the gesture ends, so the view order never changes mid-gesture.
+  const activateOverlay = useCallback((kind: 'text' | 'sticker', id: string) => {
+    setSelection((current) =>
+      current && current.kind === kind && current.id === id ? current : { kind, id }
+    );
+  }, []);
 
   // Draws one video overlay off-screen, captures it as a transparent PNG and returns it with its timing.
   const captureOverlay = useCallback(
@@ -1249,13 +1357,13 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   );
 
   // Draws one edited photo slide with its filter, texts, stickers, captions, effect and zoom.
+  // It is laid out at the export size, so text and stickers are rendered sharp
+  // and every relative position and size matches the preview exactly.
   const captureEditedPhoto = useCallback(
     async (
       slideClip: EditorClip,
       span: { start: number; end: number },
       state: ReturnType<typeof useEditorStore.getState>,
-      frameWidth: number,
-      frameHeight: number,
       outWidth: number,
       outHeight: number
     ) => {
@@ -1270,11 +1378,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           captions={overlaysIn(captions, span).filter((item) => item.text.trim())}
           effect={activeEffect}
           imageTransform={photoTransforms[slideClip.id] ?? DEFAULT_PHOTO_TRANSFORM}
-          width={frameWidth}
-          height={frameHeight}
+          width={outWidth}
+          height={outHeight}
         />,
-        frameWidth,
-        frameHeight,
+        outWidth,
+        outHeight,
         outWidth,
         outHeight
       );
@@ -1325,7 +1433,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       if (!edited) return media;
       const timeline = { ...state, videoSize, videoTransform };
       makeTimelineExportPlan(timeline, []);
-      // Layer order matches the live preview: filter, effect, drawing, captions, text, stickers, transitions.
+      // Layer order matches the live preview: filter, effect, drawing, captions, then texts and stickers in z order, then transitions.
       const layers: { start: number; end: number; node: ReactNode }[] = [];
       if (stateLayer) {
         layers.push({
@@ -1340,7 +1448,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           end: total,
           node: (
             <View style={{ width: capW, height: capH }}>
-              <EffectOverlay effect={activeEffect} rounded={0} />
+              <EffectOverlay effect={activeEffect} rounded={0} frameWidth={capW} />
             </View>
           ),
         });
@@ -1367,26 +1475,20 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           ),
         });
       }
-      for (const item of textLayers) {
+      for (const row of overlayDrawOrder(textLayers, stickerLayers)) {
         layers.push({
-          start: item.start,
-          end: item.end,
-          node: (
-            <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-              <TextOverlayNode item={item} />
-            </OverlayPlacement>
-          ),
-        });
-      }
-      for (const item of stickerLayers) {
-        layers.push({
-          start: item.start,
-          end: item.end,
-          node: (
-            <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-              <StickerOverlayNode item={item} />
-            </OverlayPlacement>
-          ),
+          start: row.item.start,
+          end: row.item.end,
+          node:
+            row.kind === 'text' ? (
+              <OverlayPlacement x={row.item.x} y={row.item.y} rotation={row.item.rotation}>
+                <TextOverlayNode item={row.item} frameWidth={capW} />
+              </OverlayPlacement>
+            ) : (
+              <OverlayPlacement x={row.item.x} y={row.item.y} rotation={row.item.rotation}>
+                <StickerOverlayNode item={row.item} frameWidth={capW} />
+              </OverlayPlacement>
+            ),
         });
       }
       const overlays: TimelineOverlay[] = [];
@@ -1480,10 +1582,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
               : photoRatioValue;
           const exportWidth = PHOTO_EXPORT_WIDTH;
           const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / slideRatio);
-          // Draw the slide at the same frame size the preview uses, so overlays, drawing and zoom match it.
-          const slideFrameWidth = Math.min(screenWidth, photoStageHeight * slideRatio);
-          const slideFrameHeight = slideFrameWidth / slideRatio;
-          const uri = await captureEditedPhoto(slideClip, span, state, slideFrameWidth, slideFrameHeight, exportWidth, exportHeight);
+          const uri = await captureEditedPhoto(slideClip, span, state, exportWidth, exportHeight);
           frames.push({ uri, type: 'image', width: exportWidth, height: exportHeight });
         }
         if (controller.signal.aborted) return;
@@ -2323,15 +2422,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           const frame = photoFrameForClip(slideClip);
           const exportWidth = PHOTO_EXPORT_WIDTH;
           const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / frame.ratio);
-          const uri = await captureEditedPhoto(
-            slideClip,
-            span,
-            state,
-            frame.width,
-            frame.height,
-            exportWidth,
-            exportHeight
-          );
+          const uri = await captureEditedPhoto(slideClip, span, state, exportWidth, exportHeight);
           let output = uri;
           if (music && Platform.OS === 'android') {
             const window = photoMusicSelection(music.trackDuration, music.startTime);
@@ -2449,7 +2540,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         const frame = photoFrameForClip(slideClip);
         const exportWidth = PHOTO_EXPORT_WIDTH;
         const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / frame.ratio);
-        const uri = await captureEditedPhoto(slideClip, span, state, frame.width, frame.height, exportWidth, exportHeight);
+        const uri = await captureEditedPhoto(slideClip, span, state, exportWidth, exportHeight);
         preparedMedia = await preparePostMedia({ uri, type: 'image', width: exportWidth, height: exportHeight, duration: 0 });
         storyDuration = music ? photoMusicStorySeconds(music.trackDuration, music.startTime) : 5;
       } else {
@@ -2560,11 +2651,13 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     );
   }
 
-  const visibleTexts = texts.filter(isVisible);
+  // Keep the selected overlay on screen while the video keeps playing, so a
+  // long move or resize cannot make it vanish when its time window ends.
+  const visibleTexts = texts.filter((item) => isVisible(item) || selection?.id === item.id);
   // While the cover text is typed, keep the cover small so the field stays above the keys.
   const typingCover = keyboardLift > 0 && coverOpen;
   const coverPreviewWidth = Math.round(screenWidth * (typingCover ? 0.26 : 0.5));
-  const visibleStickers = stickers.filter(isVisible);
+  const visibleStickers = stickers.filter((item) => isVisible(item) || selection?.id === item.id);
   const syncPhotoCarousel = (offsetX: number) => {
     const next = Math.round(offsetX / Math.max(1, screenWidth));
     const clamped = Math.max(0, Math.min(clips.length - 1, next));
@@ -2580,52 +2673,45 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       {layer ? (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} />
       ) : null}
-      {activeEffect ? <EffectOverlay effect={activeEffect} rounded={0} /> : null}
+      {activeEffect ? <EffectOverlay effect={activeEffect} rounded={0} frameWidth={frameWidth} /> : null}
       <DrawingLayer strokes={liveStroke ? [...strokes, liveStroke] : strokes} width={frameWidth} height={frameHeight} />
       <CaptionLayer captions={visibleCaptions} width={frameWidth} />
-      {visibleTexts.map((item) => (
-        <DraggableOverlay
-          key={item.id}
-          x={item.x}
-          y={item.y}
-          scale={item.scale}
-          rotation={item.rotation}
-          selected={selection?.id === item.id}
-          disabled={busy}
-          unit={{ width: frameWidth, height: frameHeight }}
-          onSelect={() => {
-            setSelection({ kind: 'text', id: item.id });
-            setTextEditing(true);
-          }}
-          onCommit={(next) => setOverlayTransform('text', item.id, next)}
-          onDelete={() => {
-            removeText(item.id);
-            setSelection(null);
-          }}
-          onDragChange={setDragging}>
-          <TextOverlayNode item={item} selected={selection?.id === item.id} />
-        </DraggableOverlay>
-      ))}
-      {visibleStickers.map((item) => (
-        <DraggableOverlay
-          key={item.id}
-          x={item.x}
-          y={item.y}
-          scale={item.scale}
-          rotation={item.rotation}
-          selected={selection?.id === item.id}
-          disabled={busy}
-          unit={{ width: frameWidth, height: frameHeight }}
-          onSelect={() => setSelection({ kind: 'sticker', id: item.id })}
-          onCommit={(next) => setOverlayTransform('sticker', item.id, next)}
-          onDelete={() => {
-            removeSticker(item.id);
-            setSelection(null);
-          }}
-          onDragChange={setDragging}>
-          <StickerOverlayNode item={item} selected={selection?.id === item.id} />
-        </DraggableOverlay>
-      ))}
+      {overlayDrawOrder(visibleTexts, visibleStickers).map((row) => {
+        const item = row.item;
+        const isSelected = selection?.kind === row.kind && selection.id === item.id;
+        return (
+          <DraggableOverlay
+            key={item.id}
+            x={item.x}
+            y={item.y}
+            scale={item.scale}
+            rotation={item.rotation}
+            selected={isSelected}
+            disabled={busy}
+            unit={{ width: frameWidth, height: frameHeight }}
+            gestureActive={overlayGestureActive}
+            onSelect={() => selectOverlay(row.kind, item.id)}
+            onActivate={() => activateOverlay(row.kind, item.id)}
+            onCommit={(next) => {
+              setOverlayTransform(row.kind, item.id, next);
+              bringOverlayToFront(row.kind, item.id);
+            }}
+            onDelete={() => deleteOverlay(row.kind, item.id)}
+            onDeletePress={() => deleteOverlay(row.kind, item.id)}
+            onDragChange={(active) => {
+              setDragging(active);
+              if (!active) setTrashHover(false);
+            }}
+            onTrashHoverChange={setTrashHover}
+            onGestureChange={setOverlayGesture}>
+            {row.kind === 'text' ? (
+              <TextOverlayNode item={row.item} selected={isSelected} frameWidth={frameWidth} />
+            ) : (
+              <StickerOverlayNode item={row.item} selected={isSelected} frameWidth={frameWidth} />
+            )}
+          </DraggableOverlay>
+        );
+      })}
     </>
   );
 
@@ -2801,7 +2887,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
             nestedScrollEnabled
             directionalLockEnabled
             showsHorizontalScrollIndicator={false}
-            scrollEnabled={!photoPinching && !drawing && !busy && clips.length > 1}
+            scrollEnabled={!photoPinching && !dragging && !overlayGesture && !drawing && !busy && clips.length > 1}
             scrollEventThrottle={16}
             onMomentumScrollEnd={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
             onScrollEndDrag={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
@@ -3909,11 +3995,28 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         </View>
       ) : null}
 
-      {/* Trash zone, bottom centre, while an overlay is dragged. */}
+      {/* Undo toast after an overlay is deleted. */}
+      {deletedOverlay && !dragging && !overlayGesture && !textEditing && !drawing && !captionsOpen && !voiceOpen && !coverOpen ? (
+        <View pointerEvents="box-none" style={styles.undoToastWrap}>
+          <View style={styles.undoToast}>
+            <Text style={styles.undoToastLabel}>{deletedOverlay.kind === 'text' ? 'Text deleted' : 'Sticker deleted'}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Undo delete"
+              onPress={undoDeleteOverlay}
+              style={styles.undoToastButton}>
+              <Text style={styles.undoToastAction}>Undo</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Trash target, bottom centre, while an overlay is dragged. */}
       {dragging ? (
         <View pointerEvents="none" style={[styles.trashZone, { height: TRASH_ZONE_HEIGHT }]}>
-          <View style={styles.trashTarget}>
-            <Text style={styles.trashLabel}>🗑 Drop to delete</Text>
+          <View style={[styles.trashTarget, trashHover && styles.trashTargetActive]}>
+            <Ionicons name="trash-outline" size={22} color={SOLID_WHITE} />
+            <Text style={styles.trashLabel}>{trashHover ? 'Release to delete' : 'Drop to delete'}</Text>
           </View>
         </View>
       ) : null}
@@ -4392,8 +4495,14 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     progressLabel: { color: colors.text, fontSize: 14 },
     captureLayer: { position: 'absolute', left: 0, top: 0, width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT, backgroundColor: 'transparent' },
     photoCaptureLayer: { position: 'absolute', left: 0, top: 0 },
-    trashZone: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
-    trashTarget: { minHeight: TOUCH, paddingHorizontal: 20, borderRadius: radius.pill, backgroundColor: colors.danger, justifyContent: 'center' },
-    trashLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
+    trashZone: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: inset.bottom + 24 },
+    trashTarget: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 56, paddingHorizontal: 20, borderRadius: radius.pill, backgroundColor: 'rgba(17,24,39,0.9)', borderWidth: 2, borderColor: SOLID_WHITE, elevation: 8 },
+    trashTargetActive: { backgroundColor: colors.danger, borderColor: SOLID_WHITE, transform: [{ scale: 1.18 }] },
+    trashLabel: { color: SOLID_WHITE, fontSize: 14, fontWeight: '700' },
+    undoToastWrap: { position: 'absolute', left: 16, right: 16, bottom: inset.bottom + 132, alignItems: 'center', zIndex: 40, elevation: 40 },
+    undoToast: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingLeft: 16, paddingRight: 6, borderRadius: radius.pill, backgroundColor: colors.text, elevation: 12, shadowColor: '#000000', shadowOpacity: 0.25, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } },
+    undoToastLabel: { color: colors.background, fontSize: 14, fontWeight: '600' },
+    undoToastButton: { minHeight: 36, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+    undoToastAction: { color: colors.accent, fontSize: 14, fontWeight: '800' },
   });
 }

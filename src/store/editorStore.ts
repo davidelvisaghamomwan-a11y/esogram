@@ -187,6 +187,10 @@ export type EditorState = {
   setStickerSpan: (id: string, start: number, end: number) => void;
   setStickerAnimation: (id: string, animation: OverlayAnimation) => void;
   removeSticker: (id: string) => void;
+  /** Raises an overlay above every other text and sticker. */
+  bringOverlayToFront: (kind: 'text' | 'sticker', id: string) => void;
+  /** Puts a deleted overlay back in the list (undo); its saved z keeps its old draw order. */
+  restoreOverlay: (kind: 'text' | 'sticker', item: TextOverlay | StickerOverlay, index?: number) => void;
   setOverlay: (overlay: OverlayMedia | null) => void;
   updateOverlay: (patch: Partial<OverlayMedia>) => void;
   removeOverlay: () => void;
@@ -263,6 +267,18 @@ const INITIAL = {
   playhead: 0,
   isPlaying: false,
 };
+
+/** Highest draw-order value across texts and stickers, including older items without z. */
+function topOverlayZ(texts: TextOverlay[], stickers: StickerOverlay[]): number {
+  let max = -1;
+  texts.forEach((item, index) => {
+    max = Math.max(max, item.z ?? index);
+  });
+  stickers.forEach((item, index) => {
+    max = Math.max(max, item.z ?? texts.length + index);
+  });
+  return max;
+}
 
 function makeClip(asset: MediaAsset): EditorClip {
   const length = asset.type === 'video' ? Math.max(asset.duration, MIN_CLIP_SECONDS) : PHOTO_CLIP_SECONDS;
@@ -573,7 +589,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     set({
       texts: [
         ...state.texts,
-        { id, ...input, x: 0.5, y: 0.5, start, end, animation: 'None' },
+        { id, ...input, x: 0.5, y: 0.5, z: topOverlayZ(state.texts, state.stickers) + 1, start, end, animation: 'None' },
       ],
     });
     return id;
@@ -626,7 +642,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     set({
       stickers: [
         ...state.stickers,
-        { id, kind, label, emoji, x: 0.5, y: clamp(0.35 + step * 0.1, 0, 1), start, end, animation: 'None' },
+        { id, kind, label, emoji, x: 0.5, y: clamp(0.35 + step * 0.1, 0, 1), z: topOverlayZ(state.texts, state.stickers) + 1, start, end, animation: 'None' },
       ],
     });
     return id;
@@ -650,6 +666,41 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
 
   removeSticker: (id) =>
     set((state) => ({ stickers: state.stickers.filter((item) => item.id !== id) })),
+
+  bringOverlayToFront: (kind, id) => {
+    const state = get();
+    const maxZ = topOverlayZ(state.texts, state.stickers);
+    if (kind === 'text') {
+      const index = state.texts.findIndex((item) => item.id === id);
+      if (index < 0) return;
+      const currentZ = state.texts[index].z ?? index;
+      if (currentZ >= maxZ) return;
+      const z = maxZ + 1;
+      set({ texts: state.texts.map((item) => (item.id === id ? { ...item, z } : item)) });
+      return;
+    }
+    const index = state.stickers.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const currentZ = state.stickers[index].z ?? state.texts.length + index;
+    if (currentZ >= maxZ) return;
+    const z = maxZ + 1;
+    set({ stickers: state.stickers.map((item) => (item.id === id ? { ...item, z } : item)) });
+  },
+
+  restoreOverlay: (kind, item, index) => {
+    set((state) => {
+      if (kind === 'text') {
+        const texts = [...state.texts];
+        const at = index === undefined ? texts.length : Math.min(texts.length, Math.max(0, index));
+        texts.splice(at, 0, item as TextOverlay);
+        return { texts };
+      }
+      const stickers = [...state.stickers];
+      const at = index === undefined ? stickers.length : Math.min(stickers.length, Math.max(0, index));
+      stickers.splice(at, 0, item as StickerOverlay);
+      return { stickers };
+    });
+  },
 
   setOverlay: (overlay) => set({ overlay }),
   updateOverlay: (patch) =>
