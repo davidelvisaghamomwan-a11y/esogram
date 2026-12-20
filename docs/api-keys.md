@@ -18,10 +18,12 @@ app values already in `eas.json` cover them.
 | Push notifications | Firebase Cloud Messaging | `lib/notificationApi.ts` sends the device token; the Worker sends with `FCM_SERVICE_ACCOUNT_JSON` |
 | In-app notifications | Cloudflare D1 | `notifications` table, `GET /api/notifications` |
 
-With this set, the mail and SMS secrets below are optional. Leave `RESEND_API_KEY`,
-`BREVO_API_KEY`, `MAIL_FROM` and the `TWILIO_*` values unset and nothing in the
-list above stops working. They only turn on the Worker's own SMS codes and email
-reports; the app proves an email with the Firebase link.
+These mail and SMS secrets are optional for sign-in and the core social app.
+Firebase Authentication continues to send sign-up, verification and password-reset
+emails. When configured, Resend also sends Worker-generated verification codes,
+Contact Us alerts to the Esogram support address, and submission receipts to the
+signed-in user. Support reports are saved in D1 even if an email send fails; the
+delivery status is recorded separately and updated by the signed Resend webhook.
 
 **Phone sign-in needs a native module.** The app uses the Firebase JavaScript
 SDK. That SDK does its phone sign-in with a browser check (reCAPTCHA), so it
@@ -83,9 +85,10 @@ Never put a Worker secret in the app: the bundle is public.
 | `TWILIO_FROM` | The sending number | Same |
 | `TWILIO_MESSAGING_SERVICE_SID` | A messaging service instead of one number | Same |
 | `BREVO_API_KEY` | Email codes and email reports | Email is off |
-| `RESEND_API_KEY` | Email through Resend instead of Brevo | Email is off |
-| `MAIL_FROM` | The sender address for Brevo and Resend | Email is off even with a provider key |
-| `MAIL_FROM_NAME` | The sender name | The address is used alone |
+| `RESEND_API_KEY` | Resend transactional email: verification codes, Contact Us alerts and user receipts | Worker email is off |
+| `MAIL_FROM` | Verified sender address on `esogram.com` used by Resend | Email is off even with a provider key |
+| `MAIL_FROM_NAME` | The sender name (defaults to Esogram Support for support mail) | The default name is used |
+| `RESEND_WEBHOOK_SECRET` | Verifies Resend delivery, bounce, failure and complaint events at `/api/webhooks/resend` | Email sends still work, but D1 delivery states are not updated |
 | `GOOGLE_TRANSLATE_API_KEY` | Text and UI translation (comments, captions, live text and on-demand app strings) | Translation answers `503` |
 | `DEEPGRAM_API_KEY` | Live speech transcription and live audio translation | Live translation answers `503` |
 | `ADMOB_PUBLISHER_ID` | AdMob network revenue in the creator report | The report says AdMob is not connected |

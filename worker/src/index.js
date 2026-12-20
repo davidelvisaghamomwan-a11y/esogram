@@ -157,6 +157,10 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_account_data_requests_user ON account_data_requests (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS support_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, topic TEXT NOT NULL, message TEXT NOT NULL, has_screenshot INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS support_email_notifications (report_id TEXT PRIMARY KEY, support_status TEXT NOT NULL DEFAULT 'pending', support_email_id TEXT, requester_status TEXT NOT NULL DEFAULT 'pending', requester_email_id TEXT, last_error TEXT, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_support_email_ids ON support_email_notifications (support_email_id, requester_email_id)`,
+  `CREATE TABLE IF NOT EXISTS resend_webhook_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, email_id TEXT, recipient TEXT, payload_json TEXT NOT NULL, received_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_resend_webhook_email ON resend_webhook_events (email_id, received_at DESC)`,
   `CREATE TABLE IF NOT EXISTS follow_requests (requester_id TEXT NOT NULL, target_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (requester_id, target_id))`,
   `CREATE INDEX IF NOT EXISTS idx_follow_requests_target ON follow_requests (target_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS ai_drafts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, input_text TEXT, input_media_url TEXT, outputs TEXT NOT NULL DEFAULT '[]', selected_output TEXT, status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
@@ -1723,6 +1727,7 @@ async function health(_request, env) {
       ),
       email_brevo: Boolean(env.BREVO_API_KEY && env.MAIL_FROM),
       email_resend: Boolean(env.RESEND_API_KEY && env.MAIL_FROM),
+      support_email_webhook: Boolean(env.RESEND_WEBHOOK_SECRET),
     },
   });
 }
@@ -6540,24 +6545,219 @@ async function requestAccountDataDownload(request, env) {
   });
 }
 
+const SUPPORT_TEAM_EMAIL = 'esogramsupportapp@gmail.com';
+
+function supportHtmlEscape(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
+}
+
+async function sendResendSupportEmail(env, { to, subject, text, html, idempotencyKey, replyTo }) {
+  const apiKey = String(env.RESEND_API_KEY ?? '').trim();
+  const from = String(env.MAIL_FROM ?? '').trim();
+  if (!apiKey || !from) throw new Error('Resend email is not configured on the Worker');
+  const senderName = String(env.MAIL_FROM_NAME ?? 'Esogram Support').trim() || 'Esogram Support';
+  const payload = {
+    from: `${senderName} <${from}>`,
+    to: [to],
+    subject,
+    text,
+    html,
+  };
+  if (replyTo) payload.reply_to = replyTo;
+  let lastError = 'Resend request failed';
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'content-type': 'application/json',
+          'idempotency-key': idempotencyKey,
+        },
+        body: JSON.stringify(payload),
+      });
+      const responseText = await response.text().catch(() => '');
+      if (response.ok) {
+        let result = {};
+        try { result = responseText ? JSON.parse(responseText) : {}; } catch {}
+        if (!result.id) throw new Error('Resend accepted no email ID');
+        return result.id;
+      }
+      lastError = `Resend returned HTTP ${response.status}`;
+      if (response.status < 500 && response.status !== 429) break;
+    } catch (error) {
+      lastError = String(error?.message ?? 'Network error').slice(0, 180);
+    }
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+  }
+  throw new Error(lastError);
+}
+
 async function supportReport(request, env) {
   const user = await requireIdentityUser(request, env);
   const body = await request.json().catch(() => ({}));
   const message = String(body.message ?? '').trim();
   if (message.length < 10) throw new HttpError(400, 'message_too_short', 'Describe the problem in at least 10 characters');
   const id = `sr_${crypto.randomUUID()}`;
+  const topic = String(body.topic ?? 'other').replace(/[\r\n]+/g, ' ').slice(0, 60);
+  const reportMessage = message.slice(0, 4000);
+  const createdAt = now();
   await run(
     env,
     'INSERT INTO support_reports (id, user_id, topic, message, has_screenshot, status, created_at) VALUES (?,?,?,?,?,?,?)',
     id,
     user.id,
-    String(body.topic ?? 'other').slice(0, 60),
-    message.slice(0, 4000),
+    topic,
+    reportMessage,
     body.has_screenshot ? 1 : 0,
     'open',
-    now()
+    createdAt
   );
-  return json({ ok: true, id });
+
+  const requesterEmail = user.email_verified ? String(user.email ?? '').trim() : '';
+  const validRequesterEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(requesterEmail) &&
+    requesterEmail.length <= 254 ? requesterEmail : '';
+  const username = String(user.username ?? user.id).slice(0, 80);
+  const displayName = String(user.display_name ?? username).slice(0, 120);
+  const safeTopic = supportHtmlEscape(topic);
+  const safeMessage = supportHtmlEscape(reportMessage);
+  const safeName = supportHtmlEscape(displayName);
+  const safeUsername = supportHtmlEscape(username);
+  const safeEmail = supportHtmlEscape(validRequesterEmail || 'Not available');
+  const screenshotText = body.has_screenshot ? 'The user indicated that a screenshot is attached in the app report.' : 'No screenshot was indicated.';
+  const supportText = [
+    'A new Esogram support request was submitted.',
+    `Reference: ${id}`,
+    `Topic: ${topic}`,
+    `User: ${displayName} (@${username})`,
+    `Email: ${validRequesterEmail || 'Not available'}`,
+    `Submitted: ${createdAt}`,
+    screenshotText,
+    '',
+    reportMessage,
+  ].join('\n');
+  const supportHtml = `<div style="font-family:Arial,sans-serif;line-height:1.55;color:#222"><h2>New Esogram support request</h2><p><strong>Reference:</strong> ${id}</p><p><strong>Topic:</strong> ${safeTopic}</p><p><strong>User:</strong> ${safeName} (@${safeUsername})</p><p><strong>Email:</strong> ${safeEmail}</p><p><strong>Submitted:</strong> ${createdAt}</p><p>${supportHtmlEscape(screenshotText)}</p><hr/><p style="white-space:pre-wrap">${safeMessage}</p></div>`;
+  await run(env, 'INSERT OR REPLACE INTO support_email_notifications (report_id, support_status, requester_status, updated_at) VALUES (?, ?, ?, ?)',
+    id, 'pending', validRequesterEmail && validRequesterEmail.toLowerCase() !== SUPPORT_TEAM_EMAIL ? 'pending' : 'skipped', createdAt);
+
+  let supportStatus = 'failed';
+  let supportEmailId = null;
+  let requesterStatus = validRequesterEmail && validRequesterEmail.toLowerCase() !== SUPPORT_TEAM_EMAIL ? 'failed' : 'skipped';
+  let requesterEmailId = null;
+  const errors = [];
+  try {
+    supportEmailId = await sendResendSupportEmail(env, {
+      to: SUPPORT_TEAM_EMAIL,
+      subject: `[Esogram Support] ${topic || 'New request'} — ${id}`,
+      text: supportText,
+      html: supportHtml,
+      idempotencyKey: `esogram-support-${id}`,
+      replyTo: validRequesterEmail || undefined,
+    });
+    supportStatus = 'sent';
+  } catch (error) {
+    errors.push(String(error?.message ?? 'Support notification failed').slice(0, 180));
+    console.error('support_notification_failed', id, String(error?.message ?? error).slice(0, 180));
+  }
+
+  if (requesterStatus !== 'skipped') {
+    try {
+      requesterEmailId = await sendResendSupportEmail(env, {
+        to: validRequesterEmail,
+        subject: 'We received your Esogram support request',
+        text: `Hello ${displayName},\n\nWe received your support request (${id}). Our support team will review it. You do not need to submit it again.\n\nEsogram Support`,
+        html: `<div style="font-family:Arial,sans-serif;line-height:1.55;color:#222"><p>Hello ${safeName},</p><p>We received your Esogram support request.</p><p><strong>Reference:</strong> ${id}</p><p>Our support team will review it. You do not need to submit it again.</p><p>Esogram Support</p></div>`,
+        idempotencyKey: `esogram-support-receipt-${id}`,
+      });
+      requesterStatus = 'sent';
+    } catch (error) {
+      errors.push(String(error?.message ?? 'Requester confirmation failed').slice(0, 180));
+      console.error('support_receipt_failed', id, String(error?.message ?? error).slice(0, 180));
+    }
+  }
+
+  await run(env, `UPDATE support_email_notifications
+    SET support_status = ?, support_email_id = ?, requester_status = ?, requester_email_id = ?, last_error = ?, updated_at = ?
+    WHERE report_id = ?`,
+    supportStatus, supportEmailId, requesterStatus, requesterEmailId, errors.join('; ').slice(0, 500) || null, now(), id);
+
+  return json({
+    ok: true,
+    id,
+    emailNotifications: { support: supportStatus, requester: requesterStatus },
+  });
+}
+
+function base64Bytes(value) {
+  const binary = atob(value);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+function constantTimeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function resendWebhook(request, env) {
+  const secret = String(env.RESEND_WEBHOOK_SECRET ?? '').trim();
+  if (!secret.startsWith('whsec_')) throw new HttpError(503, 'webhook_not_configured', 'Email event webhook is not configured');
+  const rawBody = await request.text();
+  const id = request.headers.get('svix-id') || '';
+  const timestamp = request.headers.get('svix-timestamp') || '';
+  const signature = request.headers.get('svix-signature') || '';
+  const timestampSeconds = Number(timestamp);
+  if (!id || !timestamp || !signature || !Number.isFinite(timestampSeconds) ||
+      Math.abs(Date.now() / 1000 - timestampSeconds) > 300) {
+    throw new HttpError(400, 'invalid_webhook', 'Invalid webhook signature headers');
+  }
+  let secretBytes;
+  try { secretBytes = base64Bytes(secret.slice('whsec_'.length)); }
+  catch { throw new HttpError(503, 'webhook_not_configured', 'Invalid webhook secret'); }
+  const key = await crypto.subtle.importKey('raw', secretBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  const signedContent = new TextEncoder().encode(`${id}.${timestamp}.${rawBody}`);
+  const expected = new Uint8Array(await crypto.subtle.sign('HMAC', key, signedContent));
+  const signatures = signature.split(' ').map((part) => part.split(',')).filter((parts) => parts[0] === 'v1').map((parts) => {
+    try { return base64Bytes(parts[1]); } catch { return new Uint8Array(); }
+  });
+  if (!signatures.some((candidate) => constantTimeEqual(candidate, expected))) {
+    throw new HttpError(400, 'invalid_webhook_signature', 'Webhook signature did not match');
+  }
+  let event;
+  try { event = JSON.parse(rawBody); }
+  catch { throw new HttpError(400, 'invalid_webhook_payload', 'Invalid webhook JSON'); }
+  const eventId = String(event?.id ?? id).slice(0, 200);
+  const eventType = String(event?.type ?? 'unknown').slice(0, 100);
+  const data = event?.data ?? {};
+  const emailId = String(data.email_id ?? data.id ?? '').slice(0, 200);
+  const recipients = Array.isArray(data.to) ? data.to : data.to ? [data.to] : [];
+  const recipient = String(recipients[0] ?? data.email ?? '').slice(0, 254);
+  const inserted = await run(env,
+    'INSERT OR IGNORE INTO resend_webhook_events (event_id, event_type, email_id, recipient, payload_json, received_at) VALUES (?, ?, ?, ?, ?, ?)',
+    eventId, eventType, emailId || null, recipient || null, JSON.stringify(event).slice(0, 12000), now());
+  if (Number(inserted?.meta?.changes ?? 0) === 0) return json({ ok: true, duplicate: true });
+  const statusByEvent = {
+    'email.sent': 'sent',
+    'email.delivered': 'delivered',
+    'email.delivery_delayed': 'delayed',
+    'email.bounced': 'bounced',
+    'email.failed': 'failed',
+    'email.complained': 'complained',
+    'email.suppressed': 'suppressed',
+  };
+  const status = statusByEvent[eventType];
+  if (emailId && status) {
+    await run(env, `UPDATE support_email_notifications SET
+      support_status = CASE WHEN support_email_id = ? THEN ? ELSE support_status END,
+      requester_status = CASE WHEN requester_email_id = ? THEN ? ELSE requester_status END,
+      updated_at = ?
+      WHERE support_email_id = ? OR requester_email_id = ?`,
+      emailId, status, emailId, status, now(), emailId, emailId);
+  }
+  return json({ ok: true, event: eventType });
 }
 
 async function accountStatus(request, env) {
@@ -11956,6 +12156,7 @@ const ROUTES = [
   ['POST', /^\/api\/users\/me\/deactivate$/, deactivateMyAccount],
   ['POST', /^\/api\/data\/download$/, requestAccountDataDownload],
   ['POST', /^\/api\/settings\/data-download$/, requestAccountDataDownload],
+  ['POST', /^\/api\/webhooks\/resend$/, resendWebhook],
   ['POST', /^\/api\/settings\/report$/, supportReport],
   ['POST', /^\/api\/ai\/caption$/, (r, e) => aiGenerate(r, e, 'CAPTION')],
   ['POST', /^\/api\/ai\/hashtags$/, (r, e) => aiGenerate(r, e, 'HASHTAGS')],
