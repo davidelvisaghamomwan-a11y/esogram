@@ -10,6 +10,7 @@
  * and the bottom scrim plus text shadows keep white text readable on any frame.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { UseEditorTemplate } from '@/components/posts/UseEditorTemplate';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -256,6 +257,7 @@ export function ReelInfo({
       ) : null}
 
       {/* 4. Bottom pills: music only when present, people only when tagged. */}
+      {reel.hasEditorTemplate && reel.audio?.id ? <UseEditorTemplate postId={reel.id} audioId={reel.audio.id} color="#FFFFFF" /> : null}
       {audioText || taggedPeople.length > 0 || reel.location ? (
         <View style={styles.pillsRow}>
           {reel.audio?.id && audioText ? (

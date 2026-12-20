@@ -17,6 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { BlurView } from 'expo-blur';
+import { randomUUID } from 'expo-crypto';
 import * as MediaLibrary from 'expo-media-library';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -51,6 +52,8 @@ import {
   type VideoSize,
 } from '@/lib/media/editorTimeline';
 import type { PostAudience } from '@/lib/api';
+import { fitTemplateClips, parseReusableEditorTemplate } from '@/lib/media/reusableEditorTemplate';
+import { fetchEditorTemplates, makeEditorTemplate, type EditorTemplateChoice } from './templateApi';
 import type { Location } from '@/lib/mockLocations';
 import type { CreateAudience, CreateMedia, CreateSettings } from '@/store/createStore';
 import {
@@ -208,7 +211,7 @@ export type TikTokStyleEditorProps = {
   storyMode?: boolean;
   initialAudience?: PostAudience;
   /** A sound chosen on an audio page, preselected and attached to the post. */
-  initialAudio?: { id: string; title: string; artist: string; isOriginal?: boolean; streamUrl?: string } | null;
+  initialAudio?: { id: string; title: string; artist: string; isOriginal?: boolean; streamUrl?: string; template?: EditorTemplateChoice } | null;
   onClose: () => void;
   onPosted: () => void;
   backHandler?: RefObject<(() => void) | null>;
@@ -577,6 +580,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [playing, setPlaying] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [caption, setCaption] = useState('');
+  const [publishKey] = useState(() => draft?.publishKey ?? randomUUID());
   const [postLocation, setPostLocation] = useState<Location | null>(null);
   const [postPreview, setPostPreview] = useState(false);
   const composerBack = useRef<(() => boolean) | null>(null);
@@ -625,7 +629,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const avatar = useProfileStore((state) => state.users[state.me]?.avatar);
   const initialTimeline = useRef('');
-  const templateBaseline = useRef<{ speed: number; effectId: string; transition: TransitionId } | null>(null);
+  const templateBaseline = useRef<{
+    clips: EditorClip[]; texts: TextOverlay[]; stickers: StickerOverlay[]; speed: number; transition: TransitionId;
+    filters: typeof slideFilters; ratios: typeof photoRatios; transforms: typeof photoTransforms;
+    videoSize: VideoSize; videoTransform: PhotoTransform; music: MusicChoice | null;
+  } | null>(null);
+  const templateRail = useRef<ScrollView>(null);
+  const appliedInitialTemplate = useRef(false);
+  const [audioTemplates, setAudioTemplates] = useState<{ audioId: string; list: EditorTemplateChoice[] } | null>(null);
+  const [templateError, setTemplateError] = useState(false);
   const [template, setTemplate] = useState<string | null>(null);
   const [transitionId, setTransitionId] = useState<TransitionId>('none');
   const [coverOpen, setCoverOpen] = useState(false);
@@ -655,6 +667,17 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   );
   const [musicLevel, setMusicVolume] = useState(1);
   const [videoVolume, setVideoVolume] = useState(1);
+  const templateAudioId = music?.id;
+  useEffect(() => {
+    if (!templatesOpen || !templateAudioId) return;
+    let active = true;
+    setTemplateError(false);
+    setAudioTemplates(null);
+    void fetchEditorTemplates(templateAudioId).then((list) => {
+      if (active) setAudioTemplates({ audioId: templateAudioId, list });
+    }).catch(() => { if (active) setTemplateError(true); });
+    return () => { active = false; };
+  }, [templatesOpen, templateAudioId]);
   // The top-bar sound icon mutes the music preview; tapping the song name opens the sound list.
   const [musicMuted, setMusicMuted] = useState(false);
   const musicVolume = musicMuted ? 0 : musicLevel;
@@ -1196,10 +1219,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   const onAddText = useCallback(() => {
     setPanel(null);
-    const id = addText({ text: '', font: 'Classic', color: '#FFFFFF', background: false }, 'slide');
+    const slot = useEditorStore.getState().texts.find((item) => item.id.startsWith('template-text-') && !item.text && item.start <= playhead && playhead < item.end);
+    const id = slot?.id ?? addText({ text: '', font: 'Classic', color: '#FFFFFF', background: false }, 'slide');
     setSelection({ kind: 'text', id });
     setEditingTextId(id);
-  }, [addText]);
+  }, [addText, playhead]);
 
   const onAddSticker = useCallback(
     (emoji: string, label: string) => {
@@ -1498,6 +1522,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         ? { audioId: music.id, audioName: 'Original audio', audioArtist: music.artist }
         : {};
 
+      const reusableTemplate = makeEditorTemplate(state, {
+        filters: slideFilters, photoRatios, photoTransforms, transition: transitionId, videoSize, videoTransform,
+        musicStart: music?.startTime ?? 0,
+      });
+      const baseEditorData = buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform });
+      const withTemplate = reusableTemplate ? { ...baseEditorData, template_v1: reusableTemplate } : baseEditorData;
+      const editorData = JSON.stringify(withTemplate).length <= 64 * 1024 ? withTemplate : baseEditorData;
       if (state.clips.some((item) => item.type === 'photo')) {
         if (!state.clips.every((item) => item.type === 'photo')) {
           throw new Error('Use only photos or only videos in one post.');
@@ -1555,7 +1586,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           musicVolume,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
-          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
+          editorData,
+          publishKey,
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -1579,7 +1611,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         voiceover,
         audience,
         locationId: postLocation?.id,
-        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
+        editorData,
+        publishKey,
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
@@ -1595,7 +1628,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, captureEditedPhoto, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicVolume, onPosted, photoRatioForClip, photoStageHeight, picked, postLocation, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform]);
+  }, [audience, busy, cover, coverColor, coverText, captureEditedPhoto, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicVolume, onPosted, photoRatioForClip, photoStageHeight, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -2494,7 +2527,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     try {
       const owner = useProfileStore.getState().me;
       await saveSharedEditorDraft(owner, {
-        clips, currentClip, speed, storyMode, audience, caption, postLocation, texts, stickers, music, musicMuted, musicLevel,
+        clips, currentClip, speed, storyMode, audience, caption, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel,
         videoVolume, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
         transition: transitionId, strokes, captions,
         voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, keepsOriginal: keepOriginalSound } : undefined,
@@ -2572,14 +2605,69 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (!wasOpen) setPanel(name);
   };
 
-  const applyTemplate = (id: string | null) => {
-    const baseline = templateBaseline.current ?? { speed, effectId, transition: transitionId };
-    templateBaseline.current = id ? baseline : null;
-    setTemplate(id);
-    setSpeed(id === 'slow' ? 0.5 : baseline.speed);
-    setEffectId(id === 'vintage' ? 'vintage' : baseline.effectId);
-    setTransitionId(id === 'flash' ? 'flash' : baseline.transition);
+  const applyTemplate = (choice: EditorTemplateChoice | null) => {
+    const state = useEditorStore.getState();
+    const baseline = templateBaseline.current ?? {
+      clips: state.clips, texts: state.texts, stickers: state.stickers, speed: state.speed,
+      transition: transitionId, filters: slideFilters, ratios: photoRatios, transforms: photoTransforms,
+      videoSize, videoTransform, music,
+    };
+    if (!choice && !templateBaseline.current) return;
+    templateBaseline.current = choice ? baseline : null;
+    setTemplate(choice?.id ?? null);
+    const baseClips = state.clips.map((item) => baseline.clips.find(({ id }) => id === item.id) ?? item);
+    const structure = choice?.structure;
+    const fitted = structure ? fitTemplateClips(baseClips, structure) : baseClips;
+    const rate = structure?.speed ?? baseline.speed;
+    const length = timelineDuration(fitted, rate);
+    const filters = { ...baseline.filters };
+    const ratios = { ...baseline.ratios };
+    const transforms = { ...baseline.transforms };
+    fitted.forEach((item, index) => {
+      const slot = structure?.slots[index];
+      if (!slot || slot.kind !== item.type) return;
+      filters[item.id] = { name: slot.filter, intensity: slot.intensity };
+      if (item.type === 'photo') {
+        ratios[item.id] = slot.ratio === '16:9' ? 'original' : slot.ratio;
+        transforms[item.id] = slot.crop;
+      }
+    });
+    const layoutTexts: TextOverlay[] = structure ? structure.texts.map((item, index) => ({
+      ...item, id: `template-text-${index}`, start: item.start * length, end: item.end * length,
+      text: baseline.texts[index]?.text ?? '',
+    })) : [];
+    const layoutStickers: StickerOverlay[] = structure ? structure.stickers.map((item, index) => ({
+      ...item, id: `template-sticker-${index}`, start: item.start * length, end: item.end * length,
+      kind: 'Emoji', label: 'Template sticker',
+    })) : [];
+    useEditorStore.setState({
+      clips: fitted, speed: rate,
+      texts: [...layoutTexts, ...baseline.texts.slice(layoutTexts.length)],
+      stickers: [...layoutStickers, ...baseline.stickers.slice(layoutStickers.length)],
+    });
+    state.setCurrentClip(state.currentClip);
+    setSelection(null);
+    setTransitionId(structure?.transition ?? baseline.transition);
+    setSlideFilters(filters);
+    setPhotoRatios(ratios);
+    setPhotoTransforms(transforms);
+    setVideoSize(structure?.videoRatio ?? baseline.videoSize);
+    setVideoTransform(structure?.videoCrop ?? baseline.videoTransform);
+    setMusic((current) => {
+      if (!current) return current;
+      if (!structure) return baseline.music?.id === current.id ? { ...current, startTime: baseline.music.startTime, duration: baseline.music.duration } : current;
+      const maxStart = Math.max(0, (current.trackDuration ?? length) - length);
+      const startTime = current.isOriginal ? current.startTime : Math.min(structure.musicStart, maxStart);
+      return { ...current, startTime, duration: Math.min(length, current.trackDuration ?? length) };
+    });
   };
+
+  useEffect(() => {
+    const initial = initialAudio?.template;
+    if (!initial || appliedInitialTemplate.current || !clip || !music || music.id !== initialAudio?.id) return;
+    appliedInitialTemplate.current = true;
+    if (initial.structure.slots[0]?.kind === clip.type) applyTemplate(initial);
+  });
 
   const goNext = () => {
     closeCanvasSheet();
@@ -2602,7 +2690,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     );
   }
 
-  const visibleTexts = texts.filter((item) => isVisible(item) && (!textEditing || item.id !== selectedText?.id));
+  const matchingTemplates = audioTemplates?.audioId === music?.id
+    ? audioTemplates?.list.filter((item) => item.structure.slots[0]?.kind === clip.type) ?? [] : [];
+  const starterPresets: { id: string; name: string; speed?: number; transition?: string; filter?: string }[] = [
+    ...(clip.type === 'video' ? [{ id: 'slow', name: 'Slow Motion', speed: 0.5 }] : []),
+    ...(clip.type === 'video' && clips.length > 1 ? [{ id: 'flash', name: 'Flash Transition', transition: 'flash' }] : []),
+    { id: 'vintage', name: 'Vintage Film', filter: 'Los Angeles' },
+  ];
+  const starters: EditorTemplateChoice[] = starterPresets.flatMap((item) => {
+    const structure = parseReusableEditorTemplate({
+      version: 1, speed: item.speed, transition: item.transition,
+      slots: clips.map((entry) => ({ kind: entry.type, filter: item.filter, intensity: 80 })),
+    });
+    return structure ? [{ id: item.id, name: item.name, artwork_url: null, structure }] : [];
+  });
+  const templateChoices = matchingTemplates.length ? matchingTemplates : starters;
+  const visibleTexts = texts.filter((item) => item.text.trim() && isVisible(item) && (!textEditing || item.id !== selectedText?.id));
   // While the cover text is typed, keep the cover small so the field stays above the keys.
   const typingCover = keyboardLift > 0 && coverOpen;
   const coverPreviewWidth = Math.round(screenWidth * (typingCover ? 0.26 : 0.5));
@@ -2974,18 +3077,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <Text style={styles.sheetTitle}>Select template</Text>
             <EditorIcon label="Keep template and close" icon="close" onPress={() => setTemplatesOpen(false)} />
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-            {[
-              ...(clip.type === 'video' ? [{ id: 'slow', title: 'Slow Motion' }] : []),
-              ...(clip.type === 'video' && clips.length > 1 ? [{ id: 'flash', title: 'Flash Transition' }] : []),
-              { id: 'vintage', title: 'Vintage Film' },
-            ].map((item) => (
-              <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.title} accessibilityState={{ selected: template === item.id }}
-                onPress={() => applyTemplate(item.id)} style={styles.templateTile}>
+          {templateError ? <Text style={styles.filterName}>Audio templates could not load. Showing starter templates.</Text> : null}
+          <ScrollView ref={templateRail} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+            {templateChoices.map((item) => (
+              <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ selected: template === item.id }}
+                onLayout={(event) => {
+                  if (template === item.id) templateRail.current?.scrollTo({ x: event.nativeEvent.layout.x, animated: false });
+                }}
+                onPress={() => applyTemplate(item)} style={styles.templateTile}>
                 <View style={[styles.templateThumb, template === item.id && styles.templateSelected]}>
-                  <EditorSlidePreview uri={clip.type === 'photo' ? clip.uri : thumbnails[clip.uri]} video={clip.type === 'video'} />
+                  <EditorSlidePreview uri={item.artwork_url ?? (starters.includes(item)
+                    ? (clip.type === 'photo' ? clip.uri : thumbnails[clip.uri]) : undefined)} video={clip.type === 'video'} />
                 </View>
-                <Text style={styles.filterName}>{item.title}</Text>
+                <Text numberOfLines={1} style={styles.filterName}>{item.name}</Text>
               </Pressable>
             ))}
           </ScrollView>
@@ -4104,7 +4208,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     whiteGroup: { backgroundColor: '#F6F6F6', borderRadius: 12 },
     templateTile: { width: 105, alignItems: 'center', gap: 6 },
     templateThumb: { width: 86, height: 105, borderWidth: 2, borderColor: '#555555', borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-    templateSelected: { borderColor: '#FFFFFF' },
+    templateSelected: { borderColor: '#FFFFFF', borderWidth: 4 },
     soundButton: { maxWidth: '70%', minHeight: 42, borderRadius: 24, backgroundColor: '#202020', flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
     soundMuteButton: { width: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
     soundNameButton: { paddingHorizontal: 12, minHeight: 42, flexShrink: 1, justifyContent: 'center' },

@@ -16,6 +16,7 @@ export type SharedEditorDraft = {
   storyMode: boolean;
   audience: PostAudience;
   caption: string;
+  publishKey?: string;
   postLocation?: Location | null;
   music: MusicChoice | null;
   musicMuted: boolean;

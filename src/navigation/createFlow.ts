@@ -13,6 +13,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { router, type Href } from 'expo-router';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import type { SharedEditorDraft } from '@/src/screens/TikTokStyleEditor/editorDraft';
+import type { EditorTemplateChoice } from '@/src/screens/TikTokStyleEditor/templateApi';
 import { goToPostCrop } from './PostFlow';
 import type { RootStackParamList } from './types';
 import type { CreateMode, CreateType, MediaAsset } from '../types/create';
@@ -41,6 +42,7 @@ export type CreateAudioPreset = {
   isOriginal?: boolean;
   /** Direct stream URL for original audio; catalogue songs stream by id. */
   streamUrl?: string;
+  template?: EditorTemplateChoice;
 };
 
 let editorHandoff: EditorHandoff = {};
@@ -99,7 +101,7 @@ export function openCreateCamera(mode: CreateMode = 'post'): void {
 export function openCreateWithAudio(audio: CreateAudioPreset): void {
   if (!guardRestrictedAction('post')) return;
   createAudioPreset = { ...audio };
-  router.push(cameraPath('reel') as Href);
+  router.push(cameraPath(audio.template?.structure.slots[0]?.kind === 'photo' ? 'post' : 'reel') as Href);
 }
 
 /**
@@ -159,7 +161,7 @@ function routeTo(name: string, params: unknown, replace: boolean): void {
     const storyMode = record.storyMode === true || record.type === 'story';
     // `direct` opens the editor with photos too (the camera and Story canvas
     // flows), instead of sending them to the separate crop page.
-    const direct = record.direct === true || storyMode;
+    const direct = record.direct === true || storyMode || Boolean(createAudioPreset?.template);
     if (assets.length && !videos.length && !direct) {
       const photos = assets.map(({ uri, width, height, filename, creationTime }) => ({
         uri, width, height, filename, createdAt: creationTime ?? Date.now(),

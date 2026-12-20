@@ -1,6 +1,7 @@
 import { ensurePostAudio } from './post-audio.js';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
+import { hasReusableEdits, parseReusableEditorTemplate } from '../../lib/media/reusableEditorTemplate.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
@@ -1001,7 +1002,7 @@ async function profilePayload(request, env, userId, viewerId) {
 
 // A post is shown when it is approved, or when the AI scan found it sensitive:
 // a sensitive post stays in the feed behind a "tap to view" cover.
-const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, u.is_ai, p.image_key, p.poster_key, p.media_type,
+const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, u.is_ai, u.is_private, p.image_key, p.poster_key, p.media_type,
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
@@ -1417,6 +1418,7 @@ async function mapPosts(request, env, rows, viewerId) {
       };
     })(),
     editor_data: parseEditorData(row.editor_data),
+    has_editor_template: hasPublicEditorTemplate(row),
     created_at: row.created_at,
     // The app covers this post until the viewer taps it.
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
@@ -3230,9 +3232,30 @@ async function captionMentionTargets(env, author, caption, requireAuthorVisibili
   return targets;
 }
 
+async function replayEditorPublish(request, env, id, userId) {
+  const existing = await one(env, 'SELECT user_id,deleted_at,moderation_status FROM posts WHERE id=?', id);
+  if (!existing) return null;
+  if (existing.user_id !== userId || existing.deleted_at) {
+    throw new HttpError(409, 'publish_conflict', 'This draft cannot be posted again. Start a new draft.');
+  }
+  if (existing.moderation_status === 'blocked') {
+    return json({ post: null, moderation: { id: null, status: 'blocked', category: 'unknown', score: 0 } }, 202);
+  }
+  return json(await postPayload(request, env, id, userId));
+}
+
 async function createPost(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
+  const publishKey = body.publish_key;
+  if (publishKey !== undefined && (typeof publishKey !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(publishKey))) {
+    throw new HttpError(400, 'invalid_publish_key', 'Invalid post retry identifier.');
+  }
+  const id = publishKey ? `editor-${publishKey.toLowerCase()}` : crypto.randomUUID();
+  if (publishKey) {
+    const existing = await replayEditorPublish(request, env, id, user.id);
+    if (existing) return existing;
+  }
   const caption = String(body.caption ?? '').slice(0, 2200);
   const locationId = String(body.location_id ?? '').trim();
   if (locationId && !(await one(env, 'SELECT id FROM locations WHERE id=?', locationId))) throw new HttpError(400, 'invalid_location', 'Choose an available place');
@@ -3299,7 +3322,6 @@ async function createPost(request, env) {
         compressionFormat: safeText(rawMedia.format, 40),
       }
     : null;
-  const id = crypto.randomUUID();
   const scans = [await inspectR2Media(env, imageKey, mediaType === 'video' ? 'video/mp4' : 'image/jpeg')];
   if (mediaType === 'video' && posterKey) scans.push(await inspectR2Media(env, posterKey, 'image/jpeg'));
   for (const slide of slides) {
@@ -3470,7 +3492,17 @@ async function createPost(request, env) {
   const mentionStatements = mentionTargets.map((target) => env.DB.prepare('INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) VALUES (?,?,?,?,?,?)')
     .bind(crypto.randomUUID(),target.id,user.id,'caption_mention',id,timestamp));
   // The grid must never see a cover without its slides or tags.
-  await env.DB.batch([cover, ...inserts, ...tagStatements, ...mentionStatements, ...(audioStatement ? [audioStatement] : [])]);
+  try {
+    await env.DB.batch([cover, ...inserts, ...tagStatements, ...mentionStatements, ...(audioStatement ? [audioStatement] : [])]);
+  } catch (error) {
+    // The primary key and D1 transaction prevent two simultaneous retries
+    // from saving duplicate posts, slides, audio records or notifications.
+    if (publishKey) {
+      const existing = await replayEditorPublish(request, env, id, user.id);
+      if (existing) return existing;
+    }
+    throw error;
+  }
   for (const tag of tagRows) if (tag.target.id !== user.id) inBackground(request, sendPush(env, tag.target.id, user.id, 'tag', id));
   for (const target of mentionTargets) inBackground(request, sendPush(env,target.id,user.id,'caption_mention',id));
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
@@ -9046,7 +9078,7 @@ async function aiHostChat(request, env) {
 /* Reels: video posts in the same `posts` table                              */
 /* -------------------------------------------------------------------------- */
 
-const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audience, p.audio_track_id,
+const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audience, p.audio_track_id, p.editor_data, p.hide_from_feed, u.is_ai,
          p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume,
          p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
@@ -9083,6 +9115,7 @@ function mapReel(request, row, taggedUsers = [], commentPreview = null) {
     media_type: row.media_type ?? 'video',
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
     audio_id: audioId,
+    has_editor_template: hasPublicEditorTemplate(row),
     audio_name: original ? 'Original audio' : (row.audio_title || 'Audio'),
     audio_artist: row.audio_artist || row.username,
     has_music: hasMusic,
@@ -9428,6 +9461,54 @@ async function getAudio(request, env, params) {
       created_at: audio.createdAt,
     },
   });
+}
+
+function hasPublicEditorTemplate(row) {
+  return Boolean(row.editor_data && row.audio_track_id && !Number(row.is_private) && !Number(row.is_ai) && !Number(row.hide_from_feed) &&
+    (row.audience ?? 'EVERYONE') === 'EVERYONE' && (row.moderation_status ?? 'approved') === 'approved' &&
+    hasReusableEdits(parseReusableEditorTemplate(parseEditorData(row.editor_data)?.template_v1)));
+}
+
+// A public template references a published cover and sanitized edit structure.
+// It never copies a user's media or exposes edits on a restricted post.
+async function listAudioEditorTemplates(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const id = viewer?.id ?? '';
+  const sourcePost = new URL(request.url).searchParams.get('post') ?? '';
+  const rows = await all(env, `SELECT p.id, p.media_type, p.image_key, p.poster_key, p.thumb_key, p.editor_data, u.username
+    FROM posts p JOIN users u ON u.id=p.user_id
+    WHERE p.audio_track_id=? AND (?='' OR p.id=?) AND p.deleted_at IS NULL
+      AND COALESCE(p.moderation_status,'approved')='approved' AND COALESCE(p.audience,'EVERYONE')='EVERYONE'
+      AND COALESCE(p.hide_from_feed,0)=0 AND COALESCE(u.is_private,0)=0
+      AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL AND COALESCE(u.is_ai,0)=0
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE
+        (b.blocker_id=? AND b.blocked_id=p.user_id) OR (b.blocker_id=p.user_id AND b.blocked_id=?))
+      AND json_extract(CASE WHEN json_valid(p.editor_data) THEN p.editor_data ELSE '{}' END, '$.template_v1.version')=1
+    ORDER BY p.created_at DESC, p.id DESC LIMIT 24`, params.id, sourcePost, sourcePost, id, id);
+  const templates = rows.flatMap((row) => {
+    const structure = parseReusableEditorTemplate(parseEditorData(row.editor_data)?.template_v1);
+    if (!hasReusableEdits(structure)) return [];
+    const cover = row.poster_key || row.thumb_key || (row.media_type === 'image' ? row.image_key : null);
+    return [{ id: row.id, name: row.username, artwork_url: cover ? mediaUrl(request, cover, env) : null, structure }];
+  });
+  // Administrators can seed media-free starter structures in the Worker configuration.
+  if (!sourcePost && !templates.length && env.EDITOR_OFFICIAL_TEMPLATES) {
+    let official;
+    try {
+      official = typeof env.EDITOR_OFFICIAL_TEMPLATES === 'string' ? JSON.parse(env.EDITOR_OFFICIAL_TEMPLATES) : env.EDITOR_OFFICIAL_TEMPLATES;
+    } catch { official = []; }
+    if (Array.isArray(official)) {
+      for (const [index, candidate] of official.slice(0, 24).entries()) {
+        const structure = parseReusableEditorTemplate(candidate?.structure);
+        if (!hasReusableEdits(structure)) continue;
+        const name = typeof candidate.name === 'string' ? candidate.name.trim().slice(0, 60) : '';
+        if (name) templates.push({ id: `official:${index}`, name, artwork_url: null, structure });
+      }
+    }
+  }
+  const response = json({ templates });
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
 }
 
 async function listAudioReels(request, env, params) {
@@ -12409,6 +12490,7 @@ const ROUTES = [
   ['DELETE', /^\/api\/audio\/(?<id>[^/]+)\/save$/, saveAudio],
   ['POST', /^\/api\/audio\/(?<id>[^/]+)\/report$/, reportAudio],
   ['GET', /^\/api\/audio\/(?<id>[^/]+)$/, getAudio],
+  ['GET', /^\/api\/audio\/(?<id>[^/]+)\/editor-templates$/, listAudioEditorTemplates],
   ['GET', /^\/api\/reels\/audio\/(?<id>[\w-]+)$/, getPostAudio],
   ['GET', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)\/stream$/, streamOriginalAudio],
   ['HEAD', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)\/stream$/, streamOriginalAudio],
