@@ -94,21 +94,21 @@ export async function ingestCreatorAdRevenue(request, env) {
   if (creatorShare < 1) return json({ accepted: false, reason: 'share_below_one_minor_unit' }, 202);
 
   const receivedAt = new Date().toISOString();
-  const inserted = await env.DB.prepare(`INSERT OR IGNORE INTO creator_ad_revenue_events
-    (event_id, creator_id, provider, currency, net_amount_minor, creator_share_minor,
-     share_percent, report_reference, occurred_at, received_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(eventId, creatorId, provider, currency, amount, creatorShare, sharePercent,
-      reportReference, new Date(occurredAt).toISOString(), receivedAt).run();
-
-  if (Number(inserted?.meta?.changes || 0) === 0) {
+  const batch = await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO creator_ad_revenue_events
+      (event_id, creator_id, provider, currency, net_amount_minor, creator_share_minor,
+       share_percent, report_reference, occurred_at, received_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(eventId, creatorId, provider, currency, amount, creatorShare, sharePercent,
+        reportReference, new Date(occurredAt).toISOString(), receivedAt),
+    env.DB.prepare(`INSERT OR IGNORE INTO creator_cash_ledger
+      (id, creator_id, amount_cents, currency, entry_type, source_type, source_id, status, created_at)
+      VALUES (?, ?, ?, ?, 'earning', 'ad_revenue', ?, 'available', ?)`)
+      .bind(crypto.randomUUID(), creatorId, creatorShare, currency, eventId, receivedAt),
+  ]);
+  if (Number(batch?.[0]?.meta?.changes || 0) === 0) {
     return json({ accepted: true, duplicate: true });
   }
-
-  await env.DB.prepare(`INSERT OR IGNORE INTO creator_cash_ledger
-    (id, creator_id, amount_cents, currency, entry_type, source_type, source_id, status, created_at)
-    VALUES (?, ?, ?, ?, 'earning', 'ad_revenue', ?, 'available', ?)`)
-    .bind(crypto.randomUUID(), creatorId, creatorShare, currency, eventId, receivedAt).run();
 
   return json({ accepted: true, duplicate: false, creator_share_minor: creatorShare, currency }, 201);
 }
