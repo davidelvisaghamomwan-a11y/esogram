@@ -96,7 +96,7 @@ export const AD_REWARDS: AdReward[] = [
   {
     type: 'AI_GENERATION',
     amount: 1,
-    label: '+1 AI Generation',
+    label: '+1 AI credit',
     detail: 'One more image or caption in AI Studio.',
     unit: 'rewardedAI',
   },
