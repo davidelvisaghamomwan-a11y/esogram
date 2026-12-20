@@ -183,8 +183,10 @@ export default function EarningsScreen() {
                     : '';
             const avatar = gift.postThumbnail || senderAvatar;
             const cashCents = cashByGiftId.get(gift.id);
-            const cashEarning = typeof cashCents === 'number';
             const bonusCoins = gift.liveId ? Math.floor(gift.priceCoins * 0.8) : 0;
+            const amountLabel = cashCents !== undefined
+              ? `${(cashCents / 100).toFixed(2)}`
+              : bonusCoins > 0 ? `+${bonusCoins.toLocaleString()} bonus coins` : 'No cash share';
             return (
               <Pressable
                 key={gift.id}
