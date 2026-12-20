@@ -5433,12 +5433,10 @@ async function giftSend(request, env) {
       .bind(crypto.randomUUID(), user.id, -paidSpend, 'gift_send', `gift-send:${id}`, createdAt));
   }
   statements.push(env.DB.prepare(`INSERT INTO gift_sends
-    env.DB.prepare(`INSERT INTO gift_sends
       (id, sender_id, receiver_id, receiver_username, gift_id, gift_name, gift_emoji, coins, thread_id, live_id, post_id, message, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?)`)
       .bind(id, user.id, receiverId, receiver?.username ?? null, giftId, gift.name, gift.emoji,
-        gift.coins, threadId, liveId, postId, body.message ? String(body.message).slice(0, 200) : null, createdAt),
-  ];
+        gift.coins, threadId, liveId, postId, body.message ? String(body.message).slice(0, 200) : null, createdAt));
 
   // Reel gifts create a separate USD creator-earnings ledger entry.
   // 1 purchased coin = $0.01; only the purchased portion can be cashed out.
