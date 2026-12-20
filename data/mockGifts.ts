@@ -1,7 +1,7 @@
 /**
  * The gift catalogue, coin packs and demo gifts.
  *
- * A gift is bought with coins. Web coin purchases use Stripe test checkout.
+ * A gift is bought with coins. Web purchases use Stripe Checkout; native purchases are reserved for Google Play Billing.
  * A live host keeps 80% of a gift's coins; the platform keeps 20%.
  *
  * Premium gifts are gold; every other gift is pink.
@@ -33,6 +33,8 @@ export type Gift = {
   threadId?: string;
   /** What the gift was for: one post, the person, or a live. */
   postType?: 'video' | 'photo' | 'profile' | 'live';
+  /** Cash creator share credited for the purchased-coin portion of a Reel gift. */
+  creatorUsdCents?: number;
   /** Thumbnail of the post the gift was for, shown in Earnings. */
   postThumbnail?: string;
   /** Live room or post the gift belongs to. */
