@@ -2,8 +2,8 @@
  * Rewarded ad screen — /ads/reward
  *
  * Deep links: esogram://ads/reward and https://esogram.app/ads/reward
- * `?reward=COINS` preselects an option. The reward is granted by the Worker on
- * claim, so the same account cannot claim twice for one ad unit in a day.
+ * `?reward=COINS` preselects an option. The Worker credits the reward only after
+ * verifying Google's signed server-side completion callback.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
