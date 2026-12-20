@@ -6610,7 +6610,7 @@ async function supportReport(request, env) {
     createdAt
   );
 
-  const requesterEmail = String(user.email ?? '').trim();
+  const requesterEmail = user.email_verified ? String(user.email ?? '').trim() : '';
   const validRequesterEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(requesterEmail) &&
     requesterEmail.length <= 254 ? requesterEmail : '';
   const username = String(user.username ?? user.id).slice(0, 80);
