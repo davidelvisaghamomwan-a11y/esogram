@@ -159,20 +159,21 @@ async function creditPaidPurchase(env, session) {
     WHERE stripe_session_id = ? AND status = 'pending'`)
     .bind(typeof session.payment_intent === 'string' ? session.payment_intent : null, new Date().toISOString(), session.id).run();
 
-  await env.DB.prepare('INSERT OR IGNORE INTO live_wallets (user_id, coin_balance, updated_at) VALUES (?, 0, ?)')
-    .bind(userId, new Date().toISOString()).run();
-
   const creditedAt = new Date().toISOString();
+  const stripeMode = session.livemode ? 'live' : 'test';
+  await env.DB.prepare('INSERT OR IGNORE INTO purchased_coin_wallets (user_id,stripe_mode,coin_balance,updated_at) VALUES (?,?,0,?)')
+    .bind(userId, stripeMode, creditedAt).run();
+
   await env.DB.batch([
     env.DB.prepare(`INSERT OR IGNORE INTO coin_ledger
       (id, user_id, delta, reason, reference_id, created_at)
       SELECT ?, user_id, coins, 'stripe_purchase', stripe_session_id, ?
       FROM coin_purchases WHERE stripe_session_id = ? AND status = 'paid'`)
       .bind(crypto.randomUUID(), creditedAt, session.id),
-    env.DB.prepare(`UPDATE live_wallets SET coin_balance = coin_balance +
+    env.DB.prepare(`UPDATE purchased_coin_wallets SET coin_balance = coin_balance +
       (SELECT delta FROM coin_ledger WHERE reference_id = ?), updated_at = ?
-      WHERE user_id = ? AND changes() > 0`)
-      .bind(session.id, creditedAt, userId),
+      WHERE user_id = ? AND stripe_mode = ? AND changes() > 0`)
+      .bind(session.id, creditedAt, userId, stripeMode),
   ]);
 }
 
