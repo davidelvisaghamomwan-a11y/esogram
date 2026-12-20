@@ -889,7 +889,7 @@ const Home = () => {
       {!desktopWeb ? <View
         style={[
           styles.header,
-          { borderBottomColor: theme.border, paddingHorizontal: gutter, backgroundColor: theme.background },
+          { borderBottomColor: theme.border, backgroundColor: theme.background },
         ]}>
         <Pressable
           onPress={() => setFeedMenuOpen(true)}
@@ -1213,6 +1213,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: 56,
+    paddingHorizontal: 16,
     paddingVertical: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
@@ -1221,11 +1223,12 @@ const styles = StyleSheet.create({
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
     flexShrink: 1,
   },
   feedTitle: {
-    fontSize: 27,
+    fontSize: 24,
+    lineHeight: 29,
     fontWeight: '800',
     fontStyle: 'italic',
     letterSpacing: -1.15,
@@ -1250,11 +1253,11 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
     minHeight: TOUCH_TARGET,
-    gap: 4,
-    marginRight: 8,
+    gap: 6,
   },
-  // Every header control is at least 48 x 48 for a comfortable tap.
+  // Heart and message icons use the same 48dp box and 28dp glyph, centred.
   iconButton: {
     width: TOUCH_TARGET,
     height: TOUCH_TARGET,

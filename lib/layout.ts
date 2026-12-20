@@ -24,6 +24,17 @@ export const WEB_FEED_WIDTH = 470;
 /** Author names in feed and profile post cards. */
 export const POST_AUTHOR_FONT_SIZE = 17;
 
+/** Home story tray, measured to match the Instagram reference. */
+export const STORY_AVATAR_SIZE = 68;
+export const STORY_RING_THICKNESS = 3;
+export const STORY_RING_GAP = 4;
+/** Outer ring diameter: 68dp photo + 2 x (3dp ring + 4dp gap) = 82dp. */
+export const STORY_RING_SIZE = STORY_AVATAR_SIZE + 2 * (STORY_RING_THICKNESS + STORY_RING_GAP);
+export const STORY_TRAY_EDGE = 16;
+export const STORY_ITEM_GAP = 14;
+export const STORY_NAME_GAP = 6;
+export const STORY_NAME_SIZE = 12;
+
 export type Layout = {
   width: number;
   height: number;
