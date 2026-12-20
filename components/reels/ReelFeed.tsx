@@ -696,11 +696,10 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
               <ReelInfo
                 reel={item}
-                following={isFollowing(item)}
                 bottom={infoBottom}
                 onFollow={() => followAuthor(item)}
                 onOpenProfile={() => openProfile(item)}
-                onAudio={() => openAudio(item)}
+                onMore={() => setSheet('options')}
                 onLocation={() => {
                   // Resolve "Kyoto, Japan" to the place id instead of a name slug.
                   const known =
@@ -725,7 +724,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                   haptic();
                   toggleSave(item.id);
                 }}
-                onMore={() => setSheet('options')}
                 onAudio={() => openAudio(item)}
                 gifts={giftsOnReel(item)}
                 onGift={() => setGiftOpen(true)}

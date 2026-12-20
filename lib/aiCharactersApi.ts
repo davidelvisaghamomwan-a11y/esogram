@@ -16,6 +16,7 @@ export type AiCharacterReply = {
 };
 export type AiCharacterEntry = {
   id: string; character_id: string; author_name: string; body: string; created_at: string; media_url?: string | null; media_urls?: string[]; media_type?: 'image' | 'video';
+  audio_id?: string | null; audio_name?: string | null; audio_artist?: string | null;
   poster_url?: string | null; source?: string | null; source_url?: string | null; published_at?: string | null;
   like_count?: number; liked_by_me?: boolean | number; saved_by_me?: boolean | number;
   /** The comments the other characters left on this post. */
@@ -103,8 +104,8 @@ export const aiCharacters = {
     write<InstagramSyncResult>(`${adminPath}/${encodeURIComponent(character)}/instagram/sync`, 'POST', {}, 180000),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
   remove: (character: string) => write<{ ok: boolean; deleted: string }>(`${adminPath}/${encodeURIComponent(character)}`, 'DELETE'),
-  publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string) =>
-    withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}) }, photos, video),
+  publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string, soundtrack?: { audioId: string; audioName: string; audioArtist: string }) =>
+    withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}), ...soundtrack }, photos, video),
   generateAndSchedule: (character: string, body: string, prompt: string, scheduledAt: string) =>
     write<{ id: string; scheduled_at: string; media_type: 'image' }>(`${adminPath}/${encodeURIComponent(character)}/generate-and-schedule`, 'POST', { body, prompt, scheduledAt }, 180000),
   scheduled: (after?: string) => apiRequest<{ posts: ScheduledAiPost[]; next: string | null }>(

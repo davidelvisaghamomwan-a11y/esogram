@@ -1,3 +1,4 @@
+import { go } from '@/utils/navigation';
 import { Ionicons } from '@expo/vector-icons';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Avatar } from '@/components/Avatar';
@@ -14,12 +15,14 @@ import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 import { fonts2026 } from '@/src/theme/fonts2026';
 
 type Props = {
-  post: FeedPost;
+  post: Pick<FeedPost, 'author' | 'audio' | 'location' | 'audience' | 'isSponsored' | 'source'>;
   onOpenProfile: () => void;
   onOpenLocation: () => void;
   onOpenOptions: () => void;
   /** Draw the header over a video clip, in white with a soft shadow. */
   overlay?: boolean;
+  inline?: boolean;
+  onFollow?: () => void;
 };
 
 
@@ -28,7 +31,7 @@ type Props = {
  * The avatar is 32 px and the row is 12 px from the screen edge, as in the
  * Instagram feed. The whole author block opens the profile.
  */
-export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions, overlay = false }: Props) {
+export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions, overlay = false, inline = false, onFollow }: Props) {
   const theme = useTheme();
   const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
@@ -49,37 +52,36 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
       return;
     }
     if (!guardRestrictedAction('follow')) return;
-    followUser(post.author.username);
+    if (onFollow) onFollow();
+    else followUser(post.author.username);
   };
   const authorVerified =
     users[post.author.username]?.isVerified ?? post.author.isVerified ?? false;
   const primaryColor = overlay ? theme.overlayText : theme.text;
   const secondaryColor = overlay ? theme.overlayText : theme.text;
   const mutedColor = overlay ? theme.overlayMuted : theme.textMuted;
-  const audioLine = overlay
-    ? post.audio
-      ? post.audio.name === 'Original audio'
-        ? `${post.audio.artist || post.author.username} · Original audio`
-        : `${post.audio.name} · ${post.audio.artist}`
-      : `${post.author.username} · Original audio`
-    : post.audio
-      ? `${post.audio.name} · ${post.audio.artist}`
-      : null;
+  const audio = post.audio;
+  const audioLine = audio
+    ? audio.id.startsWith('audio-original-') || audio.name === 'Original audio'
+      ? `${audio.artist || post.author.username} • Original audio`
+      : [audio.name, audio.artist].filter(Boolean).join(' • ')
+    : null;
 
   return (
     <View
-      style={[styles.header, overlay ? styles.headerOverlay : null]}
+      style={[styles.header, overlay && !inline ? styles.headerOverlay : null]}
       pointerEvents={overlay ? 'box-none' : 'auto'}>
+      <View style={styles.author}>
       <Pressable
-        style={styles.author}
         onPress={onOpenProfile}
         hitSlop={overlay ? 4 : undefined}
         accessibilityRole="button"
         accessibilityLabel={`Open ${post.author.username} profile`}>
         {/* 40 px, as the brief asks. A video overlay uses a smaller avatar. */}
         <Avatar source={avatar} name={post.author.username} size={overlay ? 32 : 40} />
+      </Pressable>
         <View style={styles.authorText}>
-          <View style={styles.nameRow}>
+          <Pressable onPress={onOpenProfile} style={styles.nameRow}>
             <Text
               style={[
                 styles.username,
@@ -106,7 +108,19 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
             {post.isSponsored ? (
               <Text style={[styles.sponsored, { color: mutedColor }]}>Sponsored</Text>
             ) : null}
-          </View>
+          </Pressable>
+          {audioLine && audio ? (
+            <Pressable
+              style={styles.audioRow}
+              onPress={() => go(`/reels/audio/${encodeURIComponent(audio.id)}`)}
+              accessibilityRole="button"
+              accessibilityLabel={`Open audio: ${audioLine}`}>
+              <Ionicons name="musical-note" size={12} color={secondaryColor} />
+              <Text numberOfLines={1} style={[styles.secondary, styles.audioText, overlay && styles.textOverlay, { color: secondaryColor }]}>
+                {audioLine}
+              </Text>
+            </Pressable>
+          ) : null}
           {post.location ? (
             <Pressable
               onPress={onOpenLocation}
@@ -123,19 +137,9 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
                 {post.location}
               </Text>
             </Pressable>
-          ) : audioLine ? (
-            <Text
-              style={[
-                styles.secondary,
-                overlay ? styles.textOverlay : null,
-                { color: secondaryColor },
-              ]}
-              numberOfLines={1}>
-              {audioLine}
-            </Text>
           ) : null}
         </View>
-      </Pressable>
+      </View>
       {post.source === 'followedHashtag' ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Post from a hashtag you follow" onPress={() => Alert.alert('Following hashtag', 'This post is from a hashtag you follow.')}>
           <Text style={{ color: mutedColor, fontSize: 12 }}>Following</Text>
@@ -245,6 +249,8 @@ const styles = StyleSheet.create({
   sponsored: {
     fontSize: 11,
   },
+  audioRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  audioText: { flexShrink: 1 },
   secondary: {
     fontSize: 11,
     lineHeight: 14,

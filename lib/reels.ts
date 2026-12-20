@@ -406,6 +406,13 @@ async function write(path: string, init?: RequestInit): Promise<'stored' | 'unsu
   }
 }
 
+export async function fetchPostAudio(id: string) {
+  const data = await apiRequest<{
+    name: string; artist: string; count: number; reusable: boolean; is_original: boolean; reels: ReelRow[];
+  }>(`/api/reels/audio/${encodeURIComponent(id)}`);
+  return { ...data, reels: data.reels.map(mapRow) };
+}
+
 /** One page from the Worker, or null when the endpoint is not there yet. */
 export async function fetchReelPage(page: number, limit = REELS_PAGE_SIZE): Promise<Reel[] | null> {
   if (!isApiConfigured) return null;

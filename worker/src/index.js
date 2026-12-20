@@ -1,3 +1,4 @@
+import { ensurePostAudio } from './post-audio.js';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
@@ -359,6 +360,7 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE posts ADD COLUMN audio_title TEXT');
   await addColumn('ALTER TABLE posts ADD COLUMN audio_artist TEXT');
   await addColumn('ALTER TABLE posts ADD COLUMN audio_artwork_url TEXT');
+  await ensurePostAudio(env);
   // Editor mix: how loud the clip's own sound and the added music play.
   await addColumn('ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1');
   await addColumn('ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1');
@@ -8266,6 +8268,46 @@ async function listReels(request, env) {
   return json({ reels: rows.map((row) => mapReel(request, row)), page, next_cursor: rows.length === limit ? String(page + 1) : null });
 }
 
+async function getPostAudio(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const binds = postSelectParams(viewer?.id);
+  const [track, reels, count] = await Promise.all([
+    one(env, `${POST_SELECT} AND p.audio_track_id = ? ORDER BY p.created_at DESC LIMIT 1`, ...binds, params.id),
+    all(env, `${REEL_SELECT} AND p.audio_track_id = ? ORDER BY p.created_at DESC LIMIT 100`, ...binds, params.id),
+    one(env, `SELECT COUNT(*) AS count ${VISIBLE_POSTS}
+      AND p.media_type = 'video' AND p.audio_track_id = ?`, ...visiblePostParams(viewer?.id), params.id),
+  ]);
+  if (!track) throw new HttpError(404, 'audio_not_found', 'Audio not found');
+  const original = params.id.startsWith('audio-original-');
+  const reusable = !original || Boolean(await publicAudioSource(env, params.id));
+  return json({
+    name: track.audio_title,
+    artist: track.audio_artist,
+    is_original: original,
+    reusable,
+    count: Number(count?.count ?? 0),
+    reels: reels.map((row) => mapReel(request, row)),
+  });
+}
+
+function publicAudioSource(env, id) {
+  return one(env, `SELECT p.image_key FROM original_audio a JOIN posts p ON p.id = a.source_post_id
+    JOIN users u ON u.id = a.owner_id AND p.user_id = u.id
+    WHERE a.id = ? AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') = 'approved'
+    AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE' AND COALESCE(p.allow_downloads, 1) = 1
+    AND COALESCE(u.is_private, 0) = 0 AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+    AND (COALESCE(u.is_ai, 0) = 0 OR EXISTS (SELECT 1 FROM ai_characters c WHERE c.id=u.id AND c.active=1))`, id);
+}
+
+async function streamOriginalAudio(request, env, params) {
+  const source = await publicAudioSource(env, params.id);
+  if (!source) throw new HttpError(404, 'audio_not_found', 'Audio not found');
+  const response = await serveMedia(request, env, { key: source.image_key });
+  // Recheck the source post on every request, including after a privacy change.
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
+}
+
 async function deleteReel(request, env, params) {
   const user = await requireUser(request, env);
   const row = await one(
@@ -11200,6 +11242,9 @@ const ROUTES = [
   ['DELETE', /^\/api\/highlights\/(?<id>[^/]+)$/, deleteHighlight],
   ['GET', /^\/api\/stories\/(?<username>[^/]+)$/, storiesByUser],
   ['GET', /^\/api\/notifications$/, notifications],
+  ['GET', /^\/api\/reels\/audio\/(?<id>[\w-]+)$/, getPostAudio],
+  ['GET', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)\/stream$/, streamOriginalAudio],
+  ['HEAD', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)\/stream$/, streamOriginalAudio],
   ['GET', /^\/api\/reels$/, listReels],
   ['GET', /^\/api\/reels\/(?<id>[^/]+)\/comments$/, listComments],
   ['POST', /^\/api\/reels\/(?<id>[^/]+)\/comments$/, addComment],

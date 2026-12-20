@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import * as ai from '../worker/src/ai-characters.js';
 
-globalThis.__schemaTestAi = ai;
-const stub = `const { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns } = globalThis.__schemaTestAi;
+import { ensurePostAudio } from '../worker/src/post-audio.js';
+globalThis.__schemaTestAi = { ...ai, ensurePostAudio };
+const stub = `const { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, ensurePostAudio } = globalThis.__schemaTestAi;
 const createCoinCheckout=()=>{}, createAdvertiserCheckout=()=>{}, createSubscriptionCheckout=()=>{}, createSubscriptionPortal=()=>{}, getSubscriptionStatus=()=>{}, subscriptionReturn=()=>{}, handleStripeWebhook=()=>{}, checkoutReturn=()=>{}, checkoutCancel=()=>{}, createCreatorPayoutOnboarding=()=>{}, creatorPayoutStatus=()=>{}, creatorPayoutReturn=()=>{}, scanMediaWithSightengine=()=>{}, classifySightengineResult=()=>{};\n`;
 async function moduleFor(code, name) {
   const source = stub + code.replace(/^import .*?;\n/gm, '') + '\nexport { ensureSchema };\n';
@@ -68,7 +69,7 @@ const cold = await moduleFor(updated, 'cold');
 fresh.calls.alterAdds = 0;
 await Promise.all([cold.ensureSchema(fresh), cold.ensureSchema(fresh), cold.ensureSchema(fresh)]);
 assert.equal(fresh.calls.schemaBatches, 3, 'simultaneous cold requests run one initialization');
-assert.equal(fresh.calls.alterAdds, 25, 'an existing schema runs the AI checks, media provenance columns, sync lock columns and the two post-tag migration attempts');
+assert.equal(fresh.calls.alterAdds, 28, 'existing schemas also check the three scheduled soundtrack columns');
 assert.equal(fresh.db.prepare('SELECT username FROM users WHERE id=?').get('u').username, 'person');
 async function legacyDatabase(name) {
   const fixture = database();

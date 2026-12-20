@@ -1,3 +1,4 @@
+import { ensurePostAudio } from '../worker/src/post-audio.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -5,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts } from '../worker/src/ai-characters.js';
 
 const legacy = new DatabaseSync(':memory:');
-legacy.exec('CREATE TABLE users (id TEXT PRIMARY KEY); CREATE TABLE ai_characters (id TEXT PRIMARY KEY); CREATE TABLE ai_character_posts (id TEXT PRIMARY KEY)');
+legacy.exec('CREATE TABLE users (id TEXT PRIMARY KEY); CREATE TABLE ai_characters (id TEXT PRIMARY KEY); CREATE TABLE ai_character_posts (id TEXT PRIMARY KEY); CREATE TABLE ai_character_scheduled_posts (id TEXT PRIMARY KEY)');
 const legacyEnv = { DB: { prepare: (sql) => ({ run: async () => legacy.exec(sql) }) } };
 await ensureAiCharacterPhotoColumns(legacyEnv);
 await ensureAiCharacterPhotoColumns(legacyEnv);
@@ -27,7 +28,7 @@ for (const table of ['ai_characters', 'ai_character_posts', 'ai_character_replie
 // The AI routes also mirror characters, posts and replies into the normal
 // app tables; initialize those tables and the existing user migrations.
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
-db.exec("ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'; ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0");
+db.exec("ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'; ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0; ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1");
 class HttpError extends Error {
   constructor(status, code, message) {
     super(message);
@@ -212,9 +213,44 @@ if (preview) {
   assert.equal(db.prepare('SELECT count(*) AS n FROM comments WHERE post_id=? AND deleted_at IS NULL').get(scheduledPhoto.id).n, 1);
   await call('DELETE', `${postPath}/${scheduledPhoto.id}`);
 
+  // Legacy video posts and a real user's video predate the audio catalogue.
+  const oldPost = db.prepare("INSERT INTO posts (id, user_id, image_key, media_type, created_at) VALUES (?, ?, ?, ?, ?)");
+  const realId = 'original-audio-human';
+  db.prepare("INSERT INTO users (id, username, created_at) VALUES (?, ?, ?)").run(realId, 'human-audio', scheduleFor);
+  oldPost.run('legacy-ai', a.id, 'ai-character/fixture/video.mp4', 'video', scheduleFor);
+  oldPost.run('real-video', realId, 'post/fixture/video.mp4', 'video', scheduleFor);
+  oldPost.run('plain-photo', realId, 'post/fixture/photo.jpg', 'image', scheduleFor);
+  await ensurePostAudio(env);
+  await ensurePostAudio(env);
+  const getAudio = db.prepare("SELECT audio_track_id, audio_title, audio_artist FROM posts WHERE id = ?");
+  for (const [postId, userId] of [['legacy-ai', a.id], ['real-video', realId]]) {
+    const record = db.prepare("SELECT * FROM original_audio WHERE source_post_id=?").get(postId);
+    assert.equal(record.owner_id, userId);
+    assert.equal(getAudio.get(postId).audio_track_id, record.id);
+    assert.equal(getAudio.get(postId).audio_title, 'Original audio');
+  }
+  assert.equal(getAudio.get('plain-photo').audio_track_id, null);
+
+  const originalForm = new FormData();
+  originalForm.append('body', 'Original video');
+  originalForm.append('video', new Blob([new Uint8Array([0, 0, 0, 8])], { type: 'video/mp4' }), 'original.mp4');
+  const originalResponse = await dispatch(new Request(`https://example.test/api/${admin}/${a.id}/posts`, {
+    method: 'POST', headers: { 'x-test-admin': 'verified' }, body: originalForm,
+  }));
+  assert.equal(originalResponse.status, 201);
+  const original = await originalResponse.json();
+  const entry = (await feed()).posts.find(item => item.id === original.id);
+  assert.equal(entry.audio_id, `audio-original-${original.id}`);
+  assert.equal(entry.audio_name, 'Original audio');
+  assert.equal(db.prepare("SELECT owner_id FROM original_audio WHERE id=?").get(entry.audio_id).owner_id, a.id);
+  await call('DELETE', `${postPath}/${original.id}`);
+
   const videoForm = new FormData();
   videoForm.append('body', 'Scheduled video');
   videoForm.append('scheduledAt', scheduleFor);
+  videoForm.append('audioId', 'licensed-fixture');
+  videoForm.append('audioName', 'Example song');
+  videoForm.append('audioArtist', 'Example artist');
   videoForm.append('video', new Blob([new Uint8Array([0, 0, 0, 8])], { type: 'video/mp4' }), 'clip.mp4');
   const videoResponse = await dispatch(new Request(`https://example.test/api/${admin}/${a.id}/posts`, {
     method: 'POST', headers: { 'x-test-admin': 'verified' }, body: videoForm,
@@ -228,6 +264,12 @@ if (preview) {
   await publishDueAiCharacterPosts(env, scheduleFor);
   assert.equal(db.prepare('SELECT media_type FROM posts WHERE id=?').get(scheduledVideo.id).media_type, 'video');
   assert.equal((await readMedia(`https://example.test/api/ai/character-media/post/${scheduledVideo.id}`)).status, 200);
+  await ensurePostAudio(env);
+  const licensed = (await feed()).posts.find(item => item.id === scheduledVideo.id);
+  assert.equal(licensed.audio_id, 'licensed-fixture');
+  assert.equal(licensed.audio_name, 'Example song');
+  assert.equal(licensed.audio_artist, 'Example artist');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM original_audio WHERE source_post_id = ?").get(scheduledVideo.id).n, 0);
   await call('DELETE', `${postPath}/${scheduledVideo.id}`);
 
   const pendingPhoto = await withPhoto(`${admin}/${a.id}/posts`, { body: 'Later photo', scheduledAt: scheduleFor }, png);

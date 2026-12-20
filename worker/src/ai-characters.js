@@ -19,7 +19,8 @@ export const AI_CHARACTER_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ai_character_scheduled_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image',
-    scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending'
+    scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+    audio_track_id TEXT, audio_title TEXT, audio_artist TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_due ON ai_character_scheduled_posts(status, scheduled_at, id)`,
   `CREATE TABLE IF NOT EXISTS ai_character_replies (
@@ -233,10 +234,11 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
           SELECT s.id, s.character_id, s.body, s.media_key, s.media_keys, s.media_type, ?
           FROM ai_character_scheduled_posts s JOIN ai_characters c ON c.id=s.character_id AND c.active=1
           WHERE s.id=? AND s.status='pending' AND s.scheduled_at<=?`).bind(timestamp, id, timestamp),
-        env.DB.prepare(`INSERT INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
+        env.DB.prepare(`INSERT INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed, audio_track_id, audio_title, audio_artist, music_volume)
           SELECT p.id, p.character_id, COALESCE(p.media_key, ''), NULL,
             CASE WHEN COALESCE(p.media_key, '')='' THEN 'text' ELSE p.media_type END,
-            NULLIF(p.body, ''), p.created_at, CASE WHEN COALESCE(p.media_key, '')='' THEN 1 ELSE 0 END
+            NULLIF(p.body, ''), p.created_at, CASE WHEN COALESCE(p.media_key, '')='' THEN 1 ELSE 0 END,
+            s.audio_track_id, s.audio_title, s.audio_artist, 0
           FROM ai_character_posts p JOIN ai_character_scheduled_posts s ON s.id=p.id
           JOIN ai_characters c ON c.id=s.character_id AND c.active=1
           WHERE s.id=? AND s.status='pending' AND s.scheduled_at<=?`).bind(id, timestamp),
@@ -935,6 +937,9 @@ export async function ensureAiCharacterPhotoColumns(env) {
     'ALTER TABLE ai_character_posts ADD COLUMN source_url TEXT',
     'ALTER TABLE ai_character_posts ADD COLUMN source_position INTEGER',
     'ALTER TABLE ai_character_posts ADD COLUMN published_at TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN audio_track_id TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN audio_title TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN audio_artist TEXT',
     'ALTER TABLE ai_characters ADD COLUMN instagram_username TEXT',
     'ALTER TABLE ai_characters ADD COLUMN instagram_connected_at TEXT',
     'ALTER TABLE ai_characters ADD COLUMN instagram_checked_at TEXT',
@@ -1105,10 +1110,12 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         : null;
       if (before && !cursor) throw missing();
       const posts = await all(env, `SELECT p.id, p.character_id, p.body, p.media_key, p.media_keys, p.media_type, p.created_at, p.poster_key, p.source, p.source_post_id, p.source_shortcode, p.source_url, p.source_position, p.published_at, c.name AS author_name,
+          mirror.audio_track_id AS audio_id, mirror.audio_title AS audio_name, mirror.audio_artist AS audio_artist,
           (SELECT COUNT(*) FROM likes l WHERE l.post_id=p.id) AS like_count,
           EXISTS(SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked_by_me,
           EXISTS(SELECT 1 FROM saves s WHERE s.post_id=p.id AND s.user_id=?) AS saved_by_me
         FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1
+        LEFT JOIN posts mirror ON mirror.id=p.id
         WHERE (?='' OR p.character_id=?)
         ${cursor ? 'AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))' : ''}
         ORDER BY p.created_at DESC, p.id DESC LIMIT 31`, viewer?.id ?? '', viewer?.id ?? '', characterId, characterId,
@@ -1415,6 +1422,13 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const scheduledAt = Object.prototype.hasOwnProperty.call(input, 'scheduledAt') ? scheduledTime(input.scheduledAt) : null;
       if (!hasMedia) throw new HttpError(422, 'media_required', 'AI character posts need a photo or video.');
       await findCharacter(env, params.id);
+      // The admin may credit a catalogue track already mixed into the video.
+      const track = typeof input.audioId === 'string' ? input.audioId.trim() : '';
+      const title = typeof input.audioName === 'string' ? input.audioName.trim().slice(0, 160) : '';
+      const artist = typeof input.audioArtist === 'string' ? input.audioArtist.trim().slice(0, 160) : '';
+      if (track && (!isVideo || !/^[A-Za-z0-9-]{1,96}$/.test(track) || track.startsWith('audio-original-') || !title || !artist)) {
+        throw invalid('A video soundtrack needs a catalogue track ID, name and artist.');
+      }
       const postId = id();
       const keys = [];
       try {
@@ -1424,10 +1438,10 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         if (scheduledAt) {
           scheduledTime(scheduledAt); // Uploads can finish after the selected time.
           const result = await run(env, `INSERT INTO ai_character_scheduled_posts
-            (id, character_id, body, media_key, media_keys, media_type, scheduled_at, created_at)
-            SELECT ?, id, ?, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
+            (id, character_id, body, media_key, media_keys, media_type, scheduled_at, created_at, audio_track_id, audio_title, audio_artist)
+            SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
           postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null,
-          isVideo ? 'video' : 'image', scheduledAt, now(), params.id);
+          isVideo ? 'video' : 'image', scheduledAt, now(), track || null, title || null, artist || null, params.id);
           if (!changed(result)) throw missing();
           return json({ id: postId, scheduled_at: scheduledAt }, 201);
         }
@@ -1435,11 +1449,11 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
             SELECT ?, id, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`).bind(
             postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null, isVideo ? 'video' : 'image', now(), params.id),
-          env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
+          env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed, audio_track_id, audio_title, audio_artist, music_volume)
             SELECT p.id, p.character_id, COALESCE(p.media_key, ''), NULL,
               CASE WHEN COALESCE(p.media_key, '') = '' THEN 'text' ELSE p.media_type END,
-              NULLIF(p.body, ''), p.created_at, CASE WHEN COALESCE(p.media_key, '') = '' THEN 1 ELSE 0 END
-            FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`).bind(postId),
+              NULLIF(p.body, ''), p.created_at, CASE WHEN COALESCE(p.media_key, '') = '' THEN 1 ELSE 0 END, ?, ?, ?, 0
+            FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`).bind(track || null, title || null, artist || null, postId),
         ]);
         if (!changed(result)) throw missing();
       } catch (error) {

@@ -23,9 +23,11 @@ import {
 } from 'react-native';
 import { useReelsStore } from '@/store/reelsStore';
 import { useProfileStore } from '@/store/profileStore';
-import { formatCount, reelsUsingAudio } from '@/lib/reels';
+import { fetchPostAudio, formatCount, reelsUsingAudio } from '@/lib/reels';
 import { ReelGrid } from '@/components/reels/ReelGrid';
 import { REEL_COLORS, ReelPage, ReelPageHeader } from '@/components/reels/ReelPage';
+import { useCreateStore } from '@/store/createStore';
+import { isApiConfigured } from '@/lib/config';
 import { generateAudioLink } from '@/utils/deepLink';
 import { go } from '@/utils/navigation';
 
@@ -38,23 +40,38 @@ export default function ReelAudioScreen() {
   const showToast = useReelsStore((state) => state.showToast);
   const users = useProfileStore((state) => state.users);
 
+  const [loaded, setLoaded] = useState<{ id: string; data: Awaited<ReturnType<typeof fetchPostAudio>> }>();
+  const [failed, setFailed] = useState<string>();
+  useEffect(() => {
+    if (!audioId || !isApiConfigured) return;
+    let active = true;
+    setFailed(undefined);
+    void fetchPostAudio(audioId).then(
+      (data) => { if (active) setLoaded({ id: audioId, data }); },
+      () => { if (active) setFailed(audioId); },
+    );
+    return () => { active = false; };
+  }, [audioId]);
+  const audio = loaded?.id === audioId ? loaded.data : undefined;
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     if (status === 'idle') void load();
   }, [status, load]);
 
-  const matches = useMemo(() => reelsUsingAudio(reels, audioId), [reels, audioId]);
+  const matches = useMemo(() => audio?.reels ?? (isApiConfigured ? [] : reelsUsingAudio(reels, audioId)), [audio, reels, audioId]);
   const first = matches[0];
   const creator = first ? users[first.audio.artist] ?? users[first.username] : undefined;
-  const name = first?.audio.name ?? 'Audio';
+  const name = audio?.name || first?.audio.name || 'Audio';
+  const artist = audio?.artist || first?.audio.artist || '';
+  const count = audio?.count ?? matches.length;
   const plays = matches.reduce((total, reel) => total + reel.views, 0);
 
   return (
     <ReelPage>
       <ReelPageHeader
         title={name}
-        subtitle={matches.length ? `${matches.length} ${matches.length === 1 ? 'reel' : 'reels'}` : undefined}
+        subtitle={audio || count ? `${count} ${count === 1 ? 'reel' : 'reels'}` : undefined}
         fallback="/reels"
       />
 
@@ -72,23 +89,27 @@ export default function ReelAudioScreen() {
               {name}
             </Text>
             <Pressable
-              onPress={() => (first ? go(`/profile/${first.audio.artist}`) : undefined)}
+              onPress={() => { if (artist && (audio?.is_original || first?.audio.isOriginal)) go(`/profile/${encodeURIComponent(artist)}`); }}
               accessibilityRole="button"
               accessibilityLabel={`Open ${first?.audio.artist ?? 'the creator'}`}>
               <Text style={styles.artist} numberOfLines={1}>
-                {first?.audio.isOriginal ? 'Original audio' : 'Audio'} · {first?.audio.artist ?? 'Unknown'}
+                {audio?.is_original || first?.audio.isOriginal ? 'Original audio' : 'Audio'} · {artist || 'Unknown'}
               </Text>
             </Pressable>
             <Text style={styles.meta}>
-              {formatCount(plays)} plays · {matches.length} {matches.length === 1 ? 'reel' : 'reels'}
+              {formatCount(plays)} plays · {matches.length} {count === 1 ? 'reel' : 'reels'}
             </Text>
           </View>
         </View>
 
         <View style={styles.actions}>
           <Pressable
-            onPress={() => go(`/create/reel?audioId=${encodeURIComponent(audioId)}`)}
-            style={styles.useButton}
+            disabled={!audio?.reusable}
+            onPress={() => {
+              useCreateStore.getState().setMusic({ id: audioId, title: name, artist });
+              go(`/create/reel?audioId=${encodeURIComponent(audioId)}&audioName=${encodeURIComponent(name)}`);
+            }}
+            style={[styles.useButton, !audio?.reusable && { opacity: 0.5 }]}
             accessibilityRole="button"
             accessibilityLabel="Use audio">
             <Ionicons name="camera" size={18} color="#FFFFFF" />
@@ -124,7 +145,7 @@ export default function ReelAudioScreen() {
         <ReelGrid
           reels={matches}
           onPressReel={(reel) => go(`/reel/${reel.id}`)}
-          emptyText="No reels use this audio yet. Be the first."
+          emptyText={failed === audioId ? "This audio is unavailable." : !audio && isApiConfigured ? "Loading audio…" : "No reels use this audio yet."}
         />
       </ScrollView>
     </ReelPage>

@@ -1,3 +1,4 @@
+import { PostHeader } from '@/components/posts/PostHeader';
 /**
  * One post from a character account, drawn exactly like a normal post.
  *
@@ -9,7 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { Icon } from '@/components/Icon';
@@ -134,6 +135,9 @@ export function AiCharacterPostCard({
   if (!cover && !post.body?.trim()) return null;
   const handle = author?.handle ?? '';
   const name = post.author_name || author?.name || handle || 'Esogram';
+  const audio = post.audio_id ? {
+    id: post.audio_id, name: post.audio_name ?? '', artist: post.audio_artist ?? '',
+  } : undefined;
   const replies = post.replies ?? [];
   const total = post.reply_count ?? replies.length;
   const openProfile = () => {
@@ -151,6 +155,7 @@ export function AiCharacterPostCard({
       author: { id: author.id, username: author.handle, avatar: author.avatar_url ?? '', isAi: true },
       media: [{ id: post.id, type: 'video', url: cover }],
       caption: post.body,
+      audio,
       tags: [],
       createdAt: post.created_at,
       likes: Math.max(0, (post.like_count ?? 0) + Number(liked) - Number(Boolean(post.liked_by_me))),
@@ -186,31 +191,23 @@ export function AiCharacterPostCard({
     }
   };
 
+  const header = (
+    <PostHeader
+      post={{ author: { id: post.character_id, username: handle || name, avatar: author?.avatar_url ?? '' }, audio }}
+      overlay={Boolean(cover && isVideo)}
+      onOpenProfile={openProfile}
+      onOpenLocation={() => {}}
+      onOpenOptions={() => Alert.alert('Post options', undefined, [
+        { text: 'View profile', onPress: openProfile },
+        ...(canDelete && onDelete ? [{ text: 'Delete post', style: 'destructive' as const, onPress: () => onDelete(post) }] : []),
+        { text: 'Cancel', style: 'cancel' },
+      ])}
+    />
+  );
+
   return (
     <View style={[styles.card, { borderBottomColor: theme.border, backgroundColor: theme.background }]}>
-      <View style={styles.header}>
-        <Pressable
-          onPress={openProfile}
-          style={styles.author}
-          accessibilityRole="button"
-          accessibilityLabel={handle ? `Open ${handle}` : name}>
-          <Avatar uri={author?.avatar_url} name={name} size={40} />
-          <View style={styles.names}>
-            <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>
-              {handle || name}
-            </Text>
-          </View>
-        </Pressable>
-        {canDelete && onDelete ? (
-          <Pressable
-            onPress={() => onDelete(post)}
-            style={styles.more}
-            accessibilityRole="button"
-            accessibilityLabel="Delete post">
-            <Ionicons name="ellipsis-horizontal" size={20} color={theme.text} />
-          </Pressable>
-        ) : null}
-      </View>
+      {!(cover && isVideo) ? header : null}
 
       {cover && isVideo ? (
         <View style={[styles.photo, { backgroundColor: '#000000' }]}>
@@ -226,6 +223,7 @@ export function AiCharacterPostCard({
             accessibilityRole="button"
             accessibilityLabel={`Video by ${name}. Open Reel`}
           />
+          {header}
           <MuteButton muted={isMutedGlobal} onPress={toggleMute} label={isMutedGlobal ? 'Turn sound on' : 'Turn sound off'} />
         </View>
       ) : cover && images.length > 1 ? (
@@ -425,11 +423,6 @@ export function AiCharacterComments({
 
 const styles = StyleSheet.create({
   card: { borderBottomWidth: StyleSheet.hairlineWidth, paddingBottom: 6 },
-  header: { flexDirection: 'row', alignItems: 'center', paddingLeft: 12, paddingRight: 4, paddingVertical: 6 },
-  author: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 44 },
-  names: { flex: 1, minWidth: 0, marginLeft: 10 },
-  name: { fontSize: 14, fontWeight: '700' },
-  more: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   meta: { fontSize: 11, marginTop: 1 },
   letter: { backgroundColor: '#E1306C', alignItems: 'center', justifyContent: 'center' },
   photo: { width: '100%', aspectRatio: 4 / 5 },

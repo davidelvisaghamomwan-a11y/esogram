@@ -118,7 +118,7 @@ export function ReelVideo({
 
   // Added music plays next to the video, with the mix saved from the editor.
   // Original-audio reels carry their sound in the video file itself.
-  const musicId = reel.audio.isOriginal ? null : reel.audio.id;
+  const musicId = reel.audio.isOriginal || reel.audio.musicVolume === 0 ? null : reel.audio.id;
   const musicUrl = musicId ? getTrackStreamUrl(musicId) : null;
   const audioPlayer = useVideoPlayer(null, (instance) => {
     instance.loop = true;

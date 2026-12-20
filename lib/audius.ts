@@ -77,5 +77,8 @@ export async function searchAudiusArtists(query: string): Promise<AudiusArtist[]
  * This URL is safe to use in expo-video on Android and iOS.
  */
 export function getAudiusStreamUrl(trackId: string): string {
+  if (trackId.startsWith('audio-original-')) {
+    return `${API_BASE_URL}/api/reels/audio/${encodeURIComponent(trackId)}/stream`;
+  }
   return `${API_BASE_URL}/api/music/tracks/${encodeURIComponent(trackId)}/stream`;
 }

@@ -1,3 +1,4 @@
+import { ensurePostAudio } from '../worker/src/post-audio.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,8 +8,8 @@ source = 'const AI_CHARACTER_SCHEMA = [];\n' + source;
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
-source = source.slice(0, start) + `async function currentUser(request) { const id = request.headers.get('x-test-user'); return id ? { id } : null; }\n` + source.slice(end, source.indexOf('const ROUTES')) + '\nexport { listReels, serveMedia };\n';
-const { listReels, serveMedia } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+source = source.slice(0, start) + `async function currentUser(request) { const id = request.headers.get('x-test-user'); return id ? { id } : null; }\n` + source.slice(end, source.indexOf('const ROUTES')) + '\nexport { listReels, serveMedia, getPostAudio, streamOriginalAudio };\n';
+const { listReels, serveMedia, getPostAudio, streamOriginalAudio } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const db = new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
 db.exec(`
@@ -80,3 +81,32 @@ assert.equal((await readClip('post/private/slide.mp4', 'follower')).status, 206)
 assert.equal((await readClip('post/public/followers-slide.mp4')).status, 404);
 assert.equal((await readClip('post/public/followers-slide.mp4', 'follower')).status, 206);
 assert.equal((await readClip('post/public/blocked-slide.mp4', 'public')).status, 404);
+
+
+// Audio detail and sound reuse must enforce the same visibility as Reels.
+db.exec(`ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE posts ADD COLUMN allow_downloads INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE posts ADD COLUMN editor_data TEXT;
+  INSERT INTO posts (id,user_id,image_key,media_type,created_at,audio_track_id,audio_title,audio_artist)
+  VALUES ('photo-music','public','post/public/song.jpg','image','2026-01-05','song','Song name','Artist');`);
+await ensurePostAudio({ DB: { prepare: (sql) => sql, batch: (sql) => sql.forEach(statement => db.exec(statement)) } });
+const detail = async (id, viewer) => (await getPostAudio(new Request('https://local.test', {
+  headers: viewer ? { 'x-test-user': viewer } : {},
+}), env, { id })).json();
+const original = await detail('audio-original-video');
+assert.equal(original.count, 1);
+assert.equal(original.reusable, true);
+assert.equal(original.reels[0].audio_id, 'audio-original-video');
+assert.equal(original.artist, 'public');
+assert.equal((await detail('song')).name, 'Song name');
+assert.equal((await detail('song')).count, 0);
+await assert.rejects(detail('audio-original-private-video'), { status: 404 });
+assert.equal((await detail('audio-original-private-video', 'follower')).reusable, false);
+const sound = () => streamOriginalAudio(new Request('https://local.test', {
+  headers: { Range: 'bytes=0-1' },
+}), env, { id: 'audio-original-video' });
+assert.equal((await sound()).status, 206);
+db.exec("UPDATE users SET is_private=1 WHERE id='public'");
+await assert.rejects(sound(), { status: 404 });
+console.log('Audio detail, real video audio reuse, and private source permissions passed');
