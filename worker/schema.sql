@@ -551,6 +551,7 @@ CREATE TABLE IF NOT EXISTS creator_payout_accounts (
   user_id TEXT PRIMARY KEY,
   stripe_account_id TEXT NOT NULL UNIQUE,
   country TEXT NOT NULL,
+  stripe_mode TEXT NOT NULL DEFAULT 'test',
   details_submitted INTEGER NOT NULL DEFAULT 0,
   charges_enabled INTEGER NOT NULL DEFAULT 0,
   payouts_enabled INTEGER NOT NULL DEFAULT 0,
