@@ -517,7 +517,6 @@ function RootNavigator() {
   const [instagramFontsLoaded] = useFonts(fonts2026Assets);
   const theme = useTheme();
   const [splashVisible, setSplashVisible] = useState(true);
-  const [fontDeadline, setFontDeadline] = useState(false);
   const [startupSession, setStartupSession] = useState<StartupSession>(Platform.OS === 'web' ? 'unknown' : 'pending');
   const opacity = useRef(new Animated.Value(1)).current;
   const nativeSplashHidden = useRef(false);
@@ -665,17 +664,11 @@ function RootNavigator() {
   }, []);
 
   const { skipBrandedSplash, ready: splashReady } = startupSplashPolicy(
-    Platform.OS, startupSession, (brandFontReady && iconsReady && instagramFontsLoaded) || fontDeadline
+    Platform.OS, startupSession, brandFontReady && iconsReady && instagramFontsLoaded
   );
 
   useEffect(() => {
-    if (Platform.OS === 'web') return;
-    const timer = setTimeout(() => setFontDeadline(true), 3000);
-    return () => clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
-    if (Platform.OS === 'web' || nativeSplashHidden.current) return;
+    if (Platform.OS === 'web' || !instagramFontsLoaded || !brandFontReady || !iconsReady || nativeSplashHidden.current) return;
     const hide = () => {
       if (nativeSplashHidden.current) return;
       nativeSplashHidden.current = true;
@@ -685,7 +678,7 @@ function RootNavigator() {
     // for the session, theme or fonts, so a signed-in launch has no splash.
     const frame = requestAnimationFrame(hide);
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, [instagramFontsLoaded, brandFontReady, iconsReady]);
 
   useEffect(() => {
     if (Platform.OS === 'web' || !splashReady) return;
