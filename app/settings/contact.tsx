@@ -73,7 +73,7 @@ export default function ContactUsScreen() {
       <View style={styles.intro}>
         <Text style={[styles.heading, { color: palette.text }]}>Talk to the Esogram team</Text>
         <Text style={[styles.copy, { color: palette.secondary }]}>
-          Send us a message and our support team can follow up using the email on your Esogram account.
+          Send us a message, track your request and read support replies here.
         </Text>
       </View>
 
