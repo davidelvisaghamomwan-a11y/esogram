@@ -81,3 +81,16 @@ test('web and older Android builds never fall back to saving the first clip', as
     assert.equal(editor.nativeCalls.length, 0);
   }
 });
+
+test('renders every Video Size choice at the selected aspect ratio, including landscape', async () => {
+  const editor = load();
+  for (const [videoSize, ratio] of Object.entries({ '1:1': 1, '3:4': 0.75, '4:5': 0.8, '9:16': 9 / 16, '16:9': 16 / 9 })) {
+    const timeline = { ...project, audio: null, videoSize };
+    const result = await editor.renderEditorTimeline(timeline, []);
+    assert.equal(result.width / result.height, ratio, videoSize);
+    assert.equal(result.width % 2, 0);
+    assert.equal(result.height % 2, 0);
+    assert.equal(editor.nativeCalls.at(-1).width, result.width);
+    assert.equal(editor.nativeCalls.at(-1).height, result.height);
+  }
+});
