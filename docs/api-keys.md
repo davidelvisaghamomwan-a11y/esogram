@@ -90,15 +90,20 @@ Never put a Worker secret in the app: the bundle is public.
 | `DEEPGRAM_API_KEY` | Live speech transcription and live audio translation | Live translation answers `503` |
 | `ADMOB_REWARDED_COINS` | Production rewarded ad unit that grants non-transferable Esogram reward points | Reward points ads are unavailable |
 | `ADMOB_REWARDED_AI` | Production rewarded ad unit that grants AI credits | AI rewarded ads are unavailable |
-| `ADMOB_REWARDED_AI` | Production rewarded ad unit that grants AI credits | AI rewarded ads are unavailable |
 | `ADMOB_PUBLISHER_ID` | AdMob network revenue in the creator report | The report says AdMob is not connected |
 | `ADMOB_OAUTH_TOKEN` | Same, the access token | Same |
+| `CREATOR_EUR_PER_USD` | USD-to-EUR rate used when a Stripe connected account settles in EUR | EUR creator withdrawals are paused until the rate is configured |
 
 Each rewarded unit must also have this AdMob server-side verification callback configured:
 `https://esogram-api.davidelvisaghamomwan.workers.dev/api/ads/ssv`.
 The AdMob reward values must be `50` / `coins` for the reward-points unit and `1` /
 `ai_generation` for the AI-credit unit. Do not route rewarded points into gift balances
 or creator cash earnings.
+
+Stripe Connect creator transfers use the live or test `STRIPE_SECRET_KEY`. Reel gift earnings
+are calculated in USD cents; for creators whose Stripe account defaults to EUR, set
+`CREATOR_EUR_PER_USD` to the current USD-to-EUR rate before enabling withdrawals. Do not
+set a stale or guessed FX rate.
 
 `GET /api/health` answers `true` or `false` for most of these, so you can check a
 deployment without signing in.
