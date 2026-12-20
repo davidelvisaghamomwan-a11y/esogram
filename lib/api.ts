@@ -1478,6 +1478,7 @@ export type CreatorPayoutStatus = {
   details_submitted?: boolean;
   charges_enabled?: boolean;
   payouts_enabled?: boolean;
+  transfers_enabled?: boolean;
   requirements_due?: string[];
   onboarding_complete?: boolean;
 };
