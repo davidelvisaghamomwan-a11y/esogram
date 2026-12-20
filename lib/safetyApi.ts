@@ -69,7 +69,7 @@ export function submitProblemReport(input: {
   hasScreenshot: boolean;
   includeLogs: boolean;
 }): Promise<RemoteResult> {
-  return send('/settings/report', {
+  return send('/api/settings/report', {
     method: 'POST',
     body: JSON.stringify({
       topic: input.type,
