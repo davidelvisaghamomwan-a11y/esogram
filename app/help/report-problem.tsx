@@ -7,8 +7,7 @@
  *   https://esogram.app/help/report-problem
  *
  * Type, description, optional screenshot and an Include Logs switch, then
- * POST /report/problem. The Worker route is not live yet, so the screen says
- * the copy is saved on this device instead of claiming a ticket.
+ * POST /api/settings/report. Keep the form intact on failure.
  */
 import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
@@ -70,14 +69,14 @@ export default function ReportProblemScreen() {
       includeLogs,
     });
     setSending(false);
+    if (!result.ok) {
+      show(result.offline ? 'Could not confirm submission. Check your connection and try again.' : result.message);
+      return;
+    }
     setDescription('');
     setScreenshot(null);
-    show(
-      result.ok
-        ? "Thanks! We'll look into it."
-        : 'Thanks! Your report is saved on this device and will send when the server route is live.'
-    );
-    if (result.ok) setTimeout(() => goBack('/settings/help'), 900);
+    show("Thanks! We'll look into it.");
+    setTimeout(() => goBack('/settings/help'), 900);
   };
 
   return (

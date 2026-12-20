@@ -8,7 +8,13 @@ export async function verifyDomainDeployment(host, expectedLinks, options = {}) 
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const request = (path) => fetchImpl(host + path, { signal: AbortSignal.timeout(10000) });
+      const request = async (path) => {
+        try {
+          return await fetchImpl(host + path, { signal: AbortSignal.timeout(10000) });
+        } catch (error) {
+          throw new Error(host + path + ': ' + error.message);
+        }
+      };
       const [page, association, health] = await Promise.all([
         request('/'),
         request('/.well-known/assetlinks.json'),
@@ -21,13 +27,34 @@ export async function verifyDomainDeployment(host, expectedLinks, options = {}) 
         throw new Error(`${host} did not serve the expected Android App Links association (${association.status})`);
       }
       if (!health.ok || (await health.json()).service !== 'esogram-api') {
-        throw new Error(`${host} did not reach the Esogram API (${health.status})`);
+        throw new Error(`${host}/api/health did not reach the Esogram API (${health.status})`);
       }
       return;
     } catch (error) {
       if (attempt === attempts) throw error;
       onRetry(`Domain verification attempt ${attempt}/${attempts} failed: ${error.message}; retrying in ${delayMs}ms.`);
       await wait(delayMs);
+    }
+  }
+}
+
+// The API hostname serves JSON, not the web app or Android asset links.
+export async function verifySupportDeployment(origin, fetchImpl = fetch) {
+  const get = (path, init) => fetchImpl(origin + path, { ...init, redirect: 'error', signal: AbortSignal.timeout(15000) });
+  const response = await get('/api/health');
+  const health = await response.json().catch(() => null);
+  if (!response.ok || !health?.ok || health.service !== 'esogram-api' ||
+      !health.keys?.db || !health.keys?.email_resend || !health.keys?.support_email_webhook) {
+    throw new Error(origin + '/api/health: support configuration missing or unavailable (' + response.status + ')');
+  }
+  for (const [path, status, code] of [
+    ['/api/settings/report', 401, 'unauthorized'],
+    ['/report/problem', 401, 'unauthorized'],
+    ['/api/webhooks/resend', 400, 'invalid_webhook'],
+  ]) {
+    const result = await get(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    if (result.status !== status || (await result.json()).error?.code !== code) {
+      throw new Error(origin + path + ': unexpected response (' + result.status + ')');
     }
   }
 }

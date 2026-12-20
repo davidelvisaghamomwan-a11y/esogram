@@ -960,7 +960,7 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
 }
 
 /** Upgrade databases created before photo support without hiding migration errors. */
-export async function ensureAiCharacterPhotoColumns(env) {
+export async function ensureAiCharacterPhotoColumns(env, knownColumns = new Map()) {
   for (const sql of [
     'ALTER TABLE ai_characters ADD COLUMN avatar_key TEXT',
     'ALTER TABLE ai_character_posts ADD COLUMN media_key TEXT',
@@ -1001,17 +1001,15 @@ export async function ensureAiCharacterPhotoColumns(env) {
     'ALTER TABLE ai_characters ADD COLUMN instagram_sync_lock_until TEXT',
     'ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0',
     "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'",
+    'ALTER TABLE ai_character_import_jobs ADD COLUMN max_pages INTEGER NOT NULL DEFAULT 100',
   ]) {
+    const match = /^ALTER TABLE ([a-z_]+) ADD COLUMN ([a-z_]+)/i.exec(sql);
+    if (match && knownColumns.get(match[1])?.has(match[2])) continue;
     try {
       await env.DB.prepare(sql).run();
     } catch (error) {
       if (!/duplicate column name|no such table/i.test(String(error?.message ?? error))) throw error;
     }
-  }
-  try {
-    await env.DB.prepare('ALTER TABLE ai_character_import_jobs ADD COLUMN max_pages INTEGER NOT NULL DEFAULT 100').run();
-  } catch (error) {
-    if (!/duplicate column name|no such table/i.test(String(error?.message ?? error))) throw error;
   }
 }
 

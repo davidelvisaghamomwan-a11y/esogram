@@ -62,18 +62,18 @@ export function unblockUser(username: string): Promise<RemoteResult> {
   return send(`/block/${encodeURIComponent(username)}`, { method: 'DELETE' });
 }
 
-/** POST /report/problem — the Report a Problem form. */
+/** POST /api/settings/report — the Report a Problem form. */
 export function submitProblemReport(input: {
   type: string;
   description: string;
   hasScreenshot: boolean;
   includeLogs: boolean;
 }): Promise<RemoteResult> {
-  return send('/report/problem', {
+  return send('/api/settings/report', {
     method: 'POST',
     body: JSON.stringify({
-      type: input.type,
-      description: input.description,
+      topic: input.type,
+      message: input.description,
       has_screenshot: input.hasScreenshot,
       include_logs: input.includeLogs,
     }),

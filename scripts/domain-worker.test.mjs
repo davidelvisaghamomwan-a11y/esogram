@@ -23,7 +23,12 @@ const ctx = { waitUntil() {} };
 const call = (origin, path, method = 'GET') => worker.fetch(new Request(`${origin}${path}`, { method }), env, ctx);
 for (const origin of ['https://esogram.com', 'https://www.esogram.com']) {
   for (const [path, method] of [['/', 'GET'], ['/post/123', 'GET'], ['/.well-known/assetlinks.json', 'GET'], ['/', 'HEAD']]) {
-    const result = await call(origin, path, method);
+    let result = await call(origin, path, method);
+    if (origin === 'https://www.esogram.com') {
+      assert.equal(result.status, 301);
+      assert.equal(result.headers.get('location'), 'https://esogram.com' + path);
+      result = await call('https://esogram.com', path, method);
+    }
     assert.equal(result.status, 200, `${origin}${path} is served by assets`);
     assert.equal(await result.text(), 'synthetic web asset');
   }
