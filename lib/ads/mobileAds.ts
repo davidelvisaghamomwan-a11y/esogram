@@ -25,7 +25,7 @@ type AdsModule = {
     };
   };
   RewardedAdEventType?: { LOADED: string; EARNED_REWARD: string };
-  AdEventType?: { LOADED: string; CLOSED: string; ERROR: string; OPENED: string; CLICKED: string };
+  AdEventType?: { LOADED: string; CLOSED: string; ERROR: string; OPENED: string; CLICKED: string; IMPRESSION: string };
   TestIds?: Record<string, string>;
 };
 
