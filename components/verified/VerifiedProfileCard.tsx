@@ -1,32 +1,45 @@
 /**
- * The blue "You're Verified" card at the top of your own profile.
+ * The blue "You're Verified" banner on the Esogram Premium page.
  *
  * It is the one place the tick is white: the card itself is the blue-to-purple
- * gradient, so a blue tick would disappear into it.
+ * gradient, so a blue tick would disappear into it. A viewer who is not
+ * verified sees the same banner with "Get Verified" and the button opens the
+ * verification screen; a verified viewer keeps the Manage button and its
+ * verified subscription management screen.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { BlueGradient } from '@/components/verified/BlueGradient';
 import { go } from '@/utils/navigation';
 
-export function VerifiedProfileCard({ username }: { username: string }) {
+type Props = {
+  username: string;
+  /** False shows the "Get Verified" version of the same banner. */
+  verified?: boolean;
+  /** Outer spacing override for the screen that hosts the banner. */
+  style?: StyleProp<ViewStyle>;
+};
+
+export function VerifiedProfileCard({ username, verified = true, style }: Props) {
   return (
-    <BlueGradient style={styles.card} from="#0095F6" to="#7C3AED">
+    <BlueGradient style={[styles.card, style]} from="#0095F6" to="#7C3AED">
       <View style={styles.iconWrap}>
         <Ionicons name="checkmark-circle" size={26} color="#FFFFFF" />
       </View>
       <View style={styles.body}>
-        <Text style={styles.title}>You&apos;re Verified</Text>
+        <Text style={styles.title}>{verified ? "You're Verified" : 'Get Verified'}</Text>
         <Text style={styles.text} numberOfLines={2}>
-          @{username} · your blue tick shows everywhere your name appears.
+          {verified
+            ? `@${username} · your blue tick shows everywhere your name appears.`
+            : `@${username} · get the blue tick that shows everywhere your name appears.`}
         </Text>
       </View>
       <Pressable
-        onPress={() => go('/settings/verified/subscribe')}
+        onPress={() => go(verified ? '/settings/verified/subscribe' : '/settings/verified')}
         style={({ pressed }) => [styles.button, { opacity: pressed ? 0.75 : 1 }]}
         accessibilityRole="button"
-        accessibilityLabel="Manage verified subscription">
-        <Text style={styles.buttonText}>Manage</Text>
+        accessibilityLabel={verified ? 'Manage verified subscription' : 'Get verified'}>
+        <Text style={styles.buttonText}>{verified ? 'Manage' : 'Get Verified'}</Text>
       </Pressable>
     </BlueGradient>
   );

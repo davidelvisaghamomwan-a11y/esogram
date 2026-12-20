@@ -3,6 +3,9 @@ import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, T
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useTheme } from '@/lib/theme';
+import { VerifiedProfileCard } from '@/components/verified/VerifiedProfileCard';
+import { useProfileStore } from '@/store/profileStore';
+import { useVerifiedStore } from '@/store/verifiedStore';
 import { fetchBillingSubscription, openBillingPortal, startPremiumCheckout, type BillingSubscription } from '@/lib/billingApi';
 
 function prettyDate(value?: string | null) {
@@ -14,6 +17,8 @@ function prettyDate(value?: string | null) {
 export default function SubscriptionScreen() {
   const theme = useTheme();
   const router = useRouter();
+  const me = useProfileStore((state) => state.me);
+  const verified = useVerifiedStore((state) => state.isVerified);
   const [subscription, setSubscription] = useState<BillingSubscription | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -43,6 +48,7 @@ export default function SubscriptionScreen() {
       <Pressable onPress={()=>router.back()}><Text style={{color:theme.accent,fontWeight:'800'}}>‹ Back to Settings</Text></Pressable>
       <Text style={[s.title,{color:theme.text}]}>Esogram Premium</Text>
       <Text style={[s.subtitle,{color:theme.textMuted}]}>Manage your recurring membership securely through Stripe.</Text>
+      <VerifiedProfileCard username={me} verified={verified} style={s.verifiedBanner} />
       {loading ? <ActivityIndicator color={theme.accent} style={{margin:24}}/> :
         <View style={[s.panel,{backgroundColor:theme.surface,borderColor:theme.border}]}>
           <Text style={[s.section,{color:theme.text}]}>Current subscription</Text>
@@ -69,4 +75,4 @@ export default function SubscriptionScreen() {
     </ScrollView>
   </SafeAreaView>;
 }
-const s=StyleSheet.create({root:{flex:1},body:{padding:18,paddingBottom:48,gap:14},title:{fontSize:28,fontWeight:'900',marginTop:12},subtitle:{fontSize:13,lineHeight:19,marginTop:-8},panel:{borderWidth:1,borderRadius:16,padding:16,gap:10},section:{fontSize:17,fontWeight:'900'},status:{fontSize:14,fontWeight:'900'},detail:{fontSize:13,lineHeight:19},primary:{minHeight:48,borderRadius:11,alignItems:'center',justifyContent:'center',paddingHorizontal:14,marginTop:4},secondary:{minHeight:46,borderWidth:1,borderRadius:11,alignItems:'center',justifyContent:'center',paddingHorizontal:14,marginTop:4},footnote:{fontSize:11,lineHeight:17,marginTop:6}});
+const s=StyleSheet.create({root:{flex:1},body:{padding:18,paddingBottom:48,gap:14},title:{fontSize:28,fontWeight:'900',marginTop:12},subtitle:{fontSize:13,lineHeight:19,marginTop:-8},verifiedBanner:{marginHorizontal:0,marginTop:0,marginBottom:0},panel:{borderWidth:1,borderRadius:16,padding:16,gap:10},section:{fontSize:17,fontWeight:'900'},status:{fontSize:14,fontWeight:'900'},detail:{fontSize:13,lineHeight:19},primary:{minHeight:48,borderRadius:11,alignItems:'center',justifyContent:'center',paddingHorizontal:14,marginTop:4},secondary:{minHeight:46,borderWidth:1,borderRadius:11,alignItems:'center',justifyContent:'center',paddingHorizontal:14,marginTop:4},footnote:{fontSize:11,lineHeight:17,marginTop:6}});

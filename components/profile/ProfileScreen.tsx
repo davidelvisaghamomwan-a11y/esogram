@@ -51,8 +51,6 @@ import { canSeeCloseFriendsContent, useCloseFriendsStore } from '@/store/closeFr
 import { useBlockedStore } from '@/store/blockedStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { useFollowStore } from '@/store/followStore';
-import { useVerifiedStore } from '@/store/verifiedStore';
-import { VerifiedProfileCard } from '@/components/verified/VerifiedProfileCard';
 import { formatScheduleTime } from '@/lib/mockLive';
 import {
   generateHighlightLink,
@@ -126,7 +124,6 @@ export function ProfileScreen() {
   );
   const blockedList = useProfileStore((state) => state.blocked);
   const hasBlockedMe = useBlockedStore((state) => state.hasBlockedMe);
-  const verified = useVerifiedStore((state) => state.isVerified);
 
   // Safety Center actions. They write to profileStore/settingsStore, so the
   // feed, comments and DM screens react at once.
@@ -799,7 +796,6 @@ export function ProfileScreen() {
         {/* Child 0: banner + header, wrapped so the sticky tab index holds. */}
         <View>
         {isMe ? <RestrictedBanner /> : null}
-        {isMe && verified ? <VerifiedProfileCard username={account.username} /> : null}
         {isMe && account.isPrivate ? (
           <Pressable
             onPress={() => go('/settings/privacy')}
