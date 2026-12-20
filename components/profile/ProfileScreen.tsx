@@ -32,6 +32,14 @@ import { AdBanner } from '@/components/ads/AdBanner';
 import { apiRequest, deletePost, fetchProfilePostsPage, type UserPostTile } from '@/lib/api';
 import { loadProfileReels } from '@/lib/media/profileReels';
 import { refreshOwnBio } from '@/lib/profileBio';
+import { peekCachedProfile, readCachedProfile, writeCachedProfile } from '@/lib/profileCache';
+import {
+  PROFILE_PAGE_SIZE,
+  PROFILE_PREFETCH_THRESHOLD_PX,
+  appendProfilePage,
+  refreshFirstProfilePage,
+} from '@/lib/profileFast';
+import { prefetchNextProfilePage, takeOrPrefetchProfilePage } from '@/lib/profilePrefetch';
 import { savePickedAvatar } from '@/lib/profileAvatar';
 import { feedPostFromRow, type FeedPost, type PostRow } from '@/lib/feed';
 import { profileGridThumbnail } from '@/lib/profileGrid';
@@ -82,8 +90,8 @@ import { SuggestedSection } from '@/components/suggested/SuggestedSection';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { fonts2026 } from '@/src/theme/fonts2026';
 
-// The profile grid loads 15 posts at a time, as in the Instagram app.
-const GRID_PAGE_SIZE = 15;
+// Fast profile: 12 tiles per page, with the next page prefetched ahead.
+const GRID_PAGE_SIZE = PROFILE_PAGE_SIZE;
 
 /** A bundled asset, a number or a remote object; the grid only needs a URL. */
 function sourceUri(source: unknown): string {
@@ -289,27 +297,70 @@ export function ProfileScreen() {
   // Posts tab: first page from the Worker. When the call fails the device
   // posts stay on screen, so an offline launch still shows something.
   const accountName = account?.username;
+  const gridFetchAt = useRef(0);
   useEffect(() => {
     let alive = true;
-    setProfileTiles([]);
-    setProfileFeed([]);
-    setProfileCursor(null);
+    setVisibleGridCount(GRID_PAGE_SIZE);
+    gridFetchAt.current = Date.now();
+    const cached = accountName ? peekCachedProfile(me, accountName) : null;
     setProfileTotal(null);
-    setGridLoaded(false);
+    setProfileCursor(null);
     if (!accountName) {
+      setProfileTiles([]);
+      setProfileFeed([]);
+      setGridLoaded(false);
+      setGridLoading(false);
       return () => {
         alive = false;
       };
     }
-    setGridLoading(true);
+    if (cached) {
+      // First frame paints from memory: no spinner, no empty flash.
+      setProfileTiles(cached.tiles);
+      setProfileFeed(cached.posts);
+      setProfileCursor(cached.cursor);
+      if (cached.total !== null) setProfileTotal({ username: accountName, count: cached.total });
+      setGridLoaded(true);
+      setGridLoading(false);
+    } else {
+      setProfileTiles([]);
+      setProfileFeed([]);
+      setGridLoaded(false);
+      setGridLoading(true);
+      // Cold start: read the small disk copy before the network answers.
+      void readCachedProfile(me, accountName)
+        .then((page) => {
+          if (!alive || !page) return;
+          setProfileTiles(page.tiles);
+          setProfileFeed(page.posts);
+          setProfileCursor(page.cursor);
+          if (page.total !== null) setProfileTotal({ username: accountName, count: page.total });
+          setGridLoaded(true);
+          setGridLoading(false);
+        })
+        .catch(() => {});
+    }
+    // Background refresh: cached tiles stay visible until fresh ones arrive.
     fetchProfilePostsPage(accountName, null, GRID_PAGE_SIZE)
       .then((page) => {
         if (!alive) return;
-        setProfileTiles(page.tiles);
+        const existing = peekCachedProfile(me, accountName);
+        const merged = refreshFirstProfilePage(existing, page);
+        setProfileTiles(merged.tiles);
+        setProfileFeed(merged.posts);
+        setProfileCursor(merged.cursor);
         if (page.total !== null) setProfileTotal({ username: accountName, count: page.total });
-        setProfileFeed(page.posts);
-        setProfileCursor(page.cursor);
         setGridLoaded(true);
+        const state = useProfileStore.getState();
+        const stored = state.users[accountName] ?? state.users[accountName.toLowerCase()] ?? existing?.profile ?? null;
+        void writeCachedProfile(me, accountName, {
+          tiles: merged.tiles,
+          posts: merged.posts,
+          cursor: merged.cursor,
+          total: page.total ?? existing?.total ?? null,
+          profile: stored,
+        });
+        if (merged.cursor) void prefetchNextProfilePage(accountName, merged.cursor);
       })
       .catch(() => {
         if (alive) setGridLoaded(true);
@@ -320,7 +371,44 @@ export function ProfileScreen() {
     return () => {
       alive = false;
     };
-  }, [accountName, publishedPostId]);
+  }, [accountName, publishedPostId, me]);
+
+  // Revisiting a profile later: cached tiles paint at once, then refresh quietly.
+  useFocusEffect(
+    useCallback(() => {
+      if (!accountName) return;
+      const cached = peekCachedProfile(me, accountName);
+      const last = Math.max(gridFetchAt.current, cached?.savedAt ?? 0);
+      if (!cached || Date.now() - last < 15000) return;
+      let alive = true;
+      gridFetchAt.current = Date.now();
+      fetchProfilePostsPage(accountName, null, GRID_PAGE_SIZE)
+        .then((page) => {
+          if (!alive) return;
+          const existing = peekCachedProfile(me, accountName);
+          const merged = refreshFirstProfilePage(existing, page);
+          setProfileTiles(merged.tiles);
+          setProfileFeed(merged.posts);
+          setProfileCursor(merged.cursor);
+          if (page.total !== null) setProfileTotal({ username: accountName, count: page.total });
+          setGridLoaded(true);
+          const state = useProfileStore.getState();
+          const stored = state.users[accountName] ?? state.users[accountName.toLowerCase()] ?? existing?.profile ?? null;
+          void writeCachedProfile(me, accountName, {
+            tiles: merged.tiles,
+            posts: merged.posts,
+            cursor: merged.cursor,
+            total: page.total ?? existing?.total ?? null,
+            profile: stored,
+          });
+          if (merged.cursor) void prefetchNextProfilePage(accountName, merged.cursor);
+        })
+        .catch(() => {});
+      return () => {
+        alive = false;
+      };
+    }, [accountName, me])
+  );
 
   // Read this profile's videos, including those outside the global feed page.
   useEffect(() => {
@@ -761,8 +849,11 @@ export function ProfileScreen() {
     }
     if (!accountName || gridLoading || !gridLoaded || profileCursor === null) return;
     setGridLoading(true);
-    fetchProfilePostsPage(accountName, profileCursor, GRID_PAGE_SIZE)
+    const cursor = profileCursor;
+    // A prefetched page is already in memory; otherwise fetch it now.
+    takeOrPrefetchProfilePage(accountName, cursor)
       .then((page) => {
+        if (!page) return;
         setProfileTiles((current) => {
           const known = new Set(current.map((tile) => tile.id));
           return [...current, ...page.tiles.filter((tile) => !known.has(tile.id))];
@@ -772,6 +863,16 @@ export function ProfileScreen() {
           return [...current, ...page.posts.filter((post) => !known.has(post.id))];
         });
         setProfileCursor(page.cursor);
+        const existing = peekCachedProfile(me, accountName);
+        const merged = appendProfilePage(existing ?? { tiles: [], posts: [], cursor, total: null }, page);
+        void writeCachedProfile(me, accountName, {
+          tiles: merged.tiles,
+          posts: merged.posts,
+          cursor: merged.cursor,
+          total: page.total ?? existing?.total ?? null,
+          profile: existing?.profile ?? null,
+        });
+        if (page.cursor) void prefetchNextProfilePage(accountName, page.cursor);
       })
       .catch(() => {
         // Keep the cursor so the next scroll tries again.
@@ -791,7 +892,7 @@ export function ProfileScreen() {
         scrollEventThrottle={250}
         onScroll={({ nativeEvent }) => {
           const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
-          if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 500) {
+          if (contentOffset.y + layoutMeasurement.height >= contentSize.height - PROFILE_PREFETCH_THRESHOLD_PX) {
             loadNextGridPage();
           }
         }}>

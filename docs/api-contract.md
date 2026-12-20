@@ -242,8 +242,8 @@ lock is drawn from `GET /users/:username`.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/uploads` | multipart `{ file, kind: post\|story\|avatar\|message }` → `{ key, url }` (Worker → R2 `put`). Accepted types include `image/heic` and `image/heif`, which arrive only when a device cannot convert them to WebP. |
-| POST | `/api/posts` | body `{ image_key, poster_key, thumb_key, preview_key, media_metadata, media_type, caption, tags }` → `PostRow`. `thumb_key` and `preview_key` are optional; when sent they must live under `post/<user id>/` in R2 (400 `invalid_thumb` / `invalid_preview`). `media_metadata` is `{ quality, format, optimized_mime_type, original_bytes, optimized_bytes, original_width, original_height, optimized_width, optimized_height, duration_ms, frame_rate }`; every field is clamped, never trusted. A `video` post may send `poster_key`. Limits: video 60 MB, image 8 MB. |
+| POST | `/api/uploads` | multipart `{ file, kind: post\|story\|avatar\|message\|ai-character\|ai-scheduled }` → `{ key, url }` (Worker → R2 `put`). Accepted types include `image/heic` and `image/heif`, which arrive only when a device cannot convert them to WebP. `ai-character` and `ai-scheduled` need a verified studio admin/moderator. |
+| POST | `/api/posts` | body `{ image_key, poster_key, thumb_key, preview_key, low_key, media_metadata, media_type, caption, tags }` → `PostRow`. `thumb_key`, `preview_key` and `low_key` (smaller H.264 video copy) are optional; when sent they must live under `post/<user id>/` in R2 (400 `invalid_thumb` / `invalid_preview` / `invalid_low`). `PostRow` returns `low_url` beside `image_url`, `poster_url`, `thumb_url` and `preview_url`. `media_metadata` is `{ quality, format, optimized_mime_type, original_bytes, optimized_bytes, original_width, original_height, optimized_width, optimized_height, duration_ms, frame_rate }`; every field is clamped, never trusted. A `video` post may send `poster_key`. Limits: video 60 MB, image 8 MB. |
 | POST | `/api/posts` (carousel) | the same body plus `media: [{ image_key, media_type, poster_key?, thumb_key?, preview_key? }]`, up to 9 extra files. The Worker writes one `post_media` row per slide, in that order, so a multi-photo upload stays one post. Every `PostRow` then carries `carousel: [...]` in slide order; it is empty for a single photo. |
 | POST | `/api/posts` (audience) | optional `audience` (`EVERYONE` \| `FOLLOWERS_ONLY` \| `CLOSE_FRIENDS`, default `EVERYONE`; a bad value is 400 `invalid_audience`) and `hide_from_feed` (boolean, default `false`, used by a reel). The Worker stores both on the post. Every post list and the single-post check return a followers-only post only to a follower and a close-friends post only to someone in the author's saved `closeFriends` list; the author always sees their own post. `hide_from_feed` keeps a reel out of `GET /api/home`; it stays in `GET /api/reels`, on the profile and in explore. Both rules are part of the post query itself, before `LIMIT`, so a page of any list comes back full and the profile `post_count`, the hashtag count, the hashtag suggestion count and the place post count include only posts the viewer may see. |
 | POST | `/api/posts` (editor data) | optional `editor_data` (JSON object, at most 64 KB; anything else is 400 `invalid_editor_data`, and a larger one is 400 `editor_data_too_large`). It stores the editor settings the post was made with (`version`, `filter: { name, intensity }`, `speed`, `texts`, `stickers`) in `posts.editor_data`; every post list returns it as an object, or `null` when none was saved. Drawing and cover settings are not stored yet. |
@@ -1827,3 +1827,31 @@ and `active`. When an image scan is on and the provider fails, the content is no
 
 Table: `suggested_dismissals`. The `reason` and `category` filters are not applied
 by the Worker yet; every row answers `popular`.
+
+## Fast AI upload + fast profile loading
+
+### Media URLs and CDN
+
+- Worker variable `MEDIA_CDN_URL` (optional, e.g. `https://media.esogram.app`): when set, every media URL the Worker builds (`/media/<key>` for posts, stories, avatars, AI characters, thumbnails, previews and the low video quality) uses that origin instead of the Worker origin. Empty keeps the Worker origin, so existing clients work unchanged.
+- App key `EXPO_PUBLIC_MEDIA_CDN_URL` (`lib/config.ts`): same switch for client-built URLs (`mediaUrl` in `lib/api.ts` and `lib/feed.ts`). Empty falls back to `EXPO_PUBLIC_API_URL`.
+- `/media/ai-character/<key>` objects are immutable and answered with `cache-control: public, max-age=31536000, immutable`; `/media/ai-scheduled/<key>` stays private until the post is published.
+
+### AI character posts: compressed files and variants
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/uploads` | with `kind=ai-character` or `kind=ai-scheduled` (studio staff only), used by `uploadAiMedia` (`lib/uploads.ts`) for the compressed main file, 320 px thumbnail, 1080 px preview, video poster and smaller H.264 copy. |
+| POST | `/api/admin/ai-characters/:id/posts` | keeps accepting multipart `photo`/`video`; now also accepts JSON with pre-uploaded keys: `{ body, scheduledAt?, media_keys?, video_key?, poster_key?, thumb_key?, preview_key?, low_key?, thumb_keys?, preview_keys?, media_metadata? }` (`aiCharacters.publishPrepared`). Every key must exist in R2 and start with `ai-character/` (or `ai-scheduled/` for a scheduled post); a wrong key is 400 `invalid_media` / `invalid_video` / `invalid_poster` / `invalid_thumb` / `invalid_preview` / `invalid_low`. `thumb_keys` and `preview_keys` are per-slide arrays for carousels. |
+
+Stored columns on `ai_character_posts` and `ai_character_scheduled_posts`: `poster_key`, `thumb_key`, `preview_key`, `low_key`, `thumb_keys`, `preview_keys`, `media_metadata` (migrated by `ensureAiCharacterPhotoColumns`). The mirrored `posts` row carries `thumb_key`, `preview_key`, `poster_key` and `low_key`, so the profile grid and feed show the 320 px thumbnail first.
+
+`GET /api/ai/character-posts` (and `postUrl`) now also returns `thumbnail_url`, `thumb_url`, `thumb_urls`, `preview_url`, `preview_urls`, `low_url`, `qualities` (video: `[{ quality: 'high', url, mime_type: 'video/mp4' }, { quality: 'low', url, mime_type: 'video/mp4' }]`) and `media_metadata`. `thumbnail_url` always falls back to the poster (or the image itself) so every video has a thumbnail. Existing fields (`media_url`, `media_urls`, `poster_url`) keep their old shapes.
+
+Client pipeline: `lib/media/aiPublish.ts` (WebP photos, H.264 video, `makeLowQualityVideo` in `lib/media/optimize.ts`), durable background queue in `store/aiUploadStore.ts` + `lib/aiUploadQueue.ts` (job saved to AsyncStorage at once, upload runs in the background with progress, retry/cancel/resume; studio shows progress rows and never locks while uploading). Normal reels (`lib/media/publishReel.ts`) also send `low_key`.
+
+### Profile cache and pagination
+
+- `lib/profileFast.ts`: `PROFILE_PAGE_SIZE = 12` tiles per page, cache merge helpers (`appendProfilePage`, `refreshFirstProfilePage`), prefetch threshold (`PROFILE_PREFETCH_THRESHOLD_PX = 900`) and profile mappings.
+- `lib/profileCache.ts`: memory-first cache (`peekCachedProfile`, `peekCachedSummary`, `peekCachedCharacterProfile`) with AsyncStorage copies (`esogram.profile.page.v1:<viewer>:<handle>`, `esogram.profile.summary.v1:<viewer>:<handle>`, `esogram.ai.profile.v1` for the AI directory) using the 3-day `usableAge` limit. Cache entries are viewer-scoped; the public AI character directory is shared.
+- `lib/profilePrefetch.ts`: fetches the next page once (`prefetchNextProfilePage`), prefetches only thumbnails with `expo-image` `Image.prefetch`, and serves a prefetched page to the scroll without a network wait.
+- `app/profile/[username]/index.tsx` seeds the header from the cache/AI directory and refreshes in the background; `components/profile/ProfileScreen.tsx` paints cached tiles at once, fetches 12 at a time, prefetches the next page and refreshes quietly on focus after 15 s; `components/ProfileGrid.tsx` uses `expo-image` with `cachePolicy="memory-disk"` and loads full photos/videos only in the viewer on tap. The same path serves normal accounts and AI characters; no layout was changed.

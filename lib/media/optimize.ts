@@ -425,6 +425,57 @@ export async function optimizeMedia(
   return result;
 }
 
+/**
+ * Second, smaller H.264 copy (Data Saver preset) kept beside the main video.
+ * Returns null when the source is already small enough or no encoder exists.
+ */
+export async function makeLowQualityVideo(
+  media: PickedMedia,
+  options: OptimizeOptions = {}
+): Promise<PickedMedia | null> {
+  if (media.kind !== 'video') return null;
+  const plan = planVideo(mediaInfo(media), 'data_saver');
+  if (plan.action !== 'reencode') return null;
+  const compressor = requireCompressor();
+  if (!compressor) return null;
+  if (options.signal?.aborted) throw new Error('cancelled');
+  try {
+    const uri = await compressor.Video.compress(
+      media.uri,
+      {
+        compressionMethod: 'manual',
+        maxSize: plan.maxDimension ?? undefined,
+        bitrate: plan.bitrate ?? undefined,
+        minimumFileSizeForCompress: 0,
+        preserveMetadata: false,
+        getCancellationId: (id) => {
+          cancellationId = id;
+        },
+      },
+      (progress) => options.onProgress?.('compressing', progress)
+    );
+    cancellationId = null;
+    if (!uri || uri === media.uri) return null;
+    if (options.signal?.aborted) throw new Error('cancelled');
+    const longest = Math.max(media.width, media.height) || 1;
+    const scale = plan.maxDimension && longest > plan.maxDimension ? plan.maxDimension / longest : 1;
+    return {
+      uri,
+      kind: 'video',
+      fileName: replaceExtension(media.fileName.replace(/\.[^.]+$/, ''), 'low.mp4'),
+      mimeType: 'video/mp4',
+      width: Math.max(1, Math.round(media.width * scale)),
+      height: Math.max(1, Math.round(media.height * scale)),
+      fileSize: await localFileSize(uri),
+      durationMs: media.durationMs,
+    };
+  } catch (error) {
+    cancellationId = null;
+    if (options.signal?.aborted) throw new Error('cancelled');
+    return null;
+  }
+}
+
 /** The three-line summary the upload screen shows under the preview. */
 export function describeBytes(bytes: number | null): string {
   if (bytes === null) return 'Unknown size';

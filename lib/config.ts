@@ -18,6 +18,14 @@ export const API_BASE_URL = (configured === 'mock' ? '' : configured || FALLBACK
 export const isApiConfigured = API_BASE_URL.length > 0;
 
 /**
+ * Optional CDN origin in front of the Worker and R2 media, e.g. a Cloudflare
+ * custom domain. Empty means media URLs use API_BASE_URL as before. Worker
+ * answers already carry absolute URLs when its `MEDIA_CDN_URL` variable is set.
+ */
+const configuredCdn = (process.env.EXPO_PUBLIC_MEDIA_CDN_URL ?? '').trim();
+export const MEDIA_CDN_URL = /^https?:\/\//i.test(configuredCdn) ? configuredCdn.replace(/\/+$/, '') : '';
+
+/**
  * Firebase Authentication keys, from the Firebase console (Project settings →
  * Your apps → Web app config). They are public values, safe to bundle.
  */

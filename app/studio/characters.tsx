@@ -10,6 +10,8 @@ import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
 import { pickMedia, toPickedMedia, validateMedia, type PickedMedia } from '@/lib/uploads';
+import { cancelAiUpload, enqueueAiPost, resumeAiUploads, retryAiUpload } from '@/lib/aiUploadQueue';
+import { useAiUploadStore } from '@/store/aiUploadStore';
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
 
@@ -61,6 +63,9 @@ export default function AiCharactersScreen() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const uploadJobs = useAiUploadStore((state) => state.jobs);
+  const completedUploads = useAiUploadStore((state) => state.completedTick);
+  const uploadsSeen = useRef(0);
   const lock = useRef(true);
   const scroll = useRef<ScrollView>(null);
   const activeActors = managed?.filter((character) => character.active && character.id !== open?.character_id) ?? [];
@@ -105,7 +110,16 @@ export default function AiCharactersScreen() {
       lock.current = false;
       setBusy(false);
     });
+    // Continue any upload that was saved before the app closed.
+    void resumeAiUploads();
   }, [load]);
+
+  // A finished background upload adds its post without locking this screen.
+  useEffect(() => {
+    if (completedUploads === uploadsSeen.current) return;
+    uploadsSeen.current = completedUploads;
+    void load(filter).catch(() => {});
+  }, [completedUploads, filter, load]);
 
   async function perform(operation: () => Promise<void>) {
     if (lock.current) return;
@@ -350,6 +364,37 @@ export default function AiCharactersScreen() {
     setNotice(`Generated and scheduled all 7 original AI image posts with captions for ${selected.name} on Esogram. You can cancel any of them below.`);
   }
 
+  const uploadPanel = uploadJobs.length ? (
+    <View style={box}>
+      <Text style={[styles.heading, { color: theme.text }]}>Background uploads</Text>
+      <Text style={{ color: theme.textMuted }}>Each post is saved now and uploads on its own. You can keep working.</Text>
+      {uploadJobs.map((job) => (
+        <View key={job.id} style={[styles.uploadRow, { borderColor: theme.border }]}>
+          {job.previewUri ? <Image source={{ uri: job.previewUri }} accessibilityLabel="Upload preview" style={styles.uploadThumb} /> : null}
+          <View style={styles.grow}>
+            <Text style={{ color: theme.text, fontWeight: '600' }}>
+              {job.characterName} · {job.status === 'done' ? (job.resultScheduledAt ? 'Scheduled' : 'Published') : job.status === 'failed' ? 'Upload failed' : `${job.progress}%`}
+            </Text>
+            <Text style={{ color: job.status === 'failed' ? theme.danger : theme.textMuted }}>
+              {job.error ?? job.phase}{job.body ? ` · ${job.body.slice(0, 80)}` : ''}
+            </Text>
+            {job.status !== 'failed' && job.status !== 'done' ? (
+              <View style={[styles.progressTrack, { backgroundColor: theme.skeleton }]}>
+                <View style={[styles.progressFill, { backgroundColor: theme.ai, width: `${Math.max(4, Math.min(100, job.progress))}%` as `${number}%` }]} />
+              </View>
+            ) : null}
+            {job.status !== 'done' ? (
+              <View style={styles.actions}>
+                {job.status === 'failed' ? button('Retry upload', () => retryAiUpload(job.id)) : null}
+                {button('Cancel upload', () => cancelAiUpload(job.id), false, false, true)}
+              </View>
+            ) : null}
+          </View>
+        </View>
+      ))}
+    </View>
+  ) : null;
+
   const tabs = managed === null ? [{ key: 'posts' as CenterTab, label: 'Posts' }] : STAFF_TABS;
 
   return (
@@ -553,6 +598,7 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'compose' && managed !== null && (
           <>
+            {uploadPanel}
             <View style={box}>
               <Text style={[styles.heading, { color: theme.text }]}>{open ? `Replying to ${open.author_name}` : 'Write a post'}</Text>
               {open ? (
@@ -619,24 +665,43 @@ export default function AiCharactersScreen() {
                       </Text> : <Text style={{ color: theme.textMuted }}>Enter a valid future date and time.</Text>}
                     </> : null}
                   </>}
-                  {button(open ? 'Publish reply' : scheduleEnabled ? 'Schedule post' : 'Publish post', () => void perform(async () => {
-                    if (open) await aiCharacters.reply(open.id, selected.id, draft);
-                    else {
-                      const when = scheduleEnabled ? localScheduleToIso(scheduleDate, scheduleTime) : undefined;
-                      if (scheduleEnabled && !when) throw new Error('Enter a valid future date and time.');
-                      await aiCharacters.publish(selected.id, draft, photos, video, when ?? undefined);
-                    }
-                    resetComposer();
+                  {button(open ? 'Publish reply' : scheduleEnabled ? 'Schedule post' : 'Publish post', () => {
+                    if (busy) return;
                     if (open) {
-                      setNotice('Reply published.');
-                      setReplies((await aiCharacters.replies(open.id)).replies);
-                    } else {
-                      setFilter('');
-                      await load();
-                      setNotice(scheduleEnabled ? 'Post scheduled.' : 'Post published.');
-                      goTab('posts');
+                      void perform(async () => {
+                        await aiCharacters.reply(open.id, selected.id, draft);
+                        resetComposer();
+                        setNotice('Reply published.');
+                        setReplies((await aiCharacters.replies(open.id)).replies);
+                      });
+                      return;
                     }
-                  }), open ? !draft.trim() : photos.length === 0 && !video)}
+                    let when: string | undefined;
+                    if (scheduleEnabled) {
+                      const iso = localScheduleToIso(scheduleDate, scheduleTime);
+                      if (!iso) {
+                        setError('Enter a valid future date and time.');
+                        return;
+                      }
+                      when = iso;
+                    }
+                    // Saved now and uploaded in the background: the composer is
+                    // free at once and the same layout stays on screen.
+                    enqueueAiPost({
+                      characterId: selected.id,
+                      characterName: selected.name,
+                      body: draft,
+                      photos,
+                      video,
+                      scheduledAt: when ?? null,
+                      previewUri: photos[0]?.uri ?? null,
+                    });
+                    resetComposer();
+                    setFilter('');
+                    setError('');
+                    setNotice(when ? 'Post saved and scheduled. It uploads in the background.' : 'Post saved. It uploads in the background.');
+                    goTab('posts');
+                  }, open ? !draft.trim() : photos.length === 0 && !video)}
                 </>
               ) : <Text style={{ color: theme.textMuted }}>Choose an active character{open ? ' other than the post author' : ''}.</Text>}
             </View>
@@ -645,6 +710,7 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'posts' && (
           <>
+            {uploadPanel}
             <Text style={[styles.heading, { color: theme.text }]}>Profiles</Text>
             <View style={styles.actions}>
               {button('All posts', () => chooseFilter('', 'posts'), false, !filter && !open)}
@@ -760,5 +826,9 @@ const styles = StyleSheet.create({
   selectedPhoto: { marginRight: 8, alignItems: 'center', gap: 4 },
   photoControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   postPhoto: { width: '100%', aspectRatio: 1 },
+  uploadRow: { flexDirection: 'row', gap: 10, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8 },
+  uploadThumb: { width: 56, height: 56, borderRadius: 8 },
+  progressTrack: { height: 6, borderRadius: 3, overflow: 'hidden', marginTop: 4 },
+  progressFill: { height: 6, borderRadius: 3 },
   button: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, minHeight: 48, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
 });

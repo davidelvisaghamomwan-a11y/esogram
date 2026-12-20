@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS posts (
   -- the original is not kept). Every key is unique to one upload.
   thumb_key TEXT,
   preview_key TEXT,
+  -- Smaller H.264 copy of a video (Data Saver).
+  low_key TEXT,
   original_key TEXT,
   media_type TEXT NOT NULL DEFAULT 'image',
   -- What the device measured and what it did to the file.
@@ -923,13 +925,15 @@ CREATE TABLE IF NOT EXISTS ai_character_instagram_seen (
 CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image', created_at TEXT NOT NULL,
-    poster_key TEXT, source TEXT, source_post_id TEXT, source_shortcode TEXT, source_url TEXT, source_position INTEGER, published_at TEXT
+    poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, thumb_keys TEXT, preview_keys TEXT, media_metadata TEXT,
+    source TEXT, source_post_id TEXT, source_shortcode TEXT, source_url TEXT, source_position INTEGER, published_at TEXT
   );
 CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC);
 CREATE TABLE IF NOT EXISTS ai_character_scheduled_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image',
-    scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending'
+    scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+    poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, thumb_keys TEXT, preview_keys TEXT, media_metadata TEXT
   );
 CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_due ON ai_character_scheduled_posts(status, scheduled_at, id);
 CREATE TABLE IF NOT EXISTS ai_character_replies (

@@ -688,7 +688,10 @@ async function requireProfileUser(request, env) {
 /* -------------------------------------------------------------------------- */
 
 const originOf = (request) => new URL(request.url).origin;
-const mediaUrl = (request, key) => (key ? `${originOf(request)}/media/${key}` : null);
+// Optional CDN origin in front of the Worker (env.MEDIA_CDN_URL). Media paths
+// keep the `/media/<key>` shape, so the same R2 object is served either way.
+const mediaOrigin = (request, env) => String(env?.MEDIA_CDN_URL ?? '').trim().replace(/\/+$/, '') || originOf(request);
+const mediaUrl = (request, key, env) => (key ? `${mediaOrigin(request, env)}/media/${key}` : null);
 
 /**
  * Where a provider picture may come from.
@@ -1046,14 +1049,14 @@ async function mapPosts(request, env, rows, viewerId) {
     const list = slidesByPost.get(slide.post_id) ?? [];
     list.push({
       image_key: slide.image_key,
-      image_url: mediaUrl(request, slide.image_key),
+      image_url: mediaUrl(request, slide.image_key, env),
       media_type: slide.media_type ?? 'image',
       poster_key: slide.poster_key ?? null,
-      poster_url: mediaUrl(request, slide.poster_key),
+      poster_url: mediaUrl(request, slide.poster_key, env),
       thumb_key: slide.thumb_key ?? null,
-      thumb_url: mediaUrl(request, slide.thumb_key),
+      thumb_url: mediaUrl(request, slide.thumb_key, env),
       preview_key: slide.preview_key ?? null,
-      preview_url: mediaUrl(request, slide.preview_key),
+      preview_url: mediaUrl(request, slide.preview_key, env),
     });
     slidesByPost.set(slide.post_id, list);
   }
@@ -1086,19 +1089,22 @@ async function mapPosts(request, env, rows, viewerId) {
     user_id: row.user_id,
     username: row.username,
     avatar_key: row.avatar_key ?? null,
-    avatar_url: mediaUrl(request, row.avatar_key),
+    avatar_url: mediaUrl(request, row.avatar_key, env),
     is_verified: Number(row.is_verified ?? 0),
     is_ai: Number(row.is_ai ?? 0),
     image_key: row.image_key,
-    image_url: mediaUrl(request, row.image_key),
+    image_url: mediaUrl(request, row.image_key, env),
     poster_key: row.poster_key ?? null,
-    poster_url: mediaUrl(request, row.poster_key),
+    poster_url: mediaUrl(request, row.poster_key, env),
     // The 320 px and 1080 px copies. Null on rows made before the engine, so
     // the app keeps using image_url for those.
     thumb_key: row.thumb_key ?? null,
-    thumb_url: mediaUrl(request, row.thumb_key),
+    thumb_url: mediaUrl(request, row.thumb_key, env),
     preview_key: row.preview_key ?? null,
-    preview_url: mediaUrl(request, row.preview_key),
+    preview_url: mediaUrl(request, row.preview_key, env),
+    // The smaller H.264 video copy (Data Saver), when one was stored.
+    low_key: row.low_key ?? null,
+    low_url: mediaUrl(request, row.low_key, env),
     media_type: row.media_type ?? 'image',
     // What the device measured and what it did to the file.
     media: {
@@ -2871,7 +2877,8 @@ async function createPost(request, env) {
   // and must exist in R2 before the post is published.
   const thumbKey = String(body.thumb_key ?? '');
   const previewKey = String(body.preview_key ?? '');
-  for (const [label, key] of [['thumb', thumbKey], ['preview', previewKey]]) {
+  const lowKey = String(body.low_key ?? '');
+  for (const [label, key] of [['thumb', thumbKey], ['preview', previewKey], ['low', lowKey]]) {
     if (!key) continue;
     if (!key.startsWith(`post/${user.id}/`) || !(await env.FILES.head(key))) {
       throw new HttpError(400, `invalid_${label}`, 'Upload the media variants before publishing');
@@ -2958,13 +2965,13 @@ async function createPost(request, env) {
   const editorDataJson = serializeEditorData(body.editor_data ?? body.editorData);
   const timestamp = now();
   const cover = env.DB.prepare(
-    `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, original_key, media_type,
+    `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, original_key, media_type,
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
                         video_volume, music_volume,
                         created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads, editor_data)
-     VALUES (${new Array(35).fill('?').join(',')})`,
+     VALUES (${new Array(36).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -2972,6 +2979,7 @@ async function createPost(request, env) {
     posterKey || null,
     thumbKey || null,
     previewKey || null,
+    lowKey || null,
     originalKey,
     mediaType,
     mediaMetadata?.mimeType ?? null,
@@ -4594,8 +4602,13 @@ async function upload(request, env) {
     throw new HttpError(400, 'missing_file', 'No file in the request');
   }
   const kind = String(form.get('kind') ?? 'post');
-  if (!['post', 'story', 'avatar', 'message'].includes(kind)) {
+  if (!['post', 'story', 'avatar', 'message', 'ai-character', 'ai-scheduled'].includes(kind)) {
     throw new HttpError(400, 'invalid_kind', 'Unknown upload kind');
+  }
+  // AI Character Studio media lives in its own public (or scheduled, private)
+  // namespace, so only studio staff may upload there.
+  if (kind === 'ai-character' || kind === 'ai-scheduled') {
+    await requireAiCharacterAdmin(request, env);
   }
   const type = file.type || 'application/octet-stream';
   // HEIC arrives only when the device could not convert it to WebP.
@@ -4616,7 +4629,7 @@ async function upload(request, env) {
   const ext = isAudio && subtype === 'mp4' ? 'm4a' : subtype;
   const key = `${kind}/${user.id}/${crypto.randomUUID()}.${ext}`;
   await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
-  return json({ key, url: `${originOf(request)}/media/${key}`, size: bytes.byteLength }, 201);
+  return json({ key, url: mediaUrl(request, key, env), size: bytes.byteLength }, 201);
 }
 
 async function setAvatar(request, env) {
@@ -4689,8 +4702,11 @@ async function serveMedia(request, env, params) {
     // them. Check all carousel slides as well as the first photo.
     const visible = await one(env, `SELECT 1 AS ok WHERE EXISTS (
       SELECT 1 FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1
-      WHERE p.media_key=? OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.media_keys) THEN p.media_keys ELSE '[]' END) item WHERE item.value=?)
-    )`, key, key);
+      WHERE p.media_key=? OR p.poster_key=? OR p.thumb_key=? OR p.preview_key=? OR p.low_key=?
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.media_keys) THEN p.media_keys ELSE '[]' END) item WHERE item.value=?)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.thumb_keys) THEN p.thumb_keys ELSE '[]' END) item WHERE item.value=?)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.preview_keys) THEN p.preview_keys ELSE '[]' END) item WHERE item.value=?)
+    )`, key, key, key, key, key, key, key, key);
     if (!visible) return new Response('Not found', { status: 404, headers: CORS });
   } else if (kind === 'ai' || kind === 'ai-character') {
     // A random key, like an avatar. The app draws the image with a plain <Image>,
@@ -4701,7 +4717,8 @@ async function serveMedia(request, env, params) {
     // token check and the extra queries and the first frame arrives sooner.
     const post = await one(
       env,
-      "SELECT p.id, p.user_id, COALESCE(p.audience, 'EVERYONE') AS audience, COALESCE(u.is_private, 0) AS author_private FROM posts p JOIN users u ON u.id = p.user_id WHERE (p.image_key = ? OR p.poster_key = ? OR p.thumb_key = ? OR p.preview_key = ?) AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')",
+      "SELECT p.id, p.user_id, COALESCE(p.audience, 'EVERYONE') AS audience, COALESCE(u.is_private, 0) AS author_private FROM posts p JOIN users u ON u.id = p.user_id WHERE (p.image_key = ? OR p.poster_key = ? OR p.thumb_key = ? OR p.preview_key = ? OR p.low_key = ?) AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')",
+      key,
       key,
       key,
       key,
@@ -4769,7 +4786,10 @@ async function serveMedia(request, env, params) {
   // hour; a story or a message stays private, with no stored copy.
   headers.set(
     'cache-control',
-    kind === 'avatar' ? 'public, max-age=86400' : kind === 'post' ? 'private, max-age=3600' : 'private, no-store'
+    kind === 'avatar' ? 'public, max-age=86400'
+      : kind === 'ai-character' ? 'public, max-age=31536000, immutable'
+        : kind === 'post' || kind === 'ai-scheduled' ? 'private, max-age=3600'
+          : 'private, no-store'
   );
   // HEAD asks for the headers only: a player probes the size before it streams.
   const body = request.method === 'HEAD' ? null : object.body;

@@ -1,4 +1,6 @@
 import { apiRequest } from '@/lib/api';
+import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media/optimize';
+import { rememberCharacterDirectory } from '@/lib/profileCache';
 import { Platform } from 'react-native';
 import type { PickedMedia } from '@/lib/uploads';
 
@@ -16,7 +18,20 @@ export type AiCharacterReply = {
 };
 export type AiCharacterEntry = {
   id: string; character_id: string; author_name: string; body: string; created_at: string; media_url?: string | null; media_urls?: string[]; media_type?: 'image' | 'video';
-  poster_url?: string | null; source?: string | null; source_url?: string | null; published_at?: string | null;
+  poster_url?: string | null;
+  /** 320 px thumbnail (always present for new photos and videos). */
+  thumbnail_url?: string | null;
+  thumb_url?: string | null;
+  thumb_urls?: Array<string | null>;
+  /** 1080 px preview; for a video it is the poster frame. */
+  preview_url?: string | null;
+  preview_urls?: Array<string | null>;
+  /** Smaller H.264 copy for slow networks and Data Saver. */
+  low_url?: string | null;
+  /** Every stored video quality, high first. */
+  qualities?: Array<{ quality: string; label?: string; url: string; mime_type?: string }>;
+  media_metadata?: Record<string, unknown> | null;
+  source?: string | null; source_url?: string | null; published_at?: string | null;
   like_count?: number; liked_by_me?: boolean | number; saved_by_me?: boolean | number;
   /** The comments the other characters left on this post. */
   replies?: AiCharacterReply[]; reply_count?: number;
@@ -62,7 +77,12 @@ async function withPhoto<T>(path: string, fields: Record<string, string>, photos
 }
 
 export const aiCharacters = {
-  list: () => apiRequest<{ characters: AiCharacter[] }>('/api/ai/characters'),
+  list: async () => {
+    const result = await apiRequest<{ characters: AiCharacter[] }>('/api/ai/characters');
+    // Cache the avatar, name and bio of every character for an instant profile header.
+    rememberCharacterDirectory(result.characters ?? []);
+    return result;
+  },
   /** One character as the profile screen needs it: the person and their photos. */
   profile: async (handle: string) => {
     const { characters } = await aiCharacters.list();
@@ -84,7 +104,18 @@ export const aiCharacters = {
     write<{ reply: string }>(`/api/ai/characters/${encodeURIComponent(character)}/chat`, 'POST', { message, history }, 60000),
   draft: (input: { kind: 'bio' | 'post' | 'reply'; brief: string; name?: string; characterId?: string; postId?: string }) =>
     write<{ draft: string }>(`${adminPath}/draft`, 'POST', input, 60000),
-  create: (input: { handle: string; name: string; bio: string }, photo?: PickedMedia | null) => withPhoto<{ character: ManagedAiCharacter }>(adminPath, input, photo ? [photo] : []),
+  create: async (input: { handle: string; name: string; bio: string }, photo?: PickedMedia | null) => {
+    // Compress the avatar to WebP on the device before the small multipart call.
+    let upload: PickedMedia | null = photo ?? null;
+    if (photo) {
+      try {
+        upload = (await optimizeMedia(photo, DEFAULT_QUALITY)).media;
+      } catch (error) {
+        if (error instanceof Error && error.message === 'cancelled') throw error;
+      }
+    }
+    return withPhoto<{ character: ManagedAiCharacter }>(adminPath, input, upload ? [upload] : []);
+  },
   startInstagramImport: (profileUrl: string, ownershipConfirmed: boolean) =>
     write<{ job: InstagramImportJob; character: ManagedAiCharacter; profile: InstagramImportProfile; resolver: { serpApi: boolean; apify: boolean } }>(
       `${adminPath}/import-instagram`, 'POST', { profileUrl, ownershipConfirmed }, 300000
@@ -105,6 +136,32 @@ export const aiCharacters = {
   remove: (character: string) => write<{ ok: boolean; deleted: string }>(`${adminPath}/${encodeURIComponent(character)}`, 'DELETE'),
   publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string) =>
     withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}) }, photos, video),
+  /**
+   * Publishes a post whose compressed files and variants are already in R2
+   * (`POST /api/uploads` kind ai-character|ai-scheduled). The Worker checks
+   * each key, saves the post row at once and mirrors it to the profile grid.
+   */
+  publishPrepared: (input: {
+    characterId: string; body: string; scheduledAt?: string;
+    mediaKeys?: string[]; videoKey?: string; posterKey?: string; thumbKey?: string;
+    previewKey?: string; lowKey?: string; thumbKeys?: string[]; previewKeys?: string[];
+    mediaMetadata?: object | null;
+  }) => {
+    const payload: Record<string, unknown> = { body: input.body ?? '' };
+    if (input.scheduledAt) payload.scheduledAt = input.scheduledAt;
+    if (input.mediaKeys?.length) payload.media_keys = input.mediaKeys;
+    if (input.videoKey) payload.video_key = input.videoKey;
+    if (input.posterKey) payload.poster_key = input.posterKey;
+    if (input.thumbKey) payload.thumb_key = input.thumbKey;
+    if (input.previewKey) payload.preview_key = input.previewKey;
+    if (input.lowKey) payload.low_key = input.lowKey;
+    if (input.thumbKeys?.length) payload.thumb_keys = input.thumbKeys;
+    if (input.previewKeys?.length) payload.preview_keys = input.previewKeys;
+    if (input.mediaMetadata) payload.media_metadata = input.mediaMetadata;
+    return write<{ id: string; scheduled_at?: string }>(
+      `${adminPath}/${encodeURIComponent(input.characterId)}/posts`, 'POST', payload, 120000
+    );
+  },
   generateAndSchedule: (character: string, body: string, prompt: string, scheduledAt: string) =>
     write<{ id: string; scheduled_at: string; media_type: 'image' }>(`${adminPath}/${encodeURIComponent(character)}/generate-and-schedule`, 'POST', { body, prompt, scheduledAt }, 180000),
   scheduled: (after?: string) => apiRequest<{ posts: ScheduledAiPost[]; next: string | null }>(
