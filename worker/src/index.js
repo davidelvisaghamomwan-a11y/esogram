@@ -1457,6 +1457,7 @@ async function health(_request, env) {
       ),
       email_brevo: Boolean(env.BREVO_API_KEY && env.MAIL_FROM),
       email_resend: Boolean(env.RESEND_API_KEY && env.MAIL_FROM),
+      support_email_resend: Boolean(env.RESEND_API_KEY && env.MAIL_FROM),
     },
   });
 }
@@ -6059,10 +6060,9 @@ async function supportReport(request, env) {
       intro: 'Your message has been received by Esogram Support. You can follow its status and replies in the app.',
       topic, message: message.slice(0, 4000), ticketId: id,
     });
-    await sendSupportEmail(env, {
+    confirmationSent = await sendSupportEmail(env, {
       to: senderProfile.email, subject: 'Esogram Support received your request', ...confirmation,
     });
-    confirmationSent = true;
   }
   return json({ ok: true, id, emailNotifications: { supportTeam: supportTeamSent, userConfirmation: confirmationSent } });
 }
