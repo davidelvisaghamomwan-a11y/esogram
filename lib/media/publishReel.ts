@@ -16,6 +16,7 @@ export async function publishVideoReel(input: {
   musicVolume?: number;
   audioId?: string;
   audioName?: string;
+  audioArtist?: string;
   taggedUsers?: {
     username?: string;
     userId?: string;
@@ -165,6 +166,8 @@ export async function publishVideoReel(input: {
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
     audio: input.music
       ? { id: input.music.id, name: input.music.title, artist: input.music.artist, artworkUrl: null }
-      : input.audioId ? { id: input.audioId, name: input.audioName ?? input.audioId, artist: '', artworkUrl: null } : null,
+      : input.audioId
+        ? { id: input.audioId, name: input.audioName ?? 'Audio', artist: input.audioArtist ?? '', artworkUrl: null }
+        : null,
   });
 }

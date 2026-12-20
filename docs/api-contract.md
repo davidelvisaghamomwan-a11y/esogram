@@ -1252,6 +1252,33 @@ accounts with `user_id, username, display_name, avatar_url, is_verified,
 is_private, x, y, time, track`; `comment_preview` is the latest non-deleted
 commenter (`username, display_name, avatar_url, is_verified`) or `null`.
 
+Every video post has an `audio_id`. A video with no chosen track is its creator's
+original audio: `POST /api/posts` creates an `audios` row (`id` starts with
+`orig_`, `owner_id` is the creator, `source_post_id` and `source_key` point at
+the first video) and stores the id in `posts.audio_track_id`. A post with a
+chosen track stores that track's id instead. `audio_id` is always `NULL` only on
+legacy rows; the API answers the legacy id `audio-original-<username>` for old
+original-audio videos.
+
+### Audio pages (built)
+
+Counts and the grid match posts by `audio_track_id = audio_id` (plus legacy
+original-audio fallback), never by name text. Both apply the same visibility
+rules as the feed, so private accounts, followers-only and close-friends posts
+are left out of other viewers' counts and grids. `audios` stores the sound
+metadata and owner; `audio_saves` stores bookmarks.
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| GET | `/api/audio/:id` | — | `{ audio: { id, title, artist, username, owner_id, avatar_url, artwork_url, is_original, reels_count, plays, stream_url, duration, saved_by_me, created_at } }` |
+| GET | `/api/audio/:id/reels?page=1&limit=18` | — | `{ reels: ReelRow[], page, next_cursor }`; original creator post first, then most viewed |
+| POST / DELETE | `/api/audio/:id/save` | `{ saved }` on POST | `{ saved }` |
+| POST | `/api/audio/:id/report` | `{ reason, details? }` | `{ ok: true }`; writes `platform_reports` with `content_type = 'audio'` |
+
+Audio grid rows carry `media_type` (`video` or `image`, since photo posts with
+music count too) and `is_original_creator` (true only for the original audio
+creator's post, which shows the Original badge).
+
 A new reel is published through `POST /api/posts` with `media_type: 'video'`
 and an optional poster; it shows in this feed at once. `POST /api/posts` and
 `PATCH /api/posts/:id` accept `tagged_users: [{ user_id?, userId?, username?,

@@ -119,6 +119,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS profile_counter_backfill (id INTEGER PRIMARY KEY CHECK (id = 1), completed_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, video_volume REAL NOT NULL DEFAULT 1, music_volume REAL NOT NULL DEFAULT 1, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS audios (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, artwork_url TEXT, is_original INTEGER NOT NULL DEFAULT 0, source_post_id TEXT, source_key TEXT, duration REAL, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_audios_owner ON audios (owner_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS audio_saves (audio_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (audio_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -993,7 +996,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.editor_data, p.created_at,
+         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.editor_data, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
@@ -1382,16 +1385,22 @@ async function mapPosts(request, env, rows, viewerId) {
     location_id: row.location_id ?? null,
     location_name: row.location_name ?? null,
     tags: row.tags ?? '',
-    audio: row.audio_track_id ? {
-      id: row.audio_track_id,
-      name: row.audio_title ?? '',
-      artist: row.audio_artist ?? '',
-      artwork_url: row.audio_artwork_url ?? null,
-      start_at: Number(row.audio_start_at ?? 0) || 0,
-      duration: row.audio_duration === null || row.audio_duration === undefined ? null : Number(row.audio_duration),
-      video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
-      music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
-    } : null,
+    audio: (() => {
+      const audioId = row.audio_track_id ?? (row.media_type === 'video' ? `audio-original-${row.username}` : null);
+      if (!audioId) return null;
+      const original = !row.audio_track_id || /^orig_|^audio-original-/.test(String(row.audio_track_id));
+      return {
+        id: audioId,
+        name: original ? 'Original audio' : (row.audio_title ?? ''),
+        artist: row.audio_artist ?? row.username,
+        artwork_url: row.audio_artwork_url ?? null,
+        preview_url: row.audio_source_key ? mediaUrl(request, row.audio_source_key, env) : null,
+        start_at: Number(row.audio_start_at ?? 0) || 0,
+        duration: row.audio_duration === null || row.audio_duration === undefined ? null : Number(row.audio_duration),
+        video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
+        music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
+      };
+    })(),
     editor_data: parseEditorData(row.editor_data),
     created_at: row.created_at,
     // The app covers this post until the viewer taps it.
@@ -3285,9 +3294,13 @@ async function createPost(request, env) {
   const moderationStatus = moderation.decision === 'review' ? 'sensitive' : moderation.decision === 'blocked' ? 'blocked' : 'approved';
   // A photo can carry a soundtrack too: the feed plays it under the picture.
   const audio = body.audio && typeof body.audio === 'object' ? body.audio : null;
-  const audioTrackId = String(audio?.id ?? '').trim().slice(0, 128) || null;
-  const audioTitle = audioTrackId ? String(audio?.name ?? '').trim().slice(0, 160) : null;
-  const audioArtist = audioTrackId ? String(audio?.artist ?? '').trim().slice(0, 160) : null;
+  const requestedAudioId = String(audio?.id ?? '').trim().slice(0, 128) || null;
+  // Every video has an audio id. A video with no added track is its creator's
+  // original audio, created here on first publish and owned by that creator.
+  const audioTrackId = requestedAudioId || (mediaType === 'video' ? `orig_${id}` : null);
+  const audioOriginal = !requestedAudioId || /^orig_|^audio-original-/.test(audioTrackId ?? '');
+  const audioTitle = audioTrackId ? (audioOriginal ? 'Original audio' : String(audio?.name ?? 'Audio').trim().slice(0, 160) || 'Audio') : null;
+  const audioArtist = audioTrackId ? (String(audio?.artist ?? '').trim().slice(0, 160) || user.username) : null;
   // Photo music clip: start time and duration in seconds (15 s at most).
   const audioStartAt = audioTrackId
     ? Math.max(0, Number(audio?.startAt ?? audio?.start_at ?? audio?.startTime ?? 0) || 0)
@@ -3323,6 +3336,24 @@ async function createPost(request, env) {
   // Phase 2 editor data (drawing, filter, cover text, ...) is kept with the post.
   const editorDataJson = serializeEditorData(body.editor_data ?? body.editorData);
   const timestamp = now();
+  // One audio row per audio_id: metadata for the audio page and the owner for reports.
+  const audioStatement = audioTrackId
+    ? env.DB.prepare(
+        `INSERT OR IGNORE INTO audios (id, owner_id, title, artist, artwork_url, is_original, source_post_id, source_key, duration, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      ).bind(
+        audioTrackId,
+        user.id,
+        audioTitle || 'Audio',
+        audioArtist || user.username,
+        audioArtworkUrl,
+        audioOriginal ? 1 : 0,
+        id,
+        mediaType === 'video' ? imageKey : (posterKey || imageKey),
+        audioDuration,
+        timestamp
+      )
+    : null;
   const cover = env.DB.prepare(
     `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, original_key, media_type,
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
@@ -3417,7 +3448,7 @@ async function createPost(request, env) {
   const mentionStatements = mentionTargets.map((target) => env.DB.prepare('INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) VALUES (?,?,?,?,?,?)')
     .bind(crypto.randomUUID(),target.id,user.id,'caption_mention',id,timestamp));
   // The grid must never see a cover without its slides or tags.
-  await env.DB.batch([cover, ...inserts, ...tagStatements, ...mentionStatements]);
+  await env.DB.batch([cover, ...inserts, ...tagStatements, ...mentionStatements, ...(audioStatement ? [audioStatement] : [])]);
   for (const tag of tagRows) if (tag.target.id !== user.id) inBackground(request, sendPush(env, tag.target.id, user.id, 'tag', id));
   for (const target of mentionTargets) inBackground(request, sendPush(env,target.id,user.id,'caption_mention',id));
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
@@ -8782,7 +8813,7 @@ async function aiHostChat(request, env) {
 /* Reels: video posts in the same `posts` table                              */
 /* -------------------------------------------------------------------------- */
 
-const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.caption, p.audience, p.audio_track_id,
+const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audience, p.audio_track_id,
          p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume,
          p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
@@ -8801,7 +8832,10 @@ const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.captio
      AND ${POST_AUDIENCE_VISIBILITY}`;
 
 function mapReel(request, row, taggedUsers = [], commentPreview = null) {
-  const hasMusic = Boolean(row.audio_track_id);
+  const trackId = row.audio_track_id ?? null;
+  const original = !trackId || /^orig_|^audio-original-/.test(String(trackId));
+  const hasMusic = !original;
+  const audioId = trackId ?? `audio-original-${row.username}`;
   return {
     id: row.id,
     user_id: row.user_id ?? null,
@@ -8813,9 +8847,10 @@ function mapReel(request, row, taggedUsers = [], commentPreview = null) {
     video_url: mediaUrl(request, row.image_key),
     poster_url: mediaUrl(request, row.poster_key ?? row.image_key),
     caption: row.caption ?? '',
+    media_type: row.media_type ?? 'video',
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
-    audio_id: row.audio_track_id ?? null,
-    audio_name: row.audio_title || `Original audio · ${row.username}`,
+    audio_id: audioId,
+    audio_name: original ? 'Original audio' : (row.audio_title || 'Audio'),
     audio_artist: row.audio_artist || row.username,
     has_music: hasMusic,
     audio_video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
@@ -8962,6 +8997,225 @@ async function reportReel(request, env, params) {
     String(body.details ?? '').slice(0, 1000) || null,
     now(),
     now()
+  );
+  return json({ ok: true });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Audio pages: one row per sound, keyed by its audio id                     */
+/* -------------------------------------------------------------------------- */
+
+const AUDIO_ORIGINAL_PREFIX = 'audio-original-';
+const AUDIO_PAGE_SIZE = 18;
+
+/** Original audio is the creator's own sound, not a catalogue track. */
+function isOriginalAudio(audioId, title) {
+  const id = String(audioId ?? '');
+  return id.startsWith('orig_') || id.startsWith(AUDIO_ORIGINAL_PREFIX) || /^original audio$/i.test(String(title ?? '').trim());
+}
+
+/** Every post/reel that uses this audio id, including legacy original-audio reels. */
+function audioMatchSql(alias = 'p') {
+  return `(${alias}.audio_track_id = ? OR (${alias}.audio_track_id IS NULL AND ${alias}.media_type = 'video' AND ('audio-original-' || u.username) = ?))`;
+}
+
+async function resolveAudioRow(env, audioId) {
+  const id = String(audioId ?? '').trim().slice(0, 128);
+  if (!id) return null;
+  const row = await one(
+    env,
+    `SELECT a.id, a.owner_id, a.title, a.artist, a.artwork_url, a.is_original, a.source_post_id, a.source_key, a.duration, a.created_at,
+            u.username, u.avatar_key
+       FROM audios a LEFT JOIN users u ON u.id = a.owner_id
+      WHERE a.id = ?`,
+    id
+  );
+  if (row) {
+    return {
+      id: row.id,
+      ownerId: row.owner_id,
+      title: row.is_original ? 'Original audio' : (row.title || 'Audio'),
+      artist: row.artist || row.username || '',
+      artworkUrl: row.artwork_url ?? null,
+      isOriginal: Boolean(row.is_original),
+      sourcePostId: row.source_post_id ?? null,
+      sourceKey: row.source_key ?? null,
+      duration: row.duration === null || row.duration === undefined ? null : Number(row.duration),
+      createdAt: row.created_at ?? null,
+      username: row.username || row.artist || '',
+      avatarKey: row.avatar_key ?? null,
+    };
+  }
+  // Legacy original-audio reels saved no track id: the id names the creator.
+  if (id.startsWith(AUDIO_ORIGINAL_PREFIX)) {
+    const username = id.slice(AUDIO_ORIGINAL_PREFIX.length);
+    const owner = await one(env, 'SELECT id, username, avatar_key FROM users WHERE username = ?', username);
+    if (!owner) return null;
+    return {
+      id, ownerId: owner.id, title: 'Original audio', artist: owner.username,
+      artworkUrl: null, isOriginal: true, sourcePostId: null, sourceKey: null,
+      duration: null, createdAt: null, username: owner.username, avatarKey: owner.avatar_key ?? null,
+    };
+  }
+  // A music track first attached before the audios table existed.
+  const post = await one(
+    env,
+    `SELECT p.id, p.user_id, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.created_at,
+            u.username, u.avatar_key
+       FROM posts p JOIN users u ON u.id = p.user_id
+      WHERE p.audio_track_id = ? AND p.deleted_at IS NULL
+      ORDER BY p.created_at ASC LIMIT 1`,
+    id
+  );
+  if (!post) return null;
+  return {
+    id, ownerId: post.user_id, title: post.audio_title || 'Audio', artist: post.audio_artist || post.username,
+    artworkUrl: post.audio_artwork_url ?? null, isOriginal: false, sourcePostId: post.id,
+    sourceKey: null, duration: null, createdAt: post.created_at ?? null,
+    username: post.username, avatarKey: post.avatar_key ?? null,
+  };
+}
+
+async function audioStats(env, audio, viewerId) {
+  const id = viewerId ?? '';
+  const row = await one(
+    env,
+    `SELECT COUNT(*) AS total,
+            COALESCE(SUM((SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id)), 0) AS plays
+     ${VISIBLE_POSTS}
+       AND ${audioMatchSql()}`,
+    ...visiblePostParams(id),
+    audio.id,
+    audio.id
+  );
+  return { reelsCount: Number(row?.total ?? 0), plays: Number(row?.plays ?? 0) };
+}
+
+async function getAudio(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const audio = await resolveAudioRow(env, params.id);
+  if (!audio) throw new HttpError(404, 'audio_not_found', 'No such audio');
+  const viewerId = viewer?.id ?? '';
+  const stats = await audioStats(env, audio, viewerId);
+  let sourceKey = audio.sourceKey;
+  let sourcePoster = null;
+  if (!sourceKey || !audio.artworkUrl) {
+    const first = await one(
+      env,
+      `SELECT p.id, p.poster_key, p.image_key, p.media_type
+         ${VISIBLE_POSTS}
+           AND ${audioMatchSql()}
+        ORDER BY CASE WHEN p.id = ? THEN 0 ELSE 1 END, p.created_at ASC LIMIT 1`,
+      ...visiblePostParams(viewerId), audio.id, audio.id, audio.sourcePostId ?? ''
+    );
+    if (first) {
+      sourcePoster = first.media_type === 'video' ? (first.poster_key || first.image_key) : first.image_key;
+      if (!sourceKey && first.media_type === 'video') sourceKey = first.image_key;
+    }
+  }
+  const saved = viewer && audio.id
+    ? Boolean(await one(env, 'SELECT 1 AS ok FROM audio_saves WHERE audio_id = ? AND user_id = ?', audio.id, viewer.id))
+    : false;
+  const streamUrl = audio.isOriginal && sourceKey ? mediaUrl(request, sourceKey, env) : null;
+  const artworkUrl = audio.artworkUrl ?? (sourcePoster ? mediaUrl(request, sourcePoster, env) : null);
+  const avatarUrl = mediaUrl(request, audio.avatarKey, env) ?? '';
+  return json({
+    audio: {
+      id: audio.id,
+      title: audio.isOriginal ? 'Original audio' : audio.title,
+      artist: audio.artist,
+      username: audio.username || audio.artist,
+      owner_id: audio.ownerId,
+      avatar_url: avatarUrl,
+      artwork_url: artworkUrl,
+      is_original: audio.isOriginal,
+      reels_count: stats.reelsCount,
+      plays: stats.plays,
+      stream_url: streamUrl,
+      duration: audio.duration,
+      saved_by_me: saved,
+      created_at: audio.createdAt,
+    },
+  });
+}
+
+async function listAudioReels(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const audio = await resolveAudioRow(env, params.id);
+  if (!audio) throw new HttpError(404, 'audio_not_found', 'No such audio');
+  const viewerId = viewer?.id ?? '';
+  const url = new URL(request.url);
+  const page = Math.max(1, Math.min(500, Number(url.searchParams.get('page') ?? 1) || 1));
+  const limit = Math.max(1, Math.min(30, Number(url.searchParams.get('limit') ?? AUDIO_PAGE_SIZE) || AUDIO_PAGE_SIZE));
+  const rows = await all(
+    env,
+    `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audio_track_id,
+            p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume,
+            p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
+            COALESCE(p.moderation_status, 'approved') AS moderation_status,
+            (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
+            (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
+            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
+            EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+            EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
+       FROM posts p JOIN users u ON u.id = p.user_id
+      WHERE p.deleted_at IS NULL
+        AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
+        AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+        AND (COALESCE(u.is_private, 0) = 0 OR u.id = ? OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+        AND ${POST_AUDIENCE_VISIBILITY}
+        AND ${audioMatchSql()}
+      ORDER BY CASE WHEN ? = 1 AND p.id = ? THEN 0 WHEN ? = 1 AND p.user_id = ? THEN 1 ELSE 2 END,
+               view_count DESC, p.created_at DESC, p.id DESC
+      LIMIT ? OFFSET ?`,
+    viewerId, viewerId, viewerId, viewerId,
+    ...audienceParams(viewerId),
+    audio.id, audio.id,
+    audio.isOriginal ? 1 : 0, audio.sourcePostId ?? '', audio.isOriginal ? 1 : 0, audio.ownerId ?? '',
+    limit, (page - 1) * limit
+  );
+  // The badge marks the creator's original post among the visible rows.
+  const creatorPostId = audio.isOriginal
+    ? (rows.find((row) => row.id === audio.sourcePostId)?.id
+        || rows.find((row) => row.user_id === audio.ownerId)?.id
+        || rows[0]?.id
+        || null)
+    : null;
+  return json({
+    reels: rows.map((row, index) => ({
+      ...mapReel(request, row, [], null),
+      media_type: row.media_type ?? 'video',
+      is_original_creator: Boolean(audio.isOriginal && (row.id === creatorPostId || (index === 0 && !creatorPostId))),
+    })),
+    page,
+    next_cursor: rows.length === limit ? String(page + 1) : null,
+  });
+}
+
+async function saveAudio(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const audio = await resolveAudioRow(env, params.id);
+  if (!audio) throw new HttpError(404, 'audio_not_found', 'No such audio');
+  if (body.saved) {
+    await run(env, 'INSERT OR IGNORE INTO audio_saves (audio_id, user_id, created_at) VALUES (?,?,?)', audio.id, user.id, now());
+  } else {
+    await run(env, 'DELETE FROM audio_saves WHERE audio_id = ? AND user_id = ?', audio.id, user.id);
+  }
+  return json({ saved: Boolean(body.saved) });
+}
+
+async function reportAudio(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const audio = await resolveAudioRow(env, params.id);
+  if (!audio) throw new HttpError(404, 'audio_not_found', 'No such audio');
+  const reason = String(body.reason ?? 'audio').slice(0, 80);
+  await run(
+    env,
+    'INSERT INTO platform_reports (id, reporter_id, target_user_id, content_type, content_id, reason, details, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    `rep_${crypto.randomUUID()}`, user.id, audio.ownerId, 'audio', audio.id, reason,
+    String(body.details ?? '').slice(0, 1000) || null, now(), now()
   );
   return json({ ok: true });
 }
@@ -11858,6 +12112,11 @@ const ROUTES = [
   ['DELETE', /^\/api\/highlights\/(?<id>[^/]+)$/, deleteHighlight],
   ['GET', /^\/api\/stories\/(?<username>[^/]+)$/, storiesByUser],
   ['GET', /^\/api\/notifications$/, notifications],
+  ['GET', /^\/api\/audio\/(?<id>[^/]+)\/reels$/, listAudioReels],
+  ['POST', /^\/api\/audio\/(?<id>[^/]+)\/save$/, saveAudio],
+  ['DELETE', /^\/api\/audio\/(?<id>[^/]+)\/save$/, saveAudio],
+  ['POST', /^\/api\/audio\/(?<id>[^/]+)\/report$/, reportAudio],
+  ['GET', /^\/api\/audio\/(?<id>[^/]+)$/, getAudio],
   ['GET', /^\/api\/reels$/, listReels],
   ['GET', /^\/api\/reels\/(?<id>[^/]+)\/comments$/, listComments],
   ['POST', /^\/api\/reels\/(?<id>[^/]+)\/comments$/, addComment],

@@ -222,6 +222,8 @@ export type TikTokStyleEditorProps = {
   /** Story mode: shows Your Story and Close Friends instead of feed posting. */
   storyMode?: boolean;
   initialAudience?: PostAudience;
+  /** A sound chosen on an audio page, preselected and attached to the post. */
+  initialAudio?: { id: string; title: string; artist: string; isOriginal?: boolean; streamUrl?: string } | null;
   onClose: () => void;
   onPosted: () => void;
 };
@@ -478,7 +480,7 @@ function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode = false, initialAudience = 'EVERYONE', onClose, onPosted }: TikTokStyleEditorProps) {
+export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
   // Android draws edge to edge and Modal windows ignore resize, so the window
@@ -564,7 +566,18 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const [soundLoading, setSoundLoading] = useState(false);
   const [soundError, setSoundError] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
-  const [music, setMusic] = useState<MusicChoice | null>(null);
+  const [music, setMusic] = useState<MusicChoice | null>(() =>
+    initialAudio
+      ? {
+          id: initialAudio.id,
+          title: initialAudio.isOriginal ? 'Original audio' : initialAudio.title,
+          artist: initialAudio.artist,
+          startTime: 0,
+          previewUrl: initialAudio.streamUrl,
+          isOriginal: initialAudio.isOriginal,
+        }
+      : null
+  );
   const [musicVolume, setMusicVolume] = useState(1);
   const [videoVolume, setVideoVolume] = useState(1);
   // The top-bar sound icon mutes the music preview; tapping the song name opens the sound list.
@@ -1305,6 +1318,12 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     setProgress({ value: 0, label: 'Preparing' });
     try {
       const state = useEditorStore.getState();
+      // An original sound from an audio page is attached by id; the clip keeps
+      // its own recorded audio and is not mixed with a catalogue track.
+      const usingOriginalAudio = Boolean(music?.isOriginal);
+      const attachedAudio = usingOriginalAudio && music
+        ? { audioId: music.id, audioName: 'Original audio', audioArtist: music.artist }
+        : {};
 
       if (state.clips.some((item) => item.type === 'photo')) {
         if (!state.clips.every((item) => item.type === 'photo')) {
@@ -1350,15 +1369,18 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           caption,
           tags: [],
           location: null,
-          music: music
-            ? {
-                id: music.id,
-                title: music.title,
-                artist: music.artist,
-                ...photoMusicSelection(music.trackDuration, music.startTime),
-                trackDuration: music.trackDuration,
-              }
-            : null,
+          music: usingOriginalAudio
+            ? null
+            : music
+              ? {
+                  id: music.id,
+                  title: music.title,
+                  artist: music.artist,
+                  ...photoMusicSelection(music.trackDuration, music.startTime),
+                  trackDuration: music.trackDuration,
+                }
+              : null,
+          ...attachedAudio,
           videoVolume,
           musicVolume,
           audience: PHOTO_AUDIENCE[audience],
@@ -1380,7 +1402,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         media: exported,
         cover: coverUri,
         caption,
-        music,
+        music: usingOriginalAudio ? null : music,
+        ...attachedAudio,
         musicVolume,
         videoVolume: voiceover && !keepOriginalSound ? 0 : videoVolume,
         voiceover,
@@ -1532,7 +1555,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       try {
         await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
         const { sound } = await Audio.Sound.createAsync(
-          { uri: getAudiusStreamUrl(music.id) },
+          { uri: music.previewUrl || getAudiusStreamUrl(music.id) },
           { shouldPlay: false, isLooping: true, volume: musicVolumeRef.current }
         );
         if (musicSoundToken.current !== token) {

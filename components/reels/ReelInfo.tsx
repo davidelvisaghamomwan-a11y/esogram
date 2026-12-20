@@ -46,14 +46,6 @@ type Props = {
   onLocation: () => void;
 };
 
-function reelHasMusic(reel: Reel): boolean {
-  if (typeof reel.hasMusic === 'boolean') return reel.hasMusic;
-  return Boolean(
-    (reel.audio?.name && !/^Original audio/i.test(reel.audio.name)) ||
-      (reel.audio?.id && !String(reel.audio.id).startsWith('audio-original'))
-  );
-}
-
 function uniqueTaggedPeople(pins: ReelTagPin[] | undefined): ReelTagPin[] {
   const seen = new Set<string>();
   const list: ReelTagPin[] = [];
@@ -119,10 +111,13 @@ export function ReelInfo({
   const otherComments = Math.max(0, totalComments - 1);
 
   const taggedPeople = useMemo(() => uniqueTaggedPeople(reel.tagPins), [reel.tagPins]);
-  const hasMusic = reelHasMusic(reel);
-  const audioText = reel.audio?.name
-    ? `${reel.audio.name}${reel.audio.artist ? ` • ${reel.audio.artist}` : ''}`
-    : '';
+  // Every reel has an audio id now: the creator's original sound or a song.
+  // The pill opens the audio page for that exact id, from Reels and profile.
+  const audioText = reel.audio?.isOriginal
+    ? `${reel.audio.artist || reel.username} · Original audio`
+    : reel.audio?.name
+      ? `${reel.audio.name}${reel.audio.artist ? ` • ${reel.audio.artist}` : ''}`
+      : '';
 
   const openMention = (username: string) => {
     const profile = users[username];
@@ -261,15 +256,15 @@ export function ReelInfo({
       ) : null}
 
       {/* 4. Bottom pills: music only when present, people only when tagged. */}
-      {hasMusic || taggedPeople.length > 0 || reel.location ? (
+      {audioText || taggedPeople.length > 0 || reel.location ? (
         <View style={styles.pillsRow}>
-          {hasMusic && audioText ? (
+          {reel.audio?.id && audioText ? (
             <Pressable
               onPress={onAudio}
               style={styles.pill}
               touchSize={30}
               accessibilityRole="button"
-              accessibilityLabel={`Open audio ${reel.audio.name}`}>
+              accessibilityLabel={`Open audio ${audioText}`}>
               <Ionicons name="musical-note" size={13} color="#FFFFFF" />
               <Text style={styles.pillText} numberOfLines={1}>
                 {audioText}

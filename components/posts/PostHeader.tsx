@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Avatar } from '@/components/Avatar';
@@ -33,6 +34,7 @@ type Props = {
  */
 export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions, overlay = false }: Props) {
   const theme = useTheme();
+  const router = useRouter();
   const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
@@ -68,31 +70,43 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
   const primaryColor = overlay ? theme.overlayText : theme.text;
   const secondaryColor = overlay ? theme.overlayText : theme.text;
   const mutedColor = overlay ? theme.overlayMuted : theme.textMuted;
-  const audioLine = overlay
-    ? post.audio
-      ? post.audio.name === 'Original audio'
-        ? `${post.audio.artist || post.author.username} · Original audio`
-        : `${post.audio.name} · ${post.audio.artist}`
-      : `${post.author.username} · Original audio`
-    : post.audio
-      ? `${post.audio.name} · ${post.audio.artist}`
+  const hasVideo = post.media.some((item) => item.type === 'video');
+  const audioId = post.audio?.id ?? `audio-original-${post.author.username}`;
+  const audioLine = post.audio
+    ? post.audio.name === 'Original audio'
+      ? `${post.audio.artist || post.author.username} · Original audio`
+      : `${post.audio.name} · ${post.audio.artist}`
+    : overlay || hasVideo
+      ? `${post.author.username} · Original audio`
       : null;
+  const openAudio = (event?: { stopPropagation?: () => void }) => {
+    event?.stopPropagation?.();
+    if (!audioId) return;
+    router.push(`/reels/audio/${encodeURIComponent(audioId)}` as never);
+  };
 
   return (
     <View
       style={[styles.header, overlay ? styles.headerOverlay : null]}
       pointerEvents={overlay ? 'box-none' : 'auto'}>
-      <Pressable
-        style={styles.author}
-        onPress={onOpenProfile}
-        onPressIn={() => prefetchProfile(authorProfile)}
-        hitSlop={overlay ? 6 : 8}
-        accessibilityRole="button"
-        accessibilityLabel={`Open ${post.author.username} profile`}>
-        {/* 40 px, as the brief asks. A video overlay uses a smaller avatar. */}
-        <Avatar source={avatar} name={post.author.username} size={overlay ? 32 : 40} />
+      <View style={styles.author}>
+        <Pressable
+          onPress={onOpenProfile}
+          onPressIn={() => prefetchProfile(authorProfile)}
+          hitSlop={overlay ? 6 : 8}
+          accessibilityRole="button"
+          accessibilityLabel={`Open ${post.author.username} profile`}>
+          {/* 40 px, as the brief asks. A video overlay uses a smaller avatar. */}
+          <Avatar source={avatar} name={post.author.username} size={overlay ? 32 : 40} />
+        </Pressable>
         <View style={styles.authorText}>
-          <View style={styles.nameRow}>
+          <Pressable
+            style={styles.nameRow}
+            onPress={onOpenProfile}
+            onPressIn={() => prefetchProfile(authorProfile)}
+            hitSlop={overlay ? 6 : 8}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${post.author.username} profile`}>
             <Text
               style={[
                 styles.username,
@@ -119,7 +133,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
             {post.isSponsored ? (
               <Text style={[styles.sponsored, { color: mutedColor }]}>Sponsored</Text>
             ) : null}
-          </View>
+          </Pressable>
           {post.location ? (
             <Pressable
               onPress={onOpenLocation}
@@ -136,19 +150,26 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
                 {post.location}
               </Text>
             </Pressable>
-          ) : audioLine ? (
-            <Text
-              style={[
-                styles.secondary,
-                overlay ? styles.textOverlay : null,
-                { color: secondaryColor },
-              ]}
-              numberOfLines={1}>
-              {audioLine}
-            </Text>
+          ) : null}
+          {audioLine ? (
+            <Pressable
+              onPress={openAudio}
+              hitSlop={10}
+              accessibilityRole="link"
+              accessibilityLabel={`Open audio ${audioLine}`}>
+              <Text
+                style={[
+                  styles.secondary,
+                  overlay ? styles.textOverlay : null,
+                  { color: secondaryColor },
+                ]}
+                numberOfLines={1}>
+                {audioLine}
+              </Text>
+            </Pressable>
           ) : null}
         </View>
-      </Pressable>
+      </View>
       {post.source === 'followedHashtag' ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Post from a hashtag you follow" onPress={() => Alert.alert('Following hashtag', 'This post is from a hashtag you follow.')}>
           <Text style={{ color: mutedColor, fontSize: 12 }}>Following</Text>

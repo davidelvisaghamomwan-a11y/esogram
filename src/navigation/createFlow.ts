@@ -26,9 +26,32 @@ export type EditorHandoff = {
   storyMode?: boolean;
   /** Story audience chosen before opening the editor. */
   audience?: StoryAudience;
+  /** The sound chosen on an audio page, attached to the new post. */
+  audio?: CreateAudioPreset | null;
+};
+
+/** The sound an audio page sends into the Create picker and editor. */
+export type CreateAudioPreset = {
+  /** The exact audio_id every post using this sound carries. */
+  id: string;
+  title: string;
+  artist: string;
+  isOriginal?: boolean;
+  /** Direct stream URL for original audio; catalogue songs stream by id. */
+  streamUrl?: string;
 };
 
 let editorHandoff: EditorHandoff = {};
+let createAudioPreset: CreateAudioPreset | null = null;
+
+/** The sound waiting for the Create picker/editor, if any. */
+export function getCreateAudioPreset(): CreateAudioPreset | null {
+  return createAudioPreset;
+}
+
+export function clearCreateAudioPreset(): void {
+  createAudioPreset = null;
+}
 
 /** Reads the pending editor params without clearing them (safe for a repeated render). */
 export function peekEditorHandoff(): EditorHandoff {
@@ -38,6 +61,7 @@ export function peekEditorHandoff(): EditorHandoff {
 /** Clears the pending editor params when the editor route unmounts. */
 export function clearEditorHandoff(): void {
   editorHandoff = {};
+  createAudioPreset = null;
 }
 
 const CREATE_MODES: CreateMode[] = ['reel', 'post', 'story', 'live', 'edits-pro'];
@@ -61,7 +85,19 @@ export function cameraPath(mode: CreateMode = 'reel'): string {
  */
 export function openCreateCamera(mode: CreateMode = 'post'): void {
   if (!guardRestrictedAction('post')) return;
+  createAudioPreset = null;
   router.push(cameraPath(mode) as Href);
+}
+
+/**
+ * "Use audio": opens the Create camera and picker with this exact sound
+ * preselected. The preset travels through the picker into the editor, where
+ * the post is published with the same audio_id.
+ */
+export function openCreateWithAudio(audio: CreateAudioPreset): void {
+  if (!guardRestrictedAction('post')) return;
+  createAudioPreset = { ...audio };
+  router.push(cameraPath('reel') as Href);
 }
 
 /**
@@ -74,11 +110,13 @@ export function openCreateStoryFlow(
   options: { audience?: StoryAudience; replace?: boolean } = {}
 ): void {
   if (!assets.length) return;
+  createAudioPreset = null;
   editorHandoff = {
     assets,
     type: assets[0].type === 'photo' ? 'post' : 'reel',
     storyMode: true,
     audience: options.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
+    audio: null,
   };
   if (options.replace) router.replace('/create-flow/editor' as Href);
   else router.push('/create-flow/editor' as Href);
@@ -111,12 +149,16 @@ function routeTo(name: string, params: unknown, replace: boolean): void {
       goToPostCrop(photos[0], photos, replace);
       return;
     }
+    const recordAudio = record.audio && typeof record.audio === 'object'
+      ? (record.audio as CreateAudioPreset)
+      : null;
     editorHandoff = {
       assets: direct ? assets : videos.length ? videos : undefined,
       type: direct && record.type === 'post' ? 'post' : 'reel',
       speed: typeof record.speed === 'number' ? record.speed : undefined,
       storyMode,
       audience: record.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
+      audio: record.audio === null ? null : recordAudio ?? createAudioPreset,
     };
     if (replace) router.replace('/create-flow/editor' as Href);
     else router.push('/create-flow/editor' as Href);

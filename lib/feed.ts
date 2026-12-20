@@ -82,6 +82,8 @@ export type PostAudio = {
   name: string;
   artist: string;
   artworkUrl?: string | null;
+  /** Direct stream URL for an original sound. Catalogue songs stream by id. */
+  previewUrl?: string | null;
   /** Where the selected clip starts in the song, in seconds. */
   startTime?: number;
   /** Selected clip length in seconds (15 s at most for a photo). */
@@ -181,6 +183,7 @@ export type PostRow = {
     name: string;
     artist: string;
     artwork_url?: string | null;
+    preview_url?: string | null;
     start_at?: number | null;
     duration?: number | null;
     video_volume?: number | null;
@@ -378,6 +381,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
           name: row.audio.name,
           artist: row.audio.artist,
           artworkUrl: row.audio.artwork_url ?? null,
+          previewUrl: row.audio.preview_url ?? null,
           startTime: Number(row.audio.start_at ?? 0) || 0,
           duration:
             row.audio.duration === null || row.audio.duration === undefined

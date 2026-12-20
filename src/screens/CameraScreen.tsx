@@ -37,6 +37,7 @@ import { lightHaptic } from '@/lib/haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MediaGalleryPicker from '../components/MediaGalleryPicker';
 import type { RootStackScreenProps } from '../navigation/types';
+import { clearCreateAudioPreset, getCreateAudioPreset } from '../navigation/createFlow';
 import { SAFE_ZONE, colors, radius, TOUCH } from '../theme';
 import type { CreateMode, MediaAsset } from '../types/create';
 import { formatDuration } from '../utils/format';
@@ -109,6 +110,9 @@ function RecordingRing({ progress }: { progress: number }) {
 
 export default function CameraScreen({ navigation, route }: RootStackScreenProps<'Camera'>) {
   const insets = useSafeAreaInsets();
+  // "Use audio" sends a sound into this picker; it travels on to the editor.
+  const audioPreset = getCreateAudioPreset();
+  useEffect(() => () => clearCreateAudioPreset(), []);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [micPermission, requestMicrophonePermission] = useMicrophonePermissions();
 
@@ -375,6 +379,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         type: hasVideo ? 'reel' : 'post',
         direct: true,
         storyMode: cameraMode === 'Story',
+        audio: audioPreset ?? undefined,
       });
       return;
     }
@@ -451,6 +456,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       speed: canvasMedia.type === 'video' ? speed : 1,
       direct: true,
       storyMode: cameraMode === 'Story',
+      audio: audioPreset ?? undefined,
     });
   };
 
@@ -617,6 +623,17 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           <Text style={[styles.logChipText, logMode ? styles.logChipTextOn : null]}>LOG</Text>
         </TouchableOpacity>
       </View>
+
+      {/* Sound chosen on an audio page, carried into the editor */}
+      {audioPreset ? (
+        <View style={[styles.audioChip, { top: insets.top + 74 }]} pointerEvents="none">
+          <Ionicons name="musical-note" size={12} color={colors.text} />
+          <Text style={styles.audioChipText} numberOfLines={1}>
+            {audioPreset.isOriginal ? 'Original audio' : audioPreset.title}
+            {audioPreset.artist ? ` · ${audioPreset.artist}` : ''}
+          </Text>
+        </View>
+      ) : null}
 
       {/* Recording indicator */}
       {recording ? (
@@ -885,6 +902,25 @@ const styles = StyleSheet.create({
   },
   logChipTextOn: {
     color: colors.background,
+  },
+  audioChip: {
+    position: 'absolute',
+    alignSelf: 'center',
+    maxWidth: '86%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+    zIndex: 19,
+  },
+  audioChipText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '600',
+    flexShrink: 1,
   },
   recordPill: {
     position: 'absolute',

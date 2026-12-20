@@ -22,6 +22,8 @@ export type RootStackParamList = {
     direct?: boolean;
     storyMode?: boolean;
     audience?: 'EVERYONE' | 'CLOSE_FRIENDS';
+    /** Sound chosen on an audio page, attached to the new post. */
+    audio?: { id: string; title: string; artist: string; isOriginal?: boolean; streamUrl?: string } | null;
   } | undefined;
 };
 

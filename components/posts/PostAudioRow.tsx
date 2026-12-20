@@ -128,7 +128,7 @@ export function PostAudioRow({ audio, active, playable, overlay = false }: Props
       <View style={[styles.row, { borderTopColor: theme.border }]}>
         <Ionicons name="musical-notes-outline" size={18} color={theme.text} />
         <Pressable
-          onPress={() => router.push(`/reels/audio/${audio.id}` as never)}
+          onPress={() => router.push(`/reels/audio/${encodeURIComponent(audio.id)}` as never)}
           style={styles.main}
           accessibilityRole="link"
           accessibilityLabel={`Open audio ${audio.name}`}>

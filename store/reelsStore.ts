@@ -73,6 +73,8 @@ export type ReelsState = {
     patch: Partial<Pick<Reel, 'caption' | 'tagPins' | 'tagged' | 'location' | 'locationId'>>
   ) => void;
   addProfileReels: (viewer: string, reels: Reel[]) => void;
+  /** Adds reels loaded by an audio page so its grid order is swipeable. */
+  mergeReels: (reels: Reel[]) => void;
   setCurrentIndex: (index: number) => void;
   toggleLike: (reelId: string) => void;
   toggleSave: (reelId: string) => void;
@@ -293,6 +295,13 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
     if (useProfileStore.getState().me !== viewer || state.loadedFor !== viewer) return state;
     const known = new Set(state.reels.map((item) => item.id));
     const fresh = reels.filter((item) => !known.has(item.id) && !state.hiddenIds.includes(item.id) && !state.pendingDeleteIds.includes(item.id));
+    return { reels: [...state.reels, ...decorate(fresh, state)] };
+  }),
+
+  mergeReels: (reels) => set((state) => {
+    const known = new Set(state.reels.map((item) => item.id));
+    const fresh = reels.filter((item) => !known.has(item.id) && !state.hiddenIds.includes(item.id) && !state.pendingDeleteIds.includes(item.id));
+    if (!fresh.length) return state;
     return { reels: [...state.reels, ...decorate(fresh, state)] };
   }),
 

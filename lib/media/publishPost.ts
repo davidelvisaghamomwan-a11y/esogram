@@ -39,6 +39,10 @@ export type PublishPostInput = {
   tags: CreateTag[];
   location: CreateLocation | null;
   music: CreateMusic | null;
+  /** An original sound from an audio page, attached by its exact audio_id. */
+  audioId?: string;
+  audioName?: string;
+  audioArtist?: string;
   /** Editor mix levels, 0 to 1. */
   videoVolume?: number;
   musicVolume?: number;
@@ -178,7 +182,16 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
               duration: window.duration,
             };
           })()
-        : null,
+        : input.audioId
+          ? {
+              id: input.audioId,
+              name: input.audioName ?? 'Audio',
+              artist: input.audioArtist ?? '',
+              artworkUrl: null,
+              startTime: 0,
+              duration: undefined,
+            }
+          : null,
     });
     if (moderation?.status === 'blocked') {
       throw new Error('This media can’t be shared. Go back and choose a different photo.');

@@ -513,7 +513,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   const openAudio = (reel: Reel) => {
     setSheet(null);
-    go(`/reels/audio/${reel.audio.id}`);
+    go(`/reels/audio/${encodeURIComponent(reel.audio.id)}`);
   };
 
   const openEffect = (reel: Reel) => {

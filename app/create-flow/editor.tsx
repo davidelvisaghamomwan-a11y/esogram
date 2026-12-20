@@ -45,6 +45,7 @@ export default function CreateFlowEditorRoute() {
           initialSpeed={speed}
           storyMode={handoff.storyMode === true}
           initialAudience={handoff.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE'}
+          initialAudio={handoff.audio ?? null}
           onClose={close}
           onPosted={() => router.replace('/home' as Href)}
         />

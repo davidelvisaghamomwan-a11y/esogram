@@ -22,6 +22,10 @@ export type MusicChoice = {
   /** Selected photo music clip length in seconds, 15 s at most. */
   duration?: number;
   trackDuration?: number;
+  /** Direct stream URL for original audio attached from an audio page. */
+  previewUrl?: string;
+  /** True when the sound is a creator's original audio, not a catalogue song. */
+  isOriginal?: boolean;
 };
 
 /** A timed caption typed by hand. Times are on the timeline, in seconds. */

@@ -106,6 +106,25 @@ CREATE TABLE IF NOT EXISTS posts (
   moderation_status TEXT NOT NULL DEFAULT 'approved'
 );
 
+CREATE TABLE IF NOT EXISTS audios (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  artist TEXT NOT NULL,
+  artwork_url TEXT,
+  is_original INTEGER NOT NULL DEFAULT 0,
+  source_post_id TEXT,
+  source_key TEXT,
+  duration REAL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audios_owner ON audios (owner_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS audio_saves (
+  audio_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (audio_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS likes (
   post_id TEXT NOT NULL,
   user_id TEXT NOT NULL,

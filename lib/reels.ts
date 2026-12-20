@@ -34,6 +34,8 @@ export type ReelAudio = {
   artist: string;
   /** True when the author recorded the sound with the video. */
   isOriginal: boolean;
+  /** A direct stream URL for an original sound (added music streams by id). */
+  previewUrl?: string | null;
   /** 0 to 1: how loud the clip's own sound is under the added music. */
   videoVolume?: number;
   /** 0 to 1: how loud the added soundtrack is. */
@@ -90,6 +92,10 @@ export type Reel = {
   gifts?: number;
   /** True only when a soundtrack is attached; no music hides the music pill. */
   hasMusic?: boolean;
+  /** Photo posts that use this audio open as a post; reels open in the player. */
+  mediaKind?: 'video' | 'image';
+  /** The original creator's post, shown with the Original badge in the grid. */
+  isOriginalCreator?: boolean;
   /** Author fields let a Reel hydrate its Follow button without a header fetch. */
   authorId?: string;
   authorDisplayName?: string;
@@ -298,6 +304,11 @@ export function reelsUsingAudio(reels: Reel[], audioId: string): Reel[] {
   return reels.filter((reel) => reel.audio.id === audioId);
 }
 
+/** Original sounds use the creator's post id or the legacy creator handle id. */
+export function isOriginalAudioId(audioId: string | null | undefined): boolean {
+  return /^(orig_|audio-original-)/.test(String(audioId ?? ''));
+}
+
 export function reelsUsingEffect(reels: Reel[], effectId: string): Reel[] {
   return reels.filter((reel) => reel.effects.includes(effectId));
 }
@@ -333,6 +344,8 @@ type ReelRow = {
   audio_id?: string | null;
   audio_name?: string | null;
   audio_artist?: string | null;
+  media_type?: string | null;
+  is_original_creator?: number | boolean | null;
   location_id?: string | null;
   location_name?: string | null;
   audio_video_volume?: number | null;
@@ -389,7 +402,7 @@ function normalizeTagPins(rows: ReelTagRow[] | null | undefined): ReelTagPin[] {
   return pins;
 }
 
-function mapRow(row: ReelRow): Reel {
+export function mapReelRow(row: ReelRow): Reel {
   const effects =
     typeof row.effects === 'string'
       ? row.effects.split(',').map((item) => item.trim()).filter(Boolean)
@@ -400,7 +413,7 @@ function mapRow(row: ReelRow): Reel {
   const hasMusic =
     row.has_music !== undefined && row.has_music !== null
       ? Boolean(row.has_music)
-      : Boolean(row.audio_id && !row.audio_id.startsWith('audio-original'));
+      : Boolean(row.audio_id && !isOriginalAudioId(row.audio_id));
   const preview = row.comment_preview?.username
     ? {
         username: String(row.comment_preview.username),
@@ -436,6 +449,8 @@ function mapRow(row: ReelRow): Reel {
       musicVolume: row.audio_music_volume ?? 1,
     },
     hasMusic,
+    mediaKind: row.media_type === 'image' ? 'image' : 'video',
+    isOriginalCreator: Boolean(row.is_original_creator),
     commentPreview: preview,
     createdAt: row.created_at ?? new Date().toISOString(),
     likes: Number(row.likes ?? 0),
@@ -453,7 +468,7 @@ function mapRow(row: ReelRow): Reel {
 
 /** Shape a newly published post for the player without waiting for a refresh. */
 export function reelFromPostRow(row: PostRow): Reel {
-  return mapRow({
+  return mapReelRow({
     id: row.id,
     username: row.username,
     user_id: row.user_id ?? null,
@@ -493,7 +508,7 @@ export function reelFromFeedPost(post: FeedPost): Reel | null {
     typeof source === 'string' ? source : typeof source === 'object' && source !== null ? source.uri : undefined;
   const video = uri(media.url);
   if (!video) return null;
-  return mapRow({
+  return mapReelRow({
     id: post.id, username: post.author.username, avatar_url: uri(post.author.avatar),
     is_verified: post.author.isVerified, video_url: video, poster_url: uri(media.thumbnail),
     caption: post.caption, audio_id: post.audio?.id, audio_name: post.audio?.name,
@@ -534,7 +549,7 @@ export async function fetchReelPage(page: number, limit = REELS_PAGE_SIZE): Prom
       `/api/reels?page=${page}&limit=${limit}`
     );
     if (!Array.isArray(data.reels)) throw new Error('Invalid reel response');
-    return data.reels.map(mapRow);
+    return data.reels.map(mapReelRow);
   } catch (error) {
     if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return null;
     throw error;
