@@ -105,6 +105,8 @@ export type PublishStoryResult =
 
 type Persisted = {
   seen: Record<string, boolean>;
+  /** Username -> time that account's stories were finished, newest last. */
+  seenOrder: Record<string, number>;
   liked: Record<string, boolean>;
   pollVotes: Record<string, string>;
   quizChoices: Record<string, string>;
@@ -122,6 +124,8 @@ type Persisted = {
 export type StoryState = {
   stories: Record<string, Story[]>;
   seen: Record<string, boolean>;
+  /** Username -> time that account's stories were finished, newest last. */
+  seenOrder: Record<string, number>;
   liked: Record<string, boolean>;
   pollVotes: Record<string, string>;
   quizChoices: Record<string, string>;
@@ -144,6 +148,8 @@ export type StoryState = {
   deleteStory: (id: string) => Promise<boolean>;
   archiveStory: (id: string) => void;
   markSeen: (id: string) => void;
+  /** Marks all live stories for one account as seen and moves the ring back. */
+  markOwnerSeen: (username: string) => void;
   toggleLike: (id: string, onResult?: (result: StoryReactionResult | null) => void) => boolean;
   vote: (storyId: string, stickerId: string, optionId: string) => void;
   answerQuiz: (storyId: string, stickerId: string, optionId: string) => void;
@@ -455,6 +461,7 @@ let persistenceTail: Promise<void> = Promise.resolve();
 function persistSnapshot(state: StoryState): Promise<void> {
   const data: Persisted = {
     seen: state.seen,
+    seenOrder: state.seenOrder,
     liked: state.liked,
     pollVotes: state.pollVotes,
     quizChoices: state.quizChoices,
@@ -498,6 +505,7 @@ function withVote(story: Story, stickerId: string, optionId: string): Story {
 export const useStoryStore = create<StoryState>((set, get) => ({
   stories: mergeStories([], []),
   seen: {},
+  seenOrder: {},
   liked: {},
   pollVotes: {},
   quizChoices: {},
@@ -534,6 +542,10 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     set({
       stories,
       seen: data.seen ?? {},
+      seenOrder:
+        data.seenOrder && typeof data.seenOrder === 'object' && !Array.isArray(data.seenOrder)
+          ? data.seenOrder
+          : {},
       liked: data.liked ?? {},
       pollVotes: data.pollVotes ?? {},
       quizChoices: data.quizChoices ?? {},
@@ -778,12 +790,42 @@ export const useStoryStore = create<StoryState>((set, get) => ({
 
   /** Seen after one second in the viewer: it fills the ring and adds a viewer. */
   markSeen: (id) => {
-    const remoteId = get().storyById(id)?.remoteId;
-    if (!get().seen[id]) {
-      set((state) => ({ seen: { ...state.seen, [id]: true } }));
+    const state = get();
+    const story = state.storyById(id);
+    const remoteId = story?.remoteId;
+    if (!state.seen[id]) {
+      const seen = { ...state.seen, [id]: true };
+      let seenOrder = state.seenOrder;
+      if (story) {
+        const ownerStories = liveStories(state.stories[story.username] ?? []);
+        const allSeen =
+          ownerStories.length > 0 &&
+          ownerStories.every((item) => Boolean(seen[item.id] || (item.remoteId && seen[item.remoteId])));
+        if (allSeen) seenOrder = { ...seenOrder, [story.username]: Date.now() };
+      }
+      set({ seen, seenOrder });
       persist(get());
     }
     if (remoteId) void markStorySeen(remoteId).catch(() => {});
+  },
+
+  /** Finishing an account's story sends its ring behind every unseen ring. */
+  markOwnerSeen: (username) => {
+    const state = get();
+    const list = liveStories(state.stories[username] ?? []);
+    if (!list.length) return;
+    const seen = { ...state.seen };
+    const remoteIds: string[] = [];
+    for (const story of list) {
+      if (!seen[story.id]) seen[story.id] = true;
+      if (story.remoteId && !seen[story.remoteId]) {
+        seen[story.remoteId] = true;
+        remoteIds.push(story.remoteId);
+      }
+    }
+    set({ seen, seenOrder: { ...state.seenOrder, [username]: Date.now() } });
+    persist(get());
+    for (const remoteId of remoteIds) void markStorySeen(remoteId).catch(() => {});
   },
 
   toggleLike: (id, onResult) => {

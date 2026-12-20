@@ -96,6 +96,7 @@ export default function StoryViewerScreen() {
   const liked = useStoryStore((state) => state.liked);
   const seen = useStoryStore((state) => state.seen);
   const markSeen = useStoryStore((state) => state.markSeen);
+  const markOwnerSeen = useStoryStore((state) => state.markOwnerSeen);
   const toggleLike = useStoryStore((state) => state.toggleLike);
   const deleteStory = useStoryStore((state) => state.deleteStory);
   const archiveStory = useStoryStore((state) => state.archiveStory);
@@ -125,8 +126,8 @@ export default function StoryViewerScreen() {
   const brandFontReady = useBrandFont();
 
   /*
-   * The ring order on Home: your own story first, then the people you follow,
-   * then everyone else with a live story. A swipe follows this order and wraps.
+   * The ring order on Home: your own story first, then the people you follow
+   * with a live story. A swipe follows this order.
    */
   const ringOwners = useMemo(() => {
     const live = (name: string) =>
@@ -240,9 +241,17 @@ export default function StoryViewerScreen() {
     }
   }, [direct, owner, seen, stories, viewing]);
 
+  // Finishing the last slide of someone else's story marks the whole ring
+  // seen at once, so Home moves it behind every unseen ring with a grey ring.
+  const finishOwner = () => {
+    if (isMine || !owner || !stories.length || index < stories.length - 1) return;
+    markOwnerSeen(owner);
+  };
+
   const close = () => {
     if (closed.current) return;
     closed.current = true;
+    finishOwner();
     goBack('/home');
   };
 
@@ -251,7 +260,8 @@ export default function StoryViewerScreen() {
       setIndex((value) => value + 1);
       return;
     }
-    // Past the last story: the next person's stories, then close.
+    // Past the last story: mark this person's ring seen, then move on.
+    finishOwner();
     if (!switchOwner(1)) close();
   };
 
@@ -313,9 +323,11 @@ export default function StoryViewerScreen() {
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
-  // The gesture handlers are created once; the ref keeps the current people.
+  // The gesture handlers are created once; the refs keep the current people.
   const switchRef = useRef(switchOwner);
   switchRef.current = switchOwner;
+  const finishRef = useRef(finishOwner);
+  finishRef.current = finishOwner;
 
   const swipe = useMemo(
     () =>
@@ -340,6 +352,7 @@ export default function StoryViewerScreen() {
           if (Math.abs(gesture.dx) > 70 && Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
             const step = gesture.dx < 0 ? 1 : -1;
             Animated.timing(fade, { toValue: 0, duration: 110, useNativeDriver: true }).start(() => {
+              if (step === 1) finishRef.current();
               switchRef.current(step);
               Animated.timing(fade, { toValue: 1, duration: 170, useNativeDriver: true }).start();
             });

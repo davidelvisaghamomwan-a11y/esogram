@@ -1,8 +1,10 @@
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { Avatar } from '@/components/Avatar';
 import { StoryRing } from '@/components/story/StoryRing';
 import type { FeedStory, MediaSource } from '@/lib/feed';
+import { orderStoryTray } from '@/lib/storyNavigation';
 import { useTheme } from '@/lib/theme';
 import {
   STORY_AVATAR_SIZE,
@@ -17,6 +19,12 @@ import {
 
 type StoryTrayProps = {
   stories: FeedStory[];
+  /** The signed-in username; their own ring is always first. */
+  me?: string | null;
+  /** Only people you follow can appear after your own ring. */
+  followingUsernames?: ReadonlySet<string>;
+  /** Username -> time that account's stories were finished. */
+  seenOrder?: Record<string, number>;
   yourStoryLabel: string;
   onPressStory: (story: FeedStory) => void;
   onPressOwnStory?: () => void;
@@ -29,16 +37,14 @@ type StoryTrayProps = {
   /** True when any live story of yours uses the Close Friends audience. */
   yourCloseFriendsStory?: boolean;
   /** Accounts muted for stories: their ring stays at the end, grey. */
-  mutedUsernames?: Set<string>;
+  mutedUsernames?: ReadonlySet<string>;
 };
-
-function storyTime(story: FeedStory): number {
-  const time = Date.parse(story.createdAt ?? '');
-  return Number.isFinite(time) ? time : 0;
-}
 
 export function StoryTray({
   stories,
+  me,
+  followingUsernames,
+  seenOrder,
   yourStoryLabel,
   onPressStory,
   onPressOwnStory,
@@ -50,21 +56,26 @@ export function StoryTray({
   mutedUsernames,
 }: StoryTrayProps) {
   const theme = useTheme();
+  // Close the ring automatically when a story turns 24 hours old.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
   // Seen rings use a grey that stays visible on both the white and black canvas.
   const seenRing = theme.isDark ? theme.borderStrong : theme.border;
-  const mine = stories.find((story) => story.isMine);
+  const ordered = orderStoryTray(stories, {
+    me,
+    following: followingUsernames,
+    muted: mutedUsernames,
+    seenOrder,
+    now,
+  });
+  const mine = ordered.find(
+    (story) => story.isMine || (Boolean(me) && story.author.username === me)
+  );
+  const others = ordered.filter((story) => story !== mine);
   const mineIsClose = yourCloseFriendsStory || mine?.audience === 'close_friends';
-
-  // Unseen stories come first, newest first. Seen and muted stories stay after
-  // them with a grey ring. Your own story is always the first circle.
-  const others = stories
-    .filter((story) => !story.isMine)
-    .sort((a, b) => {
-      const aGrey = a.seen || Boolean(mutedUsernames?.has(a.author.username));
-      const bGrey = b.seen || Boolean(mutedUsernames?.has(b.author.username));
-      if (aGrey !== bGrey) return Number(aGrey) - Number(bGrey);
-      return storyTime(b) - storyTime(a);
-    });
 
   // The signed-in photo. A letter is only the last resort when there is none.
   const ownAvatar = (

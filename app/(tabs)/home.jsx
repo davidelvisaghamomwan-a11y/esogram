@@ -25,7 +25,7 @@ import { useTheme } from '@/lib/theme';
 import { followersOf, profileStoreReady, useProfileStore } from '@/store/profileStore';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { useStoryStore } from '@/store/storyStore';
-import { liveStories } from '@/lib/storyNavigation';
+import { isStoryLive, liveStories } from '@/lib/storyNavigation';
 import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
@@ -164,12 +164,14 @@ const Home = () => {
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
   const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
   const following = useProfileStore((state) => state.following);
+  const followingSet = useMemo(() => new Set(following?.[me] ?? []), [following, me]);
   // The story store is local-first: merge it into the tray so a just-posted
   // story and the seeded Close Friends stories keep their green ring.
   const storyBuckets = useStoryStore((state) => state.stories);
   const deletedStoryIds = useStoryStore((state) => state.deletedIds);
   const pendingStoryIds = useStoryStore((state) => state.pendingDeleteIds);
   const seenStories = useStoryStore((state) => state.seen);
+  const seenOrder = useStoryStore((state) => state.seenOrder ?? {});
   const [liveSessions, setLiveSessions] = useState([]);
   const [sponsoredAds, setSponsoredAds] = useState([]);
   // Fictional AI character posts: their photos show on Home under the stories.
@@ -241,6 +243,8 @@ const Home = () => {
   const localStories = useMemo(() => {
     const latestByUser = new Map();
     for (const [username, list] of Object.entries(storyBuckets ?? {})) {
+      // The tray is only your story and people you follow.
+      if (username !== me && !followingSet.has(username)) continue;
       const visible = liveStories(list).filter(
         (story) => story.audience !== 'close_friends' || story.visibilityVerified || canSeeCloseFriendsContent(username, me)
       );
@@ -263,15 +267,21 @@ const Home = () => {
       });
     }
     return [...latestByUser.values()];
-  }, [me, seenStories, storyBuckets, users]);
+  }, [followingSet, me, seenStories, storyBuckets, users]);
 
   const trayStories = useMemo(() => {
     const byUser = new Map(localStories.map((story) => [story.author.username, story]));
+    const now = Date.now();
     for (const story of stories) {
-      if (!deletedStoryIds.includes(story.id) && !pendingStoryIds.includes(story.id) && !byUser.has(story.author.username)) byUser.set(story.author.username, story);
+      const username = story.author.username;
+      if (username !== me && !followingSet.has(username)) continue;
+      if (deletedStoryIds.includes(story.id) || pendingStoryIds.includes(story.id) || byUser.has(username)) continue;
+      if (!isStoryLive(story, now)) continue;
+      // Seen state is local-first, so the ring changes without a new fetch.
+      byUser.set(username, { ...story, seen: Boolean(story.seen || seenStories[story.id]) });
     }
     return [...byUser.values()];
-  }, [localStories, stories, deletedStoryIds, pendingStoryIds]);
+  }, [followingSet, localStories, me, seenStories, stories, deletedStoryIds, pendingStoryIds]);
 
   const [myId, setMyId] = useState(null);
   const noteTimer = useRef(null);
@@ -1057,28 +1067,27 @@ const Home = () => {
               </View>
             ) : null}
             <StoryTray
+              me={me}
               mutedUsernames={mutedStories}
-              stories={(mutedStories.size
-                ? [...trayStories].sort(
-                    (a, b) =>
-                      Number(mutedStories.has(a.author.username)) -
-                      Number(mutedStories.has(b.author.username))
-                  )
-                : trayStories
-              ).filter((story) => {
-                if (publicStatuses[story.author.username]?.status === 'suspended') return false;
+              followingUsernames={followingSet}
+              seenOrder={seenOrder}
+              stories={trayStories.filter((story) => {
+                const username = story.author.username;
+                if (username !== me && !followingSet.has(username)) return false;
+                if (!isStoryLive(story)) return false;
+                if (publicStatuses[username]?.status === 'suspended') return false;
                 if (
                   story.audience === 'close_friends' &&
                   !story.visibilityVerified &&
-                  !canSeeCloseFriendsContent(story.author.username, me)
+                  !canSeeCloseFriendsContent(username, me)
                 ) {
                   return false;
                 }
                 // Private ring rule: strangers do not see the ring at all.
-                const author = users?.[story.author.username];
+                const author = users?.[username];
                 if (!author?.isPrivate) return true;
-                if (story.author.username === me) return true;
-                return (following?.[me] ?? []).includes(story.author.username);
+                if (username === me) return true;
+                return followingSet.has(username);
               })}
               yourStoryLabel={t.home.yourStory}
               yourAvatar={users[me]?.avatar}
