@@ -395,10 +395,16 @@ if (preview) {
   assert.equal(restoredReplies.length, 2);
   assert.ok(restoredReplies.some((item) => item.body === 'Beautiful!'));
   assert.equal((await call('DELETE', `${postPath}/${post.id}`, undefined, false)).status, 403);
+  db.prepare('INSERT OR IGNORE INTO likes (post_id,user_id,created_at) VALUES (?,?,?)').run(post.id, 'viewer', '2026-12-12');
+  db.prepare('INSERT OR IGNORE INTO saves (post_id,user_id,created_at) VALUES (?,?,?)').run(post.id, 'viewer', '2026-12-12');
   await call('DELETE', `${postPath}/${post.id}`);
   assert.equal(objects.size, 1);
   assert.equal((await readMedia(photoPost.media_url)).status, 404);
   assert.equal(db.prepare('SELECT count(*) AS count FROM ai_character_replies').get().count, 0);
+  // Staff removal deletes the post and every linked row from D1 directly.
+  for (const [table, column] of [['ai_character_posts', 'id'], ['posts', 'id'], ['comments', 'post_id'], ['likes', 'post_id'], ['saves', 'post_id'], ['notifications', 'post_id'], ['post_views', 'post_id']]) {
+    assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${column}=?`).get(post.id).n, 0, `${table} rows for the removed post are gone`);
+  }
   for (let i = 0; i < 31; i++) assert.equal((await withPhoto(`${admin}/${a.id}/posts`, { body: `Page post ${i}` }, png)).status, 201);
   const page = await feed(`?character=${a.id}`);
   assert.equal(page.posts.length, 30);
@@ -457,6 +463,7 @@ if (preview) {
     assert.equal(started.resolver.apify, false);
     assert.equal(started.profile.fullName, 'Import Test');
     assert.equal(started.profile.bio, 'Public import biography');
+    assert.equal(db.prepare('SELECT instagram_username FROM ai_characters WHERE id=?').get(started.character.id).instagram_username, 'test_import', 'the import connects the character to the public profile');
     const avatarKey = db.prepare('SELECT avatar_key FROM ai_characters WHERE id=?').get(started.character.id).avatar_key;
     assert.ok(avatarKey && objects.has(avatarKey));
     assert.equal((await readMedia(started.character.avatar_url)).status, 200);

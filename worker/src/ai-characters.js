@@ -1,7 +1,14 @@
 export const AI_CHARACTER_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ai_characters (
     id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
-    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
+    instagram_username TEXT, instagram_connected_at TEXT, instagram_checked_at TEXT, instagram_last_synced_at TEXT,
+    instagram_last_error TEXT, instagram_auto_sync INTEGER NOT NULL DEFAULT 1, story_post_id TEXT,
+    instagram_sync_lock TEXT, instagram_sync_lock_until TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_instagram_seen (
+    character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE, shortcode TEXT NOT NULL,
+    status TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (character_id, shortcode)
   )`,
   `CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
@@ -469,6 +476,451 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
   return summary;
 }
 
+/** Default error shape for Instagram work that runs outside an HTTP route (cron). */
+class InstagramImportError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const INSTAGRAM_SYNC_INTERVAL_MINUTES = 15;
+// One sync per character at a time. The lock expires on its own if a Worker
+// stops mid-sync, and the post insert still refuses a duplicate.
+const AI_INSTAGRAM_SYNC_LOCK_MS = 15 * 60 * 1000;
+const AI_CHARACTER_STORY_INTERVAL_MS = 19 * 60 * 60 * 1000;
+const AI_CHARACTER_STORY_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
+function instagramProfileSummary(rawProfile) {
+  return {
+    username: String(rawProfile.username),
+    fullName: rawProfile.full_name ?? null,
+    bio: rawProfile.biography ?? null,
+    externalUrl: rawProfile.external_url ?? null,
+    avatar: rawProfile.serpapi_profile_pic_url || rawProfile.profile_pic_url || null,
+    followers: Number(rawProfile.followers ?? 0),
+    following: Number(rawProfile.following ?? 0),
+    isVerified: Boolean(rawProfile.is_verified),
+    hasReels: Boolean(rawProfile.has_reels),
+  };
+}
+
+// ---- Public Instagram profile import ------------------------------------
+// SerpApi paginates profile posts but only supplies cover images. When an
+// APIFY_TOKEN is configured the Apify Instagram scraper enriches the same
+// shortcodes with full carousel slides and real video files. Media is always
+// downloaded into R2; nothing is generated or substituted.
+function parseInstagramUsername(value, HttpError = InstagramImportError) {
+  const raw = String(value ?? '').trim();
+  const match = raw.match(/instagram\.com\/([A-Za-z0-9._]{1,30})/i);
+  const username = (match?.[1] ?? raw.replace(/^@+/, '')).toLowerCase();
+  if (!/^[a-z0-9._]{1,30}$/.test(username) || ['p', 'reel', 'reels', 'tv', 'explore', 'stories'].includes(username)) {
+    throw new HttpError(400, 'invalid_character_input', 'Enter a public Instagram profile link.');
+  }
+  return username;
+}
+async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError) {
+  if (!env.SERPAPI_API_KEY) throw new HttpError(503, 'instagram_not_configured', 'Instagram search is not configured on the server.');
+  const endpoint = new URL('https://serpapi.com/search.json');
+  endpoint.searchParams.set('engine', 'instagram_profile');
+  endpoint.searchParams.set('profile_id', username);
+  endpoint.searchParams.set('api_key', env.SERPAPI_API_KEY);
+  if (pageToken) endpoint.searchParams.set('next_page_token', pageToken);
+  let status = 0;
+  let payload = null;
+  try {
+    const response = await fetch(endpoint.toString(), { headers: { accept: 'application/json' } });
+    status = response.status;
+    payload = await response.json().catch(() => null);
+  } catch {
+    throw new HttpError(502, 'instagram_unreachable', 'Instagram search could not be reached.');
+  }
+  const failure = typeof payload?.error === 'string' ? payload.error.trim() : '';
+  if (status === 401) throw new HttpError(502, 'instagram_key_rejected', 'Instagram search is not configured correctly on the server.');
+  if (status === 429) throw new HttpError(429, 'instagram_search_busy', 'Instagram search is busy. Try again in a minute.');
+  if (/not found/i.test(failure)) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
+  if (!payload || failure || status < 200 || status >= 300) throw new HttpError(502, 'instagram_search_failed', failure || 'Instagram search failed.');
+  const profile = payload.profile_results ?? {};
+  if (!profile.username) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
+  if (profile.is_private === true) throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
+  return { profile, posts: Array.isArray(profile.posts) ? profile.posts : [], next: String(payload?.serpapi_pagination?.next_page_token ?? '') || '' };
+}
+async function apifyPosts(env, username, resultsLimit = 200) {
+  const token = String(env.APIFY_TOKEN ?? '').trim();
+  if (!token) return null;
+  const endpoint = new URL('https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items');
+  endpoint.searchParams.set('token', token);
+  endpoint.searchParams.set('timeout', '180');
+  endpoint.searchParams.set('format', 'json');
+  const response = await fetch(endpoint.toString(), {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ directUrls: [`https://www.instagram.com/${username}/`], resultsType: 'posts', resultsLimit }),
+    signal: AbortSignal.timeout(200000),
+  });
+  if (!response.ok) throw new Error(`Apify returned ${response.status}.`);
+  const items = await response.json().catch(() => null);
+  if (!Array.isArray(items)) throw new Error('Apify returned no posts.');
+  return items;
+}
+function imageTypeFromBytes(bytes) {
+  const at = (offset, values) => values.every((value, index) => bytes[offset + index] === value);
+  if (at(0, [255, 216, 255])) return 'image/jpeg';
+  if (at(0, [137, 80, 78, 71, 13, 10, 26, 10])) return 'image/png';
+  if (at(0, [71, 73, 70, 56]) && (bytes[4] === 55 || bytes[4] === 57) && bytes[5] === 97) return 'image/gif';
+  if (at(0, [82, 73, 70, 70]) && at(8, [87, 69, 66, 80])) return 'image/webp';
+  return null;
+}
+async function downloadMedia(urls, kind) {
+  const max = kind === 'video' ? 80 * 1024 * 1024 : 8 * 1024 * 1024;
+  for (const url of urls.filter((value) => typeof value === 'string' && /^https?:\/\//.test(value))) {
+    try {
+      const response = await fetch(url, {
+        headers: { 'user-agent': 'Mozilla/5.0 (compatible; EsogramImport/1.0)', accept: '*/*' },
+        redirect: 'follow', signal: AbortSignal.timeout(40000),
+      });
+      if (!response.ok) continue;
+      const declared = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+      const length = Number(response.headers.get('content-length') ?? 0);
+      if (length > max) continue;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (!bytes.length || bytes.length > max) continue;
+      if (kind === 'video') {
+        if (!declared.startsWith('video/') && !/\.mp4(\?|$)/i.test(url)) continue;
+        return { bytes, type: declared.startsWith('video/') ? declared : 'video/mp4' };
+      }
+      const sniffed = imageTypeFromBytes(bytes);
+      if (!sniffed) continue;
+      return { bytes, type: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(declared) ? declared : sniffed };
+    } catch { /* Try the next URL for this media item. */ }
+  }
+  return null;
+}
+function instagramCaption(raw) {
+  if (typeof raw?.caption === 'string') return raw.caption.trim();
+  if (typeof raw?.caption?.text === 'string') return raw.caption.text.trim();
+  if (Array.isArray(raw?.media_captions) && raw.media_captions.length) return String(raw.media_captions[0] ?? '').trim();
+  return '';
+}
+function normalizeInstagramPost(serp, apify, position) {
+  const shortcode = String(apify?.shortCode ?? apify?.shortcode ?? serp?.shortcode ?? '').trim();
+  const caption = instagramCaption(apify) || instagramCaption(serp);
+  const type = String(apify?.type ?? '').toLowerCase();
+  const productType = String(apify?.productType ?? apify?.product_type ?? serp?.product_type ?? '').toLowerCase();
+  const children = Array.isArray(apify?.childPosts) ? apify.childPosts
+    : Array.isArray(apify?.child_posts) ? apify.child_posts
+    : Array.isArray(serp?.child_posts) ? serp.child_posts : [];
+  const images = [];
+  const addImage = (value) => { if (typeof value === 'string' && /^https?:\/\//.test(value) && !images.includes(value)) images.push(value); };
+  if (Array.isArray(apify?.images)) apify.images.forEach(addImage);
+  if (Array.isArray(serp?.images)) serp.images.forEach(addImage);
+  for (const child of children) {
+    if (Array.isArray(child?.images)) child.images.forEach(addImage);
+    if (!child?.videoUrl && !child?.video_url) addImage(child?.displayUrl ?? child?.display_url);
+  }
+  const displayCandidates = [
+    apify?.displayUrl, serp?.serpapi_display_url, serp?.display_url, serp?.thumbnail_src, serp?.thumbnail_tall_src, ...images,
+  ];
+  if (!images.length) addImage(serp?.display_url || serp?.serpapi_display_url || serp?.thumbnail_src);
+  const hasVideoChildren = children.some((child) => child?.videoUrl || child?.video_url || String(child?.type ?? '').toLowerCase() === 'video');
+  const videoUrls = [apify?.videoUrl, apify?.video_url, serp?.video_url,
+    ...(Array.isArray(serp?.video_versions) ? serp.video_versions.map((version) => version?.url) : []),
+    ...children.map((child) => child?.videoUrl ?? child?.video_url)].filter(Boolean);
+  const isReel = productType === 'clips' || productType === 'reel' || /\/reels?\//i.test(String(apify?.url ?? ''));
+  const isVideo = Boolean(serp?.is_video || type === 'video' || videoUrls.length || isReel);
+  const isCarousel = !isVideo && (productType === 'carousel_container' || productType === 'sidecar' || type === 'sidecar' || children.length > 0 || images.length > 1);
+  const publishedAt = [apify?.timestamp, serp?.taken_at, serp?.timestamp].find((value) => typeof value === 'string' && Number.isFinite(Date.parse(value))) || null;
+  const imageOrder = isCarousel ? images : displayCandidates;
+  return {
+    shortcode, sourcePostId: String(apify?.id ?? serp?.id ?? shortcode), caption: caption.slice(0, 2000),
+    url: shortcode ? `https://www.instagram.com/${isReel ? 'reel' : 'p'}/${shortcode}/` : null,
+    isVideo, isReel, isCarousel, hasVideoChildren, images: imageOrder,
+    videoUrl: videoUrls[0] || null, publishedAt, position,
+  };
+}
+const importJobState = (job) => ({
+  id: job.id, characterId: job.character_id, username: job.username, status: job.status, page: Number(job.page ?? 0),
+  avatarImported: Boolean(job.avatar_imported), seen: Number(job.seen ?? 0), imported: Number(job.imported ?? 0),
+  photos: Number(job.photos ?? 0), videos: Number(job.videos ?? 0), reels: Number(job.reels ?? 0),
+  carousels: Number(job.carousels ?? 0), skipped: Number(job.skipped ?? 0), failed: Number(job.failed ?? 0),
+  unavailable: (() => { try { const list = JSON.parse(job.unavailable_json || '[]'); return Array.isArray(list) ? list : []; } catch { return []; } })(),
+  resolverError: job.resolver_error || null,
+  profile: (() => { try { return JSON.parse(job.profile_json || '{}'); } catch { return {}; } })(),
+});
+async function importInstagramPost(env, character, post, timestamp) {
+  const shortcode = post.shortcode || post.sourcePostId;
+  const [existing] = await socialAll(env, `SELECT id FROM ai_character_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?) LIMIT 1`, character.id, post.sourcePostId, shortcode);
+  if (existing) return { status: 'already' };
+  const unavailability = (kind, reason) => ({ status: 'unavailable', kind, reason, shortcode, url: post.url });
+  const stored = [];
+  const cleanup = async () => { await Promise.all(stored.map((key) => env.FILES.delete(key).catch(() => {}))); };
+  const insert = async (keys, isVideo, posterKey) => {
+    const postId = crypto.randomUUID();
+    const createdAt = post.publishedAt || new Date(Date.parse(timestamp) - Math.max(0, Number(post.position) || 0) * 1000).toISOString();
+    // The duplicate check is inside the INSERT, so two callers that race cannot
+    // both add the same source post. One gets the row; the other gets null.
+    const results = await env.DB.batch([
+      env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, source, source_post_id, source_shortcode, source_url, source_position, published_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'instagram', ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM ai_character_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?))`).bind(
+        postId, character.id, post.caption || '', keys[0], JSON.stringify(keys), isVideo ? 'video' : 'image', createdAt,
+        posterKey ?? null, post.sourcePostId, post.shortcode, post.url, Number(post.position) || 0, post.publishedAt,
+        character.id, post.sourcePostId, shortcode),
+      env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
+        SELECT ?, ?, ?, ?, ?, ?, ?, 0
+        WHERE EXISTS (SELECT 1 FROM ai_character_posts WHERE id=?)
+          AND EXISTS (SELECT 1 FROM ai_characters WHERE id=? AND active=1)`).bind(
+        postId, character.id, keys[0], posterKey ?? null, isVideo ? 'video' : 'image', post.caption || null, createdAt, postId, character.id),
+    ]);
+    return changes(results?.[0]) > 0 ? postId : null;
+  };
+  if (post.isCarousel) {
+    if (post.hasVideoChildren) return unavailability('carousel', 'carousel_contains_video_unsupported');
+    const slides = [...new Set(post.images)].slice(0, 10);
+    if (slides.length < 2) return unavailability('carousel', 'carousel_slides_unavailable');
+    try {
+      const keys = [];
+      for (const [index, imageUrl] of slides.entries()) {
+        const media = await downloadMedia([imageUrl], 'image');
+        if (!media) throw new Error('slide download failed');
+        const key = `ai-character/imported/${character.id}/instagram/${shortcode}/${index}-${crypto.randomUUID()}`;
+        await env.FILES.put(key, media.bytes, { httpMetadata: { contentType: media.type } });
+        stored.push(key); keys.push(key);
+      }
+      const postId = await insert(keys, false, null);
+      if (!postId) {
+        await cleanup();
+        return { status: 'already' };
+      }
+      return { status: 'imported', kind: 'carousel', slides: keys.length };
+    } catch {
+      await cleanup();
+      return { status: 'failed', kind: 'carousel', reason: 'carousel_media_download_failed', shortcode, url: post.url };
+    }
+  }
+  if (post.isVideo) {
+    const kind = post.isReel ? 'reel' : 'video';
+    if (!post.videoUrl) return unavailability(kind, 'video_file_unavailable');
+    try {
+      const video = await downloadMedia([post.videoUrl], 'video');
+      if (!video) throw new Error('video download failed');
+      const videoKey = `ai-character/imported/${character.id}/instagram/${shortcode}/${crypto.randomUUID()}.mp4`;
+      await env.FILES.put(videoKey, video.bytes, { httpMetadata: { contentType: video.type } });
+      stored.push(videoKey);
+      let posterKey = null;
+      const poster = await downloadMedia(post.images, 'image');
+      if (poster) {
+        posterKey = `ai-character/imported/${character.id}/instagram/${shortcode}/${crypto.randomUUID()}-poster`;
+        await env.FILES.put(posterKey, poster.bytes, { httpMetadata: { contentType: poster.type } });
+        stored.push(posterKey);
+      }
+      const postId = await insert([videoKey], true, posterKey);
+      if (!postId) {
+        await cleanup();
+        return { status: 'already' };
+      }
+      return { status: 'imported', kind };
+    } catch {
+      await cleanup();
+      return { status: 'failed', kind, reason: 'video_media_download_failed', shortcode, url: post.url };
+    }
+  }
+  try {
+    const media = await downloadMedia(post.images, 'image');
+    if (!media) return unavailability('photo', 'photo_media_unavailable');
+    const key = `ai-character/imported/${character.id}/instagram/${shortcode}/${crypto.randomUUID()}`;
+    await env.FILES.put(key, media.bytes, { httpMetadata: { contentType: media.type } });
+    stored.push(key);
+    const postId = await insert([key], false, null);
+    if (!postId) {
+      await cleanup();
+      return { status: 'already' };
+    }
+    return { status: 'imported', kind: 'photo' };
+  } catch {
+    await cleanup();
+    return { status: 'failed', kind: 'photo', reason: 'photo_media_download_failed', shortcode, url: post.url };
+  }
+}
+
+/**
+ * Import new public posts for one connected character. Only the first page of
+ * the profile is checked, and Apify is called only when that page holds a post
+ * that was not processed before. Media is copied into R2; nothing is generated.
+ */
+export async function syncConnectedAiCharacterInstagram(env, character, timestamp = new Date().toISOString(), HttpError = InstagramImportError) {
+  const username = String(character?.instagram_username ?? '').trim().toLowerCase();
+  if (!username) throw new HttpError(409, 'character_conflict', 'Connect this character to an Instagram profile first.');
+  const summary = { characterId: character.id, username, imported: 0, skipped: 0, failed: 0 };
+  // Claim the per-character sync lock in one conditional UPDATE. A second
+  // sync for the same character finds the lock held and does no provider call
+  // or import. The lock is released in `finally`, and expires on its own if
+  // this Worker stops.
+  const lockToken = crypto.randomUUID();
+  const lockBase = Number.isFinite(Date.parse(timestamp)) ? Date.parse(timestamp) : Date.now();
+  const lockUntil = new Date(lockBase + AI_INSTAGRAM_SYNC_LOCK_MS).toISOString();
+  const claim = await env.DB.prepare(`UPDATE ai_characters SET instagram_sync_lock=?, instagram_sync_lock_until=?
+    WHERE id=? AND (instagram_sync_lock_until IS NULL OR instagram_sync_lock_until <= ?)`)
+    .bind(lockToken, lockUntil, character.id, timestamp).run();
+  if (changes(claim) === 0) return { ...summary, alreadyRunning: true };
+  try {
+    const first = await serpApiPage(env, username, null, HttpError);
+    const prior = await socialAll(env, `SELECT shortcode FROM ai_character_instagram_seen WHERE character_id=? AND status IN ('imported','unavailable')
+      UNION SELECT source_post_id AS shortcode FROM ai_character_posts WHERE character_id=? AND source='instagram' AND source_post_id IS NOT NULL
+      UNION SELECT source_shortcode AS shortcode FROM ai_character_posts WHERE character_id=? AND source='instagram' AND source_shortcode IS NOT NULL`, character.id, character.id, character.id);
+    const seen = new Set(prior.map((row) => String(row.shortcode)));
+    const fresh = [];
+    const queued = new Set();
+    for (const raw of first.posts) {
+      const shortcode = String(raw?.shortcode ?? raw?.shortCode ?? '').trim();
+      if (!shortcode || seen.has(shortcode) || queued.has(shortcode)) continue;
+      queued.add(shortcode);
+      fresh.push(raw);
+      if (fresh.length >= 12) break;
+    }
+    const apifyByShortcode = new Map();
+    let apifyFailed = false;
+    if (fresh.length && String(env.APIFY_TOKEN ?? '').trim()) {
+      try {
+        const items = await apifyPosts(env, username, 30);
+        if (Array.isArray(items)) {
+          for (const item of items) {
+            const key = String(item?.shortCode ?? item?.shortcode ?? '');
+            if (key) apifyByShortcode.set(key, item);
+          }
+        }
+      } catch {
+        apifyFailed = true;
+      }
+    }
+    const markSeen = (shortcode, status) => socialTryRun(env,
+      'INSERT OR REPLACE INTO ai_character_instagram_seen (character_id, shortcode, status, created_at) VALUES (?, ?, ?, ?)',
+      character.id, shortcode, status, timestamp);
+    for (const [index, raw] of fresh.entries()) {
+      const shortcode = String(raw?.shortcode ?? raw?.shortCode ?? '').trim();
+      let outcome;
+      try {
+        const normalized = normalizeInstagramPost(raw, apifyByShortcode.get(shortcode), index);
+        outcome = await importInstagramPost(env, character, normalized, timestamp);
+      } catch {
+        outcome = { status: 'failed', shortcode };
+      }
+      if (outcome.status === 'imported') {
+        summary.imported += 1;
+        await markSeen(shortcode, 'imported');
+      } else if (outcome.status === 'already') {
+        await markSeen(shortcode, 'imported');
+      } else if (outcome.status === 'unavailable') {
+        summary.skipped += 1;
+        // A missing Apify answer is temporary: retry these posts on the next check.
+        const needsApify = ['video_file_unavailable', 'carousel_slides_unavailable', 'carousel_contains_video_unsupported'].includes(outcome.reason);
+        if (!(apifyFailed && needsApify)) await markSeen(shortcode, 'unavailable');
+      } else {
+        summary.failed += 1;
+      }
+    }
+    await socialTryRun(env, 'UPDATE ai_characters SET instagram_checked_at=?, instagram_last_synced_at=?, instagram_last_error=NULL WHERE id=? AND instagram_username=?',
+      timestamp, timestamp, character.id, username);
+    return summary;
+  } catch (error) {
+    const message = String(error?.message ?? error).slice(0, 300);
+    await socialTryRun(env, 'UPDATE ai_characters SET instagram_checked_at=?, instagram_last_error=? WHERE id=? AND instagram_username=?',
+      timestamp, message, character.id, username);
+    throw error;
+  } finally {
+    await socialTryRun(env, 'UPDATE ai_characters SET instagram_sync_lock=NULL, instagram_sync_lock_until=NULL WHERE id=? AND instagram_sync_lock=?',
+      character.id, lockToken);
+  }
+}
+
+/**
+ * Cron entry: check connected Instagram profiles that are due. The default
+ * check interval is 15 minutes (env INSTAGRAM_SYNC_INTERVAL_MINUTES, 5 or
+ * more), and at most two profiles per five-minute tick go first so a large
+ * list of characters spreads its provider calls.
+ */
+export async function syncConnectedAiCharacters(env, timestamp = new Date().toISOString(), HttpError = InstagramImportError, options = {}) {
+  const configured = Number(options.intervalMinutes ?? env?.INSTAGRAM_SYNC_INTERVAL_MINUTES ?? INSTAGRAM_SYNC_INTERVAL_MINUTES);
+  const intervalMinutes = Number.isFinite(configured) && configured >= 5 ? configured : INSTAGRAM_SYNC_INTERVAL_MINUTES;
+  const cutoff = new Date(Date.parse(timestamp) - intervalMinutes * 60 * 1000).toISOString();
+  const limit = Math.max(1, Math.min(5, Math.floor(Number(options.limit ?? 2)) || 2));
+  const due = await socialAll(env, `SELECT id, handle, name, bio, instagram_username FROM ai_characters
+    WHERE active=1 AND instagram_auto_sync=1 AND COALESCE(TRIM(instagram_username), '') != ''
+      AND (instagram_checked_at IS NULL OR instagram_checked_at <= ?)
+    ORDER BY COALESCE(instagram_checked_at, '') ASC, id ASC LIMIT ?`, cutoff, limit);
+  const summary = { checked: 0, imported: 0, failed: 0 };
+  for (const character of due) {
+    try {
+      const result = await syncConnectedAiCharacterInstagram(env, character, timestamp, HttpError);
+      // Another sync for this character is still running: leave it for the next tick.
+      if (result.alreadyRunning) continue;
+      summary.checked += 1;
+      summary.imported += result.imported;
+    } catch {
+      summary.failed += 1;
+    }
+  }
+  return summary;
+}
+
+/**
+ * Give each active character a fresh story every 19 hours. The story reuses the
+ * photo or video of a character post: a newer post wins, otherwise the next
+ * recent post in turn. Stories expire after 24 hours, like normal stories.
+ */
+export async function refreshAiCharacterStories(env, timestamp = new Date().toISOString()) {
+  const nowMs = Date.parse(timestamp);
+  const characters = await socialAll(env, `SELECT c.id, c.story_post_id,
+      (SELECT MAX(s.created_at) FROM stories s WHERE s.user_id=c.id) AS last_story_at
+    FROM ai_characters c WHERE c.active=1 ORDER BY c.id`);
+  const summary = { created: 0, skipped: 0 };
+  for (const character of characters) {
+    try {
+      const last = character.last_story_at ? Date.parse(character.last_story_at) : NaN;
+      if (Number.isFinite(last) && nowMs - last < AI_CHARACTER_STORY_INTERVAL_MS) {
+        summary.skipped += 1;
+        continue;
+      }
+      const posts = await socialAll(env, `SELECT id, body, media_key, media_keys, poster_key, media_type, created_at
+        FROM ai_character_posts WHERE character_id=? AND COALESCE(media_key, '') != '' AND media_type IN ('image','video')
+        ORDER BY created_at DESC, id DESC LIMIT 20`, character.id);
+      const candidates = posts.map((post) => ({ ...post, key: storedKeys(post)[0] ?? '' })).filter((post) => post.key);
+      if (!candidates.length) {
+        summary.skipped += 1;
+        continue;
+      }
+      let pick = candidates[0];
+      const lastIndex = candidates.findIndex((post) => post.id === character.story_post_id);
+      if (lastIndex >= 0) {
+        const lastUsed = candidates[lastIndex];
+        if (candidates[0].id === lastUsed.id) {
+          pick = candidates[1] ?? candidates[0];
+        } else if (Date.parse(candidates[0].created_at) <= Date.parse(lastUsed.created_at)) {
+          pick = candidates[(lastIndex + 1) % candidates.length];
+        }
+      }
+      // Stories join the normal users table; make sure the character has a row.
+      await socialTryRun(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
+        SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE id=? AND active=1`, character.id);
+      const mediaType = pick.media_type === 'video' ? 'VIDEO' : 'IMAGE';
+      const caption = cleanText(pick.body).slice(0, 300) || null;
+      const expiresAt = new Date(nowMs + AI_CHARACTER_STORY_LIFETIME_MS).toISOString();
+      const result = await socialTryRun(env, `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status, save_to_archive, audience)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', 0, 'EVERYONE' WHERE EXISTS (SELECT 1 FROM users WHERE id=?)`,
+      crypto.randomUUID(), character.id, pick.key, mediaType, pick.poster_key ?? null, mediaType === 'VIDEO' ? 15 : 5, caption, timestamp, expiresAt, character.id);
+      if (changes(result) > 0) {
+        await socialTryRun(env, 'UPDATE ai_characters SET story_post_id=? WHERE id=?', pick.id, character.id);
+        summary.created += 1;
+      } else {
+        summary.skipped += 1;
+      }
+    } catch {
+      summary.skipped += 1;
+    }
+  }
+  return summary;
+}
+
 /** Upgrade databases created before photo support without hiding migration errors. */
 export async function ensureAiCharacterPhotoColumns(env) {
   for (const sql of [
@@ -483,6 +935,15 @@ export async function ensureAiCharacterPhotoColumns(env) {
     'ALTER TABLE ai_character_posts ADD COLUMN source_url TEXT',
     'ALTER TABLE ai_character_posts ADD COLUMN source_position INTEGER',
     'ALTER TABLE ai_character_posts ADD COLUMN published_at TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_username TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_connected_at TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_checked_at TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_last_synced_at TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_last_error TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_auto_sync INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE ai_characters ADD COLUMN story_post_id TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_sync_lock TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_sync_lock_until TEXT',
     'ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0',
     "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'",
   ]) {
@@ -625,224 +1086,9 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     return post;
   };
 
-  // ---- Public Instagram profile import ------------------------------------
-  // SerpApi paginates profile posts but only supplies cover images. When an
-  // APIFY_TOKEN is configured the Apify Instagram scraper enriches the same
-  // shortcodes with full carousel slides and real video files. Media is always
-  // downloaded into R2; nothing is generated or substituted.
-  const instagramUsername = (value) => {
-    const raw = String(value ?? '').trim();
-    const match = raw.match(/instagram\.com\/([A-Za-z0-9._]{1,30})/i);
-    const username = (match?.[1] ?? raw.replace(/^@+/, '')).toLowerCase();
-    if (!/^[a-z0-9._]{1,30}$/.test(username) || ['p', 'reel', 'reels', 'tv', 'explore', 'stories'].includes(username)) {
-      throw invalid('Enter a public Instagram profile link.');
-    }
-    return username;
-  };
-  const serpApiPage = async (env, username, pageToken) => {
-    if (!env.SERPAPI_API_KEY) throw new HttpError(503, 'instagram_not_configured', 'Instagram search is not configured on the server.');
-    const endpoint = new URL('https://serpapi.com/search.json');
-    endpoint.searchParams.set('engine', 'instagram_profile');
-    endpoint.searchParams.set('profile_id', username);
-    endpoint.searchParams.set('api_key', env.SERPAPI_API_KEY);
-    if (pageToken) endpoint.searchParams.set('next_page_token', pageToken);
-    let status = 0;
-    let payload = null;
-    try {
-      const response = await fetch(endpoint.toString(), { headers: { accept: 'application/json' } });
-      status = response.status;
-      payload = await response.json().catch(() => null);
-    } catch {
-      throw new HttpError(502, 'instagram_unreachable', 'Instagram search could not be reached.');
-    }
-    const failure = typeof payload?.error === 'string' ? payload.error.trim() : '';
-    if (status === 401) throw new HttpError(502, 'instagram_key_rejected', 'Instagram search is not configured correctly on the server.');
-    if (status === 429) throw new HttpError(429, 'instagram_search_busy', 'Instagram search is busy. Try again in a minute.');
-    if (/not found/i.test(failure)) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
-    if (!payload || failure || status < 200 || status >= 300) throw new HttpError(502, 'instagram_search_failed', failure || 'Instagram search failed.');
-    const profile = payload.profile_results ?? {};
-    if (!profile.username) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
-    if (profile.is_private === true) throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
-    return { profile, posts: Array.isArray(profile.posts) ? profile.posts : [], next: String(payload?.serpapi_pagination?.next_page_token ?? '') || '' };
-  };
-  const apifyPosts = async (env, username) => {
-    const token = String(env.APIFY_TOKEN ?? '').trim();
-    if (!token) return null;
-    const endpoint = new URL('https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items');
-    endpoint.searchParams.set('token', token);
-    endpoint.searchParams.set('timeout', '180');
-    endpoint.searchParams.set('format', 'json');
-    const response = await fetch(endpoint.toString(), {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ directUrls: [`https://www.instagram.com/${username}/`], resultsType: 'posts', resultsLimit: 200 }),
-      signal: AbortSignal.timeout(200000),
-    });
-    if (!response.ok) throw new Error(`Apify returned ${response.status}.`);
-    const items = await response.json().catch(() => null);
-    if (!Array.isArray(items)) throw new Error('Apify returned no posts.');
-    return items;
-  };
-  const imageTypeFromBytes = (bytes) => {
-    const at = (offset, values) => values.every((value, index) => bytes[offset + index] === value);
-    if (at(0, [255, 216, 255])) return 'image/jpeg';
-    if (at(0, [137, 80, 78, 71, 13, 10, 26, 10])) return 'image/png';
-    if (at(0, [71, 73, 70, 56]) && (bytes[4] === 55 || bytes[4] === 57) && bytes[5] === 97) return 'image/gif';
-    if (at(0, [82, 73, 70, 70]) && at(8, [87, 69, 66, 80])) return 'image/webp';
-    return null;
-  };
-  const downloadMedia = async (urls, kind) => {
-    const max = kind === 'video' ? 80 * 1024 * 1024 : 8 * 1024 * 1024;
-    for (const url of urls.filter((value) => typeof value === 'string' && /^https?:\/\//.test(value))) {
-      try {
-        const response = await fetch(url, {
-          headers: { 'user-agent': 'Mozilla/5.0 (compatible; EsogramImport/1.0)', accept: '*/*' },
-          redirect: 'follow', signal: AbortSignal.timeout(40000),
-        });
-        if (!response.ok) continue;
-        const declared = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-        const length = Number(response.headers.get('content-length') ?? 0);
-        if (length > max) continue;
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (!bytes.length || bytes.length > max) continue;
-        if (kind === 'video') {
-          if (!declared.startsWith('video/') && !/\.mp4(\?|$)/i.test(url)) continue;
-          return { bytes, type: declared.startsWith('video/') ? declared : 'video/mp4' };
-        }
-        const sniffed = imageTypeFromBytes(bytes);
-        if (!sniffed) continue;
-        return { bytes, type: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(declared) ? declared : sniffed };
-      } catch { /* Try the next URL for this media item. */ }
-    }
-    return null;
-  };
-  const instagramCaption = (raw) => {
-    if (typeof raw?.caption === 'string') return raw.caption.trim();
-    if (typeof raw?.caption?.text === 'string') return raw.caption.text.trim();
-    if (Array.isArray(raw?.media_captions) && raw.media_captions.length) return String(raw.media_captions[0] ?? '').trim();
-    return '';
-  };
-  const normalizeInstagramPost = (serp, apify, position) => {
-    const shortcode = String(apify?.shortCode ?? apify?.shortcode ?? serp?.shortcode ?? '').trim();
-    const caption = instagramCaption(apify) || instagramCaption(serp);
-    const type = String(apify?.type ?? '').toLowerCase();
-    const productType = String(apify?.productType ?? apify?.product_type ?? serp?.product_type ?? '').toLowerCase();
-    const children = Array.isArray(apify?.childPosts) ? apify.childPosts
-      : Array.isArray(apify?.child_posts) ? apify.child_posts
-      : Array.isArray(serp?.child_posts) ? serp.child_posts : [];
-    const images = [];
-    const addImage = (value) => { if (typeof value === 'string' && /^https?:\/\//.test(value) && !images.includes(value)) images.push(value); };
-    if (Array.isArray(apify?.images)) apify.images.forEach(addImage);
-    if (Array.isArray(serp?.images)) serp.images.forEach(addImage);
-    for (const child of children) {
-      if (Array.isArray(child?.images)) child.images.forEach(addImage);
-      if (!child?.videoUrl && !child?.video_url) addImage(child?.displayUrl ?? child?.display_url);
-    }
-    const displayCandidates = [
-      apify?.displayUrl, serp?.serpapi_display_url, serp?.display_url, serp?.thumbnail_src, serp?.thumbnail_tall_src, ...images,
-    ];
-    if (!images.length) addImage(serp?.display_url || serp?.serpapi_display_url || serp?.thumbnail_src);
-    const hasVideoChildren = children.some((child) => child?.videoUrl || child?.video_url || String(child?.type ?? '').toLowerCase() === 'video');
-    const videoUrls = [apify?.videoUrl, apify?.video_url, serp?.video_url,
-      ...(Array.isArray(serp?.video_versions) ? serp.video_versions.map((version) => version?.url) : []),
-      ...children.map((child) => child?.videoUrl ?? child?.video_url)].filter(Boolean);
-    const isReel = productType === 'clips' || productType === 'reel' || /\/reels?\//i.test(String(apify?.url ?? ''));
-    const isVideo = Boolean(serp?.is_video || type === 'video' || videoUrls.length || isReel);
-    const isCarousel = !isVideo && (productType === 'carousel_container' || productType === 'sidecar' || type === 'sidecar' || children.length > 0 || images.length > 1);
-    const publishedAt = [apify?.timestamp, serp?.taken_at, serp?.timestamp].find((value) => typeof value === 'string' && Number.isFinite(Date.parse(value))) || null;
-    const imageOrder = isCarousel ? images : displayCandidates;
-    return {
-      shortcode, sourcePostId: String(apify?.id ?? serp?.id ?? shortcode), caption: caption.slice(0, 2000),
-      url: shortcode ? `https://www.instagram.com/${isReel ? 'reel' : 'p'}/${shortcode}/` : null,
-      isVideo, isReel, isCarousel, hasVideoChildren, images: imageOrder,
-      videoUrl: videoUrls[0] || null, publishedAt, position,
-    };
-  };
-  const importJobState = (job) => ({
-    id: job.id, characterId: job.character_id, username: job.username, status: job.status, page: Number(job.page ?? 0),
-    avatarImported: Boolean(job.avatar_imported), seen: Number(job.seen ?? 0), imported: Number(job.imported ?? 0),
-    photos: Number(job.photos ?? 0), videos: Number(job.videos ?? 0), reels: Number(job.reels ?? 0),
-    carousels: Number(job.carousels ?? 0), skipped: Number(job.skipped ?? 0), failed: Number(job.failed ?? 0),
-    unavailable: (() => { try { const list = JSON.parse(job.unavailable_json || '[]'); return Array.isArray(list) ? list : []; } catch { return []; } })(),
-    resolverError: job.resolver_error || null,
-    profile: (() => { try { return JSON.parse(job.profile_json || '{}'); } catch { return {}; } })(),
-  });
-  const processInstagramPost = async (env, character, post) => {
-    const shortcode = post.shortcode || post.sourcePostId;
-    const existing = await one(env, `SELECT id FROM ai_character_posts WHERE character_id=? AND source='instagram' AND source_post_id=?`, character.id, post.sourcePostId);
-    if (existing) return { status: 'already' };
-    const unavailability = (kind, reason) => ({ status: 'unavailable', kind, reason, shortcode, url: post.url });
-    const stored = [];
-    const cleanup = async () => { await Promise.all(stored.map((key) => env.FILES.delete(key).catch(() => {}))); };
-    const insert = async (keys, isVideo, posterKey) => {
-      const postId = id();
-      const createdAt = post.publishedAt || new Date(Date.parse(now()) - Math.max(0, Number(post.position) || 0) * 1000).toISOString();
-      await env.DB.batch([
-        env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, source, source_post_id, source_shortcode, source_url, source_position, published_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'instagram', ?, ?, ?, ?, ?)`).bind(
-          postId, character.id, post.caption || '', keys[0], JSON.stringify(keys), isVideo ? 'video' : 'image', createdAt,
-          posterKey ?? null, post.sourcePostId, post.shortcode, post.url, Number(post.position) || 0, post.publishedAt),
-        env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
-          SELECT ?, ?, ?, ?, ?, ?, ?, 0 WHERE EXISTS (SELECT 1 FROM ai_characters WHERE id=? AND active=1)`).bind(
-          postId, character.id, keys[0], posterKey ?? null, isVideo ? 'video' : 'image', post.caption || null, createdAt, character.id),
-      ]);
-      return postId;
-    };
-    if (post.isCarousel) {
-      if (post.hasVideoChildren) return unavailability('carousel', 'carousel_contains_video_unsupported');
-      const slides = [...new Set(post.images)].slice(0, 10);
-      if (slides.length < 2) return unavailability('carousel', 'carousel_slides_unavailable');
-      try {
-        const keys = [];
-        for (const [index, imageUrl] of slides.entries()) {
-          const media = await downloadMedia([imageUrl], 'image');
-          if (!media) throw new Error('slide download failed');
-          const key = `ai-character/imported/${character.id}/instagram/${shortcode}/${index}-${id()}`;
-          await env.FILES.put(key, media.bytes, { httpMetadata: { contentType: media.type } });
-          stored.push(key); keys.push(key);
-        }
-        await insert(keys, false, null);
-        return { status: 'imported', kind: 'carousel', slides: keys.length };
-      } catch {
-        await cleanup();
-        return { status: 'failed', kind: 'carousel', reason: 'carousel_media_download_failed', shortcode, url: post.url };
-      }
-    }
-    if (post.isVideo) {
-      const kind = post.isReel ? 'reel' : 'video';
-      if (!post.videoUrl) return unavailability(kind, 'video_file_unavailable');
-      try {
-        const video = await downloadMedia([post.videoUrl], 'video');
-        if (!video) throw new Error('video download failed');
-        const videoKey = `ai-character/imported/${character.id}/instagram/${shortcode}/${id()}.mp4`;
-        await env.FILES.put(videoKey, video.bytes, { httpMetadata: { contentType: video.type } });
-        stored.push(videoKey);
-        let posterKey = null;
-        const poster = await downloadMedia(post.images, 'image');
-        if (poster) {
-          posterKey = `ai-character/imported/${character.id}/instagram/${shortcode}/${id()}-poster`;
-          await env.FILES.put(posterKey, poster.bytes, { httpMetadata: { contentType: poster.type } });
-          stored.push(posterKey);
-        }
-        await insert([videoKey], true, posterKey);
-        return { status: 'imported', kind };
-      } catch {
-        await cleanup();
-        return { status: 'failed', kind, reason: 'video_media_download_failed', shortcode, url: post.url };
-      }
-    }
-    try {
-      const media = await downloadMedia(post.images, 'image');
-      if (!media) return unavailability('photo', 'photo_media_unavailable');
-      const key = `ai-character/imported/${character.id}/instagram/${shortcode}/${id()}`;
-      await env.FILES.put(key, media.bytes, { httpMetadata: { contentType: media.type } });
-      stored.push(key);
-      await insert([key], false, null);
-      return { status: 'imported', kind: 'photo' };
-    } catch {
-      await cleanup();
-      return { status: 'failed', kind: 'photo', reason: 'photo_media_download_failed', shortcode, url: post.url };
-    }
-  };
+  // Shared Instagram import helpers live at module scope so the five-minute
+  // cron can import new posts for connected profiles too.
+  const instagramUsername = (value) => parseInstagramUsername(value, HttpError);
   return [
     ['GET', /^\/api\/ai\/characters$/, async (request, env) => {
       const characters = await all(env, 'SELECT id, handle, name, bio, avatar_key FROM ai_characters WHERE active=1 ORDER BY name, id');
@@ -983,12 +1229,19 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     }],
     ['GET', /^\/api\/admin\/ai-characters$/, asAdmin(async (request, env, _params, admin) => {
       const characters = await all(env, `SELECT c.id, c.handle, c.name, c.bio, c.active, c.avatar_key,
+          c.instagram_username, c.instagram_auto_sync, c.instagram_connected_at, c.instagram_checked_at, c.instagram_last_synced_at, c.instagram_last_error,
           (SELECT COUNT(*) FROM ai_character_posts p WHERE p.character_id=c.id) AS post_count
         FROM ai_characters c ORDER BY c.name, c.id`);
       return json({
         characters: characters.map((character) => ({
           ...characterUrl(request, character),
           post_count: Number(character.post_count ?? 0),
+          instagram_username: character.instagram_username ?? null,
+          instagram_auto_sync: Number(character.instagram_auto_sync ?? 0),
+          instagram_connected_at: character.instagram_connected_at ?? null,
+          instagram_checked_at: character.instagram_checked_at ?? null,
+          instagram_last_synced_at: character.instagram_last_synced_at ?? null,
+          instagram_last_error: character.instagram_last_error ?? null,
         })),
         is_admin: Boolean(admin?.is_admin),
       });
@@ -1120,6 +1373,14 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         env.DB.prepare('DELETE FROM ai_character_posts WHERE character_id=?').bind(params.id),
         env.DB.prepare('DELETE FROM ai_character_scheduled_posts WHERE character_id=?').bind(params.id),
         env.DB.prepare('DELETE FROM ai_character_import_jobs WHERE character_id=?').bind(params.id),
+        env.DB.prepare('DELETE FROM story_views WHERE story_id IN (SELECT id FROM stories WHERE user_id=?)').bind(params.id),
+        env.DB.prepare('DELETE FROM story_reactions WHERE story_id IN (SELECT id FROM stories WHERE user_id=?)').bind(params.id),
+        env.DB.prepare('DELETE FROM story_poll_votes WHERE story_id IN (SELECT id FROM stories WHERE user_id=?)').bind(params.id),
+        env.DB.prepare('DELETE FROM story_question_answers WHERE story_id IN (SELECT id FROM stories WHERE user_id=?)').bind(params.id),
+        env.DB.prepare('DELETE FROM story_mentions WHERE story_id IN (SELECT id FROM stories WHERE user_id=?)').bind(params.id),
+        env.DB.prepare('DELETE FROM story_archive WHERE user_id=?').bind(params.id),
+        env.DB.prepare('DELETE FROM stories WHERE user_id=?').bind(params.id),
+        env.DB.prepare('DELETE FROM ai_character_instagram_seen WHERE character_id=?').bind(params.id),
         env.DB.prepare('DELETE FROM ai_characters WHERE id=?').bind(params.id),
         env.DB.prepare('DELETE FROM users WHERE id=? AND is_ai=1').bind(params.id),
       ]);
@@ -1206,11 +1467,31 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       return json({ id: replyId }, 201);
     })],
     ['DELETE', /^\/api\/admin\/ai-character-posts\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
-      const post = await one(env, 'SELECT media_key, media_keys FROM ai_character_posts WHERE id=?', params.id);
-      await run(env, 'DELETE FROM ai_character_posts WHERE id=?', params.id);
-      await run(env, 'UPDATE posts SET deleted_at=? WHERE id=?', now(), params.id);
-      await run(env, 'UPDATE comments SET deleted_at=? WHERE post_id=?', now(), params.id);
-      if (post) await Promise.all(keysForPost(post).map((key) => cleanupPhoto(env, key)));
+      const postId = params.id;
+      const post = await one(env, 'SELECT media_key, media_keys, poster_key FROM ai_character_posts WHERE id=?', postId);
+      // Older databases can lack one of the social tables: skip it, but always
+      // remove the post itself and every row that stores this post id.
+      const removeRows = async (sql) => {
+        try {
+          await run(env, sql, postId);
+        } catch { /* Optional table not present in this database. */ }
+      };
+      await removeRows('DELETE FROM ai_character_replies WHERE post_id=?');
+      await removeRows('DELETE FROM comments WHERE post_id=?');
+      await removeRows('DELETE FROM likes WHERE post_id=?');
+      await removeRows('DELETE FROM saves WHERE post_id=?');
+      await removeRows('DELETE FROM notifications WHERE post_id=?');
+      await removeRows('DELETE FROM post_views WHERE post_id=?');
+      await removeRows('DELETE FROM post_tags WHERE post_id=?');
+      await removeRows('DELETE FROM post_media WHERE post_id=?');
+      await removeRows("DELETE FROM ai_moderation_items WHERE content_type IN ('post','reel') AND content_id=?");
+      await removeRows("DELETE FROM platform_reports WHERE content_type IN ('post','reel') AND content_id=?");
+      await removeRows('DELETE FROM posts WHERE id=?');
+      await run(env, 'DELETE FROM ai_character_posts WHERE id=?', postId);
+      if (post) {
+        const keys = [...new Set([...keysForPost(post), ...(post.poster_key ? [post.poster_key] : [])])];
+        await Promise.all(keys.map((key) => cleanupPhoto(env, key)));
+      }
       return json({ ok: true });
     })],
     ['DELETE', /^\/api\/admin\/ai-character-replies\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
@@ -1227,17 +1508,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const maxPages = Math.min(100, Math.max(1, Math.floor(Number(input.maxPages ?? 100)) || 100));
       const first = await serpApiPage(env, username, null);
       const rawProfile = first.profile;
-      const summary = {
-        username: String(rawProfile.username),
-        fullName: rawProfile.full_name ?? null,
-        bio: rawProfile.biography ?? null,
-        externalUrl: rawProfile.external_url ?? null,
-        avatar: rawProfile.serpapi_profile_pic_url || rawProfile.profile_pic_url || null,
-        followers: Number(rawProfile.followers ?? 0),
-        following: Number(rawProfile.following ?? 0),
-        isVerified: Boolean(rawProfile.is_verified),
-        hasReels: Boolean(rawProfile.has_reels),
-      };
+      const summary = instagramProfileSummary(rawProfile);
       let character = null;
       if (typeof input.characterId === 'string' && input.characterId) {
         character = await one(env, 'SELECT id, handle, name, bio, avatar_key, active FROM ai_characters WHERE id=?', input.characterId);
@@ -1269,6 +1540,10 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         } catch { /* The import continues; the profile reports no new avatar. */ }
       }
       await mirrorUser(env, character);
+      // An import connects the character to the same public profile, so the
+      // five-minute cron keeps importing new posts on Esogram automatically.
+      await run(env, `UPDATE ai_characters SET instagram_username=?, instagram_connected_at=COALESCE(instagram_connected_at, ?),
+        instagram_auto_sync=1, instagram_last_error=NULL WHERE id=?`, username, now(), character.id);
       const jobId = id();
       let apifyKey = null;
       let resolverError = null;
@@ -1342,7 +1617,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         try {
           const shortcode = String(raw?.shortcode ?? raw?.shortCode ?? '');
           const normalized = normalizeInstagramPost(raw, apifyByShortcode.get(shortcode), position);
-          outcome = await processInstagramPost(env, character, normalized);
+          outcome = await importInstagramPost(env, character, normalized, now());
         } catch {
           outcome = { status: 'failed', kind: 'post', reason: 'post_import_failed', shortcode: String(raw?.shortcode ?? ''), url: null };
         }
@@ -1373,6 +1648,39 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         JSON.stringify(unavailable), resolverError, lastError, now(), job.id);
       const updated = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', job.id);
       return json({ job: { ...importJobState(updated), done, lastError } });
+    })],
+    ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/instagram$/, asAdmin(async (request, env, params) => {
+      const input = await bodyOf(request);
+      if (input.ownershipConfirmed !== true) {
+        throw invalid('Confirm that you own this profile or have permission to connect its public content.');
+      }
+      const username = instagramUsername(input.profileUrl ?? input.username ?? input.handle);
+      const character = await one(env, 'SELECT id, handle FROM ai_characters WHERE id=?', params.id);
+      if (!character) throw missing();
+      const first = await serpApiPage(env, username, null);
+      const connectedAt = now();
+      await run(env, `UPDATE ai_characters SET instagram_username=?, instagram_connected_at=?, instagram_checked_at=NULL,
+        instagram_last_synced_at=NULL, instagram_last_error=NULL, instagram_auto_sync=1 WHERE id=?`, username, connectedAt, params.id);
+      return json({ ok: true, character: {
+        id: character.id, handle: character.handle, instagram_username: username, instagram_auto_sync: 1,
+        instagram_connected_at: connectedAt, instagram_checked_at: null, instagram_last_synced_at: null, instagram_last_error: null,
+      }, profile: instagramProfileSummary(first.profile) });
+    })],
+    ['DELETE', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/instagram$/, asAdmin(async (_request, env, params) => {
+      const character = await one(env, 'SELECT id FROM ai_characters WHERE id=?', params.id);
+      if (!character) throw missing();
+      await run(env, `UPDATE ai_characters SET instagram_username=NULL, instagram_connected_at=NULL, instagram_checked_at=NULL,
+        instagram_last_synced_at=NULL, instagram_last_error=NULL, instagram_auto_sync=0 WHERE id=?`, params.id);
+      return json({ ok: true });
+    })],
+    ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/instagram\/sync$/, asAdmin(async (_request, env, params) => {
+      const character = await one(env, 'SELECT id, handle, name, bio, instagram_username FROM ai_characters WHERE id=?', params.id);
+      if (!character) throw missing();
+      const result = await syncConnectedAiCharacterInstagram(env, character, now(), HttpError);
+      if (result.alreadyRunning) {
+        throw new HttpError(409, 'instagram_sync_running', 'An Instagram sync is already running for this character.');
+      }
+      return json({ ok: true, ...result });
     })],
   ];
 }

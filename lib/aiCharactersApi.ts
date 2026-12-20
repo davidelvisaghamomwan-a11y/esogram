@@ -3,7 +3,13 @@ import { Platform } from 'react-native';
 import type { PickedMedia } from '@/lib/uploads';
 
 export type AiCharacter = { id: string; handle: string; name: string; bio: string; avatar_url?: string | null };
-export type ManagedAiCharacter = AiCharacter & { active: 0 | 1; post_count?: number };
+export type ManagedAiCharacter = AiCharacter & {
+  active: 0 | 1; post_count?: number;
+  instagram_username?: string | null; instagram_auto_sync?: number | boolean;
+  instagram_connected_at?: string | null; instagram_checked_at?: string | null;
+  instagram_last_synced_at?: string | null; instagram_last_error?: string | null;
+};
+export type InstagramSyncResult = { ok: boolean; characterId: string; username: string; imported: number; skipped: number; failed: number };
 export type AiCharacterReply = {
   id: string; post_id: string; character_id: string; body: string; created_at: string;
   author_name: string; author_handle?: string; author_avatar_url?: string | null;
@@ -85,6 +91,16 @@ export const aiCharacters = {
     ),
   instagramImportStep: (jobId: string) =>
     write<{ job: InstagramImportJob }>(`${adminPath}/import-instagram/${encodeURIComponent(jobId)}/step`, 'POST', {}, 120000),
+  /** Connect a character to a public Instagram profile for automatic new-post import. */
+  connectInstagram: (character: string, profileUrl: string, ownershipConfirmed: boolean) =>
+    write<{ ok: boolean; character: ManagedAiCharacter; profile: InstagramImportProfile }>(
+      `${adminPath}/${encodeURIComponent(character)}/instagram`, 'POST', { profileUrl, ownershipConfirmed }, 60000
+    ),
+  disconnectInstagram: (character: string) =>
+    write<{ ok: boolean }>(`${adminPath}/${encodeURIComponent(character)}/instagram`, 'DELETE'),
+  /** Check the connected profile now and import its new public posts. */
+  syncInstagram: (character: string) =>
+    write<InstagramSyncResult>(`${adminPath}/${encodeURIComponent(character)}/instagram/sync`, 'POST', {}, 180000),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
   remove: (character: string) => write<{ ok: boolean; deleted: string }>(`${adminPath}/${encodeURIComponent(character)}`, 'DELETE'),
   publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string) =>

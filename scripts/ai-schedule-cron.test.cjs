@@ -12,18 +12,24 @@ function find(node) {
 }
 find(file);
 assert.ok(method);
-function handler(setup, archive, publish, social) {
-  return new Function('ensureSchema', 'archiveExpiredStories', 'publishDueAiCharacterPosts', 'runAiCharacterSocialActivity', 'openaiText', `return ({ ${method} }).scheduled;`)(setup, archive, publish, social, () => {});
+function handler(setup, archive, publish, social, sync, stories) {
+  return new Function('ensureSchema', 'archiveExpiredStories', 'publishDueAiCharacterPosts', 'runAiCharacterSocialActivity', 'syncConnectedAiCharacters', 'refreshAiCharacterStories', 'openaiText', 'HttpError', `return ({ ${method} }).scheduled;`)(setup, archive, publish, social, sync, stories, () => {}, class HttpError extends Error {});
 }
 test('the five-minute cron runs every job even if one fails', async () => {
   assert.match(fs.readFileSync('worker/wrangler.toml', 'utf8'), /crons\s*=\s*\["\*\/5 \* \* \* \*"\]/);
-  for (const failed of ['none', 'archive', 'character', 'social']) {
+  const jobs = {
+    archive: 'archiveExpiredStories',
+    character: 'publishDueAiCharacterPosts',
+    social: 'runAiCharacterSocialActivity',
+    sync: 'syncConnectedAiCharacters',
+    stories: 'refreshAiCharacterStories',
+  };
+  for (const failed of ['none', ...Object.keys(jobs)]) {
     const calls = [];
-    const run = handler(async () => calls.push('schema'), async () => { calls.push('archive'); if (failed === 'archive') throw Error('archive failed'); },
-      async () => { calls.push('character'); if (failed === 'character') throw Error('character failed'); },
-      async () => { calls.push('social'); if (failed === 'social') throw Error('social failed'); });
+    const job = (name) => async () => { calls.push(name); if (failed === name) throw Error(`${failed} failed`); };
+    const run = handler(job('schema'), job('archive'), job('character'), job('social'), job('sync'), job('stories'));
     if (failed === 'none') await run({}, {});
     else await assert.rejects(() => run({}, {}), new RegExp(`${failed} failed`));
-    assert.deepEqual(calls, ['schema', 'archive', 'character', 'social']);
+    assert.deepEqual(calls, ['schema', 'archive', 'character', 'social', 'sync', 'stories']);
   }
 });

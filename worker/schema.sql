@@ -911,7 +911,14 @@ CREATE TABLE IF NOT EXISTS live_trivia_votes (
 -- AI Characters: separate from the authenticated users and home feed.
 CREATE TABLE IF NOT EXISTS ai_characters (
     id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
-    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
+    instagram_username TEXT, instagram_connected_at TEXT, instagram_checked_at TEXT, instagram_last_synced_at TEXT,
+    instagram_last_error TEXT, instagram_auto_sync INTEGER NOT NULL DEFAULT 1, story_post_id TEXT,
+    instagram_sync_lock TEXT, instagram_sync_lock_until TEXT
+  );
+CREATE TABLE IF NOT EXISTS ai_character_instagram_seen (
+    character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE, shortcode TEXT NOT NULL,
+    status TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (character_id, shortcode)
   );
 CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),

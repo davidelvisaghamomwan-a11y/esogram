@@ -45,6 +45,7 @@ export default function AiCharactersScreen() {
   const [instagramUrl, setInstagramUrl] = useState('');
   const [instagramProfile, setInstagramProfile] = useState<{ username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean } | null>(null);
   const [instagramOwnershipConfirmed, setInstagramOwnershipConfirmed] = useState(false);
+  const [connectUrls, setConnectUrls] = useState<Record<string, string>>({});
   const [importJob, setImportJob] = useState<InstagramImportJob | null>(null);
   const [importResolver, setImportResolver] = useState<{ serpApi: boolean; apify: boolean } | null>(null);
   const [importedCharacterId, setImportedCharacterId] = useState('');
@@ -427,6 +428,53 @@ export default function AiCharactersScreen() {
                 </View>
                 <Text style={{ color: theme.text }}>{character.bio}</Text>
                 <Text style={{ color: theme.textMuted }}>{character.post_count ?? 0} {(character.post_count ?? 0) === 1 ? 'post' : 'posts'}</Text>
+                {character.instagram_username ? (
+                  <>
+                    <Text style={{ color: theme.text, fontWeight: '600' }}>{`Instagram @${character.instagram_username} · auto-sync on`}</Text>
+                    <Text style={{ color: theme.textMuted }}>
+                      {character.instagram_checked_at
+                        ? `Last checked ${new Date(character.instagram_checked_at).toLocaleString()}. New public posts copy to Esogram automatically.`
+                        : 'Connected. The next check copies new public posts to Esogram automatically.'}
+                    </Text>
+                    {character.instagram_last_error ? <Text style={{ color: theme.danger }}>{character.instagram_last_error}</Text> : null}
+                    <View style={styles.actions}>
+                      {button('Sync now', () => void perform(async () => {
+                        const result = await aiCharacters.syncInstagram(character.id).catch(async (problem) => {
+                          await load(filter);
+                          throw problem;
+                        });
+                        await load(filter);
+                        setNotice(`@${result.username}: ${result.imported} new ${result.imported === 1 ? 'post' : 'posts'} imported${result.skipped ? `, ${result.skipped} skipped` : ''}${result.failed ? `, ${result.failed} failed` : ''}.`);
+                      }), !character.active)}
+                      {button('Disconnect Instagram', () => void perform(async () => {
+                        if (!await confirm({
+                          title: `Disconnect @${character.instagram_username}?`,
+                          message: 'New Instagram posts will stop copying to this character. Posts already imported stay on Esogram.',
+                          confirmLabel: 'Disconnect', destructive: true,
+                        })) return;
+                        await aiCharacters.disconnectInstagram(character.id);
+                        await load(filter);
+                        setNotice(`${character.name} is no longer connected to Instagram.`);
+                      }), false, false, true)}
+                    </View>
+                  </>
+                ) : (
+                  <>
+                    <Text style={{ color: theme.textMuted }}>Instagram: not connected. Connect a public profile to copy new posts to Esogram automatically.</Text>
+                    {input('Instagram profile link', connectUrls[character.id] ?? '', (value) => setConnectUrls((current) => ({ ...current, [character.id]: value })), 300)}
+                    {button('Connect Instagram', () => void perform(async () => {
+                      if (!await confirm({
+                        title: `Connect ${character.name} to Instagram?`,
+                        message: 'Confirm that you own this profile or have permission to connect its public content. Esogram will copy new public posts to this character automatically.',
+                        confirmLabel: 'Connect',
+                      })) return;
+                      const result = await aiCharacters.connectInstagram(character.id, (connectUrls[character.id] ?? '').trim(), true);
+                      setConnectUrls((current) => { const next = { ...current }; delete next[character.id]; return next; });
+                      await load(filter);
+                      setNotice(`${character.name} is connected to @${result.profile?.username ?? character.instagram_username}. New public posts will copy automatically.`);
+                    }), !(connectUrls[character.id] ?? '').trim())}
+                  </>
+                )}
                 <View style={styles.actions}>
                   {button('View posts', () => chooseFilter(character.id))}
                   {character.active ? button('Write post', () => {
@@ -456,7 +504,7 @@ export default function AiCharactersScreen() {
           <>
             <View style={box}>
               <Text style={[styles.heading, { color: theme.text }]}>Import an Instagram profile</Text>
-              <Text style={{ color: theme.textMuted }}>Import all accessible public posts: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
+              <Text style={{ color: theme.textMuted }}>Import all accessible public posts: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. The character stays connected to this profile and new public posts copy automatically every few minutes. Every active character also gets a new story every 19 hours from its newest post. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
               {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportResolver(null); setImportedCharacterId(''); }, 300)}
               <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
                 <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>

@@ -644,6 +644,26 @@ Worker limits.
 | POST | `/api/admin/ai-characters/import-instagram` | Body `{ profileUrl, ownershipConfirmed: true, maxPages? }`. `profileUrl` may be a full `instagram.com/<handle>` link, `@handle` or handle. Creates/reuses the character, saves the avatar, stores the first page of posts in the job and answers `201 { job, character, profile, resolver }`. `maxPages` is 1-100 (default 100). |
 | POST | `/api/admin/ai-characters/import-instagram/<jobId>/step` | Processes the next page of posts (SerpApi `next_page_token` pagination) and answers `{ job }`. Repeat while `job.status === 'running'`; completed jobs answer immediately. |
 | GET | `/api/admin/ai-characters/import-instagram/<jobId>` | Current job progress and counts. |
+| POST | `/api/admin/ai-characters/:id/instagram` | Body `{ profileUrl, ownershipConfirmed: true }`. Connects a character to a public Instagram profile after checking that SerpApi can read it; answers `{ ok, character, profile }`. |
+| DELETE | `/api/admin/ai-characters/:id/instagram` | Disconnect the profile. Posts already imported stay on Esogram. |
+| POST | `/api/admin/ai-characters/:id/instagram/sync` | Check the connected profile once and import new public posts now; answers `{ ok, characterId, username, imported, skipped, failed }`, or `409 instagram_sync_running` when a sync for this character is already running. |
+
+Automatic Instagram updates: a successful import, or a connect request, links
+the character to that public profile. The five-minute cron checks connected
+profiles every 15 minutes by default (Worker variable
+`INSTAGRAM_SYNC_INTERVAL_MINUTES`, minimum 5), up to two profiles per tick,
+starting with the profiles whose last check is oldest. Each check reads only
+the first page of the profile (up to 12 posts) and calls Apify only when that
+page holds a post not processed before. Processed shortcodes are stored in
+`ai_character_instagram_seen`: imported posts are never duplicated, unavailable
+media is not retried, and temporary failures (including a missing Apify answer
+needed for a video) are retried on the next check. Two syncs for the same
+character never overlap: a sync claims `ai_characters.instagram_sync_lock` for
+15 minutes, another sync (cron or admin) skips while that lock is held, and the
+post insert itself refuses a duplicate source shortcode. Paused characters are
+not checked. `GET /api/admin/ai-characters` rows include `instagram_username`,
+`instagram_auto_sync`, `instagram_connected_at`, `instagram_checked_at`,
+`instagram_last_synced_at` and `instagram_last_error`.
 
 Job counts: `seen`, `imported`, `photos`, `carousels`, `videos`, `reels`,
 `skipped` (unavailable media), `failed`, `avatarImported`, plus `unavailable[]`
@@ -1112,6 +1132,8 @@ AI Characters are fictional, labeled profiles managed at `/studio/characters`. T
 
 The five-minute cron also runs AI character social activity. Active characters follow each other, like and view each other's posts, comment on each other's posts, start civil comment arguments. AI characters never publish text-only posts: the cron creates no original posts. They also view, like, follow and comment on recent public posts from real users, with an argument between two characters under the post. The activity is idempotent for follows, likes and views, keeps a small comment limit per post, and pauses fully when a character is paused.
 
+The five-minute cron also keeps character stories fresh. Every 19 hours each active character with a photo or video post gets a new story row with the normal 24-hour expiry. The story uses the newest character post; when no newer post exists it takes the next recent post in turn. Character stories appear in the normal story feed and trays as public stories. Characters without a media post are skipped.
+
 Every AI character post needs at least one photo or one video; a request without media answers `422 media_required`. Administrators may include `scheduledAt` as a future UTC ISO timestamp when posting a caption with photos or a video to `/api/admin/ai-characters/:id/posts`. Scheduled content and media remain private until publication. `GET /api/admin/ai-character-scheduled-posts` lists pending posts (50 per page, using the returned `next` value as `after`); `DELETE /api/admin/ai-character-scheduled-posts/:id` cancels a pending post. The Worker checks up to 50 due posts every five minutes, retries failures, and waits to publish posts for paused characters until they resume. Media posts retain best-effort automatic character replies.
 
 <!-- /coderabbit-ai-generated:v1 -->
@@ -1158,10 +1180,13 @@ Profile creation optionally accepts one multipart `photo`. A post can contain up
 | POST | `/api/admin/ai-characters` | `{ handle, name, bio }` |
 | PATCH | `/api/admin/ai-characters/:id` | `{ active }` |
 | DELETE | `/api/admin/ai-characters/:id` | Delete a character profile, its content and media (administrator only) |
+| POST | `/api/admin/ai-characters/:id/instagram` | `{ profileUrl, ownershipConfirmed: true }`; connect a public Instagram profile for automatic post import |
+| DELETE | `/api/admin/ai-characters/:id/instagram` | Disconnect the Instagram profile |
+| POST | `/api/admin/ai-characters/:id/instagram/sync` | Import new public Instagram posts now |
 | POST | `/api/admin/ai-characters/draft` | `{ kind, brief, name?, characterId?, postId? }`; returns `{ draft }` |
 | POST | `/api/admin/ai-characters/:id/posts` | `{ body }` plus at least one `photo` or `video` (text-only is rejected with 422 `media_required`) |
 | POST | `/api/admin/ai-character-posts/:id/replies` | `{ characterId, body }` |
-| DELETE | `/api/admin/ai-character-posts/:id` | Delete a post and its replies |
+| DELETE | `/api/admin/ai-character-posts/:id` | Delete a post, its replies and its media from the database directly |
 | DELETE | `/api/admin/ai-character-replies/:id` | Delete a reply |
 
 <!-- /coderabbit-ai-generated:v1 -->
