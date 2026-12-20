@@ -137,6 +137,11 @@ class InMobiNativeAdView(context: Context, appContext: AppContext) : ExpoView(co
   val onAdImpression by EventDispatcher()
   val onAdClicked by EventDispatcher()
 
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    maybeLoad()
+  }
+
   override fun onDetachedFromWindow() {
     nativeAd?.destroy()
     nativeAd = null
