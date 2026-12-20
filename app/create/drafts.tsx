@@ -18,6 +18,10 @@ import { Empty, ListRow, Sheet } from '@/components/profile/ui';
 import { generateCreateLink } from '@/utils/deepLink';
 import { go, goBack } from '@/utils/navigation';
 
+import { resumeSharedEditorDraft } from '@/src/navigation/createFlow';
+import { loadSharedEditorDraft } from '@/src/screens/TikTokStyleEditor/editorDraft';
+import { useProfileStore } from '@/store/profileStore';
+
 export default function DraftsScreen() {
   const theme = useTheme();
   const { width, gutter } = useLayout();
@@ -51,6 +55,12 @@ export default function DraftsScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <CreateHeader title="Drafts" onBack={() => goBack('/profile')} />
 
+      <ListRow title="Resume editor draft" icon="create-outline" onPress={() => {
+        void loadSharedEditorDraft(useProfileStore.getState().me).then((draft) => {
+          if (draft) resumeSharedEditorDraft(draft);
+          else Alert.alert('No editor draft', 'Save a draft when leaving the editor.');
+        });
+      }} />
       {drafts.length === 0 ? (
         <View style={styles.emptyWrap}>
           <Empty text="No drafts yet" />

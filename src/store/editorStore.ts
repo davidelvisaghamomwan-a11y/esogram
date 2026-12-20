@@ -112,7 +112,7 @@ export function sourceAtTimeline(
   return { index, source: clip.start + Math.max(0, time - start) * speed };
 }
 
-export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background'>;
+export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background' | 'align' | 'appearance'>;
 
 export type OverlayTransformPatch = { x?: number; y?: number; scale?: number; rotation?: number };
 
@@ -174,9 +174,10 @@ export type EditorState = {
   duplicateClip: (index: number) => boolean;
   reorderClip: (from: number, to: number) => void;
   appendVideos: (assets: MediaAsset[]) => void;
+  appendMedia: (assets: MediaAsset[]) => void;
   discardClip: (index: number) => boolean;
   replaceClip: (index: number, uri: string, type: MediaAsset['type'], sourceDuration: number) => void;
-  addText: (input: TextInput) => string;
+  addText: (input: TextInput, span?: 'slide') => string;
   updateText: (id: string, patch: Partial<TextInput>) => void;
   moveText: (id: string, x: number, y: number) => void;
   setOverlayTransform: (kind: 'text' | 'sticker', id: string, patch: OverlayTransformPatch) => void;
@@ -509,13 +510,19 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     });
   },
 
-  appendVideos: (assets) => {
+  appendVideos: (assets) => get().appendMedia(assets.filter((asset) => asset.type === 'video')),
+
+  appendMedia: (assets) => {
     const state = get();
-    const selected = assets.filter((asset) => asset.type === 'video' && Number.isFinite(asset.duration) && asset.duration > 0);
+    // Each supported export takes either a video timeline or a photo carousel.
+    const type = state.clips[0]?.type ?? assets[0]?.type;
+    const selected = assets.filter((asset) => asset.type === type &&
+      (asset.type === 'photo' || (Number.isFinite(asset.duration) && asset.duration > 0)));
     const added = selected.slice(0, Math.max(0, 20 - state.clips.length)).map(makeClip);
     if (!added.length) return;
     const index = state.clips.length;
     set({
+      selectedAssets: [...state.selectedAssets, ...selected.slice(0, added.length)],
       clips: [...state.clips, ...added],
       currentClip: index,
       trimStart: added[0].start,
@@ -531,8 +538,19 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     const clips = state.clips.filter((_, itemIndex) => itemIndex !== index);
     const active = Math.min(index, clips.length - 1);
     const clip = clips[active];
+    const deletedStart = timelineStartOf(state.clips, index, state.speed);
+    const deletedDuration = clipOutputDuration(state.clips[index], state.speed);
+    const remapTime = (time: number) => time - clamp(time - deletedStart, 0, deletedDuration);
+    const remap = <T extends { start: number; end: number }>(items: T[]): T[] => items.map((item) => ({
+      ...item,
+      start: remapTime(item.start),
+      end: remapTime(item.end),
+    })).filter((item) => item.end - item.start > 0.001);
     set({
       clips,
+      texts: remap(state.texts),
+      stickers: remap(state.stickers),
+      captions: remap(state.captions),
       currentClip: active,
       trimStart: clip.start,
       trimEnd: clip.end,
@@ -563,11 +581,15 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     set(next);
   },
 
-  addText: (input) => {
+  addText: (input, span) => {
     const state = get();
     const id = nextId('text');
     const total = timelineDuration(state.clips, state.speed);
-    const slide = photoSlideSpan(state.clips, state.currentClip, state.speed);
+    const active = state.clips[state.currentClip];
+    const clipStart = timelineStartOf(state.clips, state.currentClip, state.speed);
+    const slide = span === 'slide' && active
+      ? { start: clipStart, end: clipStart + clipOutputDuration(active, state.speed) }
+      : photoSlideSpan(state.clips, state.currentClip, state.speed);
     const start = slide ? slide.start : Math.min(state.playhead, Math.max(0, total - 0.5));
     const end = slide ? slide.end : clamp(start + 3, start + 0.5, Math.max(total, start + 0.5));
     set({

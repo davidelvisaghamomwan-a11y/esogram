@@ -12,6 +12,7 @@
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { router, type Href } from 'expo-router';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import type { SharedEditorDraft } from '@/src/screens/TikTokStyleEditor/editorDraft';
 import { goToPostCrop } from './PostFlow';
 import type { RootStackParamList } from './types';
 import type { CreateMode, CreateType, MediaAsset } from '../types/create';
@@ -20,6 +21,7 @@ export type StoryAudience = 'EVERYONE' | 'CLOSE_FRIENDS';
 
 export type EditorHandoff = {
   assets?: MediaAsset[];
+  draft?: SharedEditorDraft;
   type?: CreateType;
   speed?: number;
   /** True when the Create picker opened in Story mode. */
@@ -120,6 +122,22 @@ export function openCreateStoryFlow(
   };
   if (options.replace) router.replace('/create-flow/editor' as Href);
   else router.push('/create-flow/editor' as Href);
+}
+
+/** A saved shared-editor project resumes on the same route as new media. */
+export function resumeSharedEditorDraft(draft: SharedEditorDraft): void {
+  if (!guardRestrictedAction('post')) return;
+  editorHandoff = {
+    draft,
+    assets: draft.clips.map((clip) => ({
+      id: clip.id, uri: clip.uri, type: clip.type, duration: clip.sourceDuration,
+      width: clip.width ?? 0, height: clip.height ?? 0, trim: { start: clip.start, end: clip.end },
+    })),
+    storyMode: draft.storyMode,
+    speed: draft.speed,
+    audience: draft.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
+  };
+  router.push('/create-flow/editor' as Href);
 }
 
 function toRecord(params: unknown): Record<string, unknown> {

@@ -18,10 +18,14 @@ import type { StickerOverlay, TextFont, TextOverlay } from '@/src/types/create';
 export const TRASH_ZONE_HEIGHT = 160;
 const TRASH_HALF_WIDTH = 70;
 
-function fontStyle(font: TextFont): TextStyle {
+export function fontStyle(font: TextFont): TextStyle {
   if (font === 'Classic') {
     return { fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }), fontWeight: '600' };
   }
+  if (font === 'Elegance') return { fontFamily: Platform.select({ ios: 'Georgia', android: 'serif', default: 'Georgia' }), fontStyle: 'italic' };
+  if (font === 'Neon') return { fontWeight: '800', letterSpacing: 1.6 };
+  if (font === 'Retro') return { fontFamily: Platform.select({ ios: 'Courier', android: 'monospace', default: 'monospace' }), fontWeight: '800', fontStyle: 'italic' };
+  if (font === 'Comic') return { fontFamily: Platform.select({ ios: 'Chalkboard SE', android: 'casual', default: 'cursive' }), fontWeight: '700' };
   if (font === 'Bold') return { fontWeight: '900' };
   if (font === 'Typewriter') {
     return { fontFamily: Platform.select({ ios: 'Courier', android: 'monospace' }), fontWeight: '700' };
@@ -33,10 +37,16 @@ export function textOverlayStyle(item: TextOverlay): TextStyle {
   return {
     color: item.color,
     fontSize: 22,
+    textAlign: item.align ?? 'center',
     ...fontStyle(item.font),
     ...(item.background
       ? { backgroundColor: 'rgba(0,0,0,0.62)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, overflow: 'hidden' }
       : { textShadowColor: 'rgba(0,0,0,0.85)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 }),
+    ...(item.appearance === 'glow'
+      ? { textShadowColor: item.color, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 8 }
+      : item.appearance === 'outline'
+        ? { textShadowColor: item.color === '#000000' ? '#FFFFFF' : '#000000', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 1 }
+        : {}),
   };
 }
 
