@@ -392,6 +392,15 @@ CREATE TABLE IF NOT EXISTS support_reports (
 );
 CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS support_report_replies (
+  id TEXT PRIMARY KEY,
+  report_id TEXT NOT NULL,
+  moderator_id TEXT NOT NULL,
+  message TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_support_report_replies_ticket ON support_report_replies (report_id, created_at ASC);
+
 CREATE TABLE IF NOT EXISTS follow_requests (
   requester_id TEXT NOT NULL,
   target_id TEXT NOT NULL,
