@@ -557,6 +557,20 @@ CREATE TABLE IF NOT EXISTS creator_payout_accounts (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_creator_payout_accounts_stripe ON creator_payout_accounts (stripe_account_id);
+CREATE TABLE IF NOT EXISTS creator_earnings (
+  id TEXT PRIMARY KEY, creator_id TEXT NOT NULL, gift_send_id TEXT NOT NULL UNIQUE,
+  post_id TEXT NOT NULL, coins INTEGER NOT NULL, gross_usd_cents INTEGER NOT NULL,
+  creator_usd_cents INTEGER NOT NULL, platform_fee_usd_cents INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', available_at TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_creator_earnings_creator_status ON creator_earnings(creator_id,status,available_at);
+CREATE TABLE IF NOT EXISTS creator_payouts (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, amount_usd_cents INTEGER NOT NULL,
+  transfer_amount INTEGER NOT NULL, currency TEXT NOT NULL, fx_rate REAL NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'pending', idempotency_key TEXT NOT NULL UNIQUE,
+  stripe_transfer_id TEXT UNIQUE, failure_code TEXT, created_at TEXT NOT NULL, completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_creator_payouts_user ON creator_payouts(user_id,created_at DESC);
 
 -- Stripe test-mode web coin purchases. Native iOS/Android purchases use store billing.
 CREATE TABLE IF NOT EXISTS coin_purchases (
