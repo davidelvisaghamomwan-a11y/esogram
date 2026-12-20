@@ -312,12 +312,13 @@ Details the Worker must honour:
 Only gifts sent to video posts/Reels create cash earnings. The conversion is 1 purchased coin = $0.01;
 the creator receives 70% of the purchased-coin portion and Esogram retains 30%. Bonus/legacy
 coins are spent first and do not create cash earnings. AdMob reward points are isolated from
-gift coins and cannot be transferred. Earnings remain pending for 7 days, then
+gift coins and cannot be transferred. Legacy `user_coins` balances are moved once into the non-transferable reward-points wallet
+on first sync, so old AdMob rewards cannot become cashable. Earnings remain pending for 7 days, then
 become available. The minimum withdrawal is $10.00. AdMob reward points and AI credits are
 separate and never enter the creator ledger. A successful transfer moves funds to the creator's
 Stripe balance; the connected account's Stripe payout schedule controls bank delivery.
 
-D1 tables: `creator_earnings`, `creator_payouts`, `creator_payout_accounts`. USD is the
+D1 tables: `creator_earnings`, `creator_payouts`, `creator_payout_accounts`, `coin_wallet_migrations`. USD is the
 ledger currency. For an EUR-default connected account, set Worker secret
 `CREATOR_EUR_PER_USD` to the current USD-to-EUR conversion rate; other payout currencies are
 not enabled. Stripe transfers require a live or test `STRIPE_SECRET_KEY`, a verified
@@ -419,7 +420,7 @@ Worker configuration: `STRIPE_PREMIUM_MONTHLY_PRICE_ID`, `STRIPE_PREMIUM_YEARLY_
 
 <!-- coderabbit-ai-generated-section:v1:8e213b18d75a803ec5cc7ee02ac1474690429dbd54198764df2b680cc061e6f6 -->
 
-| Creator withdrawals | — | Disabled. Gift earnings are shown in coins. Stripe Connect test onboarding in Creator Studio does not pay out earnings. |
+| Creator withdrawals | — | See the Creator Studio, Reel earnings and Stripe Connect payouts section above. |
 
 <!-- /coderabbit-ai-generated:v1 -->
 | GET | `/api/gifts/settings` | `{ allow, showBadge, notify }` |
