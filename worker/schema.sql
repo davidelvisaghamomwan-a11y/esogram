@@ -763,6 +763,22 @@ CREATE TABLE IF NOT EXISTS ad_rewards (
   reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL, day TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ad_rewards_user_day ON ad_rewards(user_id, day);
+CREATE TABLE IF NOT EXISTS user_reward_coins (
+  user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0,
+  total_earned INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ad_reward_sessions (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, reward_type TEXT NOT NULL,
+  reward_amount INTEGER NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', expires_at TEXT NOT NULL,
+  ssv_transaction_id TEXT UNIQUE, created_at TEXT NOT NULL, completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ad_reward_sessions_user ON ad_reward_sessions(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS admob_ssv_events (
+  transaction_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL,
+  user_id TEXT NOT NULL, reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL,
+  timestamp_ms TEXT NOT NULL, processed_at TEXT, created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS admob_reports (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL,
   reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL
