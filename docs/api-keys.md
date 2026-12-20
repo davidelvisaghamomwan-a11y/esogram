@@ -87,7 +87,8 @@ Never put a Worker secret in the app: the bundle is public.
 | `BREVO_API_KEY` | Email codes and email reports | Email is off |
 | `RESEND_API_KEY` | Resend transactional email: verification codes, Contact Us alerts and user receipts | Worker email is off |
 | `MAIL_FROM` | Verified sender address on `esogram.com` used by Resend | Email is off even with a provider key |
-| `MAIL_FROM_NAME` | The sender name (defaults to Esogram Support for support mail) | The default name is used |\n| `RESEND_WEBHOOK_SECRET` | Verifies Resend delivery, bounce, failure and complaint events at `/api/webhooks/resend` | Email sends still work, but D1 delivery states are not updated |
+| `MAIL_FROM_NAME` | The sender name (defaults to Esogram Support for support mail) | The default name is used |
+| `RESEND_WEBHOOK_SECRET` | Verifies Resend delivery, bounce, failure and complaint events at `/api/webhooks/resend` | Email sends still work, but D1 delivery states are not updated |
 | `GOOGLE_TRANSLATE_API_KEY` | Text and UI translation (comments, captions, live text and on-demand app strings) | Translation answers `503` |
 | `DEEPGRAM_API_KEY` | Live speech transcription and live audio translation | Live translation answers `503` |
 | `ADMOB_PUBLISHER_ID` | AdMob network revenue in the creator report | The report says AdMob is not connected |
