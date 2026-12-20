@@ -1496,6 +1496,7 @@ export type CreatorEarnings = {
   hold_days: number;
   earnings: Array<{
     id: string;
+    gift_send_id: string;
     post_id: string;
     coins: number;
     gross_usd_cents: number;
