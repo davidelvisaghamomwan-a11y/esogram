@@ -14,7 +14,6 @@ import { router, type Href } from 'expo-router';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import type { SharedEditorDraft } from '@/src/screens/TikTokStyleEditor/editorDraft';
 import type { EditorTemplateChoice } from '@/src/screens/TikTokStyleEditor/templateApi';
-import { goToPostCrop } from './PostFlow';
 import type { RootStackParamList } from './types';
 import type { CreateMode, CreateType, MediaAsset } from '../types/create';
 
@@ -126,9 +125,21 @@ export function openCreateStoryFlow(
   else router.push('/create-flow/editor' as Href);
 }
 
+/** Open picked Post photos in the same editor as Stories and Reels. */
+export function openCreatePostEditor(assets: MediaAsset[], options: { replace?: boolean } = {}): boolean {
+  if (!assets.length || !guardRestrictedAction('post')) return false;
+  editorHandoff = {
+    assets, type: assets[0].type === 'video' ? 'reel' : 'post',
+    storyMode: false, audience: 'EVERYONE', audio: createAudioPreset,
+  };
+  if (options.replace) router.replace('/create-flow/editor' as Href);
+  else router.push('/create-flow/editor' as Href);
+  return true;
+}
+
 /** A saved shared-editor project resumes on the same route as new media. */
-export function resumeSharedEditorDraft(draft: SharedEditorDraft): void {
-  if (!guardRestrictedAction('post')) return;
+export function resumeSharedEditorDraft(draft: SharedEditorDraft, options: { replace?: boolean } = {}): boolean {
+  if (!guardRestrictedAction('post')) return false;
   editorHandoff = {
     draft,
     assets: draft.clips.map((clip) => ({
@@ -139,7 +150,9 @@ export function resumeSharedEditorDraft(draft: SharedEditorDraft): void {
     speed: draft.speed,
     audience: draft.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
   };
-  router.push('/create-flow/editor' as Href);
+  if (options.replace) router.replace('/create-flow/editor' as Href);
+  else router.push('/create-flow/editor' as Href);
+  return true;
 }
 
 function toRecord(params: unknown): Record<string, unknown> {
@@ -157,24 +170,13 @@ function routeTo(name: string, params: unknown, replace: boolean): void {
   }
   if (name === 'Editor') {
     const assets = Array.isArray(record.assets) ? (record.assets as MediaAsset[]) : [];
-    const videos = assets.filter((asset) => asset.type === 'video');
     const storyMode = record.storyMode === true || record.type === 'story';
-    // `direct` opens the editor with photos too (the camera and Story canvas
-    // flows), instead of sending them to the separate crop page.
-    const direct = record.direct === true || storyMode || Boolean(createAudioPreset?.template);
-    if (assets.length && !videos.length && !direct) {
-      const photos = assets.map(({ uri, width, height, filename, creationTime }) => ({
-        uri, width, height, filename, createdAt: creationTime ?? Date.now(),
-      }));
-      goToPostCrop(photos[0], photos, replace);
-      return;
-    }
     const recordAudio = record.audio && typeof record.audio === 'object'
       ? (record.audio as CreateAudioPreset)
       : null;
     editorHandoff = {
-      assets: direct ? assets : videos.length ? videos : undefined,
-      type: direct && record.type === 'post' ? 'post' : 'reel',
+      assets,
+      type: assets[0]?.type === 'photo' ? 'post' : 'reel',
       speed: typeof record.speed === 'number' ? record.speed : undefined,
       storyMode,
       audience: record.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',

@@ -76,9 +76,8 @@ import { useMediaPickerStore } from '@/store/mediaPickerStore';
 import { useStoryStore } from '@/store/storyStore';
 import { go, goBack } from '@/utils/navigation';
 import { clearReelDraft, updateReelDraft } from '@/src/navigation/reelDraft';
-import { goToPostCrop } from '@/src/navigation/PostFlow';
 import { editorHrefFor } from '@/utils/mediaPickerDeepLink';
-import { openCreateStoryFlow } from '@/src/navigation/createFlow';
+import { openCreatePostEditor, openCreateStoryFlow } from '@/src/navigation/createFlow';
 import type { MediaAsset } from '@/src/types/create';
 
 type Props = { kind: PickerKind };
@@ -87,10 +86,10 @@ type Props = { kind: PickerKind };
 const PAGE_SIZE = 120;
 
 function openSelectedPhotos(assets: PickerAsset[]) {
-  const photos = assets.map(({ uri, width, height, creationTime, fileName, mimeType, fileSize }) => ({
-    uri, width, height, createdAt: creationTime ?? Date.now(), filename: fileName, mimeType, fileSize,
-  }));
-  if (photos.length) goToPostCrop(photos[0], photos);
+  openCreatePostEditor(assets.map((asset) => ({
+    id: asset.id, uri: asset.uri, type: 'photo', width: asset.width, height: asset.height,
+    duration: 0, filename: asset.fileName, creationTime: asset.creationTime,
+  })));
 }
 
 /** Maps an expo-media-library asset to the type the picker uses. */
