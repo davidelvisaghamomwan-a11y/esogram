@@ -312,7 +312,9 @@ Details the Worker must honour:
 Only gifts sent to video posts/Reels create cash earnings. The conversion is 1 purchased coin = $0.01;
 the creator receives 70% of the purchased-coin portion and Esogram retains 30%. Bonus/legacy
 coins are spent first and do not create cash earnings. AdMob reward points are isolated from
-gift coins and cannot be transferred. Legacy `user_coins` balances are moved once into the non-transferable reward-points wallet
+gift coins and cannot be transferred. Paid coin wallets, creator earnings, payout reservations and connected accounts are isolated
+between Stripe test and live modes. Existing `live_wallets` balances migrate to the test wallet,
+so test purchases can never become live cash earnings. Legacy `user_coins` balances are moved once into the non-transferable reward-points wallet
 on first sync, so old AdMob rewards cannot become cashable. Earnings remain pending for 7 days, then
 become available. The minimum withdrawal is $10.00. AdMob reward points and AI credits are
 separate and never enter the creator ledger. A successful transfer moves funds to the creator's
