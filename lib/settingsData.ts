@@ -254,6 +254,14 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         keywords: 'support report problem contact',
       },
       {
+        key: 'contact-us',
+        title: 'Contact Us',
+        subtitle: 'Message the Esogram support team',
+        icon: 'mail-outline',
+        path: '/settings/contact',
+        keywords: 'support email customer service get in touch message',
+      },
+      {
         key: 'safety',
         title: 'Safety Center',
         subtitle: 'Blocked lists, hidden words and who can reach you',
