@@ -89,7 +89,7 @@ export async function creatorEarningsSummary(request, env, user) {
       THEN amount_cents ELSE 0 END), 0) AS available_minor,
     COALESCE(SUM(CASE WHEN entry_type = 'earning' THEN amount_cents ELSE 0 END), 0) AS lifetime_earned_minor
     FROM creator_cash_ledger WHERE creator_id = ? GROUP BY currency ORDER BY currency`).bind(user.id).all();
-  const recent = await env.DB.prepare(`SELECT id, amount_cents, currency, entry_type, source_type, status, created_at
+  const recent = await env.DB.prepare(`SELECT id, amount_cents AS amount_minor, currency, entry_type, source_type, status, created_at
     FROM creator_cash_ledger WHERE creator_id = ? ORDER BY created_at DESC LIMIT 50`).bind(user.id).all();
   const currencies = (balances.results || []).map((row) => ({
     currency: String(row.currency || 'eur').toLowerCase(),
@@ -102,7 +102,7 @@ export async function creatorEarningsSummary(request, env, user) {
   const withdrawalsEnabled = String(env.STRIPE_CONNECT_MODE || 'test').toLowerCase() === 'live' &&
     env.CREATOR_LIVE_PAYOUTS_ENABLED === 'true' && Number(payoutAccount?.payouts_enabled || 0) === 1;
   return json({
-    currency: 'eur',
+    currency: currencies.length === 1 ? currencies[0].currency : 'multi',
     available_cents: eur?.available_minor || 0,
     lifetime_earned_cents: eur?.lifetime_earned_minor || 0,
     balances: currencies,
