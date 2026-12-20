@@ -88,7 +88,7 @@ assert.match(postVideo, /if \(openReelOnTap && postId\) \{\s*prepareFeedReelOpen
 /* ---- 3. AI character video cards use the same tall box and overlay header ---- */
 const aiCard = read('components/feed/AiCharacterPostCard.tsx');
 assert.match(aiCard, /isVisible\?: boolean;/, 'the AI card takes the feed visibility flag');
-assert.match(aiCard, /const active = focused && isVisible;/, 'an AI video plays only while its card is visible');
+assert.match(aiCard, /const active = isVisible;/, 'an AI video plays only while its card is visible');
 assert.match(aiCard, /<AiCharacterVideo uri=\{cover\} style=\{StyleSheet\.absoluteFill\} active=\{active\} muted=\{isMutedGlobal\} \/>/, 'the AI player follows the visibility flag');
 assert.match(aiCard, /const videoHeight = feedMediaHeight\(\{ type: 'video', width: sourceWidth, height: sourceHeight \}, slideWidth, windowHeight\);/, 'AI videos use the same feed video size rule');
 assert.match(aiCard, /style=\{\[styles\.mediaBox, \{ height: videoHeight, backgroundColor: '#000000' \}\]\}/, 'the AI video box is tall and full width');
@@ -102,7 +102,7 @@ assert.match(aiCard, /<Pressable\s+onPress=\{openReel\}\s+style=\{StyleSheet\.ab
 /* ---- 4. Home wiring: visibility, scroll hand-off and one playing video ---- */
 const home = read('app/(tabs)/home.jsx');
 assert.match(home, /<AiCharacterPostCard\s+post=\{item\.post\}\s+author=\{item\.author\}\s+isVisible=\{visibleId === item\.id\}/, 'Home passes visibility to AI cards');
-assert.match(home, /isVisible=\{visibleId === item\.post\.id\}/, 'Home passes visibility to real post cards');
+assert.match(home, /<PostCard\s+post=\{item\.post\}[\s\S]{0,180}?isVisible=\{visibleId === item\.id\}/, 'Home passes visibility to real post cards');
 assert.match(home, /const \{ visibleId, onViewableItemsChanged, viewabilityConfig \} = useVideoVisibility\(\);/, 'Home keeps the video visibility hook');
 const hook = read('lib/hooks/useVideoVisibility.ts');
 assert.match(hook, /viewAreaCoveragePercentThreshold: 60,/, 'a post plays when it covers most of the feed viewport');

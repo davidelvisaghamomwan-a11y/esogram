@@ -40,12 +40,13 @@ export function feedCommentToComment(comment: FeedComment, postId: string): Comm
 type Options = {
   enabled?: boolean;
   resource?: CommentResource;
+  expectedComments?: boolean;
   /** Comments already returned with the feed post; used until the fetch lands. */
   fallbackComments?: FeedComment[];
 };
 
 export function useCommentThread(postId: string, options: Options = {}) {
-  const { enabled = true, resource = 'posts', fallbackComments = [] } = options;
+  const { enabled = true, resource = 'posts', expectedComments = false, fallbackComments = [] } = options;
   const localAll = useCommentStore((state) => state.comments);
   const [serverComments, setServerComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(false);
@@ -58,7 +59,7 @@ export function useCommentThread(postId: string, options: Options = {}) {
     let active = true;
     setLoading(true);
     setError(false);
-    void fetchThreadComments(resource, postId)
+    void fetchThreadComments(resource, postId, expectedComments)
       .then((rows) => {
         if (!active) return;
         const loaded: Comment[] = [];
@@ -101,7 +102,7 @@ export function useCommentThread(postId: string, options: Options = {}) {
     return () => {
       active = false;
     };
-  }, [enabled, postId, reloadTick, resource]);
+  }, [enabled, expectedComments, postId, reloadTick, resource]);
 
   const fallback = useMemo(() => {
     if (!enabled || !postId || !Array.isArray(fallbackComments)) return [];
@@ -129,7 +130,7 @@ export function useCommentThread(postId: string, options: Options = {}) {
 
   // Keep the feed preview and its count on the same rows the sheet shows.
   useEffect(() => {
-    if (!enabled || !postId || loading || loadedPostId !== postId) return;
+    if (!enabled || !postId || loading || error || loadedPostId !== postId) return;
     const list: FeedComment[] = comments
       .filter((comment) => comment.postId === postId && !comment.hidden)
       .slice()
@@ -146,6 +147,7 @@ export function useCommentThread(postId: string, options: Options = {}) {
         ...(comment.avatarUrl ? { avatarUrl: comment.avatarUrl } : {}),
       }));
     if (resource === 'reels') {
+      if (expectedComments && list.length === 0) return;
       // The reel's comment counter and sheet must show the same canonical rows.
       useReelsStore.setState((state) => {
         const existing = state.comments[postId];
@@ -180,7 +182,7 @@ export function useCommentThread(postId: string, options: Options = {}) {
     } else {
       useFeedStore.getState().setPostComments(postId, list);
     }
-  }, [enabled, postId, loading, loadedPostId, comments, resource]);
+  }, [enabled, error, expectedComments, postId, loading, loadedPostId, comments, resource]);
 
   return {
     comments,

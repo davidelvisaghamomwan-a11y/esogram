@@ -69,12 +69,13 @@ const cold = await moduleFor(updated, 'cold');
 fresh.calls.alterAdds = 0;
 await Promise.all([cold.ensureSchema(fresh), cold.ensureSchema(fresh), cold.ensureSchema(fresh)]);
 assert.equal(fresh.calls.schemaBatches, 3, 'simultaneous cold requests run one initialization');
-assert.equal(fresh.calls.alterAdds, 43, 'existing schemas also check 14 media variant columns, three scheduled soundtrack columns, comment parents and profile counters');
+assert.equal(fresh.calls.alterAdds, 0, 'a current schema should perform no redundant column additions');
 assert.equal(fresh.db.prepare('SELECT username FROM users WHERE id=?').get('u').username, 'person');
 async function legacyDatabase(name) {
   const fixture = database();
   await (await moduleFor(updated, `seed-${name}`)).ensureSchema(fixture);
-  fixture.db.exec(`ALTER TABLE stories DROP COLUMN photo_x;
+  fixture.db.exec(`ALTER TABLE ai_characters DROP COLUMN instagram_checked_at;
+    ALTER TABLE stories DROP COLUMN photo_x;
     ALTER TABLE posts DROP COLUMN preview_key;
     ALTER TABLE users ADD COLUMN password_hash TEXT;
     INSERT INTO users (id, username, created_at, password_hash) VALUES ('legacy', 'legacy-user', '2020-01-01', 'obsolete');
@@ -92,7 +93,8 @@ const fallback = database({ failPragma: true });
 const noPragma = await moduleFor(updated, 'fallback');
 await noPragma.ensureSchema(fallback);
 assert.deepEqual(schema(fallback.db), schema(baseline.db), 'failed introspection falls back to all migrations');
-const retry = database({ failAiOnce: true });
+// Force fallback so the injected ALTER failure still exercises retry.
+const retry = database({ failAiOnce: true, failPragma: true });
 const retryModule = await moduleFor(updated, 'retry');
 await assert.rejects(retryModule.ensureSchema(retry), /synthetic AI migration failure/);
 await retryModule.ensureSchema(retry);

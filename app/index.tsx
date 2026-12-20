@@ -168,7 +168,10 @@ export default function App() {
             }
           }
           if (active && auth.currentUser) {
-            router.replace('/home');
+            const needsEmailVerification =
+              auth.currentUser.providerData.some((provider) => provider.providerId === 'password') &&
+              !auth.currentUser.emailVerified;
+            router.replace(needsEmailVerification ? '/verify-email' : '/home');
             return;
           }
         }
@@ -403,7 +406,9 @@ export default function App() {
         // The disabled page owns the next actions: appeal, learn or log out.
         return;
       }
-      if (err instanceof ApiError && err.code === 'profile_missing') {
+      if (err instanceof ApiError && err.code === 'email_not_verified') {
+        router.replace({ pathname: '/verify-email', params: { email: auth?.currentUser?.email ?? identifier.trim() } });
+      } else if (err instanceof ApiError && err.code === 'profile_missing') {
         // The Firebase session stays (see lib/api.ts signIn), so the link form
         // below can use its token.
         setError('');

@@ -427,6 +427,29 @@ CREATE TABLE IF NOT EXISTS support_reports (
 );
 CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC);
 
+-- Delivery audit for automatic support notifications sent through Resend.
+CREATE TABLE IF NOT EXISTS support_email_notifications (
+  report_id TEXT PRIMARY KEY,
+  support_status TEXT NOT NULL DEFAULT 'pending',
+  support_email_id TEXT,
+  requester_status TEXT NOT NULL DEFAULT 'pending',
+  requester_email_id TEXT,
+  last_error TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_support_email_ids ON support_email_notifications (support_email_id, requester_email_id);
+
+-- Idempotent, signature-verified Resend delivery webhook events.
+CREATE TABLE IF NOT EXISTS resend_webhook_events (
+  event_id TEXT PRIMARY KEY,
+  event_type TEXT NOT NULL,
+  email_id TEXT,
+  recipient TEXT,
+  payload_json TEXT NOT NULL,
+  received_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_resend_webhook_email ON resend_webhook_events (email_id, received_at DESC);
+
 CREATE TABLE IF NOT EXISTS follow_requests (
   requester_id TEXT NOT NULL,
   target_id TEXT NOT NULL,

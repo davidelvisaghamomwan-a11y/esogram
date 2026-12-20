@@ -1,6 +1,6 @@
-/** Prepare the visible reel first; only then buffer its neighbours. */
-export function shouldPrepareReel(active: boolean, currentId: string | undefined, startedId: string | null, dataSaver: boolean): boolean {
-  return active || (!dataSaver && Boolean(currentId) && startedId === currentId);
+/** Keep the visible reel and, after playback starts, only its immediate neighbours buffered. */
+export function shouldPrepareReel(pageDelta: number, currentId: string | undefined, startedId: string | null, dataSaver: boolean): boolean {
+  return pageDelta === 0 || (!dataSaver && Math.abs(pageDelta) === 1 && startedId !== null && Boolean(currentId));
 }
 
 /** A mostly watched reel can be saved for reuse without fetching a whole grid. */

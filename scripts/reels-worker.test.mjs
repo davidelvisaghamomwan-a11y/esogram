@@ -123,6 +123,20 @@ assert.deepEqual(rich.comment_preview, {
   is_verified: false,
 });
 assert.equal(rich.comments, 2);
+db.exec(`
+  INSERT INTO ai_characters (id, handle, name, bio, active, created_at)
+    VALUES ('ai-reel-commenter', 'ai_reel_commenter', 'AI Reel Commenter', '', 1, '2026-01-05');
+  INSERT INTO comments (id, post_id, user_id, body, created_at)
+    VALUES ('ai-reel-comment', 'video', 'ai-reel-commenter', 'AI reply', '2026-01-05T03:00:00Z');
+`);
+const aiPreview = (await list()).reels.find((row) => row.id === 'video');
+assert.equal(aiPreview.comments, 3);
+assert.equal(aiPreview.comment_preview.username, 'ai_reel_commenter');
+db.exec("UPDATE ai_characters SET active = 0 WHERE id = 'ai-reel-commenter'");
+const pausedPreview = (await list()).reels.find((row) => row.id === 'video');
+assert.equal(pausedPreview.comments, 2);
+assert.equal(pausedPreview.comment_preview.username, rich.comment_preview.username);
+
 const withoutMusic = (await list('follower')).reels.find((reel) => reel.id === 'private-video');
 assert.equal(withoutMusic.has_music, false, 'a reel with no selected track hides the music pill');
 assert.deepEqual(withoutMusic.tagged_users, []);

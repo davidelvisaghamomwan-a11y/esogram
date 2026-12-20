@@ -175,6 +175,24 @@ const request = (user) => new Request('https://local.test/api/posts/p/comments',
   const reopenedFeed = (await feedFor(['real-photo'])).get('real-photo') ?? [];
   assert.equal(reopenedFeed.length, reopened.length);
 
+  // A counted AI comment must stay visible on a human reel even before the
+  // mirror user exists. Both routes read the same thread, and pausing hides it.
+  db.prepare(`INSERT INTO posts (id, user_id, image_key, media_type, caption, created_at)
+    VALUES ('real-reel', 'real1', 'post/real1/reel.mp4', 'video', '', ?)`).run(now);
+  addCharacter.run('unmirrored', 'unmirrored', 'Unmirrored AI', '', null, 1, now);
+  db.prepare(`INSERT INTO comments (id, post_id, user_id, body, created_at)
+    VALUES ('reel-comment', 'real-reel', 'unmirrored', 'This video is great', ?)`).run(now);
+  const reelThread = () => api.listComments(new Request('https://local.test/api/reels/real-reel/comments', {
+    headers: { 'x-test-user': 'real2' },
+  }), env, { id: 'real-reel' }).then(r => r.json());
+  const [reelComment] = await reelThread();
+  assert.equal(reelComment.body, 'This video is great');
+  assert.equal(reelComment.username, 'unmirrored');
+  assert.equal(reelComment.is_ai, 1);
+  assert.deepEqual(await reelThread(), await listFor('real-reel', 'real2'));
+  db.prepare("UPDATE ai_characters SET active = 0 WHERE id = 'unmirrored'").run();
+  assert.deepEqual(await reelThread(), []);
+
   // An invalid parent cannot attach a comment to another post.
   await assert.rejects(
     () => api.addComment(new Request('https://local.test/api/posts/real-photo/comments', {
@@ -244,7 +262,7 @@ const request = (user) => new Request('https://local.test/api/posts/p/comments',
   assert.ok(commentApi.includes('row.avatar_url'), 'rows keep avatar_url');
 
   const hook = read('lib/useCommentThread.ts');
-  for (const token of ['fetchThreadComments(resource, postId)', 'commentFromApiRow', 'ensureReelProfile', 'setPostComments', 'parentId']) {
+  for (const token of ['fetchThreadComments(resource, postId, expectedComments)', 'commentFromApiRow', 'ensureReelProfile', 'setPostComments', 'parentId']) {
     assert.ok(hook.includes(token), `canonical hook includes ${token}`);
   }
 

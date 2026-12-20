@@ -80,11 +80,12 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
     loaded: commentsLoaded,
     total: threadTotal,
     reload: reloadComments,
-  } = useCommentThread(reelId, { enabled: visible, resource: 'reels' });
+  } = useCommentThread(reelId, { enabled: visible, resource: 'reels', expectedComments: totalComments > 0 });
   const comments = useMemo<ReelComment[]>(() =>
     threadComments.map((comment) => ({
       id: comment.id,
       username: comment.username,
+      userId: comment.userId,
       text: comment.text,
       createdAt: comment.createdAt,
       isVerified: comment.isVerified,
@@ -378,7 +379,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
   sheet: {
-    maxHeight: '56%',
+    height: '74%',
     backgroundColor: '#121212',
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,
@@ -410,8 +411,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   sortText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
-  // Content-sized: a short thread keeps a short sheet.
-  list: { flex: 1, minHeight: 120, maxHeight: 380 },
+  list: { flex: 1, minHeight: 0 },
   comment: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 9 },
   replyRow: { marginLeft: 34, paddingLeft: 12, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: '#2A2A2A' },
   avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#262626' },

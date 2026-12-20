@@ -157,6 +157,10 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_account_data_requests_user ON account_data_requests (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS support_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, topic TEXT NOT NULL, message TEXT NOT NULL, has_screenshot INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS support_email_notifications (report_id TEXT PRIMARY KEY, support_status TEXT NOT NULL DEFAULT 'pending', support_email_id TEXT, requester_status TEXT NOT NULL DEFAULT 'pending', requester_email_id TEXT, last_error TEXT, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_support_email_ids ON support_email_notifications (support_email_id, requester_email_id)`,
+  `CREATE TABLE IF NOT EXISTS resend_webhook_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, email_id TEXT, recipient TEXT, payload_json TEXT NOT NULL, received_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_resend_webhook_email ON resend_webhook_events (email_id, received_at DESC)`,
   `CREATE TABLE IF NOT EXISTS follow_requests (requester_id TEXT NOT NULL, target_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (requester_id, target_id))`,
   `CREATE INDEX IF NOT EXISTS idx_follow_requests_target ON follow_requests (target_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS ai_drafts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, input_text TEXT, input_media_url TEXT, outputs TEXT NOT NULL DEFAULT '[]', selected_output TEXT, status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
@@ -302,7 +306,8 @@ async function initializeSchema(env) {
   // A mature database already has most columns. Read their names in one D1
   // round trip, avoiding dozens of failed ALTER requests on every cold start.
   // If introspection fails, run the original migration statements instead.
-  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration'];
+  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration',
+    'comments', 'post_tags', 'ai_characters', 'ai_character_posts', 'ai_character_scheduled_posts', 'ai_character_import_jobs'];
   const knownColumns = new Map();
   try {
     const results = await env.DB.batch(tables.map((table) => env.DB.prepare(`PRAGMA table_info(${table})`)));
@@ -321,7 +326,7 @@ async function initializeSchema(env) {
     }).catch(() => {});
   };
   // Existing AI character tables may predate optional photo support.
-  await ensureAiCharacterPhotoColumns(env);
+  await ensureAiCharacterPhotoColumns(env, knownColumns);
   // One threaded comment table for people and AI characters. Older rows have
   // no parent; the backfill below fills old AI reply chains once per database.
   await addColumn('ALTER TABLE comments ADD COLUMN parent_id TEXT');
@@ -494,7 +499,9 @@ async function initializeSchema(env) {
     .catch(() => {});
   // The D1 password sign-in is gone. Try to drop its column: where D1 refuses
   // (older SQLite), the column stays and `insertUser` fills it with ''.
-  await env.DB.prepare('ALTER TABLE users DROP COLUMN password_hash').run().catch(() => {});
+  if (!knownColumns.has('users') || knownColumns.get('users').has('password_hash')) {
+    await env.DB.prepare('ALTER TABLE users DROP COLUMN password_hash').run().catch(() => {});
+  }
   await env.DB.batch([
     env.DB.prepare('DROP TABLE IF EXISTS password_resets'),
     env.DB.prepare('DROP TABLE IF EXISTS sessions'),
@@ -1171,6 +1178,13 @@ async function assertCanViewPost(env, postId, viewerId) {
   return post;
 }
 
+// A character can have a comment before its mirrored user row is restored.
+const COMMENT_AUTHORS = `LEFT JOIN users cu ON cu.id = c.user_id
+  LEFT JOIN ai_characters ac ON ac.id = c.user_id`;
+const VISIBLE_COMMENT = `c.deleted_at IS NULL AND (
+  (ac.id IS NOT NULL AND ac.active = 1) OR (ac.id IS NULL AND cu.id IS NOT NULL)
+)`;
+
 /**
  * The one read path for every comment view: feed preview, post/reel detail and
  * the Comments sheet. AI characters and people are both ordinary users in this
@@ -1181,12 +1195,11 @@ async function commentRowsForPostIds(env, postIds) {
   const placeholders = postIds.map(() => '?').join(',');
   return all(
     env,
-    `SELECT c.id, c.post_id, c.user_id, u.username, u.display_name, u.avatar_key,
-            u.is_verified,
-            CASE WHEN EXISTS (SELECT 1 FROM ai_characters ac WHERE ac.id = u.id) THEN 1 ELSE 0 END AS is_ai,
-            c.body, c.parent_id, c.created_at
-       FROM comments c JOIN users u ON u.id = c.user_id
-      WHERE c.deleted_at IS NULL AND c.post_id IN (${placeholders})
+    `SELECT c.id, c.post_id, c.user_id, COALESCE(ac.handle, cu.username) AS username,
+            COALESCE(ac.name, cu.display_name) AS display_name, COALESCE(ac.avatar_key, cu.avatar_key) AS avatar_key,
+            cu.is_verified, (ac.id IS NOT NULL) AS is_ai, c.body, c.parent_id, c.created_at
+       FROM comments c ${COMMENT_AUTHORS}
+      WHERE ${VISIBLE_COMMENT} AND c.post_id IN (${placeholders})
       ORDER BY c.created_at ASC, c.id ASC`,
     ...postIds
   );
@@ -1721,6 +1734,7 @@ async function health(_request, env) {
       ),
       email_brevo: Boolean(env.BREVO_API_KEY && env.MAIL_FROM),
       email_resend: Boolean(env.RESEND_API_KEY && env.MAIL_FROM),
+      support_email_webhook: Boolean(env.RESEND_WEBHOOK_SECRET),
     },
   });
 }
@@ -6542,24 +6556,235 @@ async function requestAccountDataDownload(request, env) {
   });
 }
 
+const SUPPORT_TEAM_EMAIL = 'esogramsupportapp@gmail.com';
+
+function supportHtmlEscape(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
+}
+
+async function sendResendSupportEmail(env, { to, subject, text, html, idempotencyKey, replyTo }) {
+  const apiKey = String(env.RESEND_API_KEY ?? '').trim();
+  const from = String(env.MAIL_FROM ?? '').trim();
+  if (!apiKey || !from) throw new Error('Resend email is not configured on the Worker');
+  const senderName = String(env.MAIL_FROM_NAME ?? 'Esogram Support').trim() || 'Esogram Support';
+  const payload = {
+    from: `${senderName} <${from}>`,
+    to: [to],
+    subject,
+    text,
+    html,
+  };
+  if (replyTo) payload.reply_to = replyTo;
+  let lastError = 'Resend request failed';
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'content-type': 'application/json',
+          'idempotency-key': idempotencyKey,
+        },
+        body: JSON.stringify(payload),
+      });
+      const responseText = await response.text().catch(() => '');
+      if (response.ok) {
+        let result = {};
+        try { result = responseText ? JSON.parse(responseText) : {}; } catch {}
+        if (!result.id) throw new Error('Resend accepted no email ID');
+        return result.id;
+      }
+      lastError = `Resend returned HTTP ${response.status}`;
+      if (response.status < 500 && response.status !== 429) break;
+    } catch (error) {
+      lastError = String(error?.message ?? 'Network error').slice(0, 180);
+    }
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+  }
+  throw new Error(lastError);
+}
+
 async function supportReport(request, env) {
-  const user = await requireIdentityUser(request, env);
+  const claims = await requireClaims(request, env);
+  const user = await userForClaims(claims, env);
+  if (!user) throw new HttpError(401, 'unauthorized', 'Sign in first');
   const body = await request.json().catch(() => ({}));
-  const message = String(body.message ?? '').trim();
+  const message = String(body.message ?? body.description ?? '').trim();
   if (message.length < 10) throw new HttpError(400, 'message_too_short', 'Describe the problem in at least 10 characters');
   const id = `sr_${crypto.randomUUID()}`;
+  const topic = String(body.topic ?? body.type ?? 'other').replace(/[\r\n]+/g, ' ').slice(0, 60);
+  const reportMessage = message.slice(0, 4000);
+  const createdAt = now();
   await run(
     env,
     'INSERT INTO support_reports (id, user_id, topic, message, has_screenshot, status, created_at) VALUES (?,?,?,?,?,?,?)',
     id,
     user.id,
-    String(body.topic ?? 'other').slice(0, 60),
-    message.slice(0, 4000),
+    topic,
+    reportMessage,
     body.has_screenshot ? 1 : 0,
     'open',
-    now()
+    createdAt
   );
-  return json({ ok: true, id });
+
+  // Firebase verification and Esogram's separate email-code verification
+  // are independent. Never accept a recipient supplied by the form.
+  const requesterEmail = claims.email_verified === true && claims.email
+    ? String(claims.email).trim()
+    : Number(user.email_verified) === 1 ? String(user.email ?? '').trim() : '';
+  const validRequesterEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(requesterEmail) &&
+    requesterEmail.length <= 254 ? requesterEmail : '';
+  const username = String(user.username ?? user.id).slice(0, 80);
+  const displayName = String(user.display_name ?? username).slice(0, 120);
+  const safeTopic = supportHtmlEscape(topic);
+  const safeMessage = supportHtmlEscape(reportMessage);
+  const safeName = supportHtmlEscape(displayName);
+  const safeUsername = supportHtmlEscape(username);
+  const safeEmail = supportHtmlEscape(validRequesterEmail || 'Not available');
+  const screenshotText = body.has_screenshot ? 'The user indicated that a screenshot is attached in the app report.' : 'No screenshot was indicated.';
+  const supportText = [
+    'A new Esogram support request was submitted.',
+    `Reference: ${id}`,
+    `Topic: ${topic}`,
+    `User: ${displayName} (@${username})`,
+    `Email: ${validRequesterEmail || 'Not available'}`,
+    `Submitted: ${createdAt}`,
+    screenshotText,
+    '',
+    reportMessage,
+  ].join('\n');
+  const supportHtml = `<div style="font-family:Arial,sans-serif;line-height:1.55;color:#222"><h2>New Esogram support request</h2><p><strong>Reference:</strong> ${id}</p><p><strong>Topic:</strong> ${safeTopic}</p><p><strong>User:</strong> ${safeName} (@${safeUsername})</p><p><strong>Email:</strong> ${safeEmail}</p><p><strong>Submitted:</strong> ${createdAt}</p><p>${supportHtmlEscape(screenshotText)}</p><hr/><p style="white-space:pre-wrap">${safeMessage}</p></div>`;
+  await run(env, 'INSERT OR REPLACE INTO support_email_notifications (report_id, support_status, requester_status, updated_at) VALUES (?, ?, ?, ?)',
+    id, 'pending', validRequesterEmail && validRequesterEmail.toLowerCase() !== SUPPORT_TEAM_EMAIL ? 'pending' : 'skipped', createdAt);
+
+  let supportStatus = 'failed';
+  let supportEmailId = null;
+  let requesterStatus = validRequesterEmail && validRequesterEmail.toLowerCase() !== SUPPORT_TEAM_EMAIL ? 'failed' : 'skipped';
+  let requesterEmailId = null;
+  const errors = [];
+  try {
+    supportEmailId = await sendResendSupportEmail(env, {
+      to: SUPPORT_TEAM_EMAIL,
+      subject: `[Esogram Support] ${topic || 'New request'} — ${id}`,
+      text: supportText,
+      html: supportHtml,
+      idempotencyKey: `esogram-support-${id}`,
+      replyTo: validRequesterEmail || undefined,
+    });
+    supportStatus = 'sent';
+  } catch (error) {
+    errors.push(String(error?.message ?? 'Support notification failed').slice(0, 180));
+    console.error('support_notification_failed', id, String(error?.message ?? error).slice(0, 180));
+  }
+
+  if (requesterStatus !== 'skipped') {
+    try {
+      requesterEmailId = await sendResendSupportEmail(env, {
+        to: validRequesterEmail,
+        subject: 'We received your Esogram support request',
+        text: `Hello ${displayName},\n\nWe received your support request (${id}). Our support team will review it. You do not need to submit it again.\n\nEsogram Support`,
+        html: `<div style="font-family:Arial,sans-serif;line-height:1.55;color:#222"><p>Hello ${safeName},</p><p>We received your Esogram support request.</p><p><strong>Reference:</strong> ${id}</p><p>Our support team will review it. You do not need to submit it again.</p><p>Esogram Support</p></div>`,
+        idempotencyKey: `esogram-support-receipt-${id}`,
+      });
+      requesterStatus = 'sent';
+    } catch (error) {
+      errors.push(String(error?.message ?? 'Requester confirmation failed').slice(0, 180));
+      console.error('support_receipt_failed', id, String(error?.message ?? error).slice(0, 180));
+    }
+  }
+
+  // A webhook can arrive while the second email is still being sent.
+  // Reconcile stored events in the same transaction that links the IDs.
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE support_email_notifications
+      SET support_status = ?, support_email_id = ?, requester_status = ?, requester_email_id = ?, last_error = ?, updated_at = ?
+      WHERE report_id = ?`).bind(supportStatus, supportEmailId, requesterStatus, requesterEmailId,
+        errors.join('; ').slice(0, 500) || null, now(), id),
+    ...[supportEmailId, requesterEmailId].filter(Boolean).map(emailId => syncSupportStatus(env, emailId)),
+  ]);
+
+  return json({
+    ok: true,
+    id,
+    emailNotifications: { support: supportStatus, requester: requesterStatus },
+  });
+}
+
+function base64Bytes(value) {
+  const binary = atob(value);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+function constantTimeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+// Resend may deliver events out of order. A late sent/delayed event must
+// never undo a terminal outcome. Only signed events enter this table.
+function syncSupportStatus(env, emailId) {
+  return env.DB.prepare(`WITH outcome AS (
+    SELECT CASE event_type
+      WHEN 'email.delivery_delayed' THEN 'delayed'
+      ELSE substr(event_type, 7) END AS status
+    FROM resend_webhook_events WHERE email_id = ?
+      AND event_type IN ('email.sent','email.delivered','email.delivery_delayed',
+                         'email.bounced','email.failed','email.complained','email.suppressed')
+    ORDER BY CASE event_type WHEN 'email.complained' THEN 4 WHEN 'email.delivered' THEN 2
+      WHEN 'email.delivery_delayed' THEN 1 WHEN 'email.sent' THEN 0 ELSE 3 END DESC, received_at DESC
+    LIMIT 1
+  ) UPDATE support_email_notifications SET
+    support_status = CASE WHEN support_email_id = ? THEN (SELECT status FROM outcome) ELSE support_status END,
+    requester_status = CASE WHEN requester_email_id = ? THEN (SELECT status FROM outcome) ELSE requester_status END,
+    updated_at = ?
+    WHERE (support_email_id = ? OR requester_email_id = ?) AND EXISTS (SELECT 1 FROM outcome)`)
+    .bind(emailId, emailId, emailId, now(), emailId, emailId);
+}
+
+async function resendWebhook(request, env) {
+  const secret = String(env.RESEND_WEBHOOK_SECRET ?? '').trim();
+  if (!secret.startsWith('whsec_')) throw new HttpError(503, 'webhook_not_configured', 'Email event webhook is not configured');
+  const rawBody = await request.text();
+  const id = request.headers.get('svix-id') || '';
+  const timestamp = request.headers.get('svix-timestamp') || '';
+  const signature = request.headers.get('svix-signature') || '';
+  const timestampSeconds = Number(timestamp);
+  if (!id || !timestamp || !signature || !Number.isFinite(timestampSeconds) ||
+      Math.abs(Date.now() / 1000 - timestampSeconds) > 300) {
+    throw new HttpError(400, 'invalid_webhook', 'Invalid webhook signature headers');
+  }
+  let secretBytes;
+  try { secretBytes = base64Bytes(secret.slice('whsec_'.length)); }
+  catch { throw new HttpError(503, 'webhook_not_configured', 'Invalid webhook secret'); }
+  const key = await crypto.subtle.importKey('raw', secretBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signedContent = new TextEncoder().encode(`${id}.${timestamp}.${rawBody}`);
+  const expected = new Uint8Array(await crypto.subtle.sign('HMAC', key, signedContent));
+  const signatures = signature.split(' ').map((part) => part.split(',')).filter((parts) => parts[0] === 'v1').map((parts) => {
+    try { return base64Bytes(parts[1]); } catch { return new Uint8Array(); }
+  });
+  if (!signatures.some((candidate) => constantTimeEqual(candidate, expected))) {
+    throw new HttpError(400, 'invalid_webhook_signature', 'Webhook signature did not match');
+  }
+  let event;
+  try { event = JSON.parse(rawBody); }
+  catch { throw new HttpError(400, 'invalid_webhook_payload', 'Invalid webhook JSON'); }
+  const eventId = String(event?.id ?? id).slice(0, 200);
+  const eventType = String(event?.type ?? 'unknown').slice(0, 100);
+  const data = event?.data ?? {};
+  const emailId = String(data.email_id ?? data.id ?? '').slice(0, 200);
+  const recipients = Array.isArray(data.to) ? data.to : data.to ? [data.to] : [];
+  const recipient = String(recipients[0] ?? data.email ?? '').slice(0, 254);
+  const [inserted] = await env.DB.batch([
+    env.DB.prepare('INSERT OR IGNORE INTO resend_webhook_events (event_id, event_type, email_id, recipient, payload_json, received_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(eventId, eventType, emailId || null, recipient || null, JSON.stringify(event).slice(0, 12000), now()),
+    ...(emailId ? [syncSupportStatus(env, emailId)] : []),
+  ]);
+  if (Number(inserted?.meta?.changes ?? 0) === 0) return json({ ok: true, duplicate: true });
+  return json({ ok: true, event: eventType });
 }
 
 async function accountStatus(request, env) {
@@ -8834,7 +9059,7 @@ const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster
          p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
-         (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
+         (SELECT COUNT(*) FROM comments c ${COMMENT_AUTHORS} WHERE c.post_id = p.id AND ${VISIBLE_COMMENT}) AS comment_count,
          (SELECT COUNT(*) FROM saves s WHERE s.post_id = p.id) AS save_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
@@ -8922,11 +9147,12 @@ async function reelViewerExtras(env, request, ids) {
   const previewRows = await all(
     env,
     `SELECT post_id, user_id, username, display_name, avatar_key, is_verified, is_ai FROM (
-       SELECT c.post_id, u.id AS user_id, u.username, u.display_name, u.avatar_key, u.is_verified,
-              CASE WHEN EXISTS (SELECT 1 FROM ai_characters ac WHERE ac.id = u.id) THEN 1 ELSE 0 END AS is_ai,
+       SELECT c.post_id, c.user_id, COALESCE(ac.handle, cu.username) AS username,
+              COALESCE(ac.name, cu.display_name) AS display_name, COALESCE(ac.avatar_key, cu.avatar_key) AS avatar_key,
+              cu.is_verified, (ac.id IS NOT NULL) AS is_ai,
               ROW_NUMBER() OVER (PARTITION BY c.post_id ORDER BY c.created_at DESC, c.id DESC) AS rn
-         FROM comments c JOIN users u ON u.id = c.user_id
-        WHERE c.deleted_at IS NULL AND c.post_id IN (${placeholders})
+         FROM comments c ${COMMENT_AUTHORS}
+        WHERE ${VISIBLE_COMMENT} AND c.post_id IN (${placeholders})
      ) WHERE rn = 1`,
     ...ids
   );
@@ -9229,7 +9455,7 @@ async function listAudioReels(request, env, params) {
             COALESCE(p.moderation_status, 'approved') AS moderation_status,
             (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
-            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
+            (SELECT COUNT(*) FROM comments c ${COMMENT_AUTHORS} WHERE c.post_id = p.id AND ${VISIBLE_COMMENT}) AS comment_count,
             EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
             EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
        FROM posts p JOIN users u ON u.id = p.user_id
@@ -11958,6 +12184,7 @@ const ROUTES = [
   ['POST', /^\/api\/users\/me\/deactivate$/, deactivateMyAccount],
   ['POST', /^\/api\/data\/download$/, requestAccountDataDownload],
   ['POST', /^\/api\/settings\/data-download$/, requestAccountDataDownload],
+  ['POST', /^\/api\/webhooks\/resend$/, resendWebhook],
   ['POST', /^\/api\/settings\/report$/, supportReport],
   ['POST', /^\/api\/ai\/caption$/, (r, e) => aiGenerate(r, e, 'CAPTION')],
   ['POST', /^\/api\/ai\/hashtags$/, (r, e) => aiGenerate(r, e, 'HASHTAGS')],
@@ -12315,6 +12542,20 @@ export default {
       }
       if (websiteHost && !backendPath && (request.method === 'GET' || request.method === 'HEAD') && env.ASSETS) {
         return await env.ASSETS.fetch(request);
+      }
+      // Older installed clients posted outside /api. Normalize before session,
+      // enforcement and two-factor checks, not just at handler dispatch.
+      if (request.method === 'POST' && ['/report/problem', '/api/report/problem'].includes(url.pathname)) {
+        url.pathname = '/api/settings/report';
+      }
+      // Probe D1 on every health request, without replaying migrations on
+      // every cold isolate. New databases and migration diagnostics still
+      // go through the full initialization path.
+      if (request.method === 'GET' && url.pathname === '/api/health' &&
+          !url.searchParams.has('migration') && !request.headers.has('authorization')) {
+        const tables = await one(env, `SELECT COUNT(*) AS present FROM sqlite_master
+          WHERE type='table' AND name IN ('support_reports','support_email_notifications','resend_webhook_events')`);
+        if (tables?.present === 3) return health(request, env);
       }
       await ensureSchema(env);
       const recoveryRoute =

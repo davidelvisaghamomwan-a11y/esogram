@@ -4,19 +4,21 @@ import { Platform } from 'react-native';
 import type { AudioTrack, EditorClip, ExportSettings } from '@/src/types/create';
 import { mixVideoAudio } from './mixVideoAudio';
 
-export type VideoSize = '1:1' | '3:4' | '4:5' | '9:16';
+export type VideoSize = '1:1' | '3:4' | '4:5' | '9:16' | '16:9';
 export const DEFAULT_VIDEO_SIZE: VideoSize = '9:16';
 export const VIDEO_SIZE_VALUES: Record<VideoSize, number> = {
   '1:1': 1,
   '3:4': 3 / 4,
   '4:5': 4 / 5,
   '9:16': 9 / 16,
+  '16:9': 16 / 9,
 };
 export const VIDEO_SIZE_OPTIONS: { id: VideoSize; label: string }[] = [
   { id: '1:1', label: '1:1' },
   { id: '3:4', label: '3:4' },
   { id: '4:5', label: '4:5' },
   { id: '9:16', label: '9:16' },
+  { id: '16:9', label: '16:9' },
 ];
 
 /** Video zoom and position inside its frame. x and y are shares of the frame size. */
@@ -67,7 +69,9 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
   });
   const durationMs = Math.round(segments.reduce((sum, clip) => sum + clip.endMs - clip.startMs, 0) / speed);
   const ratio = VIDEO_SIZE_VALUES[timeline.videoSize ?? DEFAULT_VIDEO_SIZE] ?? VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE];
-  const width = exportSettings.resolution === '4K' ? 2160 : 1080;
+  const requestedWidth = exportSettings.resolution === '4K' ? 2160 : 1080;
+  // Keep 16:9 exact while giving the encoder even dimensions on both axes.
+  const width = timeline.videoSize === '16:9' ? Math.round(requestedWidth / 32) * 32 : requestedWidth;
   const height = Math.round(width / ratio);
   const rawScale = timeline.videoTransform?.scale ?? 1;
   const scale = Number.isFinite(rawScale) ? Math.max(1, Math.min(6, rawScale)) : 1;

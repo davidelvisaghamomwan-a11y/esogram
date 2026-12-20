@@ -11,7 +11,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEvent } from 'expo';
 import { router } from 'expo-router';
 import { useVideoPlayer } from 'expo-video';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
@@ -81,6 +81,14 @@ export function PostAudioRow({ audio, active, playable, overlay = false }: Props
     }
   }, [audio.musicVolume, muted, player]);
 
+  // Stop the outgoing media before the next card starts or Expo releases it.
+  useLayoutEffect(() => {
+    if (!active || !playable) return;
+    return () => {
+      try { player.pause(); } catch { /* Player already released. */ }
+    };
+  }, [active, playable, player]);
+
   // Play while the photo is visible, stop when it scrolls away. Each time the
   // card becomes visible the clip starts at its saved start time.
   useEffect(() => {
@@ -110,7 +118,7 @@ export function PostAudioRow({ audio, active, playable, overlay = false }: Props
       setProgress(0);
       return;
     }
-    if (status === 'readyToPlay' && time >= clipEnd - 0.02) {
+    if (!failed && status === 'readyToPlay' && time >= clipEnd - 0.02) {
       try {
         player.currentTime = startTime;
         player.play();
@@ -121,7 +129,7 @@ export function PostAudioRow({ audio, active, playable, overlay = false }: Props
       return;
     }
     setProgress(Math.min(1, Math.max(0, (time - startTime) / duration)));
-  }, [active, clipEnd, duration, playable, player, startTime, status, time]);
+  }, [active, clipEnd, duration, failed, playable, player, startTime, status, time]);
 
   // A video post: just the track name under the card. No "Use audio" button.
   if (!playable && !overlay) {

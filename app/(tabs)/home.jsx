@@ -1167,7 +1167,7 @@ const Home = () => {
               <PostCard
                 post={item.post}
                 labels={labels}
-                isVisible={visibleId === item.post.id}
+                isVisible={visibleId === item.id}
                 mediaWidth={desktopWeb ? feedContentMax : undefined}
                 prepareVideo={preparedVideoId === item.post.id}
                 onPlaybackStarted={setStartedVideoId}

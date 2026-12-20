@@ -80,7 +80,7 @@ for (const label of ['Add text', 'Add sticker', 'Filters', 'Effects', 'More tool
   assert.ok(rail.includes(`accessibilityLabel="${label}"`), `${label} button is present`);
 }
 
-const dock = slice('{/* Solid bottom dock', '{/* Drawing bar');
+const dock = slice('{/* Keep the video dock out of the layout', '{/* Drawing bar');
 assert.ok(!dock.includes('pauseVideo'), 'opening Video Size does not pause the video');
 assert.match(dock, /accessibilityLabel=\{`Video size \$\{videoSize\}`\}[\s\S]*?setVideoSizeOpen\(true\)/, 'Video Size button opens the size sheet');
 

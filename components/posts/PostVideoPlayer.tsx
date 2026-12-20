@@ -25,7 +25,7 @@ import { router } from 'expo-router';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   AppState,
@@ -255,6 +255,15 @@ export function PostVideoPlayer({
     return () => subscription.remove();
   }, [audioPlayer, player]);
 
+  // Stop the outgoing media before the next card starts or Expo releases it.
+  useLayoutEffect(() => {
+    if (!active) return;
+    return () => {
+      try { player.pause(); } catch { /* Player already released. */ }
+      try { audioPlayer.pause(); } catch { /* Player already released. */ }
+    };
+  }, [active, audioPlayer, player]);
+
   useEffect(() => {
     try {
       if (active && (autoplay || startedByUser) && !failed) {
@@ -262,7 +271,7 @@ export function PostVideoPlayer({
         if (audioReady) audioPlayer.play();
       } else {
         player.pause();
-        if (audioReady) audioPlayer.pause();
+        audioPlayer.pause();
       }
     } catch {
       // The card may be unmounting; expo-video owns the release.
@@ -391,7 +400,7 @@ export function PostVideoPlayer({
         if (token) next = { ...original, headers: { ...original.headers, Authorization: `Bearer ${token}` } };
       }
       await player.replaceAsync(next);
-      if (active) player.play();
+      // The ready-to-play effect checks current visibility after the reload.
     } catch {
       setFailed(true);
     }

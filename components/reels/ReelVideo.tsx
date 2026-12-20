@@ -73,6 +73,7 @@ export function ReelVideo({
   });
   const rejectedCache = useRef<string | null>(null);
   const [backgroundRejected, setBackgroundRejected] = useState<string | null>(null);
+  const autoRetryUrl = useRef<string | null>(null);
   const cachedUri = cachedVideo && cachedVideo.url === reel.video ? cachedVideo.local : null;
   const source = useMemo(() => {
     if (!allowed || !prepare) return null;
@@ -153,6 +154,43 @@ export function ReelVideo({
     rejectedCache.current = reel.video;
     setCachedVideo(null);
   }, [backgroundRejected, cachedUri, reel.cachedVideo, reel.video, status]);
+
+  // Recover once from a transient/expired-auth failure without making the
+  // viewer tap Retry. Cached copies are handled above first; the retry always
+  // uses a fresh Firebase token for protected Worker media.
+  useEffect(() => {
+    if (status === 'readyToPlay') {
+      autoRetryUrl.current = null;
+      return;
+    }
+    if (
+      status !== 'error' ||
+      !playingActive ||
+      cachedUri ||
+      (reel.cachedVideo && backgroundRejected !== reel.cachedVideo) ||
+      typeof reel.video !== 'string' ||
+      autoRetryUrl.current === reel.video
+    ) return;
+
+    const url = reel.video;
+    autoRetryUrl.current = url;
+    let alive = true;
+    void (async () => {
+      try {
+        let next = (toImageSource(url) ?? null) as VideoSource;
+        if (Platform.OS !== 'web' && isWorkerVideo(url, API_BASE_URL)) {
+          const token = await loadSession(true);
+          if (!token) throw new Error('A fresh media session is required.');
+          next = { uri: url, headers: { Authorization: `Bearer ${token}` } };
+        }
+        await player.replaceAsync(next);
+        if (alive && playingActive) player.play();
+      } catch {
+        // Keep the visible Retry control when automatic recovery also fails.
+      }
+    })();
+    return () => { alive = false; };
+  }, [backgroundRejected, cachedUri, playingActive, player, reel.cachedVideo, reel.video, status]);
   const { status: audioStatus } = useEvent(audioPlayer, 'statusChange', {
     status: audioPlayer.status,
   });
@@ -368,17 +406,19 @@ export function ReelVideo({
         style={StyleSheet.absoluteFill}
         accessibilityRole="button"
         accessibilityLabel={isPlaying && !paused ? labels.pause : labels.play}>
-        <VideoView
-          player={player}
-          // `width/height: 100%` matters on web: a plain absolute fill keeps the
-          // video's own size and leaves bars. On native the style is the same.
-          style={[StyleSheet.absoluteFill, styles.video]}
-          contentFit="cover"
-          nativeControls={false}
-          allowsFullscreen={false}
-          // The player keeps buffering the next reel while paused.
-          allowsPictureInPicture={false}
-        />
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <VideoView
+            player={player}
+            // `width/height: 100%` matters on web: a plain absolute fill keeps the
+            // video's own size and leaves bars. On native the style is the same.
+            style={[StyleSheet.absoluteFill, styles.video]}
+            contentFit="cover"
+            nativeControls={false}
+            allowsFullscreen={false}
+            // The player keeps buffering the next reel while paused.
+            allowsPictureInPicture={false}
+          />
+        </View>
       </RNPressable>
 
       {/* The poster covers the player until the first video frame is ready, so a

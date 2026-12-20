@@ -55,12 +55,27 @@ export type CommentResource = 'posts' | 'reels';
 /** GET /api/posts/:id/comments or /api/reels/:id/comments. Throws on failure. */
 export async function fetchThreadComments(
   resource: CommentResource,
-  postId: string
+  postId: string,
+  expectedComments = false
 ): Promise<CommentApiRow[]> {
-  const data = await apiRequest<CommentApiRow[]>(
-    `/api/${resource}/${encodeURIComponent(postId)}/comments`
-  );
-  return Array.isArray(data) ? data : [];
+  const read = async (kind: CommentResource) => {
+    const data = await apiRequest<CommentApiRow[]>(
+      `/api/${kind}/${encodeURIComponent(postId)}/comments`
+    );
+    if (!Array.isArray(data)) throw new Error('Invalid comment thread response');
+    return data;
+  };
+  if (resource === 'posts') return read('posts');
+
+  // Both routes authorize the same post. Older Workers can have the post
+  // thread without the corresponding Reels alias.
+  try {
+    const rows = await read('reels');
+    if (rows.length || !expectedComments) return rows;
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) throw error;
+  }
+  return read('posts');
 }
 
 /** GET /api/posts/:id/comments — the post comment thread. */

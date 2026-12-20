@@ -122,7 +122,7 @@ const undo = block(editor, 'const undoDeleteOverlay = useCallback', 'const remov
 assert.match(undo, /restoreOverlay\(deletedOverlay\.kind, deletedOverlay\.item, deletedOverlay\.index\);/, 'Undo puts the overlay back');
 assert.match(undo, /setSelection\(\{ kind: deletedOverlay\.kind, id: deletedOverlay\.item\.id \}\);/, 'Undo selects the restored overlay');
 
-const trash = block(editor, '{/* Trash target, bottom centre', '/** A solid white bottom sheet');
+const trash = block(editor, '{/* Trash target, bottom centre', '/** A glass bottom sheet');
 assert.match(trash, /trashHover && styles\.trashTargetActive/, 'the trash target turns active on hover');
 assert.match(trash, /trashHover \? 'Release to delete' : 'Drop to delete'/, 'the trash label changes on hover');
 assert.match(editor, /trashTargetActive: \{[^}]*backgroundColor: colors\.danger[^}]*transform: \[\{ scale: 1\.18 \}\]/, 'the hovered trash target turns red and grows');

@@ -207,6 +207,11 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   );
 
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [commentReel, setCommentReel] = useState<Reel | null>(null);
+  const openComments = (reel: Reel) => {
+    setCommentReel(reel);
+    setSheet('comments');
+  };
   // The gift sheet is separate: the reel keeps playing under it.
   const [giftOpen, setGiftOpen] = useState(false);
   // The "For you" menu at the top left: everyone, or the people I follow.
@@ -300,6 +305,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const pageIndexForView = opened.current ? pageIndex : startPage;
   const currentPage = pages[Math.min(pageIndexForView, Math.max(0, pages.length - 1))];
   const currentReel = currentPage?.kind === 'reel' ? currentPage.reel : undefined;
+  const commentTarget = commentReel ?? currentReel;
 
   const safeBottom = Math.max(insets.bottom, 8);
   const tabBarHeight = showTabBar ? safeBottom + 54 : 0;
@@ -349,7 +355,10 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     const reelIndex = page && page.kind === 'reel' ? page.reelIndex : 0;
     setPageIndex(targetPage);
     setCurrentIndex(reelIndex);
-    if (initialSheet) setSheet(initialSheet);
+    if (initialSheet) {
+      setCommentReel(null);
+      setSheet(initialSheet);
+    }
   }, [pages, initialReelId, initialSheet, setCurrentIndex]);
 
   useEffect(() => {
@@ -378,6 +387,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
    * link has already jumped to row 3.
    */
   const scrollSettled = useRef(false);
+  const dragging = useRef(false);
   useEffect(() => {
     // The first scroll event can arrive before `initialScrollIndex` has moved
     // the list, and it reports row 0. Let the first layout settle first.
@@ -412,22 +422,24 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     // A mouse wheel, trackpad or keyboard scroll on web sends scroll events
     // but no drag or momentum end events. Settle the page once the scrolling
     // stops, so the visible reel becomes the one that plays.
-    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
-    settleTimerRef.current = setTimeout(() => {
-      if (scrollSettled.current) settleToOffset(scrollOffsetRef.current);
-    }, 180);
+    if (dragging.current) return;
+    clearSettleTimer();
+    settleTimerRef.current = setTimeout(() => settleToOffset(scrollOffsetRef.current), 100);
   };
   const onScrollBeginDrag = () => {
+    dragging.current = true;
+    scrollSettled.current = true;
     clearSettleTimer();
     setScrolling(true);
   };
   const onScrollEndDrag = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    dragging.current = false;
     scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
     clearSettleTimer();
     // Fallback for a drag that does not start momentum on some devices.
     settleTimerRef.current = setTimeout(() => {
       if (scrollSettled.current) settleToOffset(scrollOffsetRef.current);
-    }, 400);
+    }, 100);
   };
   const onMomentumScrollBegin = () => {
     clearSettleTimer();
@@ -648,6 +660,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         // swipes) and snaps back when a small drag is released.
         pagingEnabled
         showsVerticalScrollIndicator={false}
+        snapToInterval={Platform.OS === 'android' ? pageHeight : undefined}
+        disableIntervalMomentum={Platform.OS === 'android'}
         decelerationRate="fast"
         getItemLayout={(_, index) => ({ length: pageHeight, offset: pageHeight * index, index })}
         style={{ height: pageHeight, width: frameWidth, alignSelf: 'center' }}
@@ -696,7 +710,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               <ReelVideo
                 reel={item}
                 active={active && sheet === null && focused}
-                prepare={shouldPrepareReel(active, currentReel?.id, startedId, dataSaver)}
+                prepare={shouldPrepareReel(index - pageIndexForView, currentReel?.id, startedId, dataSaver)}
                 muted={muted}
                 ducked={active && giftOpen}
                 rate={speed}
@@ -736,7 +750,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 bottom={infoBottom}
                 onFollow={() => followAuthor(item)}
                 onOpenProfile={() => openProfile(item)}
-                onComments={() => setSheet('comments')}
+                onComments={() => openComments(item)}
                 onAudio={() => openAudio(item)}
                 onPeople={() => setSheet('tags')}
                 onLocation={() => {
@@ -757,7 +771,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                   haptic();
                   toggleLike(item.id);
                 }}
-                onComment={() => setSheet('comments')}
+                onComment={() => openComments(item)}
                 onShare={share}
                 onSave={() => {
                   haptic();
@@ -859,15 +873,19 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       </Modal>
 
 
+      {sheet === 'comments' && commentTarget ? (
+        <ReelCommentsSheet
+          key={commentTarget.id}
+          visible
+          reelId={commentTarget.id}
+          totalComments={commentTarget.comments}
+          author={commentTarget.username}
+          onClose={() => { setCommentReel(null); setSheet(null); }}
+        />
+      ) : null}
+
       {currentReel ? (
         <>
-          <ReelCommentsSheet
-            visible={sheet === 'comments'}
-            reelId={currentReel.id}
-            totalComments={currentReel.comments}
-            author={currentReel.username}
-            onClose={() => setSheet(null)}
-          />
           <ReelShareSheet
             visible={sheet === 'share'}
             reel={currentReel}

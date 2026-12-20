@@ -78,6 +78,8 @@ jobs:
         run: npm ci
       - name: Test domain deployment verification
         run: node --test scripts/check-domain-deployment.test.mjs
+      - name: Test Worker startup and support notifications
+        run: node --test scripts/domain-worker.test.mjs scripts/worker-schema-startup.test.mjs scripts/support-mail.test.mjs
       - name: Test production SEO endpoint verification
         run: node --test scripts/check-seo-deployment.test.mjs
       - name: Test Firebase auth proxy
@@ -126,13 +128,16 @@ jobs:
           // Both public hosts must serve the website and the release association
           // while continuing to route API traffic to this Worker.
           const { readFileSync } = await import('node:fs');
-          const { verifyDomainDeployment } = await import('./scripts/check-domain-deployment.mjs');
+          const { verifyDomainDeployment, verifySupportDeployment } = await import('./scripts/check-domain-deployment.mjs');
           const expectedLinks = JSON.parse(readFileSync('public/.well-known/assetlinks.json', 'utf8'));
           const { verifySeoDeployment } = await import('./scripts/check-seo-deployment.mjs');
           for (const host of ['https://esogram.com', 'https://www.esogram.com']) {
             await verifyDomainDeployment(host, expectedLinks);
             await verifySeoDeployment(host);
           }
+
+          await verifySupportDeployment('https://api.esogram.com');
+          console.log('API support health, report authentication and unsigned webhook rejection passed.');
 
           // Recovery routes must exist but remain authenticated. This smoke
           // test verifies route registration and that unauthenticated callers
