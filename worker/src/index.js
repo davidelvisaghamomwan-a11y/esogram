@@ -2,6 +2,7 @@ import { ensurePostAudio } from './post-audio.js';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn, creatorEarningsSummary } from './creator-payouts.js';
+import { ingestCreatorAdRevenue } from './creator-ad-revenue.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
 /**
@@ -11048,6 +11049,7 @@ const ROUTES = [
   ['POST', /^\/api\/translate$/, translateText],
   ['POST', /^\/api\/translate\/batch$/, translateTextBatch],
 
+  ['POST', /^\/api\/webhooks\/creator-ad-revenue$/, (r,e)=>ingestCreatorAdRevenue(r,e)],
   ['GET', /^\/api\/creator\/earnings$/, creatorEarningsRoute],
   ['GET', /^\/api\/creator\/payouts$/, creatorPayoutStatusRoute],
   ['POST', /^\/api\/creator\/payouts\/onboarding$/, creatorPayoutOnboardingRoute],
