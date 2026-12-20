@@ -140,7 +140,7 @@ export default function ContactUsScreen() {
             <Text style={[styles.ticketMessage, { color: palette.text }]}>{ticket.message}</Text>
             {ticket.replies?.map((item) => (
               <View key={item.id} style={[styles.ticketReply, { borderLeftColor: palette.accent }]}>
-                <Text style={[styles.ticketReplyLabel, { color: palette.accent }]}>ESOGRAM SUPPORT</Text>
+                <Text style={[styles.ticketReplyLabel, { color: palette.accent }]}>{item.sender_role === 'user' ? 'YOU' : 'ESOGRAM SUPPORT'}</Text>
                 <Text style={[styles.ticketMessage, { color: palette.text }]}>{item.message}</Text>
               </View>
             ))}
