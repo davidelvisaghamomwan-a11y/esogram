@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps,
 import { ActivityIndicator, Animated, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { lightHaptic } from '@/lib/haptics';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
@@ -45,6 +46,7 @@ import { useStoryStore } from '@/store/storyStore';
 import {
   DEFAULT_VIDEO_SIZE,
   VIDEO_SIZE_VALUES,
+  VIDEO_SIZE_OPTIONS,
   makeTimelineExportPlan,
   renderEditorTimeline,
   type TimelineOverlay,
@@ -253,13 +255,7 @@ const VIDEO_TOOL_TITLES: Record<VideoTool, string> = {
   time: 'Time',
   speed: 'Speed',
 };
-/** The four Video Size choices, shown as solid tiles in the Video Size sheet. */
-const VIDEO_SIZES: { id: VideoSize; label: string }[] = [
-  { id: '1:1', label: '1:1' },
-  { id: '3:4', label: '3:4' },
-  { id: '4:5', label: '4:5' },
-  { id: '9:16', label: '9:16' },
-];
+const VIDEO_SIZE_PREFERENCE = 'esogram.editor.videoSize.v1';
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -525,6 +521,26 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const photoCaptureView = useRef<View>(null);
   const [capture, setCapture] = useState<{ node: ReactNode; width: number; height: number } | null>(null);
   const [videoSize, setVideoSize] = useState<VideoSize>(DEFAULT_VIDEO_SIZE);
+  const chosenVideoSize = useRef(false);
+  const [hasVideoSizePreference, setHasVideoSizePreference] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    void AsyncStorage.getItem(VIDEO_SIZE_PREFERENCE).then((stored) => {
+      const saved = VIDEO_SIZE_OPTIONS.find(({ id }) => id === stored);
+      if (mounted && !chosenVideoSize.current && saved) {
+        setVideoSize(saved.id);
+        setHasVideoSizePreference(true);
+      }
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+  const chooseVideoSize = (size: VideoSize) => {
+    chosenVideoSize.current = true;
+    setHasVideoSizePreference(true);
+    setVideoSize(size);
+    void AsyncStorage.setItem(VIDEO_SIZE_PREFERENCE, size).catch(() => {});
+  };
+  const [storyFooterHeight, setStoryFooterHeight] = useState(0);
   const [videoTransform, setVideoTransform] = useState<PhotoTransform>(DEFAULT_PHOTO_TRANSFORM);
   const [videoSizeOpen, setVideoSizeOpen] = useState(false);
   const [videoTool, setVideoTool] = useState<VideoTool | null>(null);
@@ -700,7 +716,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const activePhotoTransform = (clip && photoTransforms[clip.id]) || DEFAULT_PHOTO_TRANSFORM;
   // Video canvas: the chosen shape (9:16 by default) fits inside the screen.
   const videoRatioValue = VIDEO_SIZE_VALUES[videoSize] ?? VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE];
-  const videoFrameWidth = Math.min(screenWidth, screenHeight * videoRatioValue);
+  const storyFooterVisible = storyMode && step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen;
+  const videoStageInset = storyFooterVisible ? storyFooterHeight : 0;
+  const videoFrameWidth = Math.min(screenWidth, Math.max(1, screenHeight - keyboardLift - videoStageInset) * videoRatioValue);
   const videoFrameHeight = videoFrameWidth / videoRatioValue;
   const videoCaptureWidth = CAPTURE_WIDTH;
   const videoCaptureHeight = Math.max(1, Math.round(CAPTURE_WIDTH / videoRatioValue));
@@ -1179,7 +1197,13 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         videoTransform.scale !== 1 || videoTransform.x !== 0 || videoTransform.y !== 0;
       const transitionActive =
         transitionId !== 'none' && state.clips.length > 1 && state.clips.every((item) => item.type === 'video');
+      const sourceWidth = picked[0]?.width ?? 0;
+      const sourceHeight = picked[0]?.height ?? 0;
+      const ratio = VIDEO_SIZE_VALUES[videoSize];
+      const cropToSelectedSize = hasVideoSizePreference &&
+        (sourceWidth <= 0 || sourceHeight <= 0 || Math.abs(sourceWidth - sourceHeight * ratio) > 1);
       const edited =
+        cropToSelectedSize ||
         textLayers.length > 0 ||
         stickerLayers.length > 0 ||
         captionLayers.length > 0 ||
@@ -1304,7 +1328,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       };
       return media;
     },
-    [activeEffect, captions, captureOverlay, picked, strokes, transitionId, videoCaptureHeight, videoCaptureWidth, videoSize, videoTransform]
+    [activeEffect, captions, captureOverlay, hasVideoSizePreference, picked, strokes, transitionId, videoCaptureHeight, videoCaptureWidth, videoSize, videoTransform]
   );
 
   const post = useCallback(async () => {
@@ -2191,6 +2215,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       let mediaType: 'IMAGE' | 'VIDEO' = allPhotos ? 'IMAGE' : 'VIDEO';
       let preparedMedia: Awaited<ReturnType<typeof preparePostMedia>>;
       let storyDuration = 5;
+      let storyQuality = DEFAULT_QUALITY;
       if (allPhotos) {
         const index = Math.max(0, Math.min(state.clips.length - 1, state.currentClip));
         const slideClip = state.clips[index];
@@ -2207,6 +2232,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         const exported = await exportEditedVideo(state, controller, (value, label) => setProgress({ value, label }));
         if (controller.signal.aborted) return;
         preparedMedia = await preparePostMedia(exported);
+        if (exported.editedExport) storyQuality = 'original';
         mediaType = 'VIDEO';
         storyDuration = Math.max(1, Math.min(15, Math.round(exported.duration ?? 15)));
       }
@@ -2217,7 +2243,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         );
       }
       setProgress({ value: 40, label: 'Uploading story' });
-      const optimized = await optimizeMedia(preparedMedia, DEFAULT_QUALITY, { signal: controller.signal });
+      const optimized = await optimizeMedia(preparedMedia, storyQuality, { signal: controller.signal });
       const uploaded = await uploadMedia(optimized.media, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setProgress({ value: 90, label: 'Publishing story' });
@@ -2392,7 +2418,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     <View style={[styles.root, keyboardLift > 0 && { marginBottom: keyboardLift }]}>
       {/* The video preview: a solid stage holds a framed, cropped video and the overlays at the chosen size. */}
       {clip.type === 'video' ? (
-        <View style={styles.videoStage} pointerEvents="box-none">
+        <View style={[styles.videoStage, { bottom: videoStageInset }]} pointerEvents="box-none">
           <View style={[styles.videoFrame, { width: videoFrameWidth, height: videoFrameHeight }]}>
             <GestureDetector gesture={videoZoomGesture}>
               <Pressable
@@ -2646,13 +2672,34 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           <RailButton label="Stickers" icon="☺" accessibilityLabel="Add sticker" selected={panel === 'stickers'} disabled={busy} onPress={() => setPanel(panel === 'stickers' ? null : 'stickers')} />
           <RailButton label="Filters" icon="◎" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
           <RailButton label="Effects" icon="✦" accessibilityLabel="Effects" selected={panel === 'effects'} disabled={busy} onPress={() => setPanel(panel === 'effects' ? null : 'effects')} />
-          <RailButton label="More" icon="⋯" accessibilityLabel="More tools" selected={moreOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); pauseVideo(); setMoreOpen(true); }} />
+          <RailButton label="More" icon="⋯" accessibilityLabel="More tools" selected={moreOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setMoreOpen(true); }} />
         </View>
       ) : null}
 
       {/* More: solid white bottom sheet in the reference style. Black icons and labels, 4 columns, dimmed video behind. */}
       {moreOpen && step === 'edit' && !drawing ? (
         <SwipeSheet styles={styles} onClose={() => setMoreOpen(false)} closeLabel="Close more tools">
+          {clip.type === 'video' ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Video Size, ${videoSize}`}
+              onPress={() => { setMoreOpen(false); setVideoTool(null); setVideoSizeOpen(true); }}
+              disabled={busy}
+              style={styles.moreAction}>
+              <Ionicons name="resize-outline" size={20} color={SOLID_BLACK} />
+              <Text style={styles.moreActionLabel}>Video Size</Text>
+              <Text style={styles.moreActionValue}>{videoSize}</Text>
+              <Ionicons name="chevron-forward" size={16} color={SHEET_MUTED} />
+            </Pressable>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => { setMoreOpen(false); void downloadEdited(); }}
+            disabled={busy}
+            style={styles.moreAction}>
+            <Ionicons name="download-outline" size={20} color={SOLID_BLACK} />
+            <Text style={styles.moreActionLabel}>Download</Text>
+          </Pressable>
           <View style={styles.gridRow}>
             <GridTool styles={styles} label="Draw" icon="pencil-outline" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
             <GridTool styles={styles} label="Cover" icon="image-outline" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); pauseVideo(); setCoverOpen(true); }} />
@@ -2671,7 +2718,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         </SwipeSheet>
       ) : null}
 
-      {/* Video Size sheet: four solid frame shapes; the preview behind updates at once. */}
+      {/* Video Size sheet: the preview behind updates at once. */}
       {videoSizeOpen && step === 'edit' && !drawing ? (
         <SwipeSheet styles={styles} onClose={() => setVideoSizeOpen(false)} closeLabel="Close video size">
           <View style={styles.sheetHeader}>
@@ -2682,10 +2729,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           </View>
           <Text style={styles.sheetHint}>Pick the frame shape. Pinch to zoom, then drag to reposition the video. It is cropped, never stretched.</Text>
           <View style={styles.sizeRow}>
-            {VIDEO_SIZES.map((option) => {
+            {VIDEO_SIZE_OPTIONS.map((option) => {
               const selected = videoSize === option.id;
               const ratio = VIDEO_SIZE_VALUES[option.id];
-              const outlineHeight = 38;
+              const outlineHeight = Math.min(38, (screenWidth - 88) / (VIDEO_SIZE_OPTIONS.length * 16 / 9));
               const outlineWidth = Math.max(12, Math.round(outlineHeight * ratio));
               return (
                 <Pressable
@@ -2693,7 +2740,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                   accessibilityRole="button"
                   accessibilityLabel={`Video size ${option.label}`}
                   accessibilityState={{ selected }}
-                  onPress={() => setVideoSize(option.id)}
+                  onPress={() => chooseVideoSize(option.id)}
                   disabled={busy}
                   style={[styles.sizeOption, selected && styles.sizeOptionSelected]}>
                   <View style={[styles.sizeOutline, { width: outlineWidth, height: outlineHeight }, selected && styles.sizeOutlineSelected]} />
@@ -2854,8 +2901,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         </SwipeSheet>
       ) : null}
 
-      {/* Solid bottom dock for video: the visible Video Size button and readable status, with no transparent panel. */}
-      {step === 'edit' && !drawing && clip.type === 'video' && !textEditing && !captionsOpen && !voiceOpen && !coverOpen ? (
+      {/* Keep the video dock out of the layout until it has something to show. */}
+      {step === 'edit' && !drawing && clip.type === 'video' && !textEditing && !captionsOpen && !voiceOpen && !coverOpen &&
+        (selection || panel === 'stickers' || (!storyMode && (error || notice || busy))) ? (
         <View style={styles.videoDock}>
           {selection ? (
             <View style={styles.trimRow}>
@@ -2872,24 +2920,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
               ))}
             </ScrollView>
           ) : null}
-          {error ? <Text style={styles.dockError}>{error}</Text> : null}
-          {notice ? <Text style={styles.dockNotice}>{notice}</Text> : null}
-          {busy ? (
+          {!storyMode && error ? <Text style={styles.dockError}>{error}</Text> : null}
+          {!storyMode && notice ? <Text style={styles.dockNotice}>{notice}</Text> : null}
+          {!storyMode && busy ? (
             <View style={styles.progressRow}>
               <ActivityIndicator color={colors.text} />
               <Text style={styles.progressLabel}>{progress?.label} {Math.round(progress?.value ?? 0)}%</Text>
             </View>
           ) : null}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Video size ${videoSize}`}
-            onPress={() => { pauseVideo(); setMoreOpen(false); setVideoTool(null); setVideoSizeOpen(true); }}
-            disabled={busy}
-            style={styles.videoSizeButton}>
-            <Ionicons name="resize-outline" size={18} color={SOLID_BLACK} />
-            <Text style={styles.videoSizeLabel}>Video Size · {videoSize}</Text>
-            <Ionicons name="chevron-up" size={16} color={SOLID_BLACK} />
-          </Pressable>
         </View>
       ) : null}
 
@@ -3609,8 +3647,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       ) : null}
 
       {/* Story-only share buttons: Your Story and Close Friends. Never shown in the feed editor. */}
-      {storyMode && step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen ? (
-        <View style={styles.storyShareBar}>
+      {storyFooterVisible ? (
+        <View
+          style={[styles.storyShareBar, clip.type === 'video' && styles.videoStoryShareBar]}
+          onLayout={(event) => setStoryFooterHeight(event.nativeEvent.layout.height)}>
           {clip.type === 'video' && error ? <Text style={styles.error}>{error}</Text> : null}
           {clip.type === 'video' && busy ? (
             <View style={styles.progressRow}>
@@ -3884,6 +3924,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     postHalf: { flex: 1 },
     photoBarStory: { paddingBottom: 10 },
     storyShareBar: { gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: inset.bottom + 10, backgroundColor: colors.background },
+    videoStoryShareBar: { marginTop: 'auto' },
     storyShareRow: { flexDirection: 'row', gap: 10 },
     storyShareNotice: { color: colors.textMuted, fontSize: 12 },
     filtersSheetStory: { bottom: 66 + inset.bottom },
@@ -3909,10 +3950,11 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
       backgroundColor: '#000000',
       ...(Platform.OS === 'web' ? ({ touchAction: 'none' } as unknown as { touchAction: string }) : {}),
     },
-    // Solid bottom dock for the Video Size button and status messages.
+    // Solid bottom dock for active tools and status messages.
     videoDock: { marginTop: 'auto', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10 + inset.bottom, gap: 8, backgroundColor: colors.background, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-    videoSizeButton: { alignSelf: 'center', minHeight: 48, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, borderWidth: 1, borderColor: '#E2E2E2', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-    videoSizeLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '700' },
+    moreAction: { flexDirection: 'row', alignItems: 'center', minHeight: TOUCH, gap: 10, paddingHorizontal: 8 },
+    moreActionLabel: { flex: 1, color: SOLID_BLACK, fontSize: 15, fontWeight: '700' },
+    moreActionValue: { color: SHEET_MUTED, fontSize: 14 },
     dockError: { color: colors.danger, fontSize: 13, fontWeight: '600', textAlign: 'center' },
     dockNotice: { color: colors.text, fontSize: 13, textAlign: 'center' },
     photoStage: { flex: 1, alignItems: 'center', justifyContent: 'center', width: '100%' },
