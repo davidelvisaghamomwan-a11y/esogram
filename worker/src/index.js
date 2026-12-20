@@ -151,6 +151,8 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_account_data_requests_user ON account_data_requests (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS support_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, topic TEXT NOT NULL, message TEXT NOT NULL, has_screenshot INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS support_report_replies (id TEXT PRIMARY KEY, report_id TEXT NOT NULL, moderator_id TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_support_report_replies_ticket ON support_report_replies (report_id, created_at ASC)`,
   `CREATE TABLE IF NOT EXISTS follow_requests (requester_id TEXT NOT NULL, target_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (requester_id, target_id))`,
   `CREATE INDEX IF NOT EXISTS idx_follow_requests_target ON follow_requests (target_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS ai_drafts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, input_text TEXT, input_media_url TEXT, outputs TEXT NOT NULL DEFAULT '[]', selected_output TEXT, status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
@@ -5986,6 +5988,75 @@ async function supportReport(request, env) {
   return json({ ok: true, id });
 }
 
+async function listMySupportReports(request, env) {
+  const user = await requireIdentityUser(request, env);
+  const tickets = await all(env,
+    'SELECT id, topic, message, status, created_at FROM support_reports WHERE user_id = ? ORDER BY created_at DESC LIMIT 50',
+    user.id
+  );
+  const replies = await all(env, `SELECT rr.id, rr.report_id, rr.message, rr.created_at, u.username AS moderator_username
+    FROM support_report_replies rr
+    LEFT JOIN users u ON u.id = rr.moderator_id
+    WHERE rr.report_id IN (SELECT id FROM support_reports WHERE user_id = ?)
+    ORDER BY rr.created_at ASC`, user.id);
+  const byTicket = new Map();
+  for (const reply of replies) {
+    if (!byTicket.has(reply.report_id)) byTicket.set(reply.report_id, []);
+    byTicket.get(reply.report_id).push(reply);
+  }
+  return json({ tickets: tickets.map(ticket => ({ ...ticket, replies: byTicket.get(ticket.id) ?? [] })) });
+}
+
+async function moderationSupportInbox(request, env) {
+  await requireModerator(request, env);
+  const requestedStatus = new URL(request.url).searchParams.get('status') || 'all';
+  const allowed = ['all', 'open', 'reviewing', 'resolved', 'dismissed'];
+  if (!allowed.includes(requestedStatus)) throw new HttpError(400, 'invalid_status', 'Choose a valid support status');
+  const where = requestedStatus === 'all' ? '' : 'WHERE r.status = ?';
+  const tickets = await all(env, `SELECT r.id, r.user_id, r.topic, r.message, r.has_screenshot, r.status, r.created_at,
+      u.username, u.display_name, u.email
+    FROM support_reports r
+    LEFT JOIN users u ON u.id = r.user_id
+    ${where}
+    ORDER BY CASE r.status WHEN 'open' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END, r.created_at DESC
+    LIMIT 200`, ...(requestedStatus === 'all' ? [] : [requestedStatus]));
+  const replies = await all(env, `SELECT rr.id, rr.report_id, rr.moderator_id, rr.message, rr.created_at,
+      u.username AS moderator_username
+    FROM support_report_replies rr
+    LEFT JOIN users u ON u.id = rr.moderator_id
+    WHERE rr.report_id IN (SELECT r.id FROM support_reports r ${where})
+    ORDER BY rr.created_at ASC`, ...(requestedStatus === 'all' ? [] : [requestedStatus]));
+  const byTicket = new Map();
+  for (const reply of replies) {
+    if (!byTicket.has(reply.report_id)) byTicket.set(reply.report_id, []);
+    byTicket.get(reply.report_id).push(reply);
+  }
+  return json({ tickets: tickets.map(ticket => ({ ...ticket, replies: byTicket.get(ticket.id) ?? [] })) });
+}
+
+async function updateSupportTicket(request, env, params) {
+  const moderator = await requireModerator(request, env);
+  const ticket = await one(env, 'SELECT id, status FROM support_reports WHERE id = ?', params.id);
+  if (!ticket) throw new HttpError(404, 'support_not_found', 'Support request not found');
+  const body = await request.json().catch(() => ({}));
+  const reply = String(body.reply ?? '').trim();
+  const nextStatus = body.status == null ? ticket.status : String(body.status);
+  if (!['open', 'reviewing', 'resolved', 'dismissed'].includes(nextStatus)) {
+    throw new HttpError(400, 'invalid_status', 'Choose a valid support status');
+  }
+  if (reply.length > 4000) throw new HttpError(400, 'reply_too_long', 'Replies must be 4,000 characters or fewer');
+  if (body.reply != null && reply.length < 2) throw new HttpError(400, 'reply_too_short', 'Write a reply before sending');
+  const timestamp = now();
+  if (body.reply != null) {
+    await run(env, 'INSERT INTO support_report_replies (id, report_id, moderator_id, message, created_at) VALUES (?,?,?,?,?)',
+      `sr_reply_${crypto.randomUUID()}`, ticket.id, moderator.id, reply, timestamp);
+  }
+  if (nextStatus !== ticket.status) {
+    await run(env, 'UPDATE support_reports SET status = ? WHERE id = ?', nextStatus, ticket.id);
+  }
+  return json({ ok: true, id: ticket.id, status: nextStatus, replied: body.reply != null });
+}
+
 async function accountStatus(request, env) {
   const user = await requireIdentityUser(request, env);
   // The 30-day window ended: erase the account now instead of waiting for a cron.
@@ -11063,6 +11134,9 @@ const ROUTES = [
   ['POST', /^\/api\/data\/download$/, requestAccountDataDownload],
   ['POST', /^\/api\/settings\/data-download$/, requestAccountDataDownload],
   ['POST', /^\/api\/settings\/report$/, supportReport],
+  ['GET', /^\/api\/settings\/support$/, listMySupportReports],
+  ['GET', /^\/api\/moderation\/support$/, moderationSupportInbox],
+  ['PATCH', /^\/api\/moderation\/support\/(?<id>[^/]+)$/, updateSupportTicket],
   ['POST', /^\/api\/ai\/caption$/, (r, e) => aiGenerate(r, e, 'CAPTION')],
   ['POST', /^\/api\/ai\/hashtags$/, (r, e) => aiGenerate(r, e, 'HASHTAGS')],
   ['POST', /^\/api\/ai\/reel-edit$/, (r, e) => aiGenerate(r, e, 'REEL_EDIT')],
