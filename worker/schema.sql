@@ -606,6 +606,7 @@ CREATE TABLE IF NOT EXISTS coin_ledger (
   delta INTEGER NOT NULL,
   reason TEXT NOT NULL,
   reference_id TEXT NOT NULL UNIQUE,
+  stripe_mode TEXT NOT NULL DEFAULT 'test',
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_coin_ledger_user ON coin_ledger (user_id, created_at DESC);
