@@ -3,6 +3,7 @@ import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, 
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn, creatorEarningsSummary, createCreatorWithdrawal } from './creator-payouts.js';
 import { ingestCreatorAdRevenue } from './creator-ad-revenue.js';
+import { issueCreatorAdAttributionToken } from './creator-ad-attribution.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
 /**
@@ -6255,6 +6256,11 @@ async function updateLiveSettings(request, env) {
   return getLiveSettings(request, env);
 }
 
+async function creatorAdAttributionTokenRoute(request, env) {
+  const user = await requireUser(request, env);
+  return issueCreatorAdAttributionToken(request, env, user);
+}
+
 async function creatorEarningsRoute(request, env) {
   const user = await requireUser(request, env);
   return creatorEarningsSummary(request, env, user);
@@ -11055,6 +11061,7 @@ const ROUTES = [
   ['POST', /^\/api\/translate\/batch$/, translateTextBatch],
 
   ['POST', /^\/api\/webhooks\/creator-ad-revenue$/, (r,e)=>ingestCreatorAdRevenue(r,e)],
+  ['POST', /^\/api\/creator\/ad-attribution-token$/, creatorAdAttributionTokenRoute],
   ['GET', /^\/api\/creator\/earnings$/, creatorEarningsRoute],
   ['GET', /^\/api\/creator\/payouts$/, creatorPayoutStatusRoute],
   ['POST', /^\/api\/creator\/payouts\/onboarding$/, creatorPayoutOnboardingRoute],
