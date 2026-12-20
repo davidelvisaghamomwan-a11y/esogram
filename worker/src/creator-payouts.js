@@ -16,6 +16,10 @@ function stripeKey(env) {
   return key;
 }
 
+function stripeMode(env) {
+  return stripeKey(env).includes('_live_') ? 'live' : 'test';
+}
+
 async function stripeRequest(env, path, method = 'POST', params, idempotencyKey) {
   const response = await fetch(`https://api.stripe.com/v1/${path}`, {
     method,
@@ -70,23 +74,23 @@ async function getEurPerUsd(env) {
   throw new Error('No recent ECB reference rate found');
 }
 
-async function matureCreatorEarnings(env, userId) {
+async function matureCreatorEarnings(env, userId, mode) {
   const timestamp = new Date().toISOString();
-  await env.DB.prepare("UPDATE creator_earnings SET status='available' WHERE creator_id=? AND status='pending' AND available_at<=?")
-    .bind(userId, timestamp).run();
+  await env.DB.prepare("UPDATE creator_earnings SET status='available' WHERE creator_id=? AND stripe_mode=? AND status='pending' AND available_at<=?")
+    .bind(userId, mode, timestamp).run();
 }
 
-async function creatorTotals(env, userId) {
+async function creatorTotals(env, userId, mode) {
   const [earnings, payouts] = await Promise.all([
     env.DB.prepare(`SELECT
       COALESCE(SUM(CASE WHEN status='pending' THEN creator_usd_cents ELSE 0 END),0) AS pending_cents,
       COALESCE(SUM(CASE WHEN status='available' THEN creator_usd_cents ELSE 0 END),0) AS available_gross_cents,
       COALESCE(SUM(creator_usd_cents),0) AS lifetime_earned_cents
-      FROM creator_earnings WHERE creator_id=?`).bind(userId).first(),
+      FROM creator_earnings WHERE creator_id=? AND stripe_mode=?`).bind(userId, mode).first(),
     env.DB.prepare(`SELECT
       COALESCE(SUM(CASE WHEN status IN ('pending','transferred') THEN amount_usd_cents ELSE 0 END),0) AS reserved_cents,
       COALESCE(SUM(CASE WHEN status='transferred' THEN amount_usd_cents ELSE 0 END),0) AS paid_cents
-      FROM creator_payouts WHERE user_id=?`).bind(userId).first(),
+      FROM creator_payouts WHERE user_id=? AND stripe_mode=?`).bind(userId, mode).first(),
   ]);
   return {
     pending_cents: Number(earnings?.pending_cents || 0),
@@ -97,14 +101,15 @@ async function creatorTotals(env, userId) {
 }
 
 export async function creatorEarnings(request, env, user) {
-  await matureCreatorEarnings(env, user.id);
+  const mode = stripeMode(env);
+  await matureCreatorEarnings(env, user.id, mode);
   const [totals, account, recent, payouts] = await Promise.all([
-    creatorTotals(env, user.id),
+    creatorTotals(env, user.id, mode),
     env.DB.prepare('SELECT country, payouts_enabled, details_submitted FROM creator_payout_accounts WHERE user_id=?').bind(user.id).first(),
     env.DB.prepare(`SELECT e.id,e.gift_send_id,e.post_id,e.coins,e.gross_usd_cents,e.creator_usd_cents,e.platform_fee_usd_cents,e.status,e.available_at,e.created_at,g.gift_name,g.gift_emoji
       FROM creator_earnings e LEFT JOIN gift_sends g ON g.id=e.gift_send_id
-      WHERE e.creator_id=? ORDER BY e.created_at DESC LIMIT 25`).bind(user.id).all(),
-    env.DB.prepare('SELECT id,amount_usd_cents,transfer_amount,currency,status,created_at,completed_at,failure_code FROM creator_payouts WHERE user_id=? ORDER BY created_at DESC LIMIT 10').bind(user.id).all(),
+      WHERE e.creator_id=? AND e.stripe_mode=? ORDER BY e.created_at DESC LIMIT 25`).bind(user.id, mode).all(),
+    env.DB.prepare('SELECT id,amount_usd_cents,transfer_amount,currency,status,created_at,completed_at,failure_code FROM creator_payouts WHERE user_id=? AND stripe_mode=? ORDER BY created_at DESC LIMIT 10').bind(user.id, mode).all(),
   ]);
   return json({
     currency: 'usd',
@@ -125,7 +130,8 @@ export async function withdrawCreatorEarnings(request, env, user) {
   try { key = stripeKey(env); } catch (error) {
     return json({ error: { code: 'stripe_unconfigured', message: 'Creator payouts are not configured on the server yet.' } }, 503);
   }
-  await matureCreatorEarnings(env, user.id);
+  const mode = stripeMode(env);
+  await matureCreatorEarnings(env, user.id, mode);
   const row = await env.DB.prepare('SELECT stripe_account_id FROM creator_payout_accounts WHERE user_id=?').bind(user.id).first();
   if (!row?.stripe_account_id) {
     return json({ error: { code: 'payout_account_missing', message: 'Connect your Stripe payout account first.' } }, 409);
@@ -141,8 +147,8 @@ export async function withdrawCreatorEarnings(request, env, user) {
     return json({ error: { code: 'payout_verification_required', message: 'Complete Stripe identity and bank verification before withdrawing.' } }, 409);
   }
 
-  const pendingPayout = await env.DB.prepare("SELECT id,amount_usd_cents,transfer_amount,currency,idempotency_key FROM creator_payouts WHERE user_id=? AND status='pending' ORDER BY created_at ASC LIMIT 1")
-    .bind(user.id).first();
+  const pendingPayout = await env.DB.prepare("SELECT id,amount_usd_cents,transfer_amount,currency,idempotency_key FROM creator_payouts WHERE user_id=? AND stripe_mode=? AND status='pending' ORDER BY created_at ASC LIMIT 1")
+    .bind(user.id, mode).first();
   if (pendingPayout) {
     const retryParams = new URLSearchParams();
     retryParams.set('amount', String(pendingPayout.transfer_amount));
@@ -166,7 +172,7 @@ export async function withdrawCreatorEarnings(request, env, user) {
     }
   }
 
-  const totals = await creatorTotals(env, user.id);
+  const totals = await creatorTotals(env, user.id, mode);
   const amountUsdCents = totals.available_cents;
   if (amountUsdCents < MIN_PAYOUT_USD_CENTS) {
     return json({ error: { code: 'minimum_payout_not_met', message: 'You need at least $10.00 in available Reel earnings to withdraw.' }, available_cents: amountUsdCents, minimum_payout_cents: MIN_PAYOUT_USD_CENTS }, 409);
@@ -192,16 +198,16 @@ export async function withdrawCreatorEarnings(request, env, user) {
   const idempotencyKey = `esogram-creator-payout-${payoutId}`;
   const createdAt = new Date().toISOString();
   const reserve = await env.DB.prepare(`INSERT INTO creator_payouts
-    (id,user_id,amount_usd_cents,transfer_amount,currency,fx_rate,status,idempotency_key,created_at)
-    SELECT ?,?,?,?,?,?,'pending',?,?
+    (id,user_id,amount_usd_cents,transfer_amount,currency,fx_rate,stripe_mode,status,idempotency_key,created_at)
+    SELECT ?,?,?,?,?,?,?,'pending',?,?
     WHERE ? <= (
       SELECT COALESCE(SUM(creator_usd_cents),0) FROM creator_earnings
-      WHERE creator_id=? AND status='available'
+      WHERE creator_id=? AND stripe_mode=? AND status='available'
     ) - (
       SELECT COALESCE(SUM(amount_usd_cents),0) FROM creator_payouts
-      WHERE user_id=? AND status IN ('pending','transferred')
+      WHERE user_id=? AND stripe_mode=? AND status IN ('pending','transferred')
     )`)
-    .bind(payoutId,user.id,amountUsdCents,transferAmount,currency,fxRate,idempotencyKey,createdAt,amountUsdCents,user.id,user.id)
+    .bind(payoutId,user.id,amountUsdCents,transferAmount,currency,fxRate,mode,idempotencyKey,createdAt,amountUsdCents,user.id,mode,user.id,mode)
     .run();
   if (!reserve.meta?.changes) {
     return json({ error: { code: 'payout_balance_changed', message: 'Your available balance changed. Refresh your earnings and try again.' } }, 409);
