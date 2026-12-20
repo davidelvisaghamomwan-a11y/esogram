@@ -9,15 +9,10 @@ on:
     tags:
       - 'v*'
 
-# Give every invocation its own concurrency group. GitHub's shared-ref
-# concurrency queue retains only one pending run, so cancel-in-progress:false
-# alone can still replace queued builds during rapid pushes. A run-specific
-# group prevents both active-run cancellation and pending-run replacement.
-# The publication guard below ensures only a build for the current main SHA
-# can publish/update the public APK releases.
+# Keep only the newest APK build for a PR; preserve independent main releases.
 concurrency:
-  group: android-apk-${{ github.run_id }}
-  cancel-in-progress: false
+  group: android-apk-${{ github.event_name == 'pull_request' && github.ref || format('main-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: write
