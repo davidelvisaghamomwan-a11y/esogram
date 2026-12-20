@@ -1496,6 +1496,12 @@ export async function fetchCreatorEarningsSummary(): Promise<CreatorEarningsSumm
   return apiRequest<CreatorEarningsSummary>('/api/creator/earnings');
 }
 
+export type CreatorAdAttributionToken = { attribution_token: string; expires_at: string; scope: 'eligible_creator_content_ad_requests_only' };
+
+export async function fetchCreatorAdAttributionToken(): Promise<CreatorAdAttributionToken> {
+  return apiRequest<CreatorAdAttributionToken>('/api/creator/ad-attribution-token', { method: 'POST' });
+}
+
 export async function createCreatorWithdrawal(input: { currency: string; amount_minor: number; idempotency_key: string }): Promise<{ withdrawal_id: string; status: string; provider_transfer_id?: string; currency: string; amount_minor: number; message?: string }> {
   return apiRequest('/api/creator/withdrawals', {
     method: 'POST',
