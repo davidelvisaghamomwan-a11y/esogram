@@ -22,6 +22,7 @@ const mocks = {
   '@/lib/media': { DEFAULT_QUALITY: 'balanced', optimizeMedia: async (media) => { calls.push(['optimize', media.uri]); return { media, poster: generatedPoster, metadata: { kind: 'video' } }; } },
   '@/lib/media/postPhoto': { preparePostMedia: async () => picked },
   '@/lib/media/mixVideoAudio': { mixVideoAudio: async (uri, trackId, options) => { calls.push(['mix', uri, trackId, options]); return { uri: 'mixed-video', durationMs: options.videoDurationMs }; } },
+  '@esogram/audio-mixer': { default: { mix: async (uri, voiceUri, options) => { calls.push(['voice-mix', uri, voiceUri, options]); return { uri: 'voiced-video', durationMs: options.videoDurationMs }; } } },
   '@/lib/uploads': {
     validateMedia: (media) => media.durationMs > 60000 ? 'tooLong' : null,
     uploadMedia: async (media) => { calls.push(['upload', media.uri]); if (failUpload === true || failUpload === media.uri) throw new Error('network error'); return { key: `post/user/${media.fileName}`, url: `https://local.test/${media.fileName}`, mocked: false }; },

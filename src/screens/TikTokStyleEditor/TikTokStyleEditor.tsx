@@ -13,8 +13,8 @@
  * Photos and carousels post through publishSinglePhotoPost: each slide is drawn
  * with its filter, text and stickers and captured as one image.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { ActivityIndicator, Animated, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { lightHaptic } from '@/lib/haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -35,18 +35,28 @@ import { useMusicStore } from '@/store/musicStore';
 import { publishVideoReel } from '@/lib/media/publishReel';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
+import AudioMixer from '@esogram/audio-mixer';
 import { photoMusicMaxStart, photoMusicSelection, photoMusicStorySeconds, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { uploadMedia, validateMedia } from '@/lib/uploads';
 import { createStory } from '@/lib/storyApi';
-import { makeTimelineExportPlan, renderEditorTimeline, type TimelineOverlay } from '@/lib/media/editorTimeline';
+import {
+  DEFAULT_VIDEO_SIZE,
+  VIDEO_SIZE_VALUES,
+  makeTimelineExportPlan,
+  renderEditorTimeline,
+  type TimelineOverlay,
+  type VideoSize,
+} from '@/lib/media/editorTimeline';
 import type { PostAudience } from '@/lib/api';
 import type { CreateAudience, CreateMedia, CreateSettings } from '@/store/createStore';
 import {
   useEditorStore,
   MIN_CLIP_SECONDS,
+  clipIndexAtTime,
   clipOutputDuration,
   photoSlideSpan,
+  sourceAtTimeline,
   timelineDuration,
   timelineStartOf,
 } from '@/src/store/editorStore';
@@ -218,20 +228,40 @@ type Progress = { value: number; label: string };
 type Selection = { kind: 'text' | 'sticker'; id: string } | null;
 type Panel = 'stickers' | 'filters' | 'effects' | null;
 
-/** Playback speeds offered in the Time tab. The store keeps one speed for the whole timeline. */
+/** Playback speeds offered in the Time tool. The store keeps one speed for the whole timeline. */
 const TIME_SPEEDS = [0.3, 0.5, 1, 2, 3];
 
-/** Transitions that really change the preview and the export. Only None exists so far. */
-const TRANSITIONS: { id: string; label: string }[] = [{ id: 'none', label: 'None' }];
-
-/** The edit tabs under the timeline, in TikTok's order. Only Visual has tools so far. */
-type EditTab = 'trim' | 'split' | 'trans' | 'time';
-const EDIT_TABS: { id: EditTab; label: string }[] = [
-  { id: 'trim', label: 'Trim' },
-  { id: 'split', label: 'Split' },
-  { id: 'trans', label: 'Trans' },
-  { id: 'time', label: 'Time' },
+/** Transitions that really change the preview and the export. */
+type TransitionId = 'none' | 'fade' | 'flash';
+const TRANSITIONS: { id: TransitionId; label: string }[] = [
+  { id: 'none', label: 'None' },
+  { id: 'fade', label: 'Fade' },
+  { id: 'flash', label: 'Flash' },
 ];
+/** Each transition ramps in over half this time before a cut, then out after it. */
+const TRANSITION_HALF_SECONDS = 0.2;
+/** The video tools that open a bottom editor from More. */
+type VideoTool = 'trim' | 'split' | 'trans' | 'time' | 'speed';
+const VIDEO_TOOL_TITLES: Record<VideoTool, string> = {
+  trim: 'Trim',
+  split: 'Split',
+  trans: 'Trans',
+  time: 'Time',
+  speed: 'Speed',
+};
+/** The four Video Size choices, shown as solid tiles in the Video Size sheet. */
+const VIDEO_SIZES: { id: VideoSize; label: string }[] = [
+  { id: '1:1', label: '1:1' },
+  { id: '3:4', label: '3:4' },
+  { id: '4:5', label: '4:5' },
+  { id: '9:16', label: '9:16' },
+];
+
+type IoniconName = ComponentProps<typeof Ionicons>['name'];
+
+function clampNumber(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
 type Layer = { color: string; opacity: number } | null;
 /** The cover: a frame of the video, or a picture from the gallery. */
 type CoverChoice = { kind: 'frame' | 'picture'; uri: string } | null;
@@ -489,7 +519,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const videoRef = useRef<Video>(null);
   const captureView = useRef<View>(null);
   const photoCaptureView = useRef<View>(null);
-  const [captureNode, setCaptureNode] = useState<ReactNode>(null);
+  const [capture, setCapture] = useState<{ node: ReactNode; width: number; height: number } | null>(null);
+  const [videoSize, setVideoSize] = useState<VideoSize>(DEFAULT_VIDEO_SIZE);
+  const [videoTransform, setVideoTransform] = useState<PhotoTransform>(DEFAULT_PHOTO_TRANSFORM);
+  const [videoSizeOpen, setVideoSizeOpen] = useState(false);
+  const [videoTool, setVideoTool] = useState<VideoTool | null>(null);
   const [photoNode, setPhotoNode] = useState<{ node: ReactNode; width: number; height: number } | null>(null);
   const [photoRatio, setPhotoRatio] = useState<PhotoSize>('original');
   const [photoTransforms, setPhotoTransforms] = useState<Record<string, PhotoTransform>>({});
@@ -513,9 +547,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const activeStroke = useRef<DrawStroke | null>(null);
   const [filterTab, setFilterTab] = useState<FilterTab>('Portrait');
   const [effectId, setEffectId] = useState('normal');
-  const [editTab, setEditTab] = useState<EditTab>('trim');
   const [moreOpen, setMoreOpen] = useState(false);
-  const [transitionId, setTransitionId] = useState('none');
+  const [transitionId, setTransitionId] = useState<TransitionId>('none');
   const [coverOpen, setCoverOpen] = useState(false);
   const [cover, setCover] = useState<CoverChoice>(null);
   const [coverFrames, setCoverFrames] = useState<{ uri: string; time: number }[]>([]);
@@ -583,6 +616,12 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   useEffect(() => {
     if (picked.length) useEditorStore.getState().initEditor(picked, picked[0].type === 'photo' ? 'post' : 'reel', { speed: initialSpeed });
     setPhotoTransforms({});
+    setVideoTransform(DEFAULT_PHOTO_TRANSFORM);
+    setVideoSize(DEFAULT_VIDEO_SIZE);
+    setVideoSizeOpen(false);
+    setVideoTool(null);
+    setMoreOpen(false);
+    setTransitionId('none');
     return () => abortRef.current?.abort();
     // initialSpeed is only the starting value; changing it later must not reset the timeline.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -644,8 +683,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const photoFrameWidth = Math.min(screenWidth, photoStageHeight * photoActiveRatio);
   const photoFrameHeight = photoFrameWidth / photoActiveRatio;
   const activePhotoTransform = (clip && photoTransforms[clip.id]) || DEFAULT_PHOTO_TRANSFORM;
-  const drawWidth = clip?.type === 'photo' ? photoFrameWidth : screenWidth;
-  const drawHeight = clip?.type === 'photo' ? photoFrameHeight : screenHeight;
+  // Video canvas: the chosen shape (9:16 by default) fits inside the screen.
+  const videoRatioValue = VIDEO_SIZE_VALUES[videoSize] ?? VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE];
+  const videoFrameWidth = Math.min(screenWidth, screenHeight * videoRatioValue);
+  const videoFrameHeight = videoFrameWidth / videoRatioValue;
+  const videoCaptureWidth = CAPTURE_WIDTH;
+  const videoCaptureHeight = Math.max(1, Math.round(CAPTURE_WIDTH / videoRatioValue));
+  const drawWidth = clip?.type === 'photo' ? photoFrameWidth : videoFrameWidth;
+  const drawHeight = clip?.type === 'photo' ? photoFrameHeight : videoFrameHeight;
   const photoCarouselRef = useRef<ScrollView>(null);
   const lastCarouselIndex = useRef(-1);
 
@@ -724,6 +769,84 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     return Gesture.Simultaneous(pinch, pan);
   }, []);
 
+  // Pinch and drag the video inside its frame. Scale stays at 1 or more, so the frame is always covered and never stretched.
+  const videoGestureMeta = useRef({
+    width: 0,
+    height: 0,
+    transform: DEFAULT_PHOTO_TRANSFORM,
+    busy: false,
+    drawing: false,
+    editStep: true,
+    video: false,
+  });
+  videoGestureMeta.current = {
+    width: videoFrameWidth,
+    height: videoFrameHeight,
+    transform: videoTransform,
+    busy,
+    drawing,
+    editStep: step === 'edit',
+    video: clip?.type === 'video',
+  };
+  const videoPinchStart = useRef(DEFAULT_PHOTO_TRANSFORM);
+  const videoPanStart = useRef(DEFAULT_PHOTO_TRANSFORM);
+  const videoZoomGesture = useMemo(() => {
+    const applyTransform = (next: PhotoTransform) => {
+      const meta = videoGestureMeta.current;
+      if (!meta.video || !meta.editStep || meta.busy || meta.drawing) return;
+      meta.transform = next;
+      setVideoTransform(next);
+    };
+    const pinch = Gesture.Pinch()
+      .runOnJS(true)
+      .onBegin(() => {
+        videoPinchStart.current = { ...videoGestureMeta.current.transform };
+      })
+      .onUpdate((event) => {
+        const meta = videoGestureMeta.current;
+        if (!meta.video || !meta.editStep || meta.busy || meta.drawing) return;
+        const base = videoPinchStart.current;
+        const scale = clampNumber(base.scale * event.scale, 1, 6);
+        const max = (scale - 1) / 2;
+        applyTransform({ scale, x: clampNumber(base.x, -max, max), y: clampNumber(base.y, -max, max) });
+      });
+    const pan = Gesture.Pan()
+      .runOnJS(true)
+      .minPointers(1)
+      .maxPointers(1)
+      .onBegin(() => {
+        videoPanStart.current = { ...videoGestureMeta.current.transform };
+      })
+      .onUpdate((event) => {
+        const meta = videoGestureMeta.current;
+        if (!meta.video || !meta.editStep || meta.busy || meta.drawing) return;
+        const max = (meta.transform.scale - 1) / 2;
+        if (max <= 0) return;
+        const base = videoPanStart.current;
+        applyTransform({
+          scale: meta.transform.scale,
+          x: clampNumber(base.x + event.translationX / Math.max(1, meta.width), -max, max),
+          y: clampNumber(base.y + event.translationY / Math.max(1, meta.height), -max, max),
+        });
+      });
+    return Gesture.Simultaneous(pinch, pan);
+  }, []);
+
+  // The dip-to-black (or flash-to-white) transition at the playhead, as a 0..1 strength.
+  const transitionAlpha = useMemo(() => {
+    if (transitionId === 'none' || clips.length < 2 || !clips.every((item) => item.type === 'video')) return 0;
+    let cursor = 0;
+    let strongest = 0;
+    for (let index = 0; index < clips.length - 1; index += 1) {
+      cursor += clipOutputDuration(clips[index], speed);
+      const distance = Math.abs(playhead - cursor);
+      if (distance < TRANSITION_HALF_SECONDS) {
+        strongest = Math.max(strongest, 1 - distance / TRANSITION_HALF_SECONDS);
+      }
+    }
+    return strongest;
+  }, [clips, playhead, speed, transitionId]);
+
   // A photo slide shows its overlays for the whole slide; a video shows them at the playhead.
   const isVisible = useCallback(
     (item: { start: number; end: number }) =>
@@ -735,25 +858,87 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const onPlaybackStatus = useCallback(
     (status: AVPlaybackStatus) => {
       if (!status.isLoaded) return;
+      const state = useEditorStore.getState();
+      // Ignore late status events from the clip that was just left.
+      if (state.currentClip !== currentClip) return;
       setPlaying(status.isPlaying);
       const position = (status.positionMillis ?? 0) / 1000;
       if (status.isPlaying && position >= trimEnd - 0.05) {
+        const nextIndex = state.currentClip + 1 < state.clips.length ? state.currentClip + 1 : 0;
+        if (nextIndex !== state.currentClip) {
+          // Play through the timeline: move to the next clip (or back to the first at the end).
+          state.setCurrentClip(nextIndex);
+          setPlaying(true);
+          const next = state.clips[nextIndex];
+          if (next?.type === 'video') {
+            const target = Math.max(0, next.start) * 1000;
+            void videoRef.current?.setPositionAsync(target).catch(() => {});
+            setTimeout(() => {
+              void videoRef.current?.setPositionAsync(target).catch(() => {});
+              void videoRef.current?.playAsync().catch(() => {});
+            }, 120);
+          }
+          return;
+        }
         void videoRef.current?.setPositionAsync(trimStart * 1000);
         return;
       }
-      const state = useEditorStore.getState();
       const base = timelineStartOf(state.clips, state.currentClip, state.speed);
       setPlayhead(base + Math.max(0, position - trimStart) / state.speed);
     },
-    [setPlayhead, trimEnd, trimStart]
+    [currentClip, setPlayhead, trimEnd, trimStart]
   );
 
   const togglePlay = useCallback(() => {
     const player = videoRef.current;
     if (!player) return;
-    if (playing) void player.pauseAsync();
-    else void player.playAsync();
+    if (playing) {
+      setPlaying(false);
+      void player.pauseAsync().catch(() => {});
+    } else {
+      setPlaying(true);
+      void player.playAsync().catch(() => {});
+    }
   }, [playing]);
+
+  const pauseVideo = useCallback(() => {
+    setPlaying(false);
+    void videoRef.current?.pauseAsync().catch(() => {});
+  }, []);
+
+  const openVideoTool = useCallback(
+    (tool: VideoTool) => {
+      setMoreOpen(false);
+      setVideoSizeOpen(false);
+      setPanel(null);
+      setSelection(null);
+      setError(null);
+      pauseVideo();
+      setVideoTool(tool);
+    },
+    [pauseVideo]
+  );
+
+  // Move the paused preview to any point of the finished timeline.
+  const seekTimeline = useCallback((time: number) => {
+    const state = useEditorStore.getState();
+    const total = timelineDuration(state.clips, state.speed);
+    const targetTime = clampNumber(time, 0, total);
+    const index = clipIndexAtTime(state.clips, targetTime, state.speed);
+    const target = state.clips[index];
+    if (!target) return;
+    const source = sourceAtTimeline(state.clips, targetTime, state.speed).source;
+    if (index !== state.currentClip) state.setCurrentClip(index);
+    useEditorStore.getState().setPlayhead(targetTime);
+    if (target.type === 'video') {
+      const at = targetTime >= total - 0.001 ? Math.max(target.start, target.end - 0.05) : clampNumber(source, target.start, target.end);
+      pauseVideo();
+      void videoRef.current?.setPositionAsync(at * 1000).catch(() => {});
+      setTimeout(() => {
+        void videoRef.current?.setPositionAsync(at * 1000).catch(() => {});
+      }, 120);
+    }
+  }, [pauseVideo]);
 
   const nudgeTrim = useCallback(
     (edge: 'start' | 'end', direction: 1 | -1) => {
@@ -765,10 +950,74 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     [clip, trimActiveClip, trimEnd, trimStart]
   );
 
-  const cycleSpeed = useCallback(() => {
-    const index = SPEEDS.indexOf(speed);
-    setSpeed(SPEEDS[(index + 1) % SPEEDS.length]);
-  }, [setSpeed, speed]);
+  // Trim handles read the latest values through refs, so a drag always starts from the current range.
+  const trimInfoRef = useRef({ start: 0, end: 0, sourceDuration: 1 });
+  trimInfoRef.current = {
+    start: trimStart,
+    end: trimEnd,
+    sourceDuration: Math.max(MIN_CLIP_SECONDS, clip?.sourceDuration ?? 1),
+  };
+  const trimBarWidth = useRef(1);
+  const trimDragOrigin = useRef({ start: 0, end: 0 });
+  const trimStartPan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          trimDragOrigin.current = { start: trimInfoRef.current.start, end: trimInfoRef.current.end };
+        },
+        onPanResponderMove: (_event, gesture) => {
+          const info = trimInfoRef.current;
+          const delta = (gesture.dx / Math.max(1, trimBarWidth.current)) * info.sourceDuration;
+          trimActiveClip(
+            clampNumber(trimDragOrigin.current.start + delta, 0, info.end - MIN_CLIP_SECONDS),
+            info.end
+          );
+        },
+      }),
+    [trimActiveClip]
+  );
+  const trimEndPan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          trimDragOrigin.current = { start: trimInfoRef.current.start, end: trimInfoRef.current.end };
+        },
+        onPanResponderMove: (_event, gesture) => {
+          const info = trimInfoRef.current;
+          const delta = (gesture.dx / Math.max(1, trimBarWidth.current)) * info.sourceDuration;
+          trimActiveClip(
+            info.start,
+            clampNumber(trimDragOrigin.current.end + delta, info.start + MIN_CLIP_SECONDS, info.sourceDuration)
+          );
+        },
+      }),
+    [trimActiveClip]
+  );
+
+  // While Trim or Split is open, keep the paused preview on the chosen frame.
+  useEffect(() => {
+    if (videoTool !== 'trim' && videoTool !== 'split') return;
+    const state = useEditorStore.getState();
+    const active = state.clips[state.currentClip];
+    if (active?.type !== 'video') return;
+    const seconds =
+      videoTool === 'trim'
+        ? state.trimStart
+        : clampNumber(
+            sourceAtTimeline(state.clips, state.playhead, state.speed).source,
+            active.start,
+            active.end
+          );
+    void videoRef.current?.setPositionAsync(seconds * 1000).catch(() => {});
+    const timer = setTimeout(() => {
+      void videoRef.current?.setPositionAsync(seconds * 1000).catch(() => {});
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [videoTool, trimStart, trimEnd, playhead, currentClip]);
 
   const split = useCallback(() => {
     setError(splitAtPlayhead() ? null : 'Move the playhead inside the clip to split it.');
@@ -808,14 +1057,20 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   }, [removeSticker, removeText, selection]);
 
   // Draws one video overlay off-screen, captures it as a transparent PNG and returns it with its timing.
-  const captureOverlay = useCallback(async (node: ReactNode, start: number, end: number): Promise<TimelineOverlay> => {
-    setCaptureNode(node);
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    if (!captureView.current) throw new Error('Could not draw the video layers. Try again.');
-    const uri = await captureRef(captureView.current, { format: 'png', result: 'tmpfile', width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT });
-    setCaptureNode(null);
-    return { uri, start, end };
-  }, []);
+  const captureOverlay = useCallback(
+    async (node: ReactNode, start: number, end: number, width = CAPTURE_WIDTH, height = CAPTURE_HEIGHT): Promise<TimelineOverlay> => {
+      setCapture({ node, width, height });
+      try {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        if (!captureView.current) throw new Error('Could not draw the video layers. Try again.');
+        const uri = await captureRef(captureView.current, { format: 'png', result: 'tmpfile', width, height });
+        return { uri, start, end };
+      } finally {
+        setCapture(null);
+      }
+    },
+    []
+  );
 
   // Draws one photo slide off-screen at the frame size and captures it as an image file.
   const capturePhoto = useCallback(
@@ -839,13 +1094,15 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
 
   // Draws the cover (picture or frame, with its text) at 1080 x 1920 for a video.
   const captureCoverVideo = useCallback(async (art: ReactNode): Promise<string> => {
-    setCaptureNode(art);
-    await delay(250);
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    if (!captureView.current) throw new Error('Could not draw the cover. Try again.');
-    const uri = await captureRef(captureView.current, { format: 'jpg', quality: 0.9, result: 'tmpfile', width: 1080, height: 1920 });
-    setCaptureNode(null);
-    return uri;
+    setCapture({ node: art, width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT });
+    try {
+      await delay(250);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      if (!captureView.current) throw new Error('Could not draw the cover. Try again.');
+      return await captureRef(captureView.current, { format: 'jpg', quality: 0.9, result: 'tmpfile', width: 1080, height: 1920 });
+    } finally {
+      setCapture(null);
+    }
   }, []);
 
   const voiceover = useMemo(
@@ -887,7 +1144,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     [activeEffect, captions, capturePhoto, photoTransforms, strokes]
   );
 
-  // Renders a video with its edits (filter, text, stickers, drawings, speed, trim) into one file.
+  // Renders a video with all its edits (size, position, transitions, filter, text, stickers, drawings, speed, trim) into one file.
+  // Post and Download both call this, so they save the same file as the preview.
   const exportEditedVideo = useCallback(
     async (
       state: ReturnType<typeof useEditorStore.getState>,
@@ -896,10 +1154,16 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     ): Promise<CreateMedia> => {
       const original = state.clips[0];
       const total = timelineDuration(state.clips, state.speed);
+      const capW = videoCaptureWidth;
+      const capH = videoCaptureHeight;
       const stateLayer = filterLayer(state.filter, state.filterIntensity);
       const textLayers = state.texts.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
       const stickerLayers = state.stickers.filter((item) => item.end > item.start && item.start < total);
       const captionLayers = captions.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
+      const transformMoved =
+        videoTransform.scale !== 1 || videoTransform.x !== 0 || videoTransform.y !== 0;
+      const transitionActive =
+        transitionId !== 'none' && state.clips.length > 1 && state.clips.every((item) => item.type === 'video');
       const edited =
         textLayers.length > 0 ||
         stickerLayers.length > 0 ||
@@ -909,6 +1173,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         strokes.length > 0 ||
         state.clips.length > 1 ||
         state.speed !== 1 ||
+        videoSize !== DEFAULT_VIDEO_SIZE ||
+        transformMoved ||
+        transitionActive ||
         state.clips.some((item) => item.start > 0.01 || item.end < item.sourceDuration - 0.01);
       let media: CreateMedia = {
         uri: original.uri,
@@ -918,54 +1185,26 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         duration: original.sourceDuration,
       };
       if (!edited) return media;
-      makeTimelineExportPlan(state, []);
-      const layers: { start: number; end: number; node: ReactNode }[] = [
-        ...textLayers.map((item) => ({
-          start: item.start,
-          end: item.end,
-          node: (
-            <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-              <TextOverlayNode item={item} />
-            </OverlayPlacement>
-          ),
-        })),
-        ...(activeEffect
-          ? [
-              {
-                start: 0,
-                end: total,
-                node: (
-                  <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
-                    <EffectOverlay effect={activeEffect} rounded={0} />
-                  </View>
-                ),
-              },
-            ]
-          : []),
-        ...captionLayers.map((item) => ({
-          start: item.start,
-          end: item.end,
-          node: (
-            <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
-              <CaptionLayer captions={[item]} width={CAPTURE_WIDTH} />
-            </View>
-          ),
-        })),
-        ...stickerLayers.map((item) => ({
-          start: item.start,
-          end: item.end,
-          node: (
-            <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-              <StickerOverlayNode item={item} />
-            </OverlayPlacement>
-          ),
-        })),
-      ];
+      const timeline = { ...state, videoSize, videoTransform };
+      makeTimelineExportPlan(timeline, []);
+      // Layer order matches the live preview: filter, effect, drawing, captions, text, stickers, transitions.
+      const layers: { start: number; end: number; node: ReactNode }[] = [];
       if (stateLayer) {
         layers.push({
           start: 0,
           end: total,
-          node: <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT, backgroundColor: withAlpha(stateLayer.color, stateLayer.opacity) }} />,
+          node: <View style={{ width: capW, height: capH, backgroundColor: withAlpha(stateLayer.color, stateLayer.opacity) }} />,
+        });
+      }
+      if (activeEffect) {
+        layers.push({
+          start: 0,
+          end: total,
+          node: (
+            <View style={{ width: capW, height: capH }}>
+              <EffectOverlay effect={activeEffect} rounded={0} />
+            </View>
+          ),
         });
       }
       if (strokes.length > 0) {
@@ -973,20 +1212,73 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           start: 0,
           end: total,
           node: (
-            <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
-              <DrawingLayer strokes={strokes} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />
+            <View style={{ width: capW, height: capH }}>
+              <DrawingLayer strokes={strokes} width={capW} height={capH} />
             </View>
+          ),
+        });
+      }
+      for (const item of captionLayers) {
+        layers.push({
+          start: item.start,
+          end: item.end,
+          node: (
+            <View style={{ width: capW, height: capH }}>
+              <CaptionLayer captions={[item]} width={capW} />
+            </View>
+          ),
+        });
+      }
+      for (const item of textLayers) {
+        layers.push({
+          start: item.start,
+          end: item.end,
+          node: (
+            <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
+              <TextOverlayNode item={item} />
+            </OverlayPlacement>
+          ),
+        });
+      }
+      for (const item of stickerLayers) {
+        layers.push({
+          start: item.start,
+          end: item.end,
+          node: (
+            <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
+              <StickerOverlayNode item={item} />
+            </OverlayPlacement>
           ),
         });
       }
       const overlays: TimelineOverlay[] = [];
       for (let index = 0; index < layers.length; index += 1) {
         if (controller.signal.aborted) throw new Error('cancelled');
-        report(Math.round((index / Math.max(1, layers.length)) * 10), 'Drawing overlays');
-        overlays.push(await captureOverlay(layers[index].node, layers[index].start, layers[index].end));
+        report(Math.round((index / Math.max(1, layers.length + (transitionActive ? 1 : 0))) * 10), 'Drawing overlays');
+        overlays.push(await captureOverlay(layers[index].node, layers[index].start, layers[index].end, capW, capH));
+      }
+      if (transitionActive) {
+        if (controller.signal.aborted) throw new Error('cancelled');
+        report(10, 'Drawing transition');
+        const color = transitionId === 'flash' ? '#FFFFFF' : '#000000';
+        const sheet = await captureOverlay(
+          <View style={{ width: capW, height: capH, backgroundColor: color }} />,
+          0,
+          Math.max(0.2, total),
+          capW,
+          capH
+        );
+        let cursor = 0;
+        for (let index = 0; index < state.clips.length - 1; index += 1) {
+          cursor += clipOutputDuration(state.clips[index], state.speed);
+          const half = Math.min(TRANSITION_HALF_SECONDS, cursor / 2, (total - cursor) / 2);
+          if (half <= 0.02) continue;
+          overlays.push({ uri: sheet.uri, start: Math.max(0, cursor - half), end: cursor, fadeIn: true });
+          overlays.push({ uri: sheet.uri, start: cursor, end: Math.min(total, cursor + half), fadeOut: true });
+        }
       }
       report(12, 'Rendering timeline');
-      const rendered = await renderEditorTimeline(state, overlays);
+      const rendered = await renderEditorTimeline(timeline, overlays);
       media = {
         uri: rendered.uri,
         type: 'video',
@@ -997,7 +1289,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       };
       return media;
     },
-    [activeEffect, captions, captureOverlay, picked, strokes]
+    [activeEffect, captions, captureOverlay, picked, strokes, transitionId, videoCaptureHeight, videoCaptureWidth, videoSize, videoTransform]
   );
 
   const post = useCallback(async () => {
@@ -1011,7 +1303,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     setProgress({ value: 0, label: 'Preparing' });
     try {
       const state = useEditorStore.getState();
-      const stateLayer = filterLayer(state.filter, state.filterIntensity);
 
       if (state.clips.some((item) => item.type === 'photo')) {
         if (!state.clips.every((item) => item.type === 'photo')) {
@@ -1070,7 +1361,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           musicVolume,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
-          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId }),
+          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -1079,113 +1370,12 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         return;
       }
 
-      const original = state.clips[0];
-      const total = timelineDuration(state.clips, state.speed);
-      const textLayers = state.texts.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
-      const stickerLayers = state.stickers.filter((item) => item.end > item.start && item.start < total);
-      const captionLayers = captions.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
-      const edited =
-        textLayers.length > 0 ||
-        stickerLayers.length > 0 ||
-        captionLayers.length > 0 ||
-        activeEffect !== null ||
-        stateLayer !== null ||
-        strokes.length > 0 ||
-        state.clips.length > 1 ||
-        state.speed !== 1 ||
-        state.clips.some((item) => item.start > 0.01 || item.end < item.sourceDuration - 0.01);
-      let media: CreateMedia = {
-        uri: original.uri,
-        type: 'video',
-        width: picked[0].width,
-        height: picked[0].height,
-        duration: original.sourceDuration,
-      };
-      if (edited) {
-        makeTimelineExportPlan(state, []); // throws early on a bad timeline
-        const layers: { start: number; end: number; node: ReactNode }[] = [
-          ...textLayers.map((item) => ({
-            start: item.start,
-            end: item.end,
-            node: (
-              <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-                <TextOverlayNode item={item} />
-              </OverlayPlacement>
-            ),
-          })),
-          ...(activeEffect
-            ? [
-                {
-                  start: 0,
-                  end: total,
-                  node: (
-                    <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
-                      <EffectOverlay effect={activeEffect} rounded={0} />
-                    </View>
-                  ),
-                },
-              ]
-            : []),
-          ...captionLayers.map((item) => ({
-            start: item.start,
-            end: item.end,
-            node: (
-              <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
-                <CaptionLayer captions={[item]} width={CAPTURE_WIDTH} />
-              </View>
-            ),
-          })),
-          ...stickerLayers.map((item) => ({
-            start: item.start,
-            end: item.end,
-            node: (
-              <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
-                <StickerOverlayNode item={item} />
-              </OverlayPlacement>
-            ),
-          })),
-        ];
-        // The filter is one colour layer over the whole timeline.
-        if (stateLayer) {
-          layers.push({
-            start: 0,
-            end: total,
-            node: <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT, backgroundColor: withAlpha(stateLayer.color, stateLayer.opacity) }} />,
-          });
-        }
-        if (strokes.length > 0) {
-          layers.push({
-            start: 0,
-            end: total,
-            node: (
-              <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
-                <DrawingLayer strokes={strokes} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />
-              </View>
-            ),
-          });
-        }
-        const overlays: TimelineOverlay[] = [];
-        for (let index = 0; index < layers.length; index += 1) {
-          if (controller.signal.aborted) return;
-          setProgress({ value: Math.round((index / Math.max(1, layers.length)) * 10), label: 'Drawing overlays' });
-          const layerItem = layers[index];
-          overlays.push(await captureOverlay(layerItem.node, layerItem.start, layerItem.end));
-        }
-        setProgress({ value: 12, label: 'Rendering timeline' });
-        const rendered = await renderEditorTimeline(state, overlays);
-        media = {
-          uri: rendered.uri,
-          type: 'video',
-          width: rendered.width,
-          height: rendered.height,
-          duration: rendered.durationSec,
-          editedExport: true,
-        };
-      }
+      // One shared export pipeline for Post and Download: every size, tool and overlay is baked here.
+      const exported = await exportEditedVideo(state, controller, (value, label) => setProgress({ value, label }));
       if (controller.signal.aborted) return;
       const coverUri = cover ? await captureCoverVideo(<CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />) : null;
       await publishVideoReel({
-        media,
+        media: exported,
         cover: coverUri,
         caption,
         music,
@@ -1193,7 +1383,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
         videoVolume: voiceover && !keepOriginalSound ? 0 : videoVolume,
         voiceover,
         audience,
-        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId }),
+        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform }),
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
@@ -1205,11 +1395,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       if (controller.signal.aborted) return;
       setError(cause instanceof Error ? cause.message : 'Could not post this post.');
     } finally {
-      setCaptureNode(null);
+      setCapture(null);
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, captureEditedPhoto, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, photoRatio, photoRatioValue, photoStageHeight, photoTransforms, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId]);
+  }, [audience, busy, cover, coverColor, coverText, captureEditedPhoto, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicVolume, onPosted, photoRatio, photoRatioValue, photoStageHeight, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -1830,7 +2020,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     abortRef.current = controller;
     setProgress({ value: 0, label: 'Exporting' });
     setPhotoNode(null);
-    setCaptureNode(null);
+    setCapture(null);
     try {
       const state = useEditorStore.getState();
       const allPhotos = state.clips.every((item) => item.type === 'photo');
@@ -1900,9 +2090,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       const exported = await exportEditedVideo(state, controller, (value, label) => setProgress({ value, label }));
       if (controller.signal.aborted) return;
       let output = exported.uri;
+      const videoDurationMs = Math.max(1, Math.round((exported.duration ?? state.clips[0].sourceDuration) * 1000));
+      // The same mix rules as Post: a voiceover can replace the original sound.
+      let videoTrackVolume = voiceover && !keepOriginalSound ? 0 : videoVolume;
       if (music) {
         setProgress({ value: 75, label: 'Adding music' });
-        const videoDurationMs = Math.max(1, Math.round((exported.duration ?? state.clips[0].sourceDuration) * 1000));
         const musicStartMs = Math.max(0, Math.round(music.startTime * 1000));
         const remainingMs = music.trackDuration == null ? videoDurationMs : Math.max(0, music.trackDuration * 1000 - musicStartMs);
         const musicDurationMs = Math.min(videoDurationMs, remainingMs);
@@ -1911,26 +2103,49 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           videoDurationMs,
           musicStartMs,
           musicDurationMs,
-          videoVolume,
+          videoVolume: videoTrackVolume,
           musicVolume,
         });
+        if (controller.signal.aborted) return;
         output = mixed.uri;
+        videoTrackVolume = 1;
+      }
+      if (voiceover) {
+        setProgress({ value: 82, label: 'Adding voiceover' });
+        const voiceMs = Math.max(1, Math.min(voiceover.durationMs, videoDurationMs));
+        const voiced = await AudioMixer.mix(output, voiceover.uri, {
+          musicStartMs: 0,
+          musicDurationMs: voiceMs,
+          videoDurationMs,
+          videoVolume: videoTrackVolume,
+          musicVolume: voiceover.volume,
+        });
+        if (controller.signal.aborted) return;
+        output = voiced.uri;
+      }
+      if (cover) {
+        setProgress({ value: 85, label: 'Drawing cover' });
+        const coverUri = await captureCoverVideo(
+          <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />
+        );
+        if (controller.signal.aborted) return;
+        files.push(coverUri);
       }
       files.push(output);
       setProgress({ value: 88, label: 'Saving download' });
       await saveFilesToDevice(files);
       setProgress(null);
-      setNotice('Edited video saved to your gallery.');
+      setNotice(cover ? 'Edited video and cover saved to your gallery.' : 'Edited video saved to your gallery.');
     } catch (cause) {
       setProgress(null);
       if (controller.signal.aborted) return;
       setError(cause instanceof Error ? cause.message : 'Could not download this edit. Try again.');
     } finally {
       setPhotoNode(null);
-      setCaptureNode(null);
+      setCapture(null);
       abortRef.current = null;
     }
-  }, [busy, captureEditedPhoto, capturePhoto, cover, coverColor, coverText, exportEditedVideo, music, musicVolume, photoFrameForClip, picked.length, saveFilesToDevice, screenHeight, screenWidth, videoVolume]);
+  }, [busy, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicVolume, photoFrameForClip, picked.length, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover]);
 
   // Story posts the edited current photo, or the edited video, with its music and mix levels.
   const postStory = useCallback(async (targetAudience: PostAudience = audience) => {
@@ -2012,7 +2227,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       if (controller.signal.aborted) return;
       setError(cause instanceof Error ? cause.message : 'Could not post your story.');
     } finally {
-      setCaptureNode(null);
+      setCapture(null);
       setPhotoNode(null);
       abortRef.current = null;
     }
@@ -2042,7 +2257,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const typingCover = keyboardLift > 0 && coverOpen;
   const coverPreviewWidth = Math.round(screenWidth * (typingCover ? 0.26 : 0.5));
   const visibleStickers = stickers.filter(isVisible);
-  const clipName = (type: string) => (type === 'photo' ? 'Photo' : 'Clip');
   const musicTrim = photoMode && music
     ? {
         ...photoMusicSelection(music.trackDuration, music.startTime),
@@ -2117,29 +2331,70 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   return (
     <View style={styles.screen}>
     <View style={[styles.root, keyboardLift > 0 && { marginBottom: keyboardLift }]}>
-      {/* The video preview: the video, the filter, then the overlays. */}
+      {/* The video preview: a solid stage holds a framed, cropped video and the overlays at the chosen size. */}
       {clip.type === 'video' ? (
-        <View style={StyleSheet.absoluteFill}>
-          <Pressable accessibilityRole="button" onPress={togglePlay} style={StyleSheet.absoluteFill}>
-            <Video
-              ref={videoRef}
-              source={{ uri: clip.uri }}
-              style={StyleSheet.absoluteFill}
-              resizeMode={ResizeMode.COVER}
-              shouldPlay
-              rate={speed}
-              volume={previewVideoVolume}
-              onPlaybackStatusUpdate={onPlaybackStatus}
-            />
-          </Pressable>
-          {overlayLayers(screenWidth, screenHeight)}
+        <View style={styles.videoStage} pointerEvents="box-none">
+          <View style={[styles.videoFrame, { width: videoFrameWidth, height: videoFrameHeight }]}>
+            <GestureDetector gesture={videoZoomGesture}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={playing ? 'Pause video' : 'Play video'}
+                onPress={togglePlay}
+                style={StyleSheet.absoluteFill}>
+                <Video
+                  ref={videoRef}
+                  source={{ uri: clip.uri }}
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {
+                      transform: [
+                        { translateX: videoTransform.x * videoFrameWidth },
+                        { translateY: videoTransform.y * videoFrameHeight },
+                        { scale: videoTransform.scale },
+                      ],
+                    },
+                  ]}
+                  resizeMode={ResizeMode.COVER}
+                  shouldPlay={playing}
+                  rate={speed}
+                  volume={previewVideoVolume}
+                  onPlaybackStatusUpdate={onPlaybackStatus}
+                />
+              </Pressable>
+            </GestureDetector>
+            {overlayLayers(videoFrameWidth, videoFrameHeight)}
+            {transitionAlpha > 0 ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  { backgroundColor: transitionId === 'flash' ? '#FFFFFF' : '#000000', opacity: transitionAlpha },
+                ]}
+              />
+            ) : null}
+            {drawing ? (
+              <View
+                style={StyleSheet.absoluteFill}
+                onStartShouldSetResponder={() => true}
+                onMoveShouldSetResponder={() => true}
+                onResponderGrant={onDrawStart}
+                onResponderMove={onDrawMove}
+                onResponderRelease={onDrawEnd}
+                onResponderTerminate={onDrawEnd}
+              />
+            ) : null}
+          </View>
         </View>
       ) : null}
 
       {/* Off-screen layers used only while overlays or photos are captured for posting. */}
-      {captureNode ? (
-        <View ref={captureView} collapsable={false} pointerEvents="none" style={styles.captureLayer}>
-          {captureNode}
+      {capture ? (
+        <View
+          ref={captureView}
+          collapsable={false}
+          pointerEvents="none"
+          style={[styles.captureLayer, { width: capture.width, height: capture.height }]}>
+          {capture.node}
         </View>
       ) : null}
       {photoNode ? (
@@ -2332,40 +2587,254 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           <RailButton label="Stickers" icon="☺" accessibilityLabel="Add sticker" selected={panel === 'stickers'} disabled={busy} onPress={() => setPanel(panel === 'stickers' ? null : 'stickers')} />
           <RailButton label="Filters" icon="◎" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
           <RailButton label="Effects" icon="✦" accessibilityLabel="Effects" selected={panel === 'effects'} disabled={busy} onPress={() => setPanel(panel === 'effects' ? null : 'effects')} />
-          <RailButton label="More" icon="⋯" accessibilityLabel="More tools" selected={moreOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setMoreOpen(true); }} />
+          <RailButton label="More" icon="⋯" accessibilityLabel="More tools" selected={moreOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); pauseVideo(); setMoreOpen(true); }} />
         </View>
       ) : null}
 
-      {/* More: Draw, Cover, Voiceover, Captions and Speed in a 4-column grid. Tap outside the sheet to close it. */}
-      <Modal visible={moreOpen && step === 'edit' && !drawing} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)}>
-        <View style={styles.sheetScrim}>
-          <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Close more tools" onPress={() => setMoreOpen(false)} />
-          <View style={styles.soundSheet}>
-            <View style={styles.gridRow}>
-              <GridTool styles={styles} label="Draw" icon="✎" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
-              <GridTool styles={styles} label="Cover" icon="▣" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCoverOpen(true); }} />
-              <GridTool styles={styles} label="Voiceover" icon="●" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); voiceSnapshot.current = { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume }; setVoiceOpen(true); }} />
-              <GridTool styles={styles} label="Captions" icon="CC" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
-              {clip.type === 'video' ? <GridTool styles={styles} label={`Speed ${speed}x`} icon="⏱" disabled={busy} onPress={cycleSpeed} /> : null}
-            </View>
+      {/* More: solid white bottom sheet in the reference style. Black icons and labels, 4 columns, dimmed video behind. */}
+      {moreOpen && step === 'edit' && !drawing ? (
+        <SwipeSheet styles={styles} onClose={() => setMoreOpen(false)} closeLabel="Close more tools">
+          <View style={styles.gridRow}>
+            <GridTool styles={styles} label="Draw" icon="pencil-outline" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
+            <GridTool styles={styles} label="Cover" icon="image-outline" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); pauseVideo(); setCoverOpen(true); }} />
+            <GridTool styles={styles} label="Voiceover" icon="ellipse" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); pauseVideo(); voiceSnapshot.current = { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume }; setVoiceOpen(true); }} />
+            <GridTool styles={styles} label="Captions" glyph="CC" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); pauseVideo(); setCaptionsOpen(true); }} />
+            {clip.type === 'video' ? (
+              <>
+                <GridTool styles={styles} label={`Speed ${speed}x`} icon="timer-outline" disabled={busy} onPress={() => openVideoTool('speed')} />
+                <GridTool styles={styles} label="Trim" icon="cut-outline" disabled={busy} onPress={() => openVideoTool('trim')} />
+                <GridTool styles={styles} label="Split" icon="git-merge-outline" disabled={busy} onPress={() => openVideoTool('split')} />
+                <GridTool styles={styles} label="Trans" icon="swap-horizontal-outline" disabled={busy} onPress={() => openVideoTool('trans')} />
+                <GridTool styles={styles} label="Time" icon="time-outline" disabled={busy} onPress={() => openVideoTool('time')} />
+              </>
+            ) : null}
           </View>
-        </View>
-      </Modal>
-
-      {/* Bottom panel: editing tools on the edit step, caption and audience on the post step. */}
-      {drawing && clip.type === 'video' ? (
-        <View
-          style={StyleSheet.absoluteFill}
-          onStartShouldSetResponder={() => true}
-          onMoveShouldSetResponder={() => true}
-          onResponderGrant={onDrawStart}
-          onResponderMove={onDrawMove}
-          onResponderRelease={onDrawEnd}
-          onResponderTerminate={onDrawEnd}
-        />
+        </SwipeSheet>
       ) : null}
 
-      {/* Bottom panel: editing tools on the edit step, caption and audience on the post step. */}
+      {/* Video Size sheet: four solid frame shapes; the preview behind updates at once. */}
+      {videoSizeOpen && step === 'edit' && !drawing ? (
+        <SwipeSheet styles={styles} onClose={() => setVideoSizeOpen(false)} closeLabel="Close video size">
+          <View style={styles.sheetHeader}>
+            <Text style={styles.sheetTitle}>Video Size</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Done with video size" onPress={() => setVideoSizeOpen(false)} style={styles.sheetDone}>
+              <Text style={styles.sheetDoneLabel}>Done</Text>
+            </Pressable>
+          </View>
+          <Text style={styles.sheetHint}>Pick the frame shape. Pinch to zoom, then drag to reposition the video. It is cropped, never stretched.</Text>
+          <View style={styles.sizeRow}>
+            {VIDEO_SIZES.map((option) => {
+              const selected = videoSize === option.id;
+              const ratio = VIDEO_SIZE_VALUES[option.id];
+              const outlineHeight = 38;
+              const outlineWidth = Math.max(12, Math.round(outlineHeight * ratio));
+              return (
+                <Pressable
+                  key={option.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Video size ${option.label}`}
+                  accessibilityState={{ selected }}
+                  onPress={() => setVideoSize(option.id)}
+                  disabled={busy}
+                  style={[styles.sizeOption, selected && styles.sizeOptionSelected]}>
+                  <View style={[styles.sizeOutline, { width: outlineWidth, height: outlineHeight }, selected && styles.sizeOutlineSelected]} />
+                  <Text style={[styles.sizeOptionLabel, selected && styles.sizeOptionLabelSelected]}>{option.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.sheetFooterRow}>
+            <Text style={styles.sheetHint}>Pinch to zoom · drag to move</Text>
+            {videoTransform.scale !== 1 || videoTransform.x !== 0 || videoTransform.y !== 0 ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Reset video position" onPress={() => setVideoTransform(DEFAULT_PHOTO_TRANSFORM)} style={styles.sheetLinkButton}>
+                <Text style={styles.sheetLink}>Reset position</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </SwipeSheet>
+      ) : null}
+
+      {/* Tool editors opened from More. Every change writes to the preview and the export at once. */}
+      {videoTool && step === 'edit' && !drawing && clip.type === 'video' ? (
+        <SwipeSheet styles={styles} onClose={() => setVideoTool(null)} closeLabel={`Close ${VIDEO_TOOL_TITLES[videoTool]} editor`}>
+          <View style={styles.sheetHeader}>
+            <Text style={styles.sheetTitle}>{VIDEO_TOOL_TITLES[videoTool]}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Done with ${VIDEO_TOOL_TITLES[videoTool]}`} onPress={() => setVideoTool(null)} style={styles.sheetDone}>
+              <Text style={styles.sheetDoneLabel}>Done</Text>
+            </Pressable>
+          </View>
+          {clips.length > 1 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sheetStrip}>
+              {clips.map((item, index) => {
+                const selected = index === currentClip;
+                return (
+                  <Pressable
+                    key={`${item.id}-${index}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Edit clip ${index + 1}`}
+                    accessibilityState={{ selected }}
+                    onPress={() => { setCurrentClip(index); pauseVideo(); }}
+                    disabled={busy}
+                    style={[styles.sheetOption, selected && styles.sheetOptionSelected]}>
+                    <Text style={[styles.sheetOptionLabel, selected && styles.sheetOptionLabelSelected]}>Clip {index + 1}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+          {videoTool === 'trim' ? (
+            <>
+              <View style={styles.sheetReadoutRow}>
+                <Text style={styles.sheetReadout}>Start {trimStart.toFixed(1)}s</Text>
+                <Text style={styles.sheetReadout}>End {trimEnd.toFixed(1)}s</Text>
+                <Text style={styles.sheetReadout}>Duration {clipSeconds.toFixed(1)}s</Text>
+              </View>
+              <View style={styles.trimTrackWrap}>
+                <View style={styles.trimTrack} onLayout={(event) => { trimBarWidth.current = Math.max(1, event.nativeEvent.layout.width); }}>
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.trimRange,
+                      {
+                        left: `${(trimStart / Math.max(0.1, clip.sourceDuration)) * 100}%` as never,
+                        right: `${Math.max(0, 100 - (trimEnd / Math.max(0.1, clip.sourceDuration)) * 100)}%` as never,
+                      },
+                    ]}
+                  />
+                  <View
+                    {...trimStartPan.panHandlers}
+                    accessibilityRole="adjustable"
+                    accessibilityLabel="Trim start handle"
+                    style={[styles.trimHandle, { left: `${(trimStart / Math.max(0.1, clip.sourceDuration)) * 100}%` as never }]}>
+                    <View style={styles.trimHandleGrip} />
+                  </View>
+                  <View
+                    {...trimEndPan.panHandlers}
+                    accessibilityRole="adjustable"
+                    accessibilityLabel="Trim end handle"
+                    style={[styles.trimHandle, { left: `${(trimEnd / Math.max(0.1, clip.sourceDuration)) * 100}%` as never }]}>
+                    <View style={styles.trimHandleGrip} />
+                  </View>
+                </View>
+              </View>
+              <View style={styles.sheetButtonRow}>
+                <ToolButton label="Start −" accessibilityLabel="Move trim start left" disabled={busy || trimStart <= 0.01} onPress={() => nudgeTrim('start', -1)} />
+                <ToolButton label="Start +" accessibilityLabel="Move trim start right" disabled={busy || trimStart + 0.01 >= trimEnd - MIN_CLIP_SECONDS} onPress={() => nudgeTrim('start', 1)} />
+                <ToolButton label="End −" accessibilityLabel="Move trim end left" disabled={busy || trimEnd - MIN_CLIP_SECONDS <= trimStart + 0.01} onPress={() => nudgeTrim('end', -1)} />
+                <ToolButton label="End +" accessibilityLabel="Move trim end right" disabled={busy || trimEnd >= clip.sourceDuration - 0.01} onPress={() => nudgeTrim('end', 1)} />
+              </View>
+              <Text style={styles.sheetHint}>Drag the handles or tap the buttons. The preview shows the exact trimmed start and end.</Text>
+            </>
+          ) : null}
+          {videoTool === 'split' ? (
+            <>
+              <TimelineStrip clips={clips} speed={speed} total={totalSeconds} playhead={playhead} onSeek={seekTimeline} />
+              <View style={styles.sheetReadoutRow}>
+                <Text style={styles.sheetReadout}>Playhead {playhead.toFixed(1)}s</Text>
+                <Text style={styles.sheetReadout}>Duration {totalSeconds.toFixed(1)}s</Text>
+                <Text style={styles.sheetReadout}>{clips.length} {clips.length === 1 ? 'clip' : 'clips'}</Text>
+              </View>
+              <View style={styles.sheetButtonRow}>
+                <ToolButton label="−1s" accessibilityLabel="Move playhead back one second" disabled={busy} onPress={() => seekTimeline(playhead - 1)} />
+                <ToolButton label="−0.1s" accessibilityLabel="Move playhead back 0.1 seconds" disabled={busy} onPress={() => seekTimeline(playhead - 0.1)} />
+                <ToolButton label="+0.1s" accessibilityLabel="Move playhead forward 0.1 seconds" disabled={busy} onPress={() => seekTimeline(playhead + 0.1)} />
+                <ToolButton label="+1s" accessibilityLabel="Move playhead forward one second" disabled={busy} onPress={() => seekTimeline(playhead + 1)} />
+              </View>
+              <View style={styles.sheetButtonRow}>
+                <ToolButton label="Split at playhead" disabled={busy} onPress={split} />
+                <ToolButton label="Duplicate" disabled={busy} onPress={onDuplicateClip} />
+                <ToolButton label="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
+              </View>
+              <Text style={styles.sheetHint}>Tap the timeline or use the buttons to place the playhead, then split. The new clips appear at once.</Text>
+            </>
+          ) : null}
+          {videoTool === 'trans' ? (
+            <>
+              <Text style={styles.sheetHint}>
+                {clips.length < 2
+                  ? 'Split a clip or add another clip first. The choice is saved and plays at every cut.'
+                  : 'The transition plays at every cut between clips.'}
+              </Text>
+              <View style={styles.sheetButtonRow}>
+                {TRANSITIONS.map((item) => (
+                  <ToolButton key={item.id} label={item.label} accessibilityLabel={`Transition ${item.label}`} disabled={busy} selected={transitionId === item.id} onPress={() => setTransitionId(item.id)} />
+                ))}
+              </View>
+              <Text style={styles.sheetHint}>Fade dips through black and Flash through white at each cut, in the preview and in the exported file.</Text>
+            </>
+          ) : null}
+          {videoTool === 'time' ? (
+            <>
+              <View style={styles.sheetReadoutRow}>
+                <Text style={styles.sheetReadout}>Duration {totalSeconds.toFixed(1)}s</Text>
+                <Text style={styles.sheetReadout}>Speed {speed}x</Text>
+              </View>
+              <View style={styles.sheetButtonRow}>
+                {TIME_SPEEDS.map((value) => (
+                  <ToolButton key={value} label={`${value}x`} accessibilityLabel={`Time speed ${value}x`} disabled={busy} selected={speed === value} onPress={() => setSpeed(value)} />
+                ))}
+              </View>
+              <Text style={styles.sheetHint}>Speed changes the whole timeline and the exported video length.</Text>
+            </>
+          ) : null}
+          {videoTool === 'speed' ? (
+            <>
+              <View style={styles.sheetReadoutRow}>
+                <Text style={styles.sheetReadout}>Speed {speed}x</Text>
+                <Text style={styles.sheetReadout}>Duration {totalSeconds.toFixed(1)}s</Text>
+              </View>
+              <View style={styles.sheetButtonRow}>
+                {SPEEDS.map((value) => (
+                  <ToolButton key={value} label={`${value}x`} accessibilityLabel={`Speed ${value}x`} disabled={busy} selected={speed === value} onPress={() => setSpeed(value)} />
+                ))}
+              </View>
+              <Text style={styles.sheetHint}>Speed changes the preview and the exported video.</Text>
+            </>
+          ) : null}
+          {error ? <Text style={styles.sheetError}>{error}</Text> : null}
+        </SwipeSheet>
+      ) : null}
+
+      {/* Solid bottom dock for video: the visible Video Size button and readable status, with no transparent panel. */}
+      {step === 'edit' && !drawing && clip.type === 'video' && !textEditing && !captionsOpen && !voiceOpen && !coverOpen ? (
+        <View style={styles.videoDock}>
+          {selection ? (
+            <View style={styles.trimRow}>
+              <ToolButton label="Remove overlay" disabled={busy} onPress={removeSelected} />
+              <ToolButton label="Done" disabled={busy} onPress={() => setSelection(null)} />
+            </View>
+          ) : null}
+          {panel === 'stickers' ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+              {STICKER_EMOJI.map((emoji) => (
+                <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={`Add sticker ${emoji}`} onPress={() => onAddSticker(emoji)} disabled={busy} style={styles.emojiButton}>
+                  <Text style={styles.emojiLabel}>{emoji}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : null}
+          {error ? <Text style={styles.dockError}>{error}</Text> : null}
+          {notice ? <Text style={styles.dockNotice}>{notice}</Text> : null}
+          {busy ? (
+            <View style={styles.progressRow}>
+              <ActivityIndicator color={colors.text} />
+              <Text style={styles.progressLabel}>{progress?.label} {Math.round(progress?.value ?? 0)}%</Text>
+            </View>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Video size ${videoSize}`}
+            onPress={() => { pauseVideo(); setMoreOpen(false); setVideoTool(null); setVideoSizeOpen(true); }}
+            disabled={busy}
+            style={styles.videoSizeButton}>
+            <Ionicons name="resize-outline" size={18} color={SOLID_BLACK} />
+            <Text style={styles.videoSizeLabel}>Video Size · {videoSize}</Text>
+            <Ionicons name="chevron-up" size={16} color={SOLID_BLACK} />
+          </Pressable>
+        </View>
+      ) : null}
+
+      {/* Drawing bar: solid white sheet with black readable labels. */}
       {drawing ? (
           <View style={clip.type === 'photo' ? styles.drawBarFlow : styles.drawBar}>
             <View style={styles.swatchRow}>
@@ -2381,8 +2850,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
               ))}
             </View>
             <View style={styles.sliderRow}>
-              <Text style={styles.sectionLabel}>Brush {brushSize}</Text>
-              <CustomSlider value={brushSize} min={MIN_BRUSH} max={MAX_BRUSH} onChangeEnd={(value) => setBrushSize(Math.round(value))} />
+              <Text style={styles.sheetLabel}>Brush {brushSize}</Text>
+              <CustomSlider value={brushSize} min={MIN_BRUSH} max={MAX_BRUSH} onChangeEnd={(value) => setBrushSize(Math.round(value))} trackColor={CHIP_GREY} fillColor={SOLID_BLACK} thumbColor={SOLID_BLACK} />
             </View>
             <View style={styles.trimRow}>
               <ToolButton label="Undo" disabled={strokes.length === 0} onPress={undoStroke} />
@@ -2436,76 +2905,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
             </View>
           ) : null}
         </View>
-        ) : storyMode ? null : (
-        <View style={styles.bottomPanel}>
-        {selection ? (
-          <View style={styles.trimRow}>
-            <ToolButton label="Remove overlay" disabled={busy} onPress={removeSelected} />
-            <ToolButton label="Done" disabled={busy} onPress={() => setSelection(null)} />
-          </View>
-        ) : null}
-
-        {panel === 'stickers' ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-            {STICKER_EMOJI.map((emoji) => (
-              <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={`Add sticker ${emoji}`} onPress={() => onAddSticker(emoji)} disabled={busy} style={styles.emojiButton}>
-                <Text style={styles.emojiLabel}>{emoji}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        ) : null}
-
-        {clips.length > 1 ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-            {clips.map((item, index) => (
-              <Pressable
-                key={`${item.uri}-${index}`}
-                accessibilityRole="button"
-                accessibilityState={{ selected: index === currentClip }}
-                onPress={() => setCurrentClip(index)}
-                disabled={busy}
-                style={[styles.clipChip, index === currentClip && styles.chipSelected]}>
-                <Text style={styles.chipLabel}>
-                  {clipName(item.type)} {index + 1}
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        ) : null}
-
-        {clip.type === 'video' ? (
-          <>
-            <View style={styles.trimRow}>
-              <Text style={styles.sectionLabel}>Trim</Text>
-              <ToolButton label="−" disabled={busy || clip.start + MIN_CLIP_SECONDS >= clip.end} onPress={() => nudgeTrim('start', 1)} />
-              <Text style={styles.trimLabel}>Start {trimStart.toFixed(1)}s</Text>
-              <ToolButton label="+" disabled={busy || trimStart <= 0} onPress={() => nudgeTrim('start', -1)} />
-              <ToolButton label="−" disabled={busy || trimEnd - MIN_CLIP_SECONDS <= trimStart} onPress={() => nudgeTrim('end', -1)} />
-              <Text style={styles.trimLabel}>End {trimEnd.toFixed(1)}s</Text>
-              <ToolButton label="+" disabled={busy || trimEnd >= clip.sourceDuration} onPress={() => nudgeTrim('end', 1)} />
-            </View>
-            <Text style={styles.hint}>Clip length {clipSeconds.toFixed(1)}s</Text>
-          </>
-        ) : (
-          <Text style={styles.hint}>
-            {slide ? `Photo ${currentClip + 1} of ${clips.length} · shown for ${slide.end - slide.start}s` : ''}
-          </Text>
-        )}
-
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {notice ? <Text style={styles.hint}>{notice}</Text> : null}
-        {busy ? (
-          <View style={styles.progressRow}>
-            <ActivityIndicator color={colors.text} />
-            <Text style={styles.progressLabel}>
-              {progress?.label} {Math.round(progress?.value ?? 0)}%
-            </Text>
-          </View>
-        ) : null}
-        </View>
-        )
+        ) : null
       ) : (
-        <View style={[clip.type === 'photo' ? styles.postPanelFlow : styles.bottomPanel, keyboardLift > 0 && styles.panelLifted]}>
+                  <View style={[clip.type === 'photo' ? styles.postPanelFlow : styles.postPanel, keyboardLift > 0 && styles.panelLifted]}>
         <TextInput
           value={caption}
           onChangeText={setCaption}
@@ -2560,76 +2962,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           </View>
         </View>
       )}
-
-      {/* Edit tabs with the timeline above them: Visual, Sticker, Trans, Split, Time. */}
-      {/* Bottom stack in normal flow: tab content (64 px), tabs (48 px), timeline (90 px), then safe-area padding. */}
-      {step === 'edit' && !drawing && clips.length > 0 && clip.type === 'video' ? (
-        <View style={[styles.bottomStack, storyMode && styles.bottomStackStory]}>
-          {clip.type === 'video' ? (
-          <>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.contentPanel} contentContainerStyle={styles.contentRow}>
-            {editTab === 'trim' ? (
-              clip.type === 'video' ? (
-                <>
-                  <Text style={styles.trimReadout}>Start {trimStart.toFixed(1)}s</Text>
-                  <Text style={styles.trimReadout}>End {trimEnd.toFixed(1)}s</Text>
-                  <ToolButton label="Start −" disabled={busy || clip.start + MIN_CLIP_SECONDS >= clip.end} onPress={() => nudgeTrim('start', 1)} />
-                  <ToolButton label="Start +" disabled={busy || trimStart <= 0} onPress={() => nudgeTrim('start', -1)} />
-                  <ToolButton label="End −" disabled={busy || trimEnd - MIN_CLIP_SECONDS <= trimStart} onPress={() => nudgeTrim('end', -1)} />
-                  <ToolButton label="End +" disabled={busy || trimEnd >= clip.sourceDuration} onPress={() => nudgeTrim('end', 1)} />
-                </>
-              ) : (
-                <Text style={styles.hint}>Trim works on videos.</Text>
-              )
-            ) : editTab === 'split' ? (
-              <>
-                <ToolButton label="Split at playhead" disabled={busy || clip.type !== 'video'} onPress={split} />
-                <ToolButton label="Duplicate" disabled={busy} onPress={onDuplicateClip} />
-                <ToolButton label="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
-              </>
-            ) : editTab === 'trans' ? (
-              clips.length < 2 ? (
-                <Text style={styles.hint}>Add another clip for transitions.</Text>
-              ) : (
-                <>
-                  {TRANSITIONS.map((item) => (
-                    <ToolButton key={item.id} label={item.label} disabled={busy} selected={transitionId === item.id} onPress={() => setTransitionId(item.id)} />
-                  ))}
-                </>
-              )
-            ) : (
-              <>
-                <Text style={styles.trimReadout}>Duration {totalSeconds.toFixed(1)}s</Text>
-                {TIME_SPEEDS.map((value) => (
-                  <ToolButton key={value} label={`${value}x`} disabled={busy} selected={speed === value} onPress={() => setSpeed(value)} />
-                ))}
-              </>
-            )}
-          </ScrollView>
-          <View style={styles.editTabRow}>
-            {EDIT_TABS.map((tab) => {
-              const selected = editTab === tab.id;
-              return (
-                <Pressable
-                  key={tab.id}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={tab.label}
-                  onPress={() => setEditTab(tab.id)}
-                  disabled={busy}
-                  style={[styles.editTab, selected && styles.editTabSelected]}>
-                  <Text style={[styles.editTabLabel, selected && styles.editTabLabelSelected]}>{tab.label}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          </>
-          ) : null}
-          <View style={styles.timelineWrap}>
-            <TimelineStrip clips={clips} speed={speed} total={totalSeconds} playhead={playhead} />
-          </View>
-        </View>
-      ) : null}
 
       {/* Captions screen: a list of timed captions to add, edit or delete, and the editor for one caption. */}
       {captionsOpen && step === 'edit' && !drawing ? (
@@ -2770,7 +3102,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           ) : null}
           <View style={styles.sliderRow}>
             <Text style={styles.sectionLabel}>Voiceover volume {Math.round(voiceVolume * 100)}</Text>
-            <CustomSlider value={voiceVolume * 100} min={0} max={100} onChangeEnd={(value) => setVoiceVolume(Math.round(value) / 100)} />
+            <CustomSlider value={voiceVolume * 100} min={0} max={100} onChangeEnd={(value) => setVoiceVolume(Math.round(value) / 100)} trackColor={colors.border} fillColor={colors.accent} thumbColor={colors.accent} />
           </View>
           {voiceError ? <Text style={styles.error}>{voiceError}</Text> : null}
         </View>
@@ -2913,7 +3245,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           {filter !== 'Normal' ? (
             <View style={styles.sliderRow}>
               <Text style={styles.sectionLabel}>Strength {filterIntensity}</Text>
-              <CustomSlider value={filterIntensity} min={0} max={100} onChangeEnd={(value) => setFilterIntensity(Math.round(value))} />
+              <CustomSlider value={filterIntensity} min={0} max={100} onChangeEnd={(value) => setFilterIntensity(Math.round(value))} trackColor={colors.border} fillColor={colors.accent} thumbColor={colors.accent} />
             </View>
           ) : null}
         </View>
@@ -3268,29 +3600,118 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   );
 }
 
-/** One tool on the right rail: the label sits to the left of a round icon, as in TikTok. */
-/** The clips on the timeline as blocks sized by their length, with the playhead over them. */
-function TimelineStrip({ clips, speed, total, playhead }: { clips: EditorClip[]; speed: number; total: number; playhead: number }) {
+/** A solid white bottom sheet that closes on a tap outside it or a swipe down. */
+function SwipeSheet({
+  styles,
+  onClose,
+  closeLabel,
+  children,
+}: {
+  styles: EditorStyles;
+  onClose: () => void;
+  closeLabel: string;
+  children: ReactNode;
+}) {
+  const translateY = useRef(new Animated.Value(0)).current;
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_event, gesture) =>
+          gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        // Capture vertical drags even when they start on a horizontal scroll row, so swipe down always closes.
+        onMoveShouldSetPanResponderCapture: (_event, gesture) =>
+          gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onPanResponderMove: (_event, gesture) => {
+          if (gesture.dy > 0) translateY.setValue(gesture.dy);
+        },
+        onPanResponderRelease: (_event, gesture) => {
+          if (gesture.dy > 70) {
+            translateY.setValue(0);
+            onClose();
+          } else {
+            Animated.spring(translateY, { toValue: 0, useNativeDriver: true }).start();
+          }
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(translateY, { toValue: 0, useNativeDriver: true }).start();
+        },
+      }),
+    [onClose, translateY]
+  );
+  return (
+    <Modal visible transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+      <View style={styles.whiteSheetScrim}>
+        <Pressable
+          style={styles.sheetBackdrop}
+          accessibilityRole="button"
+          accessibilityLabel={closeLabel}
+          onPress={onClose}
+        />
+        <Animated.View style={[styles.whiteSheet, { transform: [{ translateY }] }]} {...pan.panHandlers}>
+          {children}
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
+/** The clips on the timeline as blocks sized by their length, with the playhead over them. Tapping seeks. */
+function TimelineStrip({
+  clips,
+  speed,
+  total,
+  playhead,
+  onSeek,
+}: {
+  clips: EditorClip[];
+  speed: number;
+  total: number;
+  playhead: number;
+  onSeek?: (time: number) => void;
+}) {
   const colors = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const position = total > 0 ? Math.min(100, (playhead / total) * 100) : 0;
-  return (
-    <View style={styles.timelineTrack}>
+  const [width, setWidth] = useState(1);
+  const position = total > 0 ? Math.min(100, Math.max(0, (playhead / total) * 100)) : 0;
+  const content = (
+    <>
       {clips.map((item, index) => {
         const share = total > 0 ? (clipOutputDuration(item, speed) / total) * 100 : 0;
         return (
-          <View key={`${item.uri}-${index}`} style={[styles.timelineClip, { width: `${share}%` as never }]}>
-            <Text style={styles.timelineClipLabel} numberOfLines={1}>
+          <View key={`${item.id}-${index}`} pointerEvents="none" style={[styles.sheetTimelineClip, { width: `${share}%` as never }]}>
+            <Text style={styles.sheetTimelineLabel} numberOfLines={1}>
               {item.type === 'photo' ? `Photo ${index + 1}` : `Video ${index + 1}`}
             </Text>
           </View>
         );
       })}
-      <View pointerEvents="none" style={[styles.timelinePlayhead, { left: `${position}%` as never }]} />
-    </View>
+      <View pointerEvents="none" style={[styles.sheetTimelinePlayhead, { left: `${position}%` as never }]} />
+    </>
+  );
+  const handleLayout = (event: { nativeEvent: { layout: { width: number } } }) => {
+    setWidth(Math.max(1, event.nativeEvent.layout.width));
+  };
+  if (!onSeek) {
+    return (
+      <View style={styles.sheetTimeline} onLayout={handleLayout}>
+        {content}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      accessibilityRole="adjustable"
+      accessibilityLabel="Timeline playhead"
+      onLayout={handleLayout}
+      onPress={(event) => onSeek(clampNumber((event.nativeEvent.locationX / width) * total, 0, total))}
+      style={styles.sheetTimeline}>
+      {content}
+    </Pressable>
   );
 }
 
+/** One tool on the right rail: the label sits below a round icon, as in the reference. */
 function RailButton({
   label,
   icon,
@@ -3316,7 +3737,7 @@ function RailButton({
       onPress={onPress}
       disabled={disabled}
       style={[styles.railRow, disabled && styles.toolDisabled]}>
-      <View style={[styles.railIcon, selected && styles.chipSelected]}>
+      <View style={[styles.railIcon, selected && styles.railIconSelected]}>
         <Text style={styles.railGlyph}>{icon}</Text>
       </View>
       <Text style={styles.railLabel}>{label}</Text>
@@ -3324,23 +3745,35 @@ function RailButton({
   );
 }
 
+/** One black icon + black label cell in the white More sheet grid. */
 function GridTool({
   styles,
   label,
   icon,
+  glyph,
   onPress,
   disabled,
 }: {
   styles: EditorStyles;
   label: string;
-  icon: string;
+  icon?: IoniconName;
+  glyph?: string;
   onPress: () => void;
   disabled?: boolean;
 }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={disabled} style={styles.gridItem}>
-      <View style={styles.gridCircle}>
-        <Text style={styles.gridIcon}>{icon}</Text>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      disabled={disabled}
+      style={[styles.gridItem, disabled && styles.toolDisabled]}>
+      <View style={styles.gridIconWrap}>
+        {glyph ? (
+          <Text style={styles.gridGlyph}>{glyph}</Text>
+        ) : icon ? (
+          <Ionicons name={icon} size={27} color={SOLID_BLACK} />
+        ) : null}
       </View>
       <Text style={styles.gridLabel}>{label}</Text>
     </Pressable>
@@ -3369,8 +3802,8 @@ function ToolButton({
       accessibilityState={{ disabled: !!disabled, selected: !!selected }}
       onPress={onPress}
       disabled={disabled}
-      style={[styles.tool, selected && styles.chipSelected, disabled && styles.toolDisabled]}>
-      <Text style={styles.toolLabel}>{label}</Text>
+      style={[styles.tool, selected && styles.toolSelected, disabled && styles.toolDisabled]}>
+      <Text style={[styles.toolLabel, selected && styles.toolLabelSelected]}>{label}</Text>
     </Pressable>
   );
 }
@@ -3391,8 +3824,6 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     postRow: { flexDirection: 'row', gap: 8 },
     postHalf: { flex: 1 },
     photoBarStory: { paddingBottom: 10 },
-    // Story mode adds the share bar under the editor stack: keep the stack at the bottom, above it.
-    bottomStackStory: { paddingBottom: 0, marginTop: 'auto' },
     storyShareBar: { gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: inset.bottom + 10, backgroundColor: colors.background },
     storyShareRow: { flexDirection: 'row', gap: 10 },
     storyShareNotice: { color: colors.textMuted, fontSize: 12 },
@@ -3408,10 +3839,23 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     soundNameButton: { minHeight: TOUCH, justifyContent: 'center', paddingLeft: 2, paddingRight: 16, flexShrink: 1 },
     soundLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '600' },
 
-    bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 80, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: colors.scrim },
     postWide: { minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
-    drawBar: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 10, backgroundColor: colors.scrim },
-    drawBarFlow: { padding: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: colors.scrim },
+    // Solid white drawing sheet with black readable labels; no transparent bar over the video.
+    drawBar: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: SOLID_WHITE },
+    drawBarFlow: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: SOLID_WHITE },
+    // Solid stage and framed video: the chosen size crops the video, never stretches it.
+    videoStage: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.mediaBackground },
+    videoFrame: {
+      overflow: 'hidden',
+      backgroundColor: '#000000',
+      ...(Platform.OS === 'web' ? ({ touchAction: 'none' } as unknown as { touchAction: string }) : {}),
+    },
+    // Solid bottom dock for the Video Size button and status messages.
+    videoDock: { marginTop: 'auto', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10 + inset.bottom, gap: 8, backgroundColor: colors.background, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+    videoSizeButton: { alignSelf: 'center', minHeight: 48, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: SOLID_WHITE, borderWidth: 1, borderColor: '#E2E2E2', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+    videoSizeLabel: { color: SOLID_BLACK, fontSize: 15, fontWeight: '700' },
+    dockError: { color: colors.danger, fontSize: 13, fontWeight: '600', textAlign: 'center' },
+    dockNotice: { color: colors.text, fontSize: 13, textAlign: 'center' },
     photoStage: { flex: 1, alignItems: 'center', justifyContent: 'center', width: '100%' },
     photoPage: { alignItems: 'center', justifyContent: 'center' },
     carouselDots: { position: 'absolute', bottom: 10, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 6 },
@@ -3423,7 +3867,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
       backgroundColor: colors.mediaBackground,
       ...(Platform.OS === 'web' ? ({ touchAction: 'none' } as unknown as { touchAction: string }) : {}),
     },
-    postPanelFlow: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: colors.scrim },
+    postPanelFlow: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: colors.background },
     // The keyboard already covers the bottom safe area, so the lifted panel needs no extra inset.
     panelLifted: { paddingBottom: 16 },
     photoBar: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10 + inset.bottom, gap: 8, backgroundColor: colors.background },
@@ -3433,16 +3877,15 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     ratioChipLabel: { color: colors.text, fontSize: 13, fontWeight: '700' },
     ratioChipLabelSelected: { color: colors.onAccent },
     swatchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'center' },
-    swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: colors.overlaySurface },
+    swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: '#BDBDBD' },
     swatchSelected: { borderWidth: 3, borderColor: colors.accent },
     filtersSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 12, backgroundColor: colors.surface },
     filterHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     filterTile: { width: TOUCH * 1.5, alignItems: 'center', gap: 6 },
-    filterThumb: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, overflow: 'hidden', backgroundColor: colors.overlayFill, borderWidth: 3, borderColor: 'transparent' },
+    filterThumb: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, overflow: 'hidden', backgroundColor: colors.surfaceAlt, borderWidth: 3, borderColor: 'transparent' },
     filterThumbSelected: { borderColor: colors.accent },
     filterName: { color: colors.textMuted, fontSize: 12 },
-    soundSheet: { maxHeight: '80%', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 + inset.bottom, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.surface },
-    musicScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
+    musicScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' },
     musicSheet: { height: '64%', maxHeight: '72%', minHeight: 360, borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: SOLID_WHITE, paddingTop: 8, overflow: 'hidden' },
     volumeSheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: SOLID_WHITE, paddingTop: 8, paddingBottom: inset.bottom + 24, overflow: 'hidden' },
     musicHandle: { alignSelf: 'center', width: 44, height: 4, borderRadius: 2, backgroundColor: '#D1D1D1', marginBottom: 4 },
@@ -3495,35 +3938,59 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     soundListContent: { gap: 8 },
     soundRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 6, borderRadius: radius.md },
     soundText: { flex: 1, gap: 2 },
-    soundSelected: { gap: 10, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.overlayFill },
+    soundSelected: { gap: 10, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
     voiceCenter: { alignItems: 'center', gap: 12 },
     voiceTimer: { color: colors.text, fontSize: 28, fontWeight: '700' },
-    voiceProgressTrack: { width: '80%', height: 6, borderRadius: 3, backgroundColor: colors.overlayFill, overflow: 'hidden' },
+    voiceProgressTrack: { width: '80%', height: 6, borderRadius: 3, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
     voiceProgressFill: { height: '100%', backgroundColor: colors.accent },
     recordButton: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' },
     recordButtonActive: { borderWidth: 4, borderColor: colors.text },
     recordLabel: { color: colors.text, fontSize: 24 },
     captionEditor: { gap: 12, paddingBottom: 24 },
-    timelineTrack: { height: 90, flexDirection: 'row', borderRadius: 8, overflow: 'hidden', backgroundColor: colors.overlayFill },
-    timelineClip: { height: '100%', justifyContent: 'center', paddingHorizontal: 6, borderRightWidth: 2, borderRightColor: colors.background, backgroundColor: colors.overlaySurface },
-    timelineClipLabel: { color: colors.textMuted, fontSize: 11 },
-    timelinePlayhead: { position: 'absolute', top: 0, bottom: 0, width: 3, backgroundColor: colors.accent },
-    visualPanel: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    editTabRow: { height: 48, flexDirection: 'row' },
-    editTab: { flex: 1, height: 48, alignItems: 'center', justifyContent: 'center' },
-    editTabSelected: { borderBottomWidth: 2, borderBottomColor: colors.accent },
-    editTabLabel: { color: colors.overlayMuted, fontSize: 13, fontWeight: '600' },
-    editTabLabelSelected: { color: colors.overlayText },
+    // Dark timeline used inside the white tool sheets, so clips and the playhead stay readable.
+    sheetTimeline: { height: 64, flexDirection: 'row', borderRadius: 10, overflow: 'hidden', backgroundColor: '#111111', borderWidth: 1, borderColor: '#333333' },
+    sheetTimelineClip: { height: '100%', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 6, borderRightWidth: 2, borderRightColor: '#111111', backgroundColor: '#333333' },
+    sheetTimelineLabel: { color: SOLID_WHITE, fontSize: 11, fontWeight: '600' },
+    sheetTimelinePlayhead: { position: 'absolute', top: 0, bottom: 0, width: 3, backgroundColor: SOLID_WHITE },
     keepRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: TOUCH },
     checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: colors.text, alignItems: 'center', justifyContent: 'center' },
     checkBoxOn: { backgroundColor: colors.accent, borderColor: colors.accent },
     checkMark: { color: colors.text, fontSize: 16, fontWeight: '700' },
     coverPreview: { alignSelf: 'center', borderRadius: radius.md, overflow: 'hidden' },
-    sheetScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
+    // Solid white bottom sheets (More, Video Size, tool editors) with black ink.
+    whiteSheetScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' },
     sheetBackdrop: { flex: 1 },
-    sheet: { padding: 20, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.overlaySurface },
-    sheetTitle: { color: colors.text, fontSize: 17, fontWeight: '700' },
-    sheetText: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
+    whiteSheet: { maxHeight: '82%', paddingHorizontal: 16, paddingTop: 18, paddingBottom: 16 + inset.bottom, gap: 12, borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: SOLID_WHITE },
+    sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+    sheetTitle: { color: SOLID_BLACK, fontSize: 18, fontWeight: '700' },
+    sheetHint: { color: SHEET_MUTED, fontSize: 12, lineHeight: 17 },
+    sheetError: { color: '#D92D20', fontSize: 13, fontWeight: '600' },
+    sheetDone: { minHeight: 40, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: SOLID_BLACK, alignItems: 'center', justifyContent: 'center' },
+    sheetDoneLabel: { color: SOLID_WHITE, fontSize: 14, fontWeight: '700' },
+    sheetLabel: { color: SOLID_BLACK, fontSize: 13, fontWeight: '600' },
+    sheetOption: { minHeight: 40, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: CHIP_GREY, alignItems: 'center', justifyContent: 'center' },
+    sheetOptionSelected: { backgroundColor: SOLID_BLACK },
+    sheetOptionLabel: { color: SOLID_BLACK, fontSize: 13, fontWeight: '600' },
+    sheetOptionLabelSelected: { color: SOLID_WHITE },
+    sheetStrip: { gap: 8, alignItems: 'center', paddingVertical: 2 },
+    sheetReadoutRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 14 },
+    sheetReadout: { color: SOLID_BLACK, fontSize: 14, fontWeight: '700' },
+    sheetButtonRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+    sheetFooterRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+    sheetLinkButton: { minHeight: 36, justifyContent: 'center' },
+    sheetLink: { color: SOLID_BLACK, fontSize: 13, fontWeight: '700', textDecorationLine: 'underline' },
+    sizeRow: { flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
+    sizeOption: { flex: 1, minHeight: 88, paddingVertical: 10, borderRadius: 16, borderWidth: 2, borderColor: 'transparent', backgroundColor: CHIP_GREY, alignItems: 'center', justifyContent: 'center', gap: 8 },
+    sizeOptionSelected: { backgroundColor: SOLID_BLACK, borderColor: SOLID_BLACK },
+    sizeOutline: { borderWidth: 2, borderColor: SOLID_BLACK, borderRadius: 4 },
+    sizeOutlineSelected: { borderColor: SOLID_WHITE },
+    sizeOptionLabel: { color: SOLID_BLACK, fontSize: 13, fontWeight: '700' },
+    sizeOptionLabelSelected: { color: SOLID_WHITE },
+    trimTrackWrap: { paddingHorizontal: 18, paddingVertical: 4 },
+    trimTrack: { height: 44, borderRadius: 10, backgroundColor: CHIP_GREY, justifyContent: 'center', position: 'relative' },
+    trimRange: { position: 'absolute', top: 0, bottom: 0, borderRadius: 8, backgroundColor: SOLID_BLACK },
+    trimHandle: { position: 'absolute', top: -4, width: 28, height: 52, marginLeft: -14, borderRadius: 10, borderWidth: 2, borderColor: SOLID_BLACK, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    trimHandleGrip: { width: 4, height: 22, borderRadius: 2, backgroundColor: SOLID_BLACK },
     iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     iconLabel: { color: SOLID_BLACK, fontSize: 20 },
     duration: {
@@ -3547,9 +4014,11 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     postBusy: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
     rightTools: { position: 'absolute', right: 12, gap: 12, alignItems: 'flex-end' },
     railRow: { alignItems: 'center', gap: 2 },
-    railLabel: { color: colors.overlayText, fontSize: 11, fontWeight: '600', backgroundColor: colors.overlaySurface, paddingHorizontal: 6, borderRadius: radius.pill, overflow: 'hidden', textShadowColor: colors.overlayScrim, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
-    railIcon: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
-    railGlyph: { color: colors.overlayText, fontSize: 18, fontWeight: '700', textShadowColor: colors.overlayScrim, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
+    // Solid black rail pills and white glyphs stay readable over any video.
+    railLabel: { color: SOLID_WHITE, fontSize: 11, fontWeight: '600', backgroundColor: SOLID_BLACK, paddingHorizontal: 6, borderRadius: radius.pill, overflow: 'hidden' },
+    railIcon: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: SOLID_BLACK, alignItems: 'center', justifyContent: 'center' },
+    railIconSelected: { backgroundColor: '#1D6FF2' },
+    railGlyph: { color: SOLID_WHITE, fontSize: 18, fontWeight: '700' },
     sliderRow: { gap: 6 },
     textScreen: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.background, paddingTop: inset.top + 8, paddingHorizontal: 16, paddingBottom: inset.bottom + 16, justifyContent: 'space-between' },
     textScreenTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
@@ -3559,33 +4028,31 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     colorDot: { width: 32, height: 32, borderRadius: 16, borderWidth: 2, borderColor: 'transparent' },
     colorDotSelected: { borderColor: colors.text },
     sectionLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
-    tool: { minWidth: TOUCH, minHeight: TOUCH, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
+    // Solid light-grey tool pills with black text; the selected pill turns black with white text.
+    tool: { minWidth: TOUCH, minHeight: TOUCH, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: CHIP_GREY, alignItems: 'center', justifyContent: 'center' },
     toolDisabled: { opacity: 0.4 },
-    toolLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
-    bottomStack: { backgroundColor: colors.overlaySurface, paddingBottom: inset.bottom },
-    contentPanel: { minHeight: 64, flexGrow: 0 },
-    contentRow: { minHeight: 64, alignItems: 'center', gap: 8, paddingHorizontal: 12 },
-    trimReadout: { color: colors.overlayText, fontSize: 13, fontWeight: '600' },
-    timelineWrap: { height: 90 },
-    gridRow: { flexDirection: 'row', flexWrap: 'wrap' },
-    gridItem: { width: '25%', alignItems: 'center', paddingVertical: 8 },
-    gridCircle: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.overlayFill, alignItems: 'center', justifyContent: 'center' },
-    gridIcon: { color: colors.text, fontSize: 18, fontWeight: '700' },
-    gridLabel: { color: colors.text, fontSize: 12, fontWeight: '600', marginTop: 6 },
-    bottomPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: colors.scrim },
+    toolSelected: { backgroundColor: SOLID_BLACK },
+    toolLabel: { color: SOLID_BLACK, fontSize: 14, fontWeight: '700' },
+    toolLabelSelected: { color: SOLID_WHITE },
+    // More sheet grid: four columns, black icons and labels on solid white, no circles.
+    gridRow: { flexDirection: 'row', flexWrap: 'wrap', paddingBottom: 4 },
+    gridItem: { width: '25%', alignItems: 'center', paddingVertical: 12 },
+    gridIconWrap: { width: 48, height: 44, alignItems: 'center', justifyContent: 'center' },
+    gridGlyph: { color: SOLID_BLACK, fontSize: 25, fontWeight: '800' },
+    gridLabel: { color: SOLID_BLACK, fontSize: 13, fontWeight: '600', marginTop: 6, textAlign: 'center' },
+    // Solid post panel, used on the post step only.
+    postPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: colors.background },
     strip: { gap: 8, alignItems: 'center' },
-    emojiButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.overlayFill },
+    emojiButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.surfaceAlt },
     emojiLabel: { fontSize: 26 },
     filterPanel: { gap: 8 },
-    clipChip: { minHeight: 36, paddingHorizontal: 12, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.overlayFill },
     trimRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-    trimLabel: { color: colors.text, fontSize: 13 },
     hint: { color: colors.textMuted, fontSize: 12 },
     textEditRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    textField: { flex: 1, color: colors.text, minHeight: TOUCH, fontSize: 15, paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.overlayFill },
-    caption: { color: colors.text, minHeight: 56, maxHeight: 120, fontSize: 15, padding: 12, borderRadius: radius.md, backgroundColor: colors.overlayFill },
+    textField: { flex: 1, color: colors.text, minHeight: TOUCH, fontSize: 15, paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+    caption: { color: colors.text, minHeight: 56, maxHeight: 120, fontSize: 15, padding: 12, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
     audienceRow: { flexDirection: 'row', gap: 8 },
-    chip: { minHeight: 36, paddingHorizontal: 12, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.overlayFill },
+    chip: { minHeight: 36, paddingHorizontal: 12, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.surfaceAlt },
     chipSelected: { backgroundColor: colors.accent },
     chipLabel: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
     chipLabelSelected: { color: colors.text },
@@ -3594,7 +4061,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     progressLabel: { color: colors.text, fontSize: 14 },
     captureLayer: { position: 'absolute', left: 0, top: 0, width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT, backgroundColor: 'transparent' },
     photoCaptureLayer: { position: 'absolute', left: 0, top: 0 },
-    trashZone: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.scrim },
+    trashZone: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
     trashTarget: { minHeight: TOUCH, paddingHorizontal: 20, borderRadius: radius.pill, backgroundColor: colors.danger, justifyContent: 'center' },
     trashLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
   });

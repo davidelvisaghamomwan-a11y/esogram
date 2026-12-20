@@ -3,6 +3,7 @@ package com.esogram.audiomixer
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
@@ -20,6 +21,7 @@ import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.FrameDropEffect
+import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.StaticOverlaySettings
@@ -78,6 +80,8 @@ object VideoExporter {
             startUs = (startMs * 1000.0).toLong(),
             endUs = (endMs * 1000.0).toLong(),
             opacity = overlay.opacity.coerceIn(0.0, 1.0).toFloat(),
+            fadeInUs = (overlay.fadeInMs.coerceAtLeast(0.0) * 1000.0).toLong(),
+            fadeOutUs = (overlay.fadeOutMs.coerceAtLeast(0.0) * 1000.0).toLong(),
           )
         )
       }
@@ -100,9 +104,17 @@ object VideoExporter {
           .build()
         val effects = mutableListOf<Effect>()
         if (options.width > 0 && options.height > 0) {
+          // Fit with crop fills the chosen frame shape and keeps every subject's
+          // aspect ratio: the video is never stretched.
           effects.add(Presentation.createForWidthAndHeight(
-            options.width, options.height, Presentation.LAYOUT_SCALE_TO_FIT
+            options.width, options.height, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
           ))
+          val scale = if (options.videoScale.isFinite()) options.videoScale.coerceIn(1.0, 6.0) else 1.0
+          val offsetX = if (options.videoOffsetX.isFinite()) options.videoOffsetX.coerceIn(-1.0, 1.0) else 0.0
+          val offsetY = if (options.videoOffsetY.isFinite()) options.videoOffsetY.coerceIn(-1.0, 1.0) else 0.0
+          if (scale > 1.0 || offsetX != 0.0 || offsetY != 0.0) {
+            effects.add(FrameTransform(scale.toFloat(), offsetX.toFloat(), offsetY.toFloat()))
+          }
         }
         if (options.maxFrameRate in 1..60) {
           effects.add(FrameDropEffect.createDefaultFrameDropEffect(options.maxFrameRate.toFloat()))
@@ -172,11 +184,34 @@ object VideoExporter {
     }
   }
 
+  /** Zooms around the frame centre, then moves the result by a share of the frame. */
+  private class FrameTransform(
+    private val scale: Float,
+    private val offsetX: Float,
+    private val offsetY: Float,
+  ) : MatrixTransformation {
+    private val matrix = Matrix()
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+      matrix.reset()
+      matrix.postScale(scale, scale)
+      // NDC coordinates run from -1 to 1. Screen Y points down, so the Y offset flips.
+      matrix.postTranslate(offsetX * 2f, -offsetY * 2f)
+      return Size(inputWidth, inputHeight)
+    }
+
+    override fun getMatrix(presentationTimeUs: Long): Matrix = matrix
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+  }
+
   private class TimedBitmapOverlay(
     private val bitmap: Bitmap,
     private val startUs: Long,
     private val endUs: Long,
     private val opacity: Float,
+    private val fadeInUs: Long,
+    private val fadeOutUs: Long,
   ) : BitmapOverlay() {
     private var scaleX = 1f
     private var scaleY = 1f
@@ -192,8 +227,21 @@ object VideoExporter {
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
       val visible = presentationTimeUs >= startUs && presentationTimeUs < endUs
+      var alpha = opacity
+      if (visible) {
+        val elapsed = presentationTimeUs - startUs
+        val remaining = endUs - presentationTimeUs
+        if (fadeInUs > 0L && elapsed < fadeInUs) {
+          alpha *= (elapsed.toFloat() / fadeInUs.toFloat()).coerceIn(0f, 1f)
+        }
+        if (fadeOutUs > 0L && remaining < fadeOutUs) {
+          alpha *= (remaining.toFloat() / fadeOutUs.toFloat()).coerceIn(0f, 1f)
+        }
+      } else {
+        alpha = 0f
+      }
       return StaticOverlaySettings.Builder()
-        .setAlphaScale(if (visible) opacity else 0f)
+        .setAlphaScale(alpha)
         .setScale(scaleX, scaleY)
         .build()
     }

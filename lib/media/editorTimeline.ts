@@ -4,6 +4,24 @@ import { Platform } from 'react-native';
 import type { AudioTrack, EditorClip, ExportSettings } from '@/src/types/create';
 import { mixVideoAudio } from './mixVideoAudio';
 
+export type VideoSize = '1:1' | '3:4' | '4:5' | '9:16';
+export const DEFAULT_VIDEO_SIZE: VideoSize = '9:16';
+export const VIDEO_SIZE_VALUES: Record<VideoSize, number> = {
+  '1:1': 1,
+  '3:4': 3 / 4,
+  '4:5': 4 / 5,
+  '9:16': 9 / 16,
+};
+export const VIDEO_SIZE_OPTIONS: { id: VideoSize; label: string }[] = [
+  { id: '1:1', label: '1:1' },
+  { id: '3:4', label: '3:4' },
+  { id: '4:5', label: '4:5' },
+  { id: '9:16', label: '9:16' },
+];
+
+/** Video zoom and position inside its frame. x and y are shares of the frame size. */
+export type VideoTransform = { scale: number; x: number; y: number };
+
 type Timeline = {
   clips: EditorClip[];
   speed: number;
@@ -11,8 +29,20 @@ type Timeline = {
   musicVolume: number;
   audio: AudioTrack | null;
   exportSettings: ExportSettings;
+  /** Chosen video frame shape. Defaults to 9:16. */
+  videoSize?: VideoSize;
+  /** Video zoom and position inside the frame. */
+  videoTransform?: VideoTransform | null;
 };
-export type TimelineOverlay = { uri: string; start: number; end: number };
+export type TimelineOverlay = {
+  uri: string;
+  start: number;
+  end: number;
+  /** Ramp the overlay in from clear to full over its window (used by transitions). */
+  fadeIn?: boolean;
+  /** Ramp the overlay out from full to clear over its window (used by transitions). */
+  fadeOut?: boolean;
+};
 
 export function timelineExportAvailability() {
   if (Platform.OS !== 'android') return 'Full timeline export is available in the Android app.';
@@ -36,18 +66,34 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     return { sourceUri: clip.uri, startMs, endMs };
   });
   const durationMs = Math.round(segments.reduce((sum, clip) => sum + clip.endMs - clip.startMs, 0) / speed);
+  const ratio = VIDEO_SIZE_VALUES[timeline.videoSize ?? DEFAULT_VIDEO_SIZE] ?? VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE];
   const width = exportSettings.resolution === '4K' ? 2160 : 1080;
-  const height = width * 16 / 9;
+  const height = Math.round(width / ratio);
+  const rawScale = timeline.videoTransform?.scale ?? 1;
+  const scale = Number.isFinite(rawScale) ? Math.max(1, Math.min(6, rawScale)) : 1;
+  const limit = (scale - 1) / 2;
+  const clampOffset = (value: number | undefined) =>
+    Number.isFinite(value) ? Math.max(-limit, Math.min(limit, value as number)) : 0;
   const options: TimelineExportOptions = {
     segments, width, height, speed,
     maxFrameRate: exportSettings.frameRate,
     cameraVolume: Math.max(0, Math.min(1, timeline.cameraVolume / 100)),
+    videoScale: scale,
+    videoOffsetX: scale > 1 ? clampOffset(timeline.videoTransform?.x) : 0,
+    videoOffsetY: scale > 1 ? clampOffset(timeline.videoTransform?.y) : 0,
     overlays: overlays.flatMap((layer) => {
       const startMs = Math.round(Math.max(0, layer.start) * 1000);
       const endMs = Math.min(durationMs, Math.round(layer.end * 1000));
-      return layer.uri && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
-        ? [{ imageUri: layer.uri, startMs, endMs, opacity: 1 }]
-        : [];
+      if (!layer.uri || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return [];
+      const windowMs = endMs - startMs;
+      return [{
+        imageUri: layer.uri,
+        startMs,
+        endMs,
+        opacity: 1,
+        ...(layer.fadeIn ? { fadeInMs: windowMs } : {}),
+        ...(layer.fadeOut ? { fadeOutMs: windowMs } : {}),
+      }];
     }),
   };
   return { options, durationMs };

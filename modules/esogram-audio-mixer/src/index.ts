@@ -31,6 +31,10 @@ export type VideoExportOverlay = {
   startMs: number;
   endMs: number;
   opacity?: number;
+  /** Fade the overlay in over this many ms from its start. */
+  fadeInMs?: number;
+  /** Fade the overlay out over this many ms before its end. */
+  fadeOutMs?: number;
 };
 
 export type VideoExportOptions = {
@@ -46,6 +50,11 @@ export type TimelineExportOptions = {
   height: number;
   maxFrameRate: number;
   cameraVolume: number;
+  /** Zoom inside the output frame, 1 or more. The frame is always cropped, never stretched. */
+  videoScale?: number;
+  /** Video offset inside the frame, as a share of the frame size. */
+  videoOffsetX?: number;
+  videoOffsetY?: number;
 };
 
 type NativeAudioMixer = {

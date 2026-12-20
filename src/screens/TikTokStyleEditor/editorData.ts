@@ -54,8 +54,12 @@ export type EditorDataSource = {
   captions: CaptionItem[];
   /** The chosen effect, or null for none. */
   effect: { id: string; name: string } | null;
-  /** The transition between clips. Only 'none' exists so far. */
+  /** The transition between clips: 'none', 'fade' or 'flash'. */
   transition: string;
+  /** The video frame shape: 1:1, 3:4, 4:5 or 9:16. */
+  videoSize?: string;
+  /** Video zoom and position inside the frame, as shares of the frame size. */
+  videoTransform?: { scale: number; x: number; y: number };
   /** The clips in order: what each one is and which part of its source is used, in seconds. */
   clips: { type: string; start: number; end: number; sourceDuration: number }[];
 };
@@ -79,6 +83,8 @@ export function buildEditorData(state: EditorDataSource): Record<string, unknown
     captions: state.captions,
     effect: state.effect ? { id: state.effect.id, name: state.effect.name } : null,
     transition: state.transition,
+    video_size: state.videoSize ?? '9:16',
+    video_transform: state.videoTransform ?? { scale: 1, x: 0, y: 0 },
     clips: state.clips.map((clip) => ({
       type: clip.type,
       start: clip.start,

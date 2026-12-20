@@ -93,12 +93,13 @@ export async function publishVideoReel(input: {
     input.onProgress(38, 'Mixing voiceover');
     const videoDurationMs = Math.max(1, uploadInput.durationMs ?? (input.media.duration ?? 15) * 1000);
     const voiceMs = Math.max(1, Math.min(input.voiceover.durationMs, videoDurationMs));
-    // The first mix already set the original and music levels, so the video's sound keeps them at 1.
+    // With music, the first mix already set the original and music levels, so the
+    // video's sound keeps them at 1. Without music, the original sound uses its own level.
     const voiced = await AudioMixer.mix(uploadInput.uri, input.voiceover.uri, {
       musicStartMs: 0,
       musicDurationMs: voiceMs,
       videoDurationMs,
-      videoVolume: 1,
+      videoVolume: input.music ? 1 : input.videoVolume ?? 1,
       musicVolume: input.voiceover.volume,
     });
     if (input.signal.aborted) throw new Error('cancelled');

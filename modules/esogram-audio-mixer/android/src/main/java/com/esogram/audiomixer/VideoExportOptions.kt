@@ -14,6 +14,8 @@ class VideoOverlayOption : Record {
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = 0.0
   @Field var opacity: Double = 1.0
+  @Field var fadeInMs: Double = 0.0
+  @Field var fadeOutMs: Double = 0.0
 }
 
 class VideoExportOptions : Record {
@@ -24,4 +26,7 @@ class VideoExportOptions : Record {
   @Field var height: Int = 0
   @Field var maxFrameRate: Int = 0
   @Field var cameraVolume: Double = 1.0
+  @Field var videoScale: Double = 1.0
+  @Field var videoOffsetX: Double = 0.0
+  @Field var videoOffsetY: Double = 0.0
 }
