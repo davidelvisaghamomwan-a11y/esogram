@@ -52,9 +52,9 @@ async function getEurPerUsd(env) {
   const response = await fetch(url, { cf: { cacheTtl: 21600, cacheEverything: true } });
   if (!response.ok) throw new Error('ECB reference rate unavailable');
   const csv = await response.text();
-  const lines = csv.trim().split(/\\r?\\n/);
+  const lines = csv.trim().split(/\r?\n/);
   if (lines.length < 2) throw new Error('ECB reference rate is empty');
-  const headers = lines[0].replace(/^\\uFEFF/, '').split(',');
+  const headers = lines[0].replace(/^\uFEFF/, '').split(',');
   const dateIndex = headers.indexOf('TIME_PERIOD');
   const valueIndex = headers.indexOf('OBS_VALUE');
   if (dateIndex < 0 || valueIndex < 0) throw new Error('ECB reference rate format is invalid');
