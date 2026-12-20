@@ -53,7 +53,13 @@ export default function EarningsScreen() {
   const availableCents = creatorData?.available_cents ?? 0;
   const pendingCents = creatorData?.pending_cents ?? 0;
   const minimumCents = creatorData?.minimum_payout_cents ?? 1000;
-  const cashByGiftId = useMemo(() => new Map((creatorData?.earnings ?? []).map((earning) => [earning.gift_send_id, earning.creator_usd_cents])), [creatorData]);
+  const cashByGiftId = useMemo(() => {
+    const entries: [string, number][] = (creatorData?.earnings ?? []).map((earning) => [
+      earning.gift_send_id,
+      earning.creator_usd_cents,
+    ]);
+    return new Map<string, number>(entries);
+  }, [creatorData]);
   const formatUsd = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
 
   const requestWithdrawal = async () => {
