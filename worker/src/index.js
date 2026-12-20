@@ -190,7 +190,6 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS live_wallets (user_id TEXT PRIMARY KEY, coin_balance INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS purchased_coin_wallets (user_id TEXT NOT NULL, stripe_mode TEXT NOT NULL CHECK(stripe_mode IN ('test','live')), coin_balance INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(user_id,stripe_mode))`,
   `CREATE TABLE IF NOT EXISTS purchased_coin_wallet_migrations (user_id TEXT PRIMARY KEY, migrated_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS coin_wallet_migrations (user_id TEXT PRIMARY KEY, migrated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS live_settings (owner_id TEXT PRIMARY KEY, allow_gifts INTEGER NOT NULL DEFAULT 1, allow_hearts INTEGER NOT NULL DEFAULT 1, allow_comments INTEGER NOT NULL DEFAULT 1, allow_guests INTEGER NOT NULL DEFAULT 1, guest_approval_required INTEGER NOT NULL DEFAULT 1, save_replay_by_default INTEGER NOT NULL DEFAULT 1, show_gift_banner INTEGER NOT NULL DEFAULT 1, heart_sound INTEGER NOT NULL DEFAULT 0, auto_delete_replay_days INTEGER NOT NULL DEFAULT 7, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS live_gifts (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, sender_id TEXT NOT NULL, gift_id TEXT NOT NULL, gift_name TEXT NOT NULL, gift_emoji TEXT NOT NULL, coins INTEGER NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_gifts_live ON live_gifts (live_id, created_at DESC)`,
@@ -7501,24 +7500,6 @@ async function coinsFor(env, userId) {
   }
   await run(env,'INSERT OR IGNORE INTO purchased_coin_wallets(user_id,stripe_mode,coin_balance,updated_at) VALUES(?,?,0,?)',userId,stripeMode,timestamp);
   await run(env, 'INSERT OR IGNORE INTO user_reward_coins (user_id,balance,total_earned,updated_at) VALUES (?,0,0,?)', userId, timestamp);
-  const migrated = await one(env, 'SELECT user_id FROM coin_wallet_migrations WHERE user_id = ?', userId);
-  if (!migrated) {
-    // Older user_coins balances may include AdMob rewards. Preserve them as
-    // non-transferable reward points; never move them into the cashable paid wallet.
-    await env.DB.batch([
-      env.DB.prepare(`UPDATE user_reward_coins SET
-        balance=balance+(SELECT balance FROM user_coins WHERE user_id=?),
-        total_earned=total_earned+(SELECT balance FROM user_coins WHERE user_id=?),
-        updated_at=?
-        WHERE user_id=? AND NOT EXISTS(SELECT 1 FROM coin_wallet_migrations WHERE user_id=?)`)
-        .bind(userId,userId,timestamp,userId,userId),
-      env.DB.prepare(`UPDATE user_coins SET balance=0,total_earned=0,total_spent=0,updated_at=?
-        WHERE user_id=? AND NOT EXISTS(SELECT 1 FROM coin_wallet_migrations WHERE user_id=?)`)
-        .bind(timestamp,userId,userId),
-      env.DB.prepare('INSERT OR IGNORE INTO coin_wallet_migrations(user_id,migrated_at) VALUES(?,?)')
-        .bind(userId,timestamp),
-    ]);
-  }
   const [paid, bonus, ledger] = await Promise.all([
     one(env, 'SELECT coin_balance FROM purchased_coin_wallets WHERE user_id = ? AND stripe_mode = ?', userId, stripeMode),
     one(env, 'SELECT balance,total_earned,total_spent FROM user_coins WHERE user_id = ?', userId),
