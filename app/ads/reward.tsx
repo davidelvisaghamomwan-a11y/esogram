@@ -28,8 +28,8 @@ export default function RewardScreen() {
   const [selected, setSelected] = useState<AdReward>(initial);
   const [open, setOpen] = useState(false);
   const adsRemoved = useAdStore((state) => state.adsRemoved);
-  const claimReward = useAdStore((state) => state.claimReward);
-  const coins = useAdStore((state) => state.coins);
+  const syncAds = useAdStore((state) => state.sync);
+  const rewardCoins = useAdStore((state) => state.rewardCoins);
   const aiCredits = useAdStore((state) => state.aiCredits);
 
   const start = () => {
@@ -42,19 +42,10 @@ export default function RewardScreen() {
   };
 
   const rewarded = (reward: AdReward) => {
-    void claimReward(reward).then((claim) => {
-      if (!claim) {
-        useNotificationStore.getState().flash('Sign in to claim this reward');
-        return;
-      }
-      useNotificationStore
-        .getState()
-        .flash(
-          claim.granted
-            ? `+${claim.rewardAmount} ${claim.rewardType === 'COINS' ? 'Coins' : 'AI generation'}`
-            : claim.message ?? 'Reward is already claimed today'
-        );
-    });
+    void syncAds();
+    useNotificationStore.getState().flash(
+      `+${reward.amount} ${reward.type === 'COINS' ? 'Reward points' : 'AI generation'} added after Google verification.`
+    );
   };
 
   return (
@@ -69,7 +60,7 @@ export default function RewardScreen() {
 
       <View style={{ padding: layout.gutter, gap: 14 }}>
         <Text style={[styles.intro, { color: theme.textMuted }]}>
-          Pick one reward. The ad runs for 15 seconds, then the reward is yours.
+          Pick one reward. Google confirms the completed ad before Esogram credits it.
         </Text>
 
         {AD_REWARDS.map((reward) => {
@@ -110,7 +101,7 @@ export default function RewardScreen() {
 
         <View style={[styles.balanceLine, { borderColor: theme.border }]}>
           <Text style={{ color: theme.textMuted, fontSize: 12 }}>
-            Coins {coins} · AI generations {aiCredits}
+            Reward points {rewardCoins} · AI generations {aiCredits}
           </Text>
         </View>
 
@@ -126,7 +117,7 @@ export default function RewardScreen() {
         <Text style={[styles.note, { color: theme.textMuted }]}>
           {adsRemoved
             ? 'Ads are off for this account, so rewarded ads are off too.'
-            : 'You can close the ad after 5 seconds. The reward needs the full 15 seconds.'}
+            : 'Rewards are credited only after Google's server-side verification. Reward points cannot be gifted or withdrawn.'}
         </Text>
       </View>
 
