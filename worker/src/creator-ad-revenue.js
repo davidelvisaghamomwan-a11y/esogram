@@ -57,6 +57,8 @@ async function ensureRevenueSchema(env) {
   for (const [name, type] of migrations) {
     if (!known.has(name)) await env.DB.prepare(`ALTER TABLE creator_ad_revenue_events ADD COLUMN ${name} ${type}`).run();
   }
+  await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_creator_ad_revenue_source_row
+    ON creator_ad_revenue_events(provider, network_code, source_row_id, report_period_start, report_period_end)`).run();
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS creator_cash_ledger (
     id TEXT PRIMARY KEY,
     creator_id TEXT NOT NULL,
@@ -156,8 +158,9 @@ export async function ingestCreatorAdRevenue(request, env) {
         networkCode, periodStart, periodEnd, reconciliationReference),
     env.DB.prepare(`INSERT OR IGNORE INTO creator_cash_ledger
       (id, creator_id, amount_cents, currency, entry_type, source_type, source_id, status, created_at)
-      VALUES (?, ?, ?, ?, 'earning', 'ad_revenue', ?, 'available', ?)`)
-      .bind(crypto.randomUUID(), creatorId, creatorShare, currency, eventId, receivedAt),
+      SELECT ?, ?, ?, ?, 'earning', 'ad_revenue', ?, 'available', ?
+      WHERE EXISTS (SELECT 1 FROM creator_ad_revenue_events WHERE event_id = ? AND creator_id = ?)`)
+      .bind(crypto.randomUUID(), creatorId, creatorShare, currency, eventId, receivedAt, eventId, creatorId),
   ]);
   if (Number(batch?.[0]?.meta?.changes || 0) === 0) {
     return json({ accepted: true, duplicate: true });
