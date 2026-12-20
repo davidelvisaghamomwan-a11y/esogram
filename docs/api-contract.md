@@ -893,6 +893,7 @@ Creator payout onboarding is now available in Stripe test mode through these aut
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| GET | `/api/creator/earnings` | Return the authenticated creator's cash ledger summary in EUR cents. Gift coins are not treated as cash; only verified eligible revenue ledger entries can become available. |
 | GET | `/api/creator/payouts` | Refresh the signed-in creator's connected-account status from Stripe. |
 | POST | `/api/creator/payouts/onboarding` | Create/reuse an Express connected account and return a short-lived Stripe-hosted onboarding URL. Body: `{ "country": "IT" }` (ISO 3166-1 alpha-2 country code). |
 
