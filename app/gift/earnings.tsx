@@ -227,8 +227,9 @@ export default function EarningsScreen() {
         <View style={[styles.sheet, { backgroundColor: theme.background, paddingBottom: safeBottom + 18 }]}>
           <Text style={[styles.sheetTitle, { color: theme.text }]}>How earnings work</Text>
           {[
-            'People buy coins and send gifts on Reels, Live and in chats.',
-            'Reel creators receive 70% of each gift value; Esogram keeps 30%.',
+            'People buy coins and send gifts across Esogram.',
+            'Only the purchased-coin portion of eligible Reel gifts creates cash earnings.',
+            'Creators receive 70% of that portion. Bonus coins and Live/chat gifts do not create cash earnings.',
             'Earnings are held for 7 days before they become withdrawable.',
             'Connect a verified Stripe account to withdraw. Stripe sends bank payouts on the connected account schedule.',
           ].map((line) => (
