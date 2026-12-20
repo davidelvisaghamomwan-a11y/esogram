@@ -1,6 +1,6 @@
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const KEY_URL='https://www.gstatic.com/admob/reward/verifier-keys.json';
-const SESSION_TTL=10*60*1000, MAX_AGE=48*60*60*1000;
+const SESSION_TTL=30*60*1000, MAX_AGE=48*60*60*1000;
 let keyCache=null,keyCacheAt=0;
 function error(status,code,message){return json({error:{code,message}},status);}
 function b64(value){const s=value.replace(/-/g,'+').replace(/_/g,'/');const b=atob(s+'='.repeat((4-s.length%4)%4));return Uint8Array.from(b,c=>c.charCodeAt(0));}
@@ -29,7 +29,7 @@ export async function createAdRewardSession(request,env,user){
  if(!cfg)return error(400,'invalid_reward','Choose a supported in-app reward.');
  const unit=String(env[cfg.key]||'').trim();if(!unit)return error(503,'rewarded_ad_unconfigured','This rewarded ad is not configured yet.');
  const day=new Date().toISOString().slice(0,10);
- const usage=await env.DB.prepare("SELECT (SELECT COUNT(*) FROM ad_reward_sessions WHERE user_id=? AND substr(created_at,1,10)=?) AS sessions,(SELECT COUNT(*) FROM ad_rewards WHERE user_id=? AND day=?) AS rewards").bind(user.id,day,user.id,day).first();
+ const usage=await env.DB.prepare("SELECT (SELECT COUNT(*) FROM ad_reward_sessions WHERE user_id=? AND substr(created_at,1,10)=? AND status='pending' AND expires_at>?) AS sessions,(SELECT COUNT(*) FROM ad_rewards WHERE user_id=? AND day=?) AS rewards").bind(user.id,day,new Date().toISOString(),user.id,day).first();
  if(Number(usage?.sessions||0)+Number(usage?.rewards||0)>=5)return error(429,'daily_reward_limit','Daily rewarded-ad limit reached. Try again tomorrow.');
  const id=crypto.randomUUID(),created=new Date().toISOString(),expires=new Date(Date.now()+SESSION_TTL).toISOString();
  await env.DB.prepare("INSERT INTO ad_reward_sessions(id,user_id,reward_type,reward_amount,ad_unit_id,placement,status,expires_at,created_at) VALUES(?,?,?,?,?,'ai_studio','pending',?,?)").bind(id,user.id,type,cfg.amount,unit,expires,created).run();
@@ -40,7 +40,8 @@ export async function getAdRewardSession(request,env,user,id){
  if(!row)return error(404,'reward_session_not_found','Reward session not found.');
  const coins=await env.DB.prepare('SELECT balance FROM user_reward_coins WHERE user_id=?').bind(user.id).first();
  const credits=await env.DB.prepare('SELECT ai_credits FROM user_ad_credits WHERE user_id=?').bind(user.id).first();
- return json({id:row.id,status:row.status,rewardType:row.reward_type,rewardAmount:Number(row.reward_amount),expiresAt:row.expires_at,balance:Number(coins?.balance||0),aiCredits:Number(credits?.ai_credits||0)});
+ const currentStatus = row.status === 'pending' && new Date(row.expires_at).getTime() <= Date.now() ? 'expired' : row.status;
+ return json({id:row.id,status:currentStatus,rewardType:row.reward_type,rewardAmount:Number(row.reward_amount),expiresAt:row.expires_at,balance:Number(coins?.balance||0),aiCredits:Number(credits?.ai_credits||0)});
 }
 export async function handleAdMobSsv(request,env){
  try{
