@@ -1011,7 +1011,12 @@ CREATE TABLE IF NOT EXISTS creator_ad_revenue_events (
   share_percent REAL NOT NULL,
   report_reference TEXT NOT NULL,
   occurred_at TEXT NOT NULL,
-  received_at TEXT NOT NULL
+  received_at TEXT NOT NULL,
+  source_row_id TEXT,
+  network_code TEXT,
+  report_period_start TEXT,
+  report_period_end TEXT,
+  reconciliation_reference TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_creator_ad_revenue_creator
   ON creator_ad_revenue_events(creator_id, occurred_at DESC);
@@ -1050,3 +1055,16 @@ CREATE TABLE IF NOT EXISTS creator_withdrawals (
 );
 CREATE INDEX IF NOT EXISTS idx_creator_withdrawals_creator
   ON creator_withdrawals(creator_id, created_at DESC);
+
+
+-- Opaque creator attribution tokens. Only token hashes are persisted; the raw
+-- token is returned once to the authenticated creator's app and is not a user ID.
+CREATE TABLE IF NOT EXISTS creator_ad_attribution_tokens (
+  token_hash TEXT PRIMARY KEY,
+  creator_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_creator_ad_attribution_creator
+  ON creator_ad_attribution_tokens(creator_id, expires_at);
