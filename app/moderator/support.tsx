@@ -5,7 +5,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { apiRequest } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 
-type SupportReply = { id: string; message: string; created_at: string; moderator_username?: string | null };
+type SupportReply = { id: string; message: string; created_at: string; sender_role?: 'user' | 'moderator'; moderator_username?: string | null; username?: string | null };
 type SupportTicket = {
   id: string;
   user_id: string;
@@ -138,7 +138,7 @@ export default function ModeratorSupportInbox() {
                   <Text style={[s.detailLabel, { color: t.textMuted }]}>REQUEST ID · {ticket.id}</Text>
                   {ticket.replies?.map(item => (
                     <View key={item.id} style={[s.replyBubble, { backgroundColor: t.background, borderColor: t.border }]}>
-                      <Text style={{ color: t.accent, fontSize: 10, fontWeight: '900' }}>ESOGRAM SUPPORT · {dateLabel(item.created_at)}</Text>
+                      <Text style={{ color: item.sender_role === 'user' ? t.textMuted : t.accent, fontSize: 10, fontWeight: '900' }}>{item.sender_role === 'user' ? 'USER' : 'ESOGRAM SUPPORT'} · {dateLabel(item.created_at)}</Text>
                       <Text style={{ color: t.text, fontSize: 13, lineHeight: 19, marginTop: 5 }}>{item.message}</Text>
                     </View>
                   ))}
