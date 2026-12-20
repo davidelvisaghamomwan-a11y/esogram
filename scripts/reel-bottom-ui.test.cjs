@@ -79,7 +79,7 @@ assert.match(profileBody, /go\(route\)/);
 
 /* ReelFeed wires comments + people pills and reactive follow/unfollow. */
 assert.match(feed, /'options' \| 'tags'/);
-assert.match(feed, /onComments=\{\(\) => setSheet\('comments'\)\}/);
+assert.match(feed, /onComments=\{\(\) => openComments\(item\)\}/);
 assert.match(feed, /onPeople=\{\(\) => setSheet\('tags'\)\}/);
 assert.match(feed, /<ReelTaggedSheet/);
 assert.match(feed, /people=\{currentReel\.tagPins\}/);

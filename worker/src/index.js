@@ -1168,6 +1168,13 @@ async function assertCanViewPost(env, postId, viewerId) {
   return post;
 }
 
+// A character can have a comment before its mirrored user row is restored.
+const COMMENT_AUTHORS = `LEFT JOIN users cu ON cu.id = c.user_id
+  LEFT JOIN ai_characters ac ON ac.id = c.user_id`;
+const VISIBLE_COMMENT = `c.deleted_at IS NULL AND (
+  (ac.id IS NOT NULL AND ac.active = 1) OR (ac.id IS NULL AND cu.id IS NOT NULL)
+)`;
+
 /**
  * The one read path for every comment view: feed preview, post/reel detail and
  * the Comments sheet. AI characters and people are both ordinary users in this
@@ -1178,12 +1185,11 @@ async function commentRowsForPostIds(env, postIds) {
   const placeholders = postIds.map(() => '?').join(',');
   return all(
     env,
-    `SELECT c.id, c.post_id, c.user_id, u.username, u.display_name, u.avatar_key,
-            u.is_verified,
-            CASE WHEN EXISTS (SELECT 1 FROM ai_characters ac WHERE ac.id = u.id) THEN 1 ELSE 0 END AS is_ai,
-            c.body, c.parent_id, c.created_at
-       FROM comments c JOIN users u ON u.id = c.user_id
-      WHERE c.deleted_at IS NULL AND c.post_id IN (${placeholders})
+    `SELECT c.id, c.post_id, c.user_id, COALESCE(ac.handle, cu.username) AS username,
+            COALESCE(ac.name, cu.display_name) AS display_name, COALESCE(ac.avatar_key, cu.avatar_key) AS avatar_key,
+            cu.is_verified, (ac.id IS NOT NULL) AS is_ai, c.body, c.parent_id, c.created_at
+       FROM comments c ${COMMENT_AUTHORS}
+      WHERE ${VISIBLE_COMMENT} AND c.post_id IN (${placeholders})
       ORDER BY c.created_at ASC, c.id ASC`,
     ...postIds
   );
@@ -8826,7 +8832,7 @@ const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster
          p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
-         (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
+         (SELECT COUNT(*) FROM comments c ${COMMENT_AUTHORS} WHERE c.post_id = p.id AND ${VISIBLE_COMMENT}) AS comment_count,
          (SELECT COUNT(*) FROM saves s WHERE s.post_id = p.id) AS save_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
@@ -8913,11 +8919,12 @@ async function reelViewerExtras(env, request, ids) {
   const previewRows = await all(
     env,
     `SELECT post_id, user_id, username, display_name, avatar_key, is_verified, is_ai FROM (
-       SELECT c.post_id, u.id AS user_id, u.username, u.display_name, u.avatar_key, u.is_verified,
-              CASE WHEN EXISTS (SELECT 1 FROM ai_characters ac WHERE ac.id = u.id) THEN 1 ELSE 0 END AS is_ai,
+       SELECT c.post_id, c.user_id, COALESCE(ac.handle, cu.username) AS username,
+              COALESCE(ac.name, cu.display_name) AS display_name, COALESCE(ac.avatar_key, cu.avatar_key) AS avatar_key,
+              cu.is_verified, (ac.id IS NOT NULL) AS is_ai,
               ROW_NUMBER() OVER (PARTITION BY c.post_id ORDER BY c.created_at DESC, c.id DESC) AS rn
-         FROM comments c JOIN users u ON u.id = c.user_id
-        WHERE c.deleted_at IS NULL AND c.post_id IN (${placeholders})
+         FROM comments c ${COMMENT_AUTHORS}
+        WHERE ${VISIBLE_COMMENT} AND c.post_id IN (${placeholders})
      ) WHERE rn = 1`,
     ...ids
   );
@@ -9220,7 +9227,7 @@ async function listAudioReels(request, env, params) {
             COALESCE(p.moderation_status, 'approved') AS moderation_status,
             (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
-            (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
+            (SELECT COUNT(*) FROM comments c ${COMMENT_AUTHORS} WHERE c.post_id = p.id AND ${VISIBLE_COMMENT}) AS comment_count,
             EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
             EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
        FROM posts p JOIN users u ON u.id = p.user_id

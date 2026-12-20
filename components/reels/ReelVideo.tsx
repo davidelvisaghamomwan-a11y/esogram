@@ -368,17 +368,19 @@ export function ReelVideo({
         style={StyleSheet.absoluteFill}
         accessibilityRole="button"
         accessibilityLabel={isPlaying && !paused ? labels.pause : labels.play}>
-        <VideoView
-          player={player}
-          // `width/height: 100%` matters on web: a plain absolute fill keeps the
-          // video's own size and leaves bars. On native the style is the same.
-          style={[StyleSheet.absoluteFill, styles.video]}
-          contentFit="cover"
-          nativeControls={false}
-          allowsFullscreen={false}
-          // The player keeps buffering the next reel while paused.
-          allowsPictureInPicture={false}
-        />
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <VideoView
+            player={player}
+            // `width/height: 100%` matters on web: a plain absolute fill keeps the
+            // video's own size and leaves bars. On native the style is the same.
+            style={[StyleSheet.absoluteFill, styles.video]}
+            contentFit="cover"
+            nativeControls={false}
+            allowsFullscreen={false}
+            // The player keeps buffering the next reel while paused.
+            allowsPictureInPicture={false}
+          />
+        </View>
       </RNPressable>
 
       {/* The poster covers the player until the first video frame is ready, so a

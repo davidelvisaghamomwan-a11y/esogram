@@ -72,11 +72,12 @@ assert.deepEqual(nextFeedImageUris([posts[0], { id: 'video', media: [{ type: 'vi
 
 const { shouldPrepareReel, watchedReelCacheUrl, nextReelAudioSource } = load('lib/media/reelPlayback.ts');
 const reel = { id: 'first', video: 'https://example.test/first.mp4' };
-assert.equal(shouldPrepareReel(true, reel.id, null, false), true, 'the visible reel prepares immediately');
-assert.equal(shouldPrepareReel(false, reel.id, null, false), false, 'neighbours wait for the current reel');
-assert.equal(shouldPrepareReel(false, reel.id, 'first', false), true, 'neighbours can buffer after playback starts');
-assert.equal(shouldPrepareReel(false, 'next', 'first', false), false, 'a swipe prioritizes the newly visible reel');
-assert.equal(shouldPrepareReel(false, reel.id, 'first', true), false, 'data saver avoids neighbour preloading');
+assert.equal(shouldPrepareReel(0, reel.id, null, false), true, 'the visible reel prepares immediately');
+assert.equal(shouldPrepareReel(1, reel.id, null, false), false, 'neighbours wait for the current reel');
+assert.equal(shouldPrepareReel(1, reel.id, 'first', false), true, 'neighbours can buffer after playback starts');
+assert.equal(shouldPrepareReel(-1, 'next', 'first', false), true, 'a swipe retains the previous reel buffer');
+assert.equal(shouldPrepareReel(2, 'next', 'first', false), false, 'farther reels do not compete for bandwidth');
+assert.equal(shouldPrepareReel(1, reel.id, 'first', true), false, 'data saver avoids neighbour preloading');
 assert.equal(watchedReelCacheUrl(reel, null, false, true), null, 'a fresh reel does not start a full download');
 assert.equal(watchedReelCacheUrl(reel, 'first', false, true), reel.video, 'a mostly watched reel can be saved for reuse');
 assert.equal(watchedReelCacheUrl(reel, 'first', true, true), null, 'data saver avoids full downloads');
