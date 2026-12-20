@@ -1481,6 +1481,19 @@ export type CreatorPayoutStatus = {
   onboarding_complete?: boolean;
 };
 
+export type CreatorEarningsSummary = {
+  currency: 'eur';
+  available_cents: number;
+  lifetime_earned_cents: number;
+  entries: Array<{ id: string; amount_cents: number; currency: string; entry_type: string; source_type: string; status: string; created_at: string }>;
+  cash_earnings_enabled: boolean;
+  message: string;
+};
+
+export async function fetchCreatorEarningsSummary(): Promise<CreatorEarningsSummary> {
+  return apiRequest<CreatorEarningsSummary>('/api/creator/earnings');
+}
+
 export async function fetchCreatorPayoutStatus(): Promise<CreatorPayoutStatus> {
   return apiRequest<CreatorPayoutStatus>('/api/creator/payouts');
 }
