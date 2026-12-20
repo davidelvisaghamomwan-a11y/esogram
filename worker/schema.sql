@@ -560,6 +560,14 @@ CREATE TABLE IF NOT EXISTS creator_payout_accounts (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_creator_payout_accounts_stripe ON creator_payout_accounts (stripe_account_id);
+CREATE TABLE IF NOT EXISTS creator_payout_accounts_by_mode (
+  user_id TEXT NOT NULL, stripe_mode TEXT NOT NULL CHECK(stripe_mode IN ('test','live')),
+  stripe_account_id TEXT NOT NULL UNIQUE, country TEXT NOT NULL,
+  details_submitted INTEGER NOT NULL DEFAULT 0, charges_enabled INTEGER NOT NULL DEFAULT 0,
+  payouts_enabled INTEGER NOT NULL DEFAULT 0, requirements_due_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(user_id,stripe_mode)
+);
+CREATE INDEX IF NOT EXISTS idx_creator_payout_accounts_by_mode_stripe ON creator_payout_accounts_by_mode(stripe_account_id);
 CREATE TABLE IF NOT EXISTS creator_earnings (
   id TEXT PRIMARY KEY, creator_id TEXT NOT NULL, gift_send_id TEXT NOT NULL UNIQUE,
   post_id TEXT NOT NULL, coins INTEGER NOT NULL, gross_usd_cents INTEGER NOT NULL,
