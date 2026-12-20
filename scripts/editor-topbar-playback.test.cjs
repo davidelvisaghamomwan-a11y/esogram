@@ -17,7 +17,7 @@ assert.match(topBar, /accessibilityLabel="Next"[\s\S]*?<Text style=\{styles\.top
 assert.ok(!editTopBar.includes('downloadEdited'), 'edit top bar has no download action');
 assert.ok(!editor.includes('Download edited media'), 'download circle is removed from the top bar');
 assert.match(editTopBar, /styles\.soundButton, styles\.soundPill, styles\.soundPillWide/, 'music pill fills the free space between close and Next');
-assert.match(editTopBar, /styles\.soundButton, styles\.soundPillWide/, 'Add sound pill also fills the free space');
+assert.match(editTopBar, /styles\.soundButton, styles\.soundPillWide/, 'Add music pill also fills the free space');
 assert.ok(!/style=\{styles\.soundButton\}/.test(editTopBar), 'edit-step sound pills do not keep the narrow width');
 
 assert.match(editor, /topBar: \{[^}]*gap: 8/, 'top bar has an even gap between children');

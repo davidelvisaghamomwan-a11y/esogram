@@ -20,7 +20,7 @@ import { lightHaptic } from '@/lib/haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Audio, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
@@ -1676,6 +1676,12 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     void sound.setVolumeAsync(previewMusicVolume).catch(() => {});
   }, [previewMusicVolume, musicLive, music]);
 
+  // Dragging the Original slider changes the video sound at once.
+  useEffect(() => {
+    if (!volumePageOpen) return;
+    void videoRef.current?.setVolumeAsync(Math.max(0, Math.min(1, draftVideoVolume))).catch(() => {});
+  }, [draftVideoVolume, volumePageOpen]);
+
   // Leaving the editor (close, back, or post) stops every sound it started.
   useEffect(
     () => () => {
@@ -1690,13 +1696,15 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
   const closeSoundSheet = useCallback(() => {
     // A library song that was playing from the Sound button keeps playing in the editor.
     const keepSound = sheetSoundOn;
+    const shouldResume = resumeVideoAfterSheet.current || keepSound;
+    resumeVideoAfterSheet.current = false;
     setSoundOpen(false);
     setSoundView('list');
     setSheetSoundOn(false);
     setSearchOpen(false);
     setSoundQuery('');
-    if (resumeVideoAfterSheet.current || keepSound) {
-      resumeVideoAfterSheet.current = false;
+    if (shouldResume) {
+      setPlaying(true);
       void videoRef.current?.playAsync().catch(() => {});
     }
   }, [sheetSoundOn]);
@@ -1729,17 +1737,32 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     });
   }, []);
 
+  // Done on the Volume page: the draft levels become the editor and export levels.
+  const applyVolumes = useCallback(() => {
+    setVideoVolume(Math.max(0, Math.min(1, draftVideoVolume)));
+    setMusicVolume(Math.max(0, Math.min(1, draftMusicVolume)));
+    setMusicMuted(false);
+    void stopPreview();
+    resumeVideoAfterSheet.current = true;
+    closeSoundSheet();
+  }, [closeSoundSheet, draftMusicVolume, draftVideoVolume, stopPreview]);
+
   const closeSounds = useCallback(() => {
+    if (soundView === 'volume') {
+      // Tapping outside the volume sheet saves the shown levels, like Done.
+      applyVolumes();
+      return;
+    }
     // Tapping outside the sheet saves the song that is playing to the photo or video.
-    const playing = previewTrackRef.current;
-    if (playing) {
+    const previewing = previewTrackRef.current;
+    if (previewing) {
       void stopPreview();
-      applySound(playing);
+      applySound(previewing);
     } else {
       void stopPreview();
     }
     closeSoundSheet();
-  }, [applySound, closeSoundSheet, stopPreview]);
+  }, [applySound, applyVolumes, closeSoundSheet, soundView, stopPreview]);
 
   const chooseSound = useCallback(
     (track: AudioTrack) => {
@@ -1750,21 +1773,18 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     [applySound, closeSoundSheet, stopPreview]
   );
 
-  // Done on the Volume page: the draft levels become the editor and export levels.
-  const applyVolumes = useCallback(() => {
-    setVideoVolume(Math.max(0, Math.min(1, draftVideoVolume)));
-    setMusicVolume(Math.max(0, Math.min(1, draftMusicVolume)));
-    setMusicMuted(false);
-    void stopPreview();
-    closeSoundSheet();
-  }, [closeSoundSheet, draftMusicVolume, draftVideoVolume, stopPreview]);
-
   const removeSound = useCallback(() => {
     void stopPreview();
     setMusic(null);
     setMusicMuted(false);
     setSheetSoundOn(false);
-  }, [stopPreview]);
+    setVideoVolume(1);
+    setDraftVideoVolume(1);
+    setMusicVolume(1);
+    setDraftMusicVolume(1);
+    resumeVideoAfterSheet.current = true;
+    closeSoundSheet();
+  }, [closeSoundSheet, stopPreview]);
 
   // Footer Original: pause and play the video's own sound in the canvas (video and reel only).
   const toggleSheetOriginal = useCallback(() => {
@@ -1808,9 +1828,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
     const player = videoRef.current;
     if (!player) return;
     if (soundView === 'list') {
+      setPlaying(false);
       void player.pauseAsync().catch(() => {});
     } else {
       resumeVideoAfterSheet.current = true;
+      setPlaying(true);
       void player.playAsync().catch(() => {});
     }
   }, [soundOpen, soundView]);
@@ -2605,7 +2627,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
           ) : (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Add sound"
+              accessibilityLabel="Add music"
               onPress={() => {
                 resumeVideoAfterSheet.current = playing;
                 setSheetSoundOn(false);
@@ -2616,7 +2638,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
               }}
               disabled={busy}
               style={[styles.soundButton, styles.soundPillWide]}>
-              <Text style={styles.soundLabel} numberOfLines={1}>♫ Add sound</Text>
+              <Text style={styles.soundLabel} numberOfLines={1}>♫ Add music</Text>
             </Pressable>
           )
         ) : music ? (
@@ -3408,8 +3430,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
       ) : null}
 
       {/* Music sheet: white background, black writing, tabs and a volume page. */}
-      <Modal visible={soundOpen} transparent animationType="slide" onRequestClose={closeSounds}>
-        <View style={[styles.musicScrim, keyboardLift > 0 && { marginBottom: keyboardLift }]}>
+      <Modal visible={soundOpen} transparent animationType="slide" statusBarTranslucent onRequestClose={closeSounds}>
+        {/* A Modal is a separate native window, so its sliders need a gesture root inside it. */}
+        <GestureHandlerRootView style={styles.modalRoot}>
+        <View style={[styles.musicScrim, soundView === 'volume' && styles.volumeScrim, keyboardLift > 0 && { marginBottom: keyboardLift }]}>
           <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Close music" onPress={closeSounds} />
           <View style={soundView === 'volume' ? styles.volumeSheet : styles.musicSheet}>
             {soundView === 'list' ? <View style={styles.musicHandle} /> : null}
@@ -3569,8 +3593,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                 <View style={styles.volumePage}>
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelRow}>
-                      <Ionicons name="mic-outline" size={22} color={SOLID_BLACK} />
-                      <Text style={styles.volumeLabel}>Original</Text>
+                      <View style={styles.volumeLabelLeft}>
+                        <Ionicons name="mic-outline" size={22} color={SOLID_BLACK} />
+                        <Text style={styles.volumeLabel}>Original</Text>
+                      </View>
+                      <Text style={styles.volumeValue}>{Math.round(draftVideoVolume * 100)}%</Text>
                     </View>
                     <CustomSlider
                       pill
@@ -3578,13 +3605,17 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                       min={0}
                       max={100}
                       fillColor={colors.danger}
+                      onChange={(value) => setDraftVideoVolume(Math.round(value) / 100)}
                       onChangeEnd={(value) => setDraftVideoVolume(Math.round(value) / 100)}
                     />
                   </View>
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelRow}>
-                      <Ionicons name="musical-note" size={22} color={SOLID_BLACK} />
-                      <Text style={styles.volumeLabel}>Sound</Text>
+                      <View style={styles.volumeLabelLeft}>
+                        <Ionicons name="musical-note" size={22} color={SOLID_BLACK} />
+                        <Text style={styles.volumeLabel}>Sound</Text>
+                      </View>
+                      <Text style={styles.volumeValue}>{Math.round(draftMusicVolume * 100)}%</Text>
                     </View>
                     <CustomSlider
                       pill
@@ -3592,6 +3623,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
                       min={0}
                       max={100}
                       fillColor={colors.danger}
+                      onChange={(value) => setDraftMusicVolume(Math.round(value) / 100)}
                       onChangeEnd={(value) => setDraftMusicVolume(Math.round(value) / 100)}
                     />
                   </View>
@@ -3649,6 +3681,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, storyMode 
             ) : null}
           </View>
         </View>
+        </GestureHandlerRootView>
       </Modal>
 
       {/* Full-screen text screen, opened by the Text button or by tapping a text. */}
@@ -4046,7 +4079,9 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     filterThumb: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, overflow: 'hidden', backgroundColor: colors.surfaceAlt, borderWidth: 3, borderColor: 'transparent' },
     filterThumbSelected: { borderColor: colors.accent },
     filterName: { color: colors.textMuted, fontSize: 12 },
+    modalRoot: { flex: 1 },
     musicScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' },
+    volumeScrim: { backgroundColor: 'transparent' },
     musicSheet: { height: '64%', maxHeight: '72%', minHeight: 360, borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: SOLID_WHITE, paddingTop: 8, overflow: 'hidden' },
     volumeSheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: SOLID_WHITE, paddingTop: 8, paddingBottom: inset.bottom + 24, overflow: 'hidden' },
     musicHandle: { alignSelf: 'center', width: 44, height: 4, borderRadius: 2, backgroundColor: '#D1D1D1', marginBottom: 4 },
@@ -4091,8 +4126,10 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     volumeDoneLabel: { color: SOLID_BLACK, fontSize: 18, fontWeight: '500' },
     volumePage: { paddingHorizontal: 16, paddingTop: 8, gap: 22 },
     volumeRow: { gap: 10 },
-    volumeLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8 },
+    volumeLabelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 },
+    volumeLabelLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     volumeLabel: { color: SOLID_BLACK, fontSize: 17, fontWeight: '500' },
+    volumeValue: { color: SOLID_BLACK, fontSize: 15, fontWeight: '700' },
     musicRemove: { alignSelf: 'flex-start', minHeight: TOUCH, justifyContent: 'center' },
     musicRemoveText: { color: SOLID_BLACK, fontSize: 14, fontWeight: '700', textDecorationLine: 'underline' },
     soundList: { flexShrink: 1 },

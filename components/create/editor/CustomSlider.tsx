@@ -1,12 +1,12 @@
 /**
  * A 60 fps slider that runs on the UI thread.
  *
- * The thumb and the white fill follow a Reanimated shared value. React state
- * changes only when the finger lifts (`onEnd`, through `runOnJS`), so dragging
- * never re-renders the editor. The same shared value can drive the Skia colour
+ * The thumb and the white fill follow a Reanimated shared value. A parent that
+ * passes `onChange` gets rounded live values through `runOnJS`; `onEnd` always
+ * commits the final value. The same shared value can drive the Skia colour
  * matrix for a live filter preview.
  */
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -21,6 +21,8 @@ type Props = {
   value: number;
   min?: number;
   max?: number;
+  /** Called while dragging, with the rounded value, so live previews follow the finger. */
+  onChange?: (value: number) => void;
   /** Called once when the drag ends. */
   onChangeEnd: (value: number) => void;
   /** Optional shared value owned by the parent for live Skia preview. */
@@ -39,6 +41,7 @@ export function CustomSlider({
   value,
   min = 0,
   max = 100,
+  onChange,
   onChangeEnd,
   sharedValue,
   bipolar = false,
@@ -51,32 +54,52 @@ export function CustomSlider({
   const progress = sharedValue ?? localValue;
   const trackWidth = useSharedValue(0);
   const startValue = useSharedValue(value);
+  const lastReported = useSharedValue(Math.round(value));
   const range = max - min;
+  const onChangeRef = useRef(onChange);
+  const onChangeEndRef = useRef(onChangeEnd);
+  onChangeRef.current = onChange;
+  onChangeEndRef.current = onChangeEnd;
+
+  const notifyChange = useCallback((next: number) => {
+    onChangeRef.current?.(next);
+  }, []);
+  const notifyEnd = useCallback((next: number) => {
+    onChangeEndRef.current(Math.round(next));
+  }, []);
 
   // When the parent switches filter or adjustment, jump to its stored value.
   useEffect(() => {
     progress.value = value;
-  }, [progress, value, min, max]);
+    lastReported.value = Math.round(value);
+  }, [progress, value, min, max, lastReported]);
 
-  const finish = (next: number) => {
-    onChangeEnd(Math.round(next));
-  };
-
-  const pan = Gesture.Pan()
-    .minDistance(0)
-    .onBegin(() => {
-      startValue.value = progress.value;
-    })
-    .onUpdate((event) => {
-      if (trackWidth.value <= 0 || range <= 0) return;
-      const next = startValue.value + (event.translationX / trackWidth.value) * range;
-      let clamped = Math.max(min, Math.min(max, next));
-      if (bipolar && Math.abs(clamped) < 2.5) clamped = 0;
-      progress.value = clamped;
-    })
-    .onEnd(() => {
-      runOnJS(finish)(progress.value);
-    });
+  // Keep the gesture stable while the parent re-renders with live values.
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(0)
+        .onBegin(() => {
+          startValue.value = progress.value;
+          lastReported.value = Math.round(progress.value);
+        })
+        .onUpdate((event) => {
+          if (trackWidth.value <= 0 || range <= 0) return;
+          const next = startValue.value + (event.translationX / trackWidth.value) * range;
+          let clamped = Math.max(min, Math.min(max, next));
+          if (bipolar && Math.abs(clamped) < 2.5) clamped = 0;
+          progress.value = clamped;
+          const rounded = Math.round(clamped);
+          if (rounded !== lastReported.value) {
+            lastReported.value = rounded;
+            runOnJS(notifyChange)(rounded);
+          }
+        })
+        .onEnd(() => {
+          runOnJS(notifyEnd)(progress.value);
+        }),
+    [bipolar, lastReported, max, min, notifyChange, notifyEnd, progress, range, startValue, trackWidth]
+  );
 
   const fillStyle = useAnimatedStyle(() => {
     const width = trackWidth.value;
