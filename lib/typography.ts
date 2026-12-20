@@ -2,7 +2,7 @@
  * The type system.
  *
  * One sans-serif stack, one scale, one set of line heights. Screens take a
- * style from `type` instead of writing `fontSize` and `fontWeight` by hand, so
+ * style from `type` instead of writing font styles by hand, so
  * headings, labels and captions stay the same across the app.
  *
  * All app interface text uses TikTok Sans static Regular, Medium, SemiBold and
@@ -52,7 +52,6 @@ export const type: Record<TypeToken, TextStyle> = {
     fontFamily: fonts2026.sansBold,
     fontSize: 28,
     lineHeight: 34,
-    fontWeight: WEIGHT.bold,
     letterSpacing: -0.4,
   },
   /** Section title: 22 / 28. */
@@ -60,7 +59,6 @@ export const type: Record<TypeToken, TextStyle> = {
     fontFamily: fonts2026.sansBold,
     fontSize: 22,
     lineHeight: 28,
-    fontWeight: WEIGHT.bold,
     letterSpacing: -0.2,
   },
   /** Card title: 18 / 24. */
@@ -72,16 +70,15 @@ export const type: Record<TypeToken, TextStyle> = {
   },
   /** Reading text: 15 / 22. */
   body: {
-    fontFamily: fonts2026.sansSemiBold,
+    fontFamily: FONT_FAMILY,
     fontSize: 15,
     lineHeight: 22,
   },
   /** A name or a value that must stand out in body text: 15 / 22. */
   bodyStrong: {
-    fontFamily: FONT_FAMILY,
+    fontFamily: fonts2026.sansSemiBold,
     fontSize: 15,
     lineHeight: 22,
-    fontWeight: WEIGHT.semibold,
   },
   /** Form labels and list titles: 14 / 20. */
   label: {
@@ -94,21 +91,18 @@ export const type: Record<TypeToken, TextStyle> = {
     fontFamily: fonts2026.sansBold,
     fontSize: 15,
     lineHeight: 20,
-    fontWeight: WEIGHT.semibold,
   },
   /** Timestamps, hints and helper lines: 12 / 16. */
   caption: {
     fontFamily: FONT_FAMILY,
     fontSize: 12,
     lineHeight: 16,
-    fontWeight: WEIGHT.regular,
   },
   /** Small all-caps section labels: 11 / 14. */
   overline: {
     fontFamily: fonts2026.sansSemiBold,
     fontSize: 11,
     lineHeight: 14,
-    fontWeight: WEIGHT.semibold,
     letterSpacing: 0.8,
     textTransform: 'uppercase',
   },
