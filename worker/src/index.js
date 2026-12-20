@@ -5415,8 +5415,8 @@ async function giftSend(request, env) {
   }
   if (paidSpend > 0) {
     const paidDebit = await env.DB.prepare(
-      'UPDATE live_wallets SET coin_balance=coin_balance-?,updated_at=? WHERE user_id=? AND coin_balance>=?'
-    ).bind(paidSpend,createdAt,user.id,paidSpend).run();
+      'UPDATE purchased_coin_wallets SET coin_balance=coin_balance-?,updated_at=? WHERE user_id=? AND stripe_mode=? AND coin_balance>=?'
+    ).bind(paidSpend,createdAt,user.id,senderWallet.stripe_mode,paidSpend).run();
     if (!paidDebit.meta?.changes) {
       if (bonusSpend > 0) await run(env,'UPDATE user_coins SET balance=balance+?,total_spent=MAX(0,total_spent-?),updated_at=? WHERE user_id=?',bonusSpend,bonusSpend,now(),user.id);
       throw new HttpError(402, 'insufficient_coins', 'Your purchased coin balance changed. Refresh and try again');
@@ -5447,8 +5447,8 @@ async function giftSend(request, env) {
     const platformCents = paidSpend - creatorCents;
     const availableAt = new Date(Date.parse(createdAt) + 7 * 24 * 60 * 60 * 1000).toISOString();
     statements.push(env.DB.prepare(
-      "INSERT OR IGNORE INTO creator_earnings (id,creator_id,gift_send_id,post_id,coins,gross_usd_cents,creator_usd_cents,platform_fee_usd_cents,status,available_at,created_at) VALUES (?,?,?,?,?,?,?,?, 'pending',?,?)"
-    ).bind(crypto.randomUUID(), receiverId, id, postId, paidSpend, paidSpend, creatorCents, platformCents, availableAt, createdAt));
+      "INSERT OR IGNORE INTO creator_earnings (id,creator_id,gift_send_id,post_id,coins,gross_usd_cents,creator_usd_cents,platform_fee_usd_cents,stripe_mode,status,available_at,created_at) VALUES (?,?,?,?,?,?,?,?,?, 'pending',?,?)"
+    ).bind(crypto.randomUUID(), receiverId, id, postId, paidSpend, paidSpend, creatorCents, platformCents, senderWallet.stripe_mode, availableAt, createdAt));
   }
 
   if (liveId) {
@@ -5468,7 +5468,7 @@ async function giftSend(request, env) {
     // The coin debit happened before the write batch; restore it if any gift or
     // creator-ledger write fails so the sender never pays for a missing gift.
     if (paidSpend > 0) {
-      await run(env,'UPDATE live_wallets SET coin_balance=coin_balance+?,updated_at=? WHERE user_id=?',paidSpend,now(),user.id);
+      await run(env,'UPDATE purchased_coin_wallets SET coin_balance=coin_balance+?,updated_at=? WHERE user_id=? AND stripe_mode=?',paidSpend,now(),user.id,senderWallet.stripe_mode);
     }
     if (bonusSpend > 0) {
       await run(env,'UPDATE user_coins SET balance=balance+?,total_spent=MAX(0,total_spent-?),updated_at=? WHERE user_id=?',bonusSpend,bonusSpend,now(),user.id);
@@ -7467,8 +7467,14 @@ async function adSettingsFor(env, userId) {
 
 async function coinsFor(env, userId) {
   const timestamp = now();
+  const stripeMode = String(env.STRIPE_SECRET_KEY || '').includes('_live_') ? 'live' : 'test';
   await run(env, 'INSERT OR IGNORE INTO user_coins (user_id,balance,total_earned,total_spent,updated_at) VALUES (?,0,0,0,?)', userId, timestamp);
   await run(env, 'INSERT OR IGNORE INTO live_wallets (user_id,coin_balance,updated_at) VALUES (?,0,?)', userId, timestamp);
+  // Before this change, Stripe coin checkout accepted test keys only. Preserve
+  // those existing balances as test coins, never as live cashable coins.
+  await run(env,`INSERT OR IGNORE INTO purchased_coin_wallets(user_id,stripe_mode,coin_balance,updated_at)
+    SELECT user_id,'test',coin_balance,updated_at FROM live_wallets WHERE coin_balance>0`);
+  await run(env,'INSERT OR IGNORE INTO purchased_coin_wallets(user_id,stripe_mode,coin_balance,updated_at) VALUES(?,?,0,?)',userId,stripeMode,timestamp);
   await run(env, 'INSERT OR IGNORE INTO user_reward_coins (user_id,balance,total_earned,updated_at) VALUES (?,0,0,?)', userId, timestamp);
   const migrated = await one(env, 'SELECT user_id FROM coin_wallet_migrations WHERE user_id = ?', userId);
   if (!migrated) {
@@ -7489,7 +7495,7 @@ async function coinsFor(env, userId) {
     ]);
   }
   const [paid, bonus, ledger] = await Promise.all([
-    one(env, 'SELECT coin_balance FROM live_wallets WHERE user_id = ?', userId),
+    one(env, 'SELECT coin_balance FROM purchased_coin_wallets WHERE user_id = ? AND stripe_mode = ?', userId, stripeMode),
     one(env, 'SELECT balance,total_earned,total_spent FROM user_coins WHERE user_id = ?', userId),
     one(env,`SELECT
       COALESCE(SUM(CASE WHEN delta>0 THEN delta ELSE 0 END),0) AS total_earned,
@@ -7502,6 +7508,7 @@ async function coinsFor(env, userId) {
     balance: paidBalance + bonusBalance,
     paid_balance: paidBalance,
     bonus_balance: bonusBalance,
+    stripe_mode: stripeMode,
     total_earned: Number(ledger?.total_earned ?? 0) + Number(bonus?.total_earned ?? 0),
     total_spent: Number(ledger?.total_spent ?? 0) + Number(bonus?.total_spent ?? 0),
   };
