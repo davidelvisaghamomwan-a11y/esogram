@@ -44,8 +44,8 @@ const METHODS: { value: TwoFactorMethod; label: string; body: string; icon: 'pho
     body: 'A code from 1Password, Google Authenticator or Authy.',
     icon: 'apps-outline',
   },
-  { value: 'sms', label: 'Text message (SMS)', body: 'A code to the phone on the account.', icon: 'phone-portrait-outline' },
-  { value: 'whatsapp', label: 'WhatsApp', body: 'A code in a WhatsApp message.', icon: 'chatbubble-outline' },
+  { value: 'sms', label: 'Text message (SMS)', body: 'SMS verification is not configured yet.', icon: 'phone-portrait-outline' },
+  { value: 'whatsapp', label: 'WhatsApp', body: 'WhatsApp verification is not configured yet.', icon: 'chatbubble-outline' },
 ];
 
 export default function TwoFactorScreen() {
@@ -342,7 +342,9 @@ export default function TwoFactorScreen() {
                   });
                 }}
                 right={
-                  method === item.value ? (
+                  item.value !== 'authenticator' ? (
+                    <Text style={{ color: palette.secondary, fontSize: 12 }}>Not available</Text>
+                  ) : method === item.value ? (
                     <Text style={{ color: palette.accent, fontSize: 14, fontWeight: '700' }}>Chosen</Text>
                   ) : null
                 }
