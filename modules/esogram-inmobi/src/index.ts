@@ -11,10 +11,19 @@ export type InMobiNativeAdProps = {
   onAdClicked?: () => void;
 };
 
-const NativeInMobiView: ComponentType<InMobiNativeAdProps> | null =
-  Platform.OS === 'android'
-    ? requireNativeViewManager<InMobiNativeAdProps>('EsogramInMobi')
-    : null;
+let NativeInMobiView: ComponentType<InMobiNativeAdProps> | null = null;
+if (Platform.OS === 'android') {
+  try {
+    NativeInMobiView = requireNativeViewManager<InMobiNativeAdProps>('EsogramInMobi');
+  } catch {
+    // Older installed builds and Expo Go do not contain this native module.
+    NativeInMobiView = null;
+  }
+}
+
+export function isInMobiNativeAvailable(): boolean {
+  return NativeInMobiView != null;
+}
 
 /** In-feed native placement. No interstitial or full-screen format is exposed. */
 export function InMobiNativeAd(props: InMobiNativeAdProps) {
