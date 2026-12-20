@@ -893,9 +893,10 @@ Creator payout onboarding is now available in Stripe test mode through these aut
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/creator/earnings` | Return the authenticated creator's cash ledger summary in EUR cents. Gift coins are not treated as cash; only verified eligible revenue ledger entries can become available. |
+| GET | `/api/creator/earnings` | Return the authenticated creator's multi-currency cash ledger summary in provider minor units. Gift coins are not cash. |
 | GET | `/api/creator/payouts` | Refresh the signed-in creator's connected-account status from Stripe. |
 | POST | `/api/creator/payouts/onboarding` | Create/reuse an Express connected account and return a short-lived Stripe-hosted onboarding URL. Body: `{ "country": "IT" }` (ISO 3166-1 alpha-2 country code). |
+| POST | `/api/creator/withdrawals` | Reserve and transfer an eligible balance to the creator's connected Stripe balance. Body: `{ "currency": "eur", "amount_minor": 2500, "idempotency_key": "creator-withdrawal-unique-001" }`. Also accepts the `Idempotency-Key` header. Live-only; test mode is rejected. Minimum is 10 major currency units and the account settlement currency must match. |
 
 The Worker stores only the creator's own connected account ID and onboarding status in
 `creator_payout_accounts`. The creator's country is selected explicitly and cannot be changed
@@ -1883,3 +1884,20 @@ sharing and delivers trusted finalized revenue reports before setting the webhoo
 Client-reported impressions/clicks and AdMob rewarded-ad completions are not cash revenue.
 Withdrawals remain disabled until a supported payout provider is approved and its live
 payout path is implemented and verified.
+
+
+### Live creator withdrawals — explicit release gate
+
+The Worker defaults to `STRIPE_CONNECT_MODE=test`. Live creator transfers are rejected unless
+`STRIPE_CONNECT_MODE=live`, a live Stripe secret is configured as a Worker secret, and
+`CREATOR_LIVE_PAYOUTS_ENABLED=true`. Keep that flag false until Stripe approves the platform,
+the connected-account country is eligible, payout capabilities are active, and production
+funding/reconciliation tests are signed off. Never place provider secrets in `.dev.vars.example`,
+mobile environment variables, or source control.
+
+Withdrawal requests reserve the creator's available balance with an idempotent negative ledger
+entry before calling Stripe. Repeated requests with the same creator-scoped idempotency key do
+not create a second transfer. Definitive provider rejections release the reservation; uncertain
+provider/network responses remain processing and must be retried with the same key. A successful
+transfer moves funds to the connected Stripe balance; the recipient's bank payout remains subject
+to Stripe's payout schedule and payout status.
