@@ -88,8 +88,16 @@ Never put a Worker secret in the app: the bundle is public.
 | `MAIL_FROM_NAME` | The sender name | The address is used alone |
 | `GOOGLE_TRANSLATE_API_KEY` | Text and UI translation (comments, captions, live text and on-demand app strings) | Translation answers `503` |
 | `DEEPGRAM_API_KEY` | Live speech transcription and live audio translation | Live translation answers `503` |
+| `ADMOB_REWARDED_COINS` | Production rewarded ad unit that grants non-transferable Esogram reward points | Reward points ads are unavailable |
+| `ADMOB_REWARDED_AI` | Production rewarded ad unit that grants AI credits | AI rewarded ads are unavailable |
 | `ADMOB_PUBLISHER_ID` | AdMob network revenue in the creator report | The report says AdMob is not connected |
 | `ADMOB_OAUTH_TOKEN` | Same, the access token | Same |
+
+Each rewarded unit must also have this AdMob server-side verification callback configured:
+`https://esogram-api.davidelvisaghamomomwan.workers.dev/api/ads/ssv`.
+The AdMob reward values must be `50` / `coins` for the reward-points unit and `1` /
+`ai_generation` for the AI-credit unit. Do not route rewarded points into gift balances
+or creator cash earnings.
 
 `GET /api/health` answers `true` or `false` for most of these, so you can check a
 deployment without signing in.
