@@ -6039,29 +6039,32 @@ async function supportReport(request, env) {
     id, user.id, topic, message.slice(0, 4000), body.has_screenshot ? 1 : 0, 'open', createdAt
   );
   const supportEmail = String(env.SUPPORT_EMAIL || 'esogramsupportapp@gmail.com').trim();
+  const senderProfile = await one(env, 'SELECT email, username FROM users WHERE id = ?', user.id);
   const bodyForEmail = supportEmailBody({
     heading: 'New Esogram support request',
-    intro: `A new support request was submitted by ${user.username ? '@' + user.username : 'an Esogram user'}.`,
+    intro: `A new support request was submitted by ${senderProfile?.username ? '@' + senderProfile.username : 'an Esogram user'}.`,
     topic, message: message.slice(0, 4000), ticketId: id,
     action: 'Open Moderator Center → Support inbox to reply.',
   });
-  await sendSupportEmail(env, {
+  const supportTeamSent = await sendSupportEmail(env, {
     to: supportEmail,
     subject: `[Esogram Support] New request: ${topic}`,
     ...bodyForEmail,
-    replyTo: user.email || undefined,
+    replyTo: senderProfile?.email || undefined,
   });
-  if (user.email) {
+  let confirmationSent = false;
+  if (senderProfile?.email) {
     const confirmation = supportEmailBody({
       heading: 'We received your message',
       intro: 'Your message has been received by Esogram Support. You can follow its status and replies in the app.',
       topic, message: message.slice(0, 4000), ticketId: id,
     });
     await sendSupportEmail(env, {
-      to: user.email, subject: 'Esogram Support received your request', ...confirmation,
+      to: senderProfile.email, subject: 'Esogram Support received your request', ...confirmation,
     });
+    confirmationSent = true;
   }
-  return json({ ok: true, id, emailNotificationQueued: true });
+  return json({ ok: true, id, emailNotifications: { supportTeam: supportTeamSent, userConfirmation: confirmationSent } });
 }
 
 async function listMySupportReports(request, env) {
