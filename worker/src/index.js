@@ -5968,24 +5968,100 @@ async function requestAccountDataDownload(request, env) {
   });
 }
 
+/** Send support workflow notifications through Resend. Failures never undo a saved ticket/reply. */
+function escapeSupportHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
+}
+
+async function sendSupportEmail(env, { to, subject, text, html, replyTo }) {
+  const apiKey = String(env.RESEND_API_KEY ?? '').trim();
+  const from = String(env.MAIL_FROM ?? '').trim();
+  if (!apiKey || !from || !to) {
+    console.warn('support_email_not_configured', {
+      hasResendKey: Boolean(apiKey), hasMailFrom: Boolean(from), hasRecipient: Boolean(to),
+    });
+    return false;
+  }
+  try {
+    const payload = {
+      from: `${String(env.MAIL_FROM_NAME || 'Esogram').trim()} <${from}>`,
+      to: [to],
+      subject,
+      text,
+      html,
+      ...(replyTo ? { reply_to: replyTo } : {}),
+    };
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.error('support_email_failed', response.status, detail.slice(0, 400));
+      return false;
+    }
+    const result = await response.json().catch(() => ({}));
+    console.info('support_email_sent', { to, id: result.id ?? null });
+    return true;
+  } catch (error) {
+    console.error('support_email_failed', error instanceof Error ? error.message : 'network_error');
+    return false;
+  }
+}
+
+function supportEmailBody({ heading, intro, topic, message, ticketId, action }) {
+  const safe = (value) => escapeSupportHtml(value).replace(/\r?\n/g, '<br>');
+  const html = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#202124">
+    <h2 style="margin:0 0 16px">${safe(heading)}</h2><p>${safe(intro)}</p>
+    <p><strong>Request:</strong> ${safe(topic || 'Support request')}</p>
+    <div style="white-space:normal;background:#f5f5f5;border-radius:8px;padding:16px;margin:16px 0">${safe(message)}</div>
+    <p style="color:#666;font-size:12px">Reference: ${safe(ticketId)}</p>
+    <p>${safe(action || 'Open Esogram → Settings → Help & Support → Contact Us to view the conversation.')}</p>
+    <p style="color:#777;font-size:12px">Esogram Support</p></div>`;
+  const text = `${heading}\n\n${intro}\n\nRequest: ${topic || 'Support request'}\n\n${message}\n\nReference: ${ticketId}\n\n${action || 'Open Esogram → Settings → Help & Support → Contact Us to view the conversation.'}\n\nEsogram Support`;
+  return { html, text };
+}
+
 async function supportReport(request, env) {
   const user = await requireIdentityUser(request, env);
   const body = await request.json().catch(() => ({}));
   const message = String(body.message ?? '').trim();
   if (message.length < 10) throw new HttpError(400, 'message_too_short', 'Describe the problem in at least 10 characters');
   const id = `sr_${crypto.randomUUID()}`;
+  const topic = String(body.topic ?? 'other').trim().slice(0, 80) || 'other';
+  const createdAt = now();
   await run(
     env,
     'INSERT INTO support_reports (id, user_id, topic, message, has_screenshot, status, created_at) VALUES (?,?,?,?,?,?,?)',
-    id,
-    user.id,
-    String(body.topic ?? 'other').slice(0, 80),
-    message.slice(0, 4000),
-    body.has_screenshot ? 1 : 0,
-    'open',
-    now()
+    id, user.id, topic, message.slice(0, 4000), body.has_screenshot ? 1 : 0, 'open', createdAt
   );
-  return json({ ok: true, id });
+  const supportEmail = String(env.SUPPORT_EMAIL || 'esogramsupportapp@gmail.com').trim();
+  const bodyForEmail = supportEmailBody({
+    heading: 'New Esogram support request',
+    intro: `A new support request was submitted by ${user.username ? '@' + user.username : 'an Esogram user'}.`,
+    topic, message: message.slice(0, 4000), ticketId: id,
+    action: 'Open Moderator Center → Support inbox to reply.',
+  });
+  await sendSupportEmail(env, {
+    to: supportEmail,
+    subject: `[Esogram Support] New request: ${topic}`,
+    ...bodyForEmail,
+    replyTo: user.email || undefined,
+  });
+  if (user.email) {
+    const confirmation = supportEmailBody({
+      heading: 'We received your message',
+      intro: 'Your message has been received by Esogram Support. You can follow its status and replies in the app.',
+      topic, message: message.slice(0, 4000), ticketId: id,
+    });
+    await sendSupportEmail(env, {
+      to: user.email, subject: 'Esogram Support received your request', ...confirmation,
+    });
+  }
+  return json({ ok: true, id, emailNotificationQueued: true });
 }
 
 async function listMySupportReports(request, env) {
@@ -6037,7 +6113,8 @@ async function moderationSupportInbox(request, env) {
 
 async function updateSupportTicket(request, env, params) {
   const moderator = await requireModerator(request, env);
-  const ticket = await one(env, 'SELECT id, user_id, status FROM support_reports WHERE id = ?', params.id);
+  const ticket = await one(env, `SELECT r.id, r.user_id, r.topic, r.message, r.status, u.email, u.username
+    FROM support_reports r LEFT JOIN users u ON u.id = r.user_id WHERE r.id = ?`, params.id);
   if (!ticket) throw new HttpError(404, 'support_not_found', 'Support request not found');
   const body = await request.json().catch(() => ({}));
   const reply = String(body.reply ?? '').trim();
@@ -6063,6 +6140,29 @@ async function updateSupportTicket(request, env, params) {
     await run(env, 'INSERT INTO moderation_audit (id, moderator_id, target_user_id, action, reason, created_at) VALUES (?,?,?,?,?,?)',
       crypto.randomUUID(), moderator.id, ticket.user_id, 'support_status_changed', `${ticket.status} → ${nextStatus} · ${ticket.id}`, timestamp);
   }
+  if (body.reply != null && ticket.email) {
+    const notification = supportEmailBody({
+      heading: 'Esogram Support replied to you',
+      intro: 'Our support team has sent you a reply. Open Esogram to continue the conversation.',
+      topic: ticket.topic, message: reply, ticketId: ticket.id,
+    });
+    await sendSupportEmail(env, {
+      to: ticket.email,
+      subject: 'New reply from Esogram Support',
+      ...notification,
+    });
+  } else if (nextStatus !== ticket.status && ['resolved', 'dismissed'].includes(nextStatus) && ticket.email) {
+    const notification = supportEmailBody({
+      heading: nextStatus === 'resolved' ? 'Your Esogram support request was resolved' : 'Your Esogram support request was closed',
+      intro: `The status of your support request has changed to ${nextStatus}.`,
+      topic: ticket.topic, message: ticket.message, ticketId: ticket.id,
+    });
+    await sendSupportEmail(env, {
+      to: ticket.email,
+      subject: nextStatus === 'resolved' ? 'Esogram Support request resolved' : 'Esogram Support request closed',
+      ...notification,
+    });
+  }
   return json({ ok: true, id: ticket.id, status: nextStatus, replied: body.reply != null });
 }
 
@@ -6080,6 +6180,18 @@ async function createUserSupportReply(request, env, params) {
   if (ticket.status === 'resolved' || ticket.status === 'dismissed') {
     await run(env, 'UPDATE support_reports SET status = ? WHERE id = ?', 'open', ticket.id);
   }
+  const supportEmail = String(env.SUPPORT_EMAIL || 'esogramsupportapp@gmail.com').trim();
+  const profile = await one(env, 'SELECT username, email FROM users WHERE id = ?', user.id);
+  const notification = supportEmailBody({
+    heading: 'New follow-up on an Esogram support request',
+    intro: `A user ${profile?.username ? '@' + profile.username : ''} sent a follow-up.`,
+    topic: ticket.topic || 'Support request', message, ticketId: ticket.id,
+    action: 'Open Moderator Center → Support inbox to review and reply.',
+  });
+  await sendSupportEmail(env, {
+    to: supportEmail, subject: ' [Esogram Support] User follow-up', ...notification,
+    replyTo: profile?.email || undefined,
+  });
   return json({ ok: true, id: ticket.id, status: ticket.status === 'resolved' || ticket.status === 'dismissed' ? 'open' : ticket.status });
 }
 
