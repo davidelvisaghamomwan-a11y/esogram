@@ -6,9 +6,9 @@
  *   - the banner whitelist and the interstitial gap;
  *   - hidden ads and muted advertisers (the "hide" and "why this ad" paths).
  *
- * Coins are also kept by the Worker (`user_coins`). The local number is the
- * offline copy; a successful sync replaces it. A reward is granted by the
- * Worker, never by the device alone, so a reinstall cannot farm coins.
+ * Gift coins are kept in the Worker paid/bonus wallets. The local number is the
+ * offline copy; a successful sync replaces it. AdMob rewards are separate non-transferable points granted only after Google's
+ * server-side verification, never by the device alone.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
