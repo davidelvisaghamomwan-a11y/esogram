@@ -94,7 +94,7 @@ Never put a Worker secret in the app: the bundle is public.
 | `ADMOB_OAUTH_TOKEN` | Same, the access token | Same |
 
 Each rewarded unit must also have this AdMob server-side verification callback configured:
-`https://esogram-api.davidelvisaghamomomwan.workers.dev/api/ads/ssv`.
+`https://esogram-api.davidelvisaghamomwan.workers.dev/api/ads/ssv`.
 The AdMob reward values must be `50` / `coins` for the reward-points unit and `1` /
 `ai_generation` for the AI-credit unit. Do not route rewarded points into gift balances
 or creator cash earnings.
