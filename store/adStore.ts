@@ -2,7 +2,7 @@
  * AdMob state (Zustand + AsyncStorage).
  *
  * One store for the ad rules the app shares:
- *   - premium / no-ads, coins and AI credits earned from rewarded ads;
+ *   - premium / no-ads, non-transferable reward points and AI credits;
  *   - the banner whitelist and the interstitial gap;
  *   - hidden ads and muted advertisers (the "hide" and "why this ad" paths).
  *
@@ -46,7 +46,7 @@ export type AdState = {
   coins: number;
   /** Non-transferable rewarded-ad points, separate from gift coins. */
   rewardCoins: number;
-  /** Coins earned from rewarded ads since the last sync. */
+  /** Non-transferable reward points credited by verified AdMob callbacks. */
   rewardBalance: number;
   aiCredits: number;
   lastInterstitialAt: number;
