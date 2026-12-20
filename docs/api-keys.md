@@ -90,6 +90,7 @@ Never put a Worker secret in the app: the bundle is public.
 | `DEEPGRAM_API_KEY` | Live speech transcription and live audio translation | Live translation answers `503` |
 | `ADMOB_REWARDED_COINS` | Production rewarded ad unit that grants non-transferable Esogram reward points | Reward points ads are unavailable |
 | `ADMOB_REWARDED_AI` | Production rewarded ad unit that grants AI credits | AI rewarded ads are unavailable |
+| `ADMOB_REWARDED_AI` | Production rewarded ad unit that grants AI credits | AI rewarded ads are unavailable |
 | `ADMOB_PUBLISHER_ID` | AdMob network revenue in the creator report | The report says AdMob is not connected |
 | `ADMOB_OAUTH_TOKEN` | Same, the access token | Same |
 
@@ -117,6 +118,8 @@ deployment without signing in.
 | `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` | Google sign-in on Android | Same |
 | `EXPO_PUBLIC_FACEBOOK_APP_ID` | "Continue with Facebook" | Facebook sign-in is unavailable |
 | `EXPO_PUBLIC_GIPHY_API_KEY` | GIF search straight from the app (the Worker proxy is the normal path) | GIF search uses the Worker |
+| `EXPO_PUBLIC_ADMOB_REWARDED_COINS` | Production rewarded points ad unit in the native build | Reward points ads are unavailable in release builds |
+| `EXPO_PUBLIC_ADMOB_REWARDED_AI` | Production AI-credit rewarded ad unit in the native build | AI rewarded ads are unavailable in release builds |
 | `EXPO_PUBLIC_DM_SOCKET_URL` | Live message events over Socket.io | Messages still send; no live typing or instant delivery |
 
 
