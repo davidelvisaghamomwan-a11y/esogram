@@ -20,14 +20,12 @@ import {
   type AdReward,
 } from '@/config/ads';
 import {
-  claimAdReward,
   fetchAdEarnings,
   fetchAdSettings,
   hideAdRemote,
   removeAdsOnServer,
   reportAdRemote,
   updateAdSettings,
-  type RewardClaim,
 } from '@/lib/adsApi';
 
 const STORAGE_KEY = 'esogram.ads.v1';
@@ -47,6 +45,8 @@ export type AdState = {
   isPremium: boolean;
   adsRemoved: boolean;
   coins: number;
+  /** Non-transferable rewarded-ad points, separate from gift coins. */
+  rewardCoins: number;
   /** Coins earned from rewarded ads since the last sync. */
   rewardBalance: number;
   aiCredits: number;
@@ -58,7 +58,6 @@ export type AdState = {
   interstitialVisible: boolean;
   interstitialPlacement: AdPlacement | null;
   status: 'idle' | 'ready';
-  claimPending: boolean;
 
   hydrate: () => Promise<void>;
   sync: () => Promise<void>;
@@ -66,7 +65,6 @@ export type AdState = {
   showInterstitial: (placement: AdPlacement) => boolean;
   closeInterstitial: () => void;
   showRewarded: (reward: AdReward) => AdReward | null;
-  claimReward: (reward: AdReward) => Promise<RewardClaim | null>;
   hideAd: (adUnitId: string, placement: AdPlacement, advertiser?: string) => void;
   reportAd: (adUnitId: string, placement: AdPlacement, reason: string) => Promise<boolean>;
   setPersonalized: (value: boolean) => Promise<void>;
@@ -96,6 +94,7 @@ export const useAdStore = create<AdState>((set, get) => ({
   adsRemoved: false,
   coins: 0,
   rewardBalance: 0,
+  rewardCoins: 0,
   aiCredits: 0,
   lastInterstitialAt: 0,
   personalizedAds: true,
@@ -104,7 +103,6 @@ export const useAdStore = create<AdState>((set, get) => ({
   interstitialVisible: false,
   interstitialPlacement: null,
   status: 'idle',
-  claimPending: false,
 
   hydrate: async () => {
     if (get().status !== 'idle') return;
@@ -140,6 +138,7 @@ export const useAdStore = create<AdState>((set, get) => ({
         ? settings.mutedAdvertisers
         : state.mutedAdvertisers,
       coins: earnings ? earnings.coins : state.coins,
+      rewardCoins: earnings ? earnings.reward_coins : state.rewardCoins,
       aiCredits: earnings ? earnings.ai_credits : state.aiCredits,
     }));
     persist(get());
@@ -158,32 +157,7 @@ export const useAdStore = create<AdState>((set, get) => ({
   closeInterstitial: () => set({ interstitialVisible: false, interstitialPlacement: null }),
 
   /** A rewarded video runs unless this account already has ads removed. */
-  showRewarded: (reward) => (get().adsRemoved || get().isPremium ? null : reward),
-
-  claimReward: async (reward) => {
-    if (get().claimPending) return null;
-    set({ claimPending: true });
-    try {
-      const result = await claimAdReward({
-        adUnitId: AD_UNITS[reward.unit],
-        placement: 'ai_studio',
-        rewardType: reward.type,
-      });
-      if (!result) return null;
-      set((state) => ({
-        coins: result.balance ?? state.coins,
-        aiCredits: result.aiCredits ?? state.aiCredits,
-        rewardBalance:
-          result.granted && result.rewardType === 'COINS'
-            ? state.rewardBalance + result.rewardAmount
-            : state.rewardBalance,
-      }));
-      persist(get());
-      return result;
-    } finally {
-      set({ claimPending: false });
-    }
-  },
+  showRewarded: (reward) => (get().adsRemoved || get().isPremium || !AD_UNITS[reward.unit] ? null : reward),
 
   hideAd: (adUnitId, placement, advertiser) => {
     set((state) => ({
@@ -223,6 +197,7 @@ export const useAdStore = create<AdState>((set, get) => ({
       adsRemoved: false,
       coins: 0,
       rewardBalance: 0,
+      rewardCoins: 0,
       aiCredits: 0,
       lastInterstitialAt: 0,
       personalizedAds: true,
@@ -231,7 +206,6 @@ export const useAdStore = create<AdState>((set, get) => ({
       interstitialVisible: false,
       interstitialPlacement: null,
       status: 'idle',
-      claimPending: false,
     });
     AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
   },
