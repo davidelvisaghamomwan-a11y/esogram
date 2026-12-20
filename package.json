@@ -3,7 +3,7 @@
   "main": "index.js",
   "version": "1.0.0",
   "scripts": {
-    "postinstall": "node scripts/android/patch-expo-video-media3.mjs",
+    "postinstall": "node scripts/copy-tiktok-fonts.mjs && node scripts/android/patch-expo-video-media3.mjs",
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",
