@@ -1,7 +1,7 @@
 import { ensurePostAudio } from './post-audio.js';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
-import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
+import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn, creatorEarningsSummary } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
 /**
@@ -6254,6 +6254,11 @@ async function updateLiveSettings(request, env) {
   return getLiveSettings(request, env);
 }
 
+async function creatorEarningsRoute(request, env) {
+  const user = await requireUser(request, env);
+  return creatorEarningsSummary(request, env, user);
+}
+
 async function creatorPayoutStatusRoute(request, env) {
   const user = await requireUser(request, env);
   return creatorPayoutStatus(request, env, user);
@@ -11043,6 +11048,7 @@ const ROUTES = [
   ['POST', /^\/api\/translate$/, translateText],
   ['POST', /^\/api\/translate\/batch$/, translateTextBatch],
 
+  ['GET', /^\/api\/creator\/earnings$/, creatorEarningsRoute],
   ['GET', /^\/api\/creator\/payouts$/, creatorPayoutStatusRoute],
   ['POST', /^\/api\/creator\/payouts\/onboarding$/, creatorPayoutOnboardingRoute],
   ['GET', /^\/api\/creator\/payouts\/return$/, creatorPayoutReturn],
