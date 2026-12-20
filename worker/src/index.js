@@ -5349,9 +5349,9 @@ const GIFT_CATALOG = {
 /**
  * POST /api/gifts/send — one gift in a chat, under a post or on a Live.
  *
- * The Worker holds the price, takes the coins from the sender in one atomic
- * update, and writes the row. A Live gift also joins the stream list and pays
- * the host 80%. A sender without enough coins gets 402.
+ * Bonus coins are spent before purchased coins. Wallet debits are restored if
+ * the atomic gift/ledger batch fails. Only purchased coins used on Reels create
+ * creator cash earnings; Live hosts receive 80% in non-cashable bonus coins.
  */
 async function giftSend(request, env) {
   const user = await requireUser(request, env);
