@@ -6,9 +6,8 @@
  *   - the like and follow tasks;
  *   - the daily check-in: the streak, the last claimed day and the mystery gift.
  *
- * A reward is credited to the gift wallet (`store/giftStore.ts`), so coins from
- * an ad or a check-in are the coins a gift spends. Both pages show that wallet,
- * not a second balance.
+ * Daily check-in rewards use the gift wallet. AdMob reward points use a separate,
+ * non-transferable server wallet and are never credited here.
  *
  * Days are the phone's calendar days. A check-in on the day after the last one
  * adds a day to the streak; an older date starts again at Day 1.
