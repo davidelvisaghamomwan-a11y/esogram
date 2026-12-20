@@ -132,6 +132,9 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
 
       const session = await createAdRewardSession(reward.type);
       if (!active) return;
+      if (session.adUnitId !== AD_UNITS[reward.unit]) {
+        throw new Error('Rewarded ad unit configuration does not match the Worker. Update both production unit IDs.');
+      }
       ad = Rewarded.createForAdRequest(session.adUnitId, {
         serverSideVerificationOptions: {
           userId: session.userId,
