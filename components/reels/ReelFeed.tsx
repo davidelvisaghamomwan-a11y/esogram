@@ -290,7 +290,10 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     return index >= 0 ? index : 0;
   }, [initialReelId, pages]);
 
-  const currentPage = pages[Math.min(pageIndex, Math.max(0, pages.length - 1))];
+  // Before the opening effect runs, the visible page is the requested reel
+  // (startPage), never page 0. This marks the tapped reel as seen, not the first.
+  const pageIndexForView = opened.current ? pageIndex : startPage;
+  const currentPage = pages[Math.min(pageIndexForView, Math.max(0, pages.length - 1))];
   const currentReel = currentPage?.kind === 'reel' ? currentPage.reel : undefined;
 
   const safeBottom = Math.max(insets.bottom, 8);
@@ -633,7 +636,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
           // The requested page can play on its first render, before the store
           // synchronizes its index in the opening effect. No video plays while
           // the list is moving; only the snapped, centred page plays.
-          const isCurrent = index === (opened.current ? pageIndex : startPage);
+          const isCurrent = index === pageIndexForView;
           const active = isCurrent && !scrolling;
           if (page.kind === 'ad') {
             return (

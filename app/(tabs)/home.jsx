@@ -50,6 +50,9 @@ import { AdBanner } from '@/components/ads/AdBanner';
 import { FeedToast } from '@/components/feed/FeedToast';
 import { PLACEMENTS } from '@/config/ads';
 import { SuggestedSection } from '@/components/suggested/SuggestedSection';
+import { SuggestedReels } from '@/components/feed/SuggestedReels';
+import { shouldPreserveHomeFeed } from '@/lib/suggestedReels';
+import { useReelsStore } from '@/store/reelsStore';
 import { WebHomeAside } from '@/components/feed/WebHomeAside';
 import { useSuggestedStore } from '@/store/suggestedStore';
 import {
@@ -224,10 +227,14 @@ const Home = () => {
     }
   }, [me]);
   useFocusEffect(useCallback(() => {
+    // Back from a suggested reel keeps the loaded feed, so AI posts stay put too.
+    if (shouldPreserveHomeFeed()) return undefined;
     void loadAiFirstPage();
     return () => { aiGeneration.current += 1; };
   }, [loadAiFirstPage]));
   const [refreshing, setRefreshing] = useState(false);
+  // Bumped when the suggested reels should take a fresh order.
+  const [suggestedRefresh, setSuggestedRefresh] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [note, setNote] = useState('');
   const localStories = useMemo(() => {
@@ -271,6 +278,8 @@ const Home = () => {
   // The tab bar bumps this counter when Home is tapped while it is already on
   // screen: Instagram scrolls the feed to the top instead of reloading it.
   const listRef = useRef(null);
+  // Last feed offset, so Back from a suggested reel lands on the same spot.
+  const homeScrollOffset = useRef(0);
   const seenHashtagPosts = useRef(null);
   const feedGeneration = useRef(0);
   const feedOwner = useRef({ username: me, id: suggestionOwnerId });
@@ -445,7 +454,17 @@ const Home = () => {
   useFocusEffect(
     useCallback(() => {
       if (!feedViewReady) return;
-      void loadFirstPage();
+      if (shouldPreserveHomeFeed()) {
+        // Back from a suggested reel: keep the loaded posts and the scroll
+        // position. Only the suggested reels get a new order.
+        setSuggestedRefresh((value) => value + 1);
+        const offset = homeScrollOffset.current;
+        if (offset > 0) {
+          requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset, animated: false }));
+        }
+      } else {
+        void loadFirstPage();
+      }
       let wasActive = AppState.currentState === 'active';
       const resumed = Platform.OS === 'web' ? null : AppState.addEventListener('change', (state) => {
         if (state === 'active' && !wasActive) void loadFirstPage();
@@ -535,12 +554,14 @@ const Home = () => {
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
+    setSuggestedRefresh((value) => value + 1);
     try {
       await Promise.all([
         loadFirstPage(),
         // The AI posts reload too, so a new Studio post joins the mix at once.
         loadAiFirstPage(),
         useSuggestedStore.getState().refreshSuggested(true),
+        useReelsStore.getState().refresh(),
       ]);
     } finally {
       setRefreshing(false);
@@ -931,7 +952,10 @@ const Home = () => {
         initialNumToRender={4}
         removeClippedSubviews
         // Ad videos measure their place in the window on every scroll.
-        onScroll={notifyScroll}
+        onScroll={(event) => {
+          homeScrollOffset.current = event.nativeEvent.contentOffset.y;
+          notifyScroll();
+        }}
         scrollEventThrottle={16}
         style={[styles.list, desktopWeb && styles.webFeedList, desktopWeb && { maxWidth: feedContentMax }]}
         contentContainerStyle={[
@@ -1089,6 +1113,10 @@ const Home = () => {
                 onDelete={handleDeletePost}
               />
             )}
+            {/* Suggested reels: between the first and second post of For you. */}
+            {index === 0 && feedView === 'forYou' ? (
+              <SuggestedReels refreshToken={suggestedRefresh} />
+            ) : null}
             {/* Native ad every fifth post, as a post with an Ad badge. */}
             {(index + 1) % PLACEMENTS.feedEvery === 0 ? (
               <View style={{ marginHorizontal: gutter, marginVertical: 12 }}>
