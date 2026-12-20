@@ -5299,13 +5299,15 @@ async function giftBalance(request, env) {
  */
 async function giftHistory(request, env) {
   const user = await requireUser(request, env);
+  const stripeMode = String(env.STRIPE_SECRET_KEY || '').includes('_live_') ? 'live' : 'test';
   const rows = await all(
     env,
     `SELECT g.id, g.live_id, g.thread_id, g.post_id, g.gift_id, g.gift_name, g.gift_emoji, g.coins,
        g.created_at, g.status, s.username AS sender_username, g.receiver_username, p.media_type AS post_media_type, ce.creator_usd_cents AS creator_usd_cents
-     FROM gift_sends g JOIN users s ON s.id = g.sender_id LEFT JOIN posts p ON p.id = g.post_id LEFT JOIN creator_earnings ce ON ce.gift_send_id = g.id AND ce.creator_id = g.receiver_id
+     FROM gift_sends g JOIN users s ON s.id = g.sender_id LEFT JOIN posts p ON p.id = g.post_id LEFT JOIN creator_earnings ce ON ce.gift_send_id = g.id AND ce.creator_id = g.receiver_id AND ce.stripe_mode = ?
      WHERE g.sender_id = ? OR g.receiver_id = ?
      ORDER BY g.created_at DESC LIMIT 200`,
+    stripeMode,
     user.id,
     user.id
   );
