@@ -1862,3 +1862,24 @@ Client pipeline: `lib/media/aiPublish.ts` (WebP photos, H.264 video, `makeLowQua
 - `lib/profileCache.ts`: memory-first cache (`peekCachedProfile`, `peekCachedSummary`, `peekCachedCharacterProfile`) with AsyncStorage copies (`esogram.profile.page.v1:<viewer>:<handle>`, `esogram.profile.summary.v1:<viewer>:<handle>`, `esogram.ai.profile.v1` for the AI directory) using the 3-day `usableAge` limit. Cache entries are viewer-scoped; the public AI character directory is shared.
 - `lib/profilePrefetch.ts`: fetches the next page once (`prefetchNextProfilePage`), prefetches only thumbnails with `expo-image` `Image.prefetch`, and serves a prefetched page to the scroll without a network wait.
 - `app/profile/[username]/index.tsx` seeds the header from the cache/AI directory and refreshes in the background; `components/profile/ProfileScreen.tsx` paints cached tiles at once, fetches 12 at a time, prefetches the next page and refreshes quietly on focus after 15 s; `components/ProfileGrid.tsx` uses `expo-image` with `cachePolicy="memory-disk"` and loads full photos/videos only in the viewer on tap. The same path serves normal accounts and AI characters; no layout was changed.
+
+
+### Creator advertising revenue (server-to-server only)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/webhooks/creator-ad-revenue` | Signed provider/reporting-backend callback; HMAC-SHA256 hex in `x-esogram-signature`. Never call from the app. |
+
+The callback requires `CREATOR_AD_REVENUE_WEBHOOK_SECRET` and a finalized report containing
+`event_id, creator_id, provider, currency, net_amount_minor, finalized: true, occurred_at,
+report_reference`. The creator share defaults to 70% of finalized net revenue and can be
+set with `CREATOR_AD_REVENUE_SHARE_PERCENT` (clamped to 0–90%). Event recording and ledger
+credit are committed in one D1 batch and are idempotent by provider event ID. Amounts are
+stored in the provider's currency; the earnings API groups balances by currency.
+
+This is an ingestion contract, not an ad-network integration: no provider is connected by
+this code alone. Configure a provider that contractually permits creator-level revenue
+sharing and delivers trusted finalized revenue reports before setting the webhook secret.
+Client-reported impressions/clicks and AdMob rewarded-ad completions are not cash revenue.
+Withdrawals remain disabled until a supported payout provider is approved and its live
+payout path is implemented and verified.
