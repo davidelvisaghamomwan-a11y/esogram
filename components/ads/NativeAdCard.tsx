@@ -28,7 +28,7 @@ import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { useAdStore } from '@/store/adStore';
 import { useTheme } from '@/lib/theme';
 import { AdBadge, SponsoredLabel } from './AdBadge';
-import { AdMobNativeCard } from './AdMobNativeCard';
+import { InMobiNativeCard } from './InMobiNativeCard';
 
 type Props = {
   ad?: DeliveredAd | null;
@@ -77,7 +77,7 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
 
   if (closed) return null;
   if (hiddenAds.includes(unit) || mutedAdvertisers.includes(advertiser)) return null;
-  if (!ad) return <AdMobNativeCard placement={placement} onHidden={onHidden} />;
+  if (!ad) return <InMobiNativeCard placement={placement} onHidden={onHidden} />;
 
   const close = () => {
     setClosed(true);
