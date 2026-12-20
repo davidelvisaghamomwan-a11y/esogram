@@ -572,13 +572,9 @@ export default function App() {
   };
 
   if (checkingSession) {
-    return (
-      <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <ActivityIndicator size="large" color={theme.accent} />
-        </View>
-      </SafeAreaView>
-    );
+    // Keep the launch screen blank while the saved session resolves. Signed-in
+    // users go straight to Home without a loading spinner.
+    return <SafeAreaView style={styles.screen} edges={['top', 'bottom']} />;
   }
 
   return (
