@@ -8,7 +8,7 @@
  * The balance shows the server-backed Reel creator ledger. Gift rows open their details.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Image,
   Modal,
