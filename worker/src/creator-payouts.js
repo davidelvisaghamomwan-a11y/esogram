@@ -137,7 +137,7 @@ export async function withdrawCreatorEarnings(request, env, user) {
   } catch {
     return json({ error: { code: 'payout_account_unavailable', message: 'Stripe could not verify your payout account. Try again later.' } }, 503);
   }
-  if (!account.payouts_enabled || !account.details_submitted) {
+  if (!account.payouts_enabled || !account.details_submitted || account.capabilities?.transfers !== 'active') {
     return json({ error: { code: 'payout_verification_required', message: 'Complete Stripe identity and bank verification before withdrawing.' } }, 409);
   }
 
@@ -251,8 +251,9 @@ export async function creatorPayoutStatus(request, env, user) {
     details_submitted: Boolean(account.details_submitted),
     charges_enabled: Boolean(account.charges_enabled),
     payouts_enabled: Boolean(account.payouts_enabled),
+    transfers_enabled: account.capabilities?.transfers === 'active',
     requirements_due: due,
-    onboarding_complete: Boolean(account.details_submitted && account.payouts_enabled),
+    onboarding_complete: Boolean(account.details_submitted && account.payouts_enabled && account.capabilities?.transfers === 'active'),
   });
 }
 
