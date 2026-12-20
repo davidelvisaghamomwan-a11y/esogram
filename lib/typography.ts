@@ -5,17 +5,13 @@
  * style from `type` instead of writing `fontSize` and `fontWeight` by hand, so
  * headings, labels and captions stay the same across the app.
  *
- * All app text uses Roboto (the Instagram Android reference family): Roboto
- * Medium, SemiBold, Bold and ExtraBold for headings, names, counts and
- * buttons, with the native platform face (Roboto on Android, San Francisco
- * on iOS) for ordinary reading text. DM Sans ExtraBold stays only on the
- * Esogram brand wordmark.
+ * All app interface text uses TikTok Sans static Regular, Medium, SemiBold and
+ * Bold faces. DM Sans ExtraBold stays only on the Esogram brand wordmark.
  */
 import type { TextStyle } from 'react-native';
 import { fonts2026 } from '@/src/theme/fonts2026';
 
-/** The one font family. Native uses the system face; web gets the CSS stack. */
-/** Body text uses the system face: SF Pro on iOS, Roboto on Android. */
+/** Shared app-wide family for both light and dark themes. */
 export const FONT_FAMILY = fonts2026.body;
 
 /** Weights, named so a screen never writes a number. */
@@ -49,7 +45,6 @@ export const type: Record<TypeToken, TextStyle> = {
     fontFamily: fonts2026.sansHeadline,
     fontSize: 34,
     lineHeight: 40,
-    fontWeight: WEIGHT.bold,
     letterSpacing: -0.6,
   },
   /** Screen title: 28 / 34. */
@@ -70,18 +65,16 @@ export const type: Record<TypeToken, TextStyle> = {
   },
   /** Card title: 18 / 24. */
   h3: {
-    fontFamily: fonts2026.sansMedium,
+    fontFamily: fonts2026.sansSemiBold,
     fontSize: 18,
     lineHeight: 24,
-    fontWeight: WEIGHT.semibold,
     letterSpacing: -0.1,
   },
   /** Reading text: 15 / 22. */
   body: {
-    fontFamily: FONT_FAMILY,
+    fontFamily: fonts2026.sansSemiBold,
     fontSize: 15,
     lineHeight: 22,
-    fontWeight: WEIGHT.regular,
   },
   /** A name or a value that must stand out in body text: 15 / 22. */
   bodyStrong: {
@@ -95,7 +88,6 @@ export const type: Record<TypeToken, TextStyle> = {
     fontFamily: fonts2026.sansMedium,
     fontSize: 14,
     lineHeight: 20,
-    fontWeight: WEIGHT.medium,
   },
   /** Button text: 15 / 20. */
   button: {
@@ -113,7 +105,7 @@ export const type: Record<TypeToken, TextStyle> = {
   },
   /** Small all-caps section labels: 11 / 14. */
   overline: {
-    fontFamily: FONT_FAMILY,
+    fontFamily: fonts2026.sansSemiBold,
     fontSize: 11,
     lineHeight: 14,
     fontWeight: WEIGHT.semibold,
