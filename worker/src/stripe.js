@@ -1,6 +1,6 @@
 import { syncCreatorPayoutAccount } from './creator-payouts.js';
 /**
- * Stripe test-mode coin checkout for web purchases only.
+ * Stripe coin checkout for web purchases only (test or live mode).
  * Native iOS/Android digital coin purchases must use Apple/Google billing.
  * Never credit coins from the client redirect; only a verified webhook can.
  */
@@ -17,8 +17,8 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 
 function stripeConfig(env) {
   const key = env.STRIPE_SECRET_KEY;
-  if (!key || !key.startsWith('sk_test_') && !key.startsWith('rk_test_')) {
-    throw new Error('Stripe test secret is not configured');
+  if (!key || !/^(sk|rk)_(test|live)_/.test(key)) {
+    throw new Error('Stripe secret is not configured');
   }
   return key;
 }
