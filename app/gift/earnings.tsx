@@ -24,7 +24,9 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useGiftStore } from '@/store/giftStore';
 import { useProfileStore } from '@/store/profileStore';
-import { RECEIVER_SHARE } from '@/data/mockGifts';
+import { COIN_VALUE_USD, RECEIVER_SHARE } from '@/data/mockGifts';
+import { fetchCreatorEarnings, withdrawCreatorEarnings, type CreatorEarnings } from '@/lib/api';
+import { useNotificationStore } from '@/store/notificationStore';
 import { go, goBack } from '@/utils/navigation';
 
 const dayLabel = (iso: string) =>
@@ -40,13 +42,43 @@ export default function EarningsScreen() {
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const gifts = useGiftStore((state) => state.gifts);
-  const earned = useGiftStore((state) => state.earned);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [creatorData, setCreatorData] = useState<CreatorEarnings | null>(null);
+  const [withdrawLoading, setWithdrawLoading] = useState(false);
 
-  // GET /api/gifts/balance fills the balance on open.
+  // Load gift history and the authoritative Reel earnings ledger from D1.
   useEffect(() => {
     void useGiftStore.getState().syncFromServer();
+    void fetchCreatorEarnings().then(setCreatorData).catch(() => setCreatorData(null));
   }, []);
+
+  const availableCents = creatorData?.available_cents ?? 0;
+  const pendingCents = creatorData?.pending_cents ?? 0;
+  const minimumCents = creatorData?.minimum_payout_cents ?? 1000;
+  const formatUsd = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
+
+  const requestWithdrawal = async () => {
+    if (!creatorData?.payout_account_connected || !creatorData.payouts_enabled) {
+      go('/creator-studio');
+      return;
+    }
+    if (availableCents < minimumCents || withdrawLoading) return;
+    setWithdrawLoading(true);
+    try {
+      const result = await withdrawCreatorEarnings();
+      useNotificationStore.getState().flash(
+        result.status === 'transferred'
+          ? 'Your creator transfer was sent to Stripe. Bank payout follows your Stripe schedule.'
+          : 'Your payout is processing. The amount is safely reserved while Stripe confirms it.'
+      );
+      setCreatorData(await fetchCreatorEarnings());
+    } catch (error) {
+      useNotificationStore.getState().flash(error instanceof Error ? error.message : 'Could not request your payout.');
+      void fetchCreatorEarnings().then(setCreatorData).catch(() => {});
+    } finally {
+      setWithdrawLoading(false);
+    }
+  };
 
   const received = useMemo(
     () =>
@@ -90,17 +122,35 @@ export default function EarningsScreen() {
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.balanceLabel, { color: theme.textMuted }]}>
-                Gift earnings
+                Available Reel earnings
               </Text>
               <Text style={[styles.balanceValue, { color: theme.text }]}>
-                {earned.toLocaleString()} coins
+                {formatUsd(availableCents)}
               </Text>
               <Text style={[styles.balanceNote, { color: theme.textMuted }]}>
-                Creator payouts are not available yet.
+                Pending {formatUsd(pendingCents)} · Lifetime {formatUsd(creatorData?.lifetime_earned_cents ?? 0)}
               </Text>
             </View>
           </View>
-
+          <Pressable
+            onPress={requestWithdrawal}
+            disabled={withdrawLoading || Boolean(creatorData?.payout_account_connected && creatorData?.payouts_enabled && availableCents < minimumCents)}
+            style={[styles.withdrawButton, { borderColor: theme.accent, opacity: withdrawLoading ? 0.6 : 1 }]}>
+            <Text style={[styles.withdrawText, { color: theme.accent }]}>
+              {withdrawLoading
+                ? 'Processing…'
+                : !creatorData?.payout_account_connected
+                  ? 'Connect Stripe'
+                  : !creatorData.payouts_enabled
+                    ? 'Complete Stripe verification'
+                    : availableCents < minimumCents
+                      ? `Minimum ${formatUsd(minimumCents)} to withdraw`
+                      : `Withdraw ${formatUsd(availableCents)}`}
+            </Text>
+          </Pressable>
+          <Text style={[styles.balanceNote, { color: theme.textMuted, marginTop: 10 }]}>
+            Reel gifts pay 70% to creators. Earnings become available after a 7-day safety hold.
+          </Text>
         </View>
 
         {/* Gift history */}
@@ -133,8 +183,8 @@ export default function EarningsScreen() {
                     ? 'Gift from profile'
                     : '';
             const avatar = gift.postThumbnail || senderAvatar;
-            const creatorCoins =
-              Math.round(gift.priceCoins * RECEIVER_SHARE);
+            const creatorCoins = Math.floor(gift.priceCoins * RECEIVER_SHARE);
+            const creatorUsd = (creatorCoins * COIN_VALUE_USD).toFixed(2);
             return (
               <Pressable
                 key={gift.id}
@@ -157,7 +207,7 @@ export default function EarningsScreen() {
                   </Text>
                 </View>
                 <Text style={[styles.amount, { color: theme.closeFriend }]}>
-                  +{creatorCoins.toLocaleString()} coins
+                  +${creatorUsd} · {creatorCoins.toLocaleString()} coins
                 </Text>
               </Pressable>
             );
@@ -177,9 +227,9 @@ export default function EarningsScreen() {
           <Text style={[styles.sheetTitle, { color: theme.text }]}>How earnings work</Text>
           {[
             'People buy coins and send gifts on Reels, Live and in chats.',
-            'You keep 70% of a gift. The other 30% is the app fee.',
-            'Gift coins cannot be withdrawn as cash today.',
-            'Creator payouts are not available yet.',
+            'Reel creators receive 70% of each gift value; Esogram keeps 30%.',
+            'Earnings are held for 7 days before they become withdrawable.',
+            'Connect a verified Stripe account to withdraw. Stripe sends bank payouts on the connected account schedule.',
           ].map((line) => (
             <View key={line} style={styles.helpLine}>
               <View style={[styles.dot, { backgroundColor: theme.accent }]} />
