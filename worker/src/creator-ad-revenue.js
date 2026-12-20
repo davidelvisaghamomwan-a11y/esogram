@@ -55,12 +55,22 @@ export async function ingestCreatorAdRevenue(request, env) {
   const occurredAt = String(body?.occurred_at || '').trim();
   const reportReference = String(body?.report_reference || '').trim();
 
+  let currencyValid = false;
+  try {
+    new Intl.NumberFormat('en', { style: 'currency', currency: currency.toUpperCase() }).format(0);
+    currencyValid = true;
+  } catch {
+    currencyValid = false;
+  }
   if (!eventId || eventId.length > 200 || !creatorId || creatorId.length > 200 ||
-      !/^[a-z0-9_-]{2,40}$/.test(provider) || !/^[a-z]{3}$/.test(currency) ||
+      !/^[a-z0-9_-]{2,40}$/.test(provider) || !/^[a-z]{3}$/.test(currency) || !currencyValid ||
       !Number.isSafeInteger(amount) || amount <= 0 || amount > 1000000000 ||
       body?.finalized !== true || !Number.isFinite(Date.parse(occurredAt)) || !reportReference) {
-    return json({ error: { code: 'invalid_revenue_event', message: 'A finalized, valid provider revenue event is required.' } }, 400);
+    return json({ error: { code: 'invalid_revenue_event', message: 'A finalized report with a valid ISO currency and amount is required.' } }, 400);
   }
+
+  const creator = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(creatorId).first();
+  if (!creator) return json({ error: { code: 'unknown_creator', message: 'The revenue report references an unknown creator.' } }, 404);
 
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS creator_ad_revenue_events (
     event_id TEXT PRIMARY KEY,
