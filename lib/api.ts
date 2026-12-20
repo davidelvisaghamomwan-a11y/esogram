@@ -1535,7 +1535,7 @@ export async function withdrawCreatorEarnings(): Promise<{
   fx_rate?: number;
   message?: string;
 }> {
-  return apiRequest('/api/creator/payouts/withdraw', { method: 'POST', body: JSON.stringify({}) });
+  return apiRequest<{ status: 'transferred' | 'pending'; payout_id: string; stripe_transfer_id?: string; amount_usd_cents?: number; transfer_amount?: number; currency?: string; fx_rate?: number; message?: string }>('/api/creator/payouts/withdraw', { method: 'POST', body: JSON.stringify({}) });
 }
 
 export async function fetchCreatorPayoutStatus(): Promise<CreatorPayoutStatus> {
