@@ -60,8 +60,8 @@ Never put a Worker secret in the app: the bundle is public.
 | Key | Turns on | Without it |
 | --- | --- | --- |
 | `FIREBASE_PROJECT_ID` | Checks every Firebase ID token | **Every signed-in call fails.** This one is required. |
-| `STRIPE_SECRET_KEY` | Coin checkout, advertiser checkout, creator payouts | Checkout answers `503`; no payment can start |
-| `STRIPE_WEBHOOK_SECRET` | Verifies Stripe callbacks | The webhook refuses the call |
+| `STRIPE_SECRET_KEY` | Stripe Checkout and Connect transfers; accepts `sk_test_`/`rk_test_` for testing or `sk_live_`/`rk_live_` for production | Checkout and creator transfers answer `503` |
+| `STRIPE_WEBHOOK_SECRET` | Verifies Stripe callbacks; use the matching test/live webhook signing secret | The webhook refuses the call |
 | `STRIPE_PREMIUM_MONTHLY_PRICE_ID` | Stripe recurring Price ID for monthly Esogram Premium |
 | `STRIPE_PREMIUM_YEARLY_PRICE_ID` | Stripe recurring Price ID for yearly Esogram Premium |
 | `SIGHTENGINE_API_USER` | AI safety scan of new photos, videos, posters and stories | Scan is off; content publishes unscanned |
