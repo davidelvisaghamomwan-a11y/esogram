@@ -83,11 +83,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       },
       {
         key: 'saved-login',
-        title: 'Saved login info',
-        subtitle: 'Keep the login and biometrics on this device',
+        title: 'Saved login and biometrics',
+        subtitle: 'Face ID, fingerprint and saved login on this device',
         icon: 'save-outline',
         path: '/settings/security',
-        keywords: 'password save device autofill biometric',
+        keywords: 'password save device autofill biometric face id fingerprint',
       },
       {
         key: 'connected-accounts',
@@ -156,20 +156,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         keywords: 'push likes comments follow email sound badge quiet',
       },
       {
-        key: 'email-notifications',
-        title: 'Email notifications',
+        key: 'emails-from-esogram',
+        title: 'Emails from Esogram',
         subtitle: 'Security alerts, product updates and tips',
         icon: 'mail-outline',
-        path: '/settings/security',
+        path: '/settings/emails',
         keywords: 'email alerts security updates tips',
-      },
-      {
-        key: 'dm-notifications',
-        title: 'DM notifications',
-        subtitle: 'Direct messages, requests and receipts',
-        icon: 'chatbubble-ellipses-outline',
-        path: '/settings/messages',
-        keywords: 'direct messages requests receipts dm',
       },
       {
         key: 'time-spent',
@@ -316,6 +308,22 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         keywords: 'dark mode appearance light',
       },
       {
+        key: 'filters',
+        title: 'Filters and effects',
+        subtitle: 'Photo filters, presets and your own looks',
+        icon: 'color-filter-outline',
+        path: '/filters',
+        keywords: 'filters photo filters presets effects looks',
+      },
+      {
+        key: 'giphy',
+        title: 'GIFs',
+        subtitle: 'Trending, stickers and your GIPHY favorites',
+        icon: 'images-outline',
+        path: '/giphy',
+        keywords: 'gif gifs giphy stickers favorites',
+      },
+      {
         key: 'data',
         title: 'Download your data',
         subtitle: 'Get a copy of your photos and activity',
@@ -352,6 +360,14 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         path: '/settings/insights',
         keywords: 'analytics stats reach engagement',
       },
+      {
+        key: 'ad-center',
+        title: 'Ad center',
+        subtitle: 'Coins, rewarded ads, ad settings and earnings',
+        icon: 'megaphone-outline',
+        path: '/ads',
+        keywords: 'ads ad center coins rewarded earnings ad settings',
+      },
     ],
   },
   {
@@ -366,11 +382,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       },
       {
         key: 'safety',
-        title: 'Safety Center',
-        subtitle: 'Blocked lists, hidden words and who can reach you',
+        title: 'Sensitive content and messages',
+        subtitle: 'Content limits and who can message you',
         icon: 'shield-outline',
         path: '/settings/safety',
-        keywords: 'safety blocked restricted muted hidden words sensitive content tags mentions messages',
+        keywords: 'safety sensitive content who can message you',
       },
       {
         key: 'appeals',
@@ -382,9 +398,10 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       },
       {
         key: 'privacy-center',
-        title: 'Privacy Center',
+        title: 'Privacy Policy',
+        subtitle: 'How Esogram handles your data',
         icon: 'shield-checkmark-outline',
-        url: 'https://esogram.com/privacy-policy',
+        path: '/privacy-policy',
         keywords: 'policy data privacy center',
       },
       {
@@ -459,7 +476,7 @@ export function resolveSettingsPath(path: string, username: string): string {
 /** Flattens the menu for the search screen. */
 export function allSettingsLinks(): SettingsLink[] {
   return [...SETTINGS_GROUPS.flatMap((group) => group.rows), ...ACCOUNT_LINKS].filter(
-    (row) => row.key !== 'logout'
+    (row) => row.key !== 'logout' && Boolean(row.path || row.url)
   );
 }
 
@@ -576,9 +593,9 @@ export const HELP_TOPICS = [
 ];
 
 export const ABOUT_LINKS = [
-  { key: 'privacy', title: 'Privacy Policy', url: 'https://esogram.com/privacy-policy' },
-  { key: 'terms', title: 'Terms of Use', url: 'https://esogram.com/help/terms' },
-  { key: 'cookies', title: 'Cookies Policy', url: 'https://esogram.com/privacy-policy' },
+  { key: 'privacy', title: 'Privacy Policy', path: '/privacy-policy' },
+  { key: 'terms', title: 'Terms of Use', path: '/help/terms' },
+  { key: 'guidelines', title: 'Community Guidelines', path: '/help/guidelines' },
 ];
 
 export const ACCOUNT_STATUS_CHECKS = [

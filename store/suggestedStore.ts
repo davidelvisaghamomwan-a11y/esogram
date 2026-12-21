@@ -32,6 +32,7 @@ import { usePrivateStore } from '@/store/privateStore';
 import { useProfileStore } from '@/store/profileStore';
 import { followRemote } from '@/lib/followApi';
 import { isApiConfigured } from '@/lib/config';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 
 const STORAGE_KEY = 'instaclone.suggested.v1';
 const DAY_MS = 86_400_000;
@@ -210,6 +211,11 @@ export const useSuggestedStore = create<SuggestedState>((set, get) => ({
     } catch {
       // A broken record keeps the defaults.
     }
+    const remote = await loadRemoteSettings();
+    const savedPreferences = remote?.suggestedPreferences;
+    if (savedPreferences && typeof savedPreferences === 'object') {
+      preferences = { ...DEFAULT_SUGGESTED_PREFERENCES, ...(savedPreferences as Partial<SuggestedPreferences>) };
+    }
     ensureSuggestedProfileUsers();
     set({
       dismissedAt,
@@ -353,6 +359,7 @@ export const useSuggestedStore = create<SuggestedState>((set, get) => ({
     const preferences = { ...get().preferences, [key]: value };
     set({ preferences });
     save(get());
+    void saveSetting('suggestedPreferences', preferences).catch(() => {});
     haptic();
   },
 

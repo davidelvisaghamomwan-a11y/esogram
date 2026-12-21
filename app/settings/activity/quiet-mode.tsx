@@ -97,7 +97,7 @@ export default function QuietModeScreen() {
 
       <SettingsNote
         icon="moon-outline"
-        text="Quiet mode is stored on this device. The auto-reply is sent by the DM composer when a message arrives during the schedule."
+        text="Quiet mode is saved with your account and follows you to every device. The auto-reply is sent by the DM composer when a message arrives during the schedule."
       />
     </SettingsScreen>
   );

@@ -1,10 +1,9 @@
 /**
  * Safety API calls.
  *
- * The Worker has no safety routes yet, so every call tolerates a 404/405 and
- * reports `offline`. The store still changes on the device: it is the source of
- * truth until the routes land. Endpoints are listed in
- * docs/api-contract.md → "Safety".
+ * Safety preferences are stored on the account through the generic settings
+ * route (PATCH /api/settings/:key), so the same choice follows the user on
+ * every device. Reports and block calls use their own Worker routes.
  */
 import { ApiError, apiRequest } from '@/lib/api';
 import type { ReportReasonId, ReportType, SafetyAudience, SensitiveLevel } from '@/lib/mockSafety';
@@ -80,13 +79,13 @@ export function submitProblemReport(input: {
   });
 }
 
-/** PATCH /settings/safety — one Safety Center choice. */
+/** PATCH /api/settings/:key — one safety preference, saved in D1. */
 export function saveSafetySetting(
   key: 'sensitiveContent' | 'messagesFrom' | 'tagsFrom' | 'mentionsFrom' | 'hideOffensiveComments' | 'hiddenWords',
   value: SensitiveLevel | SafetyAudience | boolean | string[]
 ): Promise<RemoteResult> {
-  return send('/settings/safety', {
+  return send(`/api/settings/${encodeURIComponent(key)}`, {
     method: 'PATCH',
-    body: JSON.stringify({ key, value }),
+    body: JSON.stringify({ value }),
   });
 }

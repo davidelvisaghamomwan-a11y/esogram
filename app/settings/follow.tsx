@@ -1,10 +1,11 @@
 /**
- * Follow settings — /settings/follow
+ * Follow and followers — /settings/follow
  *
  * Deep link: esogram://settings/follow
  *
- * Three switches and the three sub-lists people need while managing follows:
- * blocked accounts, close friends and muted accounts.
+ * Choices that belong to follow lists. Blocked, Close friends, Muted accounts
+ * and Suggested accounts each have their own row in Settings and activity, so
+ * they are not repeated here.
  */
 import { StyleSheet, View } from 'react-native';
 import {
@@ -20,8 +21,6 @@ import { useTheme } from '@/lib/theme';
 import { useFollowStore } from '@/store/followStore';
 import { useProfileStore } from '@/store/profileStore';
 import { usePrivateStore } from '@/store/privateStore';
-import { useSettingsStore } from '@/store/settingsStore';
-import { useNotificationStore } from '@/store/notificationStore';
 import { go } from '@/utils/navigation';
 
 export default function FollowSettingsScreen() {
@@ -29,9 +28,6 @@ export default function FollowSettingsScreen() {
   const me = useProfileStore((state) => state.me);
   const account = useProfileStore((state) => state.users[state.me]);
   const requested = usePrivateStore((state) => state.requested);
-  const incoming = usePrivateStore((state) => state.followRequests);
-  const closeFriends = useSettingsStore((state) => state.closeFriends);
-  const muted = useNotificationStore((state) => state.mutedUsers);
   const preferences = useFollowStore((state) => state.preferences);
   const setPreference = useFollowStore((state) => state.setPreference);
   const { notice, show } = useNotice();
@@ -65,43 +61,6 @@ export default function FollowSettingsScreen() {
           disabled={!privateAccount}
         />
         <SettingsRow
-          title="Follow requests"
-          subtitle="People waiting for your answer"
-          icon="mail-unread-outline"
-          value={`${incoming.length}`}
-          onPress={() => go('/notifications/follow-requests')}
-        />
-        <SettingsRow
-          title="Edit profile privacy"
-          subtitle="Switch between a public and private account"
-          icon="lock-closed-outline"
-          onPress={() => go('/settings/privacy')}
-        />
-      </SettingsGroup>
-
-      <SectionHeader title="Your lists" />
-      <SettingsGroup>
-        <SettingsRow
-          title="Blocked"
-          subtitle="They cannot find you, and both follows are removed"
-          icon="ban-outline"
-          onPress={() => go('/settings/blocked')}
-        />
-        <SettingsRow
-          title="Close friends"
-          subtitle="The smaller list for stories"
-          icon="star-outline"
-          value={`${closeFriends.length}`}
-          onPress={() => go('/settings/close-friends')}
-        />
-        <SettingsRow
-          title="Muted accounts"
-          subtitle="Their posts stay out of your feed"
-          icon="notifications-off-outline"
-          value={`${muted.length}`}
-          onPress={() => go('/settings/muted')}
-        />
-        <SettingsRow
           title="Following categories"
           subtitle="Least interacted, most shown and close friends"
           icon="options-outline"
@@ -111,12 +70,6 @@ export default function FollowSettingsScreen() {
 
       <SectionHeader title="On the followers list" />
       <SettingsGroup footer="These choices only change labels and suggestions. They never hide a follow by themselves.">
-        <SettingsRow
-          title="Suggested accounts"
-          subtitle="Feed, profile, contacts and location"
-          icon="sparkles-outline"
-          onPress={() => go('/settings/suggested')}
-        />
         <SettingsToggleRow
           title="Show suggested people"
           subtitle="Show people you may know under a follower list"
