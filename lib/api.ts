@@ -740,6 +740,12 @@ export type UserProfile = FeedUser & {
   isFollowing: boolean;
   isMe: boolean;
   email?: string | null;
+  phone?: string | null;
+  /** Private ISO date of birth, YYYY-MM-DD. */
+  birthday?: string | null;
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
+  verifiedEmail?: string | null;
   /** Chosen in Edit profile; null when the account never set one. */
   gender?: string | null;
   pronouns?: string | null;
@@ -832,6 +838,11 @@ type UserRow = {
   is_private?: number | boolean | null;
   is_verified?: number | boolean | null;
   email?: string | null;
+  phone?: string | null;
+  birthday?: string | null;
+  email_verified?: number | boolean | null;
+  phone_verified?: number | boolean | null;
+  verified_email?: string | null;
   location?: string | null;
   gender?: string | null;
   pronouns?: string | null;
@@ -897,6 +908,11 @@ function mapProfile(row: UserRow): UserProfile {
     isMe: Boolean(row.is_me),
     isVerified: Boolean(row.is_verified),
     email: row.email ?? null,
+    phone: row.phone ?? null,
+    birthday: row.birthday ?? null,
+    emailVerified: Boolean(row.email_verified),
+    phoneVerified: Boolean(row.phone_verified),
+    verifiedEmail: row.verified_email ?? null,
     location: row.location ?? null,
     gender: row.gender ?? null,
     pronouns: row.pronouns ?? null,

@@ -259,7 +259,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       linkAlready: 'That old account is linked to another sign-in. Sign in with the method you used before, or with its email and password.',
       twoFactorNotice:
         'Two-factor authentication is on. Enter the 6-digit code from your authenticator app, or one spare code.',
-      twoFactorPlaceholder: '123456',
+      twoFactorPlaceholder: 'Code',
       twoFactorSubmit: 'Confirm code',
       twoFactorBack: 'Back to log in',
       linkEmailMismatch: 'That username does not use this email address.',
@@ -398,7 +398,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       bio: 'Bio',
       bioPlaceholder: 'Tell people about yourself',
       website: 'Website',
-      websitePlaceholder: 'https://example.com',
+      websitePlaceholder: 'https://',
     },
     comments: {
       title: 'Comments',
@@ -460,7 +460,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       linkAlready: 'Esa cuenta antigua ya está vinculada a otro acceso. Entra con el método que usaste antes, o con su correo y contraseña.',
       twoFactorNotice:
         'La verificación en dos pasos está activada. Escribe el código de 6 dígitos de tu app de autenticación, o un código de repuesto.',
-      twoFactorPlaceholder: '123456',
+      twoFactorPlaceholder: 'Code',
       twoFactorSubmit: 'Confirmar código',
       twoFactorBack: 'Volver al inicio de sesión',
       linkEmailMismatch: 'Ese usuario no usa este correo electrónico.',
@@ -661,7 +661,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       linkAlready: "Cet ancien compte est déjà lié à une autre connexion. Connecte-toi avec la méthode utilisée avant, ou avec son e-mail et son mot de passe.",
       twoFactorNotice:
         'La validation en deux étapes est activée. Saisis le code à 6 chiffres de ton application, ou un code de secours.',
-      twoFactorPlaceholder: '123456',
+      twoFactorPlaceholder: 'Code',
       twoFactorSubmit: 'Confirmer le code',
       twoFactorBack: 'Retour à la connexion',
       linkEmailMismatch: "Ce nom d'utilisateur n'utilise pas cette adresse e-mail.",
@@ -862,7 +862,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       linkAlready: 'Dieses alte Konto ist schon mit einer anderen Anmeldung verknüpft. Melde dich mit der früheren Methode an, oder mit E-Mail und Passwort.',
       twoFactorNotice:
         'Zwei-Faktor-Authentifizierung ist an. Gib den 6-stelligen Code aus deiner App ein, oder einen Ersatzcode.',
-      twoFactorPlaceholder: '123456',
+      twoFactorPlaceholder: 'Code',
       twoFactorSubmit: 'Code bestätigen',
       twoFactorBack: 'Zurück zur Anmeldung',
       linkEmailMismatch: 'Dieser Benutzername nutzt diese E-Mail-Adresse nicht.',

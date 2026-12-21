@@ -90,7 +90,7 @@ export function DownloadDataSheet({
             onChangeText={setEmail}
             autoCapitalize="none"
             keyboardType="email-address"
-            placeholder="you@example.com"
+            placeholder="Email"
             placeholderTextColor={SUSPENDED.muted}
             style={styles.input}
             editable={!busy}

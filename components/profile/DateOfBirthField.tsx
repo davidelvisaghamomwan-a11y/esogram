@@ -42,8 +42,6 @@ export function DateOfBirthField({
               }
               keyboardType="number-pad"
               maxLength={box.max}
-              placeholder={box.label}
-              placeholderTextColor={theme.textMuted}
               accessibilityLabel={box.label}
               style={[
                 styles.input,

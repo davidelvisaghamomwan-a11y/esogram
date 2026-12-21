@@ -21,7 +21,7 @@ import { goBack } from '@/utils/navigation';
 export default function BrowserLocationScreen() {
   const theme = useTheme();
   const params = useLocalSearchParams<{ site?: string }>();
-  const site = typeof params.site === 'string' && params.site ? params.site : 'maps.example.com';
+  const site = typeof params.site === 'string' && params.site ? params.site : 'esogram.app';
   const [answer, setAnswer] = useState<'allow' | 'block' | null>(null);
 
   return (

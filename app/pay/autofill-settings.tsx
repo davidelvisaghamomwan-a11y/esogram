@@ -73,7 +73,7 @@ export default function AutofillSettingsScreen() {
         <Button
           label="Manage saved info"
           variant="secondary"
-          onPress={() => go('/settings/account/personal-details')}
+          onPress={() => go('/profile/edit-profile')}
           fullWidth
         />
 

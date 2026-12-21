@@ -86,13 +86,6 @@ const SEARCH_EXTRAS: SettingsLink[] = [
     keywords: 'disable temporarily hide',
   },
   {
-    key: 'personal-details',
-    title: 'Personal details',
-    icon: 'card-outline',
-    path: '/settings/account/personal-details',
-    keywords: 'email phone birthday gender age verify',
-  },
-  {
     key: 'change-password',
     title: 'Change password',
     icon: 'key-outline',

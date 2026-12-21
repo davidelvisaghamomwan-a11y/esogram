@@ -176,9 +176,9 @@ export default function SettingsMainScreen() {
         <View style={{ marginTop: 14 }}>
           <SettingsGroup>
             <Pressable
-              onPress={() => go('/settings/account/personal-details')}
+              onPress={() => go(`/profile/${encodeURIComponent(me)}/edit`)}
               accessibilityRole="button"
-              accessibilityLabel="Personal details"
+              accessibilityLabel="Edit profile and personal details"
               style={({ pressed }) => [
                 styles.accountRow,
                 { backgroundColor: pressed ? palette.pressed : palette.row },

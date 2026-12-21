@@ -141,7 +141,7 @@ export default function AddCardScreen() {
           <View style={styles.half}>
             <TextField
               label="Phone"
-              placeholder="+1 555 010 0182"
+              placeholder="Phone"
               value={form.phone}
               onChangeText={(value) => set('phone', value)}
               keyboardType="phone-pad"
@@ -208,7 +208,7 @@ export default function AddCardScreen() {
               <View style={styles.half}>
                 <TextField
                   label="ZIP"
-                  placeholder="94105"
+                  placeholder="Postal code"
                   value={form.zip}
                   onChangeText={(value) => set('zip', value)}
                   keyboardType="number-pad"
