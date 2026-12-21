@@ -43,27 +43,27 @@ assert.match(editor, /musicRow: \{[^}]*borderBottomWidth: StyleSheet\.hairlineWi
 assert.match(editor, /musicList: \{ flex: 1 \}/, 'list scrolls inside the sheet');
 
 /* Playing or chosen row: red title, equalizer bars and red artwork border. */
-assert.match(editor, /const active = playing \|\| chosen;/, 'playing and selected rows both show active style');
+assert.match(editor, /const active = music\?\.id === track\.id;/, 'playing and selected rows both show active style');
 assert.match(editor, /\{active \? <PlayingBars color=\{EDITOR_PINK\} \/> : null\}/, 'equalizer bars appear before the active title');
 assert.match(editor, /musicArtworkPlaying: \{ borderWidth: 2\.5, borderColor: EDITOR_PINK \}/, 'active artwork has a red/pink border');
-assert.match(editor, /onPress=\{\(\) => \{ if \(playing\) chooseSound\(track\); else void togglePreview\(track\); \}\}/, 'first tap previews; second tap selects');
-assert.match(editor, /accessibilityLabel=\{`Use \$\{track\.title\}`\}[\s\S]*?onPress=\{\(\) => chooseSound\(track\)\}/, 'check button selects the previewing song');
+assert.match(editor, /onPress=\{\(\) => applySound\(track\)\}/, 'one tap selects and previews');
+assert.match(editor, /accessibilityLabel=\{`Use \$\{track\.title\}`\}[\s\S]*?onPress=\{closeSounds\}/, 'check button selects the previewing song');
 
 /* Fixed white footer: black Sound and Volume icons/labels, list pads under it. */
 const footer = slice(editor, '<View style={styles.musicFooter}>', 'accessibilityLabel="Volume"');
 assert.equal((footer.match(/<Pressable/g) || []).length, 2, 'footer has only Sound and Volume');
-assert.match(footer, /accessibilityLabel=\{originalSoundMuted \? 'Unmute original sound' : 'Mute original sound'\}[\s\S]*?onPress=\{toggleOriginalMuted\}/, 'Sound mutes and unmutes the original sound');
-assert.match(footer, /name=\{originalSoundMuted \? 'music-off' : 'music-note'\}[\s\S]*?size=\{27\}[\s\S]*?color=\{SOLID_BLACK\}/, 'Sound icon is black');
+assert.match(footer, /accessibilityLabel=\{addedSoundMuted \? 'Unmute added sound' : 'Mute added sound'\}[\s\S]*?onPress=\{toggleMusicMuted\}/, 'Sound controls added sound only');
+assert.match(footer, /name=\{addedSoundMuted \? 'music-off' : 'music-note'\}[\s\S]*?size=\{27\}[\s\S]*?color=\{SOLID_BLACK\}/, 'Sound icon is black');
 assert.match(footer, /<Text style=\{styles\.musicFooterLabel\}>Sound<\/Text>/, 'left footer label is Sound');
 assert.ok(!footer.includes('Sound on') && !footer.includes('Sound off'), 'red Sound on/off text is removed');
 assert.match(editor, /<Ionicons name="volume-high-outline" size=\{26\} color=\{SOLID_BLACK\} \/>/, 'Volume icon is black');
 assert.match(editor, /<Text style=\{styles\.musicFooterLabel\}>Volume<\/Text>/, 'right footer label is Volume');
-assert.match(editor, /musicFooter: \{ position: 'absolute', left: 0, right: 0, bottom: 0,[^}]*backgroundColor: SOLID_WHITE/, 'footer is fixed at the bottom on white');
-assert.match(editor, /musicListContent: \{ paddingBottom: 88 \+ inset\.bottom \}/, 'last row scrolls clear of the footer');
+assert.match(editor, /musicFooter: \{ flexShrink: 0,[^}]*backgroundColor: SOLID_WHITE/, 'footer is fixed at the bottom on white');
+assert.match(editor, /musicListContent: \{ paddingBottom: 8 \}/, 'last row scrolls clear of the footer');
 
 /* Editor controls hide while the sheet is open. */
-assert.match(editor, /const storyFooterVisible = step === 'edit' && !drawing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;/, 'dock and timeline hide while the sheet is open');
-assert.match(editor, /\{!drawing && step === 'edit' && !soundOpen \? \(/, 'top bar hides while the sheet is open');
+assert.match(editor, /const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;/, 'dock and timeline hide while the sheet is open');
+assert.match(editor, /\{!drawing && !textEditing && step === 'edit' && !soundOpen \? \(/, 'top bar hides while the sheet is open');
 assert.match(editor, /\{step === 'edit' && !drawing && !textEditing && !soundOpen \? \(/, 'side tools hide while the sheet is open');
 
 /* Search, Favorites, Recent and Hot use live data; Hot ranks by real use count. */
@@ -71,7 +71,7 @@ assert.match(editor, /if \(searchOpen\) return fetchGlobalTracks\(query\);/, 'se
 assert.match(editor, /if \(soundTab === 'favorites'\) return favoriteTracks;/, 'Favorites shows bookmarked tracks');
 assert.match(editor, /if \(soundTab === 'recent'\) return recentTracks;/, 'Recent shows used tracks');
 assert.match(editor, /if \(soundTab === 'hot'\) return \[\.\.\.soundRows\]\.sort\(\(left, right\) => \(right\.postsCount \?\? 0\) - \(left\.postsCount \?\? 0\)\);/, 'Hot sorts by post count');
-assert.match(editor, /\(soundOpen && soundView === 'list'\) \|\|/, 'the chosen song keeps playing behind the song list');
+assert.match(editor, /soundOpen \|\| musicTrimAudition/, 'the chosen song keeps playing behind the song list');
 
 /* Worker returns real post counts and falls back to the artist avatar for missing art. */
 assert.match(worker, /async function withMusicPostCounts\(env, tracks\)/, 'Worker adds real post counts');
