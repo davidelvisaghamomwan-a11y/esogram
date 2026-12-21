@@ -11,8 +11,8 @@ import type {
 } from '../types/create';
 
 /** The tabs of the filter sheet. */
-export type FilterTab = 'Portrait' | 'Landscape' | 'Food' | 'Life' | 'Retro' | 'Limit';
-export const FILTER_TABS: FilterTab[] = ['Portrait', 'Landscape', 'Food', 'Life', 'Retro', 'Limit'];
+export type FilterTab = 'Portrait' | 'Landscape' | 'Food' | 'Life' | 'Retro' | 'Limit' | 'B&W';
+export const FILTER_TABS: FilterTab[] = ['Portrait', 'Landscape', 'Food', 'Life', 'Retro', 'Limit', 'B&W'];
 
 export type FilterPresetDef = {
   name: FilterName;
@@ -40,16 +40,16 @@ export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: 'Normal', label: 'None', tint: 'transparent', opacity: 0, brightness: 1, contrast: 1, saturation: 1, warmth: 0, fade: 0 },
   { name: 'Clarendon', label: 'Pure', tint: '#DCEBFF', opacity: 0.28, brightness: 1.1, contrast: 1.12, saturation: 1.15, warmth: 4, fade: 0, tab: 'Landscape' },
   { name: 'Juno', label: 'Sunrise', tint: '#FF7C6E', opacity: 0.42, brightness: 1.1, contrast: 1.1, saturation: 1.35, warmth: 30, fade: 4, tab: 'Portrait' },
-  { name: 'Lark', label: 'Hawaii', tint: '#3FD0B8', opacity: 0.4, brightness: 1.12, contrast: 1.12, saturation: 1.3, warmth: 8, fade: 0, tab: 'Landscape' },
+  { name: 'Lark', label: 'Hawaii', tint: '#A020F0', opacity: 0.5, brightness: 1.04, contrast: 1.18, saturation: 1.5, warmth: 6, fade: 0, tab: 'Landscape' },
   { name: 'Moon', label: 'Mirage', tint: '#9A8CFF', opacity: 0.42, brightness: 1.05, contrast: 1.15, saturation: 1.2, warmth: -15, fade: 0, tab: 'Limit' },
   { name: 'Gingham', label: 'Bookstore', tint: '#0F6E7A', opacity: 0.44, brightness: 0.96, contrast: 1.35, saturation: 1.35, warmth: -14, fade: 0, tab: 'Portrait' },
   { name: 'Valencia', label: 'Quality', tint: '#FFC988', opacity: 0.3, brightness: 1.05, contrast: 1.35, saturation: 1.3, warmth: 8, fade: 0, tab: 'Food' },
-  { name: 'Saudade', label: 'Saudade', tint: '#2F5BFF', opacity: 0.45, brightness: 1, contrast: 1.25, saturation: 1.4, warmth: -20, fade: 0, isNew: true, tab: 'Landscape' },
-  { name: 'Cafuné', label: 'Cafuné', tint: '#FF9A57', opacity: 0.42, brightness: 1.08, contrast: 1.12, saturation: 1.35, warmth: 25, fade: 0, isNew: true, tab: 'Portrait' },
+  { name: 'Saudade', label: 'Saudade', tint: '#2F5BFF', opacity: 0.45, brightness: 1, contrast: 1.25, saturation: 1.4, warmth: -20, fade: 0, isNew: true, tab: 'Limit' },
+  { name: 'Cafuné', label: 'Cafuné', tint: '#FF9A57', opacity: 0.42, brightness: 1.08, contrast: 1.12, saturation: 1.35, warmth: 25, fade: 0, isNew: true, tab: 'Limit' },
   { name: 'Borogodó', label: 'Borogodó', tint: '#FF3D9A', opacity: 0.42, brightness: 1.06, contrast: 1.18, saturation: 1.45, warmth: 10, fade: 0, isNew: true, tab: 'Limit' },
-  { name: 'Paris', label: 'Paris', tint: '#FF8FB8', opacity: 0.4, brightness: 1.1, contrast: 1.08, saturation: 1.25, warmth: 6, fade: 0, tab: 'Portrait' },
-  { name: 'Los Angeles', label: 'Los Angeles', tint: '#FFB347', opacity: 0.42, brightness: 1.1, contrast: 1.15, saturation: 1.3, warmth: 22, fade: 0, tab: 'Food' },
-  { name: 'Oslo', label: 'Oslo', tint: '#5AA9FF', opacity: 0.42, brightness: 1.06, contrast: 1.16, saturation: 1.2, warmth: -18, fade: 0, tab: 'Landscape' },
+  { name: 'Paris', label: 'Paris', tint: '#FF8FB8', opacity: 0.4, brightness: 1.1, contrast: 1.08, saturation: 1.25, warmth: 6, fade: 0, tab: 'Limit' },
+  { name: 'Los Angeles', label: 'Los Angeles', tint: '#FFB347', opacity: 0.42, brightness: 1.1, contrast: 1.15, saturation: 1.3, warmth: 22, fade: 0, tab: 'Limit' },
+  { name: 'Oslo', label: 'Oslo', tint: '#5AA9FF', opacity: 0.42, brightness: 1.06, contrast: 1.16, saturation: 1.2, warmth: -18, fade: 0, tab: 'Limit' },
   { name: 'Bright', label: 'Bright', tint: '#FFD9A8', opacity: 0.32, brightness: 1.18, contrast: 1.06, saturation: 1.18, warmth: 22, fade: 0, tab: 'Portrait' },
   { name: 'Sunset', label: 'Sunset', tint: '#FF7A5C', opacity: 0.42, brightness: 1.08, contrast: 1.12, saturation: 1.4, warmth: 35, fade: 6, tab: 'Portrait' },
   { name: 'Clean', label: 'Clean', tint: '#B8E2FF', opacity: 0.34, brightness: 1.12, contrast: 1.12, saturation: 1.1, warmth: -18, fade: 4, tab: 'Portrait' },
@@ -75,6 +75,14 @@ export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: 'Cool', label: 'Cool', tint: '#5AB0FF', opacity: 0.38, brightness: 1.04, contrast: 1.1, saturation: 1.15, warmth: -20, fade: 0, tab: 'Life' },
   { name: 'Fade', label: 'Fade', tint: '#EDE6DC', opacity: 0.3, brightness: 1.1, contrast: 0.82, saturation: 0.9, warmth: 0, fade: 22, tab: 'Life' },
   { name: 'Enhance', label: 'Enhance', tint: 'transparent', opacity: 0, brightness: 1.02, contrast: 1.38, saturation: 1.4, warmth: 4, fade: 0, tab: 'Life' },
+  { name: 'Vacation', label: 'Vacation', tint: '#EDE0D4', opacity: 0.32, brightness: 1.1, contrast: 0.85, saturation: 0.85, warmth: 8, fade: 22, tab: 'Retro' },
+  { name: 'California', label: 'California', tint: '#0F9B7A', opacity: 0.42, brightness: 1.02, contrast: 1.15, saturation: 1.3, warmth: -10, fade: 0, tab: 'Retro' },
+  { name: 'Kodak', label: 'Kodak', tint: '#E8A04C', opacity: 0.38, brightness: 1.08, contrast: 1.12, saturation: 1.25, warmth: 24, fade: 4, tab: 'Retro' },
+  { name: 'Cinefilm', label: 'Cinefilm', tint: '#0B4F5A', opacity: 0.44, brightness: 0.88, contrast: 1.3, saturation: 1.15, warmth: -14, fade: 0, tab: 'Retro' },
+  { name: 'Fuji', label: 'Fuji', tint: '#0A4FD8', opacity: 0.48, brightness: 1.02, contrast: 1.25, saturation: 1.7, warmth: -18, fade: 0, tab: 'Retro' },
+  { name: '1940s', label: '1940s', tint: '#5F8A8A', opacity: 0.38, brightness: 1.02, contrast: 1.05, saturation: 0.55, warmth: -6, fade: 10, tab: 'Retro' },
+  { name: 'Stormy', label: 'Stormy', tint: '#4A4F55', opacity: 0.42, brightness: 0.86, contrast: 1.18, saturation: 0.35, warmth: 0, fade: 0, tab: 'Retro' },
+  { name: 'Teal', label: 'Teal', tint: '#2E8A8A', opacity: 0.4, brightness: 1, contrast: 1.12, saturation: 1.15, warmth: -8, fade: 4, tab: 'Retro' },
 ];
 
 /** The filter row groups, in order. A vertical line follows each group. */
@@ -93,8 +101,12 @@ export const FILTER_SECTIONS: { tab: FilterTab | 'Trending'; names: FilterName[]
     tab: 'Life',
     names: ['Gingham', 'Cafes', 'Mocha', 'Afternoon', 'Vintage', 'Sakura', 'Cool', 'Fade', 'Enhance'],
   },
-  { tab: 'Retro', names: ['Saudade', 'Oslo', 'Lark', 'Paris', 'Los Angeles', 'Cafuné'] },
-  { tab: 'Limit', names: ['Moon', 'Borogodó'] },
+  {
+    tab: 'Retro',
+    names: ['Vacation', 'Lark', 'California', 'Kodak', 'Cinefilm', 'Fuji', '1940s', 'Stormy', 'Teal'],
+  },
+  { tab: 'Limit', names: ['Saudade', 'Oslo', 'Paris', 'Los Angeles', 'Cafuné', 'Moon', 'Borogodó'] },
+  { tab: 'B&W', names: ['Solo'] },
 ];
 
 /** The tone curve of a filter at part strength: 0 is untouched, 100 is the full look. */
