@@ -72,6 +72,7 @@ assert.deepEqual(first.items[0], {
   id: 'a',
   thumbUrl: 'https://local.test/media/a-thumb.jpg',
   type: 'image',
+  carousel: false,
   duration: null,
 });
 assert.ok(first.nextCursor);
@@ -80,6 +81,7 @@ assert.deepEqual(second.items, [{
   id: 'b',
   thumbUrl: 'https://local.test/media/b.jpg',
   type: 'video',
+  carousel: false,
   duration: 4200,
 }]);
 assert.equal(second.nextCursor, null);
@@ -133,8 +135,18 @@ const aiPage = await (await getUserPosts(new Request('https://local.test/api/use
 assert.equal(aiPage.items.length, 1);
 assert.equal(aiPage.items[0].id, 'ai-post');
 assert.equal(aiPage.items[0].type, 'image');
+assert.equal(aiPage.items[0].carousel, true, 'AI photo carousel shows the carousel mark in Grid');
+assert.equal(aiPage.items[0].duration, null, 'AI Grid photo has no duration');
 assert.equal(aiPage.items[0].thumbUrl, 'https://local.test/api/ai/character-media/post/ai-post/0');
 assert.equal(aiPage.nextCursor, null);
+db.prepare("INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, media_metadata, created_at) VALUES ('ai-reel','character','AI reel','clip.mp4','[]','video','{\"duration_ms\":13000}','2026-01-04')").run();
+await getUser(new Request('https://local.test/api/users/nova'), env, { username: 'nova' });
+const aiPhotos = await (await getUserPosts(new Request('https://local.test/api/users/nova/posts?tab=posts'), env, { username: 'nova' })).json();
+const aiReels = await (await getUserPosts(new Request('https://local.test/api/users/nova/posts?tab=reels'), env, { username: 'nova' })).json();
+assert.ok(aiPhotos.items.some(row => row.id === 'ai-post') && !aiPhotos.items.some(row => row.id === 'ai-reel'), 'AI photos stay in Grid');
+assert.ok(aiReels.items.some(row => row.id === 'ai-reel') && !aiReels.items.some(row => row.id === 'ai-post'), 'AI videos stay in Reels only');
+assert.equal(aiReels.items.find(row => row.id === 'ai-reel').duration, 13000, 'AI Reel keeps its duration');
+assert.equal(aiPhotos.items.find(row => row.id === 'ai-post').duration, null);
 // Full post details stay available lazily for the viewer, including carousel slides.
 const fullAiPost = await postPayload(new Request('https://local.test/api/posts/ai-post'), env, 'ai-post', 'owner');
 assert.deepEqual(fullAiPost.carousel.map(({ image_url }) => image_url), [1, 2, 3, 4].map(
@@ -153,10 +165,27 @@ for (const [username, userId, photo] of [['creator','owner','a'], ['nova','chara
   const photos = await grid('posts');
   const reels = await grid('reels');
   assert.ok(photos.some(row => row.id === photo));
-  assert.ok(photos.every(row => row.type === 'image' && row.id !== mixed));
-  assert.ok(reels.some(row => row.id === mixed));
-  assert.ok(reels.every(row => row.type === 'video'));
-  console.log(username, JSON.stringify({ posts: photos.map(p => p.id), reels: reels.map(p => p.id) }));
+  assert.ok(photos.every(row => row.type === 'image' && row.duration === null), 'Grid has photos only and no duration label');
+  const mixedTile = photos.find(row => row.id === mixed);
+  assert.ok(mixedTile, 'mixed carousel stays in Grid');
+  assert.equal(mixedTile.carousel, true, 'mixed carousel shows the carousel mark in Grid');
+  assert.ok(!reels.some(row => row.id === mixed), 'mixed carousel does not appear in Reels');
+  assert.ok(reels.every(row => row.type === 'video' && row.id !== photo), 'Reels has videos only and no photos');
+
+  // The same mixed media published as a Reel lives in Reels only.
+  const reelPost = userId + '-mixed-reel';
+  db.prepare("INSERT INTO posts (id,user_id,image_key,media_type,post_kind,created_at) VALUES (?,?, 'first.jpg','image','reel','2026-02-02')").run(reelPost,userId);
+  db.prepare("INSERT INTO post_media (post_id,position,image_key,media_type) VALUES (?,1,'clip.mp4','video')").run(reelPost);
+  const photosAfterReel = await grid('posts');
+  const reelsAfterReel = await grid('reels');
+  assert.ok(!photosAfterReel.some(row => row.id === reelPost), 'mixed posted as Reel stays out of Grid');
+  const reelTile = reelsAfterReel.find(row => row.id === reelPost);
+  assert.ok(reelTile, 'mixed posted as Reel appears in Reels');
+  assert.equal(reelTile.type, 'video');
+  assert.ok(reelsAfterReel.every(row => row.type === 'video'));
+  const overlap = photosAfterReel.filter(row => reelsAfterReel.some(reel => reel.id === row.id));
+  assert.deepEqual(overlap, [], 'no item appears in both tabs');
+  console.log(username, JSON.stringify({ posts: photosAfterReel.map(p => p.id), reels: reelsAfterReel.map(p => p.id) }));
 }
 
 db.exec(`INSERT INTO post_tags (id,post_id,user_id,tagged_by,status,created_at)

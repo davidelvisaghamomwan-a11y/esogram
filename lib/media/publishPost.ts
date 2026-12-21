@@ -52,6 +52,8 @@ export type PublishPostInput = {
   settings?: CreateSettings;
   /** Editor settings saved with the post (filter, drawing, cover text). */
   editorData?: Record<string, unknown> | null;
+  /** Server profile kind. Reels keep mixed media in Reels only; posts stay in Grid. */
+  postKind?: 'post' | 'reel';
   publishKey?: string;
   signal?: AbortSignal;
   onProgress?: (value: number, label: string) => void;
@@ -181,6 +183,7 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       videoVolume: input.videoVolume ?? 1,
       musicVolume: input.musicVolume ?? 1,
       musicMuted: input.musicMuted ?? false,
+      postKind: input.postKind ?? 'post',
       editorData: input.editorData ?? null,
       publishKey: input.publishKey,
       audience: AUDIENCE_VALUE[audience],

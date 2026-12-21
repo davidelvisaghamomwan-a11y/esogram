@@ -756,7 +756,11 @@ export type ProfileMetadata = {
 export type ProfileGridItem = {
   id: string;
   thumbUrl: string;
+  /** Server classification: image = Grid photo tile, video = Reel tile. */
   type: 'image' | 'video';
+  /** True for a post with more than one slide (mixed carousels live in Grid). */
+  carousel?: boolean;
+  /** Reels only. Grid tiles never show a duration. */
   duration: number | null;
 };
 
@@ -826,6 +830,7 @@ type ProfileGridRow = {
   thumbUrl?: string | null;
   thumb_url?: string | null;
   type?: string | null;
+  carousel?: boolean | number | null;
   duration?: number | null;
   image_key?: string | null;
   image_url?: string | null;
@@ -974,7 +979,7 @@ export async function fetchProfileGridPage(
       items: posts.map((post) => {
         const thumb = profileGridThumbnail(post);
         const thumbUrl = typeof thumb === 'string' ? thumb : (thumb && typeof thumb === 'object' ? thumb.uri ?? '' : '');
-        return { id: post.id, thumbUrl, type: post.media.some((slide) => slide.type === 'video') ? 'video' : 'image', duration: null };
+        return { id: post.id, thumbUrl, type: post.media.some((slide) => slide.type === 'video') && !post.media.some((slide) => slide.type === 'image') ? 'video' : 'image', carousel: post.media.length > 1, duration: null };
       }),
       nextCursor: null,
     };
@@ -984,6 +989,7 @@ export async function fetchProfileGridPage(
     id: String(item.id ?? ''),
     thumbUrl: String(item.thumbUrl ?? item.thumb_url ?? item.image_url ?? item.poster_url ?? mediaUrl(item.image_key ?? '') ?? ''),
     type: (item.type ?? item.media_type) === 'video' ? 'video' : 'image',
+    carousel: Boolean(item.carousel),
     duration: item.duration === null || item.duration === undefined ? null : Number(item.duration),
   })).filter((item) => item.id);
   if (!rawItems.length && Array.isArray(data.posts)) {
@@ -991,7 +997,7 @@ export async function fetchProfileGridPage(
     for (const post of posts) {
       const thumb = profileGridThumbnail(post);
       const thumbUrl = typeof thumb === 'string' ? thumb : (thumb && typeof thumb === 'object' ? thumb.uri ?? '' : '');
-      items.push({ id: post.id, thumbUrl, type: post.media.some((slide) => slide.type === 'video') ? 'video' : 'image', duration: null });
+      items.push({ id: post.id, thumbUrl, type: post.media.some((slide) => slide.type === 'video') && !post.media.some((slide) => slide.type === 'image') ? 'video' : 'image', carousel: post.media.length > 1, duration: null });
     }
   }
   return {
@@ -1286,6 +1292,8 @@ export type NewPostInput = {
   hideFromFeed?: boolean;
   /** A reel with `allowDownloads` false hides the Download button for viewers. */
   allowDownloads?: boolean;
+  /** Server profile kind: Reel even when the editor mixed photos and video. */
+  postKind?: 'post' | 'reel';
   /**
    * Editor settings the post was made with (filter, strokes, cover text, overlays).
    * Stored as JSON on the post and returned with it. See docs/api-contract.md.
@@ -1372,6 +1380,7 @@ export async function createPost(
       audience: input.audience ?? 'EVERYONE',
       hide_from_feed: input.hideFromFeed ?? false,
       allow_downloads: input.allowDownloads ?? true,
+      post_kind: input.postKind === 'reel' ? 'reel' : 'post',
       editor_data: input.editorData ?? null,
       publish_key: input.publishKey,
       // Extra slides of a carousel post, in the order they were picked.

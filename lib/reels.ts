@@ -528,6 +528,7 @@ export function reelFromFeedPost(post: FeedPost): Reel | null {
     audio_music_volume: post.audio?.musicVolume, audio_music_muted: post.audio?.musicMuted, created_at: post.createdAt, likes: post.likes,
     comments: post.comments.length, liked_by_me: Number(post.likedByMe),
     saved_by_me: Number(post.savedByMe), sensitive: post.sensitive,
+    views: post.views ?? 0,
     allow_downloads: post.allowDownloads === false ? 0 : 1,
     tagged_users: (post.taggedUsers ?? []).map((username, index) => ({
       username,

@@ -106,6 +106,11 @@ import { fonts2026 } from '@/src/theme/fonts2026';
 // Fast profile: 12 slim tiles per page, with the next page prefetched ahead.
 const GRID_PAGE_SIZE = PROFILE_GRID_LIMIT;
 
+/** Server media types are photo/video/reel; only photo belongs in Grid. */
+function sliderIsPhoto(type: string | undefined): boolean {
+  return type !== 'video' && type !== 'reel';
+}
+
 /** A bundled asset, a number or a remote object; the grid only needs a URL. */
 function sourceUri(source: unknown): string {
   if (typeof source === 'string') return source;
@@ -455,6 +460,7 @@ export function ProfileScreen() {
         views: reel.views ?? 0,
         createdAt: reel.createdAt,
         image: sourceUri(reel.poster),
+        duration: Math.max(1, Math.round(reel.duration ?? 15)) * 1000,
       }));
     const seen = new Set(fromServer.map((reel) => reel.id));
     const fromDevice = reels
@@ -464,6 +470,7 @@ export function ProfileScreen() {
         views: reel.views ?? 0,
         createdAt: reel.createdAt,
         image: sourceUri(reel.image),
+        duration: 15_000,
       }));
     return [...fromServer, ...fromDevice].sort(
       (left, right) =>
@@ -867,18 +874,22 @@ export function ProfileScreen() {
     const hidden = new Set([...hiddenFeedIds, ...pendingDeletions]);
     const seen = new Set<string>();
     const result: GridItem[] = [];
+    // Grid is photo-only. Pure videos and reels never enter it. A mixed
+    // carousel has at least one photo, so it stays in Grid with its mark.
+    const hasPhoto = (slides: { type?: string }[] | undefined) =>
+      !slides?.length || slides.some((slide) => sliderIsPhoto(slide.type));
     const add = (item: GridItem) => {
       if (item.video || !item.id || seen.has(item.id) || hidden.has(item.id)) return;
       seen.add(item.id);
       result.push(item);
     };
-    if (publishedPost && !slimGridItems.some((item) => item.id === publishedPost.id)) {
+    if (publishedPost && hasPhoto(publishedPost.media) && !slimGridItems.some((item) => item.id === publishedPost.id)) {
       add({
         key: `post-${publishedPost.id}`,
         id: publishedPost.id,
         type: 'post',
         carousel: publishedPost.media.length > 1,
-        video: publishedPost.media.some((slide) => slide.type === 'video'),
+        video: false,
         sensitive: publishedPost.sensitive,
         image: profileGridThumbnail(publishedPost),
       });
@@ -888,22 +899,21 @@ export function ProfileScreen() {
         key: `post-${item.id}`,
         id: item.id,
         type: 'post',
-        carousel: false,
-        video: item.type === 'video',
-        duration: item.duration,
+        carousel: item.carousel === true,
+        video: false,
         image: item.thumbUrl,
       });
     }
     if (isMe) {
       for (const post of myPosts) {
-        if (seen.has(post.id) || hidden.has(post.id)) continue;
+        if (seen.has(post.id) || hidden.has(post.id) || !hasPhoto(post.media)) continue;
         const mapped = mapProfilePost(post);
         add({
           key: `post-${post.id}`,
           id: post.id,
           type: 'post',
           carousel: (post.media?.length ?? 1) > 1,
-          video: post.media?.some((slide) => slide.type === 'video'),
+          video: false,
           image: post.media?.length ? profileGridThumbnail(mapped) : post.image,
         });
       }
@@ -920,6 +930,7 @@ export function ProfileScreen() {
           type: 'reel' as const,
           image: reel.image,
           views: reel.views,
+          duration: reel.duration,
           username: account.username,
           createdAt: reel.createdAt,
         }))
@@ -940,12 +951,12 @@ export function ProfileScreen() {
         ? 'Loading reels…'
         : profileReelsError
           ? 'Could not load reels. Try again later.'
-          : 'No reels yet.'
+          : 'No reels yet'
       : tab === 'tagged'
-        ? 'No tagged posts yet.'
+        ? 'No tagged posts yet'
         : profileQuery.isError || gridQuery.isError
-          ? 'Could not load posts. Try again later.'
-          : 'No posts yet.';
+          ? 'Could not load photos. Try again later.'
+          : 'No photos yet';
   const visibleGridItems = tab === 'posts' ? availableGridItems : availableGridItems.slice(0, visibleGridCount);
 
   const loadNextGridPage = () => {

@@ -1832,6 +1832,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           musicMuted,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
+          postKind: state.createType === 'reel' ? 'reel' : 'post',
           editorData,
           publishKey,
           signal: controller.signal,

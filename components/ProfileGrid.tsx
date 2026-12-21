@@ -182,6 +182,11 @@ export function ProfileGrid({
               <View style={styles.reelPlayCircle}>
                 <Ionicons name="play" size={19} color="#FFFFFF" />
               </View>
+              {formatDuration(item.duration) ? (
+                <View style={styles.carouselBadge}>
+                  <Text style={styles.durationBadge}>{formatDuration(item.duration)}</Text>
+                </View>
+              ) : null}
               <View style={styles.reelMeta}>
                 <View style={styles.reelViews}>
                   <Ionicons name="play" size={12} color="#FFFFFF" />
@@ -192,14 +197,9 @@ export function ProfileGrid({
                 </Text>
               </View>
             </>
-          ) : null}
-          {!tagged && (item.carousel || item.video) ? (
+          ) : item.carousel ? (
             <View style={styles.carouselBadge}>
-              {item.video && formatDuration(item.duration) ? (
-                <Text style={styles.durationBadge}>{formatDuration(item.duration)}</Text>
-              ) : (
-                <Ionicons name={item.carousel ? "copy-outline" : "videocam"} size={14} color="#FFFFFF" />
-              )}
+              <Ionicons name="copy-outline" size={14} color="#FFFFFF" />
             </View>
           ) : null}
         </TouchableOpacity>

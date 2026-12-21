@@ -55,6 +55,7 @@ const { loadProfileReels } = load('lib/media/profileReels.ts', {
   assert.equal(pages[1][0].id, 'old-video');
   assert.equal(pages[1][0].sensitive, true);
   assert.equal(pages[1][0].poster, 'https://example.test/poster');
+  assert.equal(pages[1][0].duration, 15, 'Reel tile keeps its server duration in seconds');
   calls = [];
   detailCalls = [];
   await loadProfileReels('alice', () => false, () => { throw new Error('stale profile was updated'); });

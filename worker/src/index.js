@@ -399,6 +399,13 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE posts ADD COLUMN music_muted INTEGER NOT NULL DEFAULT 0');
   // Phase 2 editor data saved with the post: drawing, filter, cover text and later edits.
   await addColumn('ALTER TABLE posts ADD COLUMN editor_data TEXT');
+  // Server-side profile classification: 'photo' (photos and mixed carousels)
+  // or 'reel' (videos and anything posted as a Reel). Grid and Reels never mix.
+  await addColumn("ALTER TABLE posts ADD COLUMN post_kind TEXT NOT NULL DEFAULT ''");
+  await run(env, `UPDATE posts SET post_kind = CASE
+    WHEN media_type = 'video' AND NOT EXISTS (SELECT 1 FROM post_media m WHERE m.post_id = posts.id AND m.media_type = 'image') THEN 'reel'
+    ELSE 'photo' END
+    WHERE COALESCE(post_kind, '') = ''`).catch(() => {});
   await addColumn("ALTER TABLE posts ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'");
   await addColumn("ALTER TABLE stories ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'");
   // Smart Media Engine: the extra copies the app uploads beside the main file
@@ -2542,7 +2549,7 @@ function profileGridThumbUrl(request, env, row) {
 // An AI profile keeps its posts in the character table. Copy them into the
 // normal posts table so the same grid, counters, viewer and comments work.
 async function mirrorAiCharacterPosts(env, characterId) {
-  const aiPosts = await all(env, 'SELECT id, character_id, body, media_key, media_keys, media_type, poster_key, created_at FROM ai_character_posts WHERE character_id = ?', characterId);
+  const aiPosts = await all(env, 'SELECT id, character_id, body, media_key, media_keys, media_type, poster_key, media_metadata, created_at FROM ai_character_posts WHERE character_id = ?', characterId);
   for (const post of aiPosts) {
     let keys = [];
     if (post.media_keys) {
@@ -2553,9 +2560,19 @@ async function mirrorAiCharacterPosts(env, characterId) {
     }
     if (!keys.length && post.media_key) keys = [post.media_key];
     if (!keys.length) continue;
-    await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    post.id, post.character_id, keys[0], post.poster_key ?? null, post.media_type === 'video' ? 'video' : 'image', post.body || null, post.created_at);
+    const mediaType = post.media_type === 'video' ? 'video' : 'image';
+    let durationMs = null;
+    if (post.media_metadata) {
+      try {
+        const metadata = typeof post.media_metadata === 'string' ? JSON.parse(post.media_metadata) : post.media_metadata;
+        const raw = Number(metadata?.duration_ms ?? metadata?.durationMs);
+        if (Number.isFinite(raw) && raw > 0) durationMs = Math.round(raw);
+      } catch { /* Older imports have no media metadata. */ }
+    }
+    await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, post_kind, duration_ms, caption, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    post.id, post.character_id, keys[0], post.poster_key ?? null, mediaType, mediaType === 'video' ? 'reel' : 'photo', durationMs, post.body || null, post.created_at);
+    await run(env, "UPDATE posts SET post_kind = ? WHERE id = ? AND COALESCE(post_kind, '') = ''", mediaType === 'video' ? 'reel' : 'photo', post.id);
   }
 }
 
@@ -2586,12 +2603,21 @@ async function getUserPosts(request, env, params) {
       : null;
     if (!following) return json({ items: [], nextCursor: null });
   }
-  // A video on any slide puts the entire post in Reels. Filter before
-  // applying the cursor limit so photo pages cannot be starved by videos.
+  // Server classification from the stored media_type and slides.
+  //   photo = photos and mixed carousels (Grid only, with a carousel mark)
+  //   reel  = videos, and any post published as a Reel (Reels only)
+  // A post is never returned by both tabs. Filter before the cursor limit so
+  // one tab cannot be starved by the other.
   const video = "(p.media_type='video' OR EXISTS (SELECT 1 FROM post_media m WHERE m.post_id=p.id AND m.media_type='video'))";
+  const photo = "(p.media_type<>'video' OR EXISTS (SELECT 1 FROM post_media m WHERE m.post_id=p.id AND m.media_type='image'))";
+  const explicitReel = "(p.post_kind='reel')";
+  const isReel = `((${explicitReel} AND ${video}) OR (${video} AND NOT ${photo}))`;
+  const isPhoto = `(NOT ${explicitReel} AND ${photo})`;
+  const slideCount = "(SELECT COUNT(*) FROM post_media m WHERE m.post_id=p.id)";
+  const carousel = `(((p.media_type<>'video') + ${slideCount}) > 1 OR COALESCE((SELECT CASE WHEN json_valid(ai.media_keys) THEN json_array_length(ai.media_keys) ELSE 1 END FROM ai_character_posts ai WHERE ai.id=p.id), 1) > 1)`;
   const tab = url.searchParams.get('tab');
-  const filter = tab === 'reels' ? ` AND ${video}` : tab === 'posts' ? ` AND p.media_type='image' AND NOT ${video}` : '';
-  const gridColumns = `p.id, CASE WHEN ${video} THEN 'video' ELSE p.media_type END AS media_type, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at`;
+  const filter = tab === 'reels' ? ` AND ${isReel}` : tab === 'posts' ? ` AND ${isPhoto}` : '';
+  const gridColumns = `p.id, CASE WHEN ${isReel} THEN 'video' ELSE 'image' END AS media_type, ${carousel} AS carousel, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at`;
   // (created_at DESC, id DESC) matches idx_posts_user_created_id and keeps
   // two posts with one timestamp from being skipped between pages.
   const rows = cursor?.createdAt && cursor?.id
@@ -2617,7 +2643,11 @@ async function getUserPosts(request, env, params) {
         ? `${originOf(request)}/api/ai/character-media/${post.media_type === 'video' && post.poster_key ? 'poster' : 'post'}/${encodeURIComponent(post.id)}${post.media_type === 'video' && post.poster_key ? '' : '/0'}`
         : profileGridThumbUrl(request, env, post),
       type: post.media_type === 'video' ? 'video' : 'image',
-      duration: post.duration_ms === null || post.duration_ms === undefined ? null : Number(post.duration_ms),
+      carousel: Boolean(Number(post.carousel)),
+      // Grid tiles never carry a duration label. Reels carry their length.
+      duration: tab === 'posts' || post.media_type !== 'video' || post.duration_ms === null || post.duration_ms === undefined
+        ? null
+        : Number(post.duration_ms),
     })),
     nextCursor: hasMore && last ? encodeCursor(last.created_at, last.id) : null,
   });
@@ -3315,6 +3345,12 @@ async function createPost(request, env) {
     }
     return { key, poster, thumb, preview, type: slide.media_type === 'video' ? 'video' : 'image' };
   }));
+  const requestedPostKind = body.post_kind === 'reel' ? 'reel' : (body.post_kind === 'post' || body.post_kind === 'photo') ? 'photo' : '';
+  const hasVideo = mediaType === 'video' || slides.some((slide) => slide.type === 'video');
+  const hasPhoto = mediaType !== 'video' || slides.some((slide) => slide.type === 'image');
+  // An explicit Reel publish stays in Reels even with mixed slides. Otherwise
+  // pure videos are Reels and photos/mixed carousels are Grid photo posts.
+  const postKind = requestedPostKind || (hasVideo && !hasPhoto ? 'reel' : 'photo');
   const rawMedia = body.media_metadata && typeof body.media_metadata === 'object' ? body.media_metadata : null;
   const safeNumber = (value, max) => {
     const number = Number(value);
@@ -3417,13 +3453,13 @@ async function createPost(request, env) {
       )
     : null;
   const cover = env.DB.prepare(
-    `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, original_key, media_type,
+    `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, original_key, media_type, post_kind,
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
                         audio_start_at, audio_duration, video_volume, music_volume, music_muted,
                         created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads, editor_data)
-     VALUES (${new Array(39).fill('?').join(',')})`,
+     VALUES (${new Array(40).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -3434,6 +3470,7 @@ async function createPost(request, env) {
     lowKey || null,
     originalKey,
     mediaType,
+    postKind,
     mediaMetadata?.mimeType ?? null,
     mediaMetadata?.originalBytes ?? null,
     mediaMetadata?.optimizedBytes ?? null,

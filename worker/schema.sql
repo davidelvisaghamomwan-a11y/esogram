@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS posts (
   low_key TEXT,
   original_key TEXT,
   media_type TEXT NOT NULL DEFAULT 'image',
+  -- Server profile classification: 'photo' (photos and mixed carousels) or 'reel'.
+  post_kind TEXT NOT NULL DEFAULT '',
   -- What the device measured and what it did to the file.
   mime_type TEXT,
   original_bytes INTEGER,

@@ -26,6 +26,9 @@ export async function loadProfileReels(
       if (!isCurrent()) return;
       const reel = post ? reelFromFeedPost(post) : null;
       if (reel && !ids.has(reel.id)) {
+        if (typeof item.duration === 'number' && item.duration > 0) {
+          reel.duration = Math.max(1, Math.round(item.duration / 1000));
+        }
         ids.add(reel.id);
         reels.push(reel);
       }

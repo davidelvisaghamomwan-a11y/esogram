@@ -19,7 +19,7 @@ const TABS: {
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
 }[] = [
-  { key: 'posts', label: 'Posts', icon: 'grid-outline' },
+  { key: 'posts', label: 'Photos', icon: 'grid-outline' },
   { key: 'reels', label: 'Reels', icon: 'film-outline' },
   { key: 'tagged', label: 'Tagged', icon: 'person-circle-outline' },
 ];

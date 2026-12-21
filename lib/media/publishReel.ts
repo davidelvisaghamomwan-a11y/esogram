@@ -163,6 +163,7 @@ export async function publishVideoReel(input: {
     audience: input.audience,
     hideFromFeed: input.hideFromFeed,
     allowDownloads: input.allowDownloads,
+    postKind: 'reel',
     editorData: input.editorData ?? null,
     publishKey: input.publishKey,
     videoVolume: input.videoVolume ?? 1,

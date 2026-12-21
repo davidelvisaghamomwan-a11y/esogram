@@ -134,6 +134,8 @@ export type FeedPost = {
   gifts?: number;
   /** False hides the Download action on a reel. */
   allowDownloads?: boolean;
+  /** Play count for a reel, when the server row carries it. */
+  views?: number;
 };
 
 /** The editor's notes behind a story: what it shows and where it came from. */
@@ -252,6 +254,7 @@ export type PostRow = {
   sensitive?: boolean;
   /** 0 hides the Download action on a reel; missing means allowed. */
   allow_downloads?: number | boolean | null;
+  view_count?: number | null;
   /** Reel tag positions, show time and movement keyframes from the Worker. */
   tagged_users?: { username: string; x: number; y: number; time?: number; track?: { t: number; x: number; y: number }[] }[];
 };
@@ -351,9 +354,13 @@ export function feedPostFromRow(row: PostRow): FeedPost {
       isVerified: Boolean(row.is_verified),
       isAi: Boolean(row.is_ai),
     },
+    ...(row.view_count === undefined || row.view_count === null ? null : { views: Number(row.view_count) }),
     // Text-only character posts have no media; stored slides form a carousel.
     media: row.media_type === 'text' ? [] : [
-      { id: `${row.id}-media-0`, type, url, thumbnail, lowUrl: row.low_url || mediaUrl(row.low_key) || undefined, width, height },
+      { id: `${row.id}-media-0`, type, url, thumbnail, lowUrl: row.low_url || mediaUrl(row.low_key) || undefined, width, height,
+        ...(type === 'video' && typeof row.media?.duration_ms === 'number' && row.media.duration_ms > 0
+          ? { duration: row.media.duration_ms / 1000 }
+          : null) },
       ...(Array.isArray(row.carousel) ? row.carousel : []).filter((slide) => slide && typeof slide === 'object').map((slide, index) => {
         const slideType: PostMediaKind = slide.media_type === 'video' ? 'video' : 'image';
         const slidePoster = slide.poster_url || mediaUrl(slide.poster_key) || undefined;
