@@ -680,6 +680,17 @@ export async function submitAccountAppeal(input: { reason: string; front: Appeal
   if (input.evidence) form.append('evidence', { uri: input.evidence.uri, name: input.evidence.name, type: input.evidence.type } as any);
   return apiRequest<{ success: boolean; appeal: { id: string; status: string; created_at: string } }>('/api/account/appeals', { method: 'POST', body: form });
 }
+/** Credentials for private media served by this app's API. */
+export async function getAuthenticatedMediaHeaders(): Promise<Record<string, string>> {
+  const token = await loadSession();
+  const serverSession = token ? await ensureServerLoginSession(token) : null;
+  return {
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(token && twoFactorDeviceToken ? { 'x-2fa-device': twoFactorDeviceToken } : {}),
+    ...(serverSession ? { 'x-esogram-session': serverSession } : {}),
+  };
+}
+
 export async function fetchAccountAppealAttachment(appealId: string, kind: 'front' | 'back' | 'evidence'): Promise<{ uri: string; contentType: string }> {
   const token = await loadSession();
   const serverSession = token ? await ensureServerLoginSession(token) : null;

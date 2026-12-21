@@ -60,6 +60,17 @@ export type AiCharacterEntry = {
   /** The comments the other characters left on this post. */
   replies?: AiCharacterReply[]; reply_count?: number;
 };
+export type AiPostFolder = { letter: string; character_count: number; post_count: number };
+export type AiPostFolderCharacter = Pick<ManagedAiCharacter, 'id' | 'name' | 'handle' | 'active' | 'avatar_url'> & {
+  letter: string; post_count: number; last_post_at: string | null;
+};
+export type AiPostFilter = 'all' | 'photos' | 'videos' | 'scheduled' | 'paused';
+export type AiManagedPost = Pick<AiCharacterEntry, 'id' | 'character_id' | 'author_name' | 'body' | 'created_at' | 'media_type'> & {
+  character_active: number; scheduled_at: string | null;
+  thumbnail_path: string | null; duration_ms: number | null;
+};
+export type AiManagedPostDetail = Omit<AiManagedPost, 'thumbnail_path' | 'duration_ms'> & { media_paths: string[] };
+export type AiManagedPostPage = { character: AiPostFolderCharacter | null; posts: AiManagedPost[]; next: string | null };
 export type ScheduledAiPost = {
   id: string; character_id: string; author_name: string; body: string; media_type: 'image' | 'video';
   media_count: number; scheduled_at: string; created_at: string; character_active: number;
@@ -119,6 +130,15 @@ export const aiCharacters = {
     return { character, posts: (page.posts ?? []).filter((post) => post.media_url || post.media_urls?.length) };
   },
   manage: () => apiRequest<{ characters: ManagedAiCharacter[]; is_admin?: boolean }>(adminPath),
+  postFolders: () => apiRequest<{ folders: AiPostFolder[] }>('/api/admin/ai-character-post-folders'),
+  postFolderCharacters: (query: { letter: string } | { q: string }) =>
+    apiRequest<{ characters: AiPostFolderCharacter[] }>(`/api/admin/ai-character-post-folders?${new URLSearchParams(query)}`),
+  managedPosts: (character: string, filter: AiPostFilter, before?: string) =>
+    apiRequest<AiManagedPostPage>(`${adminPosts}?${new URLSearchParams({ character, filter, ...(before ? { before } : {}) })}`),
+  managedPost: (id: string, scheduled: boolean) =>
+    apiRequest<{ post: AiManagedPostDetail }>(`${adminPosts}/${scheduled ? 'scheduled' : 'published'}/${encodeURIComponent(id)}`),
+  editManagedPost: (id: string, body: string, scheduledAt?: string) =>
+    write(`${adminPosts}/${scheduledAt ? 'scheduled' : 'published'}/${encodeURIComponent(id)}`, 'PATCH', { body, scheduledAt }),
   posts: (character?: string, before?: string) => apiRequest<{ posts: AiCharacterEntry[]; next: string | null }>(
     `${publicPosts}?character=${encodeURIComponent(character ?? '')}&before=${encodeURIComponent(before ?? '')}`
   ),
@@ -156,6 +176,7 @@ export const aiCharacters = {
   /** Check the connected profile now and import its new public posts. */
   syncInstagram: (character: string) =>
     write<InstagramSyncResult>(`${adminPath}/${encodeURIComponent(character)}/instagram/sync`, 'POST', {}, 180000),
+  rename: (character: string, name: string) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { name }),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
   highlightFolders: () => apiRequest<{ characters: HighlightAdminCharacter[]; removed_pre_2026: number }>(`${adminPath}/highlights`),
   checkHighlights: (character: string) =>

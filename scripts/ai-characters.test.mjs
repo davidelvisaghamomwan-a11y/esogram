@@ -90,7 +90,33 @@ async function dispatch(request) {
     return json({ error: { code: error.code, message: error.message } }, error.status);
   }
 }
+function seedPostFolders() {
+  const when = '2026-12-11T09:00:00.000Z';
+  const add = db.prepare('INSERT INTO ai_characters (id, handle, name, bio, avatar_key, active, created_at) VALUES (?,?,?,?,?,?,?)');
+  for (const [id, handle, name, active] of [
+    ['folder-aasiya', 'aasiya', 'Aasiya Saran', 1], ['folder-aarav', 'aarav', 'Aarav Kumar', 1],
+    ['folder-maya', 'maya-johnson', 'Maya Johnson', 0], ['folder-number', 'seven', '7 Seven', 1],
+    ['folder-bruno', 'bruno', 'Bruno Lima', 1], ['folder-ananya', 'ananya', 'Ananya Roy', 1],
+  ]) add.run(id, handle, name, '', 'fixture/folder-avatar.png', active, when);
+  const thumb = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/fWQAAAAASUVORK5CYII=', 'base64');
+  objects.set('fixture/folder-avatar.png', { bytes: thumb, type: 'image/png' });
+  objects.set('fixture/thumb.png', { bytes: thumb, type: 'image/png' });
+  objects.set('fixture/video.mp4', { bytes: Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112]), type: 'video/mp4' });
+  const insert = db.prepare(`INSERT INTO ai_character_posts
+    (id, character_id, body, media_key, media_type, thumb_key, media_metadata, created_at) VALUES (?,?,?,?,?,?,?,?)`);
+  for (let i = 1; i <= 142; i++) {
+    const video = i % 4 === 0;
+    insert.run(`folder-post-${String(i).padStart(3, '0')}`, 'folder-aasiya', `Aasiya post ${i}`,
+      video ? 'fixture/video.mp4' : 'fixture/full.png', video ? 'video' : 'image',
+      'fixture/thumb.png', video ? '{"duration_ms":42000}' : null, when);
+  }
+  insert.run('folder-paused', 'folder-maya', 'Paused post', 'fixture/full.png', 'image', 'fixture/thumb.png', null, when);
+  db.prepare(`INSERT INTO ai_character_scheduled_posts
+    (id, character_id, body, media_key, media_type, thumb_key, created_at, scheduled_at) VALUES (?,?,?,?,?,?,?,?)`)
+    .run('folder-scheduled', 'folder-aasiya', 'Scheduled post', 'fixture/full.png', 'image', 'fixture/thumb.png', when, '2030-12-12T00:00:00.000Z');
+}
 if (preview) {
+  seedPostFolders();
   const server = createServer(async (req, res) => {
     const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET,POST,DELETE,PATCH,OPTIONS' };
     if (req.method === 'OPTIONS') { res.writeHead(204, headers).end(); return; }
@@ -622,5 +648,59 @@ if (preview) {
     delete env.SERPAPI_API_KEY;
     delete env.APIFY_TOKEN;
   }
+  seedPostFolders();
+  const folders = 'admin/ai-character-post-folders';
+  const byLetter = async () => (await call('GET', `${folders}?letter=A`)).characters;
+  assert.equal((await call('GET', folders, undefined, false)).status, 403);
+  assert.equal((await call('GET', postPath, undefined, false)).status, 403);
+  const letterA = (await call('GET', folders)).folders.find((folder) => folder.letter === 'A');
+  assert.equal(letterA.post_count >= 142, true);
+  assert.ok((await call('GET', folders)).folders.some((folder) => folder.letter === '#'));
+  const first = await byLetter();
+  assert.ok(first.find((character) => character.id === 'folder-aasiya').last_post_at);
+  assert.deepEqual(first.filter((row) => row.id.startsWith('folder-')).map((row) => row.handle), ['aarav', 'aasiya', 'ananya']);
+  assert.equal((await call('GET', `${folders}?q=%40maya-johnson`)).characters[0].active, 0);
+  assert.equal((await call('PATCH', `${admin}/folder-aasiya`, { name: 'Ziya Saran' })).status, 200);
+  assert.equal((await call('GET', `${folders}?letter=Z`)).characters[0].post_count, 142);
+  assert.equal((await call('PATCH', `${admin}/folder-aasiya`, { name: 'Aasiya Saran' })).status, 200);
+
+  const charPosts = `${postPath}?character=folder-aasiya`;
+  let list = await call('GET', charPosts);
+  assert.equal(list.posts.length, 20);
+  assert.equal(list.posts[0].id, 'folder-post-142');
+  assert.equal((await call('GET', postPath)).posts.length, 20);
+  assert.match(list.posts[2].thumbnail_path, /\/thumb$/);
+  assert.equal(list.posts[2].duration_ms, 42000);
+  assert.ok(list.posts.every((post) => !('media_url' in post) && !('media_key' in post)));
+  const thumbPath = list.posts[2].thumbnail_path;
+  assert.equal((await dispatch(new Request(`https://example.test${thumbPath}`))).status, 403);
+  const thumbResponse = await dispatch(new Request(`https://example.test${thumbPath}`, { headers: { 'x-test-admin': 'verified' } }));
+  assert.equal(thumbResponse.status, 200);
+  assert.equal(thumbResponse.headers.get('content-type'), 'image/png');
+  const ids = [];
+  while (true) {
+    ids.push(...list.posts.map((post) => post.id));
+    if (!list.next) break;
+    list = await call('GET', `${charPosts}&before=${encodeURIComponent(list.next)}`);
+  }
+  assert.equal(ids.length, 142);
+  assert.equal(new Set(ids).size, 142);
+  assert.equal((await call('GET', `${charPosts}&filter=videos`)).posts.every((post) => post.media_type === 'video'), true);
+  assert.equal((await call('GET', `${postPath}?character=folder-maya&filter=paused`)).posts[0].id, 'folder-paused');
+  assert.equal((await call('GET', `${charPosts}&filter=scheduled`)).posts[0].id, 'folder-scheduled');
+  const edited = await call('PATCH', `${postPath}/scheduled/folder-scheduled`, { body: 'Rescheduled', scheduledAt: '2031-01-01T00:00:00.000Z' });
+  assert.equal(edited.status, 200);
+  assert.equal((await call('GET', `${postPath}/scheduled/folder-scheduled`)).post.scheduled_at, '2031-01-01T00:00:00.000Z');
+  assert.equal((await call('PATCH', `${postPath}/published/folder-post-142`, { body: 'Edited caption' })).status, 200);
+  assert.equal((await call('GET', `${postPath}/published/folder-post-142`)).post.body, 'Edited caption');
+  // A deleted page anchor remains usable because the cursor contains the sort tuple.
+  const anchor = JSON.parse((await call('GET', charPosts)).next);
+  assert.equal((await call('DELETE', `${postPath}/${anchor[1]}`)).status, 200);
+  assert.equal((await call('GET', `${charPosts}&before=${encodeURIComponent(JSON.stringify(anchor))}`)).posts[0].id, 'folder-post-122');
+  assert.equal((await byLetter()).find((character) => character.id === 'folder-aasiya').post_count, 141);
+  // Runtime migrations create these tables outside the static schema.
+  db.exec('CREATE TABLE user_blocks (blocker_id TEXT, blocked_id TEXT); CREATE TABLE user_mutes (muter_id TEXT, muted_id TEXT); CREATE TABLE post_media (post_id TEXT);');
+  assert.equal((await call('DELETE', `${admin}/folder-maya`)).status, 200);
+  assert.ok(!(await call('GET', `${folders}?q=%40maya-johnson`)).characters.length);
   console.log('AI character access, drafts, posts, replies, pause, pagination and Instagram import passed');
 }

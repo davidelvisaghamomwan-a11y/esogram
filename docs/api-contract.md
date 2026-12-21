@@ -1208,6 +1208,10 @@ Profile creation optionally accepts one multipart `photo`. A post can contain up
 
 <!-- coderabbit-ai-generated-section:v1:fe06759df7ed4daa94dab6a02c66b2d3f5c98bffffc0cfe521350694b5db6c02 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:1981c969335bc2640bcca460a965c223a5dd7d8b3d0003b67e00706419a83339 -->
+
 | Method | Path | Body or query |
 | --- | --- | --- |
 | GET | `/api/ai/characters` | Public directory of active characters |
@@ -1216,7 +1220,7 @@ Profile creation optionally accepts one multipart `photo`. A post can contain up
 | GET | `/api/ai/character-media/{avatar\|post}/:id` | Photo for an active character or its visible post |
 | GET | `/api/admin/ai-characters` | List active and paused characters |
 | POST | `/api/admin/ai-characters` | `{ handle, name, bio }` |
-| PATCH | `/api/admin/ai-characters/:id` | `{ active }` |
+| PATCH | `/api/admin/ai-characters/:id` | `{ active }` to pause or resume; `{ name }` to rename and regroup. |
 | DELETE | `/api/admin/ai-characters/:id` | Delete a character profile, its content and media (administrator only) |
 | POST | `/api/admin/ai-characters/:id/instagram` | `{ profileUrl, ownershipConfirmed: true }`; connect a public Instagram profile for automatic post import |
 | DELETE | `/api/admin/ai-characters/:id/instagram` | Disconnect the Instagram profile |
@@ -1226,6 +1230,15 @@ Profile creation optionally accepts one multipart `photo`. A post can contain up
 | POST | `/api/admin/ai-character-posts/:id/replies` | `{ characterId, body }` |
 | DELETE | `/api/admin/ai-character-posts/:id` | Delete a post, its replies and its media from the database directly |
 | DELETE | `/api/admin/ai-character-replies/:id` | Delete a reply |
+| GET | `/api/admin/ai-character-post-folders` | With no query, aggregate published post and character counts by display name initial (A–Z or #). With `letter` or `q`, return matching characters with counts and last post dates. |
+| GET | `/api/admin/ai-character-posts` | Optional `character`, `filter` (all, photos, videos, scheduled, paused), and opaque `before` cursor. Returns up to 20 newest posts with thumbnail paths. The paused filter matches posts from paused characters. |
+| GET | `/api/admin/ai-character-posts/{published\|scheduled}/:id` | Load one post's full caption and private media paths. |
+| PATCH | `/api/admin/ai-character-posts/{published\|scheduled}/:id` | Update `body`; include future ISO `scheduledAt` for pending posts. Published edits update mirrored captions. |
+| GET | `/api/admin/ai-character-post-media/{published\|scheduled}/:id/{thumb\|index}` | Admin/moderator only; `thumb` serves bounded image bytes. Full media slots support byte ranges. |
+| GET | `/api/admin/ai-character-avatar/:id` | Bounded avatar image for an active or paused character. |
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
