@@ -57,14 +57,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         keywords: 'profile link share send',
       },
       {
-        key: 'personal-details',
-        title: 'Personal details',
-        subtitle: 'Name, email, phone and birthday',
-        icon: 'card-outline',
-        path: '/settings/account/personal-details',
-        keywords: 'email phone birthday gender verify age',
-      },
-      {
         key: 'password',
         title: 'Password',
         subtitle: 'Change your password and log out other devices',

@@ -22,7 +22,6 @@ export const ACCOUNT_LINK_SCREENS = {
   'account-settings': 'settings/account',
   'account-settings/profile': 'settings/account/profile',
   'account-settings/edit-profile': 'profile/:username/edit',
-  'account-settings/personal': 'settings/account/personal-details',
   'account-settings/password': 'settings/account/password',
   'account-settings/security': 'settings/security',
   'account-settings/2fa': 'settings/security/2fa',
@@ -127,7 +126,6 @@ export function parseAccountLink(url: string | null | undefined): ParsedAccountL
 export const REQUIRED_ACCOUNT_LINKS: { label: string; url: string }[] = [
   { label: 'Account Settings', url: `${APP_SCHEME}settings/account` },
   { label: 'Edit Profile', url: `${APP_SCHEME}profile/alex_travels/edit` },
-  { label: 'Personal details', url: `${APP_SCHEME}settings/account/personal-details` },
   { label: 'Change password', url: `${APP_SCHEME}settings/account/password` },
   { label: 'Two-factor auth', url: `${APP_SCHEME}settings/security/2fa` },
   { label: 'Blocked users', url: `${APP_SCHEME}settings/blocked` },

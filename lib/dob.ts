@@ -44,7 +44,7 @@ export function ageFromISO(iso: string): number | null {
 export function dobProblem(iso: string): string | null {
   if (!iso) return 'Enter your date of birth.';
   const age = ageFromISO(iso);
-  if (age === null) return 'Enter a real date, for example 12 / 05 / 1996.';
+  if (age === null) return 'Enter a real date.';
   if (age < MIN_SIGNUP_AGE) return `You must be ${MIN_SIGNUP_AGE} or older to use Esogram.`;
   if (age > 120) return 'Enter a real date of birth.';
   return null;

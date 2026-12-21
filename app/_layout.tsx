@@ -148,7 +148,6 @@ if (Platform.OS !== 'web') NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /login                                    app/login.tsx (alias of app/index.tsx)
  *   /signup                                   app/signup.tsx (alias of app/createaccount.jsx)
  *   /settings/delete-account                  app/settings/delete-account.tsx
- *   /settings/account/personal-details        app/settings/account/personal-details.tsx
  *   /settings/account/password                app/settings/account/password.tsx
  *   /settings/account/switch                  app/settings/account/switch.tsx
  *   /settings/account/add                     app/settings/account/add.tsx
@@ -225,7 +224,6 @@ if (Platform.OS !== 'web') NativeSplash.preventAutoHideAsync().catch(() => {});
  * Account Settings (every path is a file route, cold start and warm link):
  *   esogram://settings/account             Account Center
  *   esogram://profile/alex_travels/edit    Edit Profile
- *   esogram://settings/account/personal-details
  *   esogram://settings/account/password
  *   esogram://settings/security/2fa
  *   esogram://settings/blocked

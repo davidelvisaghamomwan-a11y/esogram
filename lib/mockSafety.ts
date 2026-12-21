@@ -186,7 +186,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     title: 'Change your username',
     topic: 'Account',
     keywords: 'handle name rename profile',
-    body: 'Go to Settings, Account, then Personal details. A username can use letters, numbers, dots and underscores. It must be unique.',
+    body: 'Go to Edit profile and change your username there. A username can use letters, numbers, dots and underscores. It must be unique.',
   },
   {
     id: 'blocked-someone',

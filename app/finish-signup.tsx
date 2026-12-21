@@ -52,6 +52,7 @@ export default function FinishSignupScreen() {
   const [fullName, setFullName] = useState(typeof params.name === 'string' ? params.name : '');
   const [username, setUsername] = useState('');
   const [dob, setDob] = useState<DobParts>(partsFromISO(''));
+  const [gender, setGender] = useState('Prefer not to say');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // Free handles offered when the typed one is taken.
@@ -128,7 +129,10 @@ export default function FinishSignupScreen() {
       // The date of birth is private and lives on the account row. A failure
       // here must not strand a person whose profile now exists, so it is
       // written best effort and can be changed in Settings.
-      await saveAccountField('birthday', birthDate).catch(() => {});
+      await Promise.all([
+        saveAccountField('birthday', birthDate),
+        saveAccountField('gender', gender),
+      ]);
 
       await fetchSessionUser().catch(() => null);
       show('Profile created');
@@ -253,6 +257,30 @@ export default function FinishSignupScreen() {
           }}
           hint="Only you can see this."
         />
+
+        <SectionLabel>Gender</SectionLabel>
+        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+          {['Male', 'Female', 'Prefer not to say'].map((option) => {
+            const active = gender === option;
+            return (
+              <Pressable
+                key={option}
+                onPress={() => setGender(option)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  borderRadius: 18,
+                  borderWidth: 1,
+                  borderColor: active ? theme.text : theme.border,
+                  backgroundColor: active ? theme.text : theme.background,
+                }}>
+                <Text style={{ color: active ? theme.background : theme.text, fontWeight: '600' }}>{option}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
 
         {error ? <Text style={[styles.error, { color: theme.danger }]}>{error}</Text> : null}
 

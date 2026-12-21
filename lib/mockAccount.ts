@@ -75,8 +75,7 @@ export const ACCOUNT_CENTER_GROUPS: AccountGroup[] = [
   {
     title: 'Account',
     rows: [
-      { key: 'edit-profile', title: 'Edit profile', icon: 'person-outline', path: '/profile/:username/edit', keywords: 'name username bio links photo' },
-      { key: 'personal', title: 'Personal details', icon: 'card-outline', path: '/settings/account/personal-details', keywords: 'email phone birthday gender' },
+      { key: 'edit-profile', title: 'Edit profile', icon: 'person-outline', path: '/profile/:username/edit', keywords: 'name username bio links photo email phone birthday gender' },
       { key: 'password', title: 'Password', icon: 'key-outline', path: '/settings/account/password', keywords: 'change password forgot reset' },
       { key: 'account-status', title: 'Account status', icon: 'checkmark-circle-outline', path: '/settings/account-status', keywords: 'standing violations appeal restricted' },
       { key: 'language', title: 'Language', icon: 'language-outline', path: '/settings/language', valueKey: 'language', keywords: 'english spanish french' },
@@ -178,7 +177,7 @@ export const CATEGORY_LABELS = [
   'Artist',
 ] as const;
 
-/** Phone codes for the Personal details screen. */
+/** Phone codes for the personal details section in Edit profile. */
 export const COUNTRY_CODES = [
   { code: '+1', country: 'United States' },
   { code: '+44', country: 'United Kingdom' },

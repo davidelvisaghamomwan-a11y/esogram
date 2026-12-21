@@ -48,6 +48,7 @@ const Createaccount = () => {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [dob, setDob] = useState(partsFromISO(''));
+  const [gender, setGender] = useState('Prefer not to say');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -114,8 +115,12 @@ const Createaccount = () => {
     setBusy(true);
     try {
       await signUp(handle, password, displayName.trim(), address);
-      // The date of birth stays on the account row and is never public.
-      await saveAccountField('birthday', birthDate).catch(() => {});
+      // Email is stored by register. Date of birth and gender are private on
+      // the account row and are saved before the account leaves signup.
+      await Promise.all([
+        saveAccountField('birthday', birthDate),
+        saveAccountField('gender', gender),
+      ]);
       await useAccountDeleteStore.getState().reset();
       router.replace({ pathname: '/verify-email', params: { email: address } });
     } catch (err) {
@@ -301,6 +306,29 @@ const Createaccount = () => {
           }}
           hint="Required. Only you can see this."
         />
+        <Text style={[styles.fieldLabel, type.overline]}>Gender</Text>
+        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+          {['Male', 'Female', 'Prefer not to say'].map((option) => {
+            const active = gender === option;
+            return (
+              <Pressable
+                key={option}
+                onPress={() => setGender(option)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  borderRadius: 18,
+                  borderWidth: 1,
+                  borderColor: active ? theme.text : theme.border,
+                  backgroundColor: active ? theme.text : theme.background,
+                }}>
+                <Text style={{ color: active ? theme.background : theme.text, fontWeight: '600' }}>{option}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
         <View style={styles.passwordRow}>
           <TextInput
             placeholder={t.createAccount.passwordPlaceholder}

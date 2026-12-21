@@ -292,7 +292,6 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *   /settings                      app/settings/index.tsx
    *   /settings/account              app/settings/account.tsx
    *   /settings/account/password     app/settings/account/password.tsx
-   *   /settings/account/personal-details
    *   /settings/security/2fa         app/settings/security/2fa.tsx
    *   /settings/security/login-activity
    *   /settings/account/switch, /add, /deactivate, /delete

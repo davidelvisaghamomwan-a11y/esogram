@@ -280,7 +280,7 @@ export default function TwoFactorScreen() {
               setCode(value.replace(/\D/g, '').slice(0, 6));
               setError('');
             }}
-            placeholder="123456"
+            placeholder="Code"
             placeholderTextColor={palette.secondary}
             keyboardType="number-pad"
             maxLength={6}
@@ -385,7 +385,7 @@ export default function TwoFactorScreen() {
                   setCode(value.replace(/\D/g, '').slice(0, 6));
                   setError('');
                 }}
-                placeholder="123456"
+                placeholder="Code"
                 placeholderTextColor={palette.secondary}
                 keyboardType="number-pad"
                 maxLength={6}
@@ -458,7 +458,7 @@ export default function TwoFactorScreen() {
               <TextInput
                 value={code}
                 onChangeText={(value) => { setCode(value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
-                placeholder="123456"
+                placeholder="Code"
                 placeholderTextColor={palette.secondary}
                 keyboardType="number-pad"
                 maxLength={6}

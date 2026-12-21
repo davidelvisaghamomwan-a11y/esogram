@@ -118,7 +118,7 @@ export function newStoryLink(url: string, text: string, id?: string): StoryLink 
   const createdAt = new Date().toISOString();
   return {
     linkId: id ?? `link-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    url: url.trim() || 'https://www.example.com/summer-sale',
+    url: url.trim() || 'https://esogram.app',
     text: text.trim() || 'Visit Website',
     createdAt,
     expiresAt: new Date(Date.now() + 86_400_000).toISOString(),

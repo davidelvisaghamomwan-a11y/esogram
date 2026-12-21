@@ -844,7 +844,12 @@ async function userForClaims(claims, env) {
     // profile switching when stale or mismatched credentials are presented.
     const tokenEmail = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : '';
     const profileEmail = typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
-    if (tokenEmail && profileEmail && tokenEmail !== profileEmail) {
+    if (tokenEmail && claims.email_verified === true && (tokenEmail !== profileEmail || Number(user.email_verified ?? 0) !== 1)) {
+      // The sign-in email is verified, either from signup or after the new
+      // address was confirmed. Keep the private account email in step with it.
+      await run(env, 'UPDATE users SET email = ?, email_verified = 1, verified_email = ? WHERE id = ?', tokenEmail, tokenEmail, user.id);
+      user = { ...user, email: tokenEmail, email_verified: 1, verified_email: tokenEmail };
+    } else if (tokenEmail && profileEmail && tokenEmail !== profileEmail) {
       throw new HttpError(403, 'identity_mismatch', 'The signed-in email does not match this Esogram profile. Sign out and choose the correct account.');
     }
     return applyStaffVerification(env, user);
@@ -2484,6 +2489,11 @@ async function me(request, env) {
     user: {
       ...profile,
       email: user.email ?? null,
+      phone: user.phone ?? null,
+      birthday: user.birthday ?? null,
+      email_verified: Number(user.email_verified ?? 0),
+      phone_verified: Number(user.phone_verified ?? 0),
+      verified_email: user.verified_email ?? null,
       location: user.location ?? null,
       username_needs_change: Boolean(problem) && !staff,
     },
@@ -2545,8 +2555,17 @@ async function updateMe(request, env) {
   // account has no avatar of its own.
   if (body.photo_url) await saveProviderPhoto(env, user, body.photo_url);
   const profile = await profilePayload(request, env, user.id, user.id);
-  const fresh = await one(env, 'SELECT email, location FROM users WHERE id = ?', user.id);
-  return json({ user: { ...profile, email: fresh?.email ?? null, location: fresh?.location ?? null } });
+  const fresh = await one(env, 'SELECT email, phone, birthday, email_verified, phone_verified, verified_email, location FROM users WHERE id = ?', user.id);
+  return json({ user: {
+    ...profile,
+    email: fresh?.email ?? null,
+    phone: fresh?.phone ?? null,
+    birthday: fresh?.birthday ?? null,
+    email_verified: Number(fresh?.email_verified ?? 0),
+    phone_verified: Number(fresh?.phone_verified ?? 0),
+    verified_email: fresh?.verified_email ?? null,
+    location: fresh?.location ?? null,
+  } });
 }
 
 async function getUser(request, env, params) {
@@ -7602,15 +7621,17 @@ async function saveAccountDetails(request, env) {
     return json({ saved: true, field, value: value || null });
   }
   if (field === 'email') {
-    const email = body.value ? contactEmail(value) : '';
-    await run(
-      env,
-      'UPDATE users SET email = ?, email_verified = CASE WHEN lower(email) = lower(?) THEN email_verified ELSE 0 END WHERE id = ?',
-      email || null,
-      email || null,
-      user.id
-    );
-    return json({ saved: true, field, value: email || null });
+    // A new address must be verified through Firebase first. The Worker copies
+    // the verified Firebase email into the row on the next signed-in request.
+    throw new HttpError(400, 'email_verification_required', 'Verify your new email address first');
+  }
+  if (field === 'gender') {
+    const gender = value.slice(0, 32);
+    if (gender && !['Male', 'Female', 'Non-binary', 'Prefer not to say'].includes(gender)) {
+      throw new HttpError(400, 'invalid_gender', 'Choose a listed gender option');
+    }
+    await run(env, 'UPDATE users SET gender = ? WHERE id = ?', gender || null, user.id);
+    return json({ saved: true, field, value: gender || null });
   }
   if (field === 'birthday') {
     if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {

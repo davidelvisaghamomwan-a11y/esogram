@@ -66,7 +66,7 @@ export default function ConnectedAccountsScreen() {
                     go(
                       account.provider === 'threads'
                         ? '/settings/account-center/connected'
-                        : '/settings/account/personal-details'
+                        : `/profile/${encodeURIComponent(me)}/edit`
                     )
             }
           />

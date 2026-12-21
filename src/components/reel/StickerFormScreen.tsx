@@ -116,7 +116,7 @@ const CONFIG: Record<
   link: {
     title: 'Link',
     hint: 'Paste a URL',
-    fields: [{ key: 'url', label: 'URL', placeholder: 'https://example.com', initial: '', required: true }],
+    fields: [{ key: 'url', label: 'URL', placeholder: 'URL', initial: '', required: true }],
     build: (v) => ({ url: v.url.trim() }),
   },
   weather: {

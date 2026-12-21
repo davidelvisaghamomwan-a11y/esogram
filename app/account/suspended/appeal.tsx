@@ -329,7 +329,7 @@ export default function SuspendedAppealScreen() {
         <TextInput
           value={draft.email}
           onChangeText={(email) => setDraft((current) => ({ ...current, email }))}
-          placeholder="you@example.com"
+          placeholder="Email"
           placeholderTextColor={SUSPENDED.muted}
           style={styles.input}
           autoCapitalize="none"

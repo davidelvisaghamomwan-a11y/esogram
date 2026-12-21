@@ -48,7 +48,7 @@ export default function ModeratorTeam() {
       <Text style={[s.sub, { color: theme.textMuted }]}>Only the Esogram administrator can add or remove platform moderators. Moderator access is assigned by email and checked by the Worker on every protected request.</Text>
       <View style={[s.form, { backgroundColor: theme.surface, borderColor: theme.border }]}>
         <Text style={[s.label, { color: theme.text }]}>Add moderator by email</Text>
-        <TextInput value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" placeholder="person@example.com" placeholderTextColor={theme.textMuted} style={[s.input, { color: theme.text, borderColor: theme.border }]} />
+        <TextInput value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" placeholder="Email" placeholderTextColor={theme.textMuted} style={[s.input, { color: theme.text, borderColor: theme.border }]} />
         <Pressable disabled={saving} onPress={add} style={[s.button, { backgroundColor: theme.accent, opacity: saving ? 0.6 : 1 }]}>
           {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Add moderator</Text>}
         </Pressable>
