@@ -324,6 +324,20 @@ try {
   assert.equal(rows.length, 3);
   assert.equal(rows[2].media_key, 'ai-character/imported/storychar/new.jpg');
 
+  // A character's video Story must not copy the source post's caption.
+  db.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
+    VALUES (?, ?, ?, ?, NULL, 'video', ?)`).run(
+    'story-video', 'storychar', 'Caption stays on the post',
+    'ai-character/imported/storychar/video.mp4', '2026-12-13T00:00:00.000Z');
+  assert.deepEqual(await refreshAiCharacterStories(env, at(57 * 60 + 3)), { created: 2, skipped: 2 });
+  rows = stories();
+  assert.equal(rows.length, 4);
+  assert.equal(rows[3].media_key, 'ai-character/imported/storychar/video.mp4');
+  assert.equal(rows[3].media_type, 'VIDEO');
+  assert.equal(rows[3].caption, null, 'video Stories do not inherit the post caption');
+  assert.equal(db.prepare("SELECT body FROM ai_character_posts WHERE id='story-video'").get().body, 'Caption stays on the post');
+  assert.equal(rows[0].caption, 'Newest caption', 'photo Story captions are unchanged');
+
   // ---- Admin connect, list, sync-now and disconnect routes ----------------
   const refused = await call('POST', 'admin/ai-characters/routechar/instagram', { profileUrl: 'instagram.com/studio_one', ownershipConfirmed: false });
   assert.equal(refused.status, 400);

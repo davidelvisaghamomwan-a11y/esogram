@@ -949,7 +949,7 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
       await socialTryRun(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
         SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE id=? AND active=1`, character.id);
       const mediaType = pick.media_type === 'video' ? 'VIDEO' : 'IMAGE';
-      const caption = cleanText(pick.body).slice(0, 300) || null;
+      const caption = mediaType === 'VIDEO' ? null : cleanText(pick.body).slice(0, 300) || null;
       const expiresAt = new Date(nowMs + AI_CHARACTER_STORY_LIFETIME_MS).toISOString();
       const result = await socialTryRun(env, `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status, save_to_archive, audience)
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', 0, 'EVERYONE' WHERE EXISTS (SELECT 1 FROM users WHERE id=?)`,
