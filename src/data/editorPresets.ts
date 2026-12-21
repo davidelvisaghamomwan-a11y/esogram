@@ -11,8 +11,8 @@ import type {
 } from '../types/create';
 
 /** The tabs of the filter sheet. */
-export type FilterTab = 'Portrait' | 'Landscape' | 'Food' | 'Life' | 'Retro';
-export const FILTER_TABS: FilterTab[] = ['Portrait', 'Landscape', 'Food', 'Life', 'Retro'];
+export type FilterTab = 'Portrait' | 'Landscape' | 'Food' | 'Life' | 'Retro' | 'Limit';
+export const FILTER_TABS: FilterTab[] = ['Portrait', 'Landscape', 'Food', 'Life', 'Retro', 'Limit'];
 
 export type FilterPresetDef = {
   name: FilterName;
@@ -41,12 +41,12 @@ export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: 'Clarendon', label: 'Pure', tint: '#DCEBFF', opacity: 0.28, brightness: 1.1, contrast: 1.12, saturation: 1.15, warmth: 4, fade: 0, tab: 'Landscape' },
   { name: 'Juno', label: 'Sunrise', tint: '#FF7C6E', opacity: 0.42, brightness: 1.1, contrast: 1.1, saturation: 1.35, warmth: 30, fade: 4, tab: 'Portrait' },
   { name: 'Lark', label: 'Hawaii', tint: '#3FD0B8', opacity: 0.4, brightness: 1.12, contrast: 1.12, saturation: 1.3, warmth: 8, fade: 0, tab: 'Landscape' },
-  { name: 'Moon', label: 'Mirage', tint: '#9A8CFF', opacity: 0.42, brightness: 1.05, contrast: 1.15, saturation: 1.2, warmth: -15, fade: 0, tab: 'Life' },
-  { name: 'Gingham', label: 'Bookstore', tint: '#FFD28A', opacity: 0.4, brightness: 1.08, contrast: 1.1, saturation: 1.15, warmth: 18, fade: 0, tab: 'Portrait' },
+  { name: 'Moon', label: 'Mirage', tint: '#9A8CFF', opacity: 0.42, brightness: 1.05, contrast: 1.15, saturation: 1.2, warmth: -15, fade: 0, tab: 'Limit' },
+  { name: 'Gingham', label: 'Bookstore', tint: '#0F6E7A', opacity: 0.44, brightness: 0.96, contrast: 1.35, saturation: 1.35, warmth: -14, fade: 0, tab: 'Portrait' },
   { name: 'Valencia', label: 'Quality', tint: '#FFC988', opacity: 0.3, brightness: 1.05, contrast: 1.35, saturation: 1.3, warmth: 8, fade: 0, tab: 'Food' },
   { name: 'Saudade', label: 'Saudade', tint: '#2F5BFF', opacity: 0.45, brightness: 1, contrast: 1.25, saturation: 1.4, warmth: -20, fade: 0, isNew: true, tab: 'Landscape' },
   { name: 'Cafuné', label: 'Cafuné', tint: '#FF9A57', opacity: 0.42, brightness: 1.08, contrast: 1.12, saturation: 1.35, warmth: 25, fade: 0, isNew: true, tab: 'Portrait' },
-  { name: 'Borogodó', label: 'Borogodó', tint: '#FF3D9A', opacity: 0.42, brightness: 1.06, contrast: 1.18, saturation: 1.45, warmth: 10, fade: 0, isNew: true, tab: 'Life' },
+  { name: 'Borogodó', label: 'Borogodó', tint: '#FF3D9A', opacity: 0.42, brightness: 1.06, contrast: 1.18, saturation: 1.45, warmth: 10, fade: 0, isNew: true, tab: 'Limit' },
   { name: 'Paris', label: 'Paris', tint: '#FF8FB8', opacity: 0.4, brightness: 1.1, contrast: 1.08, saturation: 1.25, warmth: 6, fade: 0, tab: 'Portrait' },
   { name: 'Los Angeles', label: 'Los Angeles', tint: '#FFB347', opacity: 0.42, brightness: 1.1, contrast: 1.15, saturation: 1.3, warmth: 22, fade: 0, tab: 'Food' },
   { name: 'Oslo', label: 'Oslo', tint: '#5AA9FF', opacity: 0.42, brightness: 1.06, contrast: 1.16, saturation: 1.2, warmth: -18, fade: 0, tab: 'Landscape' },
@@ -67,6 +67,14 @@ export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: 'Cheese', label: 'Cheese', tint: '#FFC43D', opacity: 0.44, brightness: 1.1, contrast: 1.08, saturation: 1.3, warmth: 28, fade: 6, tab: 'Food' },
   { name: 'Sea Salt', label: 'Sea Salt', tint: '#2E7FD1', opacity: 0.42, brightness: 1, contrast: 1.35, saturation: 1.25, warmth: -22, fade: 0, tab: 'Food' },
   { name: 'Berry', label: 'Berry', tint: '#1A2E8C', opacity: 0.48, brightness: 0.86, contrast: 1.3, saturation: 1.65, warmth: -20, fade: 0, tab: 'Food' },
+  { name: 'Cafes', label: 'Cafes', tint: '#8B5A2B', opacity: 0.4, brightness: 1.04, contrast: 1.15, saturation: 1.2, warmth: 26, fade: 4, tab: 'Life' },
+  { name: 'Mocha', label: 'Mocha', tint: '#9C6B4E', opacity: 0.38, brightness: 1.08, contrast: 1.05, saturation: 1.1, warmth: 20, fade: 10, tab: 'Life' },
+  { name: 'Afternoon', label: 'Afternoon', tint: '#FFB347', opacity: 0.42, brightness: 1.12, contrast: 1.08, saturation: 1.25, warmth: 32, fade: 4, tab: 'Life' },
+  { name: 'Vintage', label: 'Vintage', tint: '#D9B382', opacity: 0.38, brightness: 1.06, contrast: 0.95, saturation: 0.9, warmth: 18, fade: 16, tab: 'Life' },
+  { name: 'Sakura', label: 'Sakura', tint: '#FF8FB8', opacity: 0.42, brightness: 1.08, contrast: 1.05, saturation: 1.2, warmth: 8, fade: 4, tab: 'Life' },
+  { name: 'Cool', label: 'Cool', tint: '#5AB0FF', opacity: 0.38, brightness: 1.04, contrast: 1.1, saturation: 1.15, warmth: -20, fade: 0, tab: 'Life' },
+  { name: 'Fade', label: 'Fade', tint: '#EDE6DC', opacity: 0.3, brightness: 1.1, contrast: 0.82, saturation: 0.9, warmth: 0, fade: 22, tab: 'Life' },
+  { name: 'Enhance', label: 'Enhance', tint: 'transparent', opacity: 0, brightness: 1.02, contrast: 1.38, saturation: 1.4, warmth: 4, fade: 0, tab: 'Life' },
 ];
 
 /** The filter row groups, in order. A vertical line follows each group. */
@@ -81,8 +89,12 @@ export const FILTER_SECTIONS: { tab: FilterTab | 'Trending'; names: FilterName[]
   },
   { tab: 'Landscape', names: ['Juno', 'Vibrant', 'Cloudy', 'Dusk', 'Midnight', 'Fog'] },
   { tab: 'Food', names: ['Fresh', 'Cheese', 'Sea Salt', 'Berry'] },
-  { tab: 'Life', names: ['Moon', 'Borogodó'] },
-  { tab: 'Retro', names: ['Saudade', 'Oslo', 'Lark', 'Gingham', 'Paris', 'Los Angeles', 'Cafuné'] },
+  {
+    tab: 'Life',
+    names: ['Gingham', 'Cafes', 'Mocha', 'Afternoon', 'Vintage', 'Sakura', 'Cool', 'Fade', 'Enhance'],
+  },
+  { tab: 'Retro', names: ['Saudade', 'Oslo', 'Lark', 'Paris', 'Los Angeles', 'Cafuné'] },
+  { tab: 'Limit', names: ['Moon', 'Borogodó'] },
 ];
 
 /** The tone curve of a filter at part strength: 0 is untouched, 100 is the full look. */
