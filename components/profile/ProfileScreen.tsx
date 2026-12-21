@@ -20,7 +20,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Image, Modal, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Image, Modal, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { lightHaptic } from '@/lib/haptics';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -221,14 +221,18 @@ export function ProfileScreen() {
   const profileLookupValue = profileLookup(profileSeedPartial);
   // Header query: placeholderData from route params paints the header at once;
   // the slim metadata arrives in the background and fills in counts and bio.
+  const retryProfileQuery = useCallback(
+    (failureCount: number, error: unknown) =>
+      !(error instanceof ApiError && (error.status === 404 || error.status === 403)) && failureCount < 2,
+    []
+  );
   const profileQuery = useQuery({
     queryKey: ['profile', profileKey],
     queryFn: () => fetchProfileMetadataFor(profileSeedPartial),
     placeholderData: profilePlaceholder(profileSeedPartial),
     staleTime: PROFILE_STALE_MS,
     enabled: Boolean(profileLookupValue),
-    retry: (failureCount, error) =>
-      !(error instanceof ApiError && (error.status === 404 || error.status === 403)) && failureCount < 1,
+    retry: retryProfileQuery,
   });
   const profileData: ProfileQueryData | undefined = profileQuery.data;
   const metadataLoaded =
@@ -280,7 +284,10 @@ export function ProfileScreen() {
   const privateLocked = !isMe && isPrivateAccount && !isFollowingAccount;
   const profileErrorStatus = profileQuery.error instanceof ApiError ? profileQuery.error.status : undefined;
   const accountUnavailable = profileErrorStatus === 404 || profileErrorStatus === 403;
-  const gridEnabled = Boolean(profileLookupValue) && metadataLoaded && !privateLocked && !accountUnavailable;
+  // The grid endpoint enforces privacy itself, so a slow or failed header reply
+  // must not stop photos from loading. The lock still replaces the grid when
+  // the header confirms a private account that this viewer does not follow.
+  const gridEnabled = Boolean(profileLookupValue) && !privateLocked && !accountUnavailable;
   // Grid query: slim pages (id, thumbUrl, type, duration), 12 tiles per page.
   const gridQuery = useInfiniteQuery({
     queryKey: ['profile-posts', profileKey],
@@ -289,8 +296,7 @@ export function ProfileScreen() {
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     staleTime: PROFILE_STALE_MS,
     enabled: gridEnabled,
-    retry: (failureCount, error) =>
-      !(error instanceof ApiError && (error.status === 404 || error.status === 403)) && failureCount < 1,
+    retry: retryProfileQuery,
   });
   const slimGridItems = useMemo(() => flattenProfileGridPages(gridQuery.data?.pages), [gridQuery.data?.pages]);
   const publishedPostId = isMe && typeof params.publishedPostId === 'string' ? params.publishedPostId : null;
@@ -394,6 +400,27 @@ export function ProfileScreen() {
       useProfileStore.setState({ users: { ...state.users, [key]: next } });
     }
   }, [profileData, profileQuery.isPlaceholderData, resolvedUsername]);
+
+  const retryFailedProfile = useCallback(() => {
+    if (profileQuery.isError) void profileQuery.refetch();
+    if (gridEnabled && gridQuery.isError) void gridQuery.refetch();
+  }, [gridEnabled, gridQuery.isError, gridQuery.refetch, profileQuery.isError, profileQuery.refetch]);
+
+  // A temporary network or session fault must heal by itself: retry the failed
+  // profile queries when the screen is focused again or the app comes back.
+  useFocusEffect(
+    useCallback(() => {
+      retryFailedProfile();
+      return undefined;
+    }, [retryFailedProfile])
+  );
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') retryFailedProfile();
+    });
+    return () => subscription.remove();
+  }, [retryFailedProfile]);
 
   useFocusEffect(
     useCallback(() => {
@@ -945,6 +972,7 @@ export function ProfileScreen() {
   const hiddenGridPosts = new Set([...hiddenFeedIds, ...pendingDeletions]);
   const availableGridItems = gridItems.filter((item) => item.type === 'reel' || !hiddenGridPosts.has(item.id));
 
+  const gridError = gridQuery.isError || (!gridEnabled && profileQuery.isError);
   const gridEmptyText =
     tab === 'reels'
       ? profileReelsLoading
@@ -954,7 +982,7 @@ export function ProfileScreen() {
           : 'No reels yet'
       : tab === 'tagged'
         ? 'No tagged posts yet'
-        : profileQuery.isError || gridQuery.isError
+        : gridError
           ? 'Could not load photos. Try again later.'
           : 'No photos yet';
   const visibleGridItems = tab === 'posts' ? availableGridItems : availableGridItems.slice(0, visibleGridCount);
@@ -1198,6 +1226,8 @@ export function ProfileScreen() {
           loading={(tab === 'posts' && gridLoading) || (tab === 'tagged' && taggedLoading) || (tab === 'reels' && profileReelsLoading)}
           tagged={tab === 'tagged'}
           emptyDescription={tab === 'tagged' ? 'When someone tags you in a photo or video, it will show here.' : undefined}
+          emptyActionLabel={tab === 'posts' && gridError ? 'Try again' : undefined}
+          onEmptyAction={tab === 'posts' && gridError ? retryFailedProfile : undefined}
           onPressPost={openGridPost}
           onPressReel={(reelId) => {
             // Open inside the profile: swipes only through this account's

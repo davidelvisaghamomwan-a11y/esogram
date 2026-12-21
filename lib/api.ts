@@ -116,16 +116,25 @@ async function loadOrCreateServerLoginSession(firebaseToken: string, uid: string
   const deviceName = Device.deviceName || Device.modelName || (Platform.OS === 'ios' ? 'iPhone or iPad' : Platform.OS === 'android' ? 'Android device' : 'Web browser');
   const platform = Platform.OS === 'web' ? 'laptop' : 'phone';
   const system = [Device.osName, Device.osVersion].filter(Boolean).join(' ') || Platform.OS;
-  const response = await fetch(`${API_BASE}/api/auth/sessions`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${firebaseToken}` },
-    body: JSON.stringify({ device_name: deviceName, platform, client: 'Esogram app', system }),
-  });
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({})) as { error?: { message?: string; code?: string } };
-    throw new ApiError(data.error?.message || 'Could not register this device login', response.status, data.error?.code || 'session_registration_failed');
+  const sessionController = new AbortController();
+  const sessionTimeout = setTimeout(() => sessionController.abort(), 15000);
+  let response: Response;
+  let data: { session_token?: string };
+  try {
+    response = await fetch(`${API_BASE}/api/auth/sessions`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${firebaseToken}` },
+      body: JSON.stringify({ device_name: deviceName, platform, client: 'Esogram app', system }),
+      signal: sessionController.signal,
+    });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({})) as { error?: { message?: string; code?: string } };
+      throw new ApiError(errorData.error?.message || 'Could not register this device login', response.status, errorData.error?.code || 'session_registration_failed');
+    }
+    data = await response.json() as { session_token?: string };
+  } finally {
+    clearTimeout(sessionTimeout);
   }
-  const data = await response.json() as { session_token?: string };
   if (!data.session_token) throw new ApiError('The server did not return a secure device session', 502, 'session_token_missing');
   if (auth?.currentUser?.uid !== uid) throw new ApiError('Account changed.', 409, 'account_changed');
   const saved = await setAuthSessionToken(`${uid}:${data.session_token}`);
@@ -144,7 +153,17 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
     const token = await loadSession(forceTokenRefresh);
     if (requireAuth && !token) throw new ApiError('Sign in to continue.', 401, 'session_required');
     setMediaAuthToken(token);
-    const serverSession = token && path !== '/api/auth/sessions' ? await ensureServerLoginSession(token) : null;
+    let serverSession: string | null = null;
+    if (token && path !== '/api/auth/sessions') {
+      try {
+        serverSession = await ensureServerLoginSession(token);
+      } catch (error) {
+        const status = error instanceof ApiError ? error.status : 0;
+        const publicProfileRead = (!init?.method || init.method === 'GET') && /^\/api\/(users|profile)\//.test(path);
+        // A device-session hiccup must not hide a public profile or its photos.
+        if (!publicProfileRead || status === 401 || status === 403 || status === 409) throw error;
+      }
+    }
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,

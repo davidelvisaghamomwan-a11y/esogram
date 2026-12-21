@@ -131,6 +131,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS notification_migration_markers (name TEXT PRIMARY KEY, completed_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS comment_likes (comment_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (comment_id, user_id))`,
   `CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes (comment_id)`,
   `CREATE TABLE IF NOT EXISTS comment_thread_backfill (id INTEGER PRIMARY KEY CHECK (id = 1), completed_at TEXT NOT NULL)`,
@@ -380,20 +381,31 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE notifications ADD COLUMN comment_id TEXT');
   // Rigid notification whitelist: remove every stored notification type that
   // is not a direct action on this user's content, comment or follower list.
-  // DM and call activity keeps its rows unchanged.
-  await run(env, `DELETE FROM notifications WHERE lower(type) NOT IN
-    ('like','like_reel','reel_like','comment','comment_reply','comment_like','follow',
-     'message','message_request_accepted','story_like','story_reply')`).catch(() => {});
-  // Existing comment rows get their comment id back by the nearest comment from
-  // the same actor on the same post. New rows always store it directly.
-  await run(env, `UPDATE notifications SET comment_id = (
-      SELECT c.id FROM comments c
-       WHERE c.post_id = notifications.post_id AND c.user_id = notifications.actor_id
-         AND c.deleted_at IS NULL
-       ORDER BY ABS(strftime('%s', c.created_at) - strftime('%s', notifications.created_at)), c.id
-       LIMIT 1)
-    WHERE type IN ('comment','comment_reply','comment_like') AND comment_id IS NULL`).catch(() => {});
-  await run(env, 'CREATE INDEX IF NOT EXISTS idx_notifications_comment ON notifications (comment_id)').catch(() => {});
+  // DM and call activity keeps its rows unchanged. Run once per database so a
+  // cold Worker isolate never repeats a full-table cleanup before a profile
+  // request can be answered.
+  const notificationMigration = await one(
+    env,
+    "SELECT 1 AS done FROM notification_migration_markers WHERE name = 'notification_whitelist_v1'"
+  ).catch(() => null);
+  if (!notificationMigration?.done) {
+    try {
+      await run(env, `DELETE FROM notifications WHERE lower(type) NOT IN
+        ('like','like_reel','reel_like','comment','comment_reply','comment_like','follow',
+         'message','message_request_accepted','story_like','story_reply')`);
+      // Existing comment rows get their comment id back by the nearest comment
+      // from the same actor on the same post. New rows store it directly.
+      await run(env, `UPDATE notifications SET comment_id = (
+          SELECT c.id FROM comments c
+           WHERE c.post_id = notifications.post_id AND c.user_id = notifications.actor_id
+             AND c.deleted_at IS NULL
+           ORDER BY ABS(strftime('%s', c.created_at) - strftime('%s', notifications.created_at)), c.id
+           LIMIT 1)
+        WHERE type IN ('comment','comment_reply','comment_like') AND comment_id IS NULL`);
+      await run(env, 'CREATE INDEX IF NOT EXISTS idx_notifications_comment ON notifications (comment_id)');
+      await run(env, "INSERT OR REPLACE INTO notification_migration_markers (name, completed_at) VALUES ('notification_whitelist_v1', ?)", now());
+    } catch { /* Retry the cleanup on the next isolate if D1 is briefly busy. */ }
+  }
   await addColumn('ALTER TABLE push_tokens ADD COLUMN session_id TEXT');
   await run(env, 'CREATE INDEX IF NOT EXISTS idx_push_tokens_token ON push_tokens (token)');
   await run(env, 'CREATE INDEX IF NOT EXISTS idx_push_tokens_session ON push_tokens (session_id)');
@@ -2677,7 +2689,7 @@ async function getUserPosts(request, env, params) {
   const isReel = `((${explicitReel} AND ${video}) OR (${video} AND NOT ${photo}))`;
   const isPhoto = `(NOT ${explicitReel} AND ${photo})`;
   const slideCount = "(SELECT COUNT(*) FROM post_media m WHERE m.post_id=p.id)";
-  const carousel = `(((p.media_type<>'video') + ${slideCount}) > 1 OR COALESCE((SELECT CASE WHEN json_valid(ai.media_keys) THEN json_array_length(ai.media_keys) ELSE 1 END FROM ai_character_posts ai WHERE ai.id=p.id), 1) > 1)`;
+  const carousel = `(((p.media_type<>'video') + ${slideCount}) > 1 OR COALESCE((SELECT CASE WHEN json_valid(ai.media_keys) AND json_type(ai.media_keys) = 'array' THEN json_array_length(ai.media_keys) ELSE 1 END FROM ai_character_posts ai WHERE ai.id=p.id), 1) > 1)`;
   const tab = url.searchParams.get('tab');
   const filter = tab === 'reels' ? ` AND ${isReel}` : tab === 'posts' ? ` AND ${isPhoto}` : '';
   const gridColumns = `p.id, CASE WHEN ${isReel} THEN 'video' ELSE 'image' END AS media_type, ${carousel} AS carousel, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at`;

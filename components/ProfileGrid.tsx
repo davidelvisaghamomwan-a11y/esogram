@@ -96,6 +96,8 @@ export function ProfileGrid({
   onPressReel,
   tagged = false,
   emptyDescription,
+  emptyActionLabel,
+  onEmptyAction,
 }: {
   items: GridItem[];
   emptyText: string;
@@ -108,6 +110,9 @@ export function ProfileGrid({
   /** Tagged thumbnails are square and always carry the person-tag marker. */
   tagged?: boolean;
   emptyDescription?: string;
+  /** Optional retry action shown under an error message. */
+  emptyActionLabel?: string;
+  onEmptyAction?: () => void;
 }) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
@@ -138,6 +143,14 @@ export function ProfileGrid({
         <Ionicons name={tagged ? 'pricetag-outline' : emptyIcon} size={tagged ? 58 : 38} color={theme.textMuted} />
         <Text style={[styles.emptyText, { color: theme.text, fontWeight: tagged ? '700' : '500', fontSize: tagged ? 16 : 14 }]}>{emptyText}</Text>
         {emptyDescription ? <Text style={[styles.emptyDescription, { color: theme.textMuted }]}>{emptyDescription}</Text> : null}
+        {onEmptyAction ? (
+          <TouchableOpacity
+            onPress={onEmptyAction}
+            accessibilityRole="button"
+            style={[styles.emptyAction, { borderColor: theme.border }]}>
+            <Text style={[styles.emptyActionText, { color: theme.text }]}>{emptyActionLabel ?? 'Try again'}</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
     );
   }
@@ -233,5 +246,7 @@ const styles = StyleSheet.create({
   footer: { paddingVertical: 16, alignItems: 'center', width: '100%' },
   emptyText: { fontSize: 14, textAlign: 'center' },
   emptyDescription: { fontSize: 13, textAlign: 'center', lineHeight: 19, maxWidth: 260 },
+  emptyAction: { marginTop: 4, paddingHorizontal: 18, paddingVertical: 9, borderRadius: 10, borderWidth: 1 },
+  emptyActionText: { fontSize: 14, fontWeight: '600' },
   taggedBadge: { position: 'absolute', right: 7, top: 7, width: 27, height: 27, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', elevation: 2 },
 });

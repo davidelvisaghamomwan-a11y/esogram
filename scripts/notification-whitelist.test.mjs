@@ -290,6 +290,8 @@ test('Rigid notification whitelist: matrix, no self/duplicate notifications, pus
     ('legacy-suggested','a','b','suggested',NULL,'2026-01-01'),
     ('legacy-comment','a','b','comment','post-a','2026-01-01')`).run();
   db.prepare('UPDATE notifications SET created_at=? WHERE id=?').run(bCommentCreated, 'legacy-comment');
+  // These legacy rows were stored before the one-time cleanup marker existed.
+  db.prepare("DELETE FROM notification_migration_markers WHERE name='notification_whitelist_v1'").run();
   await worker.initializeSchema(env);
   const afterCleanup = rowsFor('a');
   for (const id of ['legacy-tag', 'legacy-caption', 'legacy-story', 'legacy-request', 'legacy-accepted', 'legacy-moderation', 'legacy-appeal', 'legacy-live', 'legacy-note', 'legacy-suggested']) {

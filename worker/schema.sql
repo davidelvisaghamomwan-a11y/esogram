@@ -293,6 +293,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_story_highlights_instagram
 CREATE UNIQUE INDEX IF NOT EXISTS idx_story_highlight_items_instagram
   ON story_highlight_items(highlight_id, instagram_item_id) WHERE instagram_item_id IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS notification_migration_markers (
+  name TEXT PRIMARY KEY,
+  completed_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
