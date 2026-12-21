@@ -174,7 +174,8 @@ export type FilterName =
   | 'Paris'
   | 'Los Angeles'
   | 'Oslo'
-  | 'Clarendon' | 'Juno' | 'Lark' | 'Moon' | 'Gingham' | 'Valencia';
+  | 'Clarendon' | 'Juno' | 'Lark' | 'Moon' | 'Gingham' | 'Valencia'
+  | 'Bright' | 'Sunset' | 'Clean' | 'Crush' | 'Vivid' | 'HD' | 'Twilight' | 'Solo';
 
 export type EffectName = 'Normal' | '4K' | '8K' | 'Blur' | 'Zoom' | 'Shake' | 'Glitch';
 
