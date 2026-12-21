@@ -37,7 +37,7 @@ import { publishVideoReel } from '@/lib/media/publishReel';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
-import AudioMixer from '@esogram/audio-mixer';
+import AudioMixer, { probeVideoAudio } from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, photoMusicStorySeconds, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { uploadMedia, uploadMessageFile, validateMedia } from '@/lib/uploads';
@@ -835,8 +835,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         }
       : null
   );
-  const [musicLevel, setMusicVolume] = useState(1);
-  const [videoVolume, setVideoVolume] = useState(1);
+  const [chosenMusicLevel, setMusicVolume] = useState<number | null>(null);
+  const [originalLevel, setVideoVolume] = useState(0.5);
   const templateAudioId = music?.id;
   useEffect(() => {
     if (!templatesOpen || !templateAudioId) return;
@@ -850,7 +850,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, [templatesOpen, templateAudioId]);
   // The top-bar sound icon mutes the music preview; tapping the song name opens the sound list.
   const [musicMuted, setMusicMuted] = useState(false);
-  const musicVolume = musicMuted ? 0 : musicLevel;
   // The trim slider edits this draft; a throttled preview seeks the chosen song.
   const [musicTrimDraft, setMusicTrimDraft] = useState<number | null>(null);
   const [musicTrimAudition, setMusicTrimAudition] = useState(false);
@@ -957,6 +956,26 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, [picked]);
 
   const clip = clips[currentClip];
+  const [audioTracks, setAudioTracks] = useState<Record<string, boolean>>({});
+  const videoSources = JSON.stringify([...new Set(clips.filter((item) => item.type === 'video' && !item.initialMuted).map((item) => item.uri))]);
+  useEffect(() => {
+    let active = true;
+    for (const uri of JSON.parse(videoSources) as string[]) {
+      void probeVideoAudio(uri).then((hasAudio) => {
+        if (active && hasAudio !== null) {
+          setAudioTracks((previous) => previous[uri] === hasAudio ? previous : { ...previous, [uri]: hasAudio });
+        }
+      });
+    }
+    return () => { active = false; };
+  }, [videoSources]);
+  const hasOriginalAudio = (item: typeof clip) =>
+    item?.type === 'video' && !item.initialMuted && audioTracks[item.uri] !== false;
+  const originalAudioAvailable = hasOriginalAudio(clip);
+  const videoVolume = clips.some(hasOriginalAudio) ? originalLevel : 0;
+  const defaultMusicLevel = originalAudioAvailable ? 0.5 : 0.4;
+  const musicLevel = chosenMusicLevel ?? defaultMusicLevel;
+  const musicVolume = musicMuted ? 0 : musicLevel;
   // The editor buttons stay disabled until the active photo or video is ready.
   const mediaKey = clip ? `${clip.id}|${clip.uri}` : '';
   const [mediaState, setMediaState] = useState<{ key: string; status: 'loading' | 'ready' | 'error' }>(() => ({ key: mediaKey, status: 'loading' }));
@@ -1019,7 +1038,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     startMs: Math.round((musicTrim?.startTime ?? 0) * 1000),
     durationMs: Math.max(1, Math.round((musicTrim?.duration ?? musicSegmentSeconds) * 1000)),
   };
-  const originalPreviewLevel = clip?.initialMuted ? 0 : videoVolume;
+  const originalPreviewLevel = originalAudioAvailable ? originalLevel : 0;
   const activeClipSpeed = clip ? effectiveClipSpeed(clip, speed) : speed;
   const syncWebVideoSettings = useCallback(() => {
     if (Platform.OS === 'web') {
@@ -1069,8 +1088,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const activePhotoTransform = (clip && photoTransforms[clip.id]) || DEFAULT_PHOTO_TRANSFORM;
   // Video canvas: the chosen shape (9:16 by default) fits inside the screen.
   const videoRatioValue = VIDEO_SIZE_VALUES[videoSize] ?? VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE];
-  const musicPreviewHeight = Math.round(screenHeight * 0.45);
-  const musicSheetHeight = Math.max(0, screenHeight - musicPreviewHeight);
+  const musicSheetHeight = soundView === 'volume'
+    ? Math.min(screenHeight, Math.max(Math.round(screenHeight * 0.40), 230 + insetBottom))
+    : Math.round(screenHeight * 0.55);
+  const musicPreviewHeight = Math.max(0, screenHeight - musicSheetHeight);
   // The editor controls and dock hide under the music sheet.
   const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;
   const videoStageInset = storyFooterVisible ? storyFooterHeight : 0;
@@ -2163,16 +2184,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     void stopMusicSound();
     setMusic(null);
     setMusicMuted(false);
-    setVideoVolume(1);
-    setMusicVolume(1);
+    setMusicVolume(null);
     closeSounds();
   }, [closeSounds, stopMusicSound]);
 
   const toggleMusicMuted = useCallback(() => {
     lightHaptic();
-    if (musicLevel <= 0) setMusicVolume(1);
+    if (musicLevel <= 0) setMusicVolume(defaultMusicLevel);
     setMusicMuted(!addedSoundMuted);
-  }, [addedSoundMuted, musicLevel]);
+  }, [addedSoundMuted, defaultMusicLevel, musicLevel]);
 
   const changeAddedVolume = useCallback((value: number) => {
     const level = Math.round(value) / 100;
@@ -2853,7 +2873,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const owner = useProfileStore.getState().me;
       await saveSharedEditorDraft(owner, {
         clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel,
-        videoVolume, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
+        videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
         transition: transitionId, strokes, captions,
         voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, keepsOriginal: keepOriginalSound } : undefined,
         cover: cover ? { ...cover, text: coverText, color: coverColor } : undefined,
@@ -2878,7 +2898,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     const edited = initialTimeline.current !== JSON.stringify(clips) || texts.length > 0 || stickers.length > 0 ||
       Object.values(slideFilters).some((choice) => choice.name !== 'Normal') || Object.keys(photoTransforms).length > 0 || Object.keys(photoRatios).length > 0 ||
       chosenVideoSize.current || effectId !== 'normal' || speed !== initialSpeed || transitionId !== 'none' ||
-      audience !== initialAudience || videoVolume !== 1 || videoTransform.scale !== 1 ||
+      audience !== initialAudience || originalLevel !== 0.5 || videoTransform.scale !== 1 ||
       Boolean(music || caption.trim() || postLocation || strokes.length || captions.length || voiceUri || cover);
     if (!edited) { onClose(); return; }
     setConfirmation('leave');
@@ -3215,7 +3235,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       {/* Photo carousel: swipe left and right between picked photos. Pinch with two fingers to resize the active photo. */}
       {clip.type === 'photo' ? (
         <View
-          style={[styles.photoStage, soundOpen && { flex: 0, width: '100%', height: musicPreviewHeight }]}
+          style={[styles.photoStage, soundOpen && { flexGrow: 0, flexShrink: 0, flexBasis: musicPreviewHeight, height: musicPreviewHeight }]}
           pointerEvents="box-none">
           <ScrollView
             ref={photoCarouselRef}
@@ -3229,7 +3249,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             scrollEventThrottle={16}
             onMomentumScrollEnd={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
             onScrollEndDrag={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
-            style={{ width: screenWidth }}>
+            style={[{ width: screenWidth }, soundOpen && { flexGrow: 0, flexShrink: 0, flexBasis: musicPreviewHeight, height: musicPreviewHeight }]}>
             {clips.map((item, index) => {
               if (item.type !== 'photo') return <View key={item.id} style={[styles.photoPage, { width: screenWidth, height: soundOpen ? musicPreviewHeight : photoStageHeight }]} />;
               const frame = soundOpen ? previewPhotoFrame : photoFrameForClip(item);
@@ -4150,47 +4170,38 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               </>
             ) : (
               <>
-                <View {...musicSheetPan.panHandlers}>
-                  <View style={styles.musicHandle} />
-                  <View style={styles.volumeHeader}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Done, return to songs"
-                      onPress={() => setSoundView('list')}
-                      style={styles.volumeDone}>
-                      <Text style={styles.volumeDoneLabel}>Done</Text>
-                    </Pressable>
-                  </View>
+                <View style={styles.volumeHeader}>
+                  <Pressable accessibilityRole="button" onPress={closeSounds} style={styles.volumeDone}>
+                    <Text style={styles.volumeDoneLabel}>Done</Text>
+                  </Pressable>
                 </View>
                 <View style={styles.volumePage}>
                   <View style={styles.volumeRow}>
-                    <View style={styles.volumeLabelRow}>
-                      <View style={styles.volumeLabelLeft}>
-                        <Ionicons name="mic-outline" size={22} color={SOLID_BLACK} />
-                        <Text style={styles.volumeLabel}>Original sound</Text>
-                      </View>
-                      <Text style={styles.volumeValue}>{Math.round(videoVolume * 100)}%</Text>
+                    <View style={styles.volumeLabelLeft}>
+                      <Ionicons name="mic-outline" size={22} color={originalPreviewLevel > 0 ? SOLID_BLACK : '#808080'} />
+                      <Text style={[styles.volumeLabel, originalPreviewLevel <= 0 && styles.volumeZero]}>Original</Text>
                     </View>
                     <CustomSlider
                       pill
-                      value={videoVolume * 100}
+                      label="Original"
+                      disabled={!originalAudioAvailable}
+                      value={originalPreviewLevel * 100}
                       min={0}
                       max={100}
+                      trackColor={!originalAudioAvailable ? '#F7F7F7' : '#F1F1F1'}
                       fillColor={colors.danger}
                       onChange={(value) => setVideoVolume(Math.round(value) / 100)}
                       onChangeEnd={(value) => setVideoVolume(Math.round(value) / 100)}
                     />
                   </View>
                   <View style={styles.volumeRow}>
-                    <View style={styles.volumeLabelRow}>
-                      <View style={styles.volumeLabelLeft}>
-                        <Ionicons name="musical-note" size={22} color={SOLID_BLACK} />
-                        <Text style={styles.volumeLabel}>Added sound</Text>
-                      </View>
-                      <Text style={styles.volumeValue}>{Math.round(effectiveMusicVolume * 100)}%</Text>
+                    <View style={styles.volumeLabelLeft}>
+                      <Ionicons name="musical-notes" size={22} color={effectiveMusicVolume > 0 ? SOLID_BLACK : '#808080'} />
+                      <Text style={[styles.volumeLabel, effectiveMusicVolume <= 0 && styles.volumeZero]}>Sound</Text>
                     </View>
                     <CustomSlider
                       pill
+                      label="Sound"
                       value={effectiveMusicVolume * 100}
                       min={0}
                       max={100}
@@ -4199,11 +4210,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       onChangeEnd={changeAddedVolume}
                     />
                   </View>
-                  {music ? (
-                    <Pressable accessibilityRole="button" accessibilityLabel="Remove music" onPress={removeSound} style={styles.musicRemove}>
-                      <Text style={styles.musicRemoveText}>Remove music</Text>
-                    </Pressable>
-                  ) : null}
                 </View>
               </>
             )}
@@ -4600,7 +4606,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     filterName: { ...GLASS_LABEL, ...GLASS_LABEL, fontSize: 13 },
     musicScrim: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end', zIndex: 60, elevation: 60 },
     musicSheet: { backgroundColor: SOLID_WHITE, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8, overflow: 'hidden' },
-    volumeSheet: { backgroundColor: SOLID_WHITE, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8, paddingBottom: inset.bottom + 24, overflow: 'hidden' },
+    volumeSheet: { backgroundColor: SOLID_WHITE, borderTopLeftRadius: 12, borderTopRightRadius: 12, paddingBottom: inset.bottom, overflow: 'hidden' },
     musicHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#C7C7CC', marginBottom: 6 },
     musicHeaderRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E5E5E5' },
     musicTabsScroll: { flex: 1 },
@@ -4638,17 +4644,14 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     musicFooter: { flexShrink: 0, flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E5E5', backgroundColor: SOLID_WHITE, paddingBottom: inset.bottom },
     musicFooterButton: { flex: 1, minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 4 },
     musicFooterLabel: { color: SOLID_BLACK, fontSize: 14, fontWeight: '600' },
-    volumeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 16 },
-    volumeDone: { borderRadius: radius.pill, backgroundColor: '#F2F2F2', minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
+    volumeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 16, height: 48 },
+    volumeDone: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'flex-end', justifyContent: 'center' },
     volumeDoneLabel: { color: SOLID_BLACK, fontSize: 16, fontWeight: '700' },
     volumePage: { paddingHorizontal: 16, paddingTop: 8, gap: 22 },
     volumeRow: { gap: 10 },
-    volumeLabelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 },
     volumeLabelLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    volumeLabel: { color: SOLID_BLACK, fontSize: 17, fontWeight: '600' },
-    volumeValue: { color: SOLID_BLACK, fontSize: 15, fontWeight: '600' },
-    musicRemove: { alignSelf: 'flex-start', minHeight: TOUCH, justifyContent: 'center' },
-    musicRemoveText: { color: EDITOR_PINK, fontSize: 14, fontWeight: '600', textDecorationLine: 'underline' },
+    volumeLabel: { color: SOLID_BLACK, fontSize: 16, fontWeight: '600' },
+    volumeZero: { color: '#808080' },
     soundList: { flexShrink: 1 },
     soundListContent: { gap: 8 },
     soundRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 6, borderRadius: radius.md },

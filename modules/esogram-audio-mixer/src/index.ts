@@ -58,6 +58,7 @@ export type TimelineExportOptions = {
 };
 
 type NativeAudioMixer = {
+  hasAudioTrack?(videoUri: string): Promise<boolean>;
   mix(videoUri: string, musicUri: string, options: AudioMixOptions): Promise<AudioMixResult>;
   exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult>;
   exportTimeline?(options: TimelineExportOptions): Promise<AudioMixResult>;
@@ -70,6 +71,44 @@ type NativeAudioMixer = {
  * throws a clear error below.
  */
 const NativeMixer = requireOptionalNativeModule<NativeAudioMixer>('EsogramAudioMixer');
+
+/** null means the platform could not inspect the clip. */
+export async function probeVideoAudio(uri: string): Promise<boolean | null> {
+  if (Platform.OS !== 'web') {
+    try { return await NativeMixer?.hasAudioTrack?.(uri) ?? null; } catch { return null; }
+  }
+  if (typeof document === 'undefined') return null;
+  return new Promise((resolve) => {
+    const video = document.createElement('video') as HTMLVideoElement & {
+      audioTracks?: { length: number };
+      mozHasAudio?: boolean;
+      captureStream?: () => MediaStream;
+    };
+    const finish = (result: boolean | null) => {
+      clearTimeout(timer);
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      video.removeAttribute('src');
+      video.load();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(null), 5000);
+    video.onerror = () => finish(null);
+    video.onloadedmetadata = () => {
+      try {
+        if (video.audioTracks) return finish(video.audioTracks.length > 0);
+        if (typeof video.mozHasAudio === 'boolean') return finish(video.mozHasAudio);
+        const stream = video.captureStream?.();
+        if (!stream) return finish(null);
+        const hasAudio = stream.getAudioTracks().length > 0;
+        for (const track of stream.getTracks()) track.stop();
+        finish(hasAudio);
+      } catch { finish(null); }
+    };
+    video.preload = 'metadata';
+    video.src = uri;
+  });
+}
 
 export function isTimelineExportAvailable(): boolean {
   return typeof NativeMixer?.exportTimeline === 'function';

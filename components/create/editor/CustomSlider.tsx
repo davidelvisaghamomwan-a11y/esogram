@@ -37,6 +37,8 @@ type Props = {
   thumbColor?: string;
   /** Thick grey track with a white pill thumb, for the volume sliders. */
   pill?: boolean;
+  disabled?: boolean;
+  label?: string;
 };
 
 export function CustomSlider({
@@ -52,6 +54,8 @@ export function CustomSlider({
   fillColor,
   thumbColor,
   pill = false,
+  disabled = false,
+  label,
 }: Props) {
   const localValue = useSharedValue(value);
   const progress = sharedValue ?? localValue;
@@ -86,6 +90,7 @@ export function CustomSlider({
   const pan = useMemo(
     () =>
       Gesture.Pan()
+        .enabled(!disabled)
         .minDistance(0)
         .hitSlop({ top: 8, bottom: 8, left: 8, right: 8 })
         .shouldCancelWhenOutside(false)
@@ -118,7 +123,7 @@ export function CustomSlider({
         .onEnd(() => {
           runOnJS(notifyEnd)(progress.value);
         }),
-    [bipolar, lastReported, max, min, notifyChange, notifyEnd, progress, range, safeStep, trackWidth]
+    [bipolar, disabled, lastReported, max, min, notifyChange, notifyEnd, progress, range, safeStep, trackWidth]
   );
 
   const fillStyle = useAnimatedStyle(() => {
@@ -133,19 +138,33 @@ export function CustomSlider({
       };
     }
     // The pill thumb stays inside the track: the fill ends at the thumb's right edge.
-    if (pill) return { left: 0, width: 22 + ratio * Math.max(0, width - 22) };
+    if (pill) return { left: 0, width: 18 + ratio * Math.max(0, width - 18) };
     return { left: 0, width: ratio * width };
   });
 
   const thumbStyle = useAnimatedStyle(() => {
     const width = trackWidth.value;
     const ratio = Math.max(0, Math.min(1, (progress.value - min) / range));
-    if (pill) return { transform: [{ translateX: ratio * Math.max(0, width - 22) }] };
+    if (pill) return { transform: [{ translateX: ratio * Math.max(0, width - 18) }] };
     return { transform: [{ translateX: ratio * width - 11 }] };
   });
 
   return (
-    <View style={[styles.root, pill && styles.pillRoot]}>
+    <View style={[styles.root, pill && styles.pillRoot]}
+      accessibilityLabel={label}
+      accessibilityRole={label ? 'adjustable' : undefined}
+      aria-disabled={label ? disabled : undefined}
+      aria-valuemin={label ? min : undefined}
+      aria-valuemax={label ? max : undefined}
+      aria-valuenow={label ? value : undefined}
+      accessibilityActions={label && !disabled ? [{ name: 'increment' }, { name: 'decrement' }] : undefined}
+      onAccessibilityAction={label && !disabled ? ({ nativeEvent }) => {
+        if (nativeEvent.actionName !== 'increment' && nativeEvent.actionName !== 'decrement') return;
+        const direction = nativeEvent.actionName === 'increment' ? 1 : -1;
+        const next = Math.min(max, Math.max(min, value + direction * safeStep));
+        onChange?.(next);
+        onChangeEnd(next);
+      } : undefined}>
       <GestureDetector gesture={pan}>
         <View
           style={[styles.area, pill && styles.pillArea]}
@@ -153,7 +172,7 @@ export function CustomSlider({
             trackWidth.value = event.nativeEvent.layout.width;
           }}>
           <View style={[styles.track, pill && styles.pillTrack, trackColor ? { backgroundColor: trackColor } : null]} />
-          <Animated.View style={[styles.fill, pill && styles.pillFill, fillColor ? { backgroundColor: fillColor } : null, fillStyle]} />
+          {value > min || !pill ? <Animated.View style={[styles.fill, pill && styles.pillFill, fillColor ? { backgroundColor: fillColor } : null, fillStyle]} /> : null}
           {bipolar ? <View style={styles.detent} pointerEvents="none" /> : null}
           <Animated.View style={[styles.thumb, pill && styles.pillThumb, thumbColor ? { backgroundColor: thumbColor } : null, thumbStyle]} />
         </View>
@@ -194,15 +213,15 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     backgroundColor: '#FFFFFF',
   },
-  pillRoot: { height: 52, paddingHorizontal: 0 },
-  pillArea: { height: 48 },
-  pillTrack: { height: 44, borderRadius: 12, backgroundColor: '#EFEFEF' },
-  pillFill: { top: 2, height: 44, borderRadius: 12, backgroundColor: '#D9D9D9' },
+  pillRoot: { height: 40, paddingHorizontal: 0 },
+  pillArea: { height: 40 },
+  pillTrack: { height: 40, borderRadius: 10, backgroundColor: '#F1F1F1' },
+  pillFill: { top: 0, height: 40, borderRadius: 10, backgroundColor: '#D9D9D9' },
   pillThumb: {
-    top: 2,
-    width: 22,
-    height: 44,
-    borderRadius: 11,
+    top: 0,
+    width: 18,
+    height: 40,
+    borderRadius: 9,
     backgroundColor: '#FFFFFF',
     elevation: 3,
     shadowColor: '#000000',

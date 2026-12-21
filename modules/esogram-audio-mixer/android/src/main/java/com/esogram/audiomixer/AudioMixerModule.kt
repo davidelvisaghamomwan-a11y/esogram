@@ -1,5 +1,8 @@
 package com.esogram.audiomixer
 
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -11,6 +14,18 @@ class AudioMixerModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("EsogramAudioMixer")
+
+    AsyncFunction("hasAudioTrack") { videoUri: String ->
+      val extractor = MediaExtractor()
+      try {
+        extractor.setDataSource(context, Uri.parse(videoUri), null)
+        (0 until extractor.trackCount).any { index ->
+          extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+        }
+      } finally {
+        extractor.release()
+      }
+    }
 
     AsyncFunction("mix") { videoUri: String, musicUri: String, options: AudioMixOptions, promise: Promise ->
       AudioMixer.mix(context, videoUri, musicUri, options, promise)

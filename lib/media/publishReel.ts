@@ -176,8 +176,10 @@ export async function publishVideoReel(input: {
     postKind: 'reel',
     editorData: input.editorData ?? null,
     publishKey: input.publishKey,
-    videoVolume: input.videoVolume ?? 1,
-    musicVolume: input.musicVolume ?? 1,
+    // The uploaded file already has both gains applied. Keep the track credit,
+    // but tell feed and Reels players not to stream its soundtrack a second time.
+    videoVolume: input.music || input.voiceover ? 1 : input.videoVolume ?? 1,
+    musicVolume: input.music ? 0 : input.musicVolume ?? 1,
     musicMuted: input.musicMuted ?? false,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
     audio: input.music
