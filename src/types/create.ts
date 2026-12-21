@@ -180,7 +180,8 @@ export type FilterName =
   | 'Fresh' | 'Cheese' | 'Sea Salt' | 'Berry'
   | 'Cafes' | 'Mocha' | 'Afternoon' | 'Vintage' | 'Sakura' | 'Cool' | 'Fade' | 'Enhance'
   | 'Vacation' | 'California' | 'Kodak' | 'Cinefilm' | 'Fuji' | '1940s' | 'Stormy' | 'Teal'
-  | 'Gothic' | 'Nokia' | 'Steel' | 'Gotham' | 'Exposure' | 'Fisheye';
+  | 'Gothic' | 'Nokia' | 'Steel' | 'Gotham' | 'Exposure' | 'Fisheye'
+  | 'Darkroom' | 'Old Movie' | 'Mono';
 
 export type EffectName = 'Normal' | '4K' | '8K' | 'Blur' | 'Zoom' | 'Shake' | 'Glitch';
 
