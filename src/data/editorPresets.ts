@@ -83,6 +83,12 @@ export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: '1940s', label: '1940s', tint: '#5F8A8A', opacity: 0.38, brightness: 1.02, contrast: 1.05, saturation: 0.55, warmth: -6, fade: 10, tab: 'Retro' },
   { name: 'Stormy', label: 'Stormy', tint: '#4A4F55', opacity: 0.42, brightness: 0.86, contrast: 1.18, saturation: 0.35, warmth: 0, fade: 0, tab: 'Retro' },
   { name: 'Teal', label: 'Teal', tint: '#2E8A8A', opacity: 0.4, brightness: 1, contrast: 1.12, saturation: 1.15, warmth: -8, fade: 4, tab: 'Retro' },
+  { name: 'Gothic', label: 'Gothic', tint: '#3A1A6B', opacity: 0.5, brightness: 0.8, contrast: 1.3, saturation: 1.25, warmth: -8, fade: 0, tab: 'Limit' },
+  { name: 'Nokia', label: 'Nokia', tint: '#3E8E3E', opacity: 0.38, brightness: 0.95, contrast: 1.15, saturation: 0.9, warmth: -6, fade: 6, tab: 'Limit' },
+  { name: 'Steel', label: 'Steel', tint: '#1E3F6B', opacity: 0.46, brightness: 0.84, contrast: 1.25, saturation: 0.95, warmth: -18, fade: 0, tab: 'Limit' },
+  { name: 'Gotham', label: 'Gotham', tint: '#0B0B12', opacity: 0.5, brightness: 0.72, contrast: 1.35, saturation: 0.55, warmth: -4, fade: 0, tab: 'Limit' },
+  { name: 'Exposure', label: 'Exposure', tint: '#FFFFFF', opacity: 0.4, brightness: 1.35, contrast: 0.85, saturation: 0.8, warmth: 4, fade: 30, tab: 'Limit' },
+  { name: 'Fisheye', label: 'Fisheye', tint: 'transparent', opacity: 0, brightness: 1.02, contrast: 1.1, saturation: 1.1, warmth: 0, fade: 0, tab: 'Limit' },
 ];
 
 /** The filter row groups, in order. A vertical line follows each group. */
@@ -105,7 +111,10 @@ export const FILTER_SECTIONS: { tab: FilterTab | 'Trending'; names: FilterName[]
     tab: 'Retro',
     names: ['Vacation', 'Lark', 'California', 'Kodak', 'Cinefilm', 'Fuji', '1940s', 'Stormy', 'Teal'],
   },
-  { tab: 'Limit', names: ['Saudade', 'Oslo', 'Paris', 'Los Angeles', 'Cafuné', 'Moon', 'Borogodó'] },
+  {
+    tab: 'Limit',
+    names: ['Gothic', 'Nokia', 'Steel', 'Gotham', 'Exposure', 'Fisheye'],
+  },
   { tab: 'B&W', names: ['Solo'] },
 ];
 
