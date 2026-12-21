@@ -34,6 +34,7 @@ import {
   submitReport,
   unblockUser as unblockRemote,
 } from '@/lib/safetyApi';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 
 export type MuteKind = 'posts' | 'stories' | 'notes';
 
@@ -113,26 +114,32 @@ export const useSafetyStore = create<SafetyState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status === 'ready') return;
+    let local: Partial<ReturnType<typeof defaults>> = {};
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as Partial<ReturnType<typeof defaults>>;
-        set({
-          reports: Array.isArray(saved.reports) ? saved.reports : SEED_REPORTS,
-          sensitiveContent: saved.sensitiveContent === 'limit_more' ? 'limit_more' : 'limit',
-          messagesFrom:
-            saved.messagesFrom === 'followers' || saved.messagesFrom === 'off'
-              ? saved.messagesFrom
-              : 'everyone',
-          mutedPosts: Array.isArray(saved.mutedPosts) ? saved.mutedPosts : [],
-          mutedStories: Array.isArray(saved.mutedStories) ? saved.mutedStories : [],
-          mutedNotes: Array.isArray(saved.mutedNotes) ? saved.mutedNotes : [],
-        });
-      }
+      if (raw) local = JSON.parse(raw) as Partial<ReturnType<typeof defaults>>;
     } catch {
       // A broken record falls back to the seeds.
     }
-    set({ status: 'ready' });
+    // The account row is authoritative; the local copy covers offline use.
+    const remote = await loadRemoteSettings();
+    const pick = <T,>(value: unknown, fallback: T): T =>
+      value === undefined || value === null ? fallback : (value as T);
+    const sensitive = pick(remote?.sensitiveContent, local.sensitiveContent);
+    const from = pick(remote?.messagesFrom, local.messagesFrom);
+    const mutedPosts = pick(remote?.mutedPosts, local.mutedPosts);
+    const mutedStories = pick(remote?.mutedStories, local.mutedStories);
+    const mutedNotes = pick(remote?.mutedNotes, local.mutedNotes);
+    const next = {
+      reports: Array.isArray(local.reports) ? local.reports : SEED_REPORTS,
+      sensitiveContent: sensitive === 'limit_more' ? 'limit_more' as const : 'limit' as const,
+      messagesFrom:
+        from === 'followers' || from === 'off' ? from : 'everyone' as const,
+      mutedPosts: Array.isArray(mutedPosts) ? mutedPosts : [],
+      mutedStories: Array.isArray(mutedStories) ? mutedStories : [],
+      mutedNotes: Array.isArray(mutedNotes) ? mutedNotes : [],
+    };
+    set({ ...next, status: 'ready' });
   },
 
   report: (input) => {
@@ -207,6 +214,7 @@ export const useSafetyStore = create<SafetyState>((set, get) => ({
       : [...current, username];
     set({ [key]: next } as unknown as Partial<SafetyState>);
     save(get());
+    void saveSetting(key, next).catch(() => {});
   },
 
   isMuted: (kind, username) => {

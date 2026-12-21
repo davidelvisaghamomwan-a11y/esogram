@@ -213,24 +213,6 @@ export default function SettingsMainScreen() {
 
         <SectionHeader title="Login and account" />
         <SettingsGroup footer="Log out keeps the account. Deactivate hides it. Delete removes it for good.">
-          <SettingsRow
-            title="Ad center"
-            subtitle="Coins, rewarded ads, ad settings and earnings"
-            icon="megaphone-outline"
-            onPress={() => go('/ads')}
-          />
-          <SettingsRow
-            title="Filters"
-            subtitle="Photo filters, presets and your own looks"
-            icon="color-filter-outline"
-            onPress={() => go('/filters')}
-          />
-          <SettingsRow
-            title="GIFs"
-            subtitle="Trending, stickers and your GIPHY favorites"
-            icon="images-outline"
-            onPress={() => go('/giphy')}
-          />
           {ACCOUNT_LINKS.map(renderRow)}
         </SettingsGroup>
 

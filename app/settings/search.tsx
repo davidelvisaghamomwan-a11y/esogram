@@ -44,13 +44,6 @@ const SEARCH_EXTRAS: SettingsLink[] = [
     keywords: 'online last active',
   },
   {
-    key: 'two-factor',
-    title: 'Two-factor authentication',
-    icon: 'key-outline',
-    path: '/settings/security',
-    keywords: '2fa authenticator sms whatsapp',
-  },
-  {
     key: 'biometric',
     title: 'Biometric login',
     icon: 'finger-print-outline',
@@ -79,46 +72,11 @@ const SEARCH_EXTRAS: SettingsLink[] = [
     keywords: 'likes you liked',
   },
   {
-    key: 'deactivate',
-    title: 'Deactivate account',
-    icon: 'pause-circle-outline',
-    path: '/settings/account/deactivate',
-    keywords: 'disable temporarily hide',
-  },
-  {
     key: 'change-password',
     title: 'Change password',
     icon: 'key-outline',
     path: '/settings/account/password',
     keywords: 'forgot strong weak current new',
-  },
-  {
-    key: '2fa',
-    title: 'Two-factor authentication',
-    icon: 'shield-checkmark-outline',
-    path: '/settings/security/2fa',
-    keywords: '2fa authenticator sms whatsapp backup codes trusted devices password security',
-  },
-  {
-    key: 'login-activity',
-    title: 'Login activity',
-    icon: 'phone-portrait-outline',
-    path: '/settings/security/login-activity',
-    keywords: 'devices sessions ip location log out',
-  },
-  {
-    key: 'switch-account',
-    title: 'Switch account',
-    icon: 'people-outline',
-    path: '/settings/account/switch',
-    keywords: 'multi account change profile',
-  },
-  {
-    key: 'add-account',
-    title: 'Add account',
-    icon: 'add-circle-outline',
-    path: '/settings/account/add',
-    keywords: 'login signup another account',
   },
   {
     key: 'backup-codes',
@@ -131,7 +89,7 @@ const SEARCH_EXTRAS: SettingsLink[] = [
     key: 'words-to-hide',
     title: 'Words to hide',
     icon: 'text-outline',
-    path: '/settings/privacy',
+    path: '/settings/comments',
     keywords: 'offensive comments filter custom words',
   },
 ];
@@ -156,11 +114,13 @@ export default function SettingsSearchScreen() {
   }, [query]);
 
   const open = (row: SettingsLink) => {
-    if (row.url) {
-      void Linking.openURL(row.url).catch(() => show('Could not open that page.'));
+    if (row.path) {
+      go(resolveSettingsPath(row.path, me));
       return;
     }
-    if (row.path) go(resolveSettingsPath(row.path, me));
+    if (row.url) {
+      void Linking.openURL(row.url).catch(() => show('Could not open that page.'));
+    }
   };
 
   return (

@@ -1,15 +1,16 @@
 /**
- * Time spent, breaks and Quiet Mode (Zustand + AsyncStorage).
+ * Time spent, breaks and Quiet Mode.
  *
- * The graph is a seven-day list in minutes. Reminder and break timers are
- * settings, not background jobs: the app checks them while it is open, which is
- * how a foreground-only demo behaves.
+ * Preferences are written to this device for offline use and to the account
+ * in D1 through PATCH /api/settings/activityPreferences, so a Quiet Mode
+ * schedule follows the user to every device they sign in to.
  *
  * Quiet Mode silences push and adds an auto-reply in DM. The schedule is stored
  * as two "HH:MM" strings and works across midnight (22:00 → 07:00).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 
 const STORAGE_KEY = 'instaclone.activity.v1';
 
@@ -42,18 +43,21 @@ const DEFAULT_WEEK = [
   { day: 'S', minutes: 84 },
 ];
 
+function snapshot(state: ActivityState) {
+  return {
+    week: state.week,
+    reminderMinutes: state.reminderMinutes,
+    breakEvery: state.breakEvery,
+    quietEnabled: state.quietEnabled,
+    quietFrom: state.quietFrom,
+    quietTo: state.quietTo,
+  };
+}
+
 function persist(state: ActivityState) {
-  AsyncStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify({
-      week: state.week,
-      reminderMinutes: state.reminderMinutes,
-      breakEvery: state.breakEvery,
-      quietEnabled: state.quietEnabled,
-      quietFrom: state.quietFrom,
-      quietTo: state.quietTo,
-    })
-  ).catch(() => {});
+  const data = snapshot(state);
+  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
+  void saveSetting('activityPreferences', data).catch(() => {});
 }
 
 function toMinutes(value: string) {
@@ -72,23 +76,29 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status === 'ready') return;
+    let local: Partial<ReturnType<typeof snapshot>> = {};
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as Partial<ActivityState>;
-        set({
-          week: saved.week ?? DEFAULT_WEEK,
-          reminderMinutes: saved.reminderMinutes ?? 0,
-          breakEvery: saved.breakEvery ?? 0,
-          quietEnabled: saved.quietEnabled ?? false,
-          quietFrom: saved.quietFrom ?? '22:00',
-          quietTo: saved.quietTo ?? '07:00',
-        });
-      }
+      if (raw) local = JSON.parse(raw) as Partial<ReturnType<typeof snapshot>>;
     } catch {
-      // Keep the demo week.
+      // Keep the default week.
     }
-    set({ status: 'ready' });
+    const remote = await loadRemoteSettings();
+    const savedRemote = remote?.activityPreferences;
+    const source: Partial<ReturnType<typeof snapshot>> =
+      savedRemote && typeof savedRemote === 'object'
+        ? (savedRemote as Partial<ReturnType<typeof snapshot>>)
+        : local;
+    set({
+      week: Array.isArray(source.week) && source.week.length ? source.week : DEFAULT_WEEK,
+      reminderMinutes: typeof source.reminderMinutes === 'number' ? source.reminderMinutes : 0,
+      breakEvery: typeof source.breakEvery === 'number' ? source.breakEvery : 0,
+      quietEnabled: source.quietEnabled === true,
+      quietFrom: typeof source.quietFrom === 'string' ? source.quietFrom : '22:00',
+      quietTo: typeof source.quietTo === 'string' ? source.quietTo : '07:00',
+      status: 'ready',
+    });
+    if (!savedRemote) persist(get());
   },
 
   today: () => get().week[get().week.length - 1]?.minutes ?? 0,

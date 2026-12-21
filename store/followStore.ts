@@ -26,6 +26,7 @@ import {
   unfollowRemote,
 } from '@/lib/followApi';
 import { isApiConfigured } from '@/lib/api';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import {
   clearProfileGridQueries,
   invalidateProfileQueries,
@@ -99,6 +100,12 @@ export const useFollowStore = create<FollowState>((set, get) => ({
       }
     } catch {
       // A broken record keeps the defaults.
+    }
+    // The account row is authoritative when it holds a saved preference set.
+    const remote = await loadRemoteSettings();
+    const savedPreferences = remote?.followPreferences;
+    if (savedPreferences && typeof savedPreferences === 'object') {
+      preferences = { ...DEFAULT_FOLLOW_PREFERENCES, ...(savedPreferences as Partial<FollowPreferences>) };
     }
     set({ preferences, followedAt, hydrated: true });
   },
@@ -284,6 +291,7 @@ export const useFollowStore = create<FollowState>((set, get) => ({
     const preferences = { ...get().preferences, [key]: value };
     set({ preferences });
     save(get());
+    void saveSetting('followPreferences', preferences).catch(() => {});
   },
 
   followedAtFor: (username) => get().followedAt[username],

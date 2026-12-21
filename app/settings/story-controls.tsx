@@ -67,11 +67,6 @@ export default function StoryControlSettingsScreen() {
           icon="people-outline"
           onPress={() => go('/story/audience')}
         />
-        <SettingsRow
-          title="Account privacy"
-          icon="lock-closed-outline"
-          onPress={() => go('/settings/privacy')}
-        />
       </SettingsGroup>
       <SettingsNote text="A private account shows stories to approved followers only. Hide story from wins over close friends." />
       <View style={styles.spacer} />

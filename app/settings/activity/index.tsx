@@ -107,7 +107,7 @@ export default function ActivityScreen() {
       {/* Time tools sit above the tabs, as in Instagram's Activity page. */}
       <View style={[styles.quickRow, { borderBottomColor: palette.border }]}>
         <Pressable
-          onPress={() => go('/settings/activity/time-spent')}
+          onPress={() => go('/settings/time-spent')}
           style={[styles.quick, { backgroundColor: palette.row, borderColor: palette.border }]}
           accessibilityRole="button"
           accessibilityLabel="Time spent">
