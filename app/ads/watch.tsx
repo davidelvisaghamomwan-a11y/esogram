@@ -22,6 +22,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -189,8 +190,8 @@ export default function WatchAdsScreen() {
 
         {/* Watch Ad */}
         <GradientButton
-          label={limitReached ? 'Limit reached, come back tomorrow' : 'Watch Ad'}
-          disabled={limitReached}
+          label={Platform.OS === 'android' ? 'Rewarded ads are disabled on Android' : limitReached ? 'Limit reached, come back tomorrow' : 'Watch Ad'}
+          disabled={limitReached || Platform.OS === 'android'}
           onPress={() => setAddOpen(true)}
         />
         <Text style={[styles.hint, { color: theme.textMuted }]}>
@@ -409,7 +410,7 @@ function AdPlayer({
   const [left, setLeft] = useState(AD_SECONDS);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const done = useRef(false);
-  const native = hasNativeAds();
+  const native = Platform.OS !== 'android' && hasNativeAds();
 
   const finish = useCallback(() => {
     if (done.current) return;
@@ -431,6 +432,7 @@ function AdPlayer({
   }, [finish, left]);
 
   useEffect(() => {
+    if (Platform.OS === 'android') return;
     const ads = getMobileAds();
     const Rewarded = ads?.RewardedAd;
     const events = ads?.RewardedAdEventType;
