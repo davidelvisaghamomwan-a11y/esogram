@@ -35,7 +35,7 @@ import { EsogramLogo } from '@/components/EsogramLogo';
 import { ListRow, Sheet } from '@/components/profile/ui';
 import { hasUnseenStories } from '@/store/storyStore';
 import { useDmStore } from '@/store/dmStore';
-import { useNotificationStore } from '@/store/notificationStore';
+import { useNotificationStore, useUnreadNotifications } from '@/store/notificationStore';
 import { useReelsStore } from '@/store/reelsStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
@@ -80,6 +80,8 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   const unreadDMs = useDmStore((store) =>
     store.threads.reduce((total, thread) => total + Math.max(0, thread.unread ?? 0), 0)
   );
+  // Notifications uses the same count as the Home heart and alert bar.
+  const unreadNotifications = useUnreadNotifications();
 
   const me = useProfileStore((store) => store.me);
   const myAvatar = useProfileStore((store) => store.users[store.me]?.avatar);
@@ -89,9 +91,9 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
 
   // Keep the store in step with the DM list, so sockets and taps agree.
   useEffect(() => {
-    setBadge('notifications', 0);
+    setBadge('notifications', unreadNotifications);
     setBadge('dms', unreadDMs);
-  }, [unreadDMs, setBadge]);
+  }, [unreadDMs, unreadNotifications, setBadge]);
 
   // Load the Reels page while the user is still on another tab, so opening
   // Reels starts the first video at once instead of waiting for the network.
@@ -192,6 +194,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
                 {item.key === 'profile' ? <EsogramAvatar imageUrl={myAvatar} username={me} size={26} fallbackIcon="person" ringColor={ring ? theme.accent : undefined} ringWidth={1} /> : <Ionicons name={item.icon} size={26} color={theme.text} />}
                 {!compactWeb ? <Text style={[styles.desktopLabel, { color: theme.text, fontWeight: selected ? '700' : '400' }]}>{item.label}</Text> : null}
                 {item.key === 'messages' && unreadDMs > 0 && !compactWeb ? <Text style={[styles.desktopCount, { color: theme.accent }]}>{unreadDMs > 9 ? '9+' : unreadDMs}</Text> : null}
+                {item.key === 'notifications' && unreadNotifications > 0 && !compactWeb ? <Text style={[styles.desktopCount, { color: theme.accent }]}>{unreadNotifications > 9 ? '9+' : unreadNotifications}</Text> : null}
               </Pressable>
             );
           })}

@@ -75,7 +75,7 @@ import { useFeedStore } from '@/store/feedStore';
 import { useStaffStore } from '@/store/staffStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useDmStore } from '@/store/dmStore';
-import { useUnreadNotifications } from '@/store/notificationStore';
+import { useNotificationStore, useUnreadNotifications } from '@/store/notificationStore';
 import { registerForPushToken } from '@/lib/notificationApi';
 import { Image as ExpoImage } from 'expo-image';
 
@@ -154,6 +154,17 @@ const Home = () => {
   );
   // Unread activity badge on the notification heart and the Home alert bar.
   const unreadNotifications = useUnreadNotifications();
+  // Load Activity once on Home and refresh it on focus, so the bar is current.
+  useEffect(() => {
+    const store = useNotificationStore.getState();
+    if (store.status === 'idle') void store.hydrate();
+  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      const store = useNotificationStore.getState();
+      if (store.status === 'ready' && !store.refreshing) void store.refresh();
+    }, [])
+  );
   const feedView = useFeedViewStore((state) => state.view);
   const favoriteAccounts = useFeedViewStore((state) => state.favorites);
   const setFeedView = useFeedViewStore((state) => state.setView);
@@ -1014,7 +1025,7 @@ const Home = () => {
           </Pressable>
         </View>
       </View> : null}
-      {!desktopWeb && unreadNotifications > 0 ? (
+      {unreadNotifications > 0 ? (
         <Pressable
           onPress={() => router.push('/notifications')}
           style={[
