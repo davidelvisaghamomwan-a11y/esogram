@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
-import { aiCharacters, type AiCharacter, type AiCharacterEntry, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiPost } from '@/lib/aiCharactersApi';
+import { aiCharacters, type AiCharacter, type AiCharacterEntry, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiPost } from '@/lib/aiCharactersApi';
 import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
@@ -15,13 +15,14 @@ import { useAiUploadStore } from '@/store/aiUploadStore';
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
 
-type CenterTab = 'overview' | 'create' | 'compose' | 'posts' | 'schedule';
+type CenterTab = 'overview' | 'create' | 'compose' | 'posts' | 'schedule' | 'highlights';
 const STAFF_TABS: { key: CenterTab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'create', label: 'Create' },
   { key: 'compose', label: 'Compose' },
   { key: 'posts', label: 'Posts' },
   { key: 'schedule', label: 'Schedule' },
+  { key: 'highlights', label: 'Highlights' },
 ];
 
 export default function AiCharactersScreen() {
@@ -63,6 +64,11 @@ export default function AiCharactersScreen() {
   const [scheduled, setScheduled] = useState<ScheduledAiPost[]>([]);
   const [scheduledNext, setScheduledNext] = useState<string | null>(null);
   const [scheduleError, setScheduleError] = useState('');
+  const [highlightFolders, setHighlightFolders] = useState<HighlightAdminCharacter[]>([]);
+  const [highlightRemoved, setHighlightRemoved] = useState(0);
+  const [closedLetters, setClosedLetters] = useState<Record<string, boolean>>({});
+  const [previewHighlight, setPreviewHighlight] = useState<Record<string, boolean>>({});
+  const [highlightPages, setHighlightPages] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -108,6 +114,12 @@ export default function AiCharactersScreen() {
     }
   }, []);
 
+  const refreshHighlights = useCallback(async () => {
+    const result = await aiCharacters.highlightFolders();
+    setHighlightFolders(result.characters ?? []);
+    setHighlightRemoved(Number(result.removed_pre_2026 ?? 0));
+  }, []);
+
   useEffect(() => {
     void load().catch((problem) => setError(message(problem))).finally(() => {
       lock.current = false;
@@ -116,6 +128,11 @@ export default function AiCharactersScreen() {
     // Continue any upload that was saved before the app closed.
     void resumeAiUploads();
   }, [load]);
+
+  useEffect(() => {
+    if (effectiveTab !== 'highlights' || managed === null) return;
+    void refreshHighlights().catch((problem) => setError(message(problem)));
+  }, [effectiveTab, managed, refreshHighlights]);
 
   // A finished background upload adds its post without locking this screen.
   useEffect(() => {
@@ -369,6 +386,63 @@ export default function AiCharactersScreen() {
     await load(filter);
     setNotice(`Generated and scheduled all 7 original AI image posts with captions for ${selected.name} on Esogram. You can cancel any of them below.`);
   }
+
+  const when = (value?: string | null) => (value ? new Date(value).toLocaleString() : '—');
+  const highlightResultText = (name: string, result: HighlightCheckResult) => {
+    if (result.skipped) return result.reason === 'paused' ? `${name} is paused. The check was skipped.` : `${name} was skipped.`;
+    const removed = result.removedPre2026 ? `, ${result.removedPre2026} pre-2026 removed` : '';
+    return `${name}: ${result.newItems ?? 0} new highlight ${(result.newItems ?? 0) === 1 ? 'item' : 'items'}${removed}${result.heldItems ? `, ${result.heldItems} held as Unknown date` : ''}. Next check ${when(result.nextCheckAt)}.`;
+  };
+  const checkHighlightCharacter = (character: HighlightAdminCharacter) => {
+    void perform(async () => {
+      try {
+        const result = await aiCharacters.checkHighlights(character.id);
+        setNotice(highlightResultText(character.name, result));
+      } finally {
+        await refreshHighlights().catch(() => {});
+      }
+    });
+  };
+  const checkAllHighlightCharacters = () => {
+    void perform(async () => {
+      try {
+        const result = await aiCharacters.checkAllHighlights();
+        setNotice(`Checked ${result.checked} ${result.checked === 1 ? 'character' : 'characters'}: ${result.newItems} new highlight ${result.newItems === 1 ? 'item' : 'items'}${result.failed ? `, ${result.failed} failed` : ''}.`);
+      } finally {
+        await refreshHighlights().catch(() => {});
+      }
+    });
+  };
+  const toggleHighlightPaused = (highlight: HighlightAdminEntry) => {
+    void perform(async () => {
+      await aiCharacters.setHighlightPaused(highlight.id, !highlight.paused);
+      await refreshHighlights();
+      setNotice(`“${highlight.title}” is now ${highlight.paused ? 'active' : 'paused'}.`);
+    });
+  };
+  const deleteAdminHighlight = (highlight: HighlightAdminEntry) => {
+    void perform(async () => {
+      if (!await confirm({
+        title: `Delete “${highlight.title}”?`,
+        message: 'This removes the highlight from Esogram and blocks it from automatic fetch. The Instagram highlight is not changed.',
+        confirmLabel: 'Delete highlight', destructive: true,
+      })) return;
+      await aiCharacters.removeHighlight(highlight.id);
+      await refreshHighlights();
+      setNotice(`Deleted “${highlight.title}”. It will not be fetched again.`);
+    });
+  };
+  const deleteAdminHighlightItem = (highlight: HighlightAdminEntry, itemId: string) => {
+    void perform(async () => {
+      await aiCharacters.removeHighlightItem(highlight.id, itemId);
+      await refreshHighlights();
+      setNotice(`Deleted one item from “${highlight.title}”. It is blocked from automatic fetch.`);
+    });
+  };
+  const highlightLetters = Array.from(new Set(highlightFolders.map((character) => {
+    const first = character.name.trim().slice(0, 1).toUpperCase();
+    return /[A-Z]/.test(first) ? first : '#';
+  }))).sort((a, b) => (a === '#' ? 1 : b === '#' ? -1 : a.localeCompare(b)));
 
   const uploadPanel = uploadJobs.length ? (
     <View style={box}>
@@ -764,6 +838,113 @@ export default function AiCharactersScreen() {
           </>
         )}
 
+        {effectiveTab === 'highlights' && managed !== null && (
+          <>
+            <View style={styles.row}>
+              <Text style={[styles.heading, { color: theme.text, flex: 1 }]}>Instagram Highlights</Text>
+              {button('Check all', checkAllHighlightCharacters)}
+            </View>
+            <Text style={{ color: theme.textMuted }}>
+              Only original Instagram story items dated 2026-10-01 or newer are fetched and published. Items without a date stay held as Unknown date and are never published. Paused or deleted characters are skipped.
+            </Text>
+            {highlightRemoved > 0 ? <Text style={{ color: theme.text }}>{`Pre-2026 items removed from Esogram highlights: ${highlightRemoved}`}</Text> : null}
+            {!highlightFolders.length && !busy ? <Text style={{ color: theme.textMuted }}>No AI characters yet.</Text> : null}
+            {highlightLetters.map((letter) => {
+              const members = highlightFolders.filter((character) => {
+                const first = character.name.trim().slice(0, 1).toUpperCase();
+                return (/[A-Z]/.test(first) ? first : '#') === letter;
+              });
+              const closed = Boolean(closedLetters[letter]);
+              return (
+                <View key={letter} style={box}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`${letter} folder`} onPress={() => setClosedLetters((current) => ({ ...current, [letter]: !current[letter] }))}
+                    style={[styles.row, { minHeight: 48 }]}>
+                    <Text style={{ color: theme.ai, fontSize: 20, fontWeight: '900' }}>{closed ? '▸' : '▾'} {letter}</Text>
+                    <Text style={{ color: theme.textMuted }}>{members.length} {members.length === 1 ? 'character' : 'characters'}</Text>
+                  </Pressable>
+                  {!closed && members.map((character) => (
+                    <View key={character.id} style={[box, { backgroundColor: theme.background }]}>
+                      <Text style={[styles.heading, { color: theme.text }]}>{character.name}</Text>
+                      <Text style={{ color: theme.textMuted }}>@{character.handle}{character.instagram_username ? ` · Instagram @${character.instagram_username}` : ' · no Instagram source'}</Text>
+                      <Text style={{ color: character.active ? theme.ai : theme.danger, fontWeight: '700' }}>{character.active ? 'Active' : 'Paused · skipped by automatic checks'}</Text>
+                      <Text style={{ color: theme.textMuted }}>{`Last checked: ${when(character.last_checked)}`}</Text>
+                      <Text style={{ color: theme.textMuted }}>{`Next check: ${when(character.next_check)}`}</Text>
+                      <Text style={{ color: theme.text }}>
+                        {`New items found last check: ${character.last_new} ${character.last_new === 1 ? 'highlight item' : 'highlight items'}`}
+                      </Text>
+                      <Text style={{ color: character.status === 'failed' ? theme.danger : theme.text }}>
+                        {character.status === 'failed' ? `Status: Failed${character.error ? ` — ${character.error}` : ''}` : character.status === 'ok' ? 'Status: OK' : 'Status: Not checked yet'}
+                      </Text>
+                      {character.status === 'failed' && character.next_check ? <Text style={{ color: theme.textMuted }}>{`Retry with backoff at ${when(character.next_check)}. The normal 10-hour check still runs.`}</Text> : null}
+                      {character.removed_pre_2026 ? <Text style={{ color: theme.textMuted }}>{`Pre-2026 items removed: ${character.removed_pre_2026}`}</Text> : null}
+                      <View style={styles.actions}>
+                        {button('Check now', () => checkHighlightCharacter(character), !character.active || !character.instagram_username)}
+                      </View>
+                      {!character.highlights.length ? <Text style={{ color: theme.textMuted }}>No highlights stored. Only 2026-10-01 or newer items appear here.</Text> : null}
+                      {character.highlights.map((highlight) => {
+                        const previewKey = `${character.id}/${highlight.id}`;
+                        const previewing = Boolean(previewHighlight[previewKey]);
+                        const page = highlightPages[previewKey] ?? 0;
+                        const pageSize = 12;
+                        const pages = Math.max(1, Math.ceil(highlight.items.length / pageSize));
+                        const currentPage = Math.min(page, pages - 1);
+                        const pageItems = highlight.items.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+                        const dates = highlight.oldest_label && highlight.newest_label
+                          ? highlight.oldest_label === highlight.newest_label ? highlight.oldest_label : `${highlight.oldest_label} – ${highlight.newest_label}`
+                          : 'Unknown date';
+                        return (
+                          <View key={highlight.id} style={[box, { backgroundColor: theme.surface }]}>
+                            <View style={styles.row}>
+                              {highlight.cover_url
+                                ? <Image source={{ uri: highlight.cover_url }} accessibilityLabel={`${highlight.title} cover`} style={styles.highlightCover} resizeMode="cover" />
+                                : <View style={[styles.highlightCover, styles.avatarFallback, { backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.ai, fontWeight: '800' }}>{highlight.title.slice(0, 1).toUpperCase()}</Text></View>}
+                              <View style={styles.grow}>
+                                <Text style={{ color: theme.text, fontWeight: '700' }}>{highlight.title}</Text>
+                                <Text style={{ color: theme.textMuted }}>{`${highlight.item_count} ${highlight.item_count === 1 ? 'item' : 'items'}${highlight.held_count ? ` · ${highlight.held_count} held (Unknown date)` : ''}`}</Text>
+                                <Text style={{ color: theme.textMuted }}>{`Oldest to newest: ${dates}`}</Text>
+                                <Text style={{ color: highlight.status === 'Paused' ? theme.danger : highlight.status === 'Active' ? theme.ai : theme.textMuted, fontWeight: '600' }}>{`Status: ${highlight.status}`}</Text>
+                              </View>
+                            </View>
+                            <View style={styles.actions}>
+                              {button(previewing ? 'Hide items' : `Preview items (${highlight.items.length})`, () => setPreviewHighlight((current) => ({ ...current, [previewKey]: !previewing })))}
+                              {button(highlight.paused ? 'Resume' : 'Pause', () => toggleHighlightPaused(highlight))}
+                              {button('Delete highlight', () => deleteAdminHighlight(highlight), false, false, true)}
+                            </View>
+                            {previewing ? (
+                              <View style={{ gap: 8 }}>
+                                <Text style={{ color: theme.textMuted }}>Thumbnails only. Videos do not play in this list.</Text>
+                                {pageItems.map((item) => (
+                                  <View key={item.id} style={[styles.row, { borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.border, paddingTop: 8 }]}>
+                                    {item.thumbnail_url
+                                      ? <Image source={{ uri: item.thumbnail_url }} accessibilityLabel={`${item.media_type === 'video' ? 'Video' : 'Photo'} thumbnail`} style={styles.previewThumb} resizeMode="cover" />
+                                      : <View style={[styles.previewThumb, styles.avatarFallback, { backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.ai }}>{item.media_type === 'video' ? '▶' : '▧'}</Text></View>}
+                                    <View style={styles.grow}>
+                                      <Text style={{ color: theme.text, fontWeight: '600' }}>{`${item.media_type === 'video' ? 'Video' : 'Photo'} · ${item.date_label}`}</Text>
+                                      <Text style={{ color: item.status === 'Unknown date' ? theme.danger : theme.textMuted }}>{`Status: ${item.status}`}</Text>
+                                    </View>
+                                    {button('Delete item', () => deleteAdminHighlightItem(highlight, item.id), false, false, true)}
+                                  </View>
+                                ))}
+                                {highlight.items.length > pageSize ? (
+                                  <View style={styles.row}>
+                                    {button('Previous page', () => setHighlightPages((current) => ({ ...current, [previewKey]: Math.max(0, currentPage - 1) })), currentPage === 0)}
+                                    <Text style={{ color: theme.textMuted }}>{`Page ${currentPage + 1} of ${pages}`}</Text>
+                                    {button('Next page', () => setHighlightPages((current) => ({ ...current, [previewKey]: Math.min(pages - 1, currentPage + 1) })), currentPage >= pages - 1)}
+                                  </View>
+                                ) : null}
+                              </View>
+                            ) : null}
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ))}
+                </View>
+              );
+            })}
+          </>
+        )}
+
         {effectiveTab === 'schedule' && managed !== null && (
           <>
             <Text style={[styles.heading, { color: theme.text }]}>Scheduled posts</Text>
@@ -828,6 +1009,8 @@ const styles = StyleSheet.create({
   avatarPreview: { width: 72, height: 72, borderRadius: 36 },
   avatar: { width: 56, height: 56, borderRadius: 28 },
   avatarFallback: { alignItems: 'center', justifyContent: 'center' },
+  highlightCover: { width: 64, height: 64, borderRadius: 32 },
+  previewThumb: { width: 56, height: 56, borderRadius: 8 },
   profileCard: { gap: 10 },
   profileHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   badge: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' },

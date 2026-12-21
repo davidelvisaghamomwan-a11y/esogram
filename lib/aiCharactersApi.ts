@@ -12,6 +12,29 @@ export type ManagedAiCharacter = AiCharacter & {
   instagram_last_synced_at?: string | null; instagram_last_error?: string | null;
 };
 export type InstagramSyncResult = { ok: boolean; characterId: string; username: string; imported: number; skipped: number; failed: number };
+export type HighlightAdminItem = {
+  id: string; story_id: string; instagram_item_id?: string | null; media_type: 'image' | 'video';
+  media_url: string | null; video_url?: string | null; thumbnail_url: string | null;
+  source_date?: string | null; date_label: string; position?: number | null; status: 'Active' | 'Unknown date';
+};
+export type HighlightAdminEntry = {
+  id: string; instagram_highlight_id?: string | null; instagram_username?: string | null; title: string;
+  cover_url: string | null; item_count: number; held_count: number;
+  oldest_date?: string | null; newest_date?: string | null; oldest_label?: string | null; newest_label?: string | null;
+  status: 'Active' | 'Paused' | 'Unknown date' | 'Empty'; paused: boolean; source?: string | null;
+  created_at?: string; last_synced_at?: string | null; items: HighlightAdminItem[];
+};
+export type HighlightAdminCharacter = {
+  id: string; handle: string; name: string; active: number; instagram_username?: string | null;
+  last_checked?: string | null; next_check?: string | null; last_new: number;
+  status: 'ok' | 'failed' | 'never' | string; error?: string | null; fail_count?: number; removed_pre_2026?: number;
+  highlights: HighlightAdminEntry[];
+};
+export type HighlightCheckResult = {
+  ok: boolean; skipped?: boolean; reason?: string; characterId: string; username?: string;
+  newItems: number; newHighlights?: number; removedItems?: number; removedPre2026?: number;
+  heldItems?: number; error?: string; checkedAt?: string; nextCheckAt?: string; status?: string;
+};
 export type AiCharacterReply = {
   id: string; post_id: string; character_id: string; body: string; parent_id?: string | null; created_at: string;
   author_name: string; author_handle?: string; author_avatar_url?: string | null;
@@ -134,6 +157,19 @@ export const aiCharacters = {
   syncInstagram: (character: string) =>
     write<InstagramSyncResult>(`${adminPath}/${encodeURIComponent(character)}/instagram/sync`, 'POST', {}, 180000),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
+  highlightFolders: () => apiRequest<{ characters: HighlightAdminCharacter[]; removed_pre_2026: number }>(`${adminPath}/highlights`),
+  checkHighlights: (character: string) =>
+    write<HighlightCheckResult>(`${adminPath}/${encodeURIComponent(character)}/highlights/check`, 'POST', {}, 240000),
+  checkAllHighlights: () =>
+    write<{ ok: boolean; checked: number; failed: number; newItems: number; results: HighlightCheckResult[] }>(
+      `${adminPath}/highlights/check-all`, 'POST', {}, 300000
+    ),
+  setHighlightPaused: (highlight: string, paused: boolean) =>
+    write<{ ok: boolean; id: string; paused: boolean }>(`${adminPath}/highlights/${encodeURIComponent(highlight)}`, 'PATCH', { paused }),
+  removeHighlight: (highlight: string) =>
+    write<{ ok: boolean; deleted: string }>(`${adminPath}/highlights/${encodeURIComponent(highlight)}`, 'DELETE'),
+  removeHighlightItem: (highlight: string, storyId: string) =>
+    write<{ ok: boolean; deleted: string }>(`${adminPath}/highlights/${encodeURIComponent(highlight)}/items/${encodeURIComponent(storyId)}`, 'DELETE'),
   remove: (character: string) => write<{ ok: boolean; deleted: string }>(`${adminPath}/${encodeURIComponent(character)}`, 'DELETE'),
   publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string, soundtrack?: { audioId: string; audioName: string; audioArtist: string }) =>
     withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}), ...soundtrack }, photos, video),

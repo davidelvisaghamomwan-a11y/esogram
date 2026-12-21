@@ -13,7 +13,7 @@ import { StoryStickerView } from '@/components/story/StoryStickerView';
 import { findBuiltIn } from '@/config/filters';
 import { useHighlightData } from '@/hooks/useHighlightData';
 import { filterStyle, scaleParams } from '@/lib/filters';
-import { fetchHighlight, fetchStoryArchive } from '@/lib/highlightApi';
+import { fetchHighlight, fetchStoryArchive, listHighlights } from '@/lib/highlightApi';
 import { STORY } from '@/lib/storyTheme';
 import { useProfileStore } from '@/store/profileStore';
 import { storyFromRow, useStoryStore } from '@/store/storyStore';
@@ -26,15 +26,23 @@ export default function HighlightViewerScreen() {
   const { username, highlightId, storyId } = useLocalSearchParams<{ username: string; highlightId: string; storyId?: string }>();
   const me = useProfileStore((state) => state.me);
   const archive = highlightId === 'archive';
-  const load = useCallback(async () => archive
-    ? { title: 'Story archive', stories: await fetchStoryArchive() }
-    : fetchHighlight(username, highlightId), [archive, username, highlightId]);
+  const load = useCallback(async () => {
+    if (archive) return { title: 'Story archive', stories: await fetchStoryArchive(), nextHighlightId: null as string | null };
+    const [detail, summaries] = await Promise.all([
+      fetchHighlight(username, highlightId),
+      listHighlights(username).catch(() => []),
+    ]);
+    const position = summaries.findIndex((item) => item.id === highlightId);
+    const nextHighlightId = position >= 0 ? summaries[position + 1]?.id ?? null : null;
+    return { ...detail, nextHighlightId };
+  }, [archive, username, highlightId]);
   const enabled = username && highlightId && (!archive || Boolean(me && me === username));
   const { data, loading, error, reload } = useHighlightData(enabled ? `${username}/${highlightId}` : null, load);
   const close = useCallback(() => goBack(`/profile/${username}`), [username]);
   if (data?.stories.length) {
     return <Playback key={`${username}/${highlightId}/${storyId ?? ''}`} stories={data.stories} title={data.title}
-      username={username} highlightId={highlightId} storyId={storyId} archive={archive} owner={me === username} close={close} />;
+      username={username} highlightId={highlightId} storyId={storyId} archive={archive} owner={me === username}
+      nextHighlightId={data.nextHighlightId ?? null} close={close} />;
   }
   return (
     <SafeAreaView style={[styles.screen, styles.center]}>
@@ -51,9 +59,9 @@ export default function HighlightViewerScreen() {
   );
 }
 
-function Playback({ stories, title, username, highlightId, storyId, archive, owner, close }: {
+function Playback({ stories, title, username, highlightId, storyId, archive, owner, nextHighlightId, close }: {
   stories: StoryFeedRow[]; title: string; username: string; highlightId: string; storyId?: string;
-  archive: boolean; owner: boolean; close: () => void;
+  archive: boolean; owner: boolean; nextHighlightId: string | null; close: () => void;
 }) {
   const [index, setIndex] = useState(() => Math.max(0, stories.findIndex((row) => row.id === storyId)));
   const [progress, setProgress] = useState(0);
@@ -71,9 +79,12 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
     : 0;
   const duration = photoMusicMs || story.durationMs || 5000;
   const next = useCallback(() => {
-    if (index === stories.length - 1) close();
-    else { setIndex(index + 1); setProgress(0); }
-  }, [close, index, stories.length]);
+    if (index === stories.length - 1) {
+      // Move to the next highlight in the profile row after this one finishes.
+      if (nextHighlightId && !archive) goReplace(`/profile/${username}/highlight/${nextHighlightId}`);
+      else close();
+    } else { setIndex(index + 1); setProgress(0); }
+  }, [archive, close, index, nextHighlightId, stories.length, username]);
   useEffect(() => {
     if (paused || !focused || sharing) return;
     let last = Date.now();

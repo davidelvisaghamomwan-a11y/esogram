@@ -258,15 +258,29 @@ CREATE TABLE IF NOT EXISTS story_highlights (
   user_id TEXT NOT NULL,
   title TEXT NOT NULL,
   cover_key TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  instagram_highlight_id TEXT,
+  instagram_username TEXT,
+  source TEXT,
+  source_position INTEGER,
+  paused INTEGER NOT NULL DEFAULT 0,
+  last_synced_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS story_highlight_items (
   highlight_id TEXT NOT NULL,
   story_id TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  instagram_item_id TEXT,
+  source_date TEXT,
+  source_position INTEGER,
+  status TEXT NOT NULL DEFAULT 'active',
   PRIMARY KEY (highlight_id, story_id)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_story_highlights_instagram
+  ON story_highlights(user_id, instagram_highlight_id) WHERE instagram_highlight_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_story_highlight_items_instagram
+  ON story_highlight_items(highlight_id, instagram_item_id) WHERE instagram_item_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
@@ -1017,11 +1031,20 @@ CREATE TABLE IF NOT EXISTS ai_characters (
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
     instagram_username TEXT, instagram_connected_at TEXT, instagram_checked_at TEXT, instagram_last_synced_at TEXT,
     instagram_last_error TEXT, instagram_auto_sync INTEGER NOT NULL DEFAULT 1, story_post_id TEXT,
-    instagram_sync_lock TEXT, instagram_sync_lock_until TEXT
+    instagram_sync_lock TEXT, instagram_sync_lock_until TEXT,
+    instagram_highlights_checked_at TEXT, instagram_highlights_next_at TEXT, instagram_highlights_last_status TEXT,
+    instagram_highlights_last_error TEXT, instagram_highlights_last_new INTEGER NOT NULL DEFAULT 0,
+    instagram_highlights_fail_count INTEGER NOT NULL DEFAULT 0, instagram_highlights_removed_pre2026 INTEGER NOT NULL DEFAULT 0,
+    instagram_highlights_lock TEXT, instagram_highlights_lock_until TEXT
   );
 CREATE TABLE IF NOT EXISTS ai_character_instagram_seen (
     character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE, shortcode TEXT NOT NULL,
     status TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (character_id, shortcode)
+  );
+CREATE TABLE IF NOT EXISTS ai_highlight_blocklist (
+    character_id TEXT NOT NULL, instagram_highlight_id TEXT NOT NULL,
+    instagram_item_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+    PRIMARY KEY (character_id, instagram_highlight_id, instagram_item_id)
   );
 CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),

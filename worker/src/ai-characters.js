@@ -1,11 +1,17 @@
 import { boundGeneratedCaption, captionIssue } from '../../lib/textLimits.js';
+import { adminHighlightsPayload, HIGHLIGHT_MIN_STORY_DATE, HIGHLIGHT_CHECK_INTERVAL_MS, normalizeInstagramHighlights, purgePreCutoffAiHighlights, syncAiCharacterHighlights, syncDueAiCharacterHighlights } from './ai-highlights.js';
+export { HIGHLIGHT_MIN_STORY_DATE, HIGHLIGHT_CHECK_INTERVAL_MS, normalizeInstagramHighlights, purgePreCutoffAiHighlights, syncAiCharacterHighlights, syncDueAiCharacterHighlights };
 export const AI_CHARACTER_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ai_characters (
     id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
     instagram_username TEXT, instagram_connected_at TEXT, instagram_checked_at TEXT, instagram_last_synced_at TEXT,
     instagram_last_error TEXT, instagram_auto_sync INTEGER NOT NULL DEFAULT 1, story_post_id TEXT,
-    instagram_sync_lock TEXT, instagram_sync_lock_until TEXT
+    instagram_sync_lock TEXT, instagram_sync_lock_until TEXT,
+    instagram_highlights_checked_at TEXT, instagram_highlights_next_at TEXT, instagram_highlights_last_status TEXT,
+    instagram_highlights_last_error TEXT, instagram_highlights_last_new INTEGER NOT NULL DEFAULT 0,
+    instagram_highlights_fail_count INTEGER NOT NULL DEFAULT 0, instagram_highlights_removed_pre2026 INTEGER NOT NULL DEFAULT 0,
+    instagram_highlights_lock TEXT, instagram_highlights_lock_until TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS ai_character_instagram_seen (
     character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE, shortcode TEXT NOT NULL,
@@ -18,6 +24,11 @@ export const AI_CHARACTER_SCHEMA = [
     source TEXT, source_post_id TEXT, source_shortcode TEXT, source_url TEXT, source_position INTEGER, published_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC)`,
+  `CREATE TABLE IF NOT EXISTS ai_highlight_blocklist (
+    character_id TEXT NOT NULL, instagram_highlight_id TEXT NOT NULL,
+    instagram_item_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+    PRIMARY KEY (character_id, instagram_highlight_id, instagram_item_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS ai_character_scheduled_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image',
@@ -1007,6 +1018,25 @@ export async function ensureAiCharacterPhotoColumns(env, knownColumns = new Map(
     'ALTER TABLE ai_characters ADD COLUMN story_post_id TEXT',
     'ALTER TABLE ai_characters ADD COLUMN instagram_sync_lock TEXT',
     'ALTER TABLE ai_characters ADD COLUMN instagram_sync_lock_until TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_highlights_checked_at TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_highlights_next_at TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_highlights_last_status TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_highlights_last_error TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_highlights_last_new INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_highlights_fail_count INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_highlights_removed_pre2026 INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_highlights_lock TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_highlights_lock_until TEXT',
+    'ALTER TABLE story_highlights ADD COLUMN instagram_highlight_id TEXT',
+    'ALTER TABLE story_highlights ADD COLUMN instagram_username TEXT',
+    'ALTER TABLE story_highlights ADD COLUMN source TEXT',
+    'ALTER TABLE story_highlights ADD COLUMN source_position INTEGER',
+    'ALTER TABLE story_highlights ADD COLUMN paused INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE story_highlights ADD COLUMN last_synced_at TEXT',
+    'ALTER TABLE story_highlight_items ADD COLUMN instagram_item_id TEXT',
+    'ALTER TABLE story_highlight_items ADD COLUMN source_date TEXT',
+    'ALTER TABLE story_highlight_items ADD COLUMN source_position INTEGER',
+    "ALTER TABLE story_highlight_items ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
     'ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0',
     "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'",
     'ALTER TABLE ai_character_import_jobs ADD COLUMN max_pages INTEGER NOT NULL DEFAULT 100',
@@ -1524,6 +1554,13 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         visibility,
       ]);
       if (!changed(result)) throw missing();
+      if (body.active) {
+        const character = await one(env, `SELECT id, handle, name, bio, active, instagram_username,
+            instagram_highlights_checked_at FROM ai_characters WHERE id=?`, params.id);
+        if (character?.instagram_username && !character.instagram_highlights_checked_at) {
+          await syncAiCharacterHighlights(env, { ...character, active: 1 }, now(), HttpError).catch(() => {});
+        }
+      }
       return json({ ok: true });
     })],
     ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/posts$/, asAdmin(async (request, env, params) => {
@@ -1764,6 +1801,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       // five-minute cron keeps importing new posts on Esogram automatically.
       await run(env, `UPDATE ai_characters SET instagram_username=?, instagram_connected_at=COALESCE(instagram_connected_at, ?),
         instagram_auto_sync=1, instagram_last_error=NULL WHERE id=?`, username, now(), character.id);
+      // A newly imported/activated character fetches its Instagram Highlights at once.
+      await syncAiCharacterHighlights(env, { ...character, active: Number(character.active ?? 1), instagram_username: username }, now(), HttpError).catch(() => {});
       const jobId = id();
       let apifyKey = null;
       let resolverError = null;
@@ -1881,6 +1920,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const connectedAt = now();
       await run(env, `UPDATE ai_characters SET instagram_username=?, instagram_connected_at=?, instagram_checked_at=NULL,
         instagram_last_synced_at=NULL, instagram_last_error=NULL, instagram_auto_sync=1 WHERE id=?`, username, connectedAt, params.id);
+      const connected = await one(env, 'SELECT id, handle, name, bio, active, instagram_username FROM ai_characters WHERE id=?', params.id);
+      if (connected) await syncAiCharacterHighlights(env, connected, now(), HttpError).catch(() => {});
       return json({ ok: true, character: {
         id: character.id, handle: character.handle, instagram_username: username, instagram_auto_sync: 1,
         instagram_connected_at: connectedAt, instagram_checked_at: null, instagram_last_synced_at: null, instagram_last_error: null,
@@ -1901,6 +1942,87 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         throw new HttpError(409, 'instagram_sync_running', 'An Instagram sync is already running for this character.');
       }
       return json({ ok: true, ...result });
+    })],
+    ['GET', /^\/api\/admin\/ai-characters\/highlights$/, asAdmin(async (request, env) => {
+      return json(await adminHighlightsPayload(request, env));
+    })],
+    ['POST', /^\/api\/admin\/ai-characters\/highlights\/check-all$/, asAdmin(async (_request, env) => {
+      const characters = await all(env, `SELECT id, handle, name, bio, active, instagram_username FROM ai_characters
+        WHERE active=1 AND COALESCE(TRIM(instagram_username), '') != '' ORDER BY id`);
+      const results = [];
+      let newItems = 0;
+      let failed = 0;
+      for (const character of characters) {
+        const result = await syncAiCharacterHighlights(env, character, now(), HttpError, { swallowError: true });
+        results.push(result);
+        if (result.ok === false) failed += 1;
+        newItems += Number(result.newItems ?? 0);
+      }
+      return json({ ok: true, checked: results.filter((row) => !row.skipped).length, failed, newItems, results });
+    })],
+    ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/highlights\/check$/, asAdmin(async (_request, env, params) => {
+      const character = await one(env, `SELECT id, handle, name, bio, active, instagram_username FROM ai_characters WHERE id=?`, params.id);
+      if (!character) throw missing();
+      const result = await syncAiCharacterHighlights(env, character, now(), HttpError);
+      return json({ ok: true, ...result });
+    })],
+    ['PATCH', /^\/api\/admin\/ai-characters\/highlights\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
+      const body = await bodyOf(request);
+      if (typeof body.paused !== 'boolean') throw invalid('Choose pause or resume.');
+      const row = await one(env, `SELECT h.id, h.user_id FROM story_highlights h
+        JOIN ai_characters c ON c.id=h.user_id WHERE h.id=?`, params.id);
+      if (!row) throw missing();
+      await run(env, 'UPDATE story_highlights SET paused=? WHERE id=?', Number(body.paused), params.id);
+      return json({ ok: true, id: params.id, paused: body.paused });
+    })],
+    ['DELETE', /^\/api\/admin\/ai-characters\/highlights\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
+      const highlight = await one(env, `SELECT h.* FROM story_highlights h
+        JOIN ai_characters c ON c.id=h.user_id WHERE h.id=?`, params.id);
+      if (!highlight) throw missing();
+      if (highlight.instagram_highlight_id) {
+        await run(env, `INSERT OR IGNORE INTO ai_highlight_blocklist
+          (character_id, instagram_highlight_id, instagram_item_id, created_at) VALUES (?, ?, '', ?)`,
+        highlight.user_id, highlight.instagram_highlight_id, now());
+      }
+      const items = await all(env, `SELECT hi.story_id, s.media_key, s.poster_key
+        FROM story_highlight_items hi LEFT JOIN stories s ON s.id=hi.story_id WHERE hi.highlight_id=?`, params.id);
+      for (const item of items) {
+        await run(env, 'DELETE FROM story_highlight_items WHERE highlight_id=? AND story_id=?', params.id, item.story_id);
+        await run(env, 'DELETE FROM stories WHERE id=?', item.story_id);
+        for (const key of [item.media_key, item.poster_key]) {
+          if (key) await cleanupPhoto(env, key).catch(() => {});
+        }
+      }
+      await run(env, 'DELETE FROM story_highlight_items WHERE highlight_id=?', params.id);
+      await run(env, 'DELETE FROM story_highlights WHERE id=?', params.id);
+      if (highlight.cover_key) await cleanupPhoto(env, highlight.cover_key).catch(() => {});
+      return json({ ok: true, deleted: params.id });
+    })],
+    ['DELETE', /^\/api\/admin\/ai-characters\/highlights\/(?<id>[\w-]+)\/items\/(?<storyId>[^/]+)$/, asAdmin(async (_request, env, params) => {
+      const highlight = await one(env, `SELECT h.* FROM story_highlights h
+        JOIN ai_characters c ON c.id=h.user_id WHERE h.id=?`, params.id);
+      if (!highlight) throw missing();
+      const storyId = decodeURIComponent(params.storyId);
+      const item = await one(env, `SELECT hi.highlight_id, hi.story_id, hi.instagram_item_id, s.media_key, s.poster_key
+        FROM story_highlight_items hi LEFT JOIN stories s ON s.id=hi.story_id
+        WHERE hi.highlight_id=? AND hi.story_id=?`, params.id, storyId);
+      if (!item) throw missing();
+      if (highlight.instagram_highlight_id && item.instagram_item_id) {
+        await run(env, `INSERT OR IGNORE INTO ai_highlight_blocklist
+          (character_id, instagram_highlight_id, instagram_item_id, created_at) VALUES (?, ?, ?, ?)`,
+        highlight.user_id, highlight.instagram_highlight_id, item.instagram_item_id, now());
+      }
+      await run(env, 'DELETE FROM story_highlight_items WHERE highlight_id=? AND story_id=?', params.id, storyId);
+      await run(env, 'DELETE FROM stories WHERE id=?', storyId);
+      for (const key of [item.media_key, item.poster_key]) {
+        if (key) await cleanupPhoto(env, key).catch(() => {});
+      }
+      const left = await one(env, 'SELECT COUNT(*) AS count FROM story_highlight_items WHERE highlight_id=?', params.id);
+      if (Number(left?.count ?? 0) === 0) {
+        await run(env, 'DELETE FROM story_highlights WHERE id=?', params.id);
+        if (highlight.cover_key) await cleanupPhoto(env, highlight.cover_key).catch(() => {});
+      }
+      return json({ ok: true, deleted: storyId, blocklisted: true });
     })],
   ];
 }

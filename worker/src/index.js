@@ -1,6 +1,7 @@
 import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from '../../lib/textLimits.js';
 import { ensurePostAudio } from './post-audio.js';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
+import { purgePreCutoffAiHighlights, syncDueAiCharacterHighlights } from './ai-highlights.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { hasReusableEdits, parseReusableEditorTemplate } from '../../lib/media/reusableEditorTemplate.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
@@ -449,6 +450,10 @@ async function initializeSchema(env) {
   ]) {
     await addColumn(sql);
   }
+  await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_story_highlights_instagram
+    ON story_highlights(user_id, instagram_highlight_id) WHERE instagram_highlight_id IS NOT NULL`).run().catch(() => {});
+  await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_story_highlight_items_instagram
+    ON story_highlight_items(highlight_id, instagram_item_id) WHERE instagram_item_id IS NOT NULL`).run().catch(() => {});
   // Do not swallow this migration error; it must be visible if legacy data
   // already contains case-only duplicates rather than silently weakening it.
   // One account per username, whatever the letter case. A database that already
@@ -4813,22 +4818,24 @@ async function visibleHighlightStories(env, highlight, viewer) {
     FROM story_highlight_items hi JOIN stories s ON s.id = hi.story_id
     JOIN users u ON u.id = s.user_id
     WHERE hi.highlight_id = ? AND s.user_id = ? AND COALESCE(s.moderation_status, 'approved') = 'approved'
+      AND COALESCE(hi.status, 'active') = 'active'
       AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL AND ${STORY_VISIBILITY}
-    ORDER BY s.created_at, s.id`, highlight.id, highlight.user_id, ...storyVisibilityParams(viewer));
+    ORDER BY CASE WHEN hi.source_position IS NULL THEN 1 ELSE 0 END, hi.source_position ASC, s.created_at, s.id`,
+  highlight.id, highlight.user_id, ...storyVisibilityParams(viewer));
 }
 
 async function listHighlights(request, env, params) {
   const user = await userByUsername(env, params.userId);
   if (!user) throw new HttpError(404, 'not_found', 'No such profile');
   const viewer = await currentUser(request, env);
-  const rows = await all(env,
-    'SELECT * FROM story_highlights WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', user.id);
+  const rows = await all(env, `SELECT * FROM story_highlights WHERE user_id = ? AND COALESCE(paused, 0) = 0
+    ORDER BY CASE WHEN source_position IS NULL THEN 1 ELSE 0 END, source_position ASC, created_at DESC, id DESC LIMIT 50`, user.id);
   const highlights = [];
   for (const row of rows) {
     const items = await visibleHighlightStories(env, row, viewer);
-    if (!items.length && viewer?.id !== user.id) continue;
+    if (!items.length) continue;
     const coverKeys = items.map((item) => item.poster_key || (item.media_type === 'IMAGE' ? item.media_key : null));
-    const coverKey = coverKeys.includes(row.cover_key) ? row.cover_key : coverKeys.find(Boolean) ?? null;
+    const coverKey = row.cover_key ? row.cover_key : (coverKeys.find(Boolean) ?? null);
     highlights.push({ id: row.id, title: row.title, cover_url: mediaUrl(request, coverKey),
       cover_key: coverKey, created_at: row.created_at, story_ids: items.map((item) => item.id) });
   }
@@ -12606,12 +12613,15 @@ const ROUTES = [
 export default {
   async scheduled(_event, env) {
     await ensureSchema(env);
+    // Clean pre-2026 AI highlights once per tick before the jobs that may sync.
+    await purgePreCutoffAiHighlights(env).catch(() => {});
     const results = await Promise.allSettled([
       archiveExpiredStories(env),
       publishDueAiCharacterPosts(env, undefined, openaiText),
       runAiCharacterSocialActivity(env, undefined, openaiText),
       syncConnectedAiCharacters(env, undefined, HttpError),
       refreshAiCharacterStories(env),
+      syncDueAiCharacterHighlights(env),
     ]);
     const failure = results.find((result) => result.status === 'rejected');
     if (failure) throw failure.reason;
