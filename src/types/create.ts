@@ -176,7 +176,8 @@ export type FilterName =
   | 'Oslo'
   | 'Clarendon' | 'Juno' | 'Lark' | 'Moon' | 'Gingham' | 'Valencia'
   | 'Bright' | 'Sunset' | 'Clean' | 'Crush' | 'Vivid' | 'HD' | 'Twilight' | 'Solo'
-  | 'Vibrant' | 'Cloudy' | 'Dusk' | 'Midnight' | 'Fog';
+  | 'Vibrant' | 'Cloudy' | 'Dusk' | 'Midnight' | 'Fog'
+  | 'Fresh' | 'Cheese' | 'Sea Salt' | 'Berry';
 
 export type EffectName = 'Normal' | '4K' | '8K' | 'Blur' | 'Zoom' | 'Shake' | 'Glitch';
 
