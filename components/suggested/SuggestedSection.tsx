@@ -141,7 +141,7 @@ export function SuggestedSection({
           accessibilityRole="button"
           accessibilityLabel="See all suggested people"
           hitSlop={8}>
-          <Text style={[styles.seeAll, { color: palette.follow }]}>See All</Text>
+          <Text style={[styles.seeAll, { color: palette.follow }]}>See all</Text>
         </Pressable>
       </View>
       {error ? <Text accessibilityRole="alert" style={[styles.error, { color: palette.secondary, marginHorizontal: gutter }]}>{error}</Text> : null}

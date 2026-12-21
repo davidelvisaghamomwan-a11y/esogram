@@ -18,13 +18,17 @@ db.exec(`
   INSERT INTO users (id, username, created_at) VALUES
     ('viewer','viewer','2026-01-01'), ('followed','followed','2026-01-02'),
     ('requested','requested','2026-01-03'), ('blocked','blocked','2026-01-04'),
-    ('dismissed','dismissed','2026-01-05'), ('eligible','eligible','2026-01-06');
-  INSERT INTO follows (follower_id, following_id, created_at) VALUES ('viewer','followed','2026-01-01');
+    ('dismissed','dismissed','2026-01-05'), ('eligible','eligible','2026-01-06'),
+    ('follower','follower','2026-01-07');
+  INSERT INTO follows (follower_id, following_id, created_at) VALUES
+    ('viewer','followed','2026-01-01'), ('follower','viewer','2026-01-02');
   INSERT INTO follow_requests (requester_id, target_id, created_at) VALUES ('viewer','requested','2026-01-01');
   INSERT INTO user_blocks VALUES ('blocked','viewer');
   INSERT INTO suggested_dismissals VALUES ('viewer','dismissed','2026-01-01');
 `);
 const env = { DB: { prepare(sql) { return { bind(...args) { return { all: async () => ({ results: db.prepare(sql).all(...args) }) }; } }; } } };
 const response = await suggestedPeople(new Request('https://local.test/api/suggested?limit=20', { headers: { 'x-test-user': 'viewer' } }), env);
-assert.deepEqual((await response.json()).users.map((row) => row.username), ['eligible']);
+const payload = await response.json();
+assert.deepEqual(payload.users.map((row) => row.username), ['follower', 'eligible']);
+assert.equal(payload.users[0].followsYou, true, 'people who follow the viewer are suggested with Follow back');
 console.log('Suggested account exclusion SQL checks passed');

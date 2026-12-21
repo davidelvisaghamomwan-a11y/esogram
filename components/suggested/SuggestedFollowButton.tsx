@@ -39,7 +39,7 @@ export function SuggestedFollowButton({
       : state === 'requested'
         ? 'Requested'
         : user.followsYou
-          ? 'Follow Back'
+          ? 'Follow back'
           : 'Follow';
 
   const press = async () => {

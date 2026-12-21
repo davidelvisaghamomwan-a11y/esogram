@@ -247,17 +247,19 @@ export const useSuggestedStore = create<SuggestedState>((set, get) => ({
     const requested = new Set(usePrivateStore.getState().requested.map(handle));
     const blocked = new Set(profile.blocked.map(handle));
     const dismissedAt = get().dismissedAt;
-    const next = shuffleSuggested(
-      users.filter(
-        (user) =>
-          user && typeof user.id === 'string' && typeof user.username === 'string' && Boolean(user.username) &&
-          handle(user.username) !== handle(me) && user.id !== viewerId &&
-          !user.isFollowing && !user.isRequested && !dismissedAt[user.username] &&
-          !blocked.has(handle(user.username)) &&
-          !following.has(handle(user.username)) &&
-          !requested.has(handle(user.username))
-      )
-    ).map(withFlags);
+    const eligible = users.filter(
+      (user) =>
+        user && typeof user.id === 'string' && typeof user.username === 'string' && Boolean(user.username) &&
+        handle(user.username) !== handle(me) && user.id !== viewerId &&
+        !user.isFollowing && !user.isRequested && !dismissedAt[user.username] &&
+        !blocked.has(handle(user.username)) &&
+        !following.has(handle(user.username)) &&
+        !requested.has(handle(user.username))
+    );
+    // People who follow the viewer come first so the feed shows Follow back cards.
+    const followsYou = eligible.filter((user) => user.followsYou);
+    const others = eligible.filter((user) => !user.followsYou);
+    const next = [...followsYou, ...shuffleSuggested(others)].map(withFlags);
     set({ suggested: next, refreshing: false });
     if (!silent) haptic();
   },

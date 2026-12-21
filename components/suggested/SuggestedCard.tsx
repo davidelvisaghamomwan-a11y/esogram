@@ -65,12 +65,14 @@ export function SuggestedCard({
             size={13}
           />
         </View>
-        <Text style={[styles.name, { color: palette.secondary }]} numberOfLines={1}>
-          {feed ? `@${user.username}` : user.name}
-        </Text>
+        {!feed ? (
+          <Text style={[styles.name, { color: palette.secondary }]} numberOfLines={1}>
+            {user.name}
+          </Text>
+        ) : null}
       </Pressable>
 
-      <Text style={[styles.reason, { color: palette.secondary }]} numberOfLines={2}>
+      <Text style={[feed ? styles.feedReason : styles.reason, { color: palette.secondary }]} numberOfLines={2}>
         {reasonOverride ?? (feed && user.reason === 'popular' && !user.followsYou ? 'Suggested for you' : reasonLabel(user))}
       </Text>
       {!feed ? <Text style={[styles.category, { color: palette.secondary }]} numberOfLines={1}>
@@ -122,6 +124,7 @@ const styles = StyleSheet.create({
   username: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
   name: { fontSize: 13, marginTop: 2, maxWidth: '100%' },
   reason: { fontSize: 12, lineHeight: 15, marginTop: 8, textAlign: 'center' },
+  feedReason: { fontSize: 13, lineHeight: 17, marginTop: 6, textAlign: 'center' },
   category: { fontSize: 12, marginTop: 2, textAlign: 'center' },
   spacer: { flex: 1, minHeight: 10 },
 });

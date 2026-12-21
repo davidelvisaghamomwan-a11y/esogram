@@ -21,7 +21,7 @@ const mocks = {
   '@react-native-async-storage/async-storage': { __esModule: true, default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } },
   'expo-haptics': { ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' }, impactAsync: async () => {} },
   zustand: { create: (init) => createStore(init) },
-  '@/data/mockSuggested': { SUGGESTED_SEEDS: [], SUGGESTED_DISMISS_DAYS: 30, shuffleSuggested: (rows) => rows, toProfileUser: (row) => ({ id: row.id, username: row.username, isPrivate: row.isPrivate, avatar: row.avatarUrl }) },
+  '@/data/mockSuggested': { SUGGESTED_SEEDS: [], SUGGESTED_DISMISS_DAYS: 30, shuffleSuggested: (rows) => [...rows].reverse(), toProfileUser: (row) => ({ id: row.id, username: row.username, isPrivate: row.isPrivate, avatar: row.avatarUrl }) },
   '@/lib/suggestedApi': { fetchSuggested: async () => result, dismissSuggestedRemote: async () => {}, undoDismissSuggestedRemote: async () => {} },
   '@/lib/followApi': { followRemote: async () => followResult }, '@/lib/config': { isApiConfigured: true },
   '@/store/profileStore': { useProfileStore: profile }, '@/store/privateStore': { usePrivateStore: privacy },
@@ -31,9 +31,9 @@ const store = load('store/suggestedStore.ts', mocks).useSuggestedStore;
 
 (async () => {
   await store.getState().hydrate();
-  result = { users: [user('alice'), user('already'), user('server-followed', { isFollowing: true }), user('pending'), user('blocked'), user('public'), user('private', { isPrivate: true })] };
+  result = { users: [user('alice'), user('already'), user('server-followed', { isFollowing: true }), user('pending'), user('blocked'), user('public'), user('follower', { followsYou: true }), user('private', { isPrivate: true })] };
   await store.getState().refreshSuggested();
-  assert.deepEqual(store.getState().suggested.map((row) => row.username), ['public', 'private']);
+  assert.deepEqual(store.getState().suggested.map((row) => row.username), ['follower', 'private', 'public'], 'follow-back accounts stay ahead of shuffled suggestions');
   followResult = null;
   assert.equal(await store.getState().followFromFeed('public'), 'failed');
   assert.equal(store.getState().suggested.some((row) => row.username === 'public'), true);
@@ -42,10 +42,11 @@ const store = load('store/suggestedStore.ts', mocks).useSuggestedStore;
   assert.ok(profile.getState().following.alice.includes('public'));
   assert.ok(profile.getState().users.public);
   assert.equal(store.getState().suggested.some((row) => row.username === 'public'), false);
+  assert.equal(store.getState().suggested[0].username, 'follower');
   followResult = { following: false, requested: true };
   assert.equal(await store.getState().followFromFeed('private'), 'requested');
   assert.ok(privacy.getState().requested.includes('private'));
-  assert.equal(store.getState().suggested.length, 0);
+  assert.deepEqual(store.getState().suggested.map((row) => row.username), ['follower']);
 
   let release;
   result = new Promise((resolve) => { release = resolve; });
