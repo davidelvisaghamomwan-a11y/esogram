@@ -36,7 +36,8 @@ export const AI_CHARACTER_SCHEMA = [
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image',
     scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
     audio_track_id TEXT, audio_title TEXT, audio_artist TEXT,
-    poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, thumb_keys TEXT, preview_keys TEXT, media_metadata TEXT
+    poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, thumb_keys TEXT, preview_keys TEXT, media_metadata TEXT,
+    source TEXT, source_post_id TEXT, source_shortcode TEXT, source_url TEXT, source_position INTEGER, source_published_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_due ON ai_character_scheduled_posts(status, scheduled_at, id)`,
   `CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_newest ON ai_character_scheduled_posts(status, created_at DESC, id DESC)`,
@@ -270,19 +271,106 @@ function allPostMediaKeys(post) {
   return keys;
 }
 
+const AI_AUTO_SCHEDULE_START_MINUTE = 8 * 60;
+const AI_AUTO_SCHEDULE_END_MINUTE = 22 * 60 + 30;
+
+function utcDayKey(value) {
+  const ms = Date.parse(String(value ?? ''));
+  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+}
+
+function shiftUtcDay(day, delta) {
+  return new Date(Date.parse(`${day}T00:00:00.000Z`) + delta * 86_400_000).toISOString().slice(0, 10);
+}
+
+function minuteText(totalMinutes) {
+  return `${String(Math.floor(totalMinutes / 60)).padStart(2, '0')}:${String(totalMinutes % 60).padStart(2, '0')}`;
+}
+
+// Days that already hold a published post or a pending scheduled post for one character.
+async function autoScheduleOccupiedDays(env, characterId) {
+  const rows = await socialAll(env, `SELECT created_at AS at FROM ai_character_posts WHERE character_id=?
+    UNION SELECT scheduled_at AS at FROM ai_character_scheduled_posts WHERE character_id=? AND status='pending'`, characterId, characterId);
+  return new Set(rows.map((row) => utcDayKey(row.at)));
+}
+
+// Keep every character's automatic publish time on a different minute.
+async function autoScheduleBookedMinutes(env, day) {
+  const rows = await socialAll(env, `SELECT scheduled_at AS at FROM ai_character_scheduled_posts WHERE status='pending' AND substr(scheduled_at,1,10)=?
+    UNION SELECT created_at AS at FROM ai_character_posts WHERE substr(created_at,1,10)=?`, day, day);
+  return new Set(rows.map((row) => String(row.at ?? '').slice(11, 16)).filter((value) => value.length === 5));
+}
+
+// Seeded natural time on a UTC day, inside 08:00-22:30 UTC or later today.
+async function naturalAutoPublishTime(env, characterId, day, nowMs = null) {
+  const dayStart = Date.parse(`${day}T00:00:00.000Z`);
+  const dayEnd = dayStart + 86_400_000;
+  let start = AI_AUTO_SCHEDULE_START_MINUTE;
+  let end = AI_AUTO_SCHEDULE_END_MINUTE;
+  if (Number.isFinite(nowMs) && nowMs >= dayStart && nowMs < dayEnd) {
+    const currentMinute = Math.max(0, Math.floor((nowMs - dayStart) / 60_000));
+    start = Math.max(start, currentMinute + 1);
+    end = 23 * 60 + 59;
+    if (start > end) return null;
+  }
+  const span = end - start + 1;
+  if (span <= 0) return null;
+  const booked = await autoScheduleBookedMinutes(env, day);
+  const seed = textSeed(`${characterId}|${day}`);
+  for (let step = 0; step < span; step += 1) {
+    const minute = start + ((seed + step) % span);
+    const label = minuteText(minute);
+    if (booked.has(label)) continue;
+    const seconds = textSeed(`${characterId}|${day}|seconds`) % 60;
+    return `${day}T${label}:${String(seconds).padStart(2, '0')}.000Z`;
+  }
+  return null;
+}
+
+async function nextAutoPublishTime(env, characterId, timestamp = new Date().toISOString()) {
+  const normalized = Number.isFinite(Date.parse(timestamp)) ? new Date(timestamp).toISOString() : new Date().toISOString();
+  const today = normalized.slice(0, 10);
+  const nowMs = Date.parse(normalized);
+  const occupied = await autoScheduleOccupiedDays(env, characterId);
+  for (let offset = 0; offset < 3660; offset += 1) {
+    const day = shiftUtcDay(today, offset);
+    if (occupied.has(day)) continue;
+    const when = await naturalAutoPublishTime(env, characterId, day, offset === 0 ? nowMs : null);
+    if (when) return when;
+  }
+  throw new Error('No open publishing day is available for this character.');
+}
+
 /** Publish each due item in a single D1 transaction; repeated cron runs are safe. */
 export async function publishDueAiCharacterPosts(env, timestamp = new Date().toISOString(), generateText) {
-  const due = await env.DB.prepare(`SELECT s.id, s.character_id, s.body, s.media_key, s.media_type FROM ai_character_scheduled_posts s
+  const due = await env.DB.prepare(`SELECT s.id, s.character_id, s.body, s.media_key, s.media_type, s.scheduled_at FROM ai_character_scheduled_posts s
     JOIN ai_characters c ON c.id=s.character_id AND c.active=1
     WHERE s.status='pending' AND s.scheduled_at<=? ORDER BY s.scheduled_at, s.id LIMIT 50`).bind(timestamp).all();
+  const dayKey = utcDayKey(timestamp);
+  const dayStart = `${dayKey}T00:00:00.000Z`;
+  const dayEnd = `${shiftUtcDay(dayKey, 1)}T00:00:00.000Z`;
+  const alreadyPublished = await socialAll(env, `SELECT DISTINCT character_id FROM ai_character_posts
+    WHERE created_at>=? AND created_at<?`, dayStart, dayEnd);
+  const publishedToday = new Set(alreadyPublished.map((row) => row.character_id));
   let failed = false;
   const publishedPosts = [];
   for (const post of due.results ?? []) {
-    const { id } = post;
+    const { id, character_id: characterId } = post;
+    // One published post per day per AI character, picture or reel TOTAL.
+    if (publishedToday.has(characterId)) {
+      try {
+        const nextAt = await nextAutoPublishTime(env, characterId, timestamp);
+        await env.DB.prepare("UPDATE ai_character_scheduled_posts SET scheduled_at=? WHERE id=? AND status='pending'").bind(nextAt, id).run();
+      } catch (error) {
+        failed = true;
+        console.error('Scheduled character post reschedule failed', String(error?.message ?? error));
+      }
+      continue;
+    }
     try {
       const [published] = await env.DB.batch([
-        env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys, media_metadata)
-          SELECT s.id, s.character_id, ?, s.media_key, s.media_keys, s.media_type, ?, s.poster_key, s.thumb_key, s.preview_key, s.low_key, s.thumb_keys, s.preview_keys, s.media_metadata
+        env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys, media_metadata, source, source_post_id, source_shortcode, source_url, source_position, published_at)
+          SELECT s.id, s.character_id, ?, s.media_key, s.media_keys, s.media_type, ?, s.poster_key, s.thumb_key, s.preview_key, s.low_key, s.thumb_keys, s.preview_keys, s.media_metadata, s.source, s.source_post_id, s.source_shortcode, s.source_url, s.source_position, s.source_published_at
           FROM ai_character_scheduled_posts s JOIN ai_characters c ON c.id=s.character_id AND c.active=1
           WHERE s.id=? AND s.status='pending' AND s.scheduled_at<=?`).bind(boundGeneratedCaption(post.body ?? ''), timestamp, id, timestamp),
         env.DB.prepare(`INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, media_type, caption, created_at, hide_from_feed, audio_track_id, audio_title, audio_artist, music_volume)
@@ -297,7 +385,10 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
           AND EXISTS (SELECT 1 FROM ai_characters c WHERE c.id=ai_character_scheduled_posts.character_id AND c.active=1)
           AND EXISTS (SELECT 1 FROM ai_character_posts p WHERE p.id=ai_character_scheduled_posts.id)`).bind(id, timestamp),
       ]);
-      if (Number(published?.meta?.changes ?? 0) > 0) publishedPosts.push(post);
+      if (Number(published?.meta?.changes ?? 0) > 0) {
+        publishedToday.add(characterId);
+        publishedPosts.push(post);
+      }
     } catch (error) {
       failed = true;
       console.error('Scheduled character post publication failed', String(error?.message ?? error));
@@ -710,30 +801,48 @@ const importJobState = (job) => ({
   resolverError: job.resolver_error || null,
   profile: (() => { try { return JSON.parse(job.profile_json || '{}'); } catch { return {}; } })(),
 });
-async function importInstagramPost(env, character, post, timestamp) {
+async function importInstagramPost(env, character, post, timestamp, options = {}) {
   const shortcode = post.shortcode || post.sourcePostId;
-  const [existing] = await socialAll(env, `SELECT id FROM ai_character_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?) LIMIT 1`, character.id, post.sourcePostId, shortcode);
+  const scheduleOnly = options.schedule === true;
+  const [existing] = await socialAll(env, `SELECT id FROM ai_character_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?)
+    UNION SELECT id FROM ai_character_scheduled_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?)
+    LIMIT 1`, character.id, post.sourcePostId, shortcode, character.id, post.sourcePostId, shortcode);
   if (existing) return { status: 'already' };
   const unavailability = (kind, reason) => ({ status: 'unavailable', kind, reason, shortcode, url: post.url });
   const stored = [];
   const cleanup = async () => { await Promise.all(stored.map((key) => env.FILES.delete(key).catch(() => {}))); };
   const insert = async (keys, isVideo, posterKey) => {
     const postId = crypto.randomUUID();
+    const caption = boundGeneratedCaption(post.caption || '') || '';
+    const metadata = isVideo && post.durationMs ? JSON.stringify({ duration_ms: post.durationMs }) : null;
+    if (scheduleOnly) {
+      const scheduledAt = await nextAutoPublishTime(env, character.id, timestamp);
+      const result = await env.DB.prepare(`INSERT INTO ai_character_scheduled_posts
+        (id, character_id, body, media_key, media_keys, media_type, scheduled_at, created_at, poster_key, media_metadata, source, source_post_id, source_shortcode, source_url, source_position, source_published_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'instagram', ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM ai_character_scheduled_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?))
+          AND NOT EXISTS (SELECT 1 FROM ai_character_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?))`)
+        .bind(postId, character.id, caption, keys[0], JSON.stringify(keys), isVideo ? 'video' : 'image', scheduledAt, timestamp, posterKey ?? null, metadata,
+          post.sourcePostId, post.shortcode, post.url, Number(post.position) || 0, post.publishedAt,
+          character.id, post.sourcePostId, shortcode, character.id, post.sourcePostId, shortcode).run();
+      return changes(result) > 0 ? postId : null;
+    }
     const createdAt = post.publishedAt || new Date(Date.parse(timestamp) - Math.max(0, Number(post.position) || 0) * 1000).toISOString();
     // The duplicate check is inside the INSERT, so two callers that race cannot
     // both add the same source post. One gets the row; the other gets null.
     const results = await env.DB.batch([
       env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, media_metadata, source, source_post_id, source_shortcode, source_url, source_position, published_at)
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'instagram', ?, ?, ?, ?, ?
-        WHERE NOT EXISTS (SELECT 1 FROM ai_character_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?))`).bind(
-        postId, character.id, boundGeneratedCaption(post.caption || '') || '', keys[0], JSON.stringify(keys), isVideo ? 'video' : 'image', createdAt,
-        posterKey ?? null, isVideo && post.durationMs ? JSON.stringify({ duration_ms: post.durationMs }) : null, post.sourcePostId, post.shortcode, post.url, Number(post.position) || 0, post.publishedAt,
-        character.id, post.sourcePostId, shortcode),
+        WHERE NOT EXISTS (SELECT 1 FROM ai_character_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?))
+          AND NOT EXISTS (SELECT 1 FROM ai_character_scheduled_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?))`).bind(
+        postId, character.id, caption, keys[0], JSON.stringify(keys), isVideo ? 'video' : 'image', createdAt,
+        posterKey ?? null, metadata, post.sourcePostId, post.shortcode, post.url, Number(post.position) || 0, post.publishedAt,
+        character.id, post.sourcePostId, shortcode, character.id, post.sourcePostId, shortcode),
       env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
         SELECT ?, ?, ?, ?, ?, ?, ?, 0
         WHERE EXISTS (SELECT 1 FROM ai_character_posts WHERE id=?)
           AND EXISTS (SELECT 1 FROM ai_characters WHERE id=? AND active=1)`).bind(
-        postId, character.id, keys[0], posterKey ?? null, isVideo ? 'video' : 'image', boundGeneratedCaption(post.caption || '') || null, createdAt, postId, character.id),
+        postId, character.id, keys[0], posterKey ?? null, isVideo ? 'video' : 'image', caption || null, createdAt, postId, character.id),
     ]);
     return changes(results?.[0]) > 0 ? postId : null;
   };
@@ -830,7 +939,9 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
     const first = await serpApiPage(env, username, null, HttpError);
     const prior = await socialAll(env, `SELECT shortcode FROM ai_character_instagram_seen WHERE character_id=? AND status IN ('imported','unavailable')
       UNION SELECT source_post_id AS shortcode FROM ai_character_posts WHERE character_id=? AND source='instagram' AND source_post_id IS NOT NULL
-      UNION SELECT source_shortcode AS shortcode FROM ai_character_posts WHERE character_id=? AND source='instagram' AND source_shortcode IS NOT NULL`, character.id, character.id, character.id);
+      UNION SELECT source_shortcode AS shortcode FROM ai_character_posts WHERE character_id=? AND source='instagram' AND source_shortcode IS NOT NULL
+      UNION SELECT source_post_id AS shortcode FROM ai_character_scheduled_posts WHERE character_id=? AND source='instagram' AND source_post_id IS NOT NULL
+      UNION SELECT source_shortcode AS shortcode FROM ai_character_scheduled_posts WHERE character_id=? AND source='instagram' AND source_shortcode IS NOT NULL`, character.id, character.id, character.id, character.id, character.id);
     const seen = new Set(prior.map((row) => String(row.shortcode)));
     const fresh = [];
     const queued = new Set();
@@ -864,7 +975,7 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
       let outcome;
       try {
         const normalized = normalizeInstagramPost(raw, apifyByShortcode.get(shortcode), index);
-        outcome = await importInstagramPost(env, character, normalized, timestamp);
+        outcome = await importInstagramPost(env, character, normalized, timestamp, { schedule: true });
       } catch {
         outcome = { status: 'failed', shortcode };
       }
@@ -1015,6 +1126,12 @@ export async function ensureAiCharacterPhotoColumns(env, knownColumns = new Map(
     'ALTER TABLE ai_character_scheduled_posts ADD COLUMN audio_track_id TEXT',
     'ALTER TABLE ai_character_scheduled_posts ADD COLUMN audio_title TEXT',
     'ALTER TABLE ai_character_scheduled_posts ADD COLUMN audio_artist TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN source TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN source_post_id TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN source_shortcode TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN source_url TEXT',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN source_position INTEGER',
+    'ALTER TABLE ai_character_scheduled_posts ADD COLUMN source_published_at TEXT',
     'ALTER TABLE ai_characters ADD COLUMN instagram_username TEXT',
     'ALTER TABLE ai_characters ADD COLUMN instagram_connected_at TEXT',
     'ALTER TABLE ai_characters ADD COLUMN instagram_checked_at TEXT',
@@ -1544,16 +1661,48 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       });
     })],
     ['GET', /^\/api\/admin\/ai-character-scheduled-posts$/, asAdmin(async (request, env) => {
-      const before = new URL(request.url).searchParams.get('after') ?? '';
+      const query = new URL(request.url).searchParams;
+      if (query.get('grouped') === '1' || query.get('grouped') === 'true') {
+        const rows = await all(env, `SELECT s.id, s.character_id, s.body, s.media_key, s.media_keys, s.media_type, s.scheduled_at, s.created_at,
+            c.name AS author_name, c.handle AS author_handle, c.active AS character_active, ${folderLetter} AS letter
+          FROM ai_character_scheduled_posts s JOIN ai_characters c ON c.id=s.character_id
+          WHERE s.status='pending' ORDER BY c.name COLLATE NOCASE, c.id, s.scheduled_at, s.id`);
+        const foldersByLetter = new Map();
+        for (const row of rows) {
+          const { media_key, media_keys, ...rest } = row;
+          const post = { ...rest, media_count: storedKeys({ media_key, media_keys }).length, scheduled_date: String(row.scheduled_at).slice(0, 10) };
+          let folder = foldersByLetter.get(row.letter);
+          if (!folder) {
+            folder = { letter: row.letter, character_count: 0, post_count: 0, characters: [] };
+            foldersByLetter.set(row.letter, folder);
+          }
+          let character = folder.characters.find((item) => item.id === row.character_id);
+          if (!character) {
+            character = { id: row.character_id, name: row.author_name, handle: row.author_handle, active: row.character_active, letter: row.letter, post_count: 0, posts: [] };
+            folder.characters.push(character);
+            folder.character_count += 1;
+          }
+          character.posts.push(post);
+          character.post_count += 1;
+          folder.post_count += 1;
+        }
+        const folders = [...foldersByLetter.values()].sort((left, right) => {
+          if (left.letter === '#') return 1;
+          if (right.letter === '#') return -1;
+          return left.letter.localeCompare(right.letter);
+        });
+        return json({ folders, total: rows.length });
+      }
+      const before = query.get('after') ?? '';
       const cursor = before ? await one(env, "SELECT id, scheduled_at FROM ai_character_scheduled_posts WHERE id=? AND status='pending'", before) : null;
       if (before && !cursor) throw invalid('Refresh the scheduled list and try again.');
       const rows = await all(env, `SELECT s.id, s.character_id, s.body, s.media_key, s.media_keys, s.media_type, s.scheduled_at, s.created_at,
-          c.name AS author_name, c.active AS character_active
+          c.name AS author_name, c.handle AS author_handle, c.active AS character_active
         FROM ai_character_scheduled_posts s JOIN ai_characters c ON c.id=s.character_id
         WHERE s.status='pending' ${cursor ? 'AND (s.scheduled_at>? OR (s.scheduled_at=? AND s.id>?))' : ''}
         ORDER BY s.scheduled_at, s.id LIMIT 51`, ...(cursor ? [cursor.scheduled_at, cursor.scheduled_at, cursor.id] : []));
       const page = rows.slice(0, 50);
-      return json({ posts: page.map(({ media_key, media_keys, ...post }) => ({ ...post, media_count: storedKeys({ media_key, media_keys }).length })),
+      return json({ posts: page.map(({ media_key, media_keys, ...post }) => ({ ...post, media_count: storedKeys({ media_key, media_keys }).length, scheduled_date: String(post.scheduled_at).slice(0, 10) })),
         next: rows.length > 50 ? page[page.length - 1].id : null });
     })],
     ['DELETE', /^\/api\/admin\/ai-character-scheduled-posts\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {

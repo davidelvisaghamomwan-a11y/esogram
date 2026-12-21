@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
-import { aiCharacters, type AiCharacter, type AiCharacterEntry, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiPost } from '@/lib/aiCharactersApi';
+import { aiCharacters, type AiCharacter, type AiCharacterEntry, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiFolder, type ScheduledAiPost } from '@/lib/aiCharactersApi';
 import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
@@ -66,8 +66,12 @@ export default function AiCharactersScreen() {
   const [scheduleDate, setScheduleDate] = useState(initialSchedule.date);
   const [scheduleTime, setScheduleTime] = useState(initialSchedule.time);
   const [scheduled, setScheduled] = useState<ScheduledAiPost[]>([]);
-  const [scheduledNext, setScheduledNext] = useState<string | null>(null);
+  const [scheduledFolders, setScheduledFolders] = useState<ScheduledAiFolder[]>([]);
   const [scheduleError, setScheduleError] = useState('');
+  const [scheduleEditId, setScheduleEditId] = useState('');
+  const [scheduleEditCaption, setScheduleEditCaption] = useState('');
+  const [scheduleEditDate, setScheduleEditDate] = useState('');
+  const [scheduleEditTime, setScheduleEditTime] = useState('');
   const [highlightFolders, setHighlightFolders] = useState<HighlightAdminCharacter[]>([]);
   const [highlightRemoved, setHighlightRemoved] = useState(0);
   const [closedLetters, setClosedLetters] = useState<Record<string, boolean>>({});
@@ -112,9 +116,10 @@ export default function AiCharactersScreen() {
 
   const loadSchedule = useCallback(async () => {
     try {
-      const result = await aiCharacters.scheduled();
-      setScheduled(result.posts);
-      setScheduledNext(result.next);
+      const result = await aiCharacters.scheduledGrouped();
+      const folders = result.folders ?? [];
+      setScheduledFolders(folders);
+      setScheduled(folders.flatMap((folder) => folder.characters.flatMap((character) => character.posts)));
       setScheduleError('');
     } catch (problem) {
       setScheduleError(message(problem));
@@ -369,6 +374,17 @@ export default function AiCharactersScreen() {
     if (open) setReplies((await aiCharacters.replies(open.id)).replies);
   });
 
+  function startScheduleEdit(post: ScheduledAiPost) {
+    const when = new Date(post.scheduled_at);
+    const pad = (value: number) => String(value).padStart(2, '0');
+    setScheduleEditId(post.id);
+    setScheduleEditCaption(post.body ?? '');
+    setScheduleEditDate(`${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`);
+    setScheduleEditTime(`${pad(when.getHours())}:${pad(when.getMinutes())}`);
+    setError('');
+    setNotice('');
+  }
+
   async function generateAndScheduleWeek() {
     if (!selected) throw new Error('Choose an active character first.');
     const start = new Date(`${scheduleDate}T${scheduleTime}:00`);
@@ -601,8 +617,8 @@ export default function AiCharactersScreen() {
                     <Text style={{ color: theme.text, fontWeight: '600' }}>{`Instagram @${character.instagram_username} · auto-sync on`}</Text>
                     <Text style={{ color: theme.textMuted }}>
                       {character.instagram_checked_at
-                        ? `Last checked ${new Date(character.instagram_checked_at).toLocaleString()}. New public posts copy to Esogram automatically.`
-                        : 'Connected. The next check copies new public posts to Esogram automatically.'}
+                        ? `Last checked ${new Date(character.instagram_checked_at).toLocaleString()}. New public posts schedule automatically, one post per day.`
+                        : 'Connected. The next check schedules new public posts automatically, one post per day.'}
                     </Text>
                     {character.instagram_last_error ? <Text style={{ color: theme.danger }}>{character.instagram_last_error}</Text> : null}
                     <View style={styles.actions}>
@@ -613,12 +629,12 @@ export default function AiCharactersScreen() {
                         });
                         await load(filter);
                         setPostsRevision((value) => value + 1);
-                        setNotice(`@${result.username}: ${result.imported} new ${result.imported === 1 ? 'post' : 'posts'} imported${result.skipped ? `, ${result.skipped} skipped` : ''}${result.failed ? `, ${result.failed} failed` : ''}.`);
+                        setNotice(`@${result.username}: ${result.imported} new ${result.imported === 1 ? 'post' : 'posts'} scheduled automatically${result.skipped ? `, ${result.skipped} skipped` : ''}${result.failed ? `, ${result.failed} failed` : ''}.`);
                       }), !character.active)}
                       {button('Disconnect Instagram', () => void perform(async () => {
                         if (!await confirm({
                           title: `Disconnect @${character.instagram_username}?`,
-                          message: 'New Instagram posts will stop copying to this character. Posts already imported stay on Esogram.',
+                          message: 'New Instagram posts will stop scheduling for this character. Posts already scheduled or published stay on Esogram.',
                           confirmLabel: 'Disconnect', destructive: true,
                         })) return;
                         await aiCharacters.disconnectInstagram(character.id);
@@ -630,18 +646,18 @@ export default function AiCharactersScreen() {
                   </>
                 ) : (
                   <>
-                    <Text style={{ color: theme.textMuted }}>Instagram: not connected. Connect a public profile to copy new posts to Esogram automatically.</Text>
+                    <Text style={{ color: theme.textMuted }}>Instagram: not connected. Connect a public profile to fetch and schedule new posts automatically, one post per day.</Text>
                     {input('Instagram profile link', connectUrls[character.id] ?? '', (value) => setConnectUrls((current) => ({ ...current, [character.id]: value })), 300)}
                     {button('Connect Instagram', () => void perform(async () => {
                       if (!await confirm({
                         title: `Connect ${character.name} to Instagram?`,
-                        message: 'Confirm that you own this profile or have permission to connect its public content. Esogram will copy new public posts to this character automatically.',
+                        message: 'Confirm that you own this profile or have permission to connect its public content. Esogram will fetch new public posts and schedule them automatically, one post per day.',
                         confirmLabel: 'Connect',
                       })) return;
                       const result = await aiCharacters.connectInstagram(character.id, (connectUrls[character.id] ?? '').trim(), true);
                       setConnectUrls((current) => { const next = { ...current }; delete next[character.id]; return next; });
                       await load(filter);
-                      setNotice(`${character.name} is connected to @${result.profile?.username ?? character.instagram_username}. New public posts will copy automatically.`);
+                      setNotice(`${character.name} is connected to @${result.profile?.username ?? character.instagram_username}. New public posts will schedule automatically, one post per day.`);
                     }), !(connectUrls[character.id] ?? '').trim())}
                   </>
                 )}
@@ -675,7 +691,7 @@ export default function AiCharactersScreen() {
           <>
             <View style={box}>
               <Text style={[styles.heading, { color: theme.text }]}>Import an Instagram profile</Text>
-              <Text style={{ color: theme.textMuted }}>Import all accessible public posts: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. The character stays connected to this profile and new public posts copy automatically every few minutes. Every active character also gets a new story every 19 hours from its newest post. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
+              <Text style={{ color: theme.textMuted }}>Import all accessible public posts: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. The character stays connected to this profile and new public posts are fetched automatically and scheduled one post per day. Every active character also gets a new story every 19 hours from its newest post. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
               {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportResolver(null); setImportedCharacterId(''); }, 300)}
               <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
                 <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
@@ -1000,27 +1016,61 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'schedule' && managed !== null && (
           <>
-            <Text style={[styles.heading, { color: theme.text }]}>Scheduled posts</Text>
+            <Text style={[styles.heading, { color: theme.text }]}>Scheduled queue</Text>
+            <Text style={{ color: theme.textMuted }}>AI-fetched posts schedule themselves automatically. One post publishes per day per AI character, picture or reel. Admin approval is not needed.</Text>
             {scheduleError ? <Text accessibilityRole="alert" style={{ color: theme.textMuted }}>{scheduleError}</Text> : null}
-            {!scheduled.length && !scheduleError ? <Text style={{ color: theme.textMuted }}>No scheduled posts.</Text> : null}
-            {scheduled.map((post) => <View key={post.id} style={box}>
-              <Text style={{ color: theme.text, fontWeight: '600' }}>{post.author_name}</Text>
-              <Text style={{ color: theme.textMuted }}>{new Date(post.scheduled_at).toLocaleString()}{post.character_active ? '' : ' · Character paused'}</Text>
-              {post.body ? <Text style={{ color: theme.text }}>{post.body}</Text> : null}
-              {post.media_count ? <Text style={{ color: theme.textMuted }}>{post.media_count} {post.media_type === 'video' ? 'video' : post.media_count === 1 ? 'photo' : 'photos'}</Text> : null}
-              {button('Cancel scheduled post', () => void perform(async () => {
-                if (!await confirm({ title: 'Cancel scheduled post?', message: 'This post will not be published.', confirmLabel: 'Cancel post', destructive: true })) return;
-                await aiCharacters.cancelScheduled(post.id);
-                await loadSchedule();
-                setPostsRevision((value) => value + 1);
-                setNotice('Scheduled post cancelled.');
-              }), false, false, true)}
+            {!scheduledFolders.length && !scheduleError ? <Text style={{ color: theme.textMuted }}>No scheduled posts.</Text> : null}
+            {scheduledFolders.map((folder) => <View key={folder.letter} style={box}>
+              <View style={styles.row}>
+                <Text style={[styles.heading, { color: theme.ai }]}>{folder.letter}</Text>
+                <Text style={{ color: theme.textMuted }}>{folder.character_count} {folder.character_count === 1 ? 'character' : 'characters'} · {folder.post_count} queued</Text>
+              </View>
+              {folder.characters.map((character) => <View key={character.id} style={[box, styles.profileCard]}>
+                <Text style={[styles.heading, { color: theme.text }]}>{character.name}</Text>
+                <Text style={{ color: theme.textMuted }}>@{character.handle} · {character.post_count} queued · {character.active ? 'Active' : 'Paused'}</Text>
+                {character.posts.map((post) => {
+                  const exactDate = post.scheduled_date ?? post.scheduled_at.slice(0, 10);
+                  const editing = scheduleEditId === post.id;
+                  return <View key={post.id} style={[box, { backgroundColor: theme.background }]}>
+                    <Text style={{ color: theme.text, fontWeight: '700' }}>{`Publishes ${exactDate} · ${post.scheduled_at.slice(11, 16)} UTC`}</Text>
+                    <Text style={{ color: theme.textMuted }}>{post.media_type === 'video' ? 'Reel / video' : 'Photo'} · {post.media_count} {post.media_count === 1 ? 'file' : 'files'}{post.character_active ? '' : ' · Character paused'}</Text>
+                    {editing ? <>
+                      {input('Caption', scheduleEditCaption, setScheduleEditCaption, 2200, true)}
+                      <View style={styles.row}>
+                        <View style={styles.grow}>{input('Date (YYYY-MM-DD)', scheduleEditDate, setScheduleEditDate, 10)}</View>
+                        <View style={styles.grow}>{input('Time (HH:MM)', scheduleEditTime, setScheduleEditTime, 5)}</View>
+                      </View>
+                      <Text style={{ color: theme.textMuted }}>Date and time use the local timezone of this device.</Text>
+                      <View style={styles.actions}>
+                        {button('Save changes', () => void perform(async () => {
+                          const when = localScheduleToIso(scheduleEditDate, scheduleEditTime);
+                          if (!when) throw new Error('Choose a valid future date and time.');
+                          await aiCharacters.editManagedPost(post.id, scheduleEditCaption, when);
+                          setScheduleEditId('');
+                          await loadSchedule();
+                          setPostsRevision((value) => value + 1);
+                          setNotice('Scheduled post updated.');
+                        }))}
+                        {button('Cancel edit', () => setScheduleEditId(''))}
+                      </View>
+                    </> : <>
+                      {post.body ? <Text style={{ color: theme.text }}>{post.body}</Text> : null}
+                      <View style={styles.actions}>
+                        {button('Edit or reschedule', () => startScheduleEdit(post))}
+                        {button('Delete scheduled post', () => void perform(async () => {
+                          if (!await confirm({ title: 'Delete scheduled post?', message: 'This post will not be published.', confirmLabel: 'Delete post', destructive: true })) return;
+                          await aiCharacters.cancelScheduled(post.id);
+                          if (scheduleEditId === post.id) setScheduleEditId('');
+                          await loadSchedule();
+                          setPostsRevision((value) => value + 1);
+                          setNotice('Scheduled post deleted.');
+                        }), false, false, true)}
+                      </View>
+                    </>}
+                  </View>;
+                })}
+              </View>)}
             </View>)}
-            {scheduledNext ? button('Load more scheduled posts', () => void perform(async () => {
-              const result = await aiCharacters.scheduled(scheduledNext);
-              setScheduled((current) => [...current, ...result.posts.filter((post) => !current.some((item) => item.id === post.id))]);
-              setScheduledNext(result.next);
-            })) : null}
           </>
         )}
       </ScrollView> : null}

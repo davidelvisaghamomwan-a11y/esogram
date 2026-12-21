@@ -72,8 +72,14 @@ export type AiManagedPost = Pick<AiCharacterEntry, 'id' | 'character_id' | 'auth
 export type AiManagedPostDetail = Omit<AiManagedPost, 'thumbnail_path' | 'duration_ms'> & { media_paths: string[] };
 export type AiManagedPostPage = { character: AiPostFolderCharacter | null; posts: AiManagedPost[]; next: string | null };
 export type ScheduledAiPost = {
-  id: string; character_id: string; author_name: string; body: string; media_type: 'image' | 'video';
-  media_count: number; scheduled_at: string; created_at: string; character_active: number;
+  id: string; character_id: string; author_name: string; author_handle?: string | null; body: string; media_type: 'image' | 'video';
+  media_count: number; scheduled_at: string; scheduled_date?: string; created_at: string; character_active: number;
+};
+export type ScheduledAiFolderCharacter = {
+  id: string; name: string; handle: string; active: number; letter: string; post_count: number; posts: ScheduledAiPost[];
+};
+export type ScheduledAiFolder = {
+  letter: string; character_count: number; post_count: number; characters: ScheduledAiFolderCharacter[];
 };
 export type InstagramImportUnavailable = { shortcode: string; kind: string; reason: string; url?: string | null };
 export type InstagramImportProfile = {
@@ -225,6 +231,9 @@ export const aiCharacters = {
     write<{ id: string; scheduled_at: string; media_type: 'image' }>(`${adminPath}/${encodeURIComponent(character)}/generate-and-schedule`, 'POST', { body, prompt, scheduledAt }, 180000),
   scheduled: (after?: string) => apiRequest<{ posts: ScheduledAiPost[]; next: string | null }>(
     `/api/admin/ai-character-scheduled-posts${after ? `?after=${encodeURIComponent(after)}` : ''}`
+  ),
+  scheduledGrouped: () => apiRequest<{ folders: ScheduledAiFolder[]; total: number }>(
+    '/api/admin/ai-character-scheduled-posts?grouped=1'
   ),
   cancelScheduled: (post: string) => write(`/api/admin/ai-character-scheduled-posts/${encodeURIComponent(post)}`, 'DELETE'),
   reply: (post: string, characterId: string, body: string) => write(`${adminPosts}/${encodeURIComponent(post)}/replies`, 'POST', { characterId, body }),

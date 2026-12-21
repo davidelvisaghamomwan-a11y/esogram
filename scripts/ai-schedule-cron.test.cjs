@@ -12,8 +12,8 @@ function find(node) {
 }
 find(file);
 assert.ok(method);
-function handler(setup, archive, publish, social, sync, stories) {
-  return new Function('ensureSchema', 'archiveExpiredStories', 'publishDueAiCharacterPosts', 'runAiCharacterSocialActivity', 'syncConnectedAiCharacters', 'refreshAiCharacterStories', 'openaiText', 'HttpError', `return ({ ${method} }).scheduled;`)(setup, archive, publish, social, sync, stories, () => {}, class HttpError extends Error {});
+function handler(setup, archive, publish, social, sync, stories, purge, highlights) {
+  return new Function('ensureSchema', 'archiveExpiredStories', 'publishDueAiCharacterPosts', 'runAiCharacterSocialActivity', 'syncConnectedAiCharacters', 'refreshAiCharacterStories', 'purgePreCutoffAiHighlights', 'syncDueAiCharacterHighlights', 'openaiText', 'HttpError', `return ({ ${method} }).scheduled;`)(setup, archive, publish, social, sync, stories, purge, highlights, () => {}, class HttpError extends Error {});
 }
 test('the five-minute cron runs every job even if one fails', async () => {
   assert.match(fs.readFileSync('worker/wrangler.toml', 'utf8'), /crons\s*=\s*\["\*\/5 \* \* \* \*"\]/);
@@ -23,13 +23,14 @@ test('the five-minute cron runs every job even if one fails', async () => {
     social: 'runAiCharacterSocialActivity',
     sync: 'syncConnectedAiCharacters',
     stories: 'refreshAiCharacterStories',
+    highlights: 'syncDueAiCharacterHighlights',
   };
   for (const failed of ['none', ...Object.keys(jobs)]) {
     const calls = [];
     const job = (name) => async () => { calls.push(name); if (failed === name) throw Error(`${failed} failed`); };
-    const run = handler(job('schema'), job('archive'), job('character'), job('social'), job('sync'), job('stories'));
+    const run = handler(job('schema'), job('archive'), job('character'), job('social'), job('sync'), job('stories'), async () => {}, job('highlights'));
     if (failed === 'none') await run({}, {});
     else await assert.rejects(() => run({}, {}), new RegExp(`${failed} failed`));
-    assert.deepEqual(calls, ['schema', 'archive', 'character', 'social', 'sync', 'stories']);
+    assert.deepEqual(calls, ['schema', 'archive', 'character', 'social', 'sync', 'stories', 'highlights']);
   }
 });

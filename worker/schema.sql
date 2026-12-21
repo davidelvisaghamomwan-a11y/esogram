@@ -1059,7 +1059,8 @@ CREATE TABLE IF NOT EXISTS ai_character_scheduled_posts (
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image',
     scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
     audio_track_id TEXT, audio_title TEXT, audio_artist TEXT,
-    poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, thumb_keys TEXT, preview_keys TEXT, media_metadata TEXT
+    poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, thumb_keys TEXT, preview_keys TEXT, media_metadata TEXT,
+    source TEXT, source_post_id TEXT, source_shortcode TEXT, source_url TEXT, source_position INTEGER, source_published_at TEXT
   );
 CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_due ON ai_character_scheduled_posts(status, scheduled_at, id);
 CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_newest ON ai_character_scheduled_posts(status, created_at DESC, id DESC);

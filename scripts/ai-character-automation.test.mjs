@@ -152,12 +152,16 @@ try {
   assert.equal(providerCalls.apify, 1, 'Apify runs only because the page holds new posts');
   assert.equal(providerCalls.apifyLimit, 30);
   assert.match(providerCalls.apifyUsername, /instagram\.com\/studio_one\/$/);
-  const imported = db.prepare("SELECT id, body, media_key, poster_key, media_type, source_post_id FROM ai_character_posts WHERE character_id='linked' ORDER BY created_at").all();
-  assert.deepEqual(imported.map((post) => post.source_post_id).sort(), ['photo-1', 'reel-1']);
-  assert.equal(imported.find((post) => post.source_post_id === 'reel-1').media_type, 'video');
-  assert.ok(imported.find((post) => post.source_post_id === 'reel-1').poster_key);
-  assert.equal(imported.find((post) => post.source_post_id === 'photo-1').body, 'First photo caption');
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM posts WHERE user_id='linked'").get().n, 2);
+  const staged = db.prepare("SELECT id, body, media_key, poster_key, media_type, source_post_id, source_position, scheduled_at, created_at, source_published_at FROM ai_character_scheduled_posts WHERE character_id='linked' ORDER BY source_position").all();
+  assert.deepEqual(staged.map((post) => post.source_post_id), ['photo-1', 'reel-1']);
+  assert.equal(staged.find((post) => post.source_post_id === 'reel-1').media_type, 'video');
+  assert.ok(staged.find((post) => post.source_post_id === 'reel-1').poster_key);
+  assert.equal(staged.find((post) => post.source_post_id === 'photo-1').body, 'First photo caption');
+  assert.equal(staged[0].created_at, NOW);
+  assert.equal(staged[0].source_published_at, '2026-12-11T09:00:00.000Z');
+  assert.deepEqual([...new Set(staged.map((post) => post.scheduled_at.slice(0, 10)))].sort(), ['2026-12-12', '2026-12-13'], 'one post per day in fetched order');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_posts WHERE character_id='linked'").get().n, 0, 'auto-fetched posts wait for their publish day');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM posts WHERE user_id='linked'").get().n, 0);
   const seen = db.prepare("SELECT shortcode, status FROM ai_character_instagram_seen WHERE character_id='linked' ORDER BY shortcode").all()
     .map((row) => ({ shortcode: row.shortcode, status: row.status }));
   assert.deepEqual(seen, [
@@ -178,16 +182,18 @@ try {
   assert.deepEqual(await syncConnectedAiCharacters(env, at(16), HttpError), { checked: 1, imported: 0, failed: 0 });
   assert.equal(providerCalls.serp, 2);
   assert.equal(providerCalls.apify, 1);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_posts WHERE character_id='linked'").get().n, 2);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_scheduled_posts WHERE character_id='linked'").get().n, 2);
 
   // A new public post on Instagram arrives on the next check.
   serpPosts = [serpNew, ...serpPosts];
   assert.deepEqual(await syncConnectedAiCharacters(env, at(32), HttpError), { checked: 1, imported: 1, failed: 0 });
   assert.equal(providerCalls.serp, 3);
   assert.equal(providerCalls.apify, 2);
-  const newest = db.prepare("SELECT body, created_at FROM ai_character_posts WHERE character_id='linked' AND source_post_id='new-1'").get();
+  const newest = db.prepare("SELECT body, scheduled_at, created_at, source_published_at FROM ai_character_scheduled_posts WHERE character_id='linked' AND source_post_id='new-1'").get();
   assert.equal(newest.body, 'Brand new post');
-  assert.equal(newest.created_at, '2026-12-11T23:00:00.000Z', 'source date is kept');
+  assert.equal(newest.scheduled_at.slice(0, 10), '2026-12-14', 'extra posts queue on the next open day');
+  assert.equal(newest.created_at, at(32));
+  assert.equal(newest.source_published_at, '2026-12-11T23:00:00.000Z', 'original source date is kept');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_instagram_seen WHERE character_id='linked'").get().n, 4);
 
   // A provider failure is stored for the admin screen and does not stop other work.
@@ -258,10 +264,11 @@ try {
   assert.equal(firstResult.alreadyRunning, undefined);
   assert.equal(providerCalls.serp, beforeRace.serp + 1);
   assert.equal(providerCalls.apify, beforeRace.apify + 1);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_posts WHERE character_id='linked' AND source_post_id='race-1'").get().n, 1, 'no duplicate character post');
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_posts WHERE character_id='linked' AND source_shortcode='RACE1'").get().n, 1);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM posts WHERE user_id='linked' AND caption='Race post'").get().n, 1, 'no duplicate public post');
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_posts WHERE character_id='linked'").get().n, 4);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_scheduled_posts WHERE character_id='linked' AND source_post_id='race-1'").get().n, 1, 'no duplicate scheduled post');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_scheduled_posts WHERE character_id='linked' AND source_shortcode='RACE1'").get().n, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM posts WHERE user_id='linked' AND caption='Race post'").get().n, 0, 'queued post is not public yet');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_scheduled_posts WHERE character_id='linked'").get().n, 4);
+  assert.equal(db.prepare("SELECT scheduled_at FROM ai_character_scheduled_posts WHERE character_id='linked' AND source_post_id='race-1'").get().scheduled_at.slice(0, 10), '2026-12-15');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_instagram_seen WHERE character_id='linked' AND shortcode='RACE1'").get().n, 1);
   const released = db.prepare("SELECT instagram_sync_lock, instagram_sync_lock_until FROM ai_characters WHERE id='linked'").get();
   assert.equal(released.instagram_sync_lock, null, 'the lock is released after the sync');
@@ -274,7 +281,7 @@ try {
   assert.equal(again.alreadyRunning, undefined);
   assert.equal(providerCalls.serp, beforeRace.serp + 2);
   assert.equal(providerCalls.apify, beforeRace.apify + 1, 'known shortcodes cause no Apify call');
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_posts WHERE character_id='linked'").get().n, 4);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_scheduled_posts WHERE character_id='linked'").get().n, 4);
 
   // A lock left behind by a stopped Worker expires and does not block the next sync.
   db.prepare("UPDATE ai_characters SET instagram_sync_lock='stale', instagram_sync_lock_until=? WHERE id='linked'").run(at(70));
@@ -286,6 +293,7 @@ try {
   // ---- Stories every 19 hours ---------------------------------------------
   const insertPost = db.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
     VALUES (?, ?, ?, ?, NULL, 'image', ?)`);
+  insertPost.run('linked-existing', 'linked', 'Linked existing', 'ai-character/imported/linked/existing.jpg', '2026-12-09T00:00:00.000Z');
   insertPost.run('story-old', 'storychar', 'Older caption', 'ai-character/imported/storychar/old.jpg', '2026-12-10T00:00:00.000Z');
   insertPost.run('story-new', 'storychar', 'Newest caption', 'ai-character/imported/storychar/new.jpg', '2026-12-11T00:00:00.000Z');
   insertPost.run('paused-post', 'pausedchar', 'Paused caption', 'ai-character/imported/pausedchar/one.jpg', '2026-12-11T00:00:00.000Z');
@@ -355,14 +363,14 @@ try {
   assert.equal(synced.status, 200);
   assert.equal(synced.imported, 2);
   assert.equal(synced.skipped, 1);
-  assert.ok(db.prepare("SELECT 1 AS ok FROM ai_character_posts WHERE character_id='routechar' AND source_post_id='photo-1'").get());
+  assert.ok(db.prepare("SELECT 1 AS ok FROM ai_character_scheduled_posts WHERE character_id='routechar' AND source_post_id='photo-1'").get());
   assert.equal(db.prepare("SELECT instagram_checked_at FROM ai_characters WHERE id='routechar'").get().instagram_checked_at, NOW);
   const disconnected = await call('DELETE', 'admin/ai-characters/routechar/instagram');
   assert.equal(disconnected.status, 200);
   const afterDisconnect = db.prepare("SELECT instagram_username, instagram_connected_at, instagram_last_error, instagram_auto_sync FROM ai_characters WHERE id='routechar'").get();
   assert.equal(afterDisconnect.instagram_username, null);
   assert.equal(afterDisconnect.instagram_auto_sync, 0);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_posts WHERE character_id='routechar'").get().n, 2, 'disconnect keeps imported posts');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_scheduled_posts WHERE character_id='routechar'").get().n, 2, 'disconnect keeps scheduled posts');
   const syncWithoutLink = await call('POST', 'admin/ai-characters/routechar/instagram/sync');
   assert.equal(syncWithoutLink.status, 409);
 
