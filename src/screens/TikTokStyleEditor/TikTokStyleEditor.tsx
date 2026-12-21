@@ -4035,7 +4035,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               </View>
             </Pressable>
             <View style={styles.tiktokFilterDivider} />
-            {FILTER_SECTIONS.map((section) => (
+            {FILTER_SECTIONS.map((section, sectionIndex) => (
               <View
                 key={section.tab}
                 style={styles.tiktokFilterGroup}
@@ -4078,7 +4078,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     </Pressable>
                   );
                 })}
-                <View style={styles.tiktokFilterDivider} />
+                {sectionIndex < FILTER_SECTIONS.length - 1 ? (
+                  <View style={styles.tiktokFilterDivider} />
+                ) : null}
               </View>
             ))}
           </ScrollView>

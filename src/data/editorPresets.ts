@@ -41,7 +41,7 @@ export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: 'Clarendon', label: 'Pure', tint: '#DCEBFF', opacity: 0.28, brightness: 1.1, contrast: 1.12, saturation: 1.15, warmth: 4, fade: 0, tab: 'Landscape' },
   { name: 'Juno', label: 'Sunrise', tint: '#FF7C6E', opacity: 0.42, brightness: 1.1, contrast: 1.1, saturation: 1.35, warmth: 30, fade: 4, tab: 'Portrait' },
   { name: 'Lark', label: 'Hawaii', tint: '#A020F0', opacity: 0.5, brightness: 1.04, contrast: 1.18, saturation: 1.5, warmth: 6, fade: 0, tab: 'Landscape' },
-  { name: 'Moon', label: 'Mirage', tint: '#9A8CFF', opacity: 0.42, brightness: 1.05, contrast: 1.15, saturation: 1.2, warmth: -15, fade: 0, tab: 'Limit' },
+  { name: 'Moon', label: 'Mirage', tint: 'transparent', opacity: 0, brightness: 1.14, contrast: 1.35, saturation: 0, warmth: 0, fade: 0, tab: 'B&W' },
   { name: 'Gingham', label: 'Bookstore', tint: '#0F6E7A', opacity: 0.44, brightness: 0.96, contrast: 1.35, saturation: 1.35, warmth: -14, fade: 0, tab: 'Portrait' },
   { name: 'Valencia', label: 'Quality', tint: '#FFC988', opacity: 0.3, brightness: 1.05, contrast: 1.35, saturation: 1.3, warmth: 8, fade: 0, tab: 'Food' },
   { name: 'Saudade', label: 'Saudade', tint: '#2F5BFF', opacity: 0.45, brightness: 1, contrast: 1.25, saturation: 1.4, warmth: -20, fade: 0, isNew: true, tab: 'Limit' },
@@ -89,6 +89,9 @@ export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: 'Gotham', label: 'Gotham', tint: '#0B0B12', opacity: 0.5, brightness: 0.72, contrast: 1.35, saturation: 0.55, warmth: -4, fade: 0, tab: 'Limit' },
   { name: 'Exposure', label: 'Exposure', tint: '#FFFFFF', opacity: 0.4, brightness: 1.35, contrast: 0.85, saturation: 0.8, warmth: 4, fade: 30, tab: 'Limit' },
   { name: 'Fisheye', label: 'Fisheye', tint: 'transparent', opacity: 0, brightness: 1.02, contrast: 1.1, saturation: 1.1, warmth: 0, fade: 0, tab: 'Limit' },
+  { name: 'Darkroom', label: 'Darkroom', tint: 'transparent', opacity: 0, brightness: 0.8, contrast: 1.4, saturation: 0, warmth: 0, fade: 0, tab: 'B&W' },
+  { name: 'Old Movie', label: 'Old Movie', tint: 'transparent', opacity: 0, brightness: 1.02, contrast: 1.1, saturation: 0, warmth: 0, fade: 14, tab: 'B&W' },
+  { name: 'Mono', label: 'Mono', tint: 'transparent', opacity: 0, brightness: 1.04, contrast: 1.08, saturation: 0, warmth: 0, fade: 0, tab: 'B&W' },
 ];
 
 /** The filter row groups, in order. A vertical line follows each group. */
@@ -115,7 +118,7 @@ export const FILTER_SECTIONS: { tab: FilterTab | 'Trending'; names: FilterName[]
     tab: 'Limit',
     names: ['Gothic', 'Nokia', 'Steel', 'Gotham', 'Exposure', 'Fisheye'],
   },
-  { tab: 'B&W', names: ['Solo'] },
+  { tab: 'B&W', names: ['Darkroom', 'Old Movie', 'Moon', 'Mono'] },
 ];
 
 /** The tone curve of a filter at part strength: 0 is untouched, 100 is the full look. */
