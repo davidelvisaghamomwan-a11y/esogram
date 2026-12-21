@@ -26,8 +26,9 @@ import { usePost } from '@/store/feedStore';
 import { goBack } from '@/utils/navigation';
 
 export default function PostCommentsScreen() {
-  const { postId: raw } = useLocalSearchParams<{ postId?: string }>();
+  const { postId: raw, commentId: rawCommentId } = useLocalSearchParams<{ postId?: string; commentId?: string }>();
   const postId = typeof raw === 'string' ? raw : '';
+  const highlightCommentId = typeof rawCommentId === 'string' ? rawCommentId : undefined;
   const theme = useTheme();
   const post = usePost(postId);
   const local = useProfileStore((state) => state.posts.find((item) => item.id === postId));
@@ -77,6 +78,7 @@ export default function PostCommentsScreen() {
         inline
         commentCount={post?.comments?.length ?? 0}
         fallbackComments={post?.comments}
+        highlightCommentId={highlightCommentId}
       />
     </SafeAreaView>
   );

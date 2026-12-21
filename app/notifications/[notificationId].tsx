@@ -191,7 +191,11 @@ function Header({ title }: { title: string }) {
 }
 
 function labelFor(notification: AppNotification): string {
-  if (notification.postId) return notification.kind === 'comment' ? 'Go to comment' : 'Go to post';
+  if (notification.postId) {
+    return notification.kind === 'comment' || notification.kind === 'comment_reply' || notification.kind === 'comment_like'
+      ? 'Go to comment'
+      : 'Go to post';
+  }
   if (notification.reelId) return 'Go to reel';
   if (notification.threadId) return 'Go to chat';
   if (notification.kind === 'system') return 'Open settings';
@@ -200,15 +204,16 @@ function labelFor(notification: AppNotification): string {
 }
 
 function previewTitle(notification: AppNotification): string {
-  if (notification.kind === 'comment' || notification.kind === 'mention_comment') return 'Your post and comments';
+  if (notification.kind === 'comment' || notification.kind === 'comment_reply' || notification.kind === 'comment_like') return 'Your post and comments';
   if (notification.reelId) return 'Your reel';
   if (notification.actor) return `@${notification.actor}`;
   return 'Your post';
 }
 
 function previewSubtitle(notification: AppNotification): string {
-  if (notification.kind === 'memory') return 'A memory from one year ago';
-  if (notification.kind === 'comment') return notification.detail ?? 'Open the comments';
+  if (notification.kind === 'comment' || notification.kind === 'comment_reply' || notification.kind === 'comment_like') {
+    return notification.detail ?? 'Open the highlighted comment';
+  }
   return `Open ${notification.kind === 'like_reel' ? 'the reel' : 'the post'}`;
 }
 

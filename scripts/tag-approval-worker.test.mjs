@@ -25,13 +25,13 @@ for (const statement of [
   'ALTER TABLE posts ADD COLUMN allow_downloads INTEGER NOT NULL DEFAULT 1',
   'ALTER TABLE posts ADD COLUMN music_muted INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE posts ADD COLUMN audio_start_at REAL NOT NULL DEFAULT 0', 'ALTER TABLE posts ADD COLUMN audio_duration REAL',
-  'ALTER TABLE posts ADD COLUMN editor_data TEXT', 'ALTER TABLE posts ADD COLUMN low_key TEXT',
+  'ALTER TABLE posts ADD COLUMN editor_data TEXT', 'ALTER TABLE posts ADD COLUMN low_key TEXT', "ALTER TABLE posts ADD COLUMN post_kind TEXT DEFAULT ''",
   'ALTER TABLE post_tags ADD COLUMN tag_time REAL NOT NULL DEFAULT 0', 'ALTER TABLE post_tags ADD COLUMN tag_track TEXT',
   'ALTER TABLE posts ADD COLUMN mime_type TEXT', 'ALTER TABLE posts ADD COLUMN original_bytes INTEGER', 'ALTER TABLE posts ADD COLUMN optimized_bytes INTEGER',
   'ALTER TABLE posts ADD COLUMN original_width INTEGER', 'ALTER TABLE posts ADD COLUMN original_height INTEGER', 'ALTER TABLE posts ADD COLUMN optimized_width INTEGER',
   'ALTER TABLE posts ADD COLUMN optimized_height INTEGER', 'ALTER TABLE posts ADD COLUMN duration_ms INTEGER', 'ALTER TABLE posts ADD COLUMN frame_rate REAL',
   'ALTER TABLE posts ADD COLUMN compression_format TEXT', 'ALTER TABLE posts ADD COLUMN quality TEXT', 'ALTER TABLE posts ADD COLUMN upload_status TEXT',
-  "ALTER TABLE messages ADD COLUMN kind TEXT DEFAULT 'text'", 'ALTER TABLE messages ADD COLUMN duration_ms INTEGER DEFAULT 0', 'ALTER TABLE messages ADD COLUMN story_id TEXT', 'ALTER TABLE notifications ADD COLUMN story_id TEXT', 'ALTER TABLE notifications ADD COLUMN thread_id TEXT', 'ALTER TABLE push_tokens ADD COLUMN session_id TEXT',
+  "ALTER TABLE messages ADD COLUMN kind TEXT DEFAULT 'text'", 'ALTER TABLE messages ADD COLUMN duration_ms INTEGER DEFAULT 0', 'ALTER TABLE messages ADD COLUMN story_id TEXT', 'ALTER TABLE messages ADD COLUMN story_action TEXT', 'ALTER TABLE messages ADD COLUMN story_highlight_id TEXT', 'ALTER TABLE messages ADD COLUMN story_thumb_key TEXT', 'ALTER TABLE notifications ADD COLUMN story_id TEXT', 'ALTER TABLE notifications ADD COLUMN thread_id TEXT', 'ALTER TABLE push_tokens ADD COLUMN session_id TEXT',
   "ALTER TABLE stories ADD COLUMN media_type TEXT DEFAULT 'IMAGE'", 'ALTER TABLE stories ADD COLUMN poster_key TEXT', 'ALTER TABLE stories ADD COLUMN duration INTEGER', 'ALTER TABLE stories ADD COLUMN filter_id TEXT',
   'ALTER TABLE stories ADD COLUMN filter_intensity REAL', 'ALTER TABLE stories ADD COLUMN music_track_id TEXT', 'ALTER TABLE stories ADD COLUMN music_start_at REAL', 'ALTER TABLE stories ADD COLUMN music_duration REAL', 'ALTER TABLE stories ADD COLUMN music_title TEXT', 'ALTER TABLE stories ADD COLUMN music_artist TEXT', 'ALTER TABLE stories ADD COLUMN music_cover_url TEXT',
   'ALTER TABLE stories ADD COLUMN background_color TEXT', "ALTER TABLE stories ADD COLUMN audience TEXT DEFAULT 'EVERYONE'", 'ALTER TABLE stories ADD COLUMN stickers TEXT', 'ALTER TABLE stories ADD COLUMN text_layers TEXT', 'ALTER TABLE stories ADD COLUMN drawings TEXT', 'ALTER TABLE stories ADD COLUMN link_url TEXT', 'ALTER TABLE stories ADD COLUMN caption TEXT',
@@ -60,7 +60,7 @@ assert.equal((await get('myPendingTags', 'target', {})).items.length, 1);
 assert.equal((await get('myPendingTags', 'other', {})).items.length, 0);
 assert.deepEqual(await get('listPostTags', 'other', { id: 'one' }), []);
 await assert.rejects(() => call('decidePendingTags', 'other', {}, { tagIds: [first.id], status: 'approved' }), { status: 409 });
-assert.equal((await get('notifications', 'target', {}))[0].type, 'tag');
+assert.equal((await get('notifications', 'target', {})).length, 0, 'a tag creates no notification');
 await call('decidePendingTags', 'target', {}, { tagIds: [first.id], status: 'approved' });
 assert.equal((await get('listPostTags', 'other', { id: 'one' }))[0].username, 'target');
 assert.equal((await get('taggedPosts', 'other', { username: 'target' })).length, 1);
@@ -97,7 +97,7 @@ assert.ok(created.id);
 assert.equal((await get('myPendingTags', 'target', {})).items.some((item) => item.postId === created.id), true);
 assert.equal((await get('myPendingTags', 'other', {})).items.some((item) => item.postId === created.id), true);
 assert.equal((await get('listPostTags', null, { id:created.id })).length, 0);
-assert.equal(db.prepare('SELECT count(*) AS count FROM notifications WHERE post_id=? AND type=?').get(created.id, 'tag').count, 2);
+assert.equal(db.prepare('SELECT count(*) AS count FROM notifications WHERE post_id=? AND type=?').get(created.id, 'tag').count, 0, 'new post tags create no notifications');
 
 // Story mentions obey mention privacy, stay separate from tagged posts, and are delivered atomically.
 await settings({ whoCanTagYou: 'noOne', requireTagApproval: true, manuallyApproveTags: true });
@@ -109,7 +109,7 @@ await call('saveSetting', 'target', { key: 'mentionsFrom' }, { value: 'everyone'
 const story = await (await call('createStory', 'owner', {}, storyInput)).json();
 assert.ok(story.id);
 assert.equal(db.prepare('SELECT count(*) AS count FROM story_mentions WHERE story_id=? AND user_id=?').get(story.id, 'target').count, 1);
-assert.equal(db.prepare('SELECT count(*) AS count FROM notifications WHERE story_id=? AND type=?').get(story.id, 'story_mention').count, 1);
+assert.equal(db.prepare('SELECT count(*) AS count FROM notifications WHERE story_id=? AND type=?').get(story.id, 'story_mention').count, 0, 'story mentions create no notification');
 const dm = db.prepare('SELECT thread_id FROM messages WHERE story_id=?').get(story.id);
 const delivered = await get('threadMessages', 'target', { id:dm.thread_id });
 assert.equal(delivered[0].story_id, story.id);
@@ -162,7 +162,7 @@ await assert.rejects(() => call('createPost', 'owner', {}, { image_key:'post/own
 await assert.rejects(() => call('updatePost', 'owner', { id:taggedPost.id }, { caption:excessive }, 'PATCH'), { status:400 });
 assert.equal(db.prepare('SELECT caption FROM posts WHERE id=?').get(taggedPost.id).caption, tagsCaption);
 const mentionedPost = await (await call('createPost', 'owner', {}, { image_key:'post/owner/mention', caption:'Thanks @target and @TARGET and @missing' })).json();
-assert.equal(db.prepare("SELECT count(*) AS count FROM notifications WHERE post_id=? AND type='caption_mention'").get(mentionedPost.id).count, 1);
+assert.equal(db.prepare("SELECT count(*) AS count FROM notifications WHERE post_id=? AND type='caption_mention'").get(mentionedPost.id).count, 0, 'caption mentions create no notification');
 await call('saveSetting', 'target', { key:'mentionsFrom' }, { value:'off' }, 'PATCH');
 await assert.rejects(() => call('createPost', 'owner', {}, { image_key:'post/owner/forbidden', caption:'Hello @target' }), { status:403 });
 assert.equal(db.prepare("SELECT count(*) AS count FROM posts WHERE image_key='post/owner/forbidden'").get().count, 0);

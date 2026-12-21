@@ -131,6 +131,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS comment_likes (comment_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (comment_id, user_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes (comment_id)`,
   `CREATE TABLE IF NOT EXISTS comment_thread_backfill (id INTEGER PRIMARY KEY CHECK (id = 1), completed_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS stories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, shared_story_id TEXT, allow_reshare INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS story_archive (story_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, archived_at TEXT NOT NULL, is_archived INTEGER NOT NULL DEFAULT 1)`,
@@ -144,7 +146,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS story_question_answers (id TEXT PRIMARY KEY, story_id TEXT NOT NULL, user_id TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS story_highlights (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, cover_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS story_highlight_items (highlight_id TEXT NOT NULL, story_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (highlight_id, story_id))`,
-  `CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor_id TEXT NOT NULL, type TEXT NOT NULL, post_id TEXT, created_at TEXT NOT NULL, read_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor_id TEXT NOT NULL, type TEXT NOT NULL, post_id TEXT, comment_id TEXT, created_at TEXT NOT NULL, read_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS thread_members (thread_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (thread_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, body TEXT, media_key TEXT, created_at TEXT NOT NULL)`,
@@ -375,6 +377,23 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE messages ADD COLUMN story_thumb_key TEXT');
   await addColumn('ALTER TABLE notifications ADD COLUMN story_id TEXT');
   await addColumn('ALTER TABLE notifications ADD COLUMN thread_id TEXT');
+  await addColumn('ALTER TABLE notifications ADD COLUMN comment_id TEXT');
+  // Rigid notification whitelist: remove every stored notification type that
+  // is not a direct action on this user's content, comment or follower list.
+  // DM and call activity keeps its rows unchanged.
+  await run(env, `DELETE FROM notifications WHERE lower(type) NOT IN
+    ('like','like_reel','reel_like','comment','comment_reply','comment_like','follow',
+     'message','message_request_accepted','story_like','story_reply')`).catch(() => {});
+  // Existing comment rows get their comment id back by the nearest comment from
+  // the same actor on the same post. New rows always store it directly.
+  await run(env, `UPDATE notifications SET comment_id = (
+      SELECT c.id FROM comments c
+       WHERE c.post_id = notifications.post_id AND c.user_id = notifications.actor_id
+         AND c.deleted_at IS NULL
+       ORDER BY ABS(strftime('%s', c.created_at) - strftime('%s', notifications.created_at)), c.id
+       LIMIT 1)
+    WHERE type IN ('comment','comment_reply','comment_like') AND comment_id IS NULL`).catch(() => {});
+  await run(env, 'CREATE INDEX IF NOT EXISTS idx_notifications_comment ON notifications (comment_id)').catch(() => {});
   await addColumn('ALTER TABLE push_tokens ADD COLUMN session_id TEXT');
   await run(env, 'CREATE INDEX IF NOT EXISTS idx_push_tokens_token ON push_tokens (token)');
   await run(env, 'CREATE INDEX IF NOT EXISTS idx_push_tokens_session ON push_tokens (session_id)');
@@ -1624,8 +1643,41 @@ async function sendFcmPush(env, userId, tokens, body, data) {
  * service; native FCM tokens go straight to Firebase. A missing Firebase
  * secret turns off only the FCM half, so an Expo token still arrives.
  */
+const NOTIFICATION_WHITELIST = new Set(['like', 'comment', 'comment_reply', 'comment_like', 'follow', 'like_reel', 'reel_like']);
+const DM_NOTIFICATION_TYPES = new Set(['message', 'message_request_accepted', 'story_like', 'story_reply']);
+const ALLOWED_NOTIFICATION_TYPES = new Set([...NOTIFICATION_WHITELIST, ...DM_NOTIFICATION_TYPES]);
+
+function isAllowedNotificationType(type) {
+  return ALLOWED_NOTIFICATION_TYPES.has(String(type ?? '').toLowerCase());
+}
+
+/** Activity toggles and per-kind mute choices stop delivery before the row is written. */
+async function notificationDisabledBySettings(env, userId, actorId, type) {
+  if (DM_NOTIFICATION_TYPES.has(type) || !NOTIFICATION_WHITELIST.has(type)) return false;
+  const keys = { likes: ['like', 'like_reel', 'reel_like'], comments: ['comment'], commentReplies: ['comment_reply'], commentLikes: ['comment_like'], followers: ['follow'] };
+  try {
+    const rows = await all(env, "SELECT key,value FROM user_settings WHERE user_id=? AND key IN ('notificationSettings','notificationDisabledKinds')", userId);
+    const values = Object.fromEntries(rows.map((row) => {
+      try { return [row.key, JSON.parse(row.value)]; } catch { return [row.key, row.value]; }
+    }));
+    if (Array.isArray(values.notificationDisabledKinds) && values.notificationDisabledKinds.includes(type)) return true;
+    const settings = values.notificationSettings;
+    if (!settings || typeof settings !== 'object') return false;
+    const field = Object.keys(keys).find((key) => keys[key].includes(type));
+    if (!field) return false;
+    const value = settings[field];
+    if (field === 'likes' && value === 'following') {
+      const follows = await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id=? AND following_id=?', userId, actorId);
+      return !follows;
+    }
+    return value === false || value === 'off';
+  } catch { return false; }
+}
+
 async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
   try {
+    type = String(type ?? '').toLowerCase();
+    if (!isAllowedNotificationType(type)) return;
     const rows = await all(env, `SELECT pt.token FROM push_tokens pt WHERE pt.user_id = ?
       AND (pt.session_id IS NULL OR EXISTS (SELECT 1 FROM auth_sessions s WHERE s.id = pt.session_id
         AND s.revoked_at IS NULL AND datetime(s.last_active_at) > datetime('now','-90 days')))`, userId);
@@ -1643,24 +1695,22 @@ async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
           ? handle + ' liked your story'
         : type === 'message'
         ? handle + ' sent you a message'
-        : type === 'like'
+        : type === 'like' || type === 'like_reel' || type === 'reel_like'
           ? handle + ' liked your post'
           : type === 'comment'
             ? handle + ' commented on your post'
-            : type === 'tag' ? handle + ' tagged you in a post'
-            : type === 'story_mention' ? handle + ' mentioned you in their story'
-            : type === 'caption_mention' ? handle + ' mentioned you in a caption'
-            : type === 'comment_mention' ? handle + ' mentioned you in a comment'
-            : type === 'follow_request' ? handle + ' requested to follow you'
-            : type === 'follow' ? handle + ' started following you'
-            : type === 'message_request_accepted' ? handle + ' accepted your message request'
-            : type === 'note_reply' ? handle + ' replied to your note'
-            : handle + ' sent you an update';
+            : type === 'comment_reply'
+              ? handle + ' replied to your comment'
+              : type === 'comment_like'
+                ? handle + ' liked your comment'
+                : type === 'follow' ? handle + ' started following you'
+                : type === 'message_request_accepted' ? handle + ' accepted your message request'
+                : handle + ' sent you an update';
     // Keep the old fields for installed clients. The new pair only names known screens.
-    const screen = extra.threadId ? 'chat' : type === 'tag' ? 'tag'
-      : extra.target === 'comments' ? 'comments' : type === 'story_mention' && extra.storyId ? 'story'
-      : postId ? 'post' : type === 'follow' && actor?.username ? 'profile'
-      : type === 'follow_request' ? 'follow_requests' : 'activity';
+    const commentsType = type === 'comment' || type === 'comment_reply' || type === 'comment_like';
+    const screen = extra.threadId ? 'chat'
+      : commentsType || extra.target === 'comments' ? 'comments'
+      : postId ? 'post' : type === 'follow' && actor?.username ? 'profile' : 'activity';
     const id = extra.threadId || postId || extra.storyId || (screen === 'profile' ? actor.username : '') || extra.notificationId || '';
     const data = {
       type, id, screen, actorId,
@@ -1670,6 +1720,7 @@ async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
       ...(screen === 'profile' ? { username: actor.username } : null),
       ...(extra.threadId ? { threadId: extra.threadId } : null),
       ...(extra.storyId ? { storyId: extra.storyId } : null),
+      ...(extra.commentId ? { commentId: extra.commentId } : null),
       ...(extra.target ? { target: extra.target } : null),
     };
     const expoTokens = tokens.filter(isExpoPushToken);
@@ -1709,13 +1760,25 @@ function inBackground(request, work) {
  * The row is what the in-app list reads; the push is best effort.
  */
 async function notify(request, env, userId, actorId, type, postId = null, extra = {}) {
-  if (userId === actorId) return;
+  if (!userId || userId === actorId) return;
+  type = String(type ?? '').toLowerCase();
+  if (!isAllowedNotificationType(type)) return;
+  if (await notificationDisabledBySettings(env, userId, actorId, type)) return;
   const notificationId = crypto.randomUUID();
-  await run(
-    env,
-    'INSERT INTO notifications (id, user_id, actor_id, type, post_id, created_at, thread_id) VALUES (?,?,?,?,?,?,?)',
-    notificationId, userId, actorId, type, postId, now(), extra.threadId ?? null
-  );
+  const commentId = extra.commentId ?? null;
+  if (commentId) {
+    await run(
+      env,
+      'INSERT INTO notifications (id, user_id, actor_id, type, post_id, comment_id, created_at, thread_id) VALUES (?,?,?,?,?,?,?,?)',
+      notificationId, userId, actorId, type, postId, commentId, now(), extra.threadId ?? null
+    );
+  } else {
+    await run(
+      env,
+      'INSERT INTO notifications (id, user_id, actor_id, type, post_id, created_at, thread_id) VALUES (?,?,?,?,?,?,?)',
+      notificationId, userId, actorId, type, postId, now(), extra.threadId ?? null
+    );
+  }
   inBackground(request, sendPush(env, userId, actorId, type, postId, { ...extra, notificationId }));
 }
 
@@ -2676,9 +2739,6 @@ async function setFollow(request, env, params) {
         params.id,
         now()
       );
-      if (Number(inserted?.meta?.changes ?? 0) > 0) {
-        await notify(request, env, params.id, user.id, 'follow_request');
-      }
       return json({ following: false, requested: true });
     }
   }
@@ -2876,6 +2936,34 @@ async function likePost(request, env, params) {
   return json({ liked: Boolean(body.liked), like_count: Number(row?.total ?? 0) });
 }
 
+/** POST or DELETE /api/comments/:id/like — likes on a comment notify only its author. */
+async function likeComment(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const comment = await one(env, 'SELECT id, post_id, user_id, deleted_at FROM comments WHERE id = ?', params.id);
+  if (!comment || comment.deleted_at) throw new HttpError(404, 'not_found', 'No such comment');
+  const post = await assertCanViewPost(env, comment.post_id, user.id);
+  const wanted = request.method === 'DELETE' ? false : Boolean(body.liked);
+  if (wanted) {
+    const inserted = await run(
+      env,
+      'INSERT OR IGNORE INTO comment_likes (comment_id, user_id, created_at) VALUES (?,?,?)',
+      comment.id,
+      user.id,
+      now()
+    );
+    // A like on the post owner's own comment is not a separate action: the
+    // author and the post owner are the same person. Only a new row is news.
+    if (Number(inserted?.meta?.changes ?? 0) > 0 && comment.user_id !== user.id && comment.user_id !== post.user_id) {
+      await notify(request, env, comment.user_id, user.id, 'comment_like', comment.post_id, { target: 'comments', commentId: comment.id });
+    }
+  } else {
+    await run(env, 'DELETE FROM comment_likes WHERE comment_id = ? AND user_id = ?', comment.id, user.id);
+  }
+  const row = await one(env, 'SELECT COUNT(*) AS total FROM comment_likes WHERE comment_id = ?', comment.id);
+  return json({ liked: wanted, like_count: Number(row?.total ?? 0) });
+}
+
 async function savePost(request, env, params) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
@@ -2938,7 +3026,6 @@ async function addComment(request, env, params) {
     }
     parentId = parent.parent_id ?? parent.id;
   }
-  const mentionTargets = await captionMentionTargets(env, user, text, false);
   const id = crypto.randomUUID();
   const createdAt = now();
   await run(
@@ -2951,20 +3038,18 @@ async function addComment(request, env, params) {
     parentId,
     createdAt
   );
-  await notify(request, env, post.user_id, user.id, 'comment', params.id, { target: 'comments' });
+  // A comment on the owner's post notifies the post owner once. A direct
+  // reply also notifies the parent comment author, unless that person is the
+  // post owner (the single comment notification already covers that action).
+  await notify(request, env, post.user_id, user.id, 'comment', params.id, { target: 'comments', commentId: id });
+  if (parent && parent.user_id !== post.user_id) {
+    await notify(request, env, parent.user_id, user.id, 'comment_reply', params.id, { target: 'comments', commentId: id });
+  }
   // The scheduler answers after grounding the reply in public post media and thread context.
   await queueAiCommentReply(env, { post: { id: params.id, user_id: post.user_id }, commentId: id, parent,
     userId: user.id, body: text, timestamp: createdAt }).catch((error) => {
     console.error('AI reply was not queued', error?.name ?? 'Error');
   });
-  for (const target of mentionTargets) {
-    if (target.id === post.user_id) continue;
-    try {
-      await assertCanViewPost(env, params.id, target.id);
-      if (await one(env, 'SELECT 1 AS hit FROM user_blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)', target.id,post.user_id,post.user_id,target.id)) continue;
-      await notify(request, env, target.id, user.id, 'comment_mention', params.id, { target:'comments' });
-    } catch { /* Only people who can see the post receive its mention. */ }
-  }
   return json(
     {
       id,
@@ -3042,11 +3127,6 @@ async function saveAiModerationItem(env, input) {
     const stored = await one(env, 'SELECT id FROM ai_moderation_items WHERE provider_request_id=?', result.provider_request_id);
     if (stored && stored.id !== id) return stored.id;
   }
-  try {
-    const recipients = await all(env, 'SELECT id FROM users WHERE lower(email)=? UNION SELECT u.id FROM platform_moderators m JOIN users u ON lower(u.email)=lower(m.email)', ADMIN_EMAIL);
-    for (const recipient of recipients) await run(env, 'INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at,read_at) VALUES (?,?,?,?,?,?,NULL)',
-      crypto.randomUUID(), recipient.id, input.userId, 'ai_moderation', input.contentType === 'post' ? input.contentId : null, createdAt);
-  } catch (error) { console.error('AI moderation notification insert failed', error); }
   return id;
 }
 
@@ -3107,9 +3187,6 @@ async function reviewAiModerationItem(request, env, params) {
       .bind(action === 'approve' ? 'approved' : 'blocked', item.content_id, item.user_id, auditId));
   }
   statements.push(
-    env.DB.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at,read_at)
-      SELECT ?,user_id,?,?,NULL,?,NULL FROM ai_moderation_appeals WHERE item_id=? AND status='open' AND ${claimed}`)
-      .bind(crypto.randomUUID(), moderator.id, action === 'approve' ? 'appeal_approved' : 'appeal_rejected', ts, item.id, auditId),
     env.DB.prepare(`UPDATE ai_moderation_appeals SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE item_id=? AND status='open' AND ${claimed}`)
       .bind(action === 'approve' ? 'accepted' : 'denied', moderator.id, ts, note || null, item.id, auditId),
   );
@@ -3537,19 +3614,15 @@ async function createPost(request, env) {
       : [];
     tagRows.push({ id: crypto.randomUUID(), target, status, x: clamp(x), y: clamp(y), time, track });
   }
-  const tagStatements = tagRows.flatMap((tag) => {
-    const insert = env.DB.prepare('INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at,tag_time,tag_track) VALUES (?,?,?,?,?,?,?,?,?,?)')
-      .bind(tag.id,id,tag.target.id,user.id,tag.x,tag.y,tag.status,timestamp,tag.time,JSON.stringify(tag.track));
-    if (tag.target.id === user.id) return [insert];
-    return [insert, env.DB.prepare('INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) VALUES (?,?,?,?,?,?)')
-      .bind(crypto.randomUUID(),tag.target.id,user.id,'tag',id,timestamp)];
-  });
-  const mentionTargets = moderationStatus === 'blocked' ? [] : await captionMentionTargets(env, user, caption);
-  const mentionStatements = mentionTargets.map((target) => env.DB.prepare('INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) VALUES (?,?,?,?,?,?)')
-    .bind(crypto.randomUUID(),target.id,user.id,'caption_mention',id,timestamp));
+  // Tags are saved for approval, but a tag or caption mention never creates a
+  // notification or a push under the rigid whitelist. The mention permission
+  // check still runs so a blocked mention cannot be saved in a caption.
+  if (moderationStatus !== 'blocked') await captionMentionTargets(env, user, caption);
+  const tagStatements = tagRows.map((tag) => env.DB.prepare('INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at,tag_time,tag_track) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .bind(tag.id,id,tag.target.id,user.id,tag.x,tag.y,tag.status,timestamp,tag.time,JSON.stringify(tag.track)));
   // The grid must never see a cover without its slides or tags.
   try {
-    await env.DB.batch([cover, ...inserts, ...tagStatements, ...mentionStatements, ...(audioStatement ? [audioStatement] : [])]);
+    await env.DB.batch([cover, ...inserts, ...tagStatements, ...(audioStatement ? [audioStatement] : [])]);
   } catch (error) {
     // The primary key and D1 transaction prevent two simultaneous retries
     // from saving duplicate posts, slides, audio records or notifications.
@@ -3559,8 +3632,6 @@ async function createPost(request, env) {
     }
     throw error;
   }
-  for (const tag of tagRows) if (tag.target.id !== user.id) inBackground(request, sendPush(env, tag.target.id, user.id, 'tag', id));
-  for (const target of mentionTargets) inBackground(request, sendPush(env,target.id,user.id,'caption_mention',id));
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
   // A blocked post is not published. A sensitive one is published and covered.
   if (moderationStatus === 'blocked') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
@@ -3731,14 +3802,6 @@ async function updatePost(request, env, params) {
         'INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at,tag_time,tag_track) VALUES (?,?,?,?,?,?,?,?,?,?)',
         tagId, post.id, target.id, user.id, clamp(x), clamp(y), status, timestamp, time, JSON.stringify(track)
       );
-      if (target.id !== user.id) {
-        await run(
-          env,
-          'INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) VALUES (?,?,?,?,?,?)',
-          crypto.randomUUID(), target.id, user.id, 'tag', post.id, timestamp
-        ).catch(() => {});
-        inBackground(request, sendPush(env, target.id, user.id, 'tag', post.id));
-      }
     }
   }
   return json(await postPayload(request, env, post.id, user.id));
@@ -4405,12 +4468,10 @@ async function createStory(request, env) {
         statements.push(env.DB.prepare('INSERT OR IGNORE INTO message_requests (id,thread_id,from_id,to_id,text,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(crypto.randomUUID(),thread.id,user.id,target.id,null,'pending',createdAt));
       }
     }
-    statements.push(env.DB.prepare('INSERT INTO notifications (id,user_id,actor_id,type,story_id,created_at) VALUES (?,?,?,?,?,?)').bind(crypto.randomUUID(),target.id,user.id,'story_mention',id,createdAt));
     statements.push(env.DB.prepare('INSERT INTO messages (id,thread_id,sender_id,body,kind,story_id,created_at) VALUES (?,?,?,?,?,?,?)').bind(crypto.randomUUID(),thread.id,user.id,`@${user.username} mentioned you in their story`, 'story_mention',id,createdAt));
   }
   if (statements.length === 1) await insert.run();
   else await env.DB.batch(statements);
-  if (moderationStatus === 'approved') for (const target of mentions) inBackground(request,sendPush(env,target.id,user.id,'story_mention',null,{ storyId:id }));
   let moderationId = null;
   if (moderation) {
     moderationId = await saveAiModerationItem(env, {
@@ -5038,14 +5099,13 @@ async function notifications(request, env) {
   const user = await requireUser(request, env);
   const rows = await all(
     env,
-    `SELECT n.*, u.username AS actor_username, u.avatar_key AS actor_avatar,
-       CASE WHEN n.type IN ('tag','caption_mention') AND p.deleted_at IS NULL AND COALESCE(p.moderation_status,'approved')='approved'
-         AND (COALESCE(u.is_private,0)=0 OR u.id=? OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=u.id))
-         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=u.id AND b.blocked_id=?) OR (b.blocked_id=u.id AND b.blocker_id=?))
-         THEN CASE WHEN p.media_type='video' THEN p.poster_key ELSE COALESCE(p.thumb_key,p.image_key) END ELSE NULL END AS post_thumbnail
+    `SELECT n.*, u.username AS actor_username, u.avatar_key AS actor_avatar, NULL AS post_thumbnail
        FROM notifications n JOIN users u ON u.id = n.actor_id LEFT JOIN posts p ON p.id=n.post_id
-      WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT 50`,
-    user.id, user.id, user.id, user.id, user.id
+      WHERE n.user_id = ? AND lower(n.type) IN
+        ('like','like_reel','reel_like','comment','comment_reply','comment_like','follow',
+         'message','message_request_accepted','story_like','story_reply')
+      ORDER BY n.created_at DESC LIMIT 50`,
+    user.id
   );
   return json(
     await Promise.all(rows.map(async (row) => {
@@ -5060,6 +5120,7 @@ async function notifications(request, env) {
       id: row.id,
       type: row.type,
       post_id: row.post_id,
+      comment_id: row.comment_id ?? null,
       story_id: story?.id ?? null,
       thread_id: row.thread_id ?? null,
       post_thumbnail: mediaUrl(request, story ? (story.poster_key || (story.media_type === 'IMAGE' ? story.media_key : null)) : row.post_thumbnail),
@@ -6354,8 +6415,6 @@ async function inviteLiveGuest(request, env, params) {
   if (Number(active?.count ?? 0) >= 3) throw new HttpError(409, 'guest_limit', 'This live already has three guests');
   const id = crypto.randomUUID(), timestamp = now();
   await run(env, "INSERT INTO live_guest_invites (id, live_id, host_id, guest_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)", id, live.id, user.id, guestId, timestamp, timestamp);
-  await run(env, 'INSERT INTO notifications (id, user_id, actor_id, type, post_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    crypto.randomUUID(), guestId, user.id, 'live_invite', live.id, timestamp);
   return json({ invite: { id, live_id: live.id, host_id: user.id, guest_id: guestId, status: 'pending', created_at: timestamp } }, 201);
 }
 
@@ -6371,8 +6430,6 @@ async function respondLiveGuestInvite(request, env, params) {
   if (!next || !next[1]) throw new HttpError(403, 'forbidden', 'This invitation cannot be changed');
   const updatedAt = now();
   await run(env, 'UPDATE live_guest_invites SET status = ?, updated_at = ? WHERE id = ?', next[0], updatedAt, invite.id);
-  await run(env, 'INSERT INTO notifications (id, user_id, actor_id, type, post_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    crypto.randomUUID(), host ? invite.guest_id : invite.host_id, user.id, `live_guest_${next[0]}`, invite.live_id, updatedAt);
   const updated = await one(env, 'SELECT * FROM live_guest_invites WHERE id = ?', invite.id);
   return json({ invite: { id: updated.id, live_id: updated.live_id, host_id: updated.host_id, guest_id: updated.guest_id, status: updated.status, created_at: updated.created_at } });
 }
@@ -9841,16 +9898,13 @@ async function requestFollowByUsername(request, env, params) {
     }
     return json({ requested: false, following: true });
   }
-  const inserted = await run(
+  await run(
     env,
     'INSERT OR IGNORE INTO follow_requests (requester_id, target_id, created_at) VALUES (?,?,?)',
     user.id,
     target.id,
     now()
   );
-  if (Number(inserted?.meta?.changes ?? 0) > 0) {
-    await notify(request, env, target.id, user.id, 'follow_request');
-  }
   return json({ requested: true, following: false });
 }
 
@@ -9875,7 +9929,6 @@ async function respondFollowRequest(request, env, params, accept) {
       owner.id,
       now()
     );
-    await notify(request, env, pending.requester_id, owner.id, 'follow');
   }
   return json({ ok: true, accepted: Boolean(accept), username: pending.username });
 }
@@ -10762,17 +10815,13 @@ async function addPostTag(request, env, params) {
   const x = Math.min(0.92, Math.max(0.08, Number(body.x ?? 0.5) || 0.5));
   const y = Math.min(0.92, Math.max(0.08, Number(body.y ?? 0.5) || 0.5));
   const id = crypto.randomUUID(), created = now();
-  const statements = [env.DB.prepare('INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(post_id,user_id) DO NOTHING')
-    .bind(id,params.id,target.id,user.id,x,y,status,created)];
-  if (target.id !== user.id) statements.push(env.DB.prepare("INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) SELECT ?,?,?, 'tag',?,? WHERE EXISTS (SELECT 1 FROM post_tags WHERE id=?)")
-    .bind(crypto.randomUUID(),target.id,user.id,params.id,created,id));
-  const [result] = await env.DB.batch(statements);
+  const [result] = await env.DB.batch([env.DB.prepare('INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(post_id,user_id) DO NOTHING')
+    .bind(id,params.id,target.id,user.id,x,y,status,created)]);
   if (!result.meta?.changes) {
     const saved = await one(env,'SELECT id,status FROM post_tags WHERE post_id=? AND user_id=?',params.id,target.id);
     if (!saved) throw new HttpError(409,'tag_changed','The tag changed; please try again');
     return json(saved);
   }
-  if (target.id !== user.id) inBackground(request,sendPush(env,target.id,user.id,'tag',params.id));
   return json({ id, status }, 201);
 }
 
@@ -11744,7 +11793,6 @@ async function replyToNote(request, env, params) {
   if (!note) throw new HttpError(404, 'not_found', 'No such note');
   const id = crypto.randomUUID();
   await run(env, 'INSERT INTO note_replies (id, note_id, user_id, text, created_at) VALUES (?,?,?,?,?)', id, note.id, user.id, text, now());
-  if (note.user_id !== user.id) await notify(request, env, note.user_id, user.id, 'note_reply', null, { noteId: note.id });
   return json({ id, text }, 201);
 }
 
@@ -12603,6 +12651,8 @@ const ROUTES = [
   ['GET', /^\/api\/saved$/, listSavedPosts],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)$/, getPost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
+  ['POST', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
+  ['DELETE', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, listComments],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, addComment],

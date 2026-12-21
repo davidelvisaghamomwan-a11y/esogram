@@ -23,6 +23,7 @@ import {
   DEFAULT_NOTIFICATION_SETTINGS,
   actorAvatar,
   filterForKind,
+  isAllowedNotificationKind,
   notificationFromRow,
   notificationSentence,
   type AppNotification,
@@ -111,10 +112,24 @@ function isVisible(
   row: AppNotification,
   state: Pick<NotificationState, 'mutedUsers' | 'disabledKinds'>
 ): boolean {
+  if (!isAllowedNotificationKind(row.kind)) return false;
   if (row.actor && state.mutedUsers.includes(row.actor)) return false;
   if (row.actor && useProfileStore.getState().blocked.includes(row.actor)) return false;
   if (state.disabledKinds.includes(row.kind)) return false;
   return true;
+}
+
+const MANAGED_KINDS: NotificationKind[] = ['like', 'like_reel', 'comment', 'comment_reply', 'comment_like', 'follow'];
+
+/** The five allowed activity toggles also hide matching rows in the app at once. */
+function disabledKindsForSettings(settings: NotificationSettingsState): NotificationKind[] {
+  const kinds: NotificationKind[] = [];
+  if (settings.likes === 'off') kinds.push('like', 'like_reel');
+  if (!settings.comments) kinds.push('comment');
+  if (!settings.commentReplies) kinds.push('comment_reply');
+  if (!settings.commentLikes) kinds.push('comment_like');
+  if (!settings.followers) kinds.push('follow');
+  return kinds;
 }
 
 function unreadOf(state: Pick<NotificationState, 'notifications' | 'mutedUsers' | 'disabledKinds'>) {
@@ -189,10 +204,10 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     const backgroundNotifications = freshSection((await readBackgroundContent())?.notifications) ?? [];
     if (auth?.currentUser?.uid !== uid) return;
     if (backgroundNotifications.length) {
-      set({ notifications: backgroundNotifications.map(notificationFromRow)
+      set({ notifications: backgroundNotifications.map(notificationFromRow).filter((row): row is AppNotification => Boolean(row))
         .filter((row) => !deletedIds.includes(row.id))
         .map((row) => readIds.includes(row.id) ? { ...row, read: true } : row),
-        mutedUsers, disabledKinds: localDisabledKinds,
+        mutedUsers, disabledKinds: localDisabledKinds.filter((kind) => isAllowedNotificationKind(kind)),
         settings: { ...DEFAULT_NOTIFICATION_SETTINGS, ...data.settings },
       });
       syncBadge(get());
@@ -202,17 +217,22 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     if (auth?.currentUser?.uid !== uid) return;
     const savedNotificationSettings = remoteSettings?.notificationSettings;
     const remoteDisabledKinds = remoteSettings?.notificationDisabledKinds;
-    const disabledKinds = Array.isArray(remoteDisabledKinds)
-      ? remoteDisabledKinds as NotificationKind[]
-      : localDisabledKinds;
     const settings = {
       ...DEFAULT_NOTIFICATION_SETTINGS,
       ...((savedNotificationSettings && typeof savedNotificationSettings === 'object'
         ? savedNotificationSettings
         : data.settings) as Partial<NotificationSettingsState> | undefined),
     };
+    const rawDisabledKinds = Array.isArray(remoteDisabledKinds)
+      ? remoteDisabledKinds as NotificationKind[]
+      : localDisabledKinds;
+    const disabledKinds = [...new Set([
+      ...rawDisabledKinds.filter((kind) => isAllowedNotificationKind(kind)),
+      ...disabledKindsForSettings(settings),
+    ])];
     const notifications = (remote ?? backgroundNotifications)
       .map(notificationFromRow)
+      .filter((row): row is AppNotification => Boolean(row))
       .filter((row) => !deletedIds.includes(row.id))
       .map((row) => (readIds.includes(row.id) ? { ...row, read: true } : row));
 
@@ -244,6 +264,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     const fresh = remote
       ? remote
           .map(notificationFromRow)
+          .filter((row): row is AppNotification => Boolean(row))
           .filter((row) => !get().deletedIds.includes(row.id))
           .map((row) => (get().readIds.includes(row.id) ? { ...row, read: true } : row))
       : get().notifications;
@@ -464,6 +485,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
   },
 
   receive: (notification) => {
+    if (!isAllowedNotificationKind(notification.kind)) return;
     const row: AppNotification = { ...notification, read: false };
     set((state) => ({
       notifications: [row, ...state.notifications.filter((item) => item.id !== row.id)],
@@ -485,7 +507,11 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
 
   updateSettings: (patch) => {
     const settings = { ...get().settings, ...patch };
-    set({ settings });
+    const disabledKinds = [...new Set([
+      ...get().disabledKinds.filter((kind) => !MANAGED_KINDS.includes(kind)),
+      ...disabledKindsForSettings(settings),
+    ])];
+    set({ settings, disabledKinds });
     persist(get());
     syncBadge(get());
     saveNotificationSettings(settings).catch(() => {});

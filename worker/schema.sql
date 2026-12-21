@@ -158,6 +158,14 @@ CREATE TABLE IF NOT EXISTS comments (
   deleted_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments (parent_id, created_at);
+
+CREATE TABLE IF NOT EXISTS comment_likes (
+  comment_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (comment_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes (comment_id);
 CREATE TABLE IF NOT EXISTS comment_thread_backfill (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   completed_at TEXT NOT NULL
@@ -291,6 +299,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   actor_id TEXT NOT NULL,
   type TEXT NOT NULL,
   post_id TEXT,
+  comment_id TEXT,
   story_id TEXT,
   thread_id TEXT,
   created_at TEXT NOT NULL,

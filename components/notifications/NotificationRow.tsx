@@ -31,6 +31,7 @@ import { useNotificationPalette } from '@/lib/notificationTheme';
 import { useProfileStore } from '@/store/profileStore';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 
+const EMPTY_FOLLOWING: string[] = [];
 const ACTION_WIDTH = 76;
 const SWIPE_WIDTH = ACTION_WIDTH * 2;
 
@@ -61,7 +62,7 @@ export function NotificationRow({
 }: Props) {
   const palette = useNotificationPalette();
   const users = useProfileStore((state) => state.users);
-  const following = useProfileStore((state) => state.following[state.me] ?? []);
+  const following = useProfileStore((state) => state.following[state.me] ?? EMPTY_FOLLOWING);
   const translateX = useRef(new Animated.Value(0)).current;
   const open = useRef(false);
   // The actions are drawn only while a swipe is in play, so a closed row can

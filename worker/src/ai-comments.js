@@ -210,9 +210,11 @@ async function publish(env, post, draft, root, target, reply, timestamp) {
     statement(env, `INSERT OR IGNORE INTO ai_character_replies (id,post_id,character_id,body,created_at)
       SELECT a.id,a.post_id,a.character_id,?,a.created_at FROM ai_comment_activity a
       JOIN ai_character_posts p ON p.id=a.post_id WHERE a.id=?`, body, id),
-    statement(env, `INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at)
-      SELECT ?,?,character_id,'comment',post_id,created_at FROM ai_comment_activity WHERE id=? AND character_id<>?`,
-    crypto.randomUUID(), recipient, id, recipient),
+    statement(env, `INSERT INTO notifications (id,user_id,actor_id,type,post_id,comment_id,created_at)
+      SELECT ?,?,a.character_id,CASE WHEN ? = p.user_id THEN 'comment' ELSE 'comment_reply' END,a.post_id,a.id,a.created_at
+      FROM ai_comment_activity a JOIN posts p ON p.id=a.post_id
+      WHERE a.id=? AND a.character_id<>?`,
+    crypto.randomUUID(), recipient, post.user_id, id, recipient),
   ]);
   if (!changes(results[0])) return 0;
   if (random(3) === 0) {

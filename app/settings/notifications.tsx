@@ -92,7 +92,7 @@ export default function NotificationsSettingsScreen() {
           <Text style={[styles.section, { color: palette.secondary }]}>Activity</Text>
           <SegmentRow
             title="Likes"
-            subtitle="Likes on posts, reels, comments and stories."
+            subtitle="Likes on your photos and videos."
             value={settings.likes}
             options={[
               { value: 'on', label: 'On' },
@@ -104,9 +104,23 @@ export default function NotificationsSettingsScreen() {
           />
           <ToggleRow
             title="Comments"
-            subtitle="Comments and replies on your posts."
+            subtitle="Comments on your photos and videos."
             value={settings.comments}
             onChange={(value) => set('comments', value)}
+            disabled={activityDisabled}
+          />
+          <ToggleRow
+            title="Replies to comments"
+            subtitle="Replies to your comments on other posts."
+            value={settings.commentReplies}
+            onChange={(value) => set('commentReplies', value)}
+            disabled={activityDisabled}
+          />
+          <ToggleRow
+            title="Likes on comments"
+            subtitle="Likes on your comments on other posts."
+            value={settings.commentLikes}
+            onChange={(value) => set('commentLikes', value)}
             disabled={activityDisabled}
           />
           <ToggleRow
@@ -116,42 +130,16 @@ export default function NotificationsSettingsScreen() {
             onChange={(value) => set('followers', value)}
             disabled={activityDisabled}
           />
-          <ToggleRow
-            title="Follow requests"
-            subtitle="When a private account asks to follow you."
-            value={settings.followRequests}
-            onChange={(value) => set('followRequests', value)}
-            disabled={activityDisabled}
-          />
-          <ToggleRow
-            title="Direct messages"
-            subtitle="Messages, story replies and mentions in chat."
-            value={settings.messages}
-            onChange={(value) => set('messages', value)}
-            disabled={activityDisabled}
-          />
-          <ToggleRow
-            title="Story"
-            subtitle="Story likes, replies and mentions."
-            value={settings.story}
-            onChange={(value) => set('story', value)}
-            disabled={activityDisabled}
-          />
-          <ToggleRow
-            title="Live"
-            subtitle="When an account you follow goes live."
-            value={settings.live}
-            onChange={(value) => set('live', value)}
-            disabled={activityDisabled}
-          />
-          <ToggleRow
-            title="Suggested for you"
-            subtitle="Accounts Esogram thinks you may know."
-            value={settings.suggested}
-            onChange={(value) => set('suggested', value)}
-            disabled={activityDisabled}
-          />
         </View>
+
+        <Text style={[styles.section, { color: palette.secondary }]}>Direct messages</Text>
+        <ToggleRow
+          title="Direct messages"
+          subtitle="Messages and story replies in chat. Call alerts stay on."
+          value={settings.messages}
+          onChange={(value) => set('messages', value)}
+          disabled={activityDisabled}
+        />
 
         <Text style={[styles.section, { color: palette.secondary }]}>Email notifications</Text>
         <ToggleRow
@@ -263,7 +251,7 @@ export default function NotificationsSettingsScreen() {
         <ListRow
           icon="notifications-off-outline"
           title="Muted notifications"
-          subtitle="Messages, stories and posts from muted accounts"
+          subtitle="Messages and posts from muted accounts"
           onPress={() => go('/settings/muted/messages')}
         />
 

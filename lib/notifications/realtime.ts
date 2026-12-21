@@ -10,38 +10,16 @@
  */
 import type { Socket } from 'socket.io-client';
 import { getRealtimeSocket } from '@/lib/dm/realtime';
-import type { AppNotification, NotificationKind } from '@/lib/notificationData';
+import { isAllowedNotificationKind, type AppNotification, type NotificationKind } from '@/lib/notificationData';
 import { useNotificationStore } from '@/store/notificationStore';
 
 type Payload = Partial<AppNotification> & { id?: string; type?: string };
 
-const KINDS: NotificationKind[] = [
-  'like',
-  'like_reel',
-  'comment',
-  'comment_like',
-  'follow',
-  'follow_request',
-  'follow_accepted',
-  'mention_post',
-  'mention_comment',
-  'mention_story',
-  'tag_post',
-  'dm',
-  'story_like',
-  'story_reply',
-  'reel_remix',
-  'live',
-  'suggested',
-  'birthday',
-  'memory',
-  'system',
-];
-
 function normalise(payload: Payload): AppNotification | null {
   if (!payload || typeof payload !== 'object') return null;
-  const kind = (payload.kind ?? payload.type ?? 'like') as NotificationKind;
-  if (!KINDS.includes(kind)) return null;
+  const raw = String(payload.kind ?? payload.type ?? 'like').toLowerCase();
+  const kind = (raw === 'message' || raw === 'message_request_accepted' ? 'dm' : raw) as NotificationKind;
+  if (!isAllowedNotificationKind(kind)) return null;
   if (!payload.id) return null;
   return {
     id: String(payload.id),
@@ -52,6 +30,7 @@ function normalise(payload: Payload): AppNotification | null {
     at: payload.at ?? new Date().toISOString(),
     read: false,
     postId: payload.postId,
+    commentId: payload.commentId,
     reelId: payload.reelId,
     threadId: payload.threadId,
     storyUser: payload.storyUser,

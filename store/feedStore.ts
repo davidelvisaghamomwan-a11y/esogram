@@ -29,6 +29,7 @@ import type { ProfilePost } from '@/lib/profileData';
 import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useProfileStore } from '@/store/profileStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { likeCommentRequest } from '@/lib/commentApi';
 
 /** Page size for the first load and for "load more". */
 export const FEED_PAGE_SIZE = 10;
@@ -448,9 +449,11 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
 
   toggleCommentLike: (commentId) => {
     if (!guardRestrictedAction('like')) return;
+    const liked = !get().commentLikes[commentId];
     set((state) => ({
-      commentLikes: { ...state.commentLikes, [commentId]: !state.commentLikes[commentId] },
+      commentLikes: { ...state.commentLikes, [commentId]: liked },
     }));
+    likeCommentRequest(commentId, liked).catch(() => {});
   },
 
   updateCaption: (postId, caption) =>

@@ -69,7 +69,7 @@ await submit('owner', 'new');
 await decide('mod', 'new', 'reject');
 assert.equal((await list('owner')).find((item) => item.id === 'new').appeal_status, 'denied');
 assert.equal(db.prepare("SELECT moderation_status FROM stories WHERE id='story'").get().moderation_status, 'blocked');
-assert.deepEqual(db.prepare("SELECT type FROM notifications WHERE user_id='owner' ORDER BY type").all().map((row) => row.type),
-  ['appeal_approved', 'appeal_rejected']);
+assert.deepEqual(db.prepare("SELECT type FROM notifications WHERE user_id='owner' ORDER BY type").all().map((row) => row.type), [],
+  'appeal decisions do not create notifications under the rigid whitelist');
 assert.equal(db.prepare('SELECT COUNT(*) AS n FROM moderation_audit').get().n, 2);
-console.log('Content appeal ownership, retry, review, restoration and notification checks passed');
+console.log('Content appeal ownership, retry, review, restoration and whitelist checks passed');

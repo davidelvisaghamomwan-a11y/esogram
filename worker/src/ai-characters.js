@@ -268,10 +268,7 @@ async function characterTags(env, author, postId, text, timestamp, imported = fa
           AND EXISTS (SELECT 1 FROM follows WHERE follower_id=? AND following_id=?)
           AND NOT EXISTS (SELECT 1 FROM user_blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?))`)
         .bind(tagId, target.id, 0.2 + i % 4 * 0.2, 0.25 + Math.floor(i / 4) * 0.12, timestamp, postId, author,
-          author, target.id, target.id, author, author, target.id, target.id, author),
-      env.DB.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at)
-        SELECT ?,user_id,tagged_by,'tag',post_id,? FROM post_tags WHERE id=?`)
-        .bind(crypto.randomUUID(), timestamp, tagId)
+          author, target.id, target.id, author, author, target.id, target.id, author)
     );
   }
   return { caption, statements };

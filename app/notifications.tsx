@@ -39,7 +39,7 @@ import { loadPendingTags } from '@/lib/tagApprovalApi';
 import { PAGE_SIZE, selectVisibleNotifications, useNotificationStore } from '@/store/notificationStore';
 
 const EMPTY_COPY: Record<NotificationFilter, string> = {
-  all: 'Likes, comments, follows and mentions show here.',
+  all: 'Likes, comments and follows show here.',
   likes: 'No likes yet. Post a photo or a reel.',
   comments: 'No comments yet. They show here.',
   follows: 'No new followers yet.',

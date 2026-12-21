@@ -29,9 +29,11 @@ export function routeForNotification(notification: AppNotification): string {
       return notification.postId ? `/tag-approval?postId=${encodeURIComponent(notification.postId)}` : '/tag-approval';
 
     case 'comment':
+    case 'comment_reply':
     case 'comment_like':
-    case 'mention_comment':
-      return notification.postId ? `/post/${notification.postId}/comments` : '/notifications';
+      return notification.postId
+        ? `/post/${notification.postId}/comments${notification.commentId ? `?commentId=${encodeURIComponent(notification.commentId)}` : ''}`
+        : '/notifications';
 
     case 'like_reel':
     case 'reel_remix':
@@ -92,22 +94,17 @@ export function routeForPushData(data: Record<string, unknown> | null | undefine
 
   // Current push payloads use symbolic destinations, never paths from data.
   const id = typeof data.id === 'string' && data.id ? encodeURIComponent(data.id) : '';
+  const commentId = typeof data.commentId === 'string' && data.commentId ? encodeURIComponent(data.commentId) : '';
+  const commentQuery = commentId ? `?commentId=${commentId}` : '';
+  const commentTypes = data.type === 'comment' || data.type === 'comment_reply' || data.type === 'comment_like';
   switch (data.screen) {
     case 'chat': if (id) return `/direct/t/${id}`; break;
-    case 'post': if (id) return `/post/${id}`; break;
-    case 'comments': if (id) return `/post/${id}/comments`; break;
+    case 'post': if (id) return commentTypes ? `/post/${id}/comments${commentQuery}` : `/post/${id}`; break;
+    case 'comments': if (id) return `/post/${id}/comments${commentQuery}`; break;
     case 'profile': if (id) return `/profile/${id}`; break;
     case 'story': if (id) return `/story/${id}`; break;
-    case 'tag': return id ? `/tag-approval?postId=${id}` : '/tag-approval';
-    case 'follow_requests': return '/notifications/follow-requests';
     case 'activity': return '/notifications';
   }
-
-
-  if (data.type === 'tag') return typeof data.postId === 'string' && data.postId
-    ? `/tag-approval?postId=${encodeURIComponent(data.postId)}` : '/tag-approval';
-  if (data.type === 'story_mention') return typeof data.storyId === 'string' && data.storyId
-    ? `/story/${encodeURIComponent(data.storyId)}` : '/notifications';
 
   // A full link wins: the server can send one and the parser does the rest.
   if (typeof data.url === 'string' && data.url) {
@@ -122,7 +119,7 @@ export function routeForPushData(data: Record<string, unknown> | null | undefine
     return `/notifications/${data.notificationId}`;
   }
   if (typeof data.postId === 'string' && data.postId) {
-    const comments = data.target === 'comments' ? '/comments' : '';
+    const comments = data.target === 'comments' || commentTypes ? `/comments${commentQuery}` : '';
     return `/post/${data.postId}${comments}`;
   }
   if (typeof data.reelId === 'string' && data.reelId) {

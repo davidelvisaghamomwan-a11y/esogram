@@ -15,6 +15,7 @@ export type NotificationKind =
   | 'like'
   | 'like_reel'
   | 'comment'
+  | 'comment_reply'
   | 'comment_like'
   | 'follow'
   | 'follow_request'
@@ -50,6 +51,8 @@ export type AppNotification = {
   at: string;
   read: boolean;
   postId?: string;
+  /** Comment, reply or liked comment to highlight when the post opens. */
+  commentId?: string;
   reelId?: string;
   threadId?: string;
   /** Story author for `/story?user=`. */
@@ -77,6 +80,8 @@ export type NotificationSettingsState = {
   /** Likes is the one three-way setting, as on Instagram. */
   likes: 'on' | 'following' | 'off';
   comments: boolean;
+  commentReplies: boolean;
+  commentLikes: boolean;
   followers: boolean;
   followRequests: boolean;
   messages: boolean;
@@ -98,6 +103,8 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettingsState = {
   push: true,
   likes: 'on',
   comments: true,
+  commentReplies: true,
+  commentLikes: true,
   followers: true,
   followRequests: true,
   messages: true,
@@ -124,6 +131,7 @@ export function filterForKind(kind: NotificationKind): NotificationFilter | 'all
     case 'story_like':
       return 'likes';
     case 'comment':
+    case 'comment_reply':
       return 'comments';
     case 'follow':
     case 'follow_request':
@@ -167,6 +175,7 @@ export type NotificationRow = {
   id: string;
   type: string;
   post_id?: string | null;
+  comment_id?: string | null;
   story_id?: string | null;
   thread_id?: string | null;
   post_thumbnail?: string | null;
@@ -180,59 +189,63 @@ const SERVER_KIND: Record<string, NotificationKind> = {
   reel_like: 'like_reel',
   like_reel: 'like_reel',
   comment: 'comment',
+  comment_reply: 'comment_reply',
   comment_like: 'comment_like',
   follow: 'follow',
-  follow_request: 'follow_request',
-  follow_accepted: 'follow_accepted',
-  mention: 'mention_post',
-  tag: 'tag_post',
-  story_mention: 'mention_story',
-  caption_mention: 'mention_post',
-  comment_mention: 'mention_comment',
   story_like: 'story_like',
   story_reply: 'story_reply',
-  reel_remix: 'reel_remix',
-  live: 'live',
+  message: 'dm',
+  message_request_accepted: 'dm',
   dm: 'dm',
 };
+
+/** Only these kinds can show in the list, a badge or an in-app toast. */
+export const ALLOWED_NOTIFICATION_KINDS: NotificationKind[] = [
+  'like',
+  'like_reel',
+  'comment',
+  'comment_reply',
+  'comment_like',
+  'follow',
+  'dm',
+  'story_like',
+  'story_reply',
+];
+
+export function isAllowedNotificationKind(kind: NotificationKind | string): boolean {
+  return (ALLOWED_NOTIFICATION_KINDS as string[]).includes(String(kind));
+}
 
 const SERVER_TEXT: Partial<Record<NotificationKind, string>> = {
   like: 'liked your post',
   like_reel: 'liked your reel',
   comment: 'commented on your post',
+  comment_reply: 'replied to your comment',
   comment_like: 'liked your comment',
   follow: 'started following you',
-  follow_request: 'asked to follow you',
-  follow_accepted: 'accepted your follow request',
-  mention_post: 'mentioned you',
-  mention_story: 'mentioned you in their story',
-  tag_post: 'tagged you in a post',
   story_like: 'liked your story',
   story_reply: 'replied to your story',
-  reel_remix: 'used your reel',
-  live: 'went live',
   dm: 'sent you a message',
 };
 
-/** A Worker row as the Activity list and the badge read it. */
-export function notificationFromRow(row: NotificationRow): AppNotification {
+/** A Worker row as the Activity list and the badge read it; null when the row is outside the whitelist. */
+export function notificationFromRow(row: NotificationRow): AppNotification | null {
   const type = String(row.type ?? '').toLowerCase();
-  const kind = SERVER_KIND[type] ?? 'system';
-  const appealText = type === 'appeal_approved' ? 'Your content appeal was approved'
-    : type === 'appeal_rejected' ? 'Your content appeal was not approved' : undefined;
+  const kind = SERVER_KIND[type];
+  if (!kind || !isAllowedNotificationKind(kind)) return null;
   return {
     id: String(row.id),
     kind,
-    actor: appealText ? undefined : row.actor?.username || undefined,
-    actorAvatar: appealText ? undefined : row.actor?.avatar_url ?? undefined,
-    text: appealText ?? (type === 'caption_mention' ? 'mentioned you in their caption' : type === 'comment_mention' ? 'mentioned you in a comment' : SERVER_TEXT[kind]) ?? 'sent you an update',
-    systemTarget: appealText ? '/settings/appeal' : undefined,
+    actor: row.actor?.username || undefined,
+    actorAvatar: row.actor?.avatar_url ?? undefined,
+    text: SERVER_TEXT[kind] ?? 'sent you an update',
     at: row.created_at,
     read: Boolean(row.read_at),
     postId: row.post_id ?? undefined,
+    commentId: row.comment_id ?? undefined,
     storyId: row.story_id ?? undefined,
     threadId: row.thread_id ?? undefined,
-    thumbnail: ['tag', 'story_mention', 'caption_mention'].includes(type) ? row.post_thumbnail ?? undefined : row.actor?.avatar_url ?? undefined,
+    thumbnail: row.actor?.avatar_url ?? undefined,
   };
 }
 

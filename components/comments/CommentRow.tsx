@@ -42,6 +42,7 @@ export function CommentRow({
   onLongPress,
   onOpenReplies,
   dense = false,
+  highlighted = false,
 }: {
   comment: Comment;
   avatar?: string;
@@ -59,6 +60,8 @@ export function CommentRow({
   /** Kept for the callers that pass it; the likes screen opens from the name. */
   onOpenLikes?: () => void;
   dense?: boolean;
+  /** True when a notification opened this comment. */
+  highlighted?: boolean;
 }) {
   const theme = useTheme();
   const prefetchProfile = usePrefetchProfile();
@@ -82,7 +85,15 @@ export function CommentRow({
     });
 
   return (
-    <View style={[styles.row, dense ? styles.rowDense : null]}>
+    <View
+      testID={highlighted ? 'notification-highlight-comment' : undefined}
+      style={[
+        styles.row,
+        dense ? styles.rowDense : null,
+        highlighted
+          ? [styles.rowHighlighted, { backgroundColor: theme.accent + '22', borderLeftColor: theme.accent }]
+          : null,
+      ]}>
       <Pressable
         onPress={openProfile}
         onPressIn={() => prefetchProfile(commentAuthor)}
@@ -182,6 +193,7 @@ export function CommentRow({
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 12, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'flex-start' },
   rowDense: { paddingVertical: 8 },
+  rowHighlighted: { borderLeftWidth: 3, borderRadius: 10, marginHorizontal: 6, paddingLeft: 10 },
   body: { flex: 1, minWidth: 0 },
   pinRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginBottom: 2 },
   pinLabel: { fontSize: 10, fontWeight: '600' },

@@ -409,8 +409,9 @@ try {
   console.log('Import', JSON.stringify({ photos: job.photos, reels: job.reels, ...report() }));
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_posts WHERE character_id=? AND source_shortcode='FRESH'").get(author).n, 0, 'fetched post waits in the scheduled queue');
   await publishDueAiCharacterPosts(env, '2026-12-13T23:59:00.000Z');
-  const tagged = db.prepare("SELECT p.body, t.status, n.type FROM ai_character_posts p JOIN post_tags t ON t.post_id=p.id JOIN notifications n ON n.post_id=p.id AND n.user_id=t.user_id WHERE t.user_id='linked' AND p.character_id=?").all(author);
-  assert.deepEqual(tagged.map(row => ({ ...row })), [{ body: 'Hello @linked plainchar outsider', status: 'approved', type: 'tag' }]);
+  const tagged = db.prepare("SELECT p.body, t.status FROM ai_character_posts p JOIN post_tags t ON t.post_id=p.id WHERE t.user_id='linked' AND p.character_id=?").all(author);
+  assert.deepEqual(tagged.map(row => ({ ...row })), [{ body: 'Hello @linked plainchar outsider', status: 'approved' }]);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id='linked' AND type='tag'").get().n, 0, 'tags create no notification');
   db.prepare('INSERT INTO user_blocks VALUES (?,?)').run('linked', author);
   serpPosts = [{ ...fresh, shortcode: 'BLOCK', id: 'blocked', taken_at: at(47) }];
   assert.equal((await sync()).imported, 1);

@@ -32,6 +32,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { useFeedStore } from '@/store/feedStore';
 import { removePostEverywhere } from '@/lib/postRemoval';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { likeCommentRequest } from '@/lib/commentApi';
 
 export type ReelToast = {
   id: number;
@@ -416,9 +417,11 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
 
   toggleCommentLike: (commentId) => {
     if (!guardRestrictedAction('like')) return;
+    const liked = !get().commentLikes[commentId];
     set((state) => ({
-      commentLikes: { ...state.commentLikes, [commentId]: !state.commentLikes[commentId] },
+      commentLikes: { ...state.commentLikes, [commentId]: liked },
     }));
+    likeCommentRequest(commentId, liked).catch(() => {});
   },
 
   setMuted: (muted) => set({ muted }),

@@ -15,7 +15,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -43,6 +43,7 @@ import { useSuspendedStore } from '@/store/suspendedStore';
 import type { Comment, CommentSort } from '@/lib/mockComments';
 import { hasBlockedWord } from '@/lib/mockComments';
 import { CommentRow } from '@/components/comments/CommentRow';
+import { CommentText } from '@/components/comments/CommentText';
 import { CommentComposer } from '@/components/comments/CommentComposer';
 import { Sheet, Notice, useNotice } from '@/components/profile/ui';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
@@ -64,6 +65,7 @@ export function CommentSheet({
   inline = false,
   commentCount,
   fallbackComments,
+  highlightCommentId,
 }: {
   postId: string;
   /** Owner of the post: only they can pin and open the comment settings. */
@@ -75,6 +77,8 @@ export function CommentSheet({
   commentCount?: number;
   /** Feed rows shown while the canonical comment fetch is in flight. */
   fallbackComments?: FeedComment[];
+  /** Triggering comment from a notification; its reply and root stay highlighted. */
+  highlightCommentId?: string;
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -161,6 +165,30 @@ export function CommentSheet({
     return { rows: kept, hiddenByFilter: hidden };
   }, [allComments, blockedUsers, blockedWords, globalHideOffensive, goneAccounts, postId, publicStatuses, settings.filterReported, settings.hideOffensive, sort]);
 
+  const highlightTarget = useMemo(
+    () => (highlightCommentId ? commentById(allComments, highlightCommentId) : undefined),
+    [allComments, highlightCommentId]
+  );
+  const highlightRootId = highlightTarget ? highlightTarget.parentId ?? highlightTarget.id : undefined;
+  const highlightReply = highlightTarget?.parentId ? highlightTarget : undefined;
+  const highlightIndex = useMemo(
+    () => (highlightRootId ? rows.findIndex((row) => row.id === highlightRootId) : -1),
+    [rows, highlightRootId]
+  );
+  const listRef = useRef<FlatList<Comment>>(null);
+
+  useEffect(() => {
+    if (!highlightRootId || highlightIndex < 0) return;
+    const timer = setTimeout(() => {
+      try {
+        listRef.current?.scrollToIndex({ index: highlightIndex, animated: true, viewPosition: 0.25 });
+      } catch {
+        // The list uses scrollToIndex when the target row is measured.
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [commentsLoaded, highlightIndex, highlightRootId]);
+
   /**
    * Posts the comment. A picked picture goes to R2 first, and the comment text
    * keeps only the public address, so every device shows the same photo.
@@ -211,8 +239,10 @@ export function CommentSheet({
 
   const list = (
     <FlatList
+      ref={listRef}
       data={rows}
       keyExtractor={(item) => item.id}
+      onScrollToIndexFailed={() => {}}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={styles.list}
       ListEmptyComponent={
@@ -262,38 +292,58 @@ export function CommentSheet({
           </Text>
         ) : null
       }
-      renderItem={({ item }) => (
-        <CommentRow
-          comment={item}
-          avatar={item.avatarUrl ?? users[item.username]?.avatar}
-          myAvatar={users[me]?.avatar}
-          liked={item.likedBy.includes(me)}
-          replies={repliesFor(allComments, item.id).filter(
-            (reply) =>
-              !goneAccounts[reply.username] &&
-              publicStatuses[reply.username]?.status !== 'suspended'
-          )}
-          replyAvatars={{
-            ...Object.fromEntries(
-              Object.keys(users).map((username) => [username, users[username]?.avatar])
-            ),
-            ...Object.fromEntries(
-              allComments
-                .filter((comment) => Boolean(comment.avatarUrl))
-                .map((comment) => [comment.username, comment.avatarUrl])
-            ),
-          }}
-          onLike={() => likeComment(item.id)}
-          onReply={() => {
-            setReplyTo(item);
-            setDraft('');
-          }}
-          onMenu={() => openMenu(item)}
-          onLongPress={() => openMenu(item)}
-          onOpenReplies={() => go(`/post/${postId}/comments/${item.id}/replies`)}
-          onOpenLikes={() => go(`/comments/${item.id}/likes`)}
-        />
-      )}
+      renderItem={({ item }) => {
+        const showReply = Boolean(highlightReply && item.id === highlightRootId);
+        return (
+          <View>
+            <CommentRow
+              comment={item}
+              avatar={item.avatarUrl ?? users[item.username]?.avatar}
+              myAvatar={users[me]?.avatar}
+              liked={item.likedBy.includes(me)}
+              highlighted={item.id === highlightRootId}
+              replies={repliesFor(allComments, item.id).filter(
+                (reply) =>
+                  !goneAccounts[reply.username] &&
+                  publicStatuses[reply.username]?.status !== 'suspended'
+              )}
+              replyAvatars={{
+                ...Object.fromEntries(
+                  Object.keys(users).map((username) => [username, users[username]?.avatar])
+                ),
+                ...Object.fromEntries(
+                  allComments
+                    .filter((comment) => Boolean(comment.avatarUrl))
+                    .map((comment) => [comment.username, comment.avatarUrl])
+                ),
+              }}
+              onLike={() => likeComment(item.id)}
+              onReply={() => {
+                setReplyTo(item);
+                setDraft('');
+              }}
+              onMenu={() => openMenu(item)}
+              onLongPress={() => openMenu(item)}
+              onOpenReplies={() => go(`/post/${postId}/comments/${item.id}/replies`)}
+              onOpenLikes={() => go(`/comments/${item.id}/likes`)}
+            />
+            {showReply && highlightReply ? (
+              <View
+                testID="notification-highlight-reply"
+                accessibilityLabel="Highlighted reply"
+                style={[
+                  styles.highlightReply,
+                  { backgroundColor: theme.accent + '22', borderLeftColor: theme.accent },
+                ]}>
+                <Text style={[styles.highlightReplyName, { color: theme.text }]}>
+                  {highlightReply.username}
+                </Text>
+                <CommentText text={highlightReply.text} size={14} />
+              </View>
+            ) : null}
+          </View>
+        );
+      }}
     />
   );
 
@@ -585,6 +635,17 @@ const styles = StyleSheet.create({
   retryButton: { minHeight: 40, paddingHorizontal: 16, justifyContent: 'center' },
   retryLabel: { fontSize: 14, fontWeight: '700' },
   filterNote: { fontSize: 11, textAlign: 'center', paddingVertical: 14, paddingHorizontal: 24 },
+  highlightReply: {
+    borderLeftWidth: 3,
+    borderRadius: 10,
+    marginHorizontal: 18,
+    marginTop: 2,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 3,
+  },
+  highlightReplyName: { fontSize: 13, fontWeight: '700' },
   sheetRow: {
     flexDirection: 'row',
     alignItems: 'center',
