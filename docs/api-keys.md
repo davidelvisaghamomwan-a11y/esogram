@@ -115,7 +115,7 @@ deployment without signing in.
 | `EXPO_PUBLIC_DM_SOCKET_URL` | Live message events over Socket.io | Messages still send; no live typing or instant delivery |
 
 
-Facebook sign-in uses Meta OAuth to obtain an access token, then Firebase Authentication (`FacebookAuthProvider`) to establish the Esogram session. Set the same Facebook App ID and App Secret under Firebase Console → Authentication → Sign-in method → Facebook. The App ID is public and is included in all EAS build profiles; the App Secret must stay in Firebase and must never be added to the app bundle or Git repository. The Meta app must also have Facebook Login enabled and the app's OAuth redirect URI allow-listed.
+Facebook sign-in uses Meta OAuth to obtain an access token, then Firebase Authentication (`FacebookAuthProvider`) to establish the Esogram session. Set the same Facebook App ID and App Secret under Firebase Console → Authentication → Sign-in method → Facebook. The App ID is public and is included in all EAS build profiles; the App Secret must stay in Firebase and must never be added to the app bundle or Git repository. The Meta app must also have Facebook Login enabled. In the Meta app's Facebook Login → Settings, add the redirect URIs: `fb1898082017853289://authorize` for the app, and the web app origin for the web build.
 
 ## The smallest useful set
 

@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import * as AuthSession from 'expo-auth-session';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import {
@@ -41,7 +40,12 @@ import {
 } from '@/lib/api';
 import { getSecureToken } from '@/lib/secureTokens';
 import { signInWithGoogleNative } from '@/lib/googleSignIn';
-import { FACEBOOK_APP_ID, isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
+import { isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
+import {
+  facebookAccessTokenFromResult,
+  facebookAuthErrorMessage,
+  useFacebookAuthRequest,
+} from '@/lib/facebookAuth';
 import { isAccountDisabledError } from '@/lib/disabledApi';
 import { suspendedInfoFromError } from '@/lib/suspendedApi';
 import { useSuspendedStore } from '@/store/suspendedStore';
@@ -88,14 +92,7 @@ export default function App() {
   const [profileFullName, setProfileFullName] = useState('');
   const [googleBusy, setGoogleBusy] = useState(false);
   const [facebookBusy, setFacebookBusy] = useState(false);
-  const [facebookRequest, , promptFacebook] = AuthSession.useAuthRequest({
-    clientId: FACEBOOK_APP_ID || 'not-configured',
-    responseType: AuthSession.ResponseType.Token,
-    scopes: ['public_profile', 'email'],
-    redirectUri: AuthSession.makeRedirectUri({ scheme: 'esogram' }),
-  }, {
-    authorizationEndpoint: 'https://www.facebook.com/v22.0/dialog/oauth',
-  });
+  const [facebookRequest, , promptFacebook] = useFacebookAuthRequest();
   const [checkingSession, setCheckingSession] = useState(true);
   // Shown when the Worker answers `two_factor_required` after a good password.
   const [twoFactorPrompt, setTwoFactorPrompt] = useState(false);
@@ -259,9 +256,10 @@ export default function App() {
     setFacebookBusy(true);
     try {
       const result = await promptFacebook();
-      if (result.type !== 'success') return;
-      const accessToken = result.authentication?.accessToken ?? result.params?.access_token;
-      if (!accessToken) throw new Error('Facebook did not return an access token. Check the Facebook OAuth redirect settings.');
+      const resultError = facebookAuthErrorMessage(result);
+      if (resultError) throw new Error(resultError);
+      const accessToken = facebookAccessTokenFromResult(result);
+      if (!accessToken) return;
       const signedIn = await signInWithFacebookAccessToken(accessToken);
       if (signedIn.profile) {
         router.replace('/home');
