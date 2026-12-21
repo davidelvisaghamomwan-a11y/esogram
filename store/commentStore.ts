@@ -154,7 +154,7 @@ export const useCommentStore = create<CommentState>((set, get) => ({
     const comment: Comment = {
       id: makeId(),
       postId,
-      parentId,
+      parentId: parentId ? get().comments.find((row) => row.id === parentId)?.parentId ?? parentId : null,
       username: profile.me,
       text: body,
       isVerified: Boolean(profile.users[profile.me]?.isVerified),

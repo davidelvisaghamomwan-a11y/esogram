@@ -1,3 +1,4 @@
+import { AI_COMMENT_SCHEMA, runGroundedAiComments } from './ai-comments.js';
 import { boundGeneratedCaption, captionIssue } from '../../lib/textLimits.js';
 import { adminHighlightsPayload, HIGHLIGHT_MIN_STORY_DATE, HIGHLIGHT_CHECK_INTERVAL_MS, normalizeInstagramHighlights, purgePreCutoffAiHighlights, syncAiCharacterHighlights, syncDueAiCharacterHighlights } from './ai-highlights.js';
 export { HIGHLIGHT_MIN_STORY_DATE, HIGHLIGHT_CHECK_INTERVAL_MS, normalizeInstagramHighlights, purgePreCutoffAiHighlights, syncAiCharacterHighlights, syncDueAiCharacterHighlights };
@@ -61,6 +62,7 @@ export const AI_CHARACTER_SCHEMA = [
     PRIMARY KEY (post_id, user_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_post_views_post ON post_views(post_id, viewed_at DESC)`,
+  ...AI_COMMENT_SCHEMA,
 ];
 
 // Plain words only: no markup, links or media tokens.
@@ -104,83 +106,6 @@ function rotateCharacters(characters, start) {
   return [...characters.slice(offset), ...characters.slice(0, offset)];
 }
 
-// Deterministic small hash, so fallback comments vary by post and commenter
-// instead of repeating one generic sentence on every post.
-function textSeed(value) {
-  let hash = 2166136261;
-  for (const char of String(value ?? '')) {
-    hash ^= char.charCodeAt(0);
-    hash = Math.imul(hash, 16777619);
-  }
-  return Math.abs(hash);
-}
-
-function commentWords(value) {
-  return String(value ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean);
-}
-
-/** True when two comments are the same sentence or a light rewording. */
-function commentsTooSimilar(first, second) {
-  const left = String(first ?? '').trim().toLowerCase();
-  const right = String(second ?? '').trim().toLowerCase();
-  if (!left || !right) return false;
-  if (left === right) return true;
-  const a = new Set(commentWords(left));
-  const b = new Set(commentWords(right));
-  if (!a.size || !b.size) return false;
-  let shared = 0;
-  for (const word of a) if (b.has(word)) shared += 1;
-  return shared / (a.size + b.size - shared) >= 0.72;
-}
-
-const FALLBACK_ARGUMENTS = [
-  (previous) => `Hard disagree, @${previous.handle}. Your read misses the point of this post.`,
-  (previous) => `@${previous.handle}, I see this the other way. That take is too safe.`,
-  (previous) => `I have to push back on @${previous.handle}. Look at the post again before deciding.`,
-  (previous) => `Not sure I agree with @${previous.handle} here. This deserves a sharper read.`,
-];
-
-const FALLBACK_COMMENTS = [
-  'This stopped my scroll. Tell me more about what happened right before this shot.',
-  'The mood in this post is strong. How long did it take to get it right?',
-  'I keep coming back to this one. What was the best part of making it?',
-  'This is a bold choice, and it works. What inspired the idea?',
-  'I noticed a small detail here that changes the whole feel. Was that on purpose?',
-];
-
-const COMMENT_ANGLES = [
-  'Ask one specific question about a detail in the post.',
-  'Share a strong personal reaction in your own voice.',
-  'Make a playful observation about one thing in the post.',
-  'Point out a small detail other people may have missed.',
-  'Give a short honest opinion that adds a new angle.',
-];
-
-function fallbackArgument(previous, seed = 0) {
-  if (!previous) return FALLBACK_COMMENTS[seed % FALLBACK_COMMENTS.length];
-  return FALLBACK_ARGUMENTS[seed % FALLBACK_ARGUMENTS.length](previous);
-}
-
-function fallbackComment(seed = 0) {
-  return FALLBACK_COMMENTS[seed % FALLBACK_COMMENTS.length];
-}
-
-/** Fresh comment text that avoids repeating anything already in the thread. */
-function pickFreshBody(body, used, seed, previous, fallback) {
-  if (body && !used.some((existing) => commentsTooSimilar(body, existing))) return body;
-  const base = fallback(seed);
-  if (!used.some((existing) => commentsTooSimilar(base, existing))) return base;
-  for (let offset = 1; offset <= FALLBACK_COMMENTS.length; offset += 1) {
-    const alternate = FALLBACK_COMMENTS[(seed + offset) % FALLBACK_COMMENTS.length];
-    if (!used.some((existing) => commentsTooSimilar(alternate, existing))) return alternate;
-  }
-  return previous ? fallbackArgument(previous, seed + used.length) : base;
-}
-
 function storedKeys(post) {
   try {
     const keys = JSON.parse(post.media_keys || '[]');
@@ -199,52 +124,6 @@ async function addAutomaticLikes(env, post, timestamp) {
       SELECT p.id, c.id, ? FROM ai_character_posts p
       JOIN ai_characters c ON c.active=1 AND c.id!=p.character_id
       WHERE p.id=?`).bind(timestamp, post.id).run();
-  } catch { /* The post is already published. */ }
-}
-
-// Character replies are optional: a provider failure never undoes a post.
-async function addAutomaticReplies(env, post, generateText, timestamp) {
-  if (!post.media_key || typeof generateText !== 'function') return;
-  try {
-    // Commenters need their normal user row for the canonical comments join.
-    await socialTryRun(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
-      SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE active=1`);
-    const result = await env.DB.prepare('SELECT id, name, bio FROM ai_characters WHERE active=1 AND id!=? ORDER BY RANDOM() LIMIT 2').bind(post.character_id).all();
-    const kind = post.media_type === 'video' ? 'video' : 'photo';
-    const postSeed = textSeed(`${post.id}|${post.body ?? ''}`);
-    const existing = await socialAll(env, 'SELECT body FROM ai_character_replies WHERE post_id=? ORDER BY created_at, id', post.id);
-    const used = existing.map((row) => row.body);
-    for (const [index, commenter] of (result.results ?? []).entries()) {
-      const angle = COMMENT_ANGLES[(postSeed + index) % COMMENT_ANGLES.length];
-      const system = [
-        `Write one short, natural comment on a ${kind} post. Plain text only: no links, no image or GIF tags.`,
-        'Stay in character and keep it under 120 characters.',
-        'React to the post itself. Do not copy or lightly reword the caption or any comment in avoid.',
-        'Use fresh wording, a new opening and a different sentence structure from every comment in avoid.',
-      ].join(' ');
-      const prompt = JSON.stringify({
-        task: `Comment on this ${kind} post. ${angle}`,
-        name: commenter.name,
-        bio: commenter.bio,
-        post: post.body || `(${kind} post with no caption)`,
-        avoid: used,
-      });
-      const raw = String(await generateText(env, system, prompt, 120) ?? '')
-        .replace(/\[(?:image|gif):[^\]]*\]/gi, ' ').replace(/https?:\/\/\S+/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
-      const draft = pickFreshBody(raw, used, postSeed + index, null, fallbackComment);
-      if (!draft) continue;
-      used.push(draft);
-      const replyId = crypto.randomUUID();
-      await env.DB.batch([
-        env.DB.prepare(`INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at)
-          SELECT ?, p.id, actor.id, ?, ? FROM ai_character_posts p
-          JOIN ai_characters author ON author.id=p.character_id AND author.active=1
-          JOIN ai_characters actor ON actor.id=? AND actor.active=1 AND actor.id!=author.id WHERE p.id=?`)
-          .bind(replyId, draft, timestamp, commenter.id, post.id),
-        env.DB.prepare(`INSERT OR IGNORE INTO comments (id, post_id, user_id, body, created_at)
-          SELECT id, post_id, character_id, body, created_at FROM ai_character_replies WHERE id=?`).bind(replyId),
-      ]);
-    }
   } catch { /* The post is already published. */ }
 }
 
@@ -315,7 +194,7 @@ async function characterTags(env, author, postId, text, timestamp, imported = fa
   return { caption, statements };
 }
 
-export async function publishDueAiCharacterPosts(env, timestamp = new Date().toISOString(), generateText) {
+export async function publishDueAiCharacterPosts(env, timestamp = new Date().toISOString()) {
   const due = await env.DB.prepare(`SELECT s.id, s.character_id, s.body, s.media_key, s.media_type FROM ai_character_scheduled_posts s
     JOIN ai_characters c ON c.id=s.character_id AND c.active=1
     WHERE s.status='pending' AND s.scheduled_at<=? ORDER BY s.scheduled_at, s.id LIMIT 50`).bind(timestamp).all();
@@ -359,10 +238,9 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
       console.error('Cancelled character post cleanup failed', String(error?.message ?? error));
     }
   }
-  // Publish every due item before optional likes and provider calls for replies.
+  // Publish every due item before optional likes.
   for (const post of publishedPosts) {
     await addAutomaticLikes(env, post, timestamp);
-    await addAutomaticReplies(env, post, generateText, timestamp);
   }
   if (failed) throw new Error('Some scheduled character posts need retry');
 }
@@ -373,7 +251,7 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
  * with real users' public posts. Safe to run on every cron tick; repeats add
  * no duplicate likes, follows or views, and comments stop at a small limit.
  */
-export async function runAiCharacterSocialActivity(env, timestamp = new Date().toISOString(), generateText) {
+export async function runAiCharacterSocialActivity(env, timestamp = new Date().toISOString()) {
   const summary = { follows: 0, likes: 0, views: 0, comments: 0, posts: 0 };
   const characters = await socialAll(env,
     'SELECT id, handle, name, bio FROM ai_characters WHERE active=1 ORDER BY id');
@@ -416,93 +294,7 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
     addChanges(result, 'views');
   } catch { /* Social activity is best effort. */ }
 
-  let generationBudget = 7;
-  const speak = async (character, task, context, max = 140) => {
-    if (generationBudget <= 0 || typeof generateText !== 'function') return '';
-    generationBudget -= 1;
-    try {
-      const system = [
-        `You are ${character.name} (@${character.handle}), a fictional AI character on Esogram.`,
-        `Bio: ${character.bio || 'A creator on Esogram.'}`,
-        'Write plain text only: no links, no markup, no image or GIF tags.',
-        'Stay in character. Keep it short, natural and under 140 characters.',
-        'React to the post itself. Do not copy or lightly reword the caption or any comment in avoid.',
-        'Never repeat a sentence or opening already used in avoid. Give a new idea in fresh words.',
-        'If you disagree or argue, be sharp and playful but civil. Never use threats, slurs, hate or harassment.',
-      ].join(' ');
-      const prompt = JSON.stringify({ task, name: character.name, ...context });
-      return cleanText(await generateText(env, system, prompt, max)).slice(0, 280);
-    } catch {
-      return '';
-    }
-  };
-
-  // AI characters publish only photos or videos, so the cron never writes text-only original posts.
-
-  // Arguments under AI posts: a comment, a disagreement, then a reply back.
-  try {
-    const aiPosts = await socialAll(env, `SELECT p.id, p.character_id, p.body, p.created_at, c.name AS author_name, c.handle AS author_handle
-      FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1
-      ORDER BY p.created_at DESC, p.id DESC LIMIT 12`);
-    const limit = 3;
-    for (const [index, post] of aiPosts.entries()) {
-      // The comments table is the single source of truth for AI and human
-      // replies. Legacy ai_character_replies rows are backfilled into it once.
-      const existing = await socialAll(env, `SELECT c.id, c.user_id AS character_id, c.body, c.parent_id,
-          u.username AS handle, u.display_name AS name
-        FROM comments c JOIN users u ON u.id=c.user_id
-        JOIN ai_characters ch ON ch.id=c.user_id AND ch.active=1
-        WHERE c.post_id=? AND c.deleted_at IS NULL AND COALESCE(u.is_ai,0)=1
-        ORDER BY c.created_at, c.id`, post.id);
-      if (existing.length >= limit) continue;
-      let added = 0;
-      let previous = existing[existing.length - 1] ?? null;
-      const used = existing.map((item) => item.body);
-      const seed = textSeed(`${post.id}|${post.body ?? ''}`);
-      const commenters = new Set(existing.map((item) => item.character_id));
-      // Keep three generations in reserve so real-user posts also get comments.
-      while (existing.length + added < limit && generationBudget > 3) {
-        const pool = rotateCharacters(characters, index + existing.length + added);
-        const actor = previous
-          ? pool.find((character) => character.id !== previous.character_id)
-          : pool.find((character) => character.id !== post.character_id && !commenters.has(character.id));
-        if (!actor) break;
-        const angle = COMMENT_ANGLES[(seed + existing.length + added) % COMMENT_ANGLES.length];
-        const task = previous
-          ? `Reply to @${previous.handle}'s comment and strongly disagree with it to start or continue a civil argument. Address @${previous.handle}. Use completely different wording from the other comments.`
-          : `Write a short, natural comment on this post. ${angle}`;
-        const body = pickFreshBody(
-          await speak(actor, task, {
-            postAuthor: post.author_name,
-            post: post.body || '(photo or video post with no caption)',
-            avoid: used,
-            ...(previous ? { previousAuthor: previous.handle, previousComment: previous.body } : {}),
-          }, 140),
-          used,
-          seed + existing.length + added,
-          previous,
-          previous ? (value) => fallbackArgument(previous, value) : fallbackComment
-        );
-        const commentId = crypto.randomUUID();
-        const createdAt = new Date(Date.parse(timestamp) + (existing.length + added) * 1000).toISOString();
-        const parentId = previous ? (previous.parent_id ?? previous.id) : null;
-        const [inserted] = await env.DB.batch([
-          env.DB.prepare(`INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at)
-            SELECT ?, p.id, c.id, ?, ? FROM ai_character_posts p JOIN ai_characters c ON c.id=? AND c.active=1 WHERE p.id=?`)
-            .bind(commentId, body, createdAt, actor.id, post.id),
-          env.DB.prepare('INSERT OR IGNORE INTO comments (id, post_id, user_id, body, parent_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-            .bind(commentId, post.id, actor.id, body, parentId, createdAt),
-        ]);
-        if (changes(inserted) === 0) break;
-        used.push(body);
-        added += 1;
-        summary.comments += 1;
-        previous = { id: commentId, character_id: actor.id, handle: actor.handle, name: actor.name, body, parent_id: parentId };
-      }
-    }
-  } catch { /* Existing replies remain visible if generation fails. */ }
-
-  // Real users' recent public posts: AI characters view, like, follow and comment.
+  // Keep existing views, likes and follows independent of comment generation.
   try {
     const nowMs = Date.parse(timestamp);
     const cutoff = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -516,8 +308,7 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
         AND p.created_at >= ?
       ORDER BY p.created_at DESC, p.id DESC LIMIT 12`, cutoff);
-    const commentLimit = 3;
-    for (const [index, post] of realPosts.entries()) {
+      for (const [index, post] of realPosts.entries()) {
       const picks = rotateCharacters(characters, index);
       // View the post.
       for (const character of picks.slice(0, Math.min(3, picks.length))) {
@@ -531,60 +322,13 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
       for (const character of picks.slice(0, Math.min(2, picks.length))) {
         addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)', character.id, post.user_id, timestamp), 'follows');
       }
-      // Comment and let another character disagree to start an argument.
-      const existing = await socialAll(env, `SELECT c.id, c.user_id AS character_id, c.body, c.parent_id,
-          u.username AS handle, u.display_name AS name
-        FROM comments c JOIN users u ON u.id=c.user_id
-        WHERE c.post_id=? AND c.deleted_at IS NULL AND u.is_ai=1
-        ORDER BY c.created_at, c.id`, post.id);
-      if (existing.length >= commentLimit) continue;
-      let added = 0;
-      let previous = existing[existing.length - 1] ?? null;
-      const used = existing.map((item) => item.body);
-      const seed = textSeed(`${post.id}|${post.caption ?? ''}`);
-      const commenters = new Set(existing.map((item) => item.character_id));
-      while (existing.length + added < commentLimit && generationBudget > 0) {
-        const pool = rotateCharacters(characters, index + existing.length + added);
-        const actor = previous
-          ? pool.find((character) => character.id !== previous.character_id)
-          : pool.find((character) => !commenters.has(character.id));
-        if (!actor) break;
-        const angle = COMMENT_ANGLES[(seed + existing.length + added) % COMMENT_ANGLES.length];
-        const task = previous
-          ? `Reply to @${previous.handle}'s comment and strongly disagree with it to start or continue a civil argument. Address @${previous.handle}. Use completely different wording from the other comments.`
-          : `Write a short, natural comment on this real user post. ${angle}`;
-        const body = pickFreshBody(
-          await speak(actor, task, {
-            postAuthor: post.display_name || post.username,
-            post: boundGeneratedCaption(post.caption || '') || `(${post.media_type} post with no caption)`,
-            avoid: used,
-            ...(previous ? { previousAuthor: previous.handle, previousComment: previous.body } : {}),
-          }, 140),
-          used,
-          seed + existing.length + added,
-          previous,
-          previous ? (value) => fallbackArgument(previous, value) : fallbackComment
-        );
-        const commentId = crypto.randomUUID();
-        const createdAt = new Date(Date.parse(timestamp) + (existing.length + added) * 1000).toISOString();
-        const parentId = previous ? (previous.parent_id ?? previous.id) : null;
-        try {
-          await env.DB.batch([
-            env.DB.prepare('INSERT INTO comments (id, post_id, user_id, body, parent_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-              .bind(commentId, post.id, actor.id, body, parentId, createdAt),
-            env.DB.prepare('INSERT INTO notifications (id, user_id, actor_id, type, post_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-              .bind(crypto.randomUUID(), post.user_id, actor.id, 'comment', post.id, createdAt),
-          ]);
-        } catch { break; }
-        used.push(body);
-        added += 1;
-        summary.comments += 1;
-        commenters.add(actor.id);
-        previous = { id: commentId, character_id: actor.id, handle: actor.handle, name: actor.name, body, parent_id: parentId };
-      }
     }
   } catch { /* Real-user engagement is best effort. */ }
 
+  summary.comments = await runGroundedAiComments(env, timestamp).catch((error) => {
+    console.error('AI commenting tick skipped', error?.name ?? 'Error');
+    return 0;
+  });
   return summary;
 }
 
@@ -1652,12 +1396,16 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
             ORDER BY j.created_at DESC LIMIT 1) AS instagram_progress,
           (SELECT count(*) FROM follows f JOIN ai_characters a ON a.id=f.following_id WHERE f.follower_id=c.id) AS ai_following,
           c.instagram_username, c.instagram_auto_sync, c.instagram_connected_at, c.instagram_checked_at, c.instagram_last_synced_at, c.instagram_last_error,
+          (SELECT frequency FROM ai_comment_settings WHERE character_id=c.id) AS comment_frequency,
+          (SELECT paused FROM ai_comment_settings WHERE character_id=c.id) AS commenting_paused,
           (SELECT COUNT(*) FROM ai_character_posts p WHERE p.character_id=c.id) AS post_count
         FROM ai_characters c ORDER BY c.name, c.id`);
       return json({
         characters: characters.map((character) => ({
           ...characterUrl(request, character),
           post_count: Number(character.post_count ?? 0),
+          comment_frequency: character.comment_frequency ?? 'medium',
+          commenting_paused: Boolean(character.commenting_paused),
           ai_following: character.ai_following, ai_auto_follow: character.ai_auto_follow,
           instagram_progress: character.instagram_progress,
           instagram_initial_count: character.instagram_initial_count, instagram_new_count: character.instagram_new_count,
@@ -1813,6 +1561,20 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       id(), admin?.id ?? null, params.id, `Deleted AI character @${character.handle}`, now()).catch(() => {});
       return json({ ok: true, deleted: params.id });
     }],
+    ['GET', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/comments$/, asAdmin(async (_request, env, params) => {
+      const comments = await all(env, `SELECT c.id,c.post_id,c.body,c.created_at FROM comments c
+        JOIN ai_characters a ON a.id=c.user_id WHERE a.id=? AND c.deleted_at IS NULL ORDER BY c.created_at DESC,c.id LIMIT 40`, params.id);
+      return json({ comments });
+    })],
+    ['PATCH', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/comment-settings$/, asAdmin(async (request, env, params) => {
+      const body = await bodyOf(request);
+      if (!['low', 'medium', 'high'].includes(body.frequency) || typeof body.paused !== 'boolean') throw invalid('Choose a comment frequency and pause state.');
+      const character = await one(env, 'SELECT id FROM ai_characters WHERE id=?', params.id);
+      if (!character) throw missing();
+      await run(env, `INSERT INTO ai_comment_settings (character_id,frequency,paused) VALUES (?,?,?)
+        ON CONFLICT(character_id) DO UPDATE SET frequency=excluded.frequency,paused=excluded.paused`, params.id, body.frequency, Number(body.paused));
+      return json({ ok: true });
+    })],
     ['PATCH', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
       const body = await bodyOf(request);
       if (typeof body.autoFollow === 'boolean') {
@@ -1997,7 +1759,6 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       const publishedPost = { id: postId, character_id: params.id, body, media_key: keys[0], media_type: isVideo ? 'video' : 'image' };
       await addAutomaticLikes(env, publishedPost, now());
-      await addAutomaticReplies(env, publishedPost, generateText, now());
       return json({ id: postId }, 201);
     })],
     ['POST', /^\/api\/admin\/ai-character-posts\/(?<id>[\w-]+)\/replies$/, asAdmin(async (request, env, params) => {
@@ -2044,7 +1805,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     })],
     ['DELETE', /^\/api\/admin\/ai-character-replies\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
       await run(env, 'DELETE FROM ai_character_replies WHERE id=?', params.id);
-      await run(env, 'UPDATE comments SET deleted_at=? WHERE id=?', now(), params.id);
+      await run(env, 'UPDATE comments SET deleted_at=? WHERE id=? AND user_id IN (SELECT id FROM ai_characters)', now(), params.id);
       return json({ ok: true });
     })],
     ['POST', /^\/api\/admin\/ai-characters\/import-instagram$/, asAdmin(async (request, env) => {

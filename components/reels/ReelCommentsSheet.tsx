@@ -309,7 +309,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
                     <Pressable
                       onPress={() => {
                         setReplyTo(item.username);
-                        setReplyToId(item.parentId ?? item.id);
+                        setReplyToId(item.id);
                         showToast(`Replying to ${item.username}`);
                       }}
                       accessibilityRole="button"

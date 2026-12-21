@@ -84,7 +84,7 @@ const generateText = async (_env, _system, prompt) => {
 };
 
 const first = await runAiCharacterSocialActivity(env, now, generateText);
-assert.ok(generated > 0);
+assert.equal(generated, 0, 'no caption-only fallback when the media provider is absent');
 // Only one new AI pair follows per interval.
 assert.equal(first.follows >= 1, true);
 assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM follows WHERE follower_id IN ('nova','fern','moss') AND following_id IN ('nova','fern','moss')`).get().n, 1);
@@ -93,19 +93,14 @@ for (const postId of ['ai-post-nova', 'ai-post-fern']) {
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM likes WHERE post_id=?').get(postId).n, 2);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM post_views WHERE post_id=?').get(postId).n, 2);
 }
-// AI arguments appear both in the character replies table and normal comments.
-const replies = db.prepare(`SELECT r.body, r.character_id FROM ai_character_replies r ORDER BY r.created_at, r.id`).all();
-assert.ok(replies.length >= 4);
-assert.ok(replies.some((reply) => /disagree/i.test(reply.body)));
-assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM comments WHERE post_id IN ('ai-post-nova','ai-post-fern') AND deleted_at IS NULL`).get().n, replies.length);
+// Without verified media there are no new automated comments or legacy mirrors.
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_character_replies').get().n, 0);
+assert.equal(first.comments, 0);
 // Real user posts get AI views, likes, follows and commenting arguments.
 assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM post_views WHERE post_id='real-post' AND user_id IN ('nova','fern','moss')`).get().n, 3);
 assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM likes WHERE post_id='real-post' AND user_id IN ('nova','fern','moss')`).get().n, 2);
 assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM follows WHERE following_id IN ('real1','real2') AND follower_id IN ('nova','fern','moss')`).get().n, 2);
-const realComments = db.prepare(`SELECT c.body, c.user_id FROM comments c JOIN users u ON u.id=c.user_id WHERE c.post_id='real-post' AND u.is_ai=1 ORDER BY c.created_at, c.id`).all();
-assert.ok(realComments.length >= 2);
-assert.ok(realComments.some((comment) => /disagree/i.test(comment.body)));
-assert.ok(db.prepare(`SELECT COUNT(*) AS n FROM notifications WHERE user_id='real1' AND type='comment'`).get().n >= 2);
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM comments').get().n, 0);
 
 // Further ticks fill the comment limits, then adding more becomes a no-op.
 await runAiCharacterSocialActivity(env, now, generateText);

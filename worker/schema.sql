@@ -1122,3 +1122,21 @@ CREATE TABLE IF NOT EXISTS billing_risk_events (
   payment_intent_id TEXT,
   created_at TEXT NOT NULL
 );
+
+-- Automatic AI commenting state.
+CREATE TABLE IF NOT EXISTS ai_comment_sentences (sentence TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS ai_comment_settings (
+    character_id TEXT PRIMARY KEY, frequency TEXT NOT NULL DEFAULT 'medium', paused INTEGER NOT NULL DEFAULT 0
+  );
+CREATE TABLE IF NOT EXISTS ai_comment_activity (
+    id TEXT PRIMARY KEY, post_id TEXT NOT NULL, character_id TEXT NOT NULL, created_at TEXT NOT NULL, sentences TEXT NOT NULL
+  );
+CREATE INDEX IF NOT EXISTS idx_ai_comment_activity_post ON ai_comment_activity(post_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_ai_comment_activity_actor ON ai_comment_activity(character_id, created_at);
+CREATE TABLE IF NOT EXISTS ai_comment_replies (
+    comment_id TEXT PRIMARY KEY, post_id TEXT NOT NULL, root_id TEXT NOT NULL, character_id TEXT NOT NULL, target_id TEXT,
+    due_at TEXT NOT NULL, until_at TEXT NOT NULL
+  );
+CREATE INDEX IF NOT EXISTS idx_ai_comment_replies_due ON ai_comment_replies(due_at, until_at);
+CREATE TABLE IF NOT EXISTS ai_comment_stops (post_id TEXT NOT NULL, root_id TEXT NOT NULL, PRIMARY KEY(post_id, root_id));
+CREATE TABLE IF NOT EXISTS ai_comment_checks (post_id TEXT PRIMARY KEY, next_at TEXT NOT NULL);

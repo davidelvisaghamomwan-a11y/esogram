@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
-import { aiCharacters, type AiCharacter, type AiCharacterEntry, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiPost } from '@/lib/aiCharactersApi';
+import { aiCharacters, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiPost } from '@/lib/aiCharactersApi';
 import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
@@ -40,6 +40,7 @@ export default function AiCharactersScreen() {
   const [postsJump, setPostsJump] = useState<{ id: string } | null>(null);
   const [postsVisited, setPostsVisited] = useState(false);
   const [open, setOpen] = useState<AiCharacterEntry | null>(null);
+  const [commentLog, setCommentLog] = useState<{ characterId: string; comments: CharacterComment[] } | null>(null);
   const [replies, setReplies] = useState<AiCharacterEntry[] | null>(null);
   const [actor, setActor] = useState('');
   const [name, setName] = useState('');
@@ -601,6 +602,40 @@ export default function AiCharactersScreen() {
                   await aiCharacters.setAutoFollow(character.id, !character.ai_auto_follow);
                   await load(filter);
                 }))}
+                <Text style={{ color: theme.text, fontWeight: '600' }}>Automatic comments</Text>
+                <View style={styles.actions}>
+                  {(['low', 'medium', 'high'] as const).map((frequency) => (
+                    <View key={frequency}>{button(frequency[0].toUpperCase() + frequency.slice(1), () => void perform(async () => {
+                      await aiCharacters.setCommentSettings(character.id, frequency, Boolean(character.commenting_paused));
+                      await load(filter);
+                    }), false, (character.comment_frequency ?? 'medium') === frequency)}</View>
+                  ))}
+                  {button(character.commenting_paused ? 'Resume comments' : 'Pause comments', () => void perform(async () => {
+                    await aiCharacters.setCommentSettings(character.id, character.comment_frequency ?? 'medium', !character.commenting_paused);
+                    await load(filter);
+                  }))}
+                  {button(commentLog?.characterId === character.id ? 'Close comments' : 'Recent comments', () => void perform(async () => {
+                    if (commentLog?.characterId === character.id) { setCommentLog(null); return; }
+                    const { comments } = await aiCharacters.commentLog(character.id);
+                    setCommentLog({ characterId: character.id, comments });
+                  }))}
+                </View>
+                {commentLog?.characterId === character.id ? (
+                  <View>
+                    {!commentLog.comments.length ? <Text style={{ color: theme.textMuted }}>No recent comments.</Text> : null}
+                    {commentLog.comments.map((comment) => (
+                      <View key={comment.id} style={box}>
+                        <Text style={{ color: theme.text }}>{comment.body}</Text>
+                        <Text style={{ color: theme.textMuted }}>{new Date(comment.created_at).toLocaleString()}</Text>
+                        {button('Delete comment', () => void perform(async () => {
+                          if (!await confirm({ title: 'Delete this comment?', message: 'This comment will be removed from the post.', confirmLabel: 'Delete', destructive: true })) return;
+                          await aiCharacters.removeReply(comment.id);
+                          setCommentLog((current) => current && { ...current, comments: current.comments.filter((row) => row.id !== comment.id) });
+                        }), false, false, true)}
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
                 {character.instagram_username ? (
                   <>
                     <Text style={{ color: theme.text, fontWeight: '600' }}>{`Instagram @${character.instagram_username} · auto-sync on`}</Text>
