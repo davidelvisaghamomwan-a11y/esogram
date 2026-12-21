@@ -35,7 +35,6 @@ import {
   isApiConfigured,
   signOut,
 } from '@/lib/api';
-import { saveAccountField } from '@/lib/settingsApi';
 import { dobProblem, isoFromParts, partsFromISO, type DobParts } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 import { PrimaryButton, ScreenHeader, SectionLabel, useNotice, Notice } from '@/components/profile/ui';
@@ -124,15 +123,9 @@ export default function FinishSignupScreen() {
         setSuggestions([]);
       }
 
-      await createProfileForSignedInAccount(handle, fullName.trim());
-
-      // The date of birth is private and lives on the account row. A failure
-      // here must not strand a person whose profile now exists, so it is
-      // written best effort and can be changed in Settings.
-      await Promise.all([
-        saveAccountField('birthday', birthDate),
-        saveAccountField('gender', gender),
-      ]);
+      // The Worker checks the 13+ rule and stores birthday and gender with
+      // the new profile. No row is made for anyone below 13.
+      await createProfileForSignedInAccount(handle, fullName.trim(), birthDate, gender);
 
       await fetchSessionUser().catch(() => null);
       show('Profile created');

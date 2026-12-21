@@ -56,6 +56,8 @@ import { confirm } from '@/utils/confirm';
 import { goReplace } from '@/utils/navigation';
 import { restoreAndroidHome } from '@/lib/androidHomeLaunch';
 import { auth } from '@/lib/firebase';
+import { dobProblem, isoFromParts, partsFromISO, type DobParts } from '@/lib/dob';
+import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -90,6 +92,7 @@ export default function App() {
   const [verified, setVerified] = useState(false);
   const [notice, setNotice] = useState('');
   const [profileFullName, setProfileFullName] = useState('');
+  const [profileDob, setProfileDob] = useState<DobParts>(partsFromISO(''));
   const [googleBusy, setGoogleBusy] = useState(false);
   const [facebookBusy, setFacebookBusy] = useState(false);
   const [facebookRequest, , promptFacebook] = useFacebookAuthRequest();
@@ -509,10 +512,16 @@ export default function App() {
       setError(t.login.linkMissing);
       return;
     }
+    const birthDate = isoFromParts(profileDob);
+    const dateProblem = dobProblem(birthDate);
+    if (dateProblem) {
+      setError(dateProblem);
+      return;
+    }
 
     setBusy(true);
     try {
-      await createProfileForSignedInAccount(username, profileFullName.trim());
+      await createProfileForSignedInAccount(username, profileFullName.trim(), birthDate);
       router.replace('/home');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'username_taken') {
@@ -675,6 +684,14 @@ export default function App() {
               onChangeText={setProfileFullName}
               autoCapitalize="words"
               style={styles.linkInput}
+            />
+            <DateOfBirthField
+              value={profileDob}
+              onChange={(next) => {
+                setProfileDob(next);
+                setError('');
+              }}
+              hint="Only you can see this. You must be 13 or older."
             />
             <TextInput
               placeholder={t.createAccount.usernamePlaceholder}

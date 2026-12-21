@@ -2351,7 +2351,6 @@ async function register(request, env) {
     throw new HttpError(400, 'missing_full_name', 'Enter your full name (up to 80 characters)');
   }
   const email = normaliseEmail(claims.email);
-
   const uid = String(claims.sub);
   const mine = await one(
     env,
@@ -2362,6 +2361,10 @@ async function register(request, env) {
   // Idempotent: a retry after a lost response returns the row it already made,
   // so the app never has to delete a good account.
   if (mine) return json({ user: mapUser(request, mine) });
+  // Age gate: no profile row is created for anyone below 13.
+  const birthday = requireBirthday13(body.birthday);
+  const rawGender = String(body.gender ?? '').trim().slice(0, 32);
+  const gender = ['Male', 'Female', 'Non-binary', 'Prefer not to say'].includes(rawGender) ? rawGender : null;
 
   const taken = await one(env, 'SELECT id FROM users WHERE lower(username) = ?', username);
   if (taken) return usernameTakenResponse(env, username);
@@ -2374,6 +2377,7 @@ async function register(request, env) {
 
   try {
     await insertUser(env, uid, username, email, displayName);
+    await run(env, 'UPDATE users SET birthday = ?, gender = ? WHERE id = ?', birthday, gender, uid);
   } catch (err) {
     // The unique expression index is the final authority under concurrent
     // registrations; translate its conflict into a useful 409 response.
@@ -7634,11 +7638,10 @@ async function saveAccountDetails(request, env) {
     return json({ saved: true, field, value: gender || null });
   }
   if (field === 'birthday') {
-    if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      throw new HttpError(400, 'invalid_birthday', 'Use the year-month-day format');
-    }
-    await run(env, 'UPDATE users SET birthday = ? WHERE id = ?', value || null, user.id);
-    return json({ saved: true, field, value: value || null });
+    // A saved birthday must always pass the 13+ rule.
+    const birthday = requireBirthday13(value);
+    await run(env, 'UPDATE users SET birthday = ? WHERE id = ?', birthday, user.id);
+    return json({ saved: true, field, value: birthday });
   }
   throw new HttpError(400, 'field_not_supported', 'That detail cannot be changed here');
 }
@@ -7646,6 +7649,39 @@ async function saveAccountDetails(request, env) {
 /* -------------------------------------------------------------------------- */
 /* Contact verification (SMS and email)                                       */
 /* -------------------------------------------------------------------------- */
+
+/** Whole years from YYYY-MM-DD, or null when the date is not real. */
+function ageFromBirthday(iso) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso ?? ''));
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return null;
+  }
+  const now = new Date();
+  let age = now.getUTCFullYear() - year;
+  const beforeBirthday =
+    now.getUTCMonth() < month - 1 || (now.getUTCMonth() === month - 1 && now.getUTCDate() < day);
+  if (beforeBirthday) age -= 1;
+  return age;
+}
+
+/** Every account must be 13 or older. Bad or missing dates are refused. */
+function requireBirthday13(value) {
+  const birthday = String(value ?? '').trim();
+  if (!birthday) throw new HttpError(400, 'birthday_required', 'Enter your date of birth.');
+  const age = ageFromBirthday(birthday);
+  if (age === null || age > 120) {
+    throw new HttpError(400, 'invalid_birthday', 'Enter a real date of birth.');
+  }
+  if (age < 13) {
+    throw new HttpError(403, 'underage', 'You must be 13 or older to use Esogram.');
+  }
+  return birthday;
+}
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 const CODE_RESEND_MS = 60 * 1000;
