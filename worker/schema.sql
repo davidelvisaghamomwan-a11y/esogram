@@ -315,6 +315,9 @@ CREATE TABLE IF NOT EXISTS messages (
   kind TEXT NOT NULL DEFAULT 'text',
   duration_ms INTEGER NOT NULL DEFAULT 0,
   story_id TEXT,
+  story_action TEXT,
+  story_highlight_id TEXT,
+  story_thumb_key TEXT,
   created_at TEXT NOT NULL
 );
 

@@ -74,6 +74,7 @@ type Row =
       gap: number;
       seenBy?: string;
       replyTo?: DmMessage;
+      showStoryThumb?: boolean;
     };
 
 const PLACES = [
@@ -302,6 +303,12 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
       const newGroup =
         !previous || previous.senderId !== message.senderId || !sameDay(previous.createdAt, message.createdAt);
       const showTail = !next || next.senderId !== message.senderId || !sameDay(next.createdAt, message.createdAt);
+      const sameStoryReply = Boolean(
+        previous && message.kind === 'story' && previous.kind === 'story' && previous.senderId === message.senderId &&
+        !previous.storyLike && !message.storyLike &&
+        ((message.storyId && previous.storyId === message.storyId) ||
+          (message.storyHighlightId && previous.storyHighlightId === message.storyHighlightId))
+      );
       result.push({
         type: 'message',
         key: message.id,
@@ -312,6 +319,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
         gap: newGroup ? 12 : 4,
         seenBy: mine && index === seenIndex && thread?.kind === 'direct' ? other : undefined,
         replyTo: message.replyToId ? messages.find((item) => item.id === message.replyToId) : undefined,
+        showStoryThumb: !sameStoryReply,
       });
     });
     return result;
@@ -657,6 +665,8 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
                   onOpenSeen={() => setSeenFor(item.message)}
                   onOpenReactions={() => setReactionsFor(item.message)}
                   onOpenMedia={setViewerFor}
+                  showStoryThumb={item.showStoryThumb}
+                  onStoryUnavailable={() => show('Story unavailable')}
                   onStopLive={(message) => {
                     stopLiveLocation(thread.id, message.id);
                     show('Stopped sharing your location');

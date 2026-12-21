@@ -850,9 +850,30 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     }));
     persist(get());
     if (story?.remoteId) {
+      const rollback = () => {
+        if (get().liked[id] !== next) return;
+        set((state) => ({
+          liked: { ...state.liked, [id]: !next },
+          stories: story
+            ? {
+                ...state.stories,
+                [story.username]: state.stories[story.username].map((item) =>
+                  item.id === id ? { ...item, likes: Math.max(0, item.likes + (next ? -1 : 1)) } : item
+                ),
+              }
+            : state.stories,
+        }));
+        persist(get());
+      };
       void likeStoryRemote(story.remoteId, next)
-        .then((result) => onResult?.(result ?? null))
-        .catch(() => onResult?.(null));
+        .then((result) => {
+          if (!result) rollback();
+          onResult?.(result ?? null);
+        })
+        .catch(() => {
+          rollback();
+          onResult?.(null);
+        });
     } else {
       onResult?.(null);
     }
@@ -1007,9 +1028,9 @@ export function hasUnseenStories(
 }
 
 /** Short reply that becomes a private DM: `POST /stories/:id/reply`. */
-export function sendStoryReply(storyId: string, text: string): Promise<StoryReplyResult | null> {
+export function sendStoryReply(storyId: string, text: string, clientReplyId?: string): Promise<StoryReplyResult | null> {
   const remoteId = useStoryStore.getState().storyById(storyId)?.remoteId;
-  return remoteId ? replyToStory(remoteId, text) : Promise.resolve(null);
+  return remoteId ? replyToStory(remoteId, text, clientReplyId) : Promise.resolve(null);
 }
 
 if (auth) {

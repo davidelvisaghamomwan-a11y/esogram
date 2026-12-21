@@ -370,6 +370,9 @@ async function initializeSchema(env) {
   await addColumn("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'");
   await addColumn('ALTER TABLE messages ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0');
   await addColumn('ALTER TABLE messages ADD COLUMN story_id TEXT');
+  await addColumn('ALTER TABLE messages ADD COLUMN story_action TEXT');
+  await addColumn('ALTER TABLE messages ADD COLUMN story_highlight_id TEXT');
+  await addColumn('ALTER TABLE messages ADD COLUMN story_thumb_key TEXT');
   await addColumn('ALTER TABLE notifications ADD COLUMN story_id TEXT');
   await addColumn('ALTER TABLE notifications ADD COLUMN thread_id TEXT');
   await addColumn('ALTER TABLE push_tokens ADD COLUMN session_id TEXT');
@@ -1629,6 +1632,8 @@ async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
     const body =
       type === 'story_reply'
         ? handle + ' replied to your story'
+        : type === 'story_like'
+          ? handle + ' liked your story'
         : type === 'message'
         ? handle + ' sent you a message'
         : type === 'like'
@@ -4518,8 +4523,20 @@ async function directThreadBetween(env, userId, peerId) {
  * Deliver one story reply or heart reaction as a private DM to the story owner.
  * It never writes a public comment. The owner gets a story_reply notification
  * with the thread so the push and the in-app row open the same conversation.
+ * A repeated client reply id returns the original DM instead of sending twice.
  */
-async function deliverStoryMessage(request, env, story, user, text, createdAt, kind = 'story_reply') {
+async function deliverStoryMessage(request, env, story, user, text, createdAt, kind = 'story_reply', options = {}) {
+  const action = options.action === 'like' ? 'like' : 'reply';
+  const highlightId = options.highlightId ? String(options.highlightId) : null;
+  const thumbKey = options.thumbKey ? String(options.thumbKey) : null;
+  const clientMessageId = String(options.clientMessageId ?? '').trim();
+  const messageId = clientMessageId
+    ? await sha256Hex(JSON.stringify([user.id, story.id, 'story', clientMessageId]))
+    : crypto.randomUUID();
+  if (clientMessageId) {
+    const existing = await one(env, 'SELECT id, thread_id FROM messages WHERE id = ?', messageId);
+    if (existing) return { threadId: existing.thread_id ?? '', messageId: existing.id, duplicate: true };
+  }
   let thread = await directThreadBetween(env, user.id, story.user_id);
   const statements = [];
   if (!thread) {
@@ -4531,12 +4548,12 @@ async function deliverStoryMessage(request, env, story, user, text, createdAt, k
       statements.push(env.DB.prepare('INSERT OR IGNORE INTO message_requests (id,thread_id,from_id,to_id,text,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(crypto.randomUUID(), thread.id, user.id, story.user_id, text, 'pending', createdAt));
     }
   }
-  const messageId = crypto.randomUUID();
-  statements.push(env.DB.prepare('INSERT INTO messages (id, thread_id, sender_id, body, kind, story_id, created_at) VALUES (?,?,?,?,?,?,?)')
-    .bind(messageId, thread.id, user.id, text, kind, story.id, createdAt));
+  statements.push(env.DB.prepare('INSERT INTO messages (id, thread_id, sender_id, body, kind, story_id, story_action, story_highlight_id, story_thumb_key, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .bind(messageId, thread.id, user.id, text, kind, story.id, action, highlightId, thumbKey, createdAt));
   await env.DB.batch(statements);
-  await notify(request, env, story.user_id, user.id, 'story_reply', null, { threadId: thread.id, storyId: story.id });
-  return { threadId: thread.id, messageId };
+  const notificationType = action === 'like' ? 'story_like' : 'story_reply';
+  await notify(request, env, story.user_id, user.id, notificationType, null, { threadId: thread.id, storyId: story.id });
+  return { threadId: thread.id, messageId, duplicate: false };
 }
 
 /** An AI character row exists for story owners that are AI characters. */
@@ -4638,13 +4655,19 @@ async function reactStory(request, env, params) {
       now()
     );
     added = Number(result?.meta?.changes ?? 0) > 0;
+    if (!isOwn) {
+      await run(env, 'INSERT OR IGNORE INTO story_views (story_id, viewer_id, seen_at) VALUES (?,?,?)', params.id, user.id, now());
+    }
   }
   let threadId = '';
   let aiReplying = false;
   if (liked && added && !isOwn) {
-    const storyRow = await one(env, 'SELECT id, user_id, caption, media_type, stickers FROM stories WHERE id = ?', params.id);
+    const storyRow = await one(env, 'SELECT id, user_id, caption, media_type, media_key, poster_key, stickers, highlight_id FROM stories WHERE id = ?', params.id);
     const row = storyRow ?? { ...story, id: params.id, caption: null, media_type: 'IMAGE', stickers: '[]' };
-    const delivered = await deliverStoryMessage(request, env, row, user, emoji, now());
+    const thumbKey = row.poster_key || (row.media_type === 'IMAGE' ? row.media_key : null) || null;
+    const delivered = await deliverStoryMessage(request, env, row, user, emoji, now(), 'story_reply', {
+      action: 'like', highlightId: row.highlight_id ?? null, thumbKey,
+    });
     threadId = delivered.threadId;
     aiReplying = await queueAiStoryReply(request, env, row, user, {
       messageId: delivered.messageId, threadId, text: emoji, reaction: true,
@@ -4663,15 +4686,22 @@ async function storyReply(request, env, params) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const text = String(body.text ?? '').trim().slice(0, 1000);
+  const clientReplyId = String(body.client_reply_id ?? body.clientReplyId ?? '').trim();
+  if (clientReplyId && !/^[a-zA-Z0-9_-]{8,100}$/.test(clientReplyId)) {
+    throw new HttpError(400, 'invalid_message_id', 'Invalid client message ID');
+  }
   if (!text) throw new HttpError(400, 'empty_reply', 'Write a reply first');
   const story = await assertCanViewStory(env, params.id, user);
   if (story.user_id === user.id) throw new HttpError(400, 'own_story', 'Reply to someone else');
   const access = await storyReplyAccess(env, story, user);
   if (!access.allowed) throw storyReplyDenied(access);
-  const storyRow = await one(env, 'SELECT id, user_id, caption, media_type, stickers FROM stories WHERE id = ?', params.id);
+  const storyRow = await one(env, 'SELECT id, user_id, caption, media_type, media_key, poster_key, stickers, highlight_id FROM stories WHERE id = ?', params.id);
   const row = storyRow ?? { ...story, id: params.id, caption: null, media_type: 'IMAGE', stickers: '[]' };
-  const delivered = await deliverStoryMessage(request, env, row, user, text, now());
-  const aiReplying = await queueAiStoryReply(request, env, row, user, {
+  const thumbKey = row.poster_key || (row.media_type === 'IMAGE' ? row.media_key : null) || null;
+  const delivered = await deliverStoryMessage(request, env, row, user, text, now(), 'story_reply', {
+    action: 'reply', highlightId: row.highlight_id ?? null, thumbKey, clientMessageId: clientReplyId,
+  });
+  const aiReplying = delivered.duplicate ? false : await queueAiStoryReply(request, env, row, user, {
     messageId: delivered.messageId, threadId: delivered.threadId, text,
   });
   return json({
@@ -4679,6 +4709,7 @@ async function storyReply(request, env, params) {
     thread_id: delivered.threadId,
     message_id: delivered.messageId,
     ai_replying: aiReplying,
+    duplicate: Boolean(delivered.duplicate),
   });
 }
 
@@ -4986,8 +5017,13 @@ async function listThreads(request, env) {
   const rows = await all(
     env,
     `SELECT t.id, t.created_at,
-            (SELECT body FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC LIMIT 1) AS last_body,
-            (SELECT created_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC LIMIT 1) AS last_at,
+            (SELECT body FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_body,
+            (SELECT kind FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_kind,
+            (SELECT story_id FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_story_id,
+            (SELECT story_action FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_story_action,
+            (SELECT story_highlight_id FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_story_highlight_id,
+            (SELECT u2.username FROM messages m JOIN users u2 ON u2.id = m.sender_id WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_sender,
+            (SELECT created_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_at,
             (SELECT u.username FROM thread_members tm JOIN users u ON u.id = tm.user_id
               WHERE tm.thread_id = t.id AND tm.user_id != ? LIMIT 1) AS peer_username,
             (SELECT u.avatar_key FROM thread_members tm JOIN users u ON u.id = tm.user_id
@@ -5016,6 +5052,11 @@ async function listThreads(request, env) {
       created_at: row.created_at,
       unread_count: Number(row.unread_count ?? 0),
       last_message: row.last_body,
+      last_kind: row.last_kind ?? null,
+      last_story_id: row.last_story_id ?? null,
+      last_story_action: row.last_story_action ?? null,
+      last_story_highlight_id: row.last_story_highlight_id ?? null,
+      last_sender: row.last_sender ?? null,
       last_message_at: row.last_at,
       pinned: Boolean(Number(row.pinned ?? 0)),
       muted: Boolean(Number(row.muted ?? 0)),
@@ -5055,6 +5096,7 @@ async function threadMessages(request, env, params) {
   const rows = await all(
     env,
     `SELECT m.id, m.sender_id, u.username, m.body, m.media_key, m.created_at, m.kind, m.duration_ms, m.story_id,
+       m.story_action, m.story_highlight_id, m.story_thumb_key,
        EXISTS(SELECT 1 FROM message_reads mr LEFT JOIN user_settings pref ON pref.user_id=mr.user_id AND pref.key='readReceipts'
          WHERE mr.message_id=m.id AND mr.user_id!=m.sender_id AND COALESCE(pref.value,'true')='true') AS seen
        FROM (SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, id DESC LIMIT ?) m
@@ -5064,15 +5106,41 @@ async function threadMessages(request, env, params) {
   );
   return json(
     await Promise.all(rows.map(async (row) => {
-      let story = null;
-      if (['story_mention', 'story_reply'].includes(row.kind) && row.story_id) {
-        try {
-          await assertCanViewStory(env, row.story_id, user);
-          story = await one(env, 'SELECT id,media_key,poster_key,media_type,caption FROM stories WHERE id=?', row.story_id);
-        } catch { /* The source story expired or its audience changed. */ }
-      }
       const kind = row.kind ?? 'text';
       const storyCard = ['story_mention', 'story_reply'].includes(kind) && Boolean(row.story_id);
+      let source = null;
+      let active = false;
+      let highlightActive = false;
+      if (storyCard) {
+        source = await one(env,
+          `SELECT s.id,s.user_id,s.media_key,s.poster_key,s.media_type,s.caption,s.highlight_id,s.is_highlighted,
+                  u.username AS owner_username
+             FROM stories s JOIN users u ON u.id=s.user_id WHERE s.id=?`,
+          row.story_id
+        ).catch(() => null);
+        if (source) {
+          try {
+            await assertCanViewStory(env, row.story_id, user);
+            active = true;
+          } catch { /* The source story expired or its audience changed. */ }
+        }
+        const highlightId = row.story_highlight_id || source?.highlight_id || null;
+        if (highlightId && source) {
+          const highlight = await one(env,
+            `SELECT 1 AS ok FROM story_highlight_items hi JOIN story_highlights h ON h.id=hi.highlight_id
+              WHERE hi.story_id=? AND hi.highlight_id=? AND h.user_id=? LIMIT 1`,
+            row.story_id, highlightId, source.user_id
+          ).catch(() => null);
+          highlightActive = Boolean(highlight);
+        }
+      }
+      const thumbKey = source
+        ? (source.poster_key || (source.media_type === 'IMAGE' ? source.media_key : null))
+        : row.story_thumb_key ?? null;
+      const action = row.story_action || (kind === 'story_reply'
+        ? (String(row.body ?? '').trim() === '❤️' ? 'like' : 'reply')
+        : null);
+      const unavailable = storyCard && !active && !highlightActive;
       return {
       id: row.id,
       sender_id: row.sender_id,
@@ -5081,11 +5149,17 @@ async function threadMessages(request, env, params) {
       media_url: mediaUrl(request, row.media_key),
       created_at: row.created_at,
       kind,
-      story_id: story?.id ?? null,
-      story_thumbnail: mediaUrl(request, story ? (story.poster_key || (story.media_type === 'IMAGE' ? story.media_key : null)) : null),
-      story_caption: story?.caption ?? null,
+      story_id: active || highlightActive ? (source?.id ?? row.story_id) : null,
+      story_thumbnail: mediaUrl(request, thumbKey),
+      story_caption: source?.caption ?? null,
       story_reply: kind === 'story_reply',
-      story_unavailable: storyCard && !story,
+      story_like: action === 'like',
+      story_action: action,
+      story_highlight_id: row.story_highlight_id || source?.highlight_id || null,
+      story_owner: source?.owner_username ?? null,
+      story_media_type: source?.media_type ?? null,
+      story_video: source ? ['VIDEO', 'BOOMERANG'].includes(String(source.media_type || '').toUpperCase()) : false,
+      story_unavailable: unavailable,
       duration_ms: Number(row.duration_ms ?? 0),
       is_mine: row.sender_id === user.id,
       seen: row.sender_id === user.id && Boolean(row.seen),
@@ -5135,7 +5209,7 @@ async function markThreadRead(request, env, params) {
   await env.DB.batch([
     mark,
     env.DB.prepare(`UPDATE notifications SET read_at = ? WHERE user_id = ? AND thread_id = ? AND read_at IS NULL
-      AND type IN ('message','story_reply') AND NOT EXISTS (
+      AND type IN ('message','story_reply','story_like') AND NOT EXISTS (
         SELECT 1 FROM messages m WHERE m.thread_id = ? AND m.sender_id != ?
           AND NOT EXISTS (SELECT 1 FROM message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)
           AND NOT EXISTS (SELECT 1 FROM private_message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?))`)

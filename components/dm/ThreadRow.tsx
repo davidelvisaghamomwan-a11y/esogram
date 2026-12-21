@@ -105,6 +105,9 @@ export function ThreadRow({
           ) : null}
         </View>
         <View style={styles.previewRow}>
+          {summary.storyLike || summary.lastMessage?.storyLike ? (
+            <Ionicons name="heart" size={13} color={theme.danger} />
+          ) : null}
           {thread.muted ? (
             <Ionicons name="notifications-off-outline" size={12} color={theme.textMuted} />
           ) : null}

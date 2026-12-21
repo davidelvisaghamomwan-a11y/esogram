@@ -23,6 +23,11 @@ export type ThreadRow = {
   id: string;
   created_at: string;
   last_message: string | null;
+  last_kind?: string | null;
+  last_story_id?: string | null;
+  last_story_action?: string | null;
+  last_story_highlight_id?: string | null;
+  last_sender?: string | null;
   last_message_at: string | null;
   unread_count?: number;
   peer: { username?: string | null; avatar_url?: string | null } | null;
@@ -39,6 +44,12 @@ export type MessageRow = {
   story_thumbnail?: string | null;
   story_caption?: string | null;
   story_reply?: boolean;
+  story_like?: boolean;
+  story_action?: string | null;
+  story_highlight_id?: string | null;
+  story_owner?: string | null;
+  story_media_type?: string | null;
+  story_video?: boolean;
   story_unavailable?: boolean;
   created_at: string;
   is_mine?: boolean;

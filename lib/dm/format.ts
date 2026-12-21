@@ -83,8 +83,14 @@ export function previewOf(message: DmMessage | undefined, mine = false): string 
       return `${prefix}Shared a post`;
     case 'reel':
       return `${prefix}Shared a reel`;
-    case 'story':
-      return mine ? 'You replied to a story' : 'Replied to your story';
+    case 'story': {
+      if (message.storyLike) return mine ? 'You liked their story' : 'Liked your story';
+      const text = message.text ? `: ${message.text}` : '';
+      if (message.storyHighlightId) {
+        return mine ? `You replied to their highlight${text}` : `Replied to your highlight${text}`;
+      }
+      return mine ? `You replied to their story${text}` : `Replied to your story${text}`;
+    }
     case 'location':
       return `${prefix}Shared ${message.locationName || 'a location'}`;
     case 'live_location':

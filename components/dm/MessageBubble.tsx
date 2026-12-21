@@ -69,6 +69,10 @@ type Props = {
   onOpenMedia?: (message: DmMessage) => void;
   /** End an own live location share early. */
   onStopLive?: (message: DmMessage) => void;
+  /** False on later replies in the same story group: thumbnail shows once. */
+  showStoryThumb?: boolean;
+  /** Tap an expired/deleted story thumbnail: flash "Story unavailable". */
+  onStoryUnavailable?: () => void;
 };
 
 export function MessageBubble({
@@ -90,6 +94,8 @@ export function MessageBubble({
   onOpenReactions,
   onOpenMedia,
   onStopLive,
+  showStoryThumb = true,
+  onStoryUnavailable,
 }: Props) {
   const theme = useTheme();
   const { width } = useLayout();
@@ -175,6 +181,141 @@ export function MessageBubble({
   const tailRadius = 4;
 
   const timeLabel = clockTime(message.createdAt);
+
+  if (message.kind === 'story') {
+    const unavailable = Boolean(message.storyUnavailable) || (!message.storyId && !message.storyHighlightId);
+    const label = message.storyHighlightId
+      ? (mine ? 'You replied to their highlight' : 'Replied to your highlight')
+      : message.storyLike
+        ? (mine ? 'You liked their story' : 'Liked your story')
+        : (mine ? 'You replied to their story' : 'Replied to your story');
+    const openStory = () => {
+      if (unavailable) {
+        onStoryUnavailable?.();
+        return;
+      }
+      if (message.storyHighlightId && message.storyOwner) {
+        go(`/profile/${encodeURIComponent(message.storyOwner)}/highlight/${encodeURIComponent(message.storyHighlightId)}${message.storyId ? `?storyId=${encodeURIComponent(message.storyId)}` : ''}`);
+        return;
+      }
+      if (message.storyId) {
+        go(`/story/${encodeURIComponent(message.storyId)}`);
+        return;
+      }
+      onStoryUnavailable?.();
+    };
+    return (
+      <Animated.View
+        style={[
+          styles.row,
+          {
+            justifyContent: mine ? 'flex-end' : 'flex-start',
+            opacity: enter,
+            transform: [
+              { translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) },
+              { translateX: swipe },
+            ],
+          },
+        ]}
+        {...pan.panHandlers}>
+        {!mine && showAvatar ? (
+          <Pressable
+            onPress={() => go(`/profile/${message.senderId}`)}
+            style={styles.avatarSlot}
+            accessibilityRole="button"
+            accessibilityLabel={`${message.senderId} profile`}>
+            <PersonAvatar username={message.senderId} size={24} />
+          </Pressable>
+        ) : !mine ? (
+          <View style={styles.avatarSlot} />
+        ) : null}
+        <View style={[styles.column, { alignItems: mine ? 'flex-end' : 'flex-start', maxWidth }]}>
+          {showStoryThumb ? (
+            <>
+              <Text style={[styles.storyLabel, { color: theme.textMuted }]}>{label}</Text>
+              <RNPressable
+                onPress={openStory}
+                accessibilityRole="button"
+                accessibilityLabel={unavailable ? 'Story unavailable' : label}
+                style={[styles.storyThumbWrap, { opacity: unavailable ? 0.55 : 1 }]}>
+                <View style={[styles.storyThumbFrame, { backgroundColor: theme.skeleton }]}>
+                  {message.media ? (
+                    <Image source={toImageSource(message.media)} style={styles.storyThumbImage} resizeMode="cover" />
+                  ) : (
+                    <View style={styles.storyThumbFallback}>
+                      <Ionicons name="albums-outline" size={22} color={theme.textMuted} />
+                    </View>
+                  )}
+                  {message.storyVideo && !unavailable ? (
+                    <View style={styles.storyPlayBadge}>
+                      <Ionicons name="play" size={14} color="#FFFFFF" />
+                    </View>
+                  ) : null}
+                </View>
+                {message.storyLike ? (
+                  <View style={[styles.storyHeartBadge, { backgroundColor: theme.background, borderColor: theme.background }]}>
+                    <Ionicons name="heart" size={15} color="#ED4956" />
+                  </View>
+                ) : null}
+              </RNPressable>
+            </>
+          ) : null}
+          {!message.storyLike ? (
+            <RNPressable
+              onPress={handleTap}
+              onLongPress={() => {
+                lightHaptic();
+                onLongPress(message);
+              }}
+              delayLongPress={320}
+              accessibilityRole="text"
+              accessibilityLabel={mine ? previewOf(message, true) : `${message.senderId}: ${previewOf(message)}`}
+              style={[
+                styles.bubble,
+                {
+                  backgroundColor: background,
+                  maxWidth,
+                  marginTop: showStoryThumb ? 4 : 0,
+                  borderTopLeftRadius: radius,
+                  borderTopRightRadius: radius,
+                  borderBottomLeftRadius: !mine && showTail ? tailRadius : radius,
+                  borderBottomRightRadius: mine && showTail ? tailRadius : radius,
+                },
+              ]}>
+              <Text style={[styles.text, { color: textColor }]}>
+                {message.deleted ? (mine ? 'You unsent a message' : 'Message unsent') : message.text}
+              </Text>
+            </RNPressable>
+          ) : null}
+          {showTail || seenBy ? (
+            <View style={[styles.meta, { justifyContent: mine ? 'flex-end' : 'flex-start' }]}>
+              {showTail ? (
+                mine && message.status === 'failed' ? (
+                  <Pressable onPress={() => onRetry(message)} accessibilityRole="button">
+                    <Text style={[styles.time, { color: theme.danger }]}>Tap to retry</Text>
+                  </Pressable>
+                ) : (
+                  <Text style={[styles.time, { color: theme.textMuted }]}>
+                    {timeLabel}
+                    {mine && message.status === 'sending' ? ' · Sending' : ''}
+                  </Text>
+                )
+              ) : null}
+              {seenBy ? (
+                <Pressable
+                  onPress={onOpenSeen}
+                  style={styles.seen}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Seen by ${seenBy}. Show who saw this`}>
+                  <Text style={[styles.seenText, { color: theme.textMuted }]}>· Seen</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      </Animated.View>
+    );
+  }
 
   return (
     <Animated.View
@@ -780,6 +921,33 @@ const styles = StyleSheet.create({
     maxWidth: 240,
   },
   shareThumb: { width: 34, height: 34, borderRadius: 6 },
+  storyLabel: { fontSize: 11, fontWeight: '500', marginBottom: 4, paddingHorizontal: 2 },
+  storyThumbWrap: { width: 90, height: 160 },
+  storyThumbFrame: { width: 90, height: 160, borderRadius: 12, overflow: 'hidden' },
+  storyThumbImage: { width: '100%', height: '100%' },
+  storyThumbFallback: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  storyPlayBadge: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyHeartBadge: {
+    position: 'absolute',
+    right: -6,
+    bottom: -6,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   storyIcon: {
     width: 30,
     height: 30,

@@ -61,7 +61,11 @@ assert.ok(storyStore.includes('onResult?.(result ?? null)'));
 assert.ok(storyStore.includes('likeStoryRemote(story.remoteId, next)'));
 
 // Reply is a private DM; AI characters start typing immediately and get polled.
-assert.ok(viewer.includes('const result = await sendStoryReply(story.id, text);'));
+assert.ok(viewer.includes('sendStoryReply(story.id, text, clientReplyId)'));
+assert.ok(viewer.includes('Failed to send. Tap to retry'));
+assert.ok(viewer.includes('Message sent'));
+assert.ok(viewer.includes('heartScale'));
+assert.ok(viewer.includes('viewerToast'));
 assert.ok(viewer.includes('if (result.aiReplying) watchAiReply(result.threadId);'));
 assert.ok(viewer.includes('dm.setTyping(threadId, owner, true);'));
 assert.ok(viewer.includes('void dm.syncThreadTyping(threadId);'));
@@ -107,13 +111,25 @@ assert.ok(dmData.includes('storyUnavailable?: boolean;'));
 assert.ok(dmApi.includes('story_reply?: boolean;'));
 assert.ok(dmApi.includes('story_unavailable?: boolean;'));
 assert.ok(dmStore.includes("storyReply: row.kind === 'story_reply'"));
-assert.ok(dmStore.includes("storyUnavailable: row.story_unavailable === true || (row.kind === 'story_reply' && !row.story_id)"));
+assert.ok(dmStore.includes("storyLike: row.story_like === true || row.story_action === 'like'"));
+assert.ok(dmStore.includes('storyHighlightId: row.story_highlight_id ?? undefined'));
 assert.ok(messageBubble.includes("'Replied to your story'"));
-assert.ok(messageBubble.includes("'Replied to their story'"));
+assert.ok(messageBubble.includes("'You replied to their story'"));
+assert.ok(messageBubble.includes("'Liked your story'"));
+assert.ok(messageBubble.includes("'You liked their story'"));
+assert.ok(messageBubble.includes("'Replied to your highlight'"));
 assert.ok(messageBubble.includes("'Story unavailable'"));
-assert.ok(messageBubble.includes("'This story is no longer available'"));
-assert.ok(messageBubble.includes('disabled={unavailable}'));
-assert.ok(messageBubble.includes('ShareThumb') || messageBubble.includes('shareThumb'));
+assert.ok(messageBubble.includes('storyThumbFrame'));
+assert.ok(messageBubble.includes('width: 90, height: 160'));
+assert.ok(messageBubble.includes('storyHeartBadge'));
+assert.ok(messageBubble.includes('storyPlayBadge'));
+assert.ok(messageBubble.includes('onStoryUnavailable'));
+assert.ok(dmScreen.includes('showStoryThumb={item.showStoryThumb}'));
+assert.ok(dmScreen.includes("onStoryUnavailable={() => show('Story unavailable')}"));
+assert.ok(dmScreen.includes('sameStoryReply'));
+assert.ok(dmData.includes('storyLike?: boolean;'));
+assert.ok(dmData.includes('storyHighlightId?: string;'));
+assert.ok(messageBubble.includes("storyLike"));
 
 // DM typing sync: server route, store action, chat screen polling while an AI answer is pending.
 assert.ok(dmApi.includes('export async function fetchThreadTyping'));

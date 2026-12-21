@@ -174,6 +174,11 @@ export default function StoryViewerScreen() {
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(Platform.OS === 'web');
   const [reply, setReply] = useState('');
+  const [viewerToast, setViewerToast] = useState<{ id: number; type: 'sent' | 'error'; text: string } | null>(null);
+  const viewerToastOpacity = useRef(new Animated.Value(0)).current;
+  const viewerToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartScale = useRef(new Animated.Value(1)).current;
+  const replyAttempt = useRef<{ key: string; id: string } | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
   const [viewersTab, setViewersTab] = useState<ViewerTab>('viewers');
@@ -209,8 +214,25 @@ export default function StoryViewerScreen() {
       alive.current = false;
       for (const timer of aiTimers.current) clearInterval(timer);
       aiTimers.current = [];
+      if (viewerToastTimer.current) clearTimeout(viewerToastTimer.current);
     };
   }, []);
+
+  // Instagram-style bottom pill: 2 s for "Message sent", 3 s for a failed send.
+  useEffect(() => {
+    if (!viewerToast) return;
+    if (viewerToastTimer.current) clearTimeout(viewerToastTimer.current);
+    viewerToastOpacity.setValue(0);
+    Animated.timing(viewerToastOpacity, { toValue: 1, duration: 120, useNativeDriver: true }).start();
+    viewerToastTimer.current = setTimeout(() => {
+      Animated.timing(viewerToastOpacity, { toValue: 0, duration: 220, useNativeDriver: true }).start(() => {
+        setViewerToast((current) => (current?.id === viewerToast.id ? null : current));
+      });
+    }, viewerToast.type === 'error' ? 3000 : 2000);
+    return () => {
+      if (viewerToastTimer.current) clearTimeout(viewerToastTimer.current);
+    };
+  }, [viewerToast, viewerToastOpacity]);
 
   // A deep link can land before the home sync: pull the feed once when this
   // story is not in the store yet.
@@ -412,12 +434,23 @@ export default function StoryViewerScreen() {
     if (!story || !reply.trim() || !canReply || sendingReply.current) return;
     const text = reply.trim();
     sendingReply.current = true;
+    const attemptKey = `${story.id}:${text}`;
+    const clientReplyId = replyAttempt.current?.key === attemptKey
+      ? replyAttempt.current.id
+      : `story-reply-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    replyAttempt.current = { key: attemptKey, id: clientReplyId };
+    const toastId = Date.now();
     try {
       if (isApiConfigured && story.remoteId) {
-        const result = await sendStoryReply(story.id, text);
-        if (!result) { flash('Could not send reply. Try again.'); return; }
+        const result = await sendStoryReply(story.id, text, clientReplyId);
+        if (!result) {
+          setReply(text);
+          setViewerToast({ id: toastId, type: 'error', text: 'Failed to send. Tap to retry' });
+          return;
+        }
+        replyAttempt.current = null;
         setReply('');
-        flash('Reply sent');
+        setViewerToast({ id: toastId, type: 'sent', text: 'Message sent' });
         void useDmStore.getState().syncThreads();
         if (result.threadId) {
           void useDmStore.getState().loadMessages(result.threadId);
@@ -425,8 +458,9 @@ export default function StoryViewerScreen() {
         }
       } else {
         sendViaDm({ text, kind: 'story' });
+        replyAttempt.current = null;
         setReply('');
-        flash('Reply sent');
+        setViewerToast({ id: toastId, type: 'sent', text: 'Message sent' });
       }
       Keyboard.dismiss();
     } finally {
@@ -436,12 +470,22 @@ export default function StoryViewerScreen() {
 
   const like = () => {
     if (!story) return;
+    const next = !liked[story.id];
     // The store flips the heart to solid red before the request leaves.
     toggleLike(story.id, (result) => {
       if (!result?.threadId) return;
       void useDmStore.getState().syncThreads();
       if (result.aiReplying) watchAiReply(result.threadId);
     });
+    if (next) {
+      heartScale.setValue(0.75);
+      Animated.sequence([
+        Animated.spring(heartScale, { toValue: 1.35, useNativeDriver: true, speed: 40, bounciness: 10 }),
+        Animated.spring(heartScale, { toValue: 1, useNativeDriver: true, speed: 28, bounciness: 6 }),
+      ]).start();
+    } else {
+      heartScale.setValue(1);
+    }
   };
 
   const share = async () => {
@@ -859,11 +903,13 @@ export default function StoryViewerScreen() {
               accessibilityRole="button"
               accessibilityLabel={liked[story.id] ? 'Unlike story' : 'Like story'}
             >
-              <Ionicons
-                name={liked[story.id] ? 'heart' : 'heart-outline'}
-                size={28}
-                color={liked[story.id] ? STORY.heart : STORY.text}
-              />
+              <Animated.View style={{ transform: [{ scale: heartScale }] }}>
+                <Ionicons
+                  name={liked[story.id] ? 'heart' : 'heart-outline'}
+                  size={28}
+                  color={liked[story.id] ? STORY.heart : STORY.text}
+                />
+              </Animated.View>
             </Pressable>
             {typingReply ? (
               <Pressable
@@ -890,6 +936,30 @@ export default function StoryViewerScreen() {
 
         {story.caption ? <Text style={styles.caption}>{story.caption}</Text> : null}
       </KeyboardAvoidingView>
+
+      {/* Bottom-center toast above the reply pill: never blocks story taps on success. */}
+      {viewerToast ? (
+        <Animated.View
+          pointerEvents={viewerToast.type === 'error' ? 'box-none' : 'none'}
+          style={[
+            styles.viewerToastWrap,
+            { bottom: Math.max(insets.bottom, 14) + 6 + (Platform.OS === 'ios' ? 0 : keyboardHeight) + 68, opacity: viewerToastOpacity },
+          ]}
+        >
+          <Pressable
+            disabled={viewerToast.type !== 'error'}
+            onPress={() => void submitReply()}
+            style={[
+              styles.viewerToast,
+              { backgroundColor: viewerToast.type === 'error' ? '#ED4956' : 'rgba(38,38,38,0.94)' },
+            ]}
+            accessibilityRole={viewerToast.type === 'error' ? 'button' : 'text'}
+            accessibilityLabel={viewerToast.text}>
+            {viewerToast.type === 'sent' ? <Ionicons name="checkmark" size={16} color="#FFFFFF" /> : null}
+            <Text style={styles.viewerToastText}>{viewerToast.text}</Text>
+          </Pressable>
+        </Animated.View>
+      ) : null}
 
       {/* More sheet: other people get Mute, Report and View profile. */}
 
@@ -1203,6 +1273,32 @@ const styles = StyleSheet.create({
     color: STORY.text,
     fontSize: 15,
     fontWeight: '700',
+  },
+  viewerToastWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 20,
+  },
+  viewerToast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 34,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    shadowColor: '#000000',
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 6,
+  },
+  viewerToastText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
   },
   musicPill: {
     position: 'absolute',

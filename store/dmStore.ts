@@ -233,10 +233,11 @@ export function summarizeThread(state: Pick<DmState, 'messages'>, thread: DmThre
   const lastMessage = list[list.length - 1];
   const other = thread.kind === 'direct' ? thread.members.find((member) => member !== handle) : undefined;
   const mine = lastMessage?.senderId === handle;
-  const preview =
-    thread.kind === 'group' && lastMessage
+  const preview = lastMessage
+    ? thread.kind === 'group'
       ? `${mine ? 'You' : lastMessage.senderId}: ${previewOf(lastMessage, mine)}`
-      : previewOf(lastMessage, mine);
+      : previewOf(lastMessage, mine)
+    : thread.lastPreview ?? previewOf(undefined);
   return {
     thread,
     lastMessage,
@@ -244,6 +245,7 @@ export function summarizeThread(state: Pick<DmState, 'messages'>, thread: DmThre
     name: thread.nickname || thread.title || other || 'Conversation',
     preview: thread.request && !lastMessage ? 'Message request' : preview,
     online: Boolean(other && useDmStore.getState().onlineUsers.includes(other)),
+    storyLike: lastMessage ? Boolean(lastMessage.storyLike) : Boolean(thread.lastPreviewLike),
   };
 }
 
@@ -301,11 +303,30 @@ export const useDmStore = create<DmState>()((set, get) => ({
           const at = row.last_message_at ?? row.created_at;
           const index = threads.findIndex((item) => item.id === row.id);
           if (!fromCache) backgroundThreads.delete(row.id);
+          const lastKind = row.last_kind ?? 'text';
+          const action = row.last_story_action
+            ?? (lastKind === 'story_reply' ? (String(row.last_message ?? '').trim() === '❤️' ? 'like' : 'reply') : undefined);
+          const previewMessage: DmMessage = {
+            id: `preview-${row.id}`,
+            threadId: row.id,
+            senderId: row.last_sender ?? '',
+            kind: lastKind === 'story_reply' || lastKind === 'story_mention' ? 'story' : 'text',
+            text: row.last_message ?? undefined,
+            storyReply: lastKind === 'story_reply',
+            storyLike: action === 'like',
+            storyHighlightId: row.last_story_highlight_id ?? undefined,
+            reactions: {},
+            status: 'sent',
+            createdAt: at,
+          };
+          const lastPreview = row.last_message ? previewOf(previewMessage, row.last_sender === handle) : undefined;
+          const lastPreviewLike = action === 'like';
           if (index >= 0) {
             if (fromCache) continue;
             threads[index] = {
               ...threads[index], lastActivity: at,
               unread: state.activeThreadId === row.id ? 0 : row.unread_count ?? threads[index].unread,
+              lastPreview, lastPreviewLike,
             };
             continue;
           }
@@ -324,6 +345,8 @@ export const useDmStore = create<DmState>()((set, get) => ({
             hiddenRequest: false,
             blocked: false,
             theme: 'default',
+            lastPreview,
+            lastPreviewLike,
           });
         }
         return { threads: sortThreads(threads) };
@@ -371,7 +394,11 @@ export const useDmStore = create<DmState>()((set, get) => ({
           storyId: row.story_id ?? undefined,
           storyCaption: row.story_caption ?? undefined,
           storyReply: row.kind === 'story_reply',
-          storyUnavailable: row.story_unavailable === true || (row.kind === 'story_reply' && !row.story_id),
+          storyLike: row.story_like === true || row.story_action === 'like',
+          storyHighlightId: row.story_highlight_id ?? undefined,
+          storyOwner: row.story_owner ?? undefined,
+          storyVideo: row.story_video === true || ['VIDEO', 'BOOMERANG'].includes(String(row.story_media_type ?? '').toUpperCase()),
+          storyUnavailable: row.story_unavailable === true || (row.kind === 'story_reply' && !row.story_id && !row.story_highlight_id),
           durationMs: row.duration_ms ? Number(row.duration_ms) : undefined,
           reactions: {},
           status: row.is_mine && row.seen ? 'seen' : 'sent',

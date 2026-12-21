@@ -312,11 +312,11 @@ export type StoryReplyResult = {
 };
 
 /** POST /api/stories/:id/reply — a reply becomes a private DM. */
-export async function replyToStory(id: string, text: string): Promise<StoryReplyResult | null> {
+export async function replyToStory(id: string, text: string, clientReplyId?: string): Promise<StoryReplyResult | null> {
   try {
     const data = await apiRequest<{ ok?: boolean; thread_id?: string; message_id?: string; ai_replying?: boolean }>(
       `/api/stories/${encodeURIComponent(id)}/reply`,
-      { method: 'POST', body: JSON.stringify({ text }) }
+      { method: 'POST', body: JSON.stringify({ text, ...(clientReplyId ? { client_reply_id: clientReplyId } : null) }) }
     );
     return data?.ok === true && typeof data.thread_id === 'string'
       ? {

@@ -56,6 +56,14 @@ export type DmMessage = {
   storyCaption?: string;
   /** True when this story card is a private reply to someone's story. */
   storyReply?: boolean;
+  /** True when this DM is the heart notification for a story like (no text bubble). */
+  storyLike?: boolean;
+  /** Highlight id when the reply came from a highlight item. */
+  storyHighlightId?: string;
+  /** Owner of the story, for opening the highlight viewer. */
+  storyOwner?: string;
+  /** Video or boomerang story: draw the small play icon on the poster. */
+  storyVideo?: boolean;
   /** The story expired or is no longer visible: the card says Story unavailable. */
   storyUnavailable?: boolean;
   /** Shared profile, or the person in a story reply. */
@@ -158,6 +166,9 @@ export type DmThread = {
   nickname?: string;
   /** Time of the last read, for the unread divider. */
   lastReadAt?: string;
+  /** Inbox preview from GET /api/threads before the messages are loaded. */
+  lastPreview?: string;
+  lastPreviewLike?: boolean;
 };
 
 export type DmNote = {
@@ -203,6 +214,8 @@ export type DmThreadSummary = {
   preview: string;
   /** True when the other person is online. */
   online: boolean;
+  /** Story like: the inbox row shows a small heart beside the preview. */
+  storyLike?: boolean;
 };
 
 export const DM_EMOJIS = ['❤️', '😂', '😮', '😢', '😡', '👍'] as const;

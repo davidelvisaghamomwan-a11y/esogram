@@ -25,7 +25,7 @@ source = source.replace(
 function splitOptions`
 );
 assert.ok(source.includes('globalThis.__aiCalls.push'), 'openaiText stub was not installed');
-source += '\nexport { storyFeed, storiesByUser, storyReply, reactStory, storyLikes, threadMessages, threadTyping, queueAiStoryReply, saveSetting };\n';
+source += '\nexport { storyFeed, storiesByUser, storyReply, reactStory, storyLikes, threadMessages, listThreads, threadTyping, queueAiStoryReply, saveSetting };\n';
 const handlers = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const db = new DatabaseSync(':memory:');
@@ -46,7 +46,10 @@ db.exec(`
   CREATE TABLE story_question_answers (id TEXT, story_id TEXT, user_id TEXT, answer TEXT, created_at TEXT);
   CREATE TABLE threads (id TEXT PRIMARY KEY, created_at TEXT);
   CREATE TABLE thread_members (thread_id TEXT, user_id TEXT);
-  CREATE TABLE messages (id TEXT PRIMARY KEY, thread_id TEXT, sender_id TEXT, body TEXT, media_key TEXT, created_at TEXT, kind TEXT, duration_ms INTEGER, story_id TEXT);
+  CREATE TABLE thread_prefs (thread_id TEXT, user_id TEXT, pinned INTEGER, muted INTEGER, muted_until TEXT, theme_id TEXT, wallpaper_id TEXT, quick_emoji TEXT, archived INTEGER);
+  CREATE TABLE messages (id TEXT PRIMARY KEY, thread_id TEXT, sender_id TEXT, body TEXT, media_key TEXT, created_at TEXT, kind TEXT, duration_ms INTEGER, story_id TEXT, story_action TEXT, story_highlight_id TEXT, story_thumb_key TEXT);
+  CREATE TABLE story_highlights (id TEXT PRIMARY KEY, user_id TEXT, title TEXT, cover_key TEXT, created_at TEXT);
+  CREATE TABLE story_highlight_items (highlight_id TEXT, story_id TEXT, created_at TEXT, PRIMARY KEY(highlight_id, story_id));
   CREATE TABLE message_reads (message_id TEXT, user_id TEXT, read_at TEXT, PRIMARY KEY(message_id,user_id));
   CREATE TABLE private_message_reads (message_id TEXT, user_id TEXT, PRIMARY KEY(message_id,user_id));
   CREATE TABLE notifications (id TEXT PRIMARY KEY, user_id TEXT, actor_id TEXT, type TEXT, post_id TEXT, created_at TEXT, thread_id TEXT, read_at TEXT);
@@ -68,7 +71,11 @@ db.exec(`
     ('human-video', 'owner', 'EVERYONE', 'story/owner/wave.mp4', 'VIDEO', '2026-12-20T10:01:00.000Z', '2099-01-01T00:00:00.000Z', 'approved', 'story/owner/wave.jpg', 'Morning waves', '[]'),
     ('human-temp', 'owner', 'EVERYONE', 'story/owner/temp.jpg', 'IMAGE', '2026-12-20T10:02:00.000Z', '2099-01-01T00:00:00.000Z', 'approved', NULL, 'Temporary shot', '[]'),
     ('ai-sunset', 'ai', 'EVERYONE', 'story/ai/sunset.jpg', 'IMAGE', '2026-12-20T10:03:00.000Z', '2099-01-01T00:00:00.000Z', 'approved', NULL, 'Golden hour at the pier', '[{"type":"question","question":"Where should I shoot next?"}]'),
+    ('human-highlight', 'owner', 'EVERYONE', 'story/owner/highlight.jpg', 'IMAGE', '2026-12-20T10:04:00.000Z', '2099-01-01T00:00:00.000Z', 'approved', NULL, 'Highlight shot', '[]'),
     ('old-ai', 'ai', 'EVERYONE', 'story/ai/old.jpg', 'IMAGE', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z', 'approved', NULL, 'Old sunset', '[]');
+  UPDATE stories SET highlight_id='hl-1', is_highlighted=1 WHERE id='human-highlight';
+  INSERT INTO story_highlights (id,user_id,title,created_at) VALUES ('hl-1','owner','Travel','2026-12-20T10:04:00.000Z');
+  INSERT INTO story_highlight_items (highlight_id,story_id,created_at) VALUES ('hl-1','human-highlight','2026-12-20T10:04:00.000Z');
 `);
 
 const DB = {
@@ -183,7 +190,7 @@ assert.equal(allowedReply.ok, true);
 await handlers.saveSetting(request('owner', 'PATCH', { value: 'everyone' }, '/api/settings/storyReplies'), env, { key: 'storyReplies' });
 
 // 5. Heart reaction delivers one ❤️ DM instantly, reuses the thread, and a duplicate sends no second DM.
-const noteCountBeforeHeart = count('SELECT COUNT(*) AS count FROM notifications');
+const noteCountBeforeHeart = count("SELECT COUNT(*) AS count FROM notifications WHERE user_id='owner' AND type='story_like'");
 const heart = await data(await handlers.reactStory(request(friend, 'POST', { liked: true }), env, { id: 'human-video' }));
 assert.equal(heart.ok, true);
 assert.equal(heart.reaction_count, 1);
@@ -193,11 +200,16 @@ const heartMessage = db.prepare("SELECT * FROM messages WHERE thread_id=? AND bo
 assert.ok(heartMessage, 'heart reaction is written to the DM');
 assert.equal(heartMessage.kind, 'story_reply');
 assert.equal(heartMessage.story_id, 'human-video');
-assert.equal(count("SELECT COUNT(*) AS count FROM notifications WHERE user_id='owner' AND type='story_reply'"), noteCountBeforeHeart + 1);
+assert.equal(heartMessage.story_action, 'like');
+assert.ok(db.prepare("SELECT 1 AS ok FROM story_views WHERE story_id='human-video' AND viewer_id='friend'").get(), 'a like also adds the viewer row');
+const heartView = (await data(await handlers.threadMessages(request('owner'), env, { id: videoReply.thread_id }))).find((message) => message.body === '❤️');
+assert.equal(heartView.story_like, true);
+assert.equal(heartView.story_action, 'like');
+assert.equal(count("SELECT COUNT(*) AS count FROM notifications WHERE user_id='owner' AND type='story_like'"), noteCountBeforeHeart + 1);
 const duplicateHeart = await data(await handlers.reactStory(request(friend, 'POST', { liked: true }), env, { id: 'human-video' }));
 assert.equal(duplicateHeart.reaction_count, 1);
 assert.equal(duplicateHeart.thread_id, null);
-const heartNotes = count("SELECT COUNT(*) AS count FROM notifications WHERE user_id='owner' AND type='story_reply'");
+const heartNotes = count("SELECT COUNT(*) AS count FROM notifications WHERE user_id='owner' AND type='story_like'");
 assert.equal(heartNotes, noteCountBeforeHeart + 1, 'a duplicate heart creates no second notification');
 assert.equal(count("SELECT COUNT(*) AS count FROM messages WHERE story_id='human-video' AND body='❤️'"), 1, 'a duplicate heart creates no second DM');
 
@@ -296,8 +308,9 @@ assert.equal(ownerAfterExpiry.kind, 'story_reply');
 assert.equal(ownerAfterExpiry.story_reply, true);
 assert.equal(ownerAfterExpiry.story_unavailable, true);
 assert.equal(ownerAfterExpiry.story_id, null);
-assert.equal(ownerAfterExpiry.story_thumbnail, null);
-assert.equal(ownerAfterExpiry.story_caption, null);
+assert.ok(ownerAfterExpiry.story_thumbnail.includes('/media/story/owner/temp.jpg'), 'expired story keeps its thumbnail dimmed in the DM');
+assert.equal(ownerAfterExpiry.story_caption, 'Temporary shot');
+assert.equal(ownerAfterExpiry.story_action, 'reply');
 assert.equal(ownerAfterExpiry.body, 'Remember this one', 'the message body stays after expiry');
 const friendAfterExpiry = (await data(await handlers.threadMessages(request(friend), env, { id: expiredReply.thread_id }))).find((message) => message.id === expiredReply.message_id);
 assert.equal(friendAfterExpiry.story_unavailable, true);
@@ -317,6 +330,27 @@ await assert.rejects(() => handlers.storyLikes(request('friend'), env, { id: 'hu
 await assert.rejects(() => handlers.storyReply(request('owner', 'POST', { text: 'Me' }), env, { id: 'human-photo' }), (error) => error.status === 400 && error.code === 'own_story');
 const aiLikes = await data(await handlers.storyLikes(request('ai'), env, { id: 'ai-sunset' }));
 assert.deepEqual(aiLikes.map((row) => row.username), ['friend']);
+
+// 10. Retry idempotency: the same client_reply_id never creates a second DM or notification.
+const retryOne = await data(await handlers.storyReply(request(friend, 'POST', { text: 'Retry me', client_reply_id: 'retry-0001' }), env, { id: 'human-photo' }));
+const retryTwo = await data(await handlers.storyReply(request(friend, 'POST', { text: 'Retry me', client_reply_id: 'retry-0001' }), env, { id: 'human-photo' }));
+assert.equal(retryTwo.message_id, retryOne.message_id);
+assert.equal(retryTwo.duplicate, true);
+assert.equal(count("SELECT COUNT(*) AS count FROM messages WHERE body='Retry me'"), 1, 'retry does not duplicate the DM');
+const retryList = await data(await handlers.listThreads(request('owner'), env));
+const retryThread = retryList.find((thread) => thread.id === retryOne.thread_id);
+assert.equal(retryThread.last_kind, 'story_reply');
+assert.equal(retryThread.last_story_action, 'reply');
+assert.equal(retryThread.last_sender, 'friend');
+
+// 11. Highlight replies keep their highlight id so the DM label and open target work.
+const highlightReply = await data(await handlers.storyReply(request(friend, 'POST', { text: 'Highlight love' }), env, { id: 'human-highlight' }));
+const highlightMessage = (await data(await handlers.threadMessages(request('owner'), env, { id: highlightReply.thread_id }))).find((message) => message.id === highlightReply.message_id);
+assert.equal(highlightMessage.story_highlight_id, 'hl-1');
+assert.equal(highlightMessage.story_owner, 'maya');
+assert.equal(highlightMessage.story_unavailable, false);
+assert.equal(highlightMessage.story_id, 'human-highlight');
+assert.ok(highlightMessage.story_thumbnail.includes('/media/story/owner/highlight.jpg'));
 await assert.rejects(() => handlers.threadTyping(request(other), env, { id: aiReply.thread_id }), (error) => error.status === 403);
 
 console.log('Story reply, reaction, AI character and expiry worker checks passed');
