@@ -57,7 +57,9 @@ export type EditorClip = {
 
 export type TextFont = 'Classic' | 'Modern' | 'Bold' | 'Typewriter' | 'Elegance' | 'Neon' | 'Retro' | 'Comic';
 
-export type OverlayAnimation = 'None' | 'Fade In' | 'Pop' | 'Slide' | 'Bounce';
+export type OverlayAnimation = 'None' | 'Fade In' | 'Pop' | 'Slide' | 'Bounce' | 'Fade' | 'Typewriter' | 'Glow';
+export type TextAnimation = 'None' | 'Fade' | 'Typewriter' | 'Bounce' | 'Glow';
+export type TextBackground = 'none' | 'solid' | 'translucent';
 
 /**
  * A text overlay. `x` and `y` are the centre of the box, 0 to 1 of the preview.
@@ -71,6 +73,8 @@ export type TextOverlay = {
   appearance?: 'plain' | 'glow' | 'outline';
   color: string;
   background: boolean;
+  /** TikTok text background: none, solid colour block or translucent colour block. */
+  backgroundStyle?: TextBackground;
   x: number;
   y: number;
   /** Size multiplier from pinch. Optional so drafts saved earlier still load. Default 1. */

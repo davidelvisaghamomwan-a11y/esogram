@@ -72,7 +72,7 @@ import {
   timelineDuration,
   timelineStartOf,
 } from '@/src/store/editorStore';
-import type { EditorClip, FilterName, MediaAsset, StickerOverlay, TextFont, TextOverlay } from '@/src/types/create';
+import type { EditorClip, FilterName, MediaAsset, StickerOverlay, TextOverlay } from '@/src/types/create';
 import MediaGalleryPicker from '@/src/components/MediaGalleryPicker';
 import { saveSharedEditorDraft, type SharedEditorDraft } from './editorDraft';
 import { EditorDock, EditorIcon, EDITOR_PINK } from './editorChrome';
@@ -89,7 +89,8 @@ import { useTheme, type ThemeColors } from '@/lib/theme';
 import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
-import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, textOverlayStyle, fontStyle, TRASH_ZONE_HEIGHT } from './overlays';
+import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
+import { TextEditor } from './TextEditor';
 
 // Corner radii; sizes and colours come from lib/layout.ts and lib/theme.tsx.
 const radius = { md: 16, pill: 999 } as const;
@@ -115,7 +116,6 @@ const PHOTO_SETTINGS: CreateSettings = { hideLikes: false, disableComments: fals
 
 const SPEEDS = [0.5, 1, 2];
 const TRIM_STEP_SECONDS = 0.5;
-const TEXT_FONTS: TextFont[] = ['Classic', 'Elegance', 'Neon', 'Retro', 'Comic'];
 // Editor controls over media: solid white buttons, black ink, light grey chips.
 const SOLID_WHITE = '#FFFFFF';
 const SOLID_BLACK = '#000000';
@@ -679,6 +679,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const discardClip = useEditorStore((state) => state.discardClip);
   const addText = useEditorStore((state) => state.addText);
   const updateText = useEditorStore((state) => state.updateText);
+  const setTextAnimation = useEditorStore((state) => state.setTextAnimation);
   const removeText = useEditorStore((state) => state.removeText);
   const addSticker = useEditorStore((state) => state.addSticker);
   const duplicateClip = useEditorStore((state) => state.duplicateClip);
@@ -903,7 +904,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const voicePlayer = useRef<Audio.Sound | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const textEditing = editingTextId !== null;
-  const [textOptions, setTextOptions] = useState<'fonts' | 'color'>('fonts');
+  const [longPressOverlay, setLongPressOverlay] = useState<{ kind: 'text' | 'sticker'; id: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   // Clear the undo toast timer when the editor closes.
@@ -1068,7 +1069,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const activeEffect = effectId === 'normal' ? null : findReelEffect(effectId);
 
   // Photo canvas: the whole photo by default, or the chosen shape (1:1, 4:5 or 9:16).
-  const photoBottomAllowance = step === 'post' ? 0 : storyFooterHeight || 150;
+  const photoBottomAllowance = step === 'post' || textEditing ? 0 : storyFooterHeight || 150;
   const photoStageHeight = Math.max(160, screenHeight - keyboardLift - (56 + insetTop) - (photoBottomAllowance + (step === 'post' ? insetBottom : 0)));
   const photoRatioForClip = useCallback(
     (item: EditorClip) => {
@@ -1095,7 +1096,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const musicPreviewHeight = Math.round(screenHeight * 0.45);
   const musicSheetHeight = Math.max(0, screenHeight - musicPreviewHeight);
   // The editor controls and dock hide under the music sheet.
-  const storyFooterVisible = step === 'edit' && !drawing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;
+  const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;
   const videoStageInset = storyFooterVisible ? storyFooterHeight : 0;
   const videoFrameWidth = Math.min(screenWidth, Math.max(1, screenHeight - keyboardLift - (56 + insetTop) - videoStageInset) * videoRatioValue);
   const videoFrameHeight = videoFrameWidth / videoRatioValue;
@@ -1463,7 +1464,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const onAddText = useCallback(() => {
     setPanel(null);
     const slot = useEditorStore.getState().texts.find((item) => item.id.startsWith('template-text-') && !item.text && item.start <= playhead && playhead < item.end);
-    const id = slot?.id ?? addText({ text: '', font: 'Classic', color: '#FFFFFF', background: false }, 'slide');
+    const id = slot?.id ?? addText({ text: '', font: 'Classic', color: '#FFFFFF', background: false, backgroundStyle: 'none', align: 'center' }, 'slide');
     setSelection({ kind: 'text', id });
     setEditingTextId(id);
   }, [addText, playhead]);
@@ -1679,7 +1680,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const timeline = { ...state, cameraVolume: original.initialMuted ? 0 : state.cameraVolume, videoSize, videoTransform };
       makeTimelineExportPlan(timeline, []);
       // Layer order matches the live preview: filter, effect, drawing, captions, then texts and stickers in z order, then transitions.
-      const layers: { start: number; end: number; node: ReactNode }[] = [];
+      const layers: { start: number; end: number; node: ReactNode; textAnimation?: string }[] = [];
       for (const { layer, start, end } of filterSpans) {
         layers.push({
           start,
@@ -1724,6 +1725,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         layers.push({
           start: row.item.start,
           end: row.item.end,
+          ...(row.kind === 'text' ? { textAnimation: row.item.animation } : {}),
           node:
             row.kind === 'text' ? (
               <OverlayPlacement x={row.item.x} y={row.item.y} rotation={row.item.rotation}>
@@ -1740,7 +1742,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       for (let index = 0; index < layers.length; index += 1) {
         if (controller.signal.aborted) throw new Error('cancelled');
         report(Math.round((index / Math.max(1, layers.length + (transitionActive ? 1 : 0))) * 10), 'Drawing overlays');
-        overlays.push(await captureOverlay(layers[index].node, layers[index].start, layers[index].end, capW, capH));
+        const captured = await captureOverlay(layers[index].node, layers[index].start, layers[index].end, capW, capH);
+        const layer = layers[index];
+        overlays.push(layer.textAnimation === 'Fade' ? { ...captured, fadeIn: true } : captured);
       }
       if (transitionActive) {
         if (controller.signal.aborted) throw new Error('cancelled');
@@ -3252,15 +3256,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               if (editingTextId === item.id) setEditingTextId(null);
               deleteOverlay(kind, item.id);
             }}
-            onDeletePress={() => {
+            onDeletePress={kind === 'sticker' ? () => {
               if (editingTextId === item.id) setEditingTextId(null);
               deleteOverlay(kind, item.id);
+            } : undefined}
+            onLongPress={() => {
+              setSelection({ kind, id: item.id });
+              setLongPressOverlay({ kind, id: item.id });
             }}
             gestureActive={overlayGestureActive}
             onGestureChange={setOverlayGesture}
             onTrashHoverChange={setTrashHover}
             onDragChange={setDragging}>
-            {kind === 'text' ? <TextOverlayNode item={item} selected={selected} frameWidth={frameWidth} frameHeight={frameHeight} /> :
+            {kind === 'text' ? <TextOverlayNode item={item} selected={selected} frameWidth={frameWidth} frameHeight={frameHeight} playAnimation /> :
               <StickerOverlayNode item={item} selected={selected} frameWidth={frameWidth} />}
           </DraggableOverlay>
         );
@@ -3270,7 +3278,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   return (
     <View style={styles.screen}>
-    <View style={[styles.root, keyboardLift > 0 && { marginBottom: keyboardLift }]}>
+    <View style={[styles.root, !textEditing && keyboardLift > 0 && { marginBottom: keyboardLift }]}>
       {/* The video preview: a solid stage holds a framed, cropped video and the overlays at the chosen size. */}
       {clip.type === 'video' ? (
         <View
@@ -3354,7 +3362,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
 
-      {!drawing && step === 'edit' && !soundOpen ? (
+      {!drawing && !textEditing && step === 'edit' && !soundOpen ? (
         <View style={[styles.topBar, settingsOpen && styles.hiddenChrome]} pointerEvents="box-none">
           <EditorIcon label="Back" icon="chevron-back" onPress={requestClose} disabled={busy} />
             <View style={styles.soundButton}>
@@ -4398,42 +4406,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       ) : null}
 
       {textEditing && selectedText ? (
-        <View pointerEvents="box-none" style={[styles.textScreen, { bottom: storyFooterVisible ? storyFooterHeight : 0 }]}>
-          <GlassBackdrop inline />
-          <View style={styles.textScreenTop}>
-            <EditorIcon label="Choose font" glyph="A" onPress={() => setTextOptions('fonts')} />
-            <EditorIcon label="Choose text color" icon="color-palette-outline" onPress={() => setTextOptions('color')} />
-            <EditorIcon label="Toggle text background" icon="square-outline" selected={selectedText.background}
-              onPress={() => updateText(selectedText.id, { background: !selectedText.background })} />
-            <EditorIcon label="Change text alignment" icon="menu" onPress={() =>
-              updateText(selectedText.id, { align: selectedText.align === 'left' ? 'center' : selectedText.align === 'right' ? 'left' : 'right' })} />
-            <EditorIcon label="Change text effect" icon="sparkles-outline" onPress={() =>
-              updateText(selectedText.id, { appearance: selectedText.appearance === 'glow' ? 'outline' : selectedText.appearance === 'outline' ? 'plain' : 'glow' })} />
-            <Pressable accessibilityRole="button" onPress={closeTextStyles} style={styles.textDone}>
-              <Text style={styles.sheetDoneLabel}>Done</Text>
-            </Pressable>
-          </View>
-          <TextInput autoFocus value={selectedText.text} onChangeText={(value) => {
-              const text = limitTextEdit(selectedText.text, value, storyMode ? STORY_TEXT_LIMIT : 120);
-              const center = storyMode && characterCount(text) > 120 && characterCount(selectedText.text) <= 120;
-              updateText(selectedText.id, { text, ...(center ? { x: 0.5, y: 0.5, rotation: 0 } : {}) });
-            }}
-            placeholder="Type something…" placeholderTextColor="#FFFFFF" multiline
-            style={[textOverlayStyle(selectedText), styles.textEditorInput]} />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.textOptionScroll} contentContainerStyle={styles.strip}>
-            {textOptions === 'fonts' ? TEXT_FONTS.map((font) => (
-              <Pressable key={font} accessibilityRole="button" accessibilityState={{ selected: selectedText.font === font }}
-                onPress={() => updateText(selectedText.id, { font })}
-                style={[styles.chip, styles.glassChip, selectedText.font === font && styles.fontSelected]}>
-                <Text style={[styles.filterName, fontStyle(font)]}>{font}</Text>
-              </Pressable>
-            )) : TEXT_COLORS.map((color) => (
-              <Pressable key={color} accessibilityRole="button" accessibilityLabel={`Text colour ${color}`}
-                accessibilityState={{ selected: selectedText.color === color }} onPress={() => updateText(selectedText.id, { color })}
-                style={[styles.colorDot, styles.glassColorDot, { backgroundColor: color }, selectedText.color === color && styles.glassColorDotSelected]} />
-            ))}
-          </ScrollView>
-        </View>
+        <TextEditor
+          key={selectedText.id}
+          item={selectedText}
+          screenWidth={screenWidth}
+          screenHeight={screenHeight}
+          topInset={insetTop}
+          keyboardLift={keyboardLift}
+          onChangeText={(value) => {
+            const text = limitTextEdit(selectedText.text, value, storyMode ? STORY_TEXT_LIMIT : 120);
+            const center = storyMode && characterCount(text) > 120 && characterCount(selectedText.text) <= 120;
+            updateText(selectedText.id, { text, ...(center ? { x: 0.5, y: 0.5, rotation: 0 } : {}) });
+          }}
+          onUpdate={(patch) => updateText(selectedText.id, patch)}
+          onAnimationChange={(animation) => setTextAnimation(selectedText.id, animation)}
+          onDone={closeTextStyles}
+        />
       ) : null}
 
       {storyFooterVisible ? (
@@ -4498,6 +4486,40 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               onPress={undoDeleteOverlay}
               style={styles.undoToastButton}>
               <Text style={styles.undoToastAction}>Undo</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Long-press menu: one Delete action for a text or sticker overlay. */}
+      {longPressOverlay ? (
+        <View pointerEvents="box-none" style={styles.overlayMenuBackdrop}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close overlay menu"
+            onPress={() => setLongPressOverlay(null)}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.overlayMenu}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Delete overlay"
+              onPress={() => {
+                const target = longPressOverlay;
+                setLongPressOverlay(null);
+                if (editingTextId === target.id) setEditingTextId(null);
+                deleteOverlay(target.kind, target.id);
+              }}
+              style={styles.overlayMenuButton}>
+              <Text style={styles.overlayMenuDelete}>Delete</Text>
+            </Pressable>
+            <View style={styles.overlayMenuDivider} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel"
+              onPress={() => setLongPressOverlay(null)}
+              style={styles.overlayMenuButton}>
+              <Text style={styles.overlayMenuCancel}>Cancel</Text>
             </Pressable>
           </View>
         </View>
@@ -4940,6 +4962,12 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     progressRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: TOUCH },
     captureLayer: { position: 'absolute', left: 0, top: 0, width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT, backgroundColor: 'transparent' },
     photoCaptureLayer: { position: 'absolute', left: 0, top: 0 },
+    overlayMenuBackdrop: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: inset.bottom + 150, zIndex: 80, elevation: 80 },
+    overlayMenu: { minWidth: 190, borderRadius: 16, backgroundColor: '#FFFFFF', paddingVertical: 4, elevation: 16, shadowColor: '#000000', shadowOpacity: 0.3, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
+    overlayMenuButton: { minHeight: 50, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 },
+    overlayMenuDelete: { color: '#FF2D55', fontSize: 17, fontWeight: '800' },
+    overlayMenuCancel: { color: '#111111', fontSize: 17, fontWeight: '600' },
+    overlayMenuDivider: { height: StyleSheet.hairlineWidth, backgroundColor: '#E5E5E5', marginHorizontal: 16 },
     trashZone: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: inset.bottom + 24 },
     trashTarget: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 56, paddingHorizontal: 20, borderRadius: radius.pill, backgroundColor: 'rgba(17,24,39,0.9)', borderWidth: 2, borderColor: SOLID_WHITE, elevation: 8 },
     trashTargetActive: { backgroundColor: colors.danger, borderColor: SOLID_WHITE, transform: [{ scale: 1.18 }] },

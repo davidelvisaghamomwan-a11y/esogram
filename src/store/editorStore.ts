@@ -116,7 +116,7 @@ export function sourceAtTimeline(
   return { index, source: clip.start + Math.max(0, time - start) * effectiveClipSpeed(clip, speed) };
 }
 
-export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background' | 'align' | 'appearance'>;
+export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'appearance'>;
 
 export type OverlayTransformPatch = { x?: number; y?: number; scale?: number; rotation?: number };
 
@@ -618,7 +618,11 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     set({
       texts: [
         ...state.texts,
-        { id, ...input, x: 0.5, y: 0.5, z: topOverlayZ(state.texts, state.stickers) + 1, start, end, animation: 'None' },
+        {
+          id, ...input,
+          backgroundStyle: input.backgroundStyle ?? (input.background ? 'translucent' : 'none'),
+          x: 0.5, y: 0.5, z: topOverlayZ(state.texts, state.stickers) + 1, start, end, animation: 'None',
+        },
       ],
     });
     return id;

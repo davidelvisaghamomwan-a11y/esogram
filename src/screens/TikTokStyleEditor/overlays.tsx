@@ -16,8 +16,10 @@
  * text stays sharp.
  */
 import { characterCount } from '@/lib/textLimits';
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  Animated as RNAnimated,
+  Easing as RNEasing,
   Image,
   Platform,
   Pressable,
@@ -76,6 +78,40 @@ export function fontStyle(font: TextFont): TextStyle {
   return { fontWeight: '600' };
 }
 
+/** The stored background state. Older drafts only have the boolean field. */
+export function textBackgroundMode(item: Pick<TextOverlay, 'background' | 'backgroundStyle'>): 'none' | 'solid' | 'translucent' {
+  return item.backgroundStyle ?? (item.background ? 'translucent' : 'none');
+}
+
+function parseHexColor(color: string): [number, number, number] | null {
+  const value = color.trim().replace('#', '');
+  if (value.length === 3) {
+    return [parseInt(value[0] + value[0], 16), parseInt(value[1] + value[1], 16), parseInt(value[2] + value[2], 16)];
+  }
+  if (value.length === 6) {
+    return [parseInt(value.slice(0, 2), 16), parseInt(value.slice(2, 4), 16), parseInt(value.slice(4, 6), 16)];
+  }
+  return null;
+}
+
+/** Black or white ink, whichever reads clearly on the chosen background colour. */
+export function contrastInk(color: string): string {
+  const rgb = parseHexColor(color);
+  if (!rgb) return '#FFFFFF';
+  const [r, g, b] = rgb.map((channel) => {
+    const value = channel / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.4 ? '#111111' : '#FFFFFF';
+}
+
+function colorWithAlpha(color: string, alpha: number): string {
+  const rgb = parseHexColor(color);
+  if (!rgb) return color;
+  return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha})`;
+}
+
 /**
  * Text style for a frame of the given width. The committed scale is baked into
  * the font and padding size (not a GPU transform), so the text renders sharp at
@@ -96,19 +132,33 @@ export function textOverlayStyle(item: TextOverlay, frameWidth = OVERLAY_BASE_WI
     };
     while (size > 0.001 && lineCount(TEXT_BASE_SIZE * size) * TEXT_BASE_SIZE * size * 1.35 > maxHeight) size *= 0.88;
   }
+  const backgroundMode = textBackgroundMode(item);
+  const hasBackground = backgroundMode !== 'none';
+  const ink = hasBackground ? contrastInk(item.color) : item.color;
+  const glow = item.appearance === 'glow' || item.animation === 'Glow';
   return {
-    color: item.color,
+    color: ink,
     fontSize: TEXT_BASE_SIZE * size,
     textAlign: item.align ?? 'center',
     ...(frameHeight && characterCount(item.text) > 120 ? { width: frameWidth * 0.8 } : {}),
     ...fontStyle(item.font),
-    ...(item.background
-      ? { backgroundColor: 'rgba(0,0,0,0.62)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, overflow: 'hidden' }
+    ...(hasBackground
+      ? {
+          backgroundColor: colorWithAlpha(item.color, backgroundMode === 'solid' ? 1 : 0.72),
+          paddingHorizontal: 10,
+          paddingVertical: 4,
+          borderRadius: 8,
+          overflow: 'hidden',
+        }
       : { textShadowColor: 'rgba(0,0,0,0.85)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 }),
-    ...(item.appearance === 'glow'
-      ? { textShadowColor: item.color, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 8 }
+    ...(glow
+      ? {
+          textShadowColor: hasBackground ? ink : item.color,
+          textShadowOffset: { width: 0, height: 0 },
+          textShadowRadius: hasBackground ? 2 : 10,
+        }
       : item.appearance === 'outline'
-        ? { textShadowColor: item.color === '#000000' ? '#FFFFFF' : '#000000', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 1 }
+        ? { textShadowColor: ink === '#000000' ? '#FFFFFF' : '#000000', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 1 }
         : {}),
   };
 }
@@ -154,16 +204,87 @@ export function TextOverlayNode({
   selected,
   frameWidth = OVERLAY_BASE_WIDTH,
   frameHeight,
+  playAnimation = false,
 }: {
   item: TextOverlay;
   selected?: boolean;
   frameWidth?: number;
   frameHeight?: number;
+  /** Live preview only: animate the text. Captures omit this so exports keep the final frame. */
+  playAnimation?: boolean;
 }) {
+  const fullText = item.text || 'Text';
+  const [shown, setShown] = useState(fullText);
+  const fade = useRef(new RNAnimated.Value(1)).current;
+  const bounce = useRef(new RNAnimated.Value(0)).current;
+  const pulse = useRef(new RNAnimated.Value(1)).current;
+
+  useEffect(() => {
+    fade.stopAnimation();
+    bounce.stopAnimation();
+    pulse.stopAnimation();
+    fade.setValue(1);
+    bounce.setValue(0);
+    pulse.setValue(1);
+    if (!playAnimation) {
+      setShown(fullText);
+      return;
+    }
+    if (item.animation === 'Fade') {
+      fade.setValue(0);
+      const loop = RNAnimated.loop(
+        RNAnimated.sequence([
+          RNAnimated.timing(fade, { toValue: 1, duration: 650, easing: RNEasing.out(RNEasing.quad), useNativeDriver: true }),
+          RNAnimated.delay(700),
+        ])
+      );
+      loop.start();
+      return () => loop.stop();
+    }
+    if (item.animation === 'Bounce') {
+      const loop = RNAnimated.loop(
+        RNAnimated.sequence([
+          RNAnimated.timing(bounce, { toValue: -10, duration: 260, easing: RNEasing.out(RNEasing.quad), useNativeDriver: true }),
+          RNAnimated.timing(bounce, { toValue: 0, duration: 340, easing: RNEasing.in(RNEasing.quad), useNativeDriver: true }),
+          RNAnimated.delay(450),
+        ])
+      );
+      loop.start();
+      return () => loop.stop();
+    }
+    if (item.animation === 'Glow') {
+      const loop = RNAnimated.loop(
+        RNAnimated.sequence([
+          RNAnimated.timing(pulse, { toValue: 0.7, duration: 600, easing: RNEasing.inOut(RNEasing.quad), useNativeDriver: true }),
+          RNAnimated.timing(pulse, { toValue: 1, duration: 600, easing: RNEasing.inOut(RNEasing.quad), useNativeDriver: true }),
+        ])
+      );
+      loop.start();
+      return () => loop.stop();
+    }
+    if (item.animation === 'Typewriter') {
+      let index = 0;
+      setShown('');
+      const timer = setInterval(() => {
+        index = (index + 1) % (fullText.length + 9);
+        setShown(fullText.slice(0, Math.min(fullText.length, index)));
+      }, 85);
+      return () => clearInterval(timer);
+    }
+    setShown(fullText);
+  }, [playAnimation, item.animation, fullText, fade, bounce, pulse]);
+
+  const animatedStyle = {
+    opacity: item.animation === 'Fade' ? fade : item.animation === 'Glow' ? pulse : 1,
+    transform: [{ translateY: item.animation === 'Bounce' ? bounce : 0 }],
+  };
+
   return (
-    <Text style={[textOverlayStyle(item, frameWidth, frameHeight), selected ? styles.selected : null]}>
-      {item.text || 'Text'}
-    </Text>
+    <RNAnimated.View style={[styles.textAnimated, playAnimation ? animatedStyle : null]}>
+      <Text style={[textOverlayStyle(item, frameWidth, frameHeight), selected ? styles.selected : null]}>
+        {playAnimation && item.animation === 'Typewriter' ? shown : fullText}
+      </Text>
+    </RNAnimated.View>
   );
 }
 
@@ -269,6 +390,8 @@ export type DraggableOverlayProps = Transform & {
   onDelete?: () => void;
   /** Called when the small X button on a selected overlay is pressed. */
   onDeletePress?: () => void;
+  /** Called on a long press, so the editor can offer Delete. */
+  onLongPress?: () => void;
   onDragChange: (dragging: boolean) => void;
   /** Called when the dragged finger enters or leaves the trash target. */
   onTrashHoverChange?: (over: boolean) => void;
@@ -311,6 +434,7 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
   const gestureCount = useSharedValue(0);
   const panStarted = useSharedValue(false);
   const multiTouch = useSharedValue(false);
+  const longPressTriggered = useSharedValue(false);
 
   // JS-thread bridges. They read the latest props through propsRef so the
   // gesture objects stay stable while the component re-renders.
@@ -327,6 +451,10 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
 
   const selectTap = useCallback(() => {
     propsRef.current.onSelect();
+  }, []);
+
+  const handleLongPress = useCallback(() => {
+    propsRef.current.onLongPress?.();
   }, []);
 
   const setGestureActiveJS = useCallback((active: boolean) => {
@@ -465,12 +593,28 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
       .maxDuration(450)
       .maxDistance(12)
       .onEnd((_event, success) => {
-        if (success && !panStarted.value && !multiTouch.value) {
+        if (success && !panStarted.value && !multiTouch.value && !longPressTriggered.value) {
           runOnJS(selectTap)();
         }
       });
 
-    return Gesture.Simultaneous(pan, pinchGesture, rotation, tap);
+    const longPress = Gesture.LongPress()
+      .enabled(!disabled)
+      .minDuration(500)
+      .maxDistance(14)
+      .onBegin(() => {
+        longPressTriggered.value = false;
+      })
+      .onStart(() => {
+        longPressTriggered.value = true;
+        runOnJS(activateOnly)();
+        runOnJS(handleLongPress)();
+      })
+      .onFinalize(() => {
+        longPressTriggered.value = false;
+      });
+
+    return Gesture.Simultaneous(pan, pinchGesture, rotation, tap, longPress);
   }, [
     disabled,
     baseScale,
@@ -488,10 +632,12 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
     gestureCount,
     panStarted,
     multiTouch,
+    longPressTriggered,
     gestureActiveShared,
     activateDrag,
     activateOnly,
     selectTap,
+    handleLongPress,
     setGestureActiveJS,
     setTrashHoverJS,
     finish,
@@ -568,6 +714,7 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
 
 const styles = StyleSheet.create({
   placement: { position: 'absolute', alignItems: 'center', maxWidth: '86%' },
+  textAnimated: { alignItems: 'center' },
   sticker: { alignItems: 'center', justifyContent: 'center' },
   selected: { borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 8 },
   deleteButton: {
