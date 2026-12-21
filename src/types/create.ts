@@ -178,7 +178,8 @@ export type FilterName =
   | 'Bright' | 'Sunset' | 'Clean' | 'Crush' | 'Vivid' | 'HD' | 'Twilight' | 'Solo'
   | 'Vibrant' | 'Cloudy' | 'Dusk' | 'Midnight' | 'Fog'
   | 'Fresh' | 'Cheese' | 'Sea Salt' | 'Berry'
-  | 'Cafes' | 'Mocha' | 'Afternoon' | 'Vintage' | 'Sakura' | 'Cool' | 'Fade' | 'Enhance';
+  | 'Cafes' | 'Mocha' | 'Afternoon' | 'Vintage' | 'Sakura' | 'Cool' | 'Fade' | 'Enhance'
+  | 'Vacation' | 'California' | 'Kodak' | 'Cinefilm' | 'Fuji' | '1940s' | 'Stormy' | 'Teal';
 
 export type EffectName = 'Normal' | '4K' | '8K' | 'Blur' | 'Zoom' | 'Shake' | 'Glitch';
 
