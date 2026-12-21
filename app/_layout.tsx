@@ -56,6 +56,8 @@ import { auth } from "@/lib/firebase";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import { observeStartupSession, startupSplashPolicy, type StartupSession } from "@/lib/startupSplash";
+import { cancelBackgroundSync } from "@/lib/backgroundContentSync";
+import { markResumeActive, markResumeBackground, markResumeFrame } from "@/lib/resumeTiming";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
@@ -522,30 +524,48 @@ function RootNavigator() {
   const opacity = useRef(new Animated.Value(1)).current;
   const nativeSplashHidden = useRef(false);
 
-  // Reconnect immediately while the OS keeps the JS process alive; scheduled
-  // OS work is the fallback when there is no process to receive this event.
+  // Foreground reconnects must not start a background media download. The OS
+  // background task owns that work; a reconnect while another app is open can
+  // still warm the cache.
   useEffect(() => {
     if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
     let wasOffline = false;
     return NetInfo.addEventListener((state) => {
       const online = state.isConnected === true && state.isInternetReachable !== false;
-      if (online && wasOffline) {
+      if (online && wasOffline && AppState.currentState !== 'active') {
         void import('@/lib/backgroundContentSync').then(({ syncBackgroundContent }) => syncBackgroundContent()).catch(() => {});
       }
       wasOffline = !online;
     });
   }, []);
 
-  // Sync when the app goes to the background, so closing it starts the refresh
-  // at once instead of waiting only for the next scheduled OS job.
+  // Resume: stop any background sync that would compete with the first frame,
+  // measure time to the first painted frame, and let screens schedule their own
+  // deferred refresh after the UI is visible.
   useEffect(() => {
     if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
+    let frame: number | null = null;
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'background') {
-        void import('@/lib/backgroundContentSync').then(({ syncBackgroundContent }) => syncBackgroundContent()).catch(() => {});
+        markResumeBackground();
+        cancelBackgroundSync();
+        return;
       }
+      if (state !== 'active') return;
+      markResumeActive();
+      cancelBackgroundSync();
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          frame = null;
+          markResumeFrame();
+        });
+      });
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
   }, []);
 
   const brandFontReady = useBrandFont();

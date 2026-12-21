@@ -275,12 +275,18 @@ export function PostVideoPlayer({
    */
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') return;
-      player.pause();
-      audioPlayer.pause();
+      if (state === 'background' || state === 'inactive') {
+        try { player.pause(); audioPlayer.pause(); } catch { /* Player already released. */ }
+        return;
+      }
+      if (state !== 'active' || !active || failed || (!autoplay && !startedByUser)) return;
+      try {
+        if (!player.playing) player.play();
+        if (audioReady && !audioPlayer.playing) audioPlayer.play();
+      } catch { /* The player may still be preparing after resume. */ }
     });
     return () => subscription.remove();
-  }, [audioPlayer, player]);
+  }, [active, audioPlayer, audioReady, autoplay, failed, player, startedByUser]);
 
   // Stop the outgoing media before the next card starts or Expo releases it.
   useLayoutEffect(() => {

@@ -12,6 +12,8 @@ import { startTagMessaging } from '@/lib/tagMessaging';
 import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { routeForPushData } from '@/utils/notificationDeepLink';
+import { RESUME_DEFER_MS, RESUME_MIN_REFRESH_GAP_MS, RESUME_PUSH_REREGISTER_MS, shouldRunResumeWork } from '@/lib/resumeOptimizer';
+import { markResumePhase } from '@/lib/resumeTiming';
 
 type PushData = Record<string, unknown>;
 
@@ -28,7 +30,9 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
     const instance = auth;
     let active = true;
     let activeOwner: string | null = null;
-    let lastCheck = 0;
+    let lastRefreshAt = 0;
+    let lastRegisterAt = 0;
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
     let inFlight = false;
     let retryAfter = false;
     let needsPermissionPrompt = false;
@@ -57,6 +61,10 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
       }
     };
 
+    const clearResumeTimer = () => {
+      if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
+    };
+
     registerOnEntry.current = () => { void register(); };
 
     const stopAuth = onAuthStateChanged(instance, (user) => {
@@ -71,7 +79,8 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
       }
       if (!user) return;
       needsPermissionPrompt = true;
-      lastCheck = Date.now();
+      lastRefreshAt = Date.now();
+      lastRegisterAt = Date.now();
       void register();
       refresh();
       // Register the background sync job for every signed-in user, even before
@@ -104,14 +113,31 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
     }).catch(() => {});
 
     const state = AppState.addEventListener('change', (next) => {
+      if (next === 'background') {
+        clearResumeTimer();
+        return;
+      }
       if (next !== 'active') return;
-      refresh();
-      if (Date.now() - lastCheck < 1500) return;
-      lastCheck = Date.now();
-      void register();
+      clearResumeTimer();
+      // Let the first frame paint before any network, token or push work.
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        if (!active || AppState.currentState !== 'active' || !activeOwner || instance.currentUser?.uid !== activeOwner) return;
+        const now = Date.now();
+        if (shouldRunResumeWork(lastRefreshAt, now, RESUME_MIN_REFRESH_GAP_MS)) {
+          lastRefreshAt = now;
+          markResumePhase('pushRefreshStart');
+          refresh();
+        }
+        if (shouldRunResumeWork(lastRegisterAt, now, RESUME_PUSH_REREGISTER_MS)) {
+          lastRegisterAt = now;
+          void register();
+        }
+      }, RESUME_DEFER_MS);
     });
     return () => {
       active = false;
+      clearResumeTimer();
       registerOnEntry.current = null;
       stopAuth();
       stopFcm();

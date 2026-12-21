@@ -58,9 +58,12 @@ const extensions: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4',
 };
 
-async function download(url: string, token: string, maxBytes: number, isVideo: boolean, owner: string) {
+async function download(url: string, token: string, maxBytes: number, isVideo: boolean, owner: string, externalSignal?: AbortSignal) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4500);
+  const abortFromCaller = () => controller.abort();
+  externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
+  if (externalSignal?.aborted) controller.abort();
   let file: File | undefined;
   let saved = false;
   try {
@@ -86,6 +89,7 @@ async function download(url: string, token: string, maxBytes: number, isVideo: b
     let written = 0;
     try {
       while (true) {
+        if (controller.signal.aborted) return null;
         const { value, done } = await reader.read();
         if (done) break;
         written += value.length;
@@ -102,6 +106,7 @@ async function download(url: string, token: string, maxBytes: number, isVideo: b
   } catch { return null; }
   finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', abortFromCaller);
     if (!saved && file?.exists) file.delete();
   }
 }
@@ -217,15 +222,27 @@ async function showBackgroundNotifications(
 }
 
 let running: Promise<void> | null = null;
+let activeController: AbortController | null = null;
+
+/** Stop background media sync as soon as the app returns to the foreground. */
+export function cancelBackgroundSync() {
+  activeController?.abort();
+  activeController = null;
+}
 
 async function runSync() {
   const end = Date.now() + 24_000;
   if (!nativeSync() || !API_BASE_URL || !await allowance()) return;
+  const controller = new AbortController();
+  activeController = controller;
+  const cancelled = () => controller.signal.aborted;
+  try {
   await within(auth?.authStateReady() ?? Promise.resolve(), 3500);
+  if (cancelled()) return;
   const owner = await backgroundSessionOwner();
   if (!owner) return;
   const token = await within(loadSession(), 3500);
-  if (!token || await backgroundSessionOwner() !== owner) return;
+  if (cancelled() || !token || await backgroundSessionOwner() !== owner) return;
 
   const previous = await readBackgroundContent();
   const cache: BackgroundContent = previous?.owner === owner ? previous : { owner };
@@ -236,13 +253,13 @@ async function runSync() {
     within(fetchThreads(10), 7500), within(fetchNotificationPage(1), 7500),
     within(apiRequest<{ user?: { avatar_url?: string } }>('/api/me', undefined, 6500, false, true), 7500),
   ]), 8000) ?? [];
-  if (await backgroundSessionOwner() !== owner || !await allowance()) return;
+  if (cancelled() || await backgroundSessionOwner() !== owner || !await allowance()) return;
 
   if (home?.source === 'd1' && !home.error) cache.home = timed({ ...home, posts: home.posts.slice(0, 10).map(post => ({ ...post, comments: post.comments.slice(0, 3) })), stories: home.stories.slice(0, 10) });
   if (stories) cache.stories = timed(firstAuthors(stories));
   if (reels) cache.reels = timed(reels.slice(0, 5));
   if (notices) cache.notifications = timed(notices.slice(0, 30));
-  if (notices) await showBackgroundNotifications(notices, previous, owner);
+  if (notices && !cancelled()) await showBackgroundNotifications(notices, previous, owner);
   if (typeof profile?.user?.avatar_url === 'string') cache.profileAvatar = timed(profile.user.avatar_url);
   if (threads) {
     cache.threads = timed(threads.slice(0, 10));
@@ -259,7 +276,7 @@ async function runSync() {
     const section = cache[key];
     if (section && !usableAge(section.savedAt)) delete cache[key];
   }
-  if (!await allowance()) return;
+  if (cancelled() || !await allowance()) return;
   const dir = syncMediaDirectory();
   dir.create({ idempotent: true, intermediates: true });
   const media = cache.media ??= {};
@@ -305,20 +322,26 @@ async function runSync() {
     }
     delete media[url];
   }
+  if (cancelled()) return;
   await writeBackgroundContent(cache);
   // Give first-screen photos priority over videos.
   for (const [url, isVideo] of [...candidates].sort((a, b) => Number(a[1]) - Number(b[1]))) {
-    if (Date.now() > end || await backgroundSessionOwner() !== owner) break;
+    if (cancelled() || Date.now() > end || await backgroundSessionOwner() !== owner) break;
     if (media[url] && new File(dir, media[url].name).exists) continue;
     const allowed = await allowance();
     if (!allowed) break;
     const limit = Math.min(CACHE_MAX_BYTES - SNAPSHOT_MAX_BYTES - used, isVideo ? allowed.videoBytes : allowed.imageBytes);
     if (limit <= 0) break;
-    const result = await download(url, token, limit, isVideo, owner);
+    const result = await download(url, token, limit, isVideo, owner, controller.signal);
+    if (cancelled()) return;
     if (!result) continue;
     used += result.size;
     media[url] = { name: result.name, savedAt: result.savedAt };
+    if (cancelled()) return;
     await writeBackgroundContent(cache);
+  }
+  } finally {
+    if (activeController === controller) activeController = null;
   }
 }
 

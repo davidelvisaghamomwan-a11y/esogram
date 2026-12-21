@@ -71,6 +71,7 @@ import { mergeHomeCharacterPosts } from '@/lib/homeCharacterFeed';
 import { nextFeedImageUris, nextFeedVideoToPrepare } from '@/lib/media/feedPlayback';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { shouldRefreshHomeAfterBackground } from '@/lib/homeRefreshPolicy';
+import { RESUME_DEFER_MS } from '@/lib/resumeOptimizer';
 import { useFeedStore } from '@/store/feedStore';
 import { useStaffStore } from '@/store/staffStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
@@ -316,6 +317,7 @@ const Home = () => {
   const coldStartRefresh = useRef(true);
   const resumeRefreshDue = useRef(false);
   const backgroundedAt = useRef(null);
+  const resumeRefreshTimer = useRef(null);
   const homeFocused = useRef(false);
   const feedViewReadyRef = useRef(feedViewReady);
   feedViewReadyRef.current = feedViewReady;
@@ -490,12 +492,12 @@ const Home = () => {
     }
   }, [feedView, hiddenPostIds, me, suggestionOwnerId, scrollHomeToTop, showNote]);
 
-  // Refresh every Home section after a 60+ second background pause. The main
-  // focus effect below reloads AI posts itself when Home regains focus.
-  const refreshHomeSections = useCallback((includeAi) => {
-    scrollHomeToTop();
+  // Refresh Home sections in place after a long background pause. The loaded
+  // feed and scroll position stay visible while fresh data arrives.
+  const refreshHomeSections = useCallback((includeAi, forceLatest = false) => {
+    if (forceLatest) scrollHomeToTop();
     setSuggestedRefresh((value) => value + 1);
-    void loadFirstPage({ forceLatest: true });
+    void loadFirstPage(forceLatest ? { forceLatest: true } : undefined);
     if (includeAi) void loadAiFirstPage();
     void useSuggestedStore.getState().refreshSuggested(true).catch(() => {});
     void useReelsStore.getState().refresh().catch(() => {});
@@ -544,17 +546,27 @@ const Home = () => {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'background' && previous !== 'background') {
         backgroundedAt.current = Date.now();
+        if (resumeRefreshTimer.current) { clearTimeout(resumeRefreshTimer.current); resumeRefreshTimer.current = null; }
       } else if (state === 'active' && previous !== 'active') {
         const since = backgroundedAt.current;
         backgroundedAt.current = null;
         if (shouldRefreshHomeAfterBackground(since, Date.now())) {
-          if (homeFocused.current && feedViewReadyRef.current) refreshHomeOnResume.current();
-          else resumeRefreshDue.current = true;
+          if (homeFocused.current && feedViewReadyRef.current) {
+            // Paint the existing feed and scroll position first; refresh after.
+            if (resumeRefreshTimer.current) clearTimeout(resumeRefreshTimer.current);
+            resumeRefreshTimer.current = setTimeout(() => {
+              resumeRefreshTimer.current = null;
+              if (AppState.currentState === 'active') refreshHomeOnResume.current();
+            }, RESUME_DEFER_MS);
+          } else resumeRefreshDue.current = true;
         }
       }
       previous = state;
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+      if (resumeRefreshTimer.current) { clearTimeout(resumeRefreshTimer.current); resumeRefreshTimer.current = null; }
+    };
   }, []);
 
   // Android uses the scheduled refresh and its Data and storage toggle.

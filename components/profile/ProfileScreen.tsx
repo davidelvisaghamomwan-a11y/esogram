@@ -34,6 +34,7 @@ import { ApiError, apiRequest, deletePost, fetchPostById } from '@/lib/api';
 import { loadProfileReels } from '@/lib/media/profileReels';
 import { refreshOwnBio } from '@/lib/profileBio';
 import { PROFILE_PREFETCH_THRESHOLD_PX } from '@/lib/profileFast';
+import { RESUME_DEFER_MS } from '@/lib/resumeOptimizer';
 import {
   PROFILE_GRID_LIMIT,
   PROFILE_STALE_MS,
@@ -416,10 +417,20 @@ export function ProfileScreen() {
   );
 
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') retryFailedProfile();
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (state !== 'active') return;
+      // Only a failed query retries, and only after the visible profile paints.
+      timer = setTimeout(() => {
+        timer = null;
+        if (AppState.currentState === 'active') retryFailedProfile();
+      }, RESUME_DEFER_MS);
     });
-    return () => subscription.remove();
+    return () => {
+      if (timer) clearTimeout(timer);
+      subscription.remove();
+    };
   }, [retryFailedProfile]);
 
   useFocusEffect(

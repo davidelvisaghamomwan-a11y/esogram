@@ -242,13 +242,14 @@ export function ReelVideo({
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
       if (next !== 'active') {
-        player.pause();
-        if (musicUrl) audioPlayer.pause();
+        try { player.pause(); if (musicUrl) audioPlayer.pause(); } catch { /* Player released. */ }
         return;
       }
       if (playingActive) {
-        player.play();
-        if (musicUrl) audioPlayer.play();
+        try {
+          if (!player.playing) player.play();
+          if (musicUrl && !audioPlayer.playing) audioPlayer.play();
+        } catch { /* The player may still be preparing after resume. */ }
       }
     });
     return () => subscription.remove();
