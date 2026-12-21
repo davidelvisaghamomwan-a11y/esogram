@@ -39,7 +39,7 @@ export type FilterPresetDef = {
 export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: 'Normal', label: 'None', tint: 'transparent', opacity: 0, brightness: 1, contrast: 1, saturation: 1, warmth: 0, fade: 0 },
   { name: 'Clarendon', label: 'Pure', tint: '#DCEBFF', opacity: 0.28, brightness: 1.1, contrast: 1.12, saturation: 1.15, warmth: 4, fade: 0, tab: 'Landscape' },
-  { name: 'Juno', label: 'Sunrise', tint: '#FF8A2B', opacity: 0.42, brightness: 1.06, contrast: 1.15, saturation: 1.55, warmth: 30, fade: 0, tab: 'Portrait' },
+  { name: 'Juno', label: 'Sunrise', tint: '#FF7C6E', opacity: 0.42, brightness: 1.1, contrast: 1.1, saturation: 1.35, warmth: 30, fade: 4, tab: 'Portrait' },
   { name: 'Lark', label: 'Hawaii', tint: '#3FD0B8', opacity: 0.4, brightness: 1.12, contrast: 1.12, saturation: 1.3, warmth: 8, fade: 0, tab: 'Landscape' },
   { name: 'Moon', label: 'Mirage', tint: '#9A8CFF', opacity: 0.42, brightness: 1.05, contrast: 1.15, saturation: 1.2, warmth: -15, fade: 0, tab: 'Vibe' },
   { name: 'Gingham', label: 'Bookstore', tint: '#FFD28A', opacity: 0.4, brightness: 1.08, contrast: 1.1, saturation: 1.15, warmth: 18, fade: 0, tab: 'Portrait' },
@@ -58,6 +58,11 @@ export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: 'HD', label: 'HD', tint: '#123A8C', opacity: 0.4, brightness: 0.92, contrast: 1.4, saturation: 1.3, warmth: -16, fade: 0, tab: 'Portrait' },
   { name: 'Twilight', label: 'Twilight', tint: '#6B3FA0', opacity: 0.44, brightness: 0.88, contrast: 1.15, saturation: 1.15, warmth: 0, fade: 0, tab: 'Portrait' },
   { name: 'Solo', label: 'Solo', tint: '#8A8A8A', opacity: 0.25, brightness: 1.02, contrast: 1.08, saturation: 0.25, warmth: 0, fade: 0, tab: 'Portrait' },
+  { name: 'Vibrant', label: 'Vibrant', tint: '#0B5BFF', opacity: 0.48, brightness: 1.02, contrast: 1.25, saturation: 1.85, warmth: -15, fade: 0, tab: 'Landscape' },
+  { name: 'Cloudy', label: 'Cloudy', tint: '#8FA6B8', opacity: 0.38, brightness: 1.02, contrast: 0.92, saturation: 0.55, warmth: -8, fade: 8, tab: 'Landscape' },
+  { name: 'Dusk', label: 'Dusk', tint: '#0E7A6B', opacity: 0.42, brightness: 0.9, contrast: 1.2, saturation: 1.25, warmth: -5, fade: 0, tab: 'Landscape' },
+  { name: 'Midnight', label: 'Midnight', tint: '#0B2A6B', opacity: 0.5, brightness: 0.82, contrast: 1.3, saturation: 1.35, warmth: -22, fade: 0, tab: 'Landscape' },
+  { name: 'Fog', label: 'Fog', tint: '#D9E2E8', opacity: 0.34, brightness: 1.12, contrast: 0.85, saturation: 0.65, warmth: -4, fade: 18, tab: 'Landscape' },
 ];
 
 /** The filter row groups, in order. A vertical line follows each group. */
@@ -70,7 +75,7 @@ export const FILTER_SECTIONS: { tab: FilterTab | 'Trending'; names: FilterName[]
     tab: 'Portrait',
     names: ['Clarendon', 'Bright', 'Valencia', 'Sunset', 'Clean', 'Crush', 'Vivid', 'HD', 'Twilight', 'Solo'],
   },
-  { tab: 'Landscape', names: ['Clarendon', 'Lark', 'Saudade', 'Oslo'] },
+  { tab: 'Landscape', names: ['Juno', 'Vibrant', 'Cloudy', 'Dusk', 'Midnight', 'Fog'] },
   { tab: 'Food', names: ['Valencia', 'Los Angeles'] },
   { tab: 'Vibe', names: ['Moon', 'Borogodó'] },
 ];

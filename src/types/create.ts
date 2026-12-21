@@ -175,7 +175,8 @@ export type FilterName =
   | 'Los Angeles'
   | 'Oslo'
   | 'Clarendon' | 'Juno' | 'Lark' | 'Moon' | 'Gingham' | 'Valencia'
-  | 'Bright' | 'Sunset' | 'Clean' | 'Crush' | 'Vivid' | 'HD' | 'Twilight' | 'Solo';
+  | 'Bright' | 'Sunset' | 'Clean' | 'Crush' | 'Vivid' | 'HD' | 'Twilight' | 'Solo'
+  | 'Vibrant' | 'Cloudy' | 'Dusk' | 'Midnight' | 'Fog';
 
 export type EffectName = 'Normal' | '4K' | '8K' | 'Blur' | 'Zoom' | 'Shake' | 'Glitch';
 
