@@ -1,0 +1,88 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+
+const read = (path) => fs.readFileSync(path, 'utf8');
+const slice = (source, start, end) => {
+  const from = source.indexOf(start);
+  const to = source.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, `Missing block: ${start}`);
+  return source.slice(from, to);
+};
+
+const editor = read('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx');
+const worker = read('worker/src/index.js');
+
+/* Preview fills the top ~45% and the white sheet fills the bottom ~55%. */
+assert.match(editor, /const musicPreviewHeight = Math\.round\(screenHeight \* 0\.45\);/, 'preview is 45% of the screen');
+assert.match(editor, /const musicSheetHeight = Math\.max\(0, screenHeight - musicPreviewHeight\);/, 'sheet fills the rest');
+assert.match(editor, /const previewFrameWidth = soundOpen \? screenWidth : videoFrameWidth;/, 'video preview uses full width when the sheet is open');
+assert.match(editor, /const previewFrameHeight = soundOpen \? musicPreviewHeight : videoFrameHeight;/, 'video preview uses the 45% height');
+assert.match(editor, /soundOpen\s*\?\s*\{ top: 0, bottom: musicSheetHeight, justifyContent: 'flex-start', backgroundColor: '#000000' \}/, 'video stage moves to the top edge-to-edge');
+assert.match(editor, /style=\{\[styles\.photoStage, soundOpen && \{ flex: 0, width: '100%', height: musicPreviewHeight \}\]\}/, 'photo preview fills the top edge-to-edge');
+assert.match(editor, /musicSheet: \{ backgroundColor: SOLID_WHITE, borderTopLeftRadius: 24, borderTopRightRadius: 24,/, 'sheet is white with rounded top corners');
+assert.match(editor, /musicHandle: \{ alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#C7C7CC'/, 'small grey drag handle');
+assert.match(editor, /const musicSheetPan = useMemo\([\s\S]*?PanResponder\.create\([\s\S]*?closeSounds\(\)/, 'dragging down closes the sheet');
+
+/* Tabs use black active text, a black underline and a black search icon. */
+assert.match(editor, /musicTabLabel: \{ color: '#8A8A8A', fontSize: 17, fontWeight: '500' \}/, 'inactive tabs are grey');
+assert.match(editor, /musicTabLabelActive: \{ color: SOLID_BLACK, fontWeight: '800' \}/, 'active tab is bold black');
+assert.match(editor, /musicTabUnderline: \{[^}]*backgroundColor: SOLID_BLACK \}/, 'underline is black');
+assert.ok(!editor.includes("musicTabUnderline: { position: 'absolute', bottom: 4, height: 3, width: '100%', borderRadius: 2, backgroundColor: '#428BFF' }"), 'blue underline is gone');
+assert.match(editor, /<Ionicons name=\{searchOpen \? 'close' : 'search'\} size=\{25\} color=\{SOLID_BLACK\} \/>/, 'search icon is black');
+
+/* Rows: real artwork with light fallback, title, post count, duration, bookmark, divider. */
+assert.match(editor, /function MusicArtwork\(/, 'rows use the artwork component');
+assert.match(editor, /musicArtworkFallback: \{[^}]*backgroundColor: '#FFE8EE'/, 'fallback artwork is light, not dark');
+assert.ok(!/musicArtwork: \{[^}]*backgroundColor: '#263247'/.test(editor), 'no dark song artwork fallback remains');
+assert.match(editor, /musicTitle: \{ color: SOLID_BLACK, flexShrink: 1, fontSize: 16, fontWeight: '600' \}/, 'title is black semibold');
+assert.match(editor, /musicTitleActive: \{ color: EDITOR_PINK \}/, 'active title is red/pink');
+assert.match(editor, /musicMeta: \{ color: SHEET_MUTED, fontSize: 13 \}/, 'subtitle is grey');
+assert.match(editor, /meta=\{`\$\{track\.artist\} • \$\{posts\} \$\{posts === 1 \? 'post' : 'posts'\} • \$\{formatTrackTime\(track\.durationSec\)\}`\}/, 'subtitle shows artist, posts and duration');
+assert.match(editor, /name=\{favourite \? 'bookmark' : 'bookmark-outline'\} size=\{24\} color=\{SOLID_BLACK\}/, 'bookmark is black and fills when saved');
+assert.match(editor, /musicRow: \{[^}]*borderBottomWidth: StyleSheet\.hairlineWidth/, 'rows have a hairline divider');
+assert.match(editor, /musicList: \{ flex: 1 \}/, 'list scrolls inside the sheet');
+
+/* Playing or chosen row: red title, equalizer bars and red artwork border. */
+assert.match(editor, /const active = playing \|\| chosen;/, 'playing and selected rows both show active style');
+assert.match(editor, /\{active \? <PlayingBars color=\{EDITOR_PINK\} \/> : null\}/, 'equalizer bars appear before the active title');
+assert.match(editor, /musicArtworkPlaying: \{ borderWidth: 2\.5, borderColor: EDITOR_PINK \}/, 'active artwork has a red/pink border');
+assert.match(editor, /onPress=\{\(\) => \{ if \(playing\) chooseSound\(track\); else void togglePreview\(track\); \}\}/, 'first tap previews; second tap selects');
+assert.match(editor, /accessibilityLabel=\{`Use \$\{track\.title\}`\}[\s\S]*?onPress=\{\(\) => chooseSound\(track\)\}/, 'check button selects the previewing song');
+
+/* Fixed white footer: black Sound and Volume icons/labels, list pads under it. */
+const footer = slice(editor, '<View style={styles.musicFooter}>', 'accessibilityLabel="Volume"');
+assert.equal((footer.match(/<Pressable/g) || []).length, 2, 'footer has only Sound and Volume');
+assert.match(footer, /accessibilityLabel=\{originalSoundMuted \? 'Unmute original sound' : 'Mute original sound'\}[\s\S]*?onPress=\{toggleOriginalMuted\}/, 'Sound mutes and unmutes the original sound');
+assert.match(footer, /name=\{originalSoundMuted \? 'music-off' : 'music-note'\}[\s\S]*?size=\{27\}[\s\S]*?color=\{SOLID_BLACK\}/, 'Sound icon is black');
+assert.match(footer, /<Text style=\{styles\.musicFooterLabel\}>Sound<\/Text>/, 'left footer label is Sound');
+assert.ok(!footer.includes('Sound on') && !footer.includes('Sound off'), 'red Sound on/off text is removed');
+assert.match(editor, /<Ionicons name="volume-high-outline" size=\{26\} color=\{SOLID_BLACK\} \/>/, 'Volume icon is black');
+assert.match(editor, /<Text style=\{styles\.musicFooterLabel\}>Volume<\/Text>/, 'right footer label is Volume');
+assert.match(editor, /musicFooter: \{ position: 'absolute', left: 0, right: 0, bottom: 0,[^}]*backgroundColor: SOLID_WHITE/, 'footer is fixed at the bottom on white');
+assert.match(editor, /musicListContent: \{ paddingBottom: 88 \+ inset\.bottom \}/, 'last row scrolls clear of the footer');
+
+/* Editor controls hide while the sheet is open. */
+assert.match(editor, /const storyFooterVisible = step === 'edit' && !drawing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;/, 'dock and timeline hide while the sheet is open');
+assert.match(editor, /\{!drawing && step === 'edit' && !soundOpen \? \(/, 'top bar hides while the sheet is open');
+assert.match(editor, /\{step === 'edit' && !drawing && !textEditing && !soundOpen \? \(/, 'side tools hide while the sheet is open');
+
+/* Search, Favorites, Recent and Hot use live data; Hot ranks by real use count. */
+assert.match(editor, /if \(searchOpen\) return fetchGlobalTracks\(query\);/, 'search fetches the typed query live');
+assert.match(editor, /if \(soundTab === 'favorites'\) return favoriteTracks;/, 'Favorites shows bookmarked tracks');
+assert.match(editor, /if \(soundTab === 'recent'\) return recentTracks;/, 'Recent shows used tracks');
+assert.match(editor, /if \(soundTab === 'hot'\) return \[\.\.\.soundRows\]\.sort\(\(left, right\) => \(right\.postsCount \?\? 0\) - \(left\.postsCount \?\? 0\)\);/, 'Hot sorts by post count');
+assert.match(editor, /\(soundOpen && soundView === 'list'\) \|\|/, 'the chosen song keeps playing behind the song list');
+
+/* Worker returns real post counts and falls back to the artist avatar for missing art. */
+assert.match(worker, /async function withMusicPostCounts\(env, tracks\)/, 'Worker adds real post counts');
+assert.match(worker, /SELECT audio_track_id, COUNT\(\*\) AS posts_count FROM posts[\s\S]*?WHERE deleted_at IS NULL AND audio_track_id IN/, 'post count comes from posts.audio_track_id');
+assert.match(worker, /avatar\['480x480'\] \?\? avatar\['150x150'\] \?\? avatar\['1000x1000'\] \?\? null/, 'missing artwork falls back to the artist avatar');
+assert.match(worker, /tracks: await withMusicPostCounts\(env, tracks\)/, 'trending and search include post counts');
+
+const globalMusic = read('lib/globalMusic.ts');
+assert.match(globalMusic, /postsCount\?: number;/, 'AudioTrack carries postsCount');
+assert.match(globalMusic, /postsCount: Math\.max\(0, Math\.round\(Number\(track\.postsCount \?\? 0\) \|\| 0\)\),/, 'toAppTrack maps postsCount');
+const musicStore = read('store/musicStore.ts');
+assert.match(musicStore, /postsCount: Math\.max\(0, Math\.round\(Number\(track\.postsCount \?\? 0\) \|\| 0\)\),/, 'saved and recent tracks keep postsCount');
+
+console.log('TikTok music sheet checks passed');

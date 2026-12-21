@@ -7,6 +7,8 @@ export type AudiusTrack = {
   artist: string;
   artworkUrl: string | null;
   duration: number;
+  /** Real Esogram posts that use this track. */
+  postsCount?: number;
 };
 
 export type AudiusArtist = {

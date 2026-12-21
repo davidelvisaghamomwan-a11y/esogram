@@ -1928,13 +1928,35 @@ async function audiusRequest(env, pathname, params = {}) {
 
 function mapAudiusTrack(track) {
   const artwork = track.artwork ?? {};
+  const avatar = track.user?.profile_picture ?? {};
   return {
     id: String(track.id),
     name: String(track.title ?? 'Untitled'),
     artist: String(track.user?.name ?? track.user?.handle ?? 'Unknown artist'),
-    artworkUrl: artwork['480x480'] ?? artwork['150x150'] ?? artwork['1000x1000'] ?? null,
+    artworkUrl:
+      artwork['480x480'] ?? artwork['150x150'] ?? artwork['1000x1000'] ??
+      avatar['480x480'] ?? avatar['150x150'] ?? avatar['1000x1000'] ?? null,
     duration: Number(track.duration ?? 0),
   };
+}
+
+/** Real Esogram post counts for the returned catalogue tracks. */
+async function withMusicPostCounts(env, tracks) {
+  if (!env?.DB || !tracks.length) return tracks;
+  try {
+    const ids = [...new Set(tracks.map((track) => track.id))];
+    const rows = await all(
+      env,
+      `SELECT audio_track_id, COUNT(*) AS posts_count FROM posts
+        WHERE deleted_at IS NULL AND audio_track_id IN (${ids.map(() => '?').join(',')})
+        GROUP BY audio_track_id`,
+      ...ids
+    );
+    const counts = new Map(rows.map((row) => [String(row.audio_track_id), Number(row.posts_count ?? 0)]));
+    return tracks.map((track) => ({ ...track, postsCount: counts.get(track.id) ?? 0 }));
+  } catch {
+    return tracks;
+  }
 }
 
 async function musicTrending(request, env) {
@@ -1944,7 +1966,8 @@ async function musicTrending(request, env) {
   const rawOffset = Number(url.searchParams.get('offset') ?? 0);
   const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
   const data = await cachedAudiusCatalogue(env, '/tracks/trending', { limit, genre, offset });
-  return json({ tracks: (Array.isArray(data) ? data : []).map(mapAudiusTrack) });
+  const tracks = (Array.isArray(data) ? data : []).map(mapAudiusTrack);
+  return json({ tracks: await withMusicPostCounts(env, tracks) });
 }
 
 async function musicTrackSearch(request, env) {
@@ -1955,7 +1978,8 @@ async function musicTrackSearch(request, env) {
   const rawOffset = Number(url.searchParams.get('offset') ?? 0);
   const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
   const data = await cachedAudiusCatalogue(env, '/tracks/search', { query, limit, offset });
-  return json({ tracks: (Array.isArray(data) ? data : []).map(mapAudiusTrack) });
+  const tracks = (Array.isArray(data) ? data : []).map(mapAudiusTrack);
+  return json({ tracks: await withMusicPostCounts(env, tracks) });
 }
 
 async function musicArtistSearch(request, env) {

@@ -21,6 +21,8 @@ export type AudioTrack = {
   /** Stream URL from the global catalogue through the Worker. */
   previewUrl: string;
   artworkUrl: string | null;
+  /** Real post count for the row subtitle and Hot ranking. */
+  postsCount?: number;
 };
 
 export const MUSIC_UNAVAILABLE = 'Music is unavailable right now. Check your connection and try again.';
@@ -34,6 +36,7 @@ export function toAppTrack(track: AudiusTrack): AudioTrack {
     mood: 'Trending',
     previewUrl: getAudiusStreamUrl(track.id),
     artworkUrl: track.artworkUrl ?? null,
+    postsCount: Math.max(0, Math.round(Number(track.postsCount ?? 0) || 0)),
   };
 }
 

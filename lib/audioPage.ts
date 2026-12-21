@@ -228,6 +228,7 @@ export function toAudioTrack(info: AudioInfo, streamUrl?: string | null): AudioT
     mood: info.isOriginal ? 'Original Audio' : 'Trending',
     previewUrl: streamUrl || info.streamUrl || getTrackStreamUrl({ id: info.id }) || '',
     artworkUrl: info.artworkUrl ?? null,
+    postsCount: Math.max(0, Math.round(Number(info.reelsCount ?? 0) || 0)),
   };
 }
 

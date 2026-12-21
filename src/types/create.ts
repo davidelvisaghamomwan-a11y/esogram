@@ -132,6 +132,8 @@ export type AudioTrack = {
   previewUrl: string;
   /** Cover image from the global catalogue, when there is one. */
   artworkUrl?: string | null;
+  /** Real post count from the catalog. */
+  postsCount?: number;
 };
 
 export type CaptionStyle = 'Classic' | 'Bold' | 'Karaoke' | 'Typewriter';

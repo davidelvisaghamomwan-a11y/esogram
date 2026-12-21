@@ -52,6 +52,7 @@ function toSavedTracks(value: unknown): Record<string, AudioTrack> | null {
       mood: track.mood ?? 'Trending',
       previewUrl: typeof track.previewUrl === 'string' ? track.previewUrl : '',
       artworkUrl: typeof track.artworkUrl === 'string' ? track.artworkUrl : null,
+      postsCount: Math.max(0, Math.round(Number(track.postsCount ?? 0) || 0)),
     };
   }
   return rows;
