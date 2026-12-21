@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
-import { aiCharacters, type AiCharacter, type AiCharacterEntry, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiFolder, type ScheduledAiPost } from '@/lib/aiCharactersApi';
+import { aiCharacters, type AiAdminFollowCheck, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiFolder, type ScheduledAiPost } from '@/lib/aiCharactersApi';
 import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
@@ -31,6 +31,7 @@ export default function AiCharactersScreen() {
   const { gutter, contentMax, safeBottom } = useLayout();
   const [characters, setCharacters] = useState<AiCharacter[]>([]);
   const [managed, setManaged] = useState<ManagedAiCharacter[] | null>(null);
+  const [adminFollow, setAdminFollow] = useState<AiAdminFollowCheck | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [tab, setTab] = useState<CenterTab>('overview');
   const [posts, setPosts] = useState<AiCharacterEntry[]>([]);
@@ -40,6 +41,7 @@ export default function AiCharactersScreen() {
   const [postsJump, setPostsJump] = useState<{ id: string } | null>(null);
   const [postsVisited, setPostsVisited] = useState(false);
   const [open, setOpen] = useState<AiCharacterEntry | null>(null);
+  const [commentLog, setCommentLog] = useState<{ characterId: string; comments: CharacterComment[] } | null>(null);
   const [replies, setReplies] = useState<AiCharacterEntry[] | null>(null);
   const [actor, setActor] = useState('');
   const [name, setName] = useState('');
@@ -100,6 +102,7 @@ export default function AiCharactersScreen() {
     });
     setManaged(admin?.characters ?? null);
     setIsAdmin(Boolean(admin?.is_admin));
+    setAdminFollow(admin?.is_admin ? await aiCharacters.adminFollowCheck() : null);
     if (!admin) {
       const [directory, feed] = await Promise.all([aiCharacters.list(), aiCharacters.posts(character)]);
       setCharacters(directory.characters);
@@ -596,6 +599,27 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'overview' && managed !== null && (
           <>
+            {adminFollow ? (
+              <View style={box}>
+                <Text style={[styles.heading, { color: theme.text }]}>Admin follow check</Text>
+                {adminFollow.admin ? (
+                  <>
+                    <Text style={{ color: theme.text }}>Total AI characters {adminFollow.total} / Following Admin {adminFollow.following}</Text>
+                    <Text style={{ color: theme.textMuted }}>@{adminFollow.admin.username}</Text>
+                    {adminFollow.missing.map((character) => (
+                      <View key={character.id} style={styles.actions}>
+                        <Text style={{ color: theme.text }}>{character.name} (@{character.handle})</Text>
+                        {character.blocked
+                          ? <Text style={{ color: theme.textMuted }}>Blocked</Text>
+                          : button('Fix', () => void perform(async () => {
+                            setAdminFollow(await aiCharacters.fixAdminFollow(character.id));
+                          }))}
+                      </View>
+                    ))}
+                  </>
+                ) : <Text style={{ color: theme.textMuted }}>No verified Admin profile is linked.</Text>}
+              </View>
+            ) : null}
             <Text style={[styles.heading, { color: theme.text }]}>Character profiles</Text>
             {!managed.length ? <Text style={{ color: theme.textMuted }}>No characters yet. Open Create to add one or import an Instagram profile.</Text> : null}
             {managed.map((character) => (
@@ -612,13 +636,56 @@ export default function AiCharactersScreen() {
                 </View>
                 <Text style={{ color: theme.text }}>{character.bio}</Text>
                 <Text style={{ color: theme.textMuted }}>{character.post_count ?? 0} {(character.post_count ?? 0) === 1 ? 'post' : 'posts'}</Text>
+                <Text style={{ color: theme.textMuted }}>Following {character.ai_following ?? 0} AI {character.ai_following === 1 ? 'character' : 'characters'}</Text>
+                {button(character.ai_auto_follow ? 'Pause auto-follow' : 'Resume auto-follow', () => void perform(async () => {
+                  await aiCharacters.setAutoFollow(character.id, !character.ai_auto_follow);
+                  await load(filter);
+                }))}
+                <Text style={{ color: theme.text, fontWeight: '600' }}>Automatic comments</Text>
+                <View style={styles.actions}>
+                  {(['low', 'medium', 'high'] as const).map((frequency) => (
+                    <View key={frequency}>{button(frequency[0].toUpperCase() + frequency.slice(1), () => void perform(async () => {
+                      await aiCharacters.setCommentSettings(character.id, frequency, Boolean(character.commenting_paused));
+                      await load(filter);
+                    }), false, (character.comment_frequency ?? 'medium') === frequency)}</View>
+                  ))}
+                  {button(character.commenting_paused ? 'Resume comments' : 'Pause comments', () => void perform(async () => {
+                    await aiCharacters.setCommentSettings(character.id, character.comment_frequency ?? 'medium', !character.commenting_paused);
+                    await load(filter);
+                  }))}
+                  {button(commentLog?.characterId === character.id ? 'Close comments' : 'Recent comments', () => void perform(async () => {
+                    if (commentLog?.characterId === character.id) { setCommentLog(null); return; }
+                    const { comments } = await aiCharacters.commentLog(character.id);
+                    setCommentLog({ characterId: character.id, comments });
+                  }))}
+                </View>
+                {commentLog?.characterId === character.id ? (
+                  <View>
+                    {!commentLog.comments.length ? <Text style={{ color: theme.textMuted }}>No recent comments.</Text> : null}
+                    {commentLog.comments.map((comment) => (
+                      <View key={comment.id} style={box}>
+                        <Text style={{ color: theme.text }}>{comment.body}</Text>
+                        <Text style={{ color: theme.textMuted }}>{new Date(comment.created_at).toLocaleString()}</Text>
+                        {button('Delete comment', () => void perform(async () => {
+                          if (!await confirm({ title: 'Delete this comment?', message: 'This comment will be removed from the post.', confirmLabel: 'Delete', destructive: true })) return;
+                          await aiCharacters.removeReply(comment.id);
+                          setCommentLog((current) => current && { ...current, comments: current.comments.filter((row) => row.id !== comment.id) });
+                        }), false, false, true)}
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
                 {character.instagram_username ? (
                   <>
                     <Text style={{ color: theme.text, fontWeight: '600' }}>{`Instagram @${character.instagram_username} · auto-sync on`}</Text>
                     <Text style={{ color: theme.textMuted }}>
-                      {character.instagram_checked_at
-                        ? `Last checked ${new Date(character.instagram_checked_at).toLocaleString()}. New public posts schedule automatically, one post per day.`
-                        : 'Connected. The next check schedules new public posts automatically, one post per day.'}
+                      {character.instagram_initial_count != null
+                        ? `Initial fetch ${character.instagram_initial_count}/30 done`
+                        : character.instagram_last_synced_at ? 'Existing imports retained' : `Initial fetch ${character.instagram_progress ?? 0}/30`}
+                      {'\n'}Last sync: {character.instagram_last_synced_at ? new Date(character.instagram_last_synced_at).toLocaleString() : '—'}
+                      {'\n'}Next sync: {character.instagram_next_sync ? new Date(character.instagram_next_sync).toLocaleString() : character.active ? 'Next check' : 'Paused'}
+                      {'\n'}New posts found: {character.instagram_new_count ?? 0}
+                      {'\n'}New public posts are fetched automatically and scheduled one post per day.
                     </Text>
                     {character.instagram_last_error ? <Text style={{ color: theme.danger }}>{character.instagram_last_error}</Text> : null}
                     <View style={styles.actions}>
@@ -691,7 +758,7 @@ export default function AiCharactersScreen() {
           <>
             <View style={box}>
               <Text style={[styles.heading, { color: theme.text }]}>Import an Instagram profile</Text>
-              <Text style={{ color: theme.textMuted }}>Import all accessible public posts: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. The character stays connected to this profile and new public posts are fetched automatically and scheduled one post per day. Every active character also gets a new story every 19 hours from its newest post. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
+              <Text style={{ color: theme.textMuted }}>Import up to 30 recent public posts total: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. The character stays connected to this profile and new public posts are fetched automatically and scheduled one post per day. Every active character also gets a new story every 19 hours from its newest post. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
               {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportResolver(null); setImportedCharacterId(''); }, 300)}
               <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
                 <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>

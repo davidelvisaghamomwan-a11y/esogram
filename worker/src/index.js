@@ -1,3 +1,5 @@
+import { bindAiFollowAdmin } from './ai-admin-follow.js';
+import { queueAiCommentReply } from './ai-comments.js';
 import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from '../../lib/textLimits.js';
 import { ensurePostAudio } from './post-audio.js';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
@@ -1734,6 +1736,7 @@ async function health(_request, env) {
       sightengine: Boolean(env.SIGHTENGINE_API_USER && env.SIGHTENGINE_API_SECRET),
       ai_moderation_enabled: String(env.AI_MODERATION_ENABLED ?? '').toLowerCase() === 'true',
       openai: Boolean(env.OPENAI_API_KEY),
+      ai_comment_media: Boolean(env.GEMINI_API_KEY),
       workers_ai: Boolean(env.AI),
       // Contact verification: true only when a send can really leave.
       sms: Boolean(
@@ -2578,19 +2581,24 @@ async function getUserPosts(request, env, params) {
       : null;
     if (!following) return json({ items: [], nextCursor: null });
   }
-  const gridColumns = 'p.id, p.media_type, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at';
+  // A video on any slide puts the entire post in Reels. Filter before
+  // applying the cursor limit so photo pages cannot be starved by videos.
+  const video = "(p.media_type='video' OR EXISTS (SELECT 1 FROM post_media m WHERE m.post_id=p.id AND m.media_type='video'))";
+  const tab = url.searchParams.get('tab');
+  const filter = tab === 'reels' ? ` AND ${video}` : tab === 'posts' ? ` AND p.media_type='image' AND NOT ${video}` : '';
+  const gridColumns = `p.id, CASE WHEN ${video} THEN 'video' ELSE p.media_type END AS media_type, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at`;
   // (created_at DESC, id DESC) matches idx_posts_user_created_id and keeps
   // two posts with one timestamp from being skipped between pages.
   const rows = cursor?.createdAt && cursor?.id
     ? await all(
         env,
-        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ? AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ?${filter} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
         ...visiblePostParams(viewerId), row.id,
         cursor.createdAt, cursor.createdAt, cursor.id, limit + 1
       )
     : await all(
         env,
-        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ?${filter} ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
         ...visiblePostParams(viewerId), row.id, limit + 1
       );
   const hasMore = rows.length > limit;
@@ -2885,9 +2893,10 @@ async function addComment(request, env, params) {
   // one-level thread model. A parent must belong to this same post.
   const requestedParent = String(body.parent_id ?? body.parentId ?? body.reply_to_id ?? '').trim();
   let parentId = null;
+  let parent = null;
   if (requestedParent) {
-    const parent = await one(env,
-      'SELECT id, post_id, parent_id FROM comments WHERE id = ? AND deleted_at IS NULL',
+    parent = await one(env,
+      'SELECT id, post_id, parent_id, user_id FROM comments WHERE id = ? AND deleted_at IS NULL',
       requestedParent);
     if (!parent || parent.post_id !== params.id) {
       throw new HttpError(400, 'invalid_parent', 'The comment you replied to is no longer available');
@@ -2908,23 +2917,11 @@ async function addComment(request, env, params) {
     createdAt
   );
   await notify(request, env, post.user_id, user.id, 'comment', params.id, { target: 'comments' });
-  // An AI author answers the comment in character, after the response goes out.
-  const author = await one(env, 'SELECT u.id, u.username, u.display_name, u.bio, u.is_ai FROM users u WHERE u.id = ?', post.user_id);
-  if (author && Number(author.is_ai) === 1 && author.id !== user.id) {
-    inBackground(request, (async () => {
-      try {
-        const system = `You are ${author.display_name || author.username} (@${author.username}), a character on Esogram. Bio: ${author.bio || 'A creator on Esogram.'} Reply to the comment in character. Plain text only: no links or markup. Keep it under 200 characters.`;
-        const prompt = JSON.stringify({ task: 'Reply to this comment on your post.', comment: text });
-        const reply = String(await openaiText(env, system, prompt, 120)).replace(/\s+/g, ' ').trim().slice(0, 300);
-        if (!reply) return;
-        await run(env, 'INSERT INTO comments (id, post_id, user_id, body, parent_id, created_at) VALUES (?,?,?,?,?,?)',
-          crypto.randomUUID(), params.id, author.id, reply, parentId ?? id, now());
-        await notify(request, env, user.id, author.id, 'comment', params.id, { target: 'comments' });
-      } catch {
-        // The AI reply is extra; the user comment is already saved.
-      }
-    })());
-  }
+  // The scheduler answers after grounding the reply in public post media and thread context.
+  await queueAiCommentReply(env, { post: { id: params.id, user_id: post.user_id }, commentId: id, parent,
+    userId: user.id, body: text, timestamp: createdAt }).catch((error) => {
+    console.error('AI reply was not queued', error?.name ?? 'Error');
+  });
   for (const target of mentionTargets) {
     if (target.id === post.user_id) continue;
     try {
@@ -12208,7 +12205,9 @@ async function requireAiCharacterAdmin(request, env) {
   if (!isAdmin && !isModerator) {
     throw new HttpError(403, 'staff_required', 'AI Character Studio is available only to Esogram administrators and moderators.');
   }
-  return { ...(await requireUser(request, env)), is_admin: isAdmin };
+  const user = await requireUser(request, env);
+  if (isAdmin) await bindAiFollowAdmin(env, user.id, now());
+  return { ...user, is_admin: isAdmin };
 }
 
 async function requirePlatformAdmin(request, env) {
@@ -12220,7 +12219,7 @@ async function requirePlatformAdmin(request, env) {
 }
 
 const ROUTES = [
-  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, requirePlatformAdmin, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, generateImage: openaiCharacterImage }),
+  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, requirePlatformAdmin, adminEmail: ADMIN_EMAIL, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, generateImage: openaiCharacterImage }),
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
   ['GET', /^\/api\/filters\/favorites$/, favoriteFiltersRoute],
@@ -12618,8 +12617,8 @@ export default {
     await purgePreCutoffAiHighlights(env).catch(() => {});
     const results = await Promise.allSettled([
       archiveExpiredStories(env),
-      publishDueAiCharacterPosts(env, undefined, openaiText),
-      runAiCharacterSocialActivity(env, undefined, openaiText),
+      publishDueAiCharacterPosts(env),
+      runAiCharacterSocialActivity(env, undefined, ADMIN_EMAIL),
       syncConnectedAiCharacters(env, undefined, HttpError),
       refreshAiCharacterStories(env),
       syncDueAiCharacterHighlights(env),

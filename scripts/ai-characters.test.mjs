@@ -43,7 +43,7 @@ let failAtPut = 0;
 const objects = new Map();
 let failDelete = false;
 const env = { DB: {
-  prepare(sql) { let args = []; return { bind(...values) { args = values; return this; }, run() { return { meta: db.prepare(sql).run(...args) }; }, all() { return { results: db.prepare(sql).all(...args) }; } }; },
+  prepare(sql) { let args = []; return { bind(...values) { args = values; return this; }, first() { return db.prepare(sql).get(...args); }, run() { return { meta: db.prepare(sql).run(...args) }; }, all() { return { results: db.prepare(sql).all(...args) }; } }; },
   async batch(statements) { db.exec('BEGIN'); try { const result = statements.map(statement => statement.run()); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } },
 }, FILES: {
   async put(key, bytes, options) {
@@ -234,9 +234,9 @@ if (preview) {
   let scheduledDrafts = 0;
   await publishDueAiCharacterPosts(env, scheduleFor, async () => { scheduledDrafts++; return 'Wonderful photo!'; });
   await publishDueAiCharacterPosts(env, scheduleFor, async () => { scheduledDrafts++; return 'Duplicate'; });
-  assert.equal(scheduledDrafts, 1);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM ai_character_replies WHERE post_id=?').get(scheduledPhoto.id).n, 1);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM comments WHERE post_id=? AND deleted_at IS NULL').get(scheduledPhoto.id).n, 1);
+  assert.equal(scheduledDrafts, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM ai_character_replies WHERE post_id=?').get(scheduledPhoto.id).n, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM comments WHERE post_id=? AND deleted_at IS NULL').get(scheduledPhoto.id).n, 0);
   await call('DELETE', `${postPath}/${scheduledPhoto.id}`);
 
   // Legacy video posts and a real user's video predate the audio catalogue.
@@ -423,9 +423,17 @@ if (preview) {
   assert.equal((await readMedia(`${a.avatar_url}/0`)).status, 404);
   assert.equal((await call('POST', `${postPath}/${grouped.id}/replies`, { characterId: b.id, body: 'Great photos!' })).status, 201);
   const groupedReplies = (await feed(`/${grouped.id}/replies`)).replies;
-  assert.equal(groupedReplies.length, 2);
-  assert.ok(groupedReplies.some((item) => item.body === 'Great photos!'));
-  assert.ok(groupedReplies.some((item) => item.body.includes('sample')));
+  assert.deepEqual(groupedReplies.map((item) => item.body), ['Great photos!'], 'publishing did not add an automatic comment');
+  const settingsPath = `${admin}/${b.id}/comment-settings`;
+  assert.equal((await call('PATCH', settingsPath, { frequency: 'low', paused: true }, false)).status, 403);
+  assert.equal((await call('PATCH', settingsPath, { frequency: 'invalid', paused: true })).status, 400);
+  assert.equal((await call('PATCH', settingsPath, { frequency: 'low', paused: true })).status, 200);
+  const settings = (await call('GET', admin)).characters.find((character) => character.id === b.id);
+  assert.equal(settings.comment_frequency, 'low');
+  assert.equal(settings.commenting_paused, true);
+  assert.ok((await call('GET', `${admin}/${b.id}/comments`)).comments.some((item) => item.id === groupedReplies[0].id));
+  assert.equal((await call('DELETE', `admin/ai-character-replies/${groupedReplies[0].id}`)).status, 200);
+  assert.deepEqual((await feed(`/${grouped.id}/replies`)).replies, []);
   await call('PATCH', `${admin}/${a.id}`, { active: false });
   assert.equal((await readMedia(groupedPost.media_urls[1])).status, 404);
   await call('PATCH', `${admin}/${a.id}`, { active: true });
@@ -466,7 +474,7 @@ if (preview) {
   assert.equal((await readMedia(photoPost.media_url)).status, 200);
   await call('PATCH', `${admin}/${b.id}`, { active: true });
   const restoredReplies = (await readReplies()).replies;
-  assert.equal(restoredReplies.length, 2);
+  assert.equal(restoredReplies.length, 1);
   assert.ok(restoredReplies.some((item) => item.body === 'Beautiful!'));
   assert.equal((await call('DELETE', `${postPath}/${post.id}`, undefined, false)).status, 403);
   db.prepare('INSERT OR IGNORE INTO likes (post_id,user_id,created_at) VALUES (?,?,?)').run(post.id, 'viewer', '2026-12-12');

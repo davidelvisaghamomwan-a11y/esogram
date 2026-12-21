@@ -66,6 +66,7 @@ export default function CommentRepliesScreen() {
   const keyboardPad = useKeyboardPadding();
 
   const [draft, setDraft] = useState('');
+  const [replyTargetId, setReplyTargetId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const parent = commentById(comments, commentId);
   const replies = repliesFor(comments, commentId);
@@ -86,9 +87,10 @@ export default function CommentRepliesScreen() {
       }
       pictureUrl = uploaded.url;
     }
-    const created = addComment(postId, withPictureToken(text, pictureUrl), commentId);
+    const created = addComment(postId, withPictureToken(text, pictureUrl), replyTargetId ?? commentId);
     if (!created) return;
     setDraft('');
+    setReplyTargetId(null);
     show('Reply posted');
   };
 
@@ -206,7 +208,7 @@ export default function CommentRepliesScreen() {
               replies={[]}
               replyAvatars={{}}
               onLike={() => likeComment(item.id)}
-              onReply={() => setDraft(`@${item.username} `)}
+              onReply={() => { setReplyTargetId(item.id); setDraft(`@${item.username} `); }}
               onMenu={() => {
                 if (item.username === me) {
                   deleteComment(item.id);

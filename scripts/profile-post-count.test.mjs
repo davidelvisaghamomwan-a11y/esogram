@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { aiCharacterRoutes, runAiCharacterSocialActivity } from '../worker/src/ai-characters.js';
+import { bindAiFollowAdmin, getAiFollowAdmin } from '../worker/src/ai-admin-follow.js';
 
 // Run the real handlers and SQL; replace only authentication and provider imports.
 const workerSource = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
@@ -8,8 +10,8 @@ let source = `const AI_CHARACTER_SCHEMA = [];\n` + workerSource.replace(/^import
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
-source = source.slice(0, start) + `async function currentUser(request) {\n  const id = request.headers.get('x-test-user');\n  return id ? { id } : null;\n}\n` + source.slice(end, source.indexOf('const ROUTES')) + '\nexport { getUser, getUserPosts, postPayload };\n';
-const { getUser, getUserPosts, postPayload } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+source = source.slice(0, start) + `async function currentUser(request) {\n  const id = request.headers.get('x-test-user');\n  return id ? { id } : null;\n}\n` + source.slice(end, source.indexOf('const ROUTES')) + '\nexport { getUser, getUserPosts, postPayload, taggedPosts, followListRows, blockUser, unblockUser, removeFollowerByUsername };\n';
+const { getUser, getUserPosts, postPayload, taggedPosts, followListRows, blockUser, unblockUser, removeFollowerByUsername } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const db = new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
@@ -35,13 +37,18 @@ db.exec(`
 `);
 const env = {
   DB: {
+    batch(statements) {
+      db.exec('BEGIN');
+      try { const results = statements.map((item) => item.run()); db.exec('COMMIT'); return results; }
+      catch (error) { db.exec('ROLLBACK'); throw error; }
+    },
     prepare(sql) {
       return {
         bind(...args) {
           return {
             first: async () => db.prepare(sql).get(...args),
             all: async () => ({ results: db.prepare(sql).all(...args) }),
-            run: async () => ({ meta: { changes: db.prepare(sql).run(...args).changes } }),
+            run: () => ({ meta: { changes: db.prepare(sql).run(...args).changes } }),
           };
         },
       };
@@ -134,3 +141,116 @@ assert.deepEqual(fullAiPost.carousel.map(({ image_url }) => image_url), [1, 2, 3
   index => `https://local.test/api/ai/character-media/post/ai-post/${index}`,
 ));
 console.log('Profile slim header, stored counters, cursor grid and private visibility checks passed');
+
+for (const [username, userId, photo] of [['creator','owner','a'], ['nova','character','ai-post']]) {
+  const mixed = userId + '-mixed';
+  db.prepare("INSERT INTO posts (id,user_id,image_key,media_type,created_at) VALUES (?,?, 'first.jpg','image','2026-02-01')").run(mixed,userId);
+  db.prepare("INSERT INTO post_media (post_id,position,image_key,media_type) VALUES (?,1,'clip.mp4','video')").run(mixed);
+  const grid = async (tab) => {
+    const request = new Request('https://local.test/api/users/' + username + '/posts?tab=' + tab, { headers: { 'x-test-user': 'owner' } });
+    return (await (await getUserPosts(request, env, { username })).json()).items;
+  };
+  const photos = await grid('posts');
+  const reels = await grid('reels');
+  assert.ok(photos.some(row => row.id === photo));
+  assert.ok(photos.every(row => row.type === 'image' && row.id !== mixed));
+  assert.ok(reels.some(row => row.id === mixed));
+  assert.ok(reels.every(row => row.type === 'video'));
+  console.log(username, JSON.stringify({ posts: photos.map(p => p.id), reels: reels.map(p => p.id) }));
+}
+
+db.exec(`INSERT INTO post_tags (id,post_id,user_id,tagged_by,status,created_at)
+  VALUES ('tag1','a','character','owner','approved','2026-02-01')`);
+const tagged = await (await taggedPosts(new Request('https://local.test/api/profile/nova/tagged', {
+  headers: { 'x-test-user': 'owner' },
+}), env, { username: 'nova' })).json();
+assert.deepEqual(tagged.map(post => post.id), ['a']);
+
+
+// A fresh character has its Admin follow before any post or import step.
+const adminEmail = 'admin-fixture@example.test';
+const adminTime = '2026-12-21T08:00:00.000Z';
+db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
+db.prepare("INSERT INTO users (id,username,email,firebase_uid,created_at) VALUES ('main-admin','main_admin',?,'admin-firebase',?)").run(adminEmail, adminTime);
+assert.equal(await getAiFollowAdmin(env, adminEmail), undefined, 'unverified profile email cannot select Admin');
+env.FILES = { delete: async () => {} };
+class TestError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+const routes = aiCharacterRoutes({
+  requireAdmin: async () => ({ id: 'main-admin', is_admin: true }),
+  requirePlatformAdmin: async (request) => {
+    if (request.headers.get('x-test-user') !== 'main-admin') throw new TestError(403, 'admin_required', 'Admin only');
+    return { id: 'main-admin', is_admin: true };
+  },
+  adminEmail,
+  all: async (_e, sql, ...args) => db.prepare(sql).all(...args),
+  one: async (_e, sql, ...args) => db.prepare(sql).get(...args),
+  run: async (_e, sql, ...args) => ({ meta: { changes: db.prepare(sql).run(...args).changes } }),
+  json: (data, status = 200) => Response.json(data, { status }),
+  HttpError: TestError,
+  now: () => adminTime,
+});
+async function studio(method, path, body, userId = 'main-admin') {
+  const url = '/api/admin/ai-characters' + path;
+  const route = routes.find(([verb, pattern]) => verb === method && pattern.test(url));
+  try {
+    const response = await route[2](new Request('https://local.test' + url, {
+      method, headers: { 'x-test-user': userId, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }), env, route[1].exec(url).groups ?? {});
+    return { status: response.status, ...await response.json() };
+  } catch (error) {
+    if (!(error instanceof TestError)) throw error;
+    return { status: error.status, error: error.code };
+  }
+}
+const requestAs = (user, method = 'GET') => new Request('https://local.test/profile', { method, headers: { 'x-test-user': user } });
+const adminProfile = async () => (await (await getUser(requestAs('main-admin'), env, { username: 'main_admin' })).json()).user;
+const followList = async (username, mode) => (await followListRows(requestAs('main-admin'), env, { username }, mode)).json();
+const profileSetup = { handle: 'new_fixture_ai', name: 'New Fixture AI', bio: 'Created in this test, with no posts.' };
+assert.equal((await studio('POST', '', profileSetup)).status, 409);
+await bindAiFollowAdmin(env, 'main-admin', adminTime);
+const before = await adminProfile();
+const created = await studio('POST', '', profileSetup);
+assert.equal(created.status, 201);
+const newId = created.character.id;
+const initialFollow = db.prepare('SELECT created_at FROM follows WHERE follower_id=? AND following_id=?').get(newId, 'main-admin');
+assert.equal(initialFollow.created_at, adminTime, 'follow commits in the same request and minute');
+assert.equal(db.prepare('SELECT count(*) AS n FROM posts WHERE user_id=?').get(newId).n, 0);
+assert.equal(db.prepare('SELECT count(*) AS n FROM ai_character_import_jobs WHERE character_id=?').get(newId).n, 0);
+const adminAfter = await adminProfile();
+assert.equal(adminAfter.followersCount, before.followersCount + 1);
+const adminFollowers = await followList('main_admin', 'followers');
+assert.ok(adminFollowers.users.some((u) => u.username === profileSetup.handle));
+const characterFollowing = await followList(profileSetup.handle, 'following');
+assert.ok(characterFollowing.users.some((u) => u.username === 'main_admin' && !u.is_follower), 'Admin did not have to follow back');
+const characterProfile = (await (await getUser(requestAs('main-admin'), env, { username: profileSetup.handle })).json()).user;
+assert.equal(characterProfile.followingCount, 1);
+const statusAfterCreate = await studio('GET', '/admin-follow');
+assert.equal(statusAfterCreate.total, statusAfterCreate.following);
+assert.equal((await studio('POST', '/' + newId + '/admin-follow', null, 'owner')).status, 403);
+await studio('PATCH', '/' + newId, { active: false });
+assert.equal((await adminProfile()).followersCount, adminAfter.followersCount, 'pausing keeps the follow');
+
+// Test a real removal endpoint and the next sync, including a paused character.
+await removeFollowerByUsername(requestAs('main-admin', 'DELETE'), env, { username: profileSetup.handle });
+const gap = await studio('GET', '/admin-follow');
+assert.ok(gap.missing.some((entry) => entry.id === newId && !entry.blocked));
+assert.equal((await adminProfile()).followersCount, before.followersCount);
+await runAiCharacterSocialActivity(env, adminTime, adminEmail);
+assert.equal((await adminProfile()).followersCount, adminAfter.followersCount);
+await removeFollowerByUsername(requestAs('main-admin', 'DELETE'), env, { username: profileSetup.handle });
+assert.equal((await studio('POST', '/' + newId + '/admin-follow')).missing.length, 0);
+await blockUser(requestAs('main-admin', 'POST'), env, { username: profileSetup.handle });
+await runAiCharacterSocialActivity(env, adminTime, adminEmail);
+assert.equal((await adminProfile()).followersCount, before.followersCount);
+assert.ok((await studio('POST', '/' + newId + '/admin-follow')).missing.some((entry) => entry.id === newId && entry.blocked));
+await unblockUser(requestAs('main-admin', 'DELETE'), env, { username: profileSetup.handle });
+await studio('PATCH', '/' + newId, { active: true });
+assert.equal((await adminProfile()).followersCount, adminAfter.followersCount, 'reactivation repairs the missing follow');
+if (process.env.ESOGRAM_ADMIN_FOLLOW_OUTPUT) writeFileSync(process.env.ESOGRAM_ADMIN_FOLLOW_OUTPUT, JSON.stringify({
+  admin: adminAfter, followers: adminFollowers, character: characterProfile, following: characterFollowing,
+  before: before.followersCount, check: statusAfterCreate, gap,
+}, null, 2));
+console.log('New AI follows verified Admin before posts; profile counts and lists, next sync, Fix, pause, block and reactivation passed');

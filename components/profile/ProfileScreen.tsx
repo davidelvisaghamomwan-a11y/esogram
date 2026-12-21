@@ -868,7 +868,7 @@ export function ProfileScreen() {
     const seen = new Set<string>();
     const result: GridItem[] = [];
     const add = (item: GridItem) => {
-      if (!item.id || seen.has(item.id) || hidden.has(item.id)) return;
+      if (item.video || !item.id || seen.has(item.id) || hidden.has(item.id)) return;
       seen.add(item.id);
       result.push(item);
     };
@@ -878,7 +878,7 @@ export function ProfileScreen() {
         id: publishedPost.id,
         type: 'post',
         carousel: publishedPost.media.length > 1,
-        video: publishedPost.media[0]?.type === 'video',
+        video: publishedPost.media.some((slide) => slide.type === 'video'),
         sensitive: publishedPost.sensitive,
         image: profileGridThumbnail(publishedPost),
       });
@@ -903,7 +903,7 @@ export function ProfileScreen() {
           id: post.id,
           type: 'post',
           carousel: (post.media?.length ?? 1) > 1,
-          video: post.media?.[0]?.type === 'video',
+          video: post.media?.some((slide) => slide.type === 'video'),
           image: post.media?.length ? profileGridThumbnail(mapped) : post.image,
         });
       }

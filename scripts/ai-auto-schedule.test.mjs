@@ -138,7 +138,7 @@ try {
   const auroraQueued = db.prepare(`SELECT id, source_post_id, media_type, scheduled_at, created_at
     FROM ai_character_scheduled_posts WHERE character_id='aurora' AND status='pending'
     ORDER BY source_position, id`).all();
-  assert.deepEqual(auroraQueued.map((post) => post.source_post_id), ['a1', 'a2', 'a3'], 'queue keeps fetched order');
+  assert.deepEqual(auroraQueued.map((post) => post.source_post_id), ['a3', 'a2', 'a1'], 'queue keeps fetched order, newest first');
   assert.deepEqual(auroraQueued.map((post) => post.scheduled_at.slice(0, 10)), ['2026-12-12', '2026-12-13', '2026-12-14']);
   assert.deepEqual(auroraQueued.map((post) => post.media_type), ['image', 'video', 'image']);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_scheduled_posts WHERE character_id='aurora' AND status='pending'").get().n, 3);
@@ -176,8 +176,8 @@ try {
   await publishDueAiCharacterPosts(env, '2026-12-12T23:59:00.000Z');
   const day1 = db.prepare(`SELECT p.character_id, p.source_post_id, p.media_type, p.source FROM ai_character_posts p
     ORDER BY p.character_id`).all();
-  assert.deepEqual(day1.map((post) => post.source_post_id), ['a1', 'b1']);
-  assert.equal(day1.find((post) => post.source_post_id === 'a1').source, 'instagram');
+  assert.deepEqual(day1.map((post) => post.source_post_id), ['a3', 'b1']);
+  assert.equal(day1.find((post) => post.source_post_id === 'a3').source, 'instagram');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_posts WHERE character_id='aurora'").get().n, 1);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM posts WHERE user_id='aurora'").get().n, 1);
 
@@ -187,7 +187,7 @@ try {
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_posts WHERE character_id='bella'").get().n, 1);
   assert.deepEqual(
     db.prepare("SELECT source_post_id FROM ai_character_scheduled_posts WHERE character_id='aurora' AND status='pending' ORDER BY scheduled_at").all().map((row) => row.source_post_id),
-    ['a2', 'a3'],
+    ['a2', 'a1'],
   );
 
   // A new post fetched after today's post already published goes to tomorrow.
@@ -202,7 +202,7 @@ try {
   const auroraPublished = db.prepare(`SELECT source_post_id, media_type FROM ai_character_posts
     WHERE character_id='aurora' ORDER BY created_at`).all();
   assert.deepEqual(auroraPublished.map((row) => ({ ...row })), [
-    { source_post_id: 'a1', media_type: 'image' },
+    { source_post_id: 'a3', media_type: 'image' },
     { source_post_id: 'a2', media_type: 'video' },
   ]);
   assert.equal(db.prepare("SELECT media_type FROM posts WHERE user_id='aurora' AND caption='Aurora reel two'").get().media_type, 'video');
@@ -222,7 +222,7 @@ try {
   await publishDueAiCharacterPosts(env, '2026-12-14T23:59:00.000Z');
   assert.deepEqual(
     db.prepare("SELECT source_post_id FROM ai_character_posts WHERE character_id='aurora' ORDER BY created_at").all().map((row) => row.source_post_id),
-    ['a1', 'a2', 'a3'],
+    ['a3', 'a2', 'a1'],
   );
   const beforeDay4 = db.prepare('SELECT COUNT(*) AS n FROM ai_character_posts').get().n;
   await publishDueAiCharacterPosts(env, '2026-12-15T23:59:00.000Z');

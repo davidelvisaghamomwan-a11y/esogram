@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
   phone TEXT,
   phone_verified INTEGER NOT NULL DEFAULT 0,
   email_verified INTEGER NOT NULL DEFAULT 0,
+  verified_email TEXT,
   birthday TEXT,
   -- From Edit profile, so a second phone shows the same details.
   gender TEXT,
@@ -1031,6 +1032,7 @@ CREATE TABLE IF NOT EXISTS ai_characters (
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
     instagram_username TEXT, instagram_connected_at TEXT, instagram_checked_at TEXT, instagram_last_synced_at TEXT,
     instagram_last_error TEXT, instagram_auto_sync INTEGER NOT NULL DEFAULT 1, story_post_id TEXT,
+    ai_auto_follow INTEGER NOT NULL DEFAULT 1, instagram_watermark TEXT, instagram_initial_count INTEGER, instagram_new_count INTEGER NOT NULL DEFAULT 0,
     instagram_sync_lock TEXT, instagram_sync_lock_until TEXT,
     instagram_highlights_checked_at TEXT, instagram_highlights_next_at TEXT, instagram_highlights_last_status TEXT,
     instagram_highlights_last_error TEXT, instagram_highlights_last_new INTEGER NOT NULL DEFAULT 0,
@@ -1121,4 +1123,26 @@ CREATE TABLE IF NOT EXISTS billing_risk_events (
   stripe_customer_id TEXT,
   payment_intent_id TEXT,
   created_at TEXT NOT NULL
+);
+
+-- Automatic AI commenting state.
+CREATE TABLE IF NOT EXISTS ai_comment_sentences (sentence TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS ai_comment_settings (
+    character_id TEXT PRIMARY KEY, frequency TEXT NOT NULL DEFAULT 'medium', paused INTEGER NOT NULL DEFAULT 0
+  );
+CREATE TABLE IF NOT EXISTS ai_comment_activity (
+    id TEXT PRIMARY KEY, post_id TEXT NOT NULL, character_id TEXT NOT NULL, created_at TEXT NOT NULL, sentences TEXT NOT NULL
+  );
+CREATE INDEX IF NOT EXISTS idx_ai_comment_activity_post ON ai_comment_activity(post_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_ai_comment_activity_actor ON ai_comment_activity(character_id, created_at);
+CREATE TABLE IF NOT EXISTS ai_comment_replies (
+    comment_id TEXT PRIMARY KEY, post_id TEXT NOT NULL, root_id TEXT NOT NULL, character_id TEXT NOT NULL, target_id TEXT,
+    due_at TEXT NOT NULL, until_at TEXT NOT NULL
+  );
+CREATE INDEX IF NOT EXISTS idx_ai_comment_replies_due ON ai_comment_replies(due_at, until_at);
+CREATE TABLE IF NOT EXISTS ai_comment_stops (post_id TEXT NOT NULL, root_id TEXT NOT NULL, PRIMARY KEY(post_id, root_id));
+CREATE TABLE IF NOT EXISTS ai_comment_checks (post_id TEXT PRIMARY KEY, next_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS ai_admin_follow_owner (
+  id INTEGER PRIMARY KEY CHECK(id=1), user_id TEXT NOT NULL
 );
