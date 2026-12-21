@@ -78,7 +78,9 @@ import { saveSharedEditorDraft, type SharedEditorDraft } from './editorDraft';
 import { EditorDock, EditorIcon, EDITOR_PINK } from './editorChrome';
 import { storyAudienceForPost } from './storyAudience';
 import { EditorStickerPicker } from './stickerPicker';
-import { EditorPhotoCrop, type PhotoRatio as PhotoSize } from './photoCrop';
+import { EditorPhotoCrop, type PhotoRatio } from './photoCrop';
+
+type PhotoSize = Exclude<PhotoRatio, 'freeform'>;
 import { FisheyeView } from './FisheyeView';
 import { EditorSlidePreview, EditorWhiteSheet } from './editorSheets';
 import { EditorPostComposer } from './postComposer';
@@ -138,7 +140,20 @@ const PHOTO_RATIOS: { id: Exclude<PhotoSize, 'original'>; value: number }[] = [
   { id: '9:16', value: 9 / 16 },
 ];
 /** Photo zoom and position inside its frame. x and y are shares of the frame size. */
-type PhotoTransform = { scale: number; x: number; y: number };
+type PhotoTransform = { scale: number; x: number; y: number; rotation?: number; flipX?: boolean; angle?: number };
+
+/** Mirrors the crop screen: rotate, straighten and flip on top of scale and position. */
+function photoTransformStyle(imageTransform: PhotoTransform, width: number, height: number) {
+  const angle = imageTransform.angle ?? 0;
+  const boost = angle ? 1 / Math.max(0.2, Math.cos((Math.abs(angle) * Math.PI) / 180)) : 1;
+  return [
+    { translateX: imageTransform.x * width },
+    { translateY: imageTransform.y * height },
+    { rotate: `${(imageTransform.rotation ?? 0) + angle}deg` },
+    { scale: imageTransform.scale * boost },
+    { scaleX: imageTransform.flipX ? -1 : 1 },
+  ];
+}
 const DEFAULT_PHOTO_TRANSFORM: PhotoTransform = { scale: 1, x: 0, y: 0 };
 
 const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#5AC8FA', '#007AFF', '#5856D6', '#FF2D55'];
@@ -613,11 +628,7 @@ function StaticFrame({
   const imageStyle = [
     StyleSheet.absoluteFill,
     {
-      transform: [
-        { translateX: imageTransform.x * width },
-        { translateY: imageTransform.y * height },
-        { scale: imageTransform.scale },
-      ],
+      transform: photoTransformStyle(imageTransform, width, height),
     },
     lookStyle,
   ];
@@ -1177,6 +1188,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         const scale = clamp(base.scale * event.scale, 1, 6);
         const max = (scale - 1) / 2;
         applyTransform({
+          ...base,
           scale,
           x: clamp(base.x, -max, max),
           y: clamp(base.y, -max, max),
@@ -1195,6 +1207,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         const base = panStart.current;
         const max = (meta.transform.scale - 1) / 2;
         applyTransform({
+          ...base,
           scale: meta.transform.scale,
           x: clamp(base.x + event.translationX / Math.max(1, meta.width), -max, max),
           y: clamp(base.y + event.translationY / Math.max(1, meta.height), -max, max),
@@ -3415,7 +3428,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <EditorPhotoCrop clip={clip} value={photoRatio} transform={activePhotoTransform} onClose={() => setPhotoCropOpen(false)}
           onSave={(source, ratio, transform) => {
             useEditorStore.setState((state) => ({ clips: state.clips.map((entry) => entry.id === source.id ? source : entry) }));
-            setPhotoRatio(ratio);
+            setPhotoRatio(ratio === 'freeform' ? 'original' : ratio);
             setPhotoTransforms((previous) => ({ ...previous, [source.id]: transform }));
             setPhotoCropOpen(false);
           }} />
