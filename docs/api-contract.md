@@ -1395,7 +1395,8 @@ The live Worker does not serve those two routes, so every story goes up through
 | POST | `/api/stories/:id/question/answer` | `{ answerText }` | `{ answerId }`, `201` |
 | GET | `/api/stories/:id/question/answers` | — | `{ answers: [{ answerId, username, avatar_url, answer_text, created_at, reply_text, reply_at }] }`, owner only, else `403` |
 | POST | `/api/stories/:id/question/answers/:answerId/reply` | `{ text }` | `{ ok: true }`, owner only |
-| DELETE | `/api/stories/:id` | — | `{ deleted: true }`, owner only |
+| DELETE | `/api/stories/:id` | — | `{ deleted: true, media_deleted: true, id }`, owner only. Permanently deletes the story row, R2 media and poster, archive index, views, reactions, poll votes, question answers, mentions, AI reply rows, notifications, and highlight items; empty highlights are removed and DM messages stay readable as Story unavailable. `500` when R2 delete fails, with the rows kept for retry. |
+| POST | `/api/stories/:id/poster` | `{ poster_key }` | Owner only; attaches a generated JPEG poster for an existing VIDEO/BOOMERANG story. The key must exist under `story/<owner id>/`. Returns `{ ok, id, poster_key, thumbnail_url }`. |
 | POST | `/api/stories/:id/seen` or `/view` | — | `{ seen: true }` |
 | GET | `/api/stories/:id/viewers` | — | `[{ id, username, avatar_url, seen_at }]`, owner only, else `403` |
 | POST | `/api/stories/:id/react` or `/like` | `{ emoji, liked? }` | `{ reaction_count }` |
@@ -1433,6 +1434,7 @@ Tables: `stories`, `story_polls`, `story_poll_votes`, `story_questions`,
 <!-- /coderabbit-ai-generated:v1 -->
 | DELETE | `/api/highlights/:id` | — | Removes the highlight while retaining archived stories |
 | GET | `/api/me/story-archive` | Optional `include_active=1` query | Owner only: expired saved stories, plus active stories for the Highlight picker when requested |
+| DELETE | `/api/me/story-archive` | — | Owner only: permanently deletes every expired saved story in the archive, including R2 video/photo/poster files and dependent rows. Returns `{ deleted, ids, media_deleted }`. |
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -1440,11 +1442,13 @@ Tables: `stories`, `story_polls`, `story_poll_votes`, `story_questions`,
 
 Story publishing accepts `save_to_archive` (default true, including existing rows whose historical preference was not stored). Expired highlights still follow the original story's moderation, account privacy, blocks and audience. Removing the last highlight stops other viewers from reading expired media; the archive remains private.
 
-`GET /api/archive?userId=<id>` is an owner-only alias; a different user ID returns 403. A five-minute Worker cron indexes up to 500 expired, eligible stories per run in `story_archive`. The canonical `stories` rows remain in place for existing highlight and protected-media references; archive reads also work before the cron runs. Deleting a story or account removes its archive index.
+`GET /api/archive?userId=<id>` is an owner-only alias; a different user ID returns 403. A five-minute Worker cron indexes up to 500 expired, eligible stories per run in `story_archive`. The canonical `stories` rows remain in place for existing highlight and protected-media references; archive reads also work before the cron runs. Deleting a story or account removes its archive index. Story archive deletes are permanent: `DELETE /api/stories/:id` and `DELETE /api/me/story-archive` remove the R2 photo/video and poster files, story record, views, reactions, answers, highlight items and related rows; DM messages stay with the story marked unavailable.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
+
+Video stories now upload a poster frame taken 0.5–1 second into the clip and send its `poster_key` with the story. Existing archived videos without a poster are backfilled by `node scripts/backfill-story-posters.mjs --remote`, which reads each R2 video, extracts the frame with ffmpeg, stores the JPEG in R2, and updates `stories.poster_key` in D1. The archive UI falls back to the client-side video first frame when a poster is missing or fails, and shows a grey retry tile when media cannot load.
 
 POST body: `media_type` (IMAGE/VIDEO/TEXT/BOOMERANG), `media_key` (not needed
 for TEXT), `duration` 1-15, `filter_id`, `filter_intensity`, `music` (trackId,

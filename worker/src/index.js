@@ -4302,6 +4302,11 @@ async function createStory(request, env) {
   let sharingAllowed = body.allow_reshare === true;
   try { if (sharingSetting && JSON.parse(sharingSetting.value) === false) sharingAllowed = false; } catch { sharingAllowed = false; }
   const posterKey = String(body.poster_key ?? body.posterKey ?? '').trim() || null;
+  if (posterKey) {
+    if (!posterKey.startsWith(`story/${user.id}/`) || !(await env.FILES.head(posterKey))) {
+      throw new HttpError(400, 'invalid_poster', 'Upload the video poster before publishing');
+    }
+  }
   const link = String(body.link_url ?? body.linkUrl ?? '').trim().slice(0, 500) || null;
   const musicTrackId = String(music.trackId ?? music.track_id ?? '').slice(0, 120) || null;
   const rawMusicDuration = Number(music.duration ?? music.music_duration);
@@ -4391,23 +4396,83 @@ async function createStory(request, env) {
   return json({ id, story: mapStoryRow(request, { ...row, username: user.username, avatar_key: user.avatar_key }, user.id) }, 201);
 }
 
+/**
+ * Permanently remove owned stories, their R2 files and every dependent row.
+ * R2 deletion runs first: if storage fails, the database rows stay so a retry
+ * can finish the job and the archive never reports a fake success.
+ */
+async function deleteStoriesRigid(env, userId, ids) {
+  const wanted = [...new Set((ids ?? []).map(String).filter(Boolean))];
+  if (!wanted.length) return { deleted: 0, ids: [], media_deleted: true };
+  const placeholders = wanted.map(() => '?').join(',');
+  const owned = await all(env,
+    `SELECT id, media_key, poster_key FROM stories WHERE user_id = ? AND id IN (${placeholders})`,
+    userId, ...wanted
+  );
+  if (!owned.length) return { deleted: 0, ids: [], media_deleted: true };
+  const deletedIds = owned.map((row) => row.id);
+  const keys = [...new Set(owned.flatMap((row) => [row.media_key, row.poster_key]).filter(Boolean))];
+  for (const key of keys) await env.FILES.delete(key);
+  const idPlaceholders = deletedIds.map(() => '?').join(',');
+  const keyPlaceholders = keys.map(() => '?').join(',');
+  const statements = [
+    env.DB.prepare(`DELETE FROM story_highlight_items WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
+    env.DB.prepare(`DELETE FROM story_archive WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
+    env.DB.prepare(`DELETE FROM story_views WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
+    env.DB.prepare(`DELETE FROM story_reactions WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
+    env.DB.prepare(`DELETE FROM story_poll_votes WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
+    env.DB.prepare(`DELETE FROM story_question_answers WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
+    env.DB.prepare(`DELETE FROM story_mentions WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
+    env.DB.prepare(`DELETE FROM story_reply_ai WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
+    env.DB.prepare(`DELETE FROM notifications WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
+    env.DB.prepare(`DELETE FROM stories WHERE user_id = ? AND id IN (${idPlaceholders})`).bind(userId, ...deletedIds),
+  ];
+  if (keys.length) {
+    statements.push(env.DB.prepare(`UPDATE story_highlights SET cover_key = NULL WHERE user_id = ? AND cover_key IN (${keyPlaceholders})`).bind(userId, ...keys));
+  }
+  statements.push(env.DB.prepare(`DELETE FROM story_highlights WHERE user_id = ? AND NOT EXISTS (
+    SELECT 1 FROM story_highlight_items hi WHERE hi.highlight_id = story_highlights.id)`).bind(userId));
+  statements.push(env.DB.prepare('UPDATE stories SET is_highlighted = CASE WHEN highlight_id IS NULL THEN 0 ELSE 1 END WHERE user_id = ?').bind(userId));
+  await env.DB.batch(statements);
+  return { deleted: deletedIds.length, ids: deletedIds, media_deleted: true };
+}
+
 async function deleteStory(request, env, params) {
   const user = await requireUser(request, env);
-  const story = await one(env, 'SELECT user_id, media_key FROM stories WHERE id = ?', params.id);
+  const story = await one(env, 'SELECT user_id FROM stories WHERE id = ?', params.id);
   if (!story) throw new HttpError(404, 'not_found', 'No such story');
   if (story.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That story is not yours');
-  // Delete the stored photo or video first. When R2 fails the row stays, so the
-  // user can press delete again and nothing is left behind.
-  if (story.media_key) await env.FILES.delete(story.media_key);
-  await run(env, 'DELETE FROM story_highlight_items WHERE story_id = ?', params.id);
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM notifications WHERE type='story_mention' AND story_id=?").bind(params.id),
-    env.DB.prepare('DELETE FROM story_mentions WHERE story_id=?').bind(params.id),
-    env.DB.prepare('DELETE FROM story_archive WHERE story_id=? AND user_id=?').bind(params.id, user.id),
-    env.DB.prepare('DELETE FROM stories WHERE id=?').bind(params.id),
-  ]);
-  await run(env, 'DELETE FROM story_views WHERE story_id = ?', params.id).catch(() => {});
+  const result = await deleteStoriesRigid(env, user.id, [params.id]);
+  if (!result.deleted) throw new HttpError(404, 'not_found', 'No such story');
   return json({ deleted: true, media_deleted: true, id: params.id });
+}
+
+/** Owner only: permanently delete every expired story saved in the archive. */
+async function deleteStoryArchive(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(env, `SELECT id FROM stories
+    WHERE user_id = ? AND expires_at <= ? AND save_to_archive = 1
+      AND COALESCE(moderation_status, 'approved') = 'approved'`, user.id, now());
+  const result = await deleteStoriesRigid(env, user.id, rows.map((row) => row.id));
+  return json({ deleted: result.deleted, ids: result.ids, media_deleted: true });
+}
+
+/** Owner only: attach a generated poster to an existing archived video. */
+async function setStoryPoster(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const posterKey = String(body.poster_key ?? body.posterKey ?? '').trim();
+  const story = await one(env, 'SELECT user_id, media_type FROM stories WHERE id = ?', params.id);
+  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  if (story.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That story is not yours');
+  if (!['VIDEO', 'BOOMERANG'].includes(String(story.media_type || '').toUpperCase())) {
+    throw new HttpError(400, 'not_video', 'Only video stories have a poster');
+  }
+  if (!posterKey || !posterKey.startsWith(`story/${user.id}/`) || !(await env.FILES.head(posterKey))) {
+    throw new HttpError(400, 'invalid_poster', 'Upload the video poster first');
+  }
+  await run(env, 'UPDATE stories SET poster_key = ? WHERE id = ? AND user_id = ?', posterKey, params.id, user.id);
+  return json({ ok: true, id: params.id, poster_key: posterKey, thumbnail_url: mediaUrl(request, posterKey) });
 }
 
 async function markStorySeen(request, env, params) {
@@ -5150,7 +5215,7 @@ async function threadMessages(request, env, params) {
       created_at: row.created_at,
       kind,
       story_id: active || highlightActive ? (source?.id ?? row.story_id) : null,
-      story_thumbnail: mediaUrl(request, thumbKey),
+      story_thumbnail: source ? mediaUrl(request, thumbKey) : null,
       story_caption: source?.caption ?? null,
       story_reply: kind === 'story_reply',
       story_like: action === 'like',
@@ -12566,6 +12631,7 @@ const ROUTES = [
   ['GET', /^\/api\/stories$/, listStories],
   ['POST', /^\/api\/stories$/, createStory],
   ['DELETE', /^\/api\/stories\/(?<id>[^/]+)$/, deleteStory],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/poster$/, setStoryPoster],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/seen$/, markStorySeen],
   ['GET', /^\/api\/stories\/feed$/, storyFeed],
   ['GET', /^\/api\/stories\/(?<id>[^/]+)\/viewers$/, storyViewers],
@@ -12581,6 +12647,7 @@ const ROUTES = [
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/slider$/, storySlider],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/sticker$/, (r, e) => json({ ok: true })],
   ['GET', /^\/api\/me\/story-archive$/, listStoryArchive],
+  ['DELETE', /^\/api\/me\/story-archive$/, deleteStoryArchive],
   ['GET', /^\/api\/archive$/, listRequestedStoryArchive],
   ['POST', /^\/api\/highlights$/, createHighlight],
   ['GET', /^\/api\/highlights\/(?<userId>[^/]+)$/, listHighlights],

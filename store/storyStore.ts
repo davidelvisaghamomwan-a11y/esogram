@@ -28,7 +28,7 @@ import {
 } from '@/lib/storyData';
 import { STORY_DURATION } from '@/lib/storyTheme';
 import { liveStories } from '@/lib/storyNavigation';
-import { uploadStoryMedia } from '@/lib/uploads';
+import { createPosterFrame, uploadStoryMedia } from '@/lib/uploads';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { isApiConfigured } from '@/lib/config';
 import { getUploadUrl, uploadToSignedUrl } from '@/utils/cloudflareApi';
@@ -260,6 +260,28 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     });
     source = mixed.uri;
   }
+  let posterKey: string | undefined;
+  if (isVideo && source && typeof createPosterFrame === 'function') {
+    const poster = await createPosterFrame({
+      uri: source,
+      kind: 'video',
+      fileName: `story-${story.id}.mp4`,
+      mimeType: 'video/mp4',
+      width: 1080,
+      height: 1920,
+      fileSize: null,
+      durationMs: story.durationMs ?? null,
+    }).catch(() => null);
+    if (poster) {
+      story.image = poster.uri;
+      try {
+        const uploadedPoster = await uploadStoryMedia(poster);
+        if (!uploadedPoster.mocked && uploadedPoster.key) posterKey = uploadedPoster.key;
+      } catch {
+        // The client falls back to the first video frame when the poster upload fails.
+      }
+    }
+  }
   let mediaKey: string | undefined;
   let mediaUrl: string | undefined;
   if (source && !/^https?:/.test(source)) {
@@ -394,6 +416,7 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     story_link: storyLink,
     media_type: storyMediaType(story.kind),
     media_key: mediaKey,
+    poster_key: posterKey,
     save_to_archive: Boolean(story.archived),
     allow_reshare: Boolean(story.allowReshare),
     duration:

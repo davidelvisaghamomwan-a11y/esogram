@@ -39,3 +39,30 @@ export function updateHighlight(id: string, title: string, storyIds: string[], c
 export function deleteHighlight(id: string) {
   return apiRequest(path(id), { method: 'DELETE' });
 }
+
+/** Permanently delete one owned archived story and its stored files. */
+export async function deleteArchivedStory(id: string) {
+  const result = await apiRequest<{ deleted?: boolean; id?: string }>(
+    `/api/stories/${encodeURIComponent(id)}`,
+    { method: 'DELETE' }
+  );
+  if (!result?.deleted) throw new Error('Delete failed');
+  return result;
+}
+
+/** Permanently delete every archived story owned by the signed-in account. */
+export async function deleteAllArchivedStories() {
+  const result = await apiRequest<{ deleted?: number; ids?: string[] }>('/api/me/story-archive', {
+    method: 'DELETE',
+  });
+  if (!Array.isArray(result?.ids)) throw new Error('Delete failed');
+  return result;
+}
+
+/** Store a generated poster for an existing archived video story. */
+export function setStoryPoster(id: string, posterKey: string) {
+  return apiRequest<{ ok: boolean; poster_key: string; thumbnail_url: string }>(
+    `/api/stories/${encodeURIComponent(id)}/poster`,
+    { method: 'POST', body: JSON.stringify({ poster_key: posterKey }) }
+  );
+}

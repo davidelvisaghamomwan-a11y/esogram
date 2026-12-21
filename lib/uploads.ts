@@ -159,12 +159,16 @@ export async function capturePhoto(): Promise<PickedMedia | null> {
  * the feed can show a poster before the video loads. Falls back to `null` when
  * the platform cannot decode the file; the caller then uses the video itself.
  */
+export function posterFrameTimeMs(durationMs?: number | null): number {
+  return Math.round(Math.min(1000, Math.max(500, (Number(durationMs) || 1000) / 4)));
+}
+
 export async function createPosterFrame(media: PickedMedia): Promise<PickedMedia | null> {
   if (media.kind !== 'video') return null;
   if (Platform.OS === 'web') return createWebPoster(media);
   try {
     const frame = await VideoThumbnails.getThumbnailAsync(media.uri, {
-      time: Math.min(500, Math.max(0, (media.durationMs ?? 1000) / 4)),
+      time: posterFrameTimeMs(media.durationMs),
       quality: 0.7,
     });
     return {
@@ -196,7 +200,9 @@ async function createWebPoster(media: PickedMedia): Promise<PickedMedia | null> 
       video.onloadeddata = () => resolve();
       video.onerror = () => reject(new Error('cannot read video'));
     });
-    video.currentTime = Math.min(0.5, Math.max(0, video.duration / 4 || 0));
+    const targetSeconds = posterFrameTimeMs(media.durationMs) / 1000;
+    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : targetSeconds + 0.1;
+    video.currentTime = Math.min(targetSeconds, Math.max(0, duration - 0.05));
     await new Promise<void>((resolve) => {
       video.onseeked = () => resolve();
     });

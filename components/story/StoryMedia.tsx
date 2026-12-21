@@ -148,38 +148,42 @@ export function StoryThumbnail({ uri, style }: { uri?: string | number; style?: 
 }
 
 /** Authenticated media needs headers on native and a blob URL in browsers. */
-function useStorySource(media: string | number | undefined): VideoSource {
+export function useStorySourceState(media: string | number | undefined): { source: VideoSource; failed: boolean } {
   const protectedMedia = typeof media === 'string' && Boolean(API_BASE_URL) && media.startsWith(`${API_BASE_URL}/media/`);
-  const [resolved, setResolved] = useState<{ key: string | number | undefined; source: VideoSource }>({
+  const [resolved, setResolved] = useState<{ key: string | number | undefined; source: VideoSource; failed: boolean }>({
     key: media,
     source: protectedMedia ? null : (media ?? null),
+    failed: false,
   });
 
   useEffect(() => {
     let active = true;
     let objectUrl: string | undefined;
     if (!protectedMedia || typeof media !== 'string') {
-      setResolved({ key: media, source: media ?? null });
+      setResolved({ key: media, source: media ?? null, failed: false });
       return;
     }
-    setResolved({ key: media, source: null });
+    setResolved({ key: media, source: null, failed: false });
     void (async () => {
       try {
         const token = await loadSession();
         if (!active) return;
         const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
         if (Platform.OS !== 'web') {
-          setResolved({ key: media, source: { uri: media, headers } });
+          setResolved({ key: media, source: { uri: media, headers }, failed: false });
           return;
         }
         const response = await fetch(media, { headers });
-        if (!response.ok) return;
+        if (!response.ok) {
+          if (active) setResolved({ key: media, source: null, failed: true });
+          return;
+        }
         const blob = await response.blob();
         if (!active) return;
         objectUrl = URL.createObjectURL(blob);
-        setResolved({ key: media, source: objectUrl });
+        setResolved({ key: media, source: objectUrl, failed: false });
       } catch {
-        // Leave the media blank when the account cannot load it.
+        if (active) setResolved({ key: media, source: null, failed: true });
       }
     })();
     return () => {
@@ -187,7 +191,12 @@ function useStorySource(media: string | number | undefined): VideoSource {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [media, protectedMedia]);
-  return resolved.key === media ? resolved.source : (protectedMedia ? null : (media ?? null));
+  if (resolved.key === media) return { source: resolved.source, failed: resolved.failed };
+  return { source: protectedMedia ? null : (media ?? null), failed: false };
+}
+
+export function useStorySource(media: string | number | undefined): VideoSource {
+  return useStorySourceState(media).source;
 }
 
 const styles = StyleSheet.create({
