@@ -1,3 +1,4 @@
+import { bindAiFollowAdmin } from './ai-admin-follow.js';
 import { queueAiCommentReply } from './ai-comments.js';
 import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from '../../lib/textLimits.js';
 import { ensurePostAudio } from './post-audio.js';
@@ -12204,7 +12205,9 @@ async function requireAiCharacterAdmin(request, env) {
   if (!isAdmin && !isModerator) {
     throw new HttpError(403, 'staff_required', 'AI Character Studio is available only to Esogram administrators and moderators.');
   }
-  return { ...(await requireUser(request, env)), is_admin: isAdmin };
+  const user = await requireUser(request, env);
+  if (isAdmin) await bindAiFollowAdmin(env, user.id, now());
+  return { ...user, is_admin: isAdmin };
 }
 
 async function requirePlatformAdmin(request, env) {
@@ -12216,7 +12219,7 @@ async function requirePlatformAdmin(request, env) {
 }
 
 const ROUTES = [
-  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, requirePlatformAdmin, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, generateImage: openaiCharacterImage }),
+  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, requirePlatformAdmin, adminEmail: ADMIN_EMAIL, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, generateImage: openaiCharacterImage }),
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
   ['GET', /^\/api\/filters\/favorites$/, favoriteFiltersRoute],
@@ -12615,7 +12618,7 @@ export default {
     const results = await Promise.allSettled([
       archiveExpiredStories(env),
       publishDueAiCharacterPosts(env),
-      runAiCharacterSocialActivity(env),
+      runAiCharacterSocialActivity(env, undefined, ADMIN_EMAIL),
       syncConnectedAiCharacters(env, undefined, HttpError),
       refreshAiCharacterStories(env),
       syncDueAiCharacterHighlights(env),

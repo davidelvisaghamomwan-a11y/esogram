@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { bindAiFollowAdmin } from '../worker/src/ai-admin-follow.js';
 import { aiCharacterRoutes, runAiCharacterSocialActivity } from '../worker/src/ai-characters.js';
 
 class HttpError extends Error {
@@ -83,7 +84,7 @@ const generateText = async (_env, _system, prompt) => {
   return `${name}: This caught my eye, thanks for sharing.`;
 };
 
-const first = await runAiCharacterSocialActivity(env, now, generateText);
+const first = await runAiCharacterSocialActivity(env, now);
 assert.equal(generated, 0, 'no caption-only fallback when the media provider is absent');
 // Only one new AI pair follows per interval.
 assert.equal(first.follows >= 1, true);
@@ -103,8 +104,8 @@ assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM follows WHERE following_id IN
 assert.equal(db.prepare('SELECT COUNT(*) AS n FROM comments').get().n, 0);
 
 // Further ticks fill the comment limits, then adding more becomes a no-op.
-await runAiCharacterSocialActivity(env, now, generateText);
-await runAiCharacterSocialActivity(env, now, generateText);
+await runAiCharacterSocialActivity(env, now);
+await runAiCharacterSocialActivity(env, now);
 const counts = () => ({
   follows: db.prepare('SELECT COUNT(*) AS n FROM follows').get().n,
   likes: db.prepare('SELECT COUNT(*) AS n FROM likes').get().n,
@@ -113,7 +114,7 @@ const counts = () => ({
   comments: db.prepare('SELECT COUNT(*) AS n FROM comments').get().n,
 });
 const beforeRepeat = counts();
-const repeat = await runAiCharacterSocialActivity(env, now, generateText);
+const repeat = await runAiCharacterSocialActivity(env, now);
 assert.equal(repeat.follows, 0);
 assert.equal(repeat.likes, 0);
 assert.equal(repeat.views, 0);
@@ -123,14 +124,14 @@ assert.deepEqual(counts(), beforeRepeat);
 // Three hours later no character publishes an original post: AI posts need a photo or video.
 const later = '2026-12-12T03:00:00.000Z';
 const postsBefore = db.prepare('SELECT COUNT(*) AS n FROM ai_character_posts').get().n;
-const auto = await runAiCharacterSocialActivity(env, later, generateText);
+const auto = await runAiCharacterSocialActivity(env, later);
 assert.equal(auto.posts, 0);
 assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_character_posts').get().n, postsBefore);
 
 // A paused character does not act.
 db.prepare("UPDATE ai_characters SET active=0 WHERE id='nova'").run();
 const beforePaused = db.prepare("SELECT COUNT(*) AS n FROM likes WHERE user_id='nova'").get().n;
-await runAiCharacterSocialActivity(env, '2026-12-12T06:00:00.000Z', generateText);
+await runAiCharacterSocialActivity(env, '2026-12-12T06:00:00.000Z');
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM likes WHERE user_id='nova'").get().n, beforePaused);
 
 // Admin profile deletion: admin only, removes media and all related rows.
@@ -182,9 +183,14 @@ db.prepare(`INSERT INTO post_views (post_id, user_id, viewed_at) VALUES ('moss-p
 db.prepare(`INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at) VALUES ('moss-reply', 'moss-post', 'nova', 'Great shot', ?)`).run(now);
 db.prepare(`INSERT INTO comments (id, post_id, user_id, body, created_at) VALUES ('moss-reply', 'moss-post', 'nova', 'Great shot', ?)`).run(now);
 
+await bindAiFollowAdmin(env, 'real2', now);
+const countAdminFollowers = () => db.prepare("SELECT followers_count FROM users WHERE id='real2'").get().followers_count;
+const beforeDeleting = countAdminFollowers();
+assert.ok(db.prepare("SELECT 1 FROM follows WHERE follower_id='moss' AND following_id='real2'").get());
 const removed = await dispatch('DELETE', '/api/admin/ai-characters/moss');
 assert.equal(removed.status, 200);
 assert.equal((await removed.json()).deleted, 'moss');
+assert.equal(countAdminFollowers(), beforeDeleting - 1);
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_characters WHERE id='moss'").get().n, 0);
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM users WHERE id='moss'").get().n, 0);
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM posts WHERE user_id='moss'").get().n, 0);

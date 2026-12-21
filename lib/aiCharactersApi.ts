@@ -5,6 +5,12 @@ import { Platform } from 'react-native';
 import type { PickedMedia } from '@/lib/uploads';
 
 export type AiCharacter = { id: string; handle: string; name: string; bio: string; avatar_url?: string | null };
+export type AiAdminFollowCheck = {
+  admin: { id: string; username: string } | null;
+  total: number;
+  following: number;
+  missing: { id: string; handle: string; name: string; blocked: 0 | 1 }[];
+};
 export type CommentFrequency = 'low' | 'medium' | 'high';
 export type CharacterComment = { id: string; post_id: string; body: string; created_at: string };
 export type ManagedAiCharacter = AiCharacter & {
@@ -183,6 +189,8 @@ export const aiCharacters = {
     write<InstagramSyncResult>(`${adminPath}/${encodeURIComponent(character)}/instagram/sync`, 'POST', {}, 180000),
   rename: (character: string, name: string) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { name }),
   setAutoFollow: (character: string, autoFollow: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { autoFollow }),
+  adminFollowCheck: () => apiRequest<AiAdminFollowCheck>(`${adminPath}/admin-follow`),
+  fixAdminFollow: (character: string) => write<AiAdminFollowCheck>(`${adminPath}/${encodeURIComponent(character)}/admin-follow`, 'POST'),
   commentLog: (character: string) => apiRequest<{ comments: CharacterComment[] }>(`${adminPath}/${encodeURIComponent(character)}/comments`),
   setCommentSettings: (character: string, frequency: CommentFrequency, paused: boolean) =>
     write(`${adminPath}/${encodeURIComponent(character)}/comment-settings`, 'PATCH', { frequency, paused }),

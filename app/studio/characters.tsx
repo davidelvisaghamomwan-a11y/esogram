@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
-import { aiCharacters, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiPost } from '@/lib/aiCharactersApi';
+import { aiCharacters, type AiAdminFollowCheck, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiPost } from '@/lib/aiCharactersApi';
 import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
@@ -31,6 +31,7 @@ export default function AiCharactersScreen() {
   const { gutter, contentMax, safeBottom } = useLayout();
   const [characters, setCharacters] = useState<AiCharacter[]>([]);
   const [managed, setManaged] = useState<ManagedAiCharacter[] | null>(null);
+  const [adminFollow, setAdminFollow] = useState<AiAdminFollowCheck | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [tab, setTab] = useState<CenterTab>('overview');
   const [posts, setPosts] = useState<AiCharacterEntry[]>([]);
@@ -97,6 +98,7 @@ export default function AiCharactersScreen() {
     });
     setManaged(admin?.characters ?? null);
     setIsAdmin(Boolean(admin?.is_admin));
+    setAdminFollow(admin?.is_admin ? await aiCharacters.adminFollowCheck() : null);
     if (!admin) {
       const [directory, feed] = await Promise.all([aiCharacters.list(), aiCharacters.posts(character)]);
       setCharacters(directory.characters);
@@ -581,6 +583,27 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'overview' && managed !== null && (
           <>
+            {adminFollow ? (
+              <View style={box}>
+                <Text style={[styles.heading, { color: theme.text }]}>Admin follow check</Text>
+                {adminFollow.admin ? (
+                  <>
+                    <Text style={{ color: theme.text }}>Total AI characters {adminFollow.total} / Following Admin {adminFollow.following}</Text>
+                    <Text style={{ color: theme.textMuted }}>@{adminFollow.admin.username}</Text>
+                    {adminFollow.missing.map((character) => (
+                      <View key={character.id} style={styles.actions}>
+                        <Text style={{ color: theme.text }}>{character.name} (@{character.handle})</Text>
+                        {character.blocked
+                          ? <Text style={{ color: theme.textMuted }}>Blocked</Text>
+                          : button('Fix', () => void perform(async () => {
+                            setAdminFollow(await aiCharacters.fixAdminFollow(character.id));
+                          }))}
+                      </View>
+                    ))}
+                  </>
+                ) : <Text style={{ color: theme.textMuted }}>No verified Admin profile is linked.</Text>}
+              </View>
+            ) : null}
             <Text style={[styles.heading, { color: theme.text }]}>Character profiles</Text>
             {!managed.length ? <Text style={{ color: theme.textMuted }}>No characters yet. Open Create to add one or import an Instagram profile.</Text> : null}
             {managed.map((character) => (

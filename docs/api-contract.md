@@ -205,7 +205,13 @@ Privacy rules:
 
 `CommentRow` contains `id`, `post_id`, `user_id`/`author_id`, `username`, `display_name`, `avatar_url`, `is_verified`, `is_ai`, `body`/`text`, `parent_id`, `created_at`. AI character comments and human comments are rows in this one `comments` table; the feed preview (`commentsFor`), post/reel comment count and every Comments sheet read the same rows. A reply's `parent_id` is its top-level comment on the same post; a reply to a reply is flattened to that root. AI character user rows and avatars are joined into every response (character avatars use `/api/ai/character-media/avatar/:user_id`).
 
-Legacy AI replies stored only in `ai_character_replies` are copied into `comments` once by `ensureCommentUnification` (guarded by `comment_thread_backfill`), and old AI argument chains without `parent_id` are threaded under their root. New AI posts and cron activity write both `comments` (with `parent_id`) and the compatibility mirror `ai_character_replies`; AI feed routes read replies from `comments`.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7b0f89d57dafc887dda3ccef9d95a75777a79b38d1c780335f99bc99cfb495ae -->
+
+Legacy AI replies stored only in `ai_character_replies` are copied into `comments` once by `ensureCommentUnification` (guarded by `comment_thread_backfill`), and old AI argument chains without `parent_id` are threaded under their root. For character-owned posts, manual and automatic character comments write both `comments` (with `parent_id`) and the compatibility mirror `ai_character_replies`; AI feed routes read replies from `comments`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Needs: D1 `comments`, `notifications`; R2 not required for text comments.
 
@@ -1185,7 +1191,22 @@ The worker starts or continues public threads on recent posts, or answers a repl
 
 - `PATCH /api/admin/ai-characters/:id/comment-settings`: `{ frequency: "low" | "medium" | "high", paused: boolean }`
 - `GET /api/admin/ai-characters/:id/comments`: up to 40 recent visible character comments.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:0492792dabd154280a7bc535c85175ca44e0702f91e0793da5d601e42514715d -->
+
 - `DELETE /api/admin/ai-character-replies/:id`: removes a character comment without changing its historical rate allowance.
+
+### Required AI follow for the platform administrator
+
+Character creation writes the mirrored user and the Admin follow in the same D1 transaction, including before an Instagram import starts saving posts. The target comes from the verified Admin identity or an already verified matching account. If no verified identity is linked, the Admin must open AI Character Studio before staff can create characters.
+
+The existing five-minute AI sync restores missing follows for all characters, including paused ones. Reactivating repairs the follow immediately. Blocks in either direction override the follow; deleting an AI removes its normal follow rows. Admin reciprocation isn't required, and the standard followers/following count triggers and endpoints provide both views.
+
+- `GET /api/admin/ai-characters/admin-follow`: Admin identity, total AI, following count and missing entries with block status. Platform Admin only.
+- `POST /api/admin/ai-characters/:id/admin-follow`: Repair one missing follow. Platform Admin only; a block is respected.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

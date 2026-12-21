@@ -200,7 +200,10 @@ try {
   serpPosts = [serpPhoto, serpReel, serpMissing];
 
   const json = (data, status = 200) => Response.json(data, { status });
+  db.prepare(`INSERT INTO users (id,username,email,verified_email,email_verified,firebase_uid,created_at)
+    VALUES ('admin','fixture_admin','admin-fixture@example.test','admin-fixture@example.test',1,'fixture-firebase',?)`).run(NOW);
   const routes = aiCharacterRoutes({
+    adminEmail: 'admin-fixture@example.test',
     all: async (_env, sql, ...args) => db.prepare(sql).all(...args),
     one: async (_env, sql, ...args) => db.prepare(sql).get(...args) ?? null,
     run: async (_env, sql, ...args) => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
@@ -372,6 +375,9 @@ try {
     ...(i % 2 ? { is_video: true, product_type: 'clips', video_url: 'https://cdn.test/video-test.mp4' } : {}),
   }));
   const start = await call('POST', 'admin/ai-characters/import-instagram', { profileUrl: '@sample_ai', ownershipConfirmed: true });
+  assert.equal(start.status, 201);
+  assert.equal(db.prepare("SELECT created_at FROM follows WHERE follower_id=? AND following_id='admin'").get(start.character.id).created_at, NOW);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM ai_character_posts WHERE character_id=?').get(start.character.id).n, 0);
   assert.equal((await call('POST', 'admin/ai-characters/import-instagram', { profileUrl: '@sample_ai', ownershipConfirmed: true })).status, 409);
   assert.equal((await call('POST', 'admin/ai-characters/' + start.character.id + '/instagram/sync')).status, 409);
   let job = start.job;

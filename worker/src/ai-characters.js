@@ -1,3 +1,4 @@
+import { AI_ADMIN_FOLLOW_SCHEMA, adminFollowStatements, aiAdminFollowStatus, getAiFollowAdmin, repairAiAdminFollows } from './ai-admin-follow.js';
 import { AI_COMMENT_SCHEMA, runGroundedAiComments } from './ai-comments.js';
 import { boundGeneratedCaption, captionIssue } from '../../lib/textLimits.js';
 import { adminHighlightsPayload, HIGHLIGHT_MIN_STORY_DATE, HIGHLIGHT_CHECK_INTERVAL_MS, normalizeInstagramHighlights, purgePreCutoffAiHighlights, syncAiCharacterHighlights, syncDueAiCharacterHighlights } from './ai-highlights.js';
@@ -63,6 +64,7 @@ export const AI_CHARACTER_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_post_views_post ON post_views(post_id, viewed_at DESC)`,
   ...AI_COMMENT_SCHEMA,
+  AI_ADMIN_FOLLOW_SCHEMA,
 ];
 
 // Plain words only: no markup, links or media tokens.
@@ -251,10 +253,11 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
  * with real users' public posts. Safe to run on every cron tick; repeats add
  * no duplicate likes, follows or views, and comments stop at a small limit.
  */
-export async function runAiCharacterSocialActivity(env, timestamp = new Date().toISOString()) {
+export async function runAiCharacterSocialActivity(env, timestamp = new Date().toISOString(), adminEmail) {
   const summary = { follows: 0, likes: 0, views: 0, comments: 0, posts: 0 };
   const characters = await socialAll(env,
     'SELECT id, handle, name, bio FROM ai_characters WHERE active=1 ORDER BY id');
+  if (await getAiFollowAdmin(env, adminEmail)) summary.follows += await repairAiAdminFollows(env, timestamp);
   if (!characters.length) return summary;
 
   // Keep the normal user row for each character before social rows use it.
@@ -320,7 +323,10 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
       }
       // Follow the author.
       for (const character of picks.slice(0, Math.min(2, picks.length))) {
-        addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?, ?, ?)', character.id, post.user_id, timestamp), 'follows');
+        addChanges(await socialTryRun(env, `INSERT OR IGNORE INTO follows (follower_id,following_id,created_at)
+          SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM user_blocks b
+            WHERE (b.blocker_id=? AND b.blocked_id=?) OR (b.blocker_id=? AND b.blocked_id=?))`,
+        character.id, post.user_id, timestamp, character.id, post.user_id, post.user_id, character.id), 'follows');
       }
     }
   } catch { /* Real-user engagement is best effort. */ }
@@ -918,7 +924,7 @@ export async function ensureAiCharacterPhotoColumns(env, knownColumns = new Map(
   }
 }
 
-export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = requireAdmin, currentUser = async () => null, all, one, run, json, HttpError, now, generateText, generateImage }) {
+export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = requireAdmin, adminEmail, currentUser = async () => null, all, one, run, json, HttpError, now, generateText, generateImage }) {
   const id = () => crypto.randomUUID();
   const invalid = (message) => new HttpError(400, 'invalid_character_input', message);
   const missing = () => new HttpError(404, 'character_content_not_found', 'Character or post not found.');
@@ -1094,6 +1100,22 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
   const changed = (result) => Number(result.meta?.changes ?? 0) > 0;
   // An AI character is also a normal user row. The profile, follow, post and
   // comment screens then work without any AI-only branch.
+  const createCharacterRow = async (env, character, key) => {
+    if (adminEmail && !(await getAiFollowAdmin(env, adminEmail))) {
+      throw conflict('The verified platform Admin must open AI Character Studio before you can create a character.');
+    }
+    const timestamp = now();
+    const [created] = await env.DB.batch([
+      env.DB.prepare(`INSERT OR IGNORE INTO ai_characters (id,handle,name,bio,avatar_key,created_at)
+        SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM ai_characters)<50
+          AND NOT EXISTS(SELECT 1 FROM users WHERE lower(username)=lower(?))`)
+        .bind(character.id, character.handle, character.name, character.bio, key, timestamp, character.handle),
+      env.DB.prepare(`INSERT INTO users (id,username,display_name,bio,avatar_key,is_ai,role,created_at)
+        SELECT id,handle,name,bio,avatar_key,1,'user',created_at FROM ai_characters WHERE id=?`).bind(character.id),
+      ...(adminEmail ? adminFollowStatements(env, timestamp, character.id).slice(2) : []),
+    ]);
+    if (!changed(created)) throw conflict('This handle is taken or the 50 character limit has been reached.');
+  };
   const mirrorUser = async (env, character) => {
     await run(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
       VALUES (?, ?, ?, ?, ?, 1, 'user', ?)`,
@@ -1503,11 +1525,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const character = { id: id(), handle, name: text(body.name, 60, 'Name'), bio: text(body.bio, 240, 'Bio'), active: 1 };
       const key = await savePhoto(env, files[0]);
       try {
-        const result = await run(env, `INSERT OR IGNORE INTO ai_characters (id, handle, name, bio, avatar_key, created_at)
-          SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM ai_characters) < 50`,
-        character.id, handle, character.name, character.bio, key, now());
-        if (!changed(result)) throw conflict('This handle is taken or the 50 character limit has been reached.');
-        await mirrorUser(env, { ...character, avatar_key: key });
+        await createCharacterRow(env, character, key);
       } catch (error) {
         await cleanupPhoto(env, key);
         throw error;
@@ -1561,6 +1579,18 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       id(), admin?.id ?? null, params.id, `Deleted AI character @${character.handle}`, now()).catch(() => {});
       return json({ ok: true, deleted: params.id });
     }],
+    ['GET', /^\/api\/admin\/ai-characters\/admin-follow$/, async (request, env) => {
+      await requirePlatformAdmin(request, env);
+      return json(await aiAdminFollowStatus(env, adminEmail));
+    }],
+    ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/admin-follow$/, async (request, env, params) => {
+      await requirePlatformAdmin(request, env);
+      const character = await one(env, 'SELECT id FROM ai_characters WHERE id=?', params.id);
+      if (!character) throw missing();
+      if (!(await getAiFollowAdmin(env, adminEmail))) throw conflict('The verified platform Admin needs to open AI Character Studio.');
+      await repairAiAdminFollows(env, now(), params.id);
+      return json(await aiAdminFollowStatus(env, adminEmail));
+    }],
     ['GET', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/comments$/, asAdmin(async (_request, env, params) => {
       const comments = await all(env, `SELECT c.id,c.post_id,c.body,c.created_at FROM comments c
         JOIN ai_characters a ON a.id=c.user_id WHERE a.id=? AND c.deleted_at IS NULL ORDER BY c.created_at DESC,c.id LIMIT 40`, params.id);
@@ -1603,6 +1633,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const [result] = await env.DB.batch([
         env.DB.prepare('UPDATE ai_characters SET active=? WHERE id=?').bind(Number(body.active), params.id),
         visibility,
+        ...(body.active && adminEmail ? adminFollowStatements(env, now(), params.id) : []),
       ]);
       if (!changed(result)) throw missing();
       if (body.active) {
@@ -1831,10 +1862,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           const name = String(summary.fullName || summary.username).trim().slice(0, 60) || summary.username;
           const bio = String(summary.bio || `Public Instagram profile @${summary.username}.`).trim().slice(0, 240);
           const characterId = id();
-          const result = await run(env, `INSERT OR IGNORE INTO ai_characters (id, handle, name, bio, avatar_key, created_at)
-            SELECT ?, ?, ?, ?, NULL, ? WHERE (SELECT count(*) FROM ai_characters) < 50`, characterId, handle, name, bio, now());
-          if (!changed(result)) throw conflict('This handle is taken or the 50 character limit has been reached.');
           character = { id: characterId, handle, name, bio, avatar_key: null, active: 1 };
+          await createCharacterRow(env, character, null);
         }
       }
       const window = await instagramWindow(env, username, first, await instagramBoundary(env, character.id), maxPages, HttpError);

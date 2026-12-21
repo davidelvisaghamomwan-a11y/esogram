@@ -13,7 +13,7 @@ function find(node) {
 find(file);
 assert.ok(method);
 function handler(setup, archive, publish, social, sync, stories) {
-  return new Function('ensureSchema', 'archiveExpiredStories', 'publishDueAiCharacterPosts', 'runAiCharacterSocialActivity', 'syncConnectedAiCharacters', 'refreshAiCharacterStories', 'openaiText', 'HttpError', `return ({ ${method} }).scheduled;`)(setup, archive, publish, social, sync, stories, () => {}, class HttpError extends Error {});
+  return new Function('ensureSchema', 'archiveExpiredStories', 'publishDueAiCharacterPosts', 'runAiCharacterSocialActivity', 'syncConnectedAiCharacters', 'refreshAiCharacterStories', 'openaiText', 'HttpError', 'ADMIN_EMAIL', 'purgePreCutoffAiHighlights', 'syncDueAiCharacterHighlights', `return ({ ${method} }).scheduled;`)(setup, archive, publish, social, sync, stories, () => {}, class HttpError extends Error {}, 'admin-fixture@example.test', async () => {}, async () => {});
 }
 test('the five-minute cron runs every job even if one fails', async () => {
   assert.match(fs.readFileSync('worker/wrangler.toml', 'utf8'), /crons\s*=\s*\["\*\/5 \* \* \* \*"\]/);

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
   phone TEXT,
   phone_verified INTEGER NOT NULL DEFAULT 0,
   email_verified INTEGER NOT NULL DEFAULT 0,
+  verified_email TEXT,
   birthday TEXT,
   -- From Edit profile, so a second phone shows the same details.
   gender TEXT,
@@ -1140,3 +1141,7 @@ CREATE TABLE IF NOT EXISTS ai_comment_replies (
 CREATE INDEX IF NOT EXISTS idx_ai_comment_replies_due ON ai_comment_replies(due_at, until_at);
 CREATE TABLE IF NOT EXISTS ai_comment_stops (post_id TEXT NOT NULL, root_id TEXT NOT NULL, PRIMARY KEY(post_id, root_id));
 CREATE TABLE IF NOT EXISTS ai_comment_checks (post_id TEXT PRIMARY KEY, next_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS ai_admin_follow_owner (
+  id INTEGER PRIMARY KEY CHECK(id=1), user_id TEXT NOT NULL
+);
