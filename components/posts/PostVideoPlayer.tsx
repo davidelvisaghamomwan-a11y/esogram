@@ -185,6 +185,15 @@ export function PostVideoPlayer({
     bufferedPosition: 0,
   });
 
+  const previousVideoTime = useRef(0);
+  useEffect(() => {
+    const wrapped = previousVideoTime.current > currentTime + 0.3;
+    previousVideoTime.current = currentTime;
+    if (wrapped && active && audioReady && audio?.loopToFit) {
+      try { audioPlayer.currentTime = 0; } catch { /* Player already released. */ }
+    }
+  }, [active, audio?.loopToFit, audioPlayer, audioReady, currentTime]);
+
   const duration = Number.isFinite(player.duration) ? player.duration : 0;
   const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
   const buffered = duration > 0 ? Math.min(1, bufferedPosition / duration) : 0;
@@ -253,19 +262,19 @@ export function PostVideoPlayer({
       const selection = JSON.stringify([audio?.id, audio?.startTime, audio?.duration]);
       if (audioSelection.current === selection) return;
       const start = Math.max(0, Number(audio?.startTime) || 0);
-      audioPlayer.loop = !(audio?.duration && audio.duration > 0);
+      audioPlayer.loop = audio?.loopToFit || !(audio?.duration && audio.duration > 0);
       audioPlayer.timeUpdateEventInterval = 0.25;
       audioPlayer.currentTime = start;
       audioSelection.current = selection;
     } catch { /* A released player is already stopping. */ }
-  }, [audio?.duration, audio?.id, audio?.startTime, audioPlayer, audioReady]);
+  }, [audio?.duration, audio?.id, audio?.loopToFit, audio?.startTime, audioPlayer, audioReady]);
 
   useEffect(() => {
     const start = Math.max(0, Number(audio?.startTime) || 0);
     const duration = Number(audio?.duration) || 0;
-    if (!audioReady || !active || duration <= 0 || audioTime < start + duration - 0.02) return;
+    if (audio?.loopToFit || !audioReady || !active || duration <= 0 || audioTime < start + duration - 0.02) return;
     try { audioPlayer.currentTime = start; } catch { /* The player may have been released. */ }
-  }, [active, audio?.duration, audio?.startTime, audioPlayer, audioReady, audioTime]);
+  }, [active, audio?.duration, audio?.loopToFit, audio?.startTime, audioPlayer, audioReady, audioTime]);
 
   /**
    * Autoplay ON: play when visible, muted. Autoplay OFF: wait for a tap, and do

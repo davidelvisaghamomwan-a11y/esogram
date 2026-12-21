@@ -30,7 +30,7 @@ export function StorySoundtrack({ trackId, playing, volume = 1, startTime = 0, d
   }, [isLoaded, player, startTime]);
   useEffect(() => {
     try {
-      player.loop = loop;
+      player.loop = loop || startTime === 0;
       // The editor's Music slider sets this 0 to 1; 1 is the track's own level.
       player.volume = Math.max(0, Math.min(1, volume));
       if (playing && focused && isApiConfigured) player.play();
@@ -38,7 +38,7 @@ export function StorySoundtrack({ trackId, playing, volume = 1, startTime = 0, d
     } catch {
       // The audio player can be released while the story editor closes.
     }
-  }, [player, playing, focused, volume, loop]);
+  }, [player, playing, focused, volume, loop, startTime]);
   // A photo story plays the full selected clip (15 s at most) and no more.
   useEffect(() => {
     if (loop || !isLoaded || !duration || duration <= 0) return;

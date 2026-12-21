@@ -74,7 +74,9 @@ export async function publishVideoReel(input: {
     const trackRemainingMs = input.music.trackDuration == null
       ? requestedMusicMs
       : Math.max(0, input.music.trackDuration * 1000 - musicStartMs);
-    const musicDurationMs = Math.min(requestedMusicMs, trackRemainingMs, videoDurationMs);
+    const musicDurationMs = input.music.loopToFit
+      ? videoDurationMs
+      : Math.min(requestedMusicMs, trackRemainingMs, videoDurationMs);
     if (musicDurationMs <= 0) {
       throw new Error('The selected music clip is outside the track duration. Choose the track again.');
     }
@@ -83,6 +85,7 @@ export async function publishVideoReel(input: {
     const mixed = await mixVideoAudio(optimized.media.uri, input.music.id, {
       musicStartMs,
       musicDurationMs,
+      ...(input.music.loopToFit ? { loopMusic: true } : {}),
       videoDurationMs,
       videoVolume: input.videoVolume ?? 1,
       musicVolume: input.musicMuted ? 0 : input.musicVolume ?? 1,

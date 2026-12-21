@@ -11,7 +11,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEvent } from 'expo';
 import { router } from 'expo-router';
 import { useVideoPlayer } from 'expo-video';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
@@ -43,6 +43,8 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
   const effectiveMuted = sharedMute ? globalMuted || Boolean(audio.musicMuted) : muted;
   const [failed, setFailed] = useState(false);
   const [progress, setProgress] = useState(0);
+  const timing = useRef({ played: 0, previous: 0 });
+  const loopToFit = audio.loopToFit === true;
   const startTime = Math.max(0, Number(audio.startTime ?? 0) || 0);
   const duration =
     audio.duration && audio.duration > 0
@@ -67,6 +69,7 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
   const streamUrl = getTrackStreamUrl(audio);
   useEffect(() => {
     if (!playable || !trackId) return;
+    timing.current = { played: 0, previous: 0 };
     setFailed(false);
     if (!streamUrl) {
       setFailed(true);
@@ -82,12 +85,13 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
   // Volume and mute follow the saved mix and the mute button.
   useEffect(() => {
     try {
+      player.loop = loopToFit;
       player.volume = clampVolume(audio.musicVolume);
       player.muted = effectiveMuted;
     } catch {
       // The player can be gone during a route change.
     }
-  }, [audio.musicVolume, effectiveMuted, player]);
+  }, [audio.musicVolume, effectiveMuted, loopToFit, player]);
 
   // Stop the outgoing media before the next card starts or Expo releases it.
   useLayoutEffect(() => {
@@ -107,14 +111,18 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
         if (startTime > 0 && Math.abs(player.currentTime - startTime) > 0.25) {
           player.currentTime = startTime;
         }
-        player.play();
+        if (!loopToFit || timing.current.played < duration) player.play();
       } else {
         player.pause();
+        if (loopToFit && !active) {
+          player.currentTime = 0;
+          timing.current = { played: 0, previous: 0 };
+        }
       }
     } catch {
       // The player can be gone during a route change; nothing to stop.
     }
-  }, [active, failed, effectiveMuted, playable, player, startTime, status]);
+  }, [active, duration, failed, effectiveMuted, loopToFit, playable, player, startTime, status]);
 
   // Keep the selected clip inside [startTime, startTime + duration], loop it,
   // and move the progress bar at the same length.
@@ -124,6 +132,18 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
     if (!playable) return;
     if (!active) {
       setProgress(0);
+      return;
+    }
+    if (loopToFit) {
+      if (failed || status !== 'readyToPlay' || timing.current.played >= duration) return;
+      const elapsed = time >= timing.current.previous
+        ? time - timing.current.previous
+        : Math.max(0, (Number(player.duration) || 0) - timing.current.previous) + time;
+      timing.current = { played: Math.min(duration, timing.current.played + elapsed), previous: time };
+      setProgress(timing.current.played / duration);
+      if (timing.current.played >= duration) {
+        try { player.pause(); } catch { /* Player already released. */ }
+      }
       return;
     }
     if (!failed && status === 'readyToPlay' && time >= clipEnd - 0.02) {
@@ -137,7 +157,7 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
       return;
     }
     setProgress(Math.min(1, Math.max(0, (time - startTime) / duration)));
-  }, [active, clipEnd, duration, failed, playable, player, startTime, status, time]);
+  }, [active, clipEnd, duration, failed, loopToFit, playable, player, startTime, status, time]);
 
   // A video post: just the track name under the card. No "Use audio" button.
   if (!playable && !overlay) {

@@ -6,6 +6,8 @@ export type AudioMixOptions = {
   musicStartMs: number;
   /** Music clip length, in milliseconds. */
   musicDurationMs: number;
+  /** Repeat the selected audio range to fill the visual track. */
+  loopMusic?: boolean;
   /** Duration of the already-edited video, in milliseconds. */
   videoDurationMs: number;
   /** Render a still image as the visual track (Android). */

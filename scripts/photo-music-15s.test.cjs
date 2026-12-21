@@ -41,8 +41,7 @@ assert.deepEqual(photoMusicWindowMs(60, 12.5), { startMs: 12500, durationMs: 150
 const editor = fs.readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
 assert.ok(editor.includes('const PHOTO_MUSIC_EXPORT_MS = 15000;'), 'editor photo music export is 15s, not 5s');
 assert.ok(editor.includes('photoMusicSelection(music.trackDuration, music.startTime)'), 'editor saves the selected photo clip');
-assert.ok(editor.includes('storyDuration = music ? photoMusicStorySeconds'), 'photo story holds for the selected clip');
-assert.ok(editor.includes('updatePhotoMusicStart'), 'editor lets the user trim the 15s photo clip');
+assert.ok(editor.includes('music.loopToFit ? PHOTO_MUSIC_MAX_SECONDS : photoMusicStorySeconds'), 'new photo stories fill their display time and old trims keep their lengths');
 
 const picker = fs.readFileSync('app/create/add-music.tsx', 'utf8');
 assert.ok(picker.includes('photoMusicSelection(row.duration, Number(startTime) || 0)'), 'photo post music picker uses the 15s window');
@@ -66,7 +65,9 @@ assert.ok(worker.includes('ALTER TABLE stories ADD COLUMN music_duration REAL'))
 assert.ok(worker.includes('p.audio_start_at, p.audio_duration'));
 assert.ok(worker.includes('start_at: Number(row.audio_start_at ?? 0) || 0'));
 assert.ok(worker.includes('duration: row.music_duration === null'));
-assert.ok(worker.includes('new Array(39).fill(\'?\')'));
+const insert = worker.match(/INSERT INTO posts \(([^)]+)\)\s*VALUES \(\$\{new Array\((\d+)\)\.fill\('\?'\)/);
+assert.ok(insert, 'post insert uses placeholders');
+assert.equal(insert[1].split(',').length, Number(insert[2]), 'post insert has a placeholder for every column');
 
 const schema = fs.readFileSync('worker/schema.sql', 'utf8');
 assert.ok(schema.includes('audio_start_at REAL NOT NULL DEFAULT 0'));

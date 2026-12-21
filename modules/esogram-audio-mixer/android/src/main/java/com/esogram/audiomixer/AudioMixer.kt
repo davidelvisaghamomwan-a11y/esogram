@@ -83,9 +83,11 @@ object AudioMixer {
     } else {
       EditedMediaItemSequence.withAudioAndVideoFrom(listOf(videoEdited))
     }
-    val composition = Composition.Builder(
-      listOf(visualSequence, EditedMediaItemSequence.withAudioFrom(listOf(musicEdited)))
-    ).build()
+    val musicSequence = EditedMediaItemSequence.withAudioFrom(listOf(musicEdited))
+      .buildUpon()
+      .setIsLooping(options.loopMusic && clipDurationMs < videoDurationMs)
+      .build()
+    val composition = Composition.Builder(listOf(visualSequence, musicSequence)).build()
 
     val outputFile = File(context.cacheDir, "esogram-audio-mix-${System.currentTimeMillis()}.mp4")
 

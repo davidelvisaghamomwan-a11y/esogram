@@ -38,7 +38,7 @@ import { preparePostMedia } from '@/lib/media/postPhoto';
 import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import AudioMixer, { probeVideoAudio } from '@esogram/audio-mixer';
-import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, photoMusicStorySeconds, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
+import { musicSegmentSelection, photoMusicSelection, photoMusicStorySeconds, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { uploadMedia, uploadMessageFile, validateMedia } from '@/lib/uploads';
 import { fetchThreads, postThreadMedia, type ThreadRow } from '@/lib/dmApi';
@@ -851,8 +851,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // The top-bar sound icon mutes the music preview; tapping the song name opens the sound list.
   const [musicMuted, setMusicMuted] = useState(false);
   // The trim slider edits this draft; a throttled preview seeks the chosen song.
-  const [musicTrimDraft, setMusicTrimDraft] = useState<number | null>(null);
-  const [musicTrimAudition, setMusicTrimAudition] = useState(false);
   // Bumped when the video preview loops, so the chosen music restarts at its start.
   const [playbackCycle, setPlaybackCycle] = useState(0);
   const musicDragY = useRef(new Animated.Value(0)).current;
@@ -860,7 +858,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const musicSound = useRef<Audio.Sound | null>(null);
   const musicSoundToken = useRef(0);
   const musicWindowRef = useRef({ startMs: 0, durationMs: 15000 });
-  const musicTrimSeekAt = useRef(0);
   const savedIds = useMusicStore((state) => state.savedIds);
   const savedTracks = useMusicStore((state) => state.savedTracks);
   const recentIds = useMusicStore((state) => state.recentIds);
@@ -1022,21 +1019,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const busy = progress !== null;
   // A photo plays 15 s of music; a video plays a music segment as long as the video.
   const musicSegmentSeconds = photoMode ? PHOTO_MUSIC_MAX_SECONDS : Math.max(0.1, totalSeconds);
-  const musicTrimStart = musicTrimDraft ?? music?.startTime ?? 0;
-  const musicTrimSelection = music
-    ? musicSegmentSelection(music.trackDuration, musicTrimStart, musicSegmentSeconds)
-    : null;
-  const musicTrim = music && musicTrimSelection
-    ? {
-        ...musicTrimSelection,
-        maxStart: musicSegmentMaxStart(music.trackDuration, musicSegmentSeconds),
-        trackDuration: music.trackDuration ?? 0,
-        segmentSeconds: musicSegmentSeconds,
-      }
-    : null;
+  const musicWindow = music?.loopToFit
+    ? { startTime: 0, duration: musicSegmentSeconds }
+    : musicSegmentSelection(music?.trackDuration, music?.startTime, musicSegmentSeconds);
   musicWindowRef.current = {
-    startMs: Math.round((musicTrim?.startTime ?? 0) * 1000),
-    durationMs: Math.max(1, Math.round((musicTrim?.duration ?? musicSegmentSeconds) * 1000)),
+    startMs: Math.round(musicWindow.startTime * 1000),
+    durationMs: Math.max(1, Math.round(musicWindow.duration * 1000)),
   };
   const originalPreviewLevel = originalAudioAvailable ? originalLevel : 0;
   const activeClipSpeed = clip ? effectiveClipSpeed(clip, speed) : speed;
@@ -1052,7 +1040,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const effectiveMusicVolumeRef = useRef(effectiveMusicVolume);
   effectiveMusicVolumeRef.current = effectiveMusicVolume;
   // Both the picker and editor own the same selected track and player.
-  const musicLive = Boolean(music) && (soundOpen || musicTrimAudition ||
+  const musicLive = Boolean(music) && (soundOpen ||
     ((step === 'edit' || postPreview) && !captionsOpen && !voiceOpen &&
       (clip?.type === 'video' ? playing : true)));
   const musicLiveRef = useRef(musicLive);
@@ -1883,7 +1871,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   id: music.id,
                   title: music.title,
                   artist: music.artist,
-                  ...photoMusicSelection(music.trackDuration, music.startTime),
+                  ...(music.loopToFit
+                    ? { startTime: 0, duration: PHOTO_MUSIC_MAX_SECONDS, loopToFit: true }
+                    : photoMusicSelection(music.trackDuration, music.startTime)),
                   trackDuration: music.trackDuration,
                 }
               : null,
@@ -2000,6 +1990,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, []);
 
   // The chosen song loads once per track. Play and pause reuse the loaded sound.
+  const loopSound = music?.loopToFit === true;
   const musicSource = music && (music.previewUrl || getAudiusStreamUrl(music.id));
   useEffect(() => {
     if (!musicSource) return;
@@ -2013,7 +2004,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
         const { sound } = await Audio.Sound.createAsync(
           { uri: musicSource },
-          { shouldPlay: false, isLooping: false, progressUpdateIntervalMillis: 50, volume: effectiveMusicVolumeRef.current }
+          { shouldPlay: false, isLooping: loopSound, progressUpdateIntervalMillis: 50, volume: effectiveMusicVolumeRef.current }
         );
         if (musicSoundToken.current !== token) {
           await sound.unloadAsync().catch(() => {});
@@ -2025,7 +2016,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           if (musicSoundToken.current !== token || !status.isLoaded || seeking || !musicLiveRef.current) return;
           const { startMs, durationMs } = musicWindowRef.current;
           const passedEnd = durationMs > 0 && status.positionMillis >= startMs + durationMs - 60;
-          if (passedEnd && (status.isPlaying || status.didJustFinish)) {
+          if (status.didJustFinish || (passedEnd && status.isPlaying)) {
             seeking = true;
             void sound
               .setPositionAsync(startMs)
@@ -2048,7 +2039,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     return () => {
       void stopMusicSound();
     };
-  }, [musicSource, stopMusicSound]);
+  }, [loopSound, musicSource, stopMusicSound]);
 
   // Start, pause and restart the loaded song with the editor preview.
   useEffect(() => {
@@ -2078,9 +2069,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     // The list hands the same player to the editor without starting another.
     setSoundOpen(false);
     setSoundView('list');
-    setMusicTrimAudition(false);
-    setMusicTrimDraft(null);
-    musicTrimSeekAt.current = 0;
     setSearchOpen(false);
     setSoundQuery('');
     musicDragY.setValue(0);
@@ -2088,17 +2076,21 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   /** Make a track the chosen sound of the photo or video. */
   const applySound = useCallback((track: AudioTrack) => {
-    if (music?.id === track.id) return;
-    const window = musicSegmentSelection(track.durationSec, 0, musicSegmentSeconds);
-    setMusicTrimDraft(null);
-    setMusicTrimAudition(false);
+    if (music?.id === track.id && music.loopToFit) {
+      const sound = musicSound.current;
+      void sound?.setPositionAsync(0).then(() => {
+        if (musicSound.current === sound && musicLiveRef.current) return sound.playAsync();
+      }).catch(() => {});
+      return;
+    }
     setMusic({
       id: track.id,
       title: track.title,
       artist: track.artist,
       previewUrl: track.previewUrl,
-      startTime: window.startTime,
-      duration: window.duration,
+      startTime: 0,
+      duration: musicSegmentSeconds,
+      loopToFit: true,
       trackDuration: track.durationSec,
     });
     const store = useMusicStore.getState();
@@ -2106,79 +2098,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       tracks: store.tracks.some((item) => item.id === track.id) ? store.tracks : [track, ...store.tracks],
     });
     store.remember(track.id, track);
-  }, [music?.id, musicSegmentSeconds]);
-
-  /** Seek the sound preview to the chosen segment. */
-  const updatePhotoMusicStart = useCallback((seconds: number) => {
-    setMusic((current) => {
-      if (!current) return current;
-      const window = musicSegmentSelection(current.trackDuration, seconds, musicSegmentSeconds);
-      return { ...current, startTime: window.startTime, duration: window.duration };
-    });
-  }, [musicSegmentSeconds]);
+  }, [music?.id, music?.loopToFit, musicSegmentSeconds]);
 
   // Keep the saved music clip matched to the current photo or video length.
   useEffect(() => {
     setMusic((current) => {
       if (!current) return current;
-      const window = musicSegmentSelection(current.trackDuration, current.startTime, musicSegmentSeconds);
+      const window = current.loopToFit
+        ? { startTime: 0, duration: musicSegmentSeconds }
+        : musicSegmentSelection(current.trackDuration, current.startTime, musicSegmentSeconds);
       if (current.startTime === window.startTime && current.duration === window.duration) return current;
       return { ...current, startTime: window.startTime, duration: window.duration };
     });
   }, [musicSegmentSeconds]);
-
-  // Jump the preview song to a new start while the trim knob moves or is released.
-  const seekMusicPreview = useCallback(
-    (seconds: number) => {
-      if (!music) return;
-      const window = musicSegmentSelection(music.trackDuration, seconds, musicSegmentSeconds);
-      const startMs = Math.round(window.startTime * 1000);
-      musicWindowRef.current = {
-        startMs,
-        durationMs: Math.max(1, Math.round(window.duration * 1000)),
-      };
-      const sound = musicSound.current;
-      if (sound) {
-        void sound.setPositionAsync(startMs).then(() => sound.playAsync()).catch(() => {});
-      }
-    },
-    [music, musicSegmentSeconds]
-  );
-
-  const auditionMusicStart = useCallback(
-    (seconds: number) => {
-      if (!music) return;
-      setMusicTrimAudition(true);
-      seekMusicPreview(seconds);
-    },
-    [music, seekMusicPreview]
-  );
-
-  // The label follows every drag frame; the audio seek is throttled.
-  const handleMusicTrimChange = useCallback(
-    (value: number) => {
-      if (!musicTrim) return;
-      const next = Math.max(0, Math.min(musicTrim.maxStart, Number(value) || 0));
-      setMusicTrimDraft(next);
-      const now = Date.now();
-      if (now - musicTrimSeekAt.current < 150) return;
-      musicTrimSeekAt.current = now;
-      auditionMusicStart(next);
-    },
-    [auditionMusicStart, musicTrim]
-  );
-
-  const handleMusicTrimEnd = useCallback(
-    (value: number) => {
-      if (!musicTrim) return;
-      const next = Math.max(0, Math.min(musicTrim.maxStart, Number(value) || 0));
-      musicTrimSeekAt.current = Date.now();
-      setMusicTrimDraft(next);
-      auditionMusicStart(next);
-      updatePhotoMusicStart(next);
-    },
-    [auditionMusicStart, musicTrim, updatePhotoMusicStart]
-  );
 
   const removeSound = useCallback(() => {
     void stopMusicSound();
@@ -2589,12 +2521,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           if (music && !music.isOriginal && !musicMuted && musicVolume > 0) {
             const startMs = Math.max(0, Math.round(music.startTime * 1000));
             const remaining = music.trackDuration == null ? durationMs : Math.max(0, music.trackDuration * 1000 - startMs);
-            const musicDurationMs = Math.min(durationMs, remaining);
+            const musicDurationMs = music.loopToFit ? durationMs : Math.min(durationMs, remaining);
             if (!musicDurationMs) throw new Error('Choose a valid music segment before downloading.');
             setProgress({ value: 75, label: 'Adding music' });
             const mixed = await mixVideoAudio(output, music.id, {
               sourceIsPhoto: kind === 'photo', videoDurationMs: durationMs,
-              musicStartMs: startMs, musicDurationMs,
+              musicStartMs: startMs, musicDurationMs, loopMusic: music.loopToFit,
               videoVolume: kind === 'photo' ? 0 : videoVolume, musicVolume,
             });
             output = mixed.uri;
@@ -2639,7 +2571,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           );
           let output = uri;
           if (music && !music.isOriginal && !musicMuted && musicVolume > 0 && Platform.OS === 'android') {
-            const window = photoMusicSelection(music.trackDuration, music.startTime);
+            const window = music.loopToFit ? { startTime: 0, duration: PHOTO_MUSIC_MAX_SECONDS } : photoMusicSelection(music.trackDuration, music.startTime);
             const startMs = Math.round(window.startTime * 1000);
             const musicDurationMs = Math.min(PHOTO_MUSIC_EXPORT_MS, Math.round(window.duration * 1000));
             if (musicDurationMs > 0) {
@@ -2649,6 +2581,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 videoDurationMs: musicDurationMs,
                 musicStartMs: startMs,
                 musicDurationMs,
+                loopMusic: music.loopToFit,
                 videoVolume: 0,
                 musicVolume: musicMuted ? 0 : musicVolume,
               });
@@ -2677,12 +2610,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         setProgress({ value: 75, label: 'Adding music' });
         const musicStartMs = Math.max(0, Math.round(music.startTime * 1000));
         const remainingMs = music.trackDuration == null ? videoDurationMs : Math.max(0, music.trackDuration * 1000 - musicStartMs);
-        const musicDurationMs = Math.min(videoDurationMs, remainingMs);
+        const musicDurationMs = music.loopToFit ? videoDurationMs : Math.min(videoDurationMs, remainingMs);
         if (musicDurationMs <= 0) throw new Error('The selected music clip is outside the track duration. Choose the track again.');
         const mixed = await mixVideoAudio(output, music.id, {
           videoDurationMs,
           musicStartMs,
           musicDurationMs,
+          loopMusic: music.loopToFit,
           videoVolume: videoTrackVolume,
           musicVolume: musicMuted ? 0 : musicVolume,
         });
@@ -2765,7 +2699,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / frame.ratio);
         const uri = await captureEditedPhoto(slideClip, span, state, exportWidth, exportHeight);
         preparedMedia = await preparePostMedia({ uri, type: 'image', width: exportWidth, height: exportHeight, duration: 0 });
-        storyDuration = music ? photoMusicStorySeconds(music.trackDuration, music.startTime) : 5;
+        storyDuration = music ? (music.loopToFit ? PHOTO_MUSIC_MAX_SECONDS : photoMusicStorySeconds(music.trackDuration, music.startTime)) : 5;
       } else {
         const exported = await exportEditedVideo(state, controller, (value, label) => setProgress({ value, label }));
         if (controller.signal.aborted) return;
@@ -2794,7 +2728,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             artist: music.artist,
             startAt: musicStart,
             startTime: musicStart,
-            duration: photoMusic
+            duration: music.loopToFit ? storyDuration : photoMusic
               ? photoMusic.duration
               : Math.max(1, Math.min(15, Math.max(1, (music.trackDuration ?? 15) - musicStart))),
           }
@@ -2997,6 +2931,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setMusic((current) => {
       if (!current) return current;
       if (!structure) return baseline.music?.id === current.id ? { ...current, startTime: baseline.music.startTime, duration: baseline.music.duration } : current;
+      if (current.loopToFit) return { ...current, startTime: 0, duration: length };
       const maxStart = Math.max(0, (current.trackDuration ?? length) - length);
       const startTime = current.isOriginal ? current.startTime : Math.min(structure.musicStart, maxStart);
       return { ...current, startTime, duration: Math.min(length, current.trackDuration ?? length) };
@@ -4049,36 +3984,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   ) : null}
                 </View>
                 {soundError ? <Text style={styles.musicError}>{soundError}</Text> : null}
-                {musicTrim && music ? (
-                  <View style={styles.musicTrim}>
-                    <View style={styles.musicTrimRow}>
-                      <Text style={styles.musicTrimTitle}>{photoMode ? 'Photo music' : 'Video music'} · {Math.round(musicTrim.duration * 10) / 10}s</Text>
-                      <Text style={styles.musicTrimMeta}>
-                        {formatTrackTime(musicTrim.startTime)}–{formatTrackTime(musicTrim.startTime + musicTrim.duration)}
-                      </Text>
-                    </View>
-                    {musicTrim.maxStart > 0 ? (
-                      <>
-                        <Text style={styles.musicTrimHint}>Slide or tap to pick any {Math.round(musicTrim.duration * 10) / 10}s part of the song.</Text>
-                        <CustomSlider
-                          value={Math.min(musicTrim.maxStart, musicTrim.startTime)}
-                          min={0}
-                          max={musicTrim.maxStart}
-                          step={0.1}
-                          fillColor={colors.danger}
-                          onChange={handleMusicTrimChange}
-                          onChangeEnd={handleMusicTrimEnd}
-                        />
-                      </>
-                    ) : (
-                      <Text style={styles.musicTrimHint}>
-                        {musicTrim.trackDuration > 0 && musicTrim.trackDuration <= musicTrim.segmentSeconds
-                          ? `This song is ${Math.round(musicTrim.duration * 10) / 10}s long, so the full song plays.`
-                          : `This ${photoMode ? 'photo' : 'video'} plays the first ${Math.round(musicTrim.duration * 10) / 10}s of the song.`}
-                      </Text>
-                    )}
-                  </View>
-                ) : null}
                 <ScrollView
                   style={styles.musicList}
                   contentContainerStyle={styles.musicListContent}
@@ -4619,11 +4524,6 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     musicSearchBar: { backgroundColor: '#F2F2F2', flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 12, minHeight: 44, borderRadius: 12 },
     musicSearchInput: { flex: 1, minHeight: 44, fontSize: 15, color: SOLID_BLACK },
     musicError: { color: '#D92D20', fontSize: 13, paddingHorizontal: 16, paddingTop: 8 },
-    musicTrim: { backgroundColor: '#F7F7F7', marginHorizontal: 16, marginTop: 10, padding: 12, borderRadius: 12, gap: 8 },
-    musicTrimRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-    musicTrimTitle: { color: SOLID_BLACK, fontSize: 14, fontWeight: '600' },
-    musicTrimMeta: { color: SHEET_MUTED, fontSize: 13 },
-    musicTrimHint: { color: SHEET_MUTED, fontSize: 12 },
     musicLoader: { marginTop: 24 },
     musicList: { flex: 1 },
     musicListContent: { paddingBottom: 8 },

@@ -87,11 +87,18 @@ enum AudioMixer {
       throw AudioMixerError.exportUnavailable
     }
 
-    let musicRange = CMTimeRange(
-      start: CMTime(seconds: sourceStartMs / 1000, preferredTimescale: 600),
-      duration: CMTime(seconds: clipDurationMs / 1000, preferredTimescale: 600)
-    )
-    try outputMusicTrack.insertTimeRange(musicRange, of: sourceMusicTrack, at: .zero)
+    let musicStart = CMTime(seconds: sourceStartMs / 1000, preferredTimescale: 1000)
+    let clipDuration = CMTime(seconds: clipDurationMs / 1000, preferredTimescale: 1000)
+    guard CMTimeCompare(clipDuration, .zero) > 0 else { throw AudioMixerError.invalidRange }
+    let musicEnd = options.loopMusic ? videoRange.duration : clipDuration
+    var cursor = CMTime.zero
+    while CMTimeCompare(cursor, musicEnd) < 0 {
+      let duration = CMTimeMinimum(clipDuration, CMTimeSubtract(musicEnd, cursor))
+      try outputMusicTrack.insertTimeRange(
+        CMTimeRange(start: musicStart, duration: duration), of: sourceMusicTrack, at: cursor
+      )
+      cursor = CMTimeAdd(cursor, duration)
+    }
 
     let musicParameters = AVMutableAudioMixInputParameters(track: outputMusicTrack)
     musicParameters.setVolume(Float(options.musicVolume.clamped01), at: .zero)

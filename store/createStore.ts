@@ -65,6 +65,8 @@ export type CreateMusic = {
   duration?: number;
   /** Full source track length from the live Audius catalogue, in seconds. */
   trackDuration?: number;
+  /** Start at zero and repeat the selected song until the media ends. */
+  loopToFit?: boolean;
 };
 
 export type Adjustments = {

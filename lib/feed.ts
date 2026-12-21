@@ -89,6 +89,8 @@ export type PostAudio = {
   startTime?: number;
   /** Selected clip length in seconds (15 s at most for a photo). */
   duration?: number;
+  /** Repeat a short song until the media ends. */
+  loopToFit?: boolean;
   /** 0 to 1: the clip's own sound level. */
   videoVolume?: number;
   /** 0 to 1: the added soundtrack level. */
@@ -190,6 +192,7 @@ export type FeedPage = {
 /* -------------------------------------------------------------------------- */
 
 export type PostRow = {
+  editor_data?: { music?: { loopToFit?: boolean } | null } | null;
   location_id?: string | null;
   location_name?: string | null;
   source?: 'followingUser' | 'followedHashtag';
@@ -423,6 +426,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
           artworkUrl: row.audio.artwork_url ?? null,
           previewUrl: row.audio.preview_url ?? null,
           startTime: Number(row.audio.start_at ?? 0) || 0,
+          loopToFit: row.editor_data?.music?.loopToFit === true,
           duration:
             row.audio.duration === null || row.audio.duration === undefined
               ? undefined

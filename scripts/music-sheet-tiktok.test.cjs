@@ -71,7 +71,7 @@ assert.match(editor, /if \(searchOpen\) return fetchGlobalTracks\(query\);/, 'se
 assert.match(editor, /if \(soundTab === 'favorites'\) return favoriteTracks;/, 'Favorites shows bookmarked tracks');
 assert.match(editor, /if \(soundTab === 'recent'\) return recentTracks;/, 'Recent shows used tracks');
 assert.match(editor, /if \(soundTab === 'hot'\) return \[\.\.\.soundRows\]\.sort\(\(left, right\) => \(right\.postsCount \?\? 0\) - \(left\.postsCount \?\? 0\)\);/, 'Hot sorts by post count');
-assert.match(editor, /soundOpen \|\| musicTrimAudition/, 'the chosen song keeps playing behind the song list');
+assert.match(editor, /const musicLive = Boolean\(music\) && \(soundOpen \|\|/, 'the chosen song keeps playing behind the song list');
 
 /* Worker returns real post counts and falls back to the artist avatar for missing art. */
 assert.match(worker, /async function withMusicPostCounts\(env, tracks\)/, 'Worker adds real post counts');

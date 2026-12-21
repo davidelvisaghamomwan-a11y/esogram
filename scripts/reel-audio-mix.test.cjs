@@ -6,8 +6,12 @@ const ts = require('typescript');
 const source = readFileSync('lib/media/publishReel.ts', 'utf8');
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 
-for (const musicMuted of [false, true]) {
-  test(`Reel with Sound ${musicMuted ? 'muted' : 'on'} uploads the chosen mix and plays it only once`, async () => {
+for (const { musicMuted, loopToFit } of [
+  { musicMuted: false, loopToFit: false },
+  { musicMuted: true, loopToFit: false },
+  { musicMuted: false, loopToFit: true },
+]) {
+  test(`Reel with Sound ${musicMuted ? 'muted' : 'on'} ${loopToFit ? '(short soundtrack)' : ''} uploads the mix and plays it only once`, async () => {
     const original = { kind: 'video', uri: 'file:///original.mp4', durationMs: 8000 };
     const mixedUri = 'file:///mixed.mp4';
     const mixCalls = [], uploads = [], posts = [];
@@ -31,12 +35,13 @@ for (const musicMuted of [false, true]) {
     new Function('require', 'exports', js)((id) => dependencies[id], exports);
     await exports.publishVideoReel({
       media: original,
-      music: { id: 'song', title: 'Song', artist: 'Artist', startTime: 1, trackDuration: 30 },
+      music: { id: 'song', title: 'Song', artist: 'Artist', startTime: loopToFit ? 0 : 1, trackDuration: loopToFit ? 2 : 30, loopToFit },
       caption: '', signal: new AbortController().signal, onProgress() {}, onPublish() {},
       videoVolume: 0.75, musicVolume: 0.4, musicMuted,
     });
     assert.deepEqual(mixCalls, [[original.uri, 'song', {
-      musicStartMs: 1000, musicDurationMs: 8000, videoDurationMs: 8000,
+      musicStartMs: loopToFit ? 0 : 1000, musicDurationMs: 8000, videoDurationMs: 8000,
+      ...(loopToFit ? { loopMusic: true } : {}),
       videoVolume: 0.75, musicVolume: musicMuted ? 0 : 0.4,
     }]]);
     assert.deepEqual(uploads, [mixedUri]);
