@@ -80,6 +80,7 @@ import { EditorDock, EditorIcon, EDITOR_PINK } from './editorChrome';
 import { storyAudienceForPost } from './storyAudience';
 import { EditorStickerPicker } from './stickerPicker';
 import { EditorPhotoCrop, type PhotoRatio as PhotoSize } from './photoCrop';
+import { FisheyeView } from './FisheyeView';
 import { EditorSlidePreview, EditorWhiteSheet } from './editorSheets';
 import { EditorPostComposer } from './postComposer';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
@@ -590,6 +591,7 @@ function StaticFrame({
   uri,
   layer,
   lookStyle,
+  fisheye = false,
   texts,
   stickers,
   strokes,
@@ -603,6 +605,7 @@ function StaticFrame({
   uri: string;
   layer: Layer;
   lookStyle?: object;
+  fisheye?: boolean;
   texts: TextOverlay[];
   stickers: StickerOverlay[];
   strokes: DrawStroke[];
@@ -613,23 +616,24 @@ function StaticFrame({
   width: number;
   height: number;
 }) {
+  const imageStyle = [
+    StyleSheet.absoluteFill,
+    {
+      transform: [
+        { translateX: imageTransform.x * width },
+        { translateY: imageTransform.y * height },
+        { scale: imageTransform.scale },
+      ],
+    },
+    lookStyle,
+  ];
   return (
     <View style={{ width, height, backgroundColor: '#000' }}>
-      <Image
-        source={{ uri }}
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            transform: [
-              { translateX: imageTransform.x * width },
-              { translateY: imageTransform.y * height },
-              { scale: imageTransform.scale },
-            ],
-          },
-          lookStyle,
-        ]}
-        contentFit="cover"
-      />
+      {fisheye ? (
+        <FisheyeView uri={uri} width={width} height={height} style={imageStyle} />
+      ) : (
+        <Image source={{ uri }} style={imageStyle} contentFit="cover" />
+      )}
       {layer ? <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} /> : null}
       <DrawingLayer strokes={strokes} width={width} height={height} />
       {effect ? <EffectOverlay effect={effect} rounded={0} frameWidth={width} /> : null}
@@ -1680,6 +1684,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           uri={slideClip.uri}
           layer={stateLayer}
           lookStyle={filterLookStyle(selectedFilter?.name ?? 'Normal', selectedFilter?.intensity ?? 100)}
+          fisheye={selectedFilter?.name === 'Fisheye'}
           strokes={strokes}
           texts={overlaysIn(state.texts, span).filter((item) => item.text.trim())}
           stickers={overlaysIn(state.stickers, span)}
@@ -3302,24 +3307,43 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     if (event.nativeEvent.touches.length < 2) setPhotoPinching(false);
                   }}
                   onTouchCancel={() => setPhotoPinching(false)}>
-                  <Image
-                    source={{ uri: item.uri }}
-                    style={[
-                      StyleSheet.absoluteFill,
-                      {
-                        transform: [
-                          { translateX: transform.x * frame.width },
-                          { translateY: transform.y * frame.height },
-                          { scale: transform.scale },
-                        ],
-                      },
-                      filterLookStyle(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100),
-                    ]}
-                    contentFit="cover"
-                    cachePolicy="memory-disk"
-                    onLoad={() => markMedia(mediaKey, true)}
-                    onError={() => markMedia(mediaKey, false)}
-                  />
+                  {slideFilters[item.id]?.name === 'Fisheye' ? (
+                    <FisheyeView
+                      uri={item.uri}
+                      width={frame.width}
+                      height={frame.height}
+                      style={[
+                        StyleSheet.absoluteFill,
+                        {
+                          transform: [
+                            { translateX: transform.x * frame.width },
+                            { translateY: transform.y * frame.height },
+                            { scale: transform.scale },
+                          ],
+                        },
+                      ]}
+                      onLoaded={() => markMedia(mediaKey, true)}
+                    />
+                  ) : (
+                    <Image
+                      source={{ uri: item.uri }}
+                      style={[
+                        StyleSheet.absoluteFill,
+                        {
+                          transform: [
+                            { translateX: transform.x * frame.width },
+                            { translateY: transform.y * frame.height },
+                            { scale: transform.scale },
+                          ],
+                        },
+                        filterLookStyle(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100),
+                      ]}
+                      contentFit="cover"
+                      cachePolicy="memory-disk"
+                      onLoad={() => markMedia(mediaKey, true)}
+                      onError={() => markMedia(mediaKey, false)}
+                    />
+                  )}
                   {canvasSheetOpen ? (
                     <Pressable accessibilityRole="button" accessibilityLabel="Close editor sheet"
                       style={StyleSheet.absoluteFill} onPress={onCanvasPress} />
@@ -3344,6 +3368,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       uri={item.uri}
                       layer={filterLayer(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100)}
                       lookStyle={filterLookStyle(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100)}
+                      fisheye={slideFilters[item.id]?.name === 'Fisheye'}
                       strokes={strokes}
                       texts={overlaysIn(texts, span).filter((entry) => entry.text.trim())}
                       stickers={overlaysIn(stickers, span)}
@@ -4032,7 +4057,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       disabled={busy}
                       style={styles.tiktokFilterCell}>
                       <View style={[styles.tiktokFilterThumb, selected && styles.tiktokFilterThumbSelected]}>
-                        {thumbUri ? (
+                        {preset.name === 'Fisheye' && thumbUri ? (
+                          <FisheyeView uri={thumbUri} width={64} height={64} style={styles.fisheyeThumb} />
+                        ) : thumbUri ? (
                           <>
                             <View style={[StyleSheet.absoluteFill, filterLookStyle(preset.name, 100)]}>
                               <Image source={{ uri: thumbUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
@@ -4657,6 +4684,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     tiktokFilterDivider: { width: StyleSheet.hairlineWidth, height: 64, backgroundColor: 'rgba(255,255,255,0.35)', marginHorizontal: 2 },
     tiktokFilterName: { color: '#FFFFFF', fontSize: 12, fontWeight: '400', textAlign: 'center' },
     tiktokFilterNameSelected: { fontWeight: '800' },
+    fisheyeThumb: { position: 'absolute', left: 0, top: 0, width: 64, height: 64 },
     filterHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     effectGlyph: { textShadowColor: SOLID_BLACK, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
     filterTile: { width: TOUCH * 1.5, alignItems: 'center', gap: 8, paddingVertical: 4 },
