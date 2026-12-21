@@ -2248,12 +2248,12 @@ function normaliseEmail(value) {
  * same row is written again with an empty value for that column. Any other
  * error (a taken username or email) passes straight through.
  */
-async function insertUser(env, uid, username, email, displayName) {
-  const values = [uid, uid, username, email, displayName, ''];
+async function insertUser(env, uid, username, email, displayName, birthday, gender) {
+  const values = [uid, uid, username, email, displayName, '', birthday, gender];
   try {
     await run(
       env,
-      'INSERT INTO users (id, firebase_uid, username, email, display_name, bio, created_at) VALUES (?,?,?,?,?,?,?)',
+      'INSERT INTO users (id, firebase_uid, username, email, display_name, bio, birthday, gender, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
       ...values,
       now()
     );
@@ -2261,7 +2261,7 @@ async function insertUser(env, uid, username, email, displayName) {
     if (!String(err?.message ?? '').includes('password_hash')) throw err;
     await run(
       env,
-      'INSERT INTO users (id, firebase_uid, username, email, display_name, bio, password_hash, created_at) VALUES (?,?,?,?,?,?,?,?)',
+      'INSERT INTO users (id, firebase_uid, username, email, display_name, bio, birthday, gender, password_hash, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
       ...values,
       '',
       now()
@@ -2360,11 +2360,17 @@ async function register(request, env) {
   );
   // Idempotent: a retry after a lost response returns the row it already made,
   // so the app never has to delete a good account.
-  if (mine) return json({ user: mapUser(request, mine) });
-  // Age gate: no profile row is created for anyone below 13.
+  if (mine) {
+    return json({ user: { ...mapUser(request, mine), birthday: mine.birthday ?? null } });
+  }
+  // Age gate: no profile row is created for anyone below 13. Gender is
+  // required so a new account never opens with a missing private field.
   const birthday = requireBirthday13(body.birthday);
   const rawGender = String(body.gender ?? '').trim().slice(0, 32);
-  const gender = ['Male', 'Female', 'Non-binary', 'Prefer not to say'].includes(rawGender) ? rawGender : null;
+  if (!['Male', 'Female', 'Non-binary', 'Prefer not to say'].includes(rawGender)) {
+    throw new HttpError(400, 'invalid_gender', 'Choose a gender option.');
+  }
+  const gender = rawGender;
 
   const taken = await one(env, 'SELECT id FROM users WHERE lower(username) = ?', username);
   if (taken) return usernameTakenResponse(env, username);
@@ -2376,8 +2382,7 @@ async function register(request, env) {
   }
 
   try {
-    await insertUser(env, uid, username, email, displayName);
-    await run(env, 'UPDATE users SET birthday = ?, gender = ? WHERE id = ?', birthday, gender, uid);
+    await insertUser(env, uid, username, email, displayName, birthday, gender);
   } catch (err) {
     // The unique expression index is the final authority under concurrent
     // registrations; translate its conflict into a useful 409 response.
@@ -2390,7 +2395,7 @@ async function register(request, env) {
   // new profile shows a photo from the first screen.
   if (body.photo_url) await saveProviderPhoto(env, { id: uid }, body.photo_url);
   const user = await one(env, 'SELECT * FROM users WHERE id = ?', uid);
-  return json({ user: mapUser(request, user) }, 201);
+  return json({ user: { ...mapUser(request, user), birthday: user?.birthday ?? null } }, 201);
 }
 
 /**
