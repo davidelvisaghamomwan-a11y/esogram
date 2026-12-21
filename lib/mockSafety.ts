@@ -247,9 +247,9 @@ export const HELP_LINKS: HelpLink[] = [
   {
     key: 'center',
     title: 'Help Center',
-    subtitle: 'esogram.app/help',
+    subtitle: 'All articles and answers',
     icon: 'help-circle-outline',
-    url: 'https://esogram.app/help',
+    path: '/help',
     keywords: 'help center articles support',
   },
   {
@@ -264,21 +264,21 @@ export const HELP_LINKS: HelpLink[] = [
     key: 'privacy',
     title: 'Privacy Policy',
     icon: 'document-text-outline',
-    url: 'https://esogram.app/privacy',
+    path: '/privacy-policy',
     keywords: 'privacy policy data',
   },
   {
     key: 'terms',
     title: 'Terms of Use',
     icon: 'document-outline',
-    url: 'https://esogram.app/terms',
+    path: '/help/terms',
     keywords: 'terms service rules',
   },
   {
     key: 'guidelines',
     title: 'Community Guidelines',
     icon: 'people-outline',
-    url: 'https://esogram.app/guidelines',
+    path: '/help/guidelines',
     keywords: 'guidelines community rules',
   },
   {

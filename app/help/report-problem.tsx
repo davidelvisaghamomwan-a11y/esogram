@@ -27,7 +27,7 @@ import {
   SettingsToggleRow,
 } from '@/components/settings/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
-import { goBack } from '@/utils/navigation';
+import { go, goBack } from '@/utils/navigation';
 
 export default function ReportProblemScreen() {
   const palette = useSettingsPalette();
@@ -149,15 +149,15 @@ export default function ReportProblemScreen() {
       <SettingsGroup>
         <SettingsRow
           title="Help Center"
-          subtitle="esogram.app/help"
+          subtitle="All articles and answers"
           icon="help-circle-outline"
-          onPress={() => goBack('/settings/help')}
+          onPress={() => go('/help')}
         />
         <SettingsRow
           title="Account status"
           subtitle="Violations and appeals"
           icon="alert-circle-outline"
-          onPress={() => goBack('/settings/account-status')}
+          onPress={() => go('/settings/account-status')}
         />
       </SettingsGroup>
       <SettingsNote
