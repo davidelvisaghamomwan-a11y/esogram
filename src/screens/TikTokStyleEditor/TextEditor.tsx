@@ -1,420 +1,294 @@
-/**
- * Full-screen text editor that opens when a text overlay is added or tapped.
- * The media stays visible behind a light dim layer while the keyboard is open.
- * Only the black top bar, the typed text, the option rows and the keyboard
- * show; every other editor control is hidden by the parent while editing.
- */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  type TextStyle,
 } from 'react-native';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import type { TextAnimation, TextBackground, TextFont, TextOverlay } from '@/src/types/create';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import type { TextBackground, TextOverlay } from '@/src/types/create';
 import { fontStyle, textBackgroundMode, textOverlayStyle } from './overlays';
+import {
+  clampTextSize,
+  EDITOR_TEXT_COLORS,
+  EDITOR_TEXT_FONTS,
+  TEXT_EDITOR_ROW_HEIGHT,
+  TEXT_EDITOR_TOOLBAR_HEIGHT,
+  TEXT_SIZE_BASE,
+  TEXT_SIZE_MAX,
+  TEXT_SIZE_MIN,
+} from './textEditorConfig';
 
-const EDITOR_FONTS: TextFont[] = [
-  'Classic',
-  'Elegance',
-  'Neon',
-  'Retro',
-  'Comic',
-  'Modern',
-  'Bold',
-  'Typewriter',
-];
-
-const EDITOR_COLORS = [
-  '#FFFFFF',
-  '#000000',
-  '#FF2D55',
-  '#FF3B30',
-  '#FF9500',
-  '#FFCC00',
-  '#34C759',
-  '#00C7BE',
-  '#5AC8FA',
-  '#007AFF',
-  '#5856D6',
-  '#AF52DE',
-];
-
-const EDITOR_ANIMATIONS: TextAnimation[] = ['None', 'Fade', 'Typewriter', 'Bounce', 'Glow'];
-const CARET_PINK = '#FF2D55';
+const TEXT_EFFECTS = ['plain', 'glow', 'outline'] as const;
+const RAINBOW = ['#FE2C55', '#FF8A00', '#FFD60A', '#2ECC71', '#25F4EE', '#0095F6', '#7B61FF', '#E84393'] as const;
+const CARET = '#FE2C55';
+const THUMB_SIZE = 44;
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
 
-type TextStylePatch = Partial<Pick<TextOverlay, 'font' | 'color' | 'background' | 'backgroundStyle' | 'align'>>;
+export type TextEditorPanel = 'font' | 'color';
+type TextStylePatch = Partial<Pick<TextOverlay, 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'scale' | 'rotation' | 'appearance'>>;
 
 type Props = {
   item: TextOverlay;
-  screenWidth: number;
-  screenHeight: number;
+  width: number;
+  stageHeight: number;
   topInset: number;
-  keyboardLift: number;
+  bottomInset: number;
+  panel: TextEditorPanel;
+  onPanelChange: (panel: TextEditorPanel) => void;
   onChangeText: (value: string) => void;
   onUpdate: (patch: TextStylePatch) => void;
-  onAnimationChange: (animation: TextAnimation) => void;
   onDone: () => void;
 };
 
+function Rainbow({ size }: { size: number }) {
+  return <View style={[styles.rainbow, { width: size, height: size, borderRadius: size / 2 }]}>
+    <LinearGradient colors={RAINBOW} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+  </View>;
+}
+
+function TextSizeSlider({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const [height, setHeight] = useState(0);
+  const latest = useRef(onChange);
+  latest.current = onChange;
+  const travel = Math.max(1, height - THUMB_SIZE);
+  const gesture = useMemo(() => {
+    const seek = (y: number) => {
+      const fraction = Math.min(1, Math.max(0, (y - THUMB_SIZE / 2) / travel));
+      latest.current(Math.round((TEXT_SIZE_MAX - fraction * (TEXT_SIZE_MAX - TEXT_SIZE_MIN)) * 2) / 2);
+    };
+    return Gesture.Pan().minDistance(0).runOnJS(true)
+      .shouldCancelWhenOutside(false)
+      .onBegin(({ y }) => seek(y))
+      .onUpdate(({ y }) => seek(y));
+  }, [travel]);
+  const thumbY = travel * (TEXT_SIZE_MAX - value) / (TEXT_SIZE_MAX - TEXT_SIZE_MIN);
+  const trackColor = 'rgba(255,255,255,0.42)';
+  return (
+    <View style={styles.sizeSlider} accessibilityRole="adjustable" accessibilityLabel="Text size"
+      aria-valuemin={TEXT_SIZE_MIN} aria-valuemax={TEXT_SIZE_MAX} aria-valuenow={Math.round(value)}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (nativeEvent.actionName === 'increment') onChange(clampTextSize(value + 2));
+        if (nativeEvent.actionName === 'decrement') onChange(clampTextSize(value - 2));
+      }}>
+      <GestureDetector gesture={gesture}>
+        <View style={styles.sizeTouchArea} onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
+          {height > 0 ? <View pointerEvents="none" style={styles.track}>
+            <View style={{ width: 28, height: 14, backgroundColor: trackColor, borderTopLeftRadius: 14, borderTopRightRadius: 14 }} />
+            <View style={{ width: 0, height: 0, borderLeftWidth: 14, borderRightWidth: 14,
+              borderTopWidth: Math.max(1, travel - 14), borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: trackColor }} />
+          </View> : null}
+          <View pointerEvents="none" style={[styles.thumb, { top: thumbY }]} />
+        </View>
+      </GestureDetector>
+    </View>
+  );
+}
+
 export function TextEditor({
-  item,
-  screenWidth,
-  screenHeight,
-  topInset,
-  keyboardLift,
-  onChangeText,
-  onUpdate,
-  onAnimationChange,
-  onDone,
+  item, width, stageHeight, topInset, bottomInset, panel, onPanelChange,
+  onChangeText, onUpdate, onDone,
 }: Props) {
   const inputRef = useRef<TextInput>(null);
-  const [panel, setPanel] = useState<'color' | 'animation' | null>(null);
-  const fade = useRef(new Animated.Value(1)).current;
-  const bounce = useRef(new Animated.Value(0)).current;
-  const pulse = useRef(new Animated.Value(1)).current;
-  const keyboard = Math.max(0, keyboardLift);
-  const topBarHeight = topInset + 56;
+  const fontScroll = useRef<ScrollView>(null);
+  const fontPositions = useRef<Record<string, number>>({});
+  const latestDone = useRef(onDone);
+  latestDone.current = onDone;
+  const motion = useRef(new Animated.Value(1)).current;
+  const currentFont = item.font === 'Comic' ? 'Comic Sans' : item.font;
+  const backgroundMode = textBackgroundMode(item);
+  const value = clampTextSize(TEXT_SIZE_BASE * (item.scale ?? 1));
+  const latest = useRef({ value, rotation: item.rotation ?? 0, onUpdate });
+  latest.current = { value, rotation: item.rotation ?? 0, onUpdate };
+  const transformGesture = useMemo(() => {
+    let startSize = TEXT_SIZE_BASE;
+    let startRotation = 0;
+    return Gesture.Simultaneous(
+      Gesture.Pinch().runOnJS(true)
+        .onStart(() => { startSize = latest.current.value; })
+        .onUpdate((event) => latest.current.onUpdate({ scale: clampTextSize(startSize * event.scale) / TEXT_SIZE_BASE })),
+      Gesture.Rotation().runOnJS(true)
+        .onStart(() => { startRotation = latest.current.rotation; })
+        .onUpdate((event) => latest.current.onUpdate({ rotation: startRotation + event.rotation })),
+    );
+  }, []);
+  const setSize = (next: number) => {
+    if (value !== next) onUpdate({ scale: next / TEXT_SIZE_BASE });
+  };
 
-  // Opening the editor focuses the field and opens the keyboard on its own.
   useEffect(() => {
     const timer = setTimeout(() => inputRef.current?.focus(), 60);
-    return () => clearTimeout(timer);
+    const hide = Platform.OS === 'web' ? undefined : Keyboard.addListener('keyboardDidHide', () => latestDone.current());
+    return () => { clearTimeout(timer); hide?.remove(); };
   }, []);
 
-  // The animation chosen in the sparkle row plays on the live input.
   useEffect(() => {
-    fade.stopAnimation();
-    bounce.stopAnimation();
-    pulse.stopAnimation();
-    fade.setValue(1);
-    bounce.setValue(0);
-    pulse.setValue(1);
-    if (item.animation === 'Fade') {
-      fade.setValue(0.15);
-      const loop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(fade, { toValue: 1, duration: 650, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-          Animated.delay(700),
-        ])
-      );
-      loop.start();
-      return () => loop.stop();
-    }
-    if (item.animation === 'Bounce') {
-      const loop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(bounce, { toValue: -10, duration: 260, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-          Animated.timing(bounce, { toValue: 0, duration: 340, easing: Easing.in(Easing.quad), useNativeDriver: true }),
-          Animated.delay(450),
-        ])
-      );
-      loop.start();
-      return () => loop.stop();
-    }
-    if (item.animation === 'Glow') {
-      const loop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulse, { toValue: 0.7, duration: 600, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-          Animated.timing(pulse, { toValue: 1, duration: 600, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-        ])
-      );
-      loop.start();
-      return () => loop.stop();
-    }
-    return undefined;
-  }, [item.animation, fade, bounce, pulse]);
+    motion.setValue(1);
+    if (!['Fade', 'Bounce', 'Glow'].includes(item.animation)) return;
+    const effect = Animated.loop(Animated.sequence([
+      Animated.timing(motion, { toValue: 0, duration: 500, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      Animated.timing(motion, { toValue: 1, duration: 500, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+    ]));
+    effect.start();
+    return () => effect.stop();
+  }, [item.animation, motion]);
 
-  const backgroundMode = textBackgroundMode(item);
+  const keepTyping = () => inputRef.current?.focus();
   const cycleBackground = () => {
-    const next: TextBackground =
-      backgroundMode === 'none' ? 'solid' : backgroundMode === 'solid' ? 'translucent' : 'none';
-    onUpdate({ backgroundStyle: next, background: next !== 'none' });
+    const next: TextBackground = backgroundMode === 'none' ? 'solid' : backgroundMode === 'solid' ? 'outline' : 'none';
+    onUpdate({ background: next !== 'none', backgroundStyle: next });
+    keepTyping();
   };
   const cycleAlign = () => {
-    const current = item.align ?? 'center';
-    const next = current === 'left' ? 'right' : current === 'right' ? 'center' : 'left';
-    onUpdate({ align: next });
+    onUpdate({ align: item.align === 'left' ? 'center' : item.align === 'right' ? 'left' : 'right' });
+    keepTyping();
   };
-
+  const openFont = () => {
+    onPanelChange('font');
+    keepTyping();
+    fontScroll.current?.scrollTo({ x: Math.max(0, (fontPositions.current[currentFont] ?? 0) - 12), animated: true });
+  };
+  const nextEffect = () => {
+    const index = TEXT_EFFECTS.indexOf(item.appearance ?? 'plain');
+    onUpdate({ appearance: TEXT_EFFECTS[(index + 1) % TEXT_EFFECTS.length] });
+    keepTyping();
+  };
+  const top = topInset + TEXT_EDITOR_TOOLBAR_HEIGHT;
   const animatedStyle = {
-    opacity: item.animation === 'Fade' ? fade : item.animation === 'Glow' ? pulse : 1,
-    transform: [{ translateY: item.animation === 'Bounce' ? bounce : 0 }],
+    opacity: item.animation === 'Fade' ? motion : item.animation === 'Glow' ? motion.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] }) : 1,
+    transform: [
+      { translateY: item.animation === 'Bounce' ? motion.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] }) : 0 },
+      { rotate: `${item.rotation ?? 0}rad` },
+    ],
   };
-  const panelOpen = panel !== null;
 
   return (
     <View pointerEvents="box-none" style={styles.root}>
-      <View pointerEvents="none" style={[styles.dim, { top: topBarHeight }]} />
-
-      <View
-        pointerEvents="box-none"
-        style={[styles.inputArea, { top: topBarHeight, bottom: keyboard + 76 + (panelOpen ? 52 : 0) }]}>
-        <Animated.View style={[styles.inputWrap, animatedStyle]}>
-          <AnimatedTextInput
-            ref={inputRef}
-            autoFocus
-            multiline
-            value={item.text}
-            onChangeText={onChangeText}
-            selectionColor={CARET_PINK}
-            cursorColor={CARET_PINK}
-            autoCapitalize="sentences"
-            autoCorrect={false}
-            blurOnSubmit={false}
-            textAlignVertical="center"
-            accessibilityLabel="Text overlay"
-            style={[styles.input, textOverlayStyle(item, screenWidth, screenHeight)]}
-          />
-        </Animated.View>
-      </View>
-
-      <View style={[styles.topBar, { height: topBarHeight, paddingTop: topInset }]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Choose font"
-          hitSlop={6}
-          onPress={() => setPanel(null)}
-          style={styles.topButton}>
-          <Text style={styles.fontGlyph}>A</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Choose text color"
-          accessibilityState={{ selected: panel === 'color' }}
-          hitSlop={6}
-          onPress={() => setPanel((current) => (current === 'color' ? null : 'color'))}
-          style={styles.topButton}>
-          <View style={[styles.wheel, panel === 'color' && styles.topIconActive]}>
-            <LinearGradient
-              colors={['#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#00C7BE', '#007AFF', '#AF52DE', '#FF2D55']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={StyleSheet.absoluteFill}
-            />
-          </View>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Text background ${backgroundMode}`}
-          hitSlop={6}
-          onPress={cycleBackground}
-          style={styles.topButton}>
-          <View style={[styles.backgroundIcon, backgroundMode !== 'none' && styles.backgroundIconOn]}>
-            <Text style={styles.backgroundGlyph}>A</Text>
-          </View>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Change text alignment"
-          hitSlop={6}
-          onPress={cycleAlign}
-          style={styles.topButton}>
-          <View style={styles.alignIcon}>
-            <View style={[styles.alignLine, { width: 26 }]} />
-            <View style={[styles.alignLine, { width: 18 }]} />
-            <View style={[styles.alignLine, { width: 26 }]} />
-          </View>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Change text animation"
-          accessibilityState={{ selected: panel === 'animation' }}
-          hitSlop={6}
-          onPress={() => setPanel((current) => (current === 'animation' ? null : 'animation'))}
-          style={styles.topButton}>
-          <View style={styles.animationIcon}>
-            <Text style={styles.animationGlyph}>A</Text>
-            <Text style={styles.sparkle}>✦</Text>
-          </View>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Done" hitSlop={6} onPress={onDone} style={styles.doneButton}>
+      <View style={[styles.topBar, { height: top, paddingTop: topInset }]}>
+        <View style={styles.toolbarIcons}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Choose font" onPress={openFont} style={styles.toolbarButton}>
+            <Text style={[styles.serif, fontStyle('Vintage')]}>A</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Choose text color" accessibilityState={{ selected: panel === 'color' }}
+            onPress={() => { onPanelChange('color'); keepTyping(); }} style={styles.toolbarButton}>
+            <Rainbow size={24} />
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Text background ${backgroundMode}`} onPress={cycleBackground} style={styles.toolbarButton}>
+            <View style={[styles.background, backgroundMode === 'solid' && styles.backgroundOn]}>
+              <Text style={[styles.backgroundGlyph, backgroundMode === 'solid' && { color: '#000000' }]}>A</Text>
+            </View>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Change text alignment, ${item.align ?? 'center'}`} onPress={cycleAlign} style={styles.toolbarButton}>
+            <MaterialCommunityIcons name={item.align === 'left' ? 'format-align-left' : item.align === 'right' ? 'format-align-right' : 'format-align-center'} size={25} color="#FFFFFF" />
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Text effects, ${item.appearance ?? 'plain'}`} onPress={nextEffect} style={styles.toolbarButton}>
+            <MaterialCommunityIcons name="format-text-variant-outline" size={23} color="#FFFFFF" />
+            <Ionicons name="sparkles" style={styles.sparkle} size={13} color="#FFFFFF" />
+          </Pressable>
+        </View>
+        <Pressable accessibilityRole="button" onPress={onDone} style={styles.done}>
           <Text style={styles.doneLabel}>Done</Text>
         </Pressable>
       </View>
 
-      {panel === 'color' ? (
-        <ScrollView
-          horizontal
-          keyboardShouldPersistTaps="always"
-          showsHorizontalScrollIndicator={false}
-          style={[styles.panelRow, { bottom: keyboard + 74 }]}
-          contentContainerStyle={styles.paletteRow}>
-          {EDITOR_COLORS.map((color) => (
-            <Pressable
-              key={color}
-              accessibilityRole="button"
-              accessibilityLabel={`Text colour ${color}`}
-              accessibilityState={{ selected: item.color === color }}
-              onPress={() => onUpdate({ color })}
-              style={[styles.swatchRing, item.color === color && styles.swatchRingSelected]}>
+      <View pointerEvents="box-none" style={[styles.stage, { top, height: stageHeight }]}>
+        <View pointerEvents="none" style={styles.dim} />
+        <GestureDetector gesture={transformGesture}>
+          <Animated.View style={[styles.inputWrap, animatedStyle]}>
+            <AnimatedTextInput
+              ref={inputRef}
+              multiline
+              value={item.text}
+              onChangeText={onChangeText}
+              onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') onDone(); }}
+              selectionColor={CARET}
+              cursorColor={CARET}
+              autoCapitalize="sentences"
+              autoCorrect={false}
+              submitBehavior="newline"
+              accessibilityLabel="Text overlay"
+              style={[styles.input, textOverlayStyle(item, width, stageHeight), { maxHeight: Math.max(28, stageHeight - 8) }]}
+            />
+          </Animated.View>
+        </GestureDetector>
+        {stageHeight >= THUMB_SIZE ? <TextSizeSlider value={value} onChange={setSize} /> : null}
+      </View>
+
+      {panel === 'font' ? <View style={[styles.styleRow, { bottom: bottomInset }]} testID="text-font-row">
+        <ScrollView ref={fontScroll} horizontal keyboardShouldPersistTaps="always" contentContainerStyle={styles.row} showsHorizontalScrollIndicator={false}>
+          {EDITOR_TEXT_FONTS.map((font) => {
+            const available = 'asset' in font;
+            const selected = currentFont === font.id;
+            return <Pressable key={font.id} accessibilityRole="button" accessibilityLabel={font.name} accessibilityState={{ selected, disabled: !available }}
+              disabled={!available} onPress={() => { if ('asset' in font) { onUpdate({ font: font.id }); keepTyping(); } }}
+              onLayout={({ nativeEvent: { layout } }) => {
+                fontPositions.current[font.id] = layout.x;
+                if (selected && layout.x + layout.width > width) {
+                  fontScroll.current?.scrollTo({ x: Math.max(0, layout.x - 12), animated: false });
+                }
+              }}
+              style={[styles.fontChip, selected && styles.selectedChip]}>
+              <Text style={[styles.fontLabel, available ? fontStyle(font.id) : styles.unverified]}>{font.name}</Text>
+            </Pressable>;
+          })}
+        </ScrollView>
+      </View> : <View style={[styles.styleRow, { bottom: bottomInset }]} testID="text-color-row">
+        <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={[styles.row, styles.colorSpacing]} showsHorizontalScrollIndicator={false}>
+          {EDITOR_TEXT_COLORS.map(({ name, hex: color }) => {
+            const selected = item.color.toUpperCase() === color;
+            return <Pressable key={color} accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ selected }}
+              onPress={() => { onUpdate({ color }); keepTyping(); }} style={[styles.swatchTouch, selected && styles.swatchSelected]}>
               <View style={[styles.swatch, { backgroundColor: color }]} />
-            </Pressable>
-          ))}
+            </Pressable>;
+          })}
         </ScrollView>
-      ) : null}
-
-      {panel === 'animation' ? (
-        <ScrollView
-          horizontal
-          keyboardShouldPersistTaps="always"
-          showsHorizontalScrollIndicator={false}
-          style={[styles.panelRow, { bottom: keyboard + 74 }]}
-          contentContainerStyle={styles.animationRow}>
-          {EDITOR_ANIMATIONS.map((animation) => (
-            <Pressable
-              key={animation}
-              accessibilityRole="button"
-              accessibilityLabel={`${animation} animation`}
-              accessibilityState={{ selected: item.animation === animation }}
-              onPress={() => onAnimationChange(animation)}
-              style={[styles.animationChip, item.animation === animation && styles.animationChipSelected]}>
-              <Text style={[styles.animationChipLabel, item.animation === animation && styles.animationChipLabelSelected]}>
-                {animation}
-              </Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      ) : null}
-
-      <ScrollView
-        horizontal
-        keyboardShouldPersistTaps="always"
-        showsHorizontalScrollIndicator={false}
-        style={[styles.fontRow, { bottom: keyboard }]}
-        contentContainerStyle={styles.fontRowContent}>
-        {EDITOR_FONTS.map((font) => {
-          const selected = item.font === font;
-          return (
-            <Pressable
-              key={font}
-              accessibilityRole="button"
-              accessibilityLabel={`${font} font`}
-              accessibilityState={{ selected }}
-              onPress={() => onUpdate({ font })}
-              style={[styles.fontChip, selected && styles.fontChipSelected]}>
-              <Text style={[styles.fontChipLabel, fontStyle(font), selected && styles.fontChipLabelSelected]}>{font}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      </View>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { ...StyleSheet.absoluteFillObject, zIndex: 70, elevation: 70 },
-  dim: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.30)' },
-  topBar: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    backgroundColor: '#000000',
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    gap: 2,
-    zIndex: 3,
-  },
-  topButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  fontGlyph: {
-    color: '#FFFFFF',
-    fontSize: 27,
-    fontWeight: '600',
-    lineHeight: 32,
-    fontFamily: 'serif',
-  },
-  wheel: {
-    width: 27,
-    height: 27,
-    borderRadius: 14,
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-    overflow: 'hidden',
-  },
-  topIconActive: { borderColor: '#FF2D55' },
-  backgroundIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 7,
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backgroundIconOn: { backgroundColor: 'rgba(255,255,255,0.24)' },
-  backgroundGlyph: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', lineHeight: 20 },
-  alignIcon: { width: 26, height: 22, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  alignLine: { height: 3, borderRadius: 2, backgroundColor: '#FFFFFF' },
-  animationIcon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
-  animationGlyph: { color: '#FFFFFF', fontSize: 21, fontWeight: '700', lineHeight: 25, marginTop: 3 },
-  sparkle: { position: 'absolute', top: -3, right: -1, color: '#FFFFFF', fontSize: 13, lineHeight: 16 },
-  doneButton: { marginLeft: 'auto', minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 },
-  doneLabel: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
-  inputArea: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 20,
-    zIndex: 1,
-  },
-  inputWrap: { width: '86%', maxWidth: 520, alignItems: 'center' },
-  input: {
-    width: '100%',
-    minHeight: 48,
-    padding: 0,
-    borderWidth: 0,
-    backgroundColor: 'transparent',
-    color: '#FFFFFF',
-    includeFontPadding: false,
-  },
-  panelRow: { position: 'absolute', left: 0, right: 0, height: 46, zIndex: 2 },
-  paletteRow: { alignItems: 'center', gap: 10, paddingHorizontal: 14 },
-  swatchRing: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 2,
-    borderColor: 'transparent',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  swatchRingSelected: { borderColor: '#FFFFFF' },
-  swatch: { width: 26, height: 26, borderRadius: 13, borderWidth: 1, borderColor: 'rgba(255,255,255,0.55)' },
-  animationRow: { alignItems: 'center', gap: 8, paddingHorizontal: 14 },
-  animationChip: {
-    minHeight: 36,
-    paddingHorizontal: 14,
-    justifyContent: 'center',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.42)',
-    backgroundColor: 'transparent',
-  },
-  animationChipSelected: { borderWidth: 2.5, borderColor: '#FFFFFF' },
-  animationChipLabel: { color: 'rgba(255,255,255,0.72)', fontSize: 14, fontWeight: '600' },
-  animationChipLabelSelected: { color: '#FFFFFF', fontWeight: '800' },
-  fontRow: { position: 'absolute', left: 0, right: 0, height: 66, zIndex: 2 },
-  fontRowContent: { alignItems: 'center', gap: 10, paddingHorizontal: 12 },
-  fontChip: {
-    minHeight: 42,
-    paddingHorizontal: 15,
-    justifyContent: 'center',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.38)',
-    backgroundColor: 'transparent',
-  },
-  fontChipSelected: { borderWidth: 3, borderColor: '#FFFFFF' },
-  fontChipLabel: { color: 'rgba(255,255,255,0.74)', fontSize: 18, lineHeight: 24 },
-  fontChipLabelSelected: { color: '#FFFFFF' },
+  root: { ...StyleSheet.absoluteFillObject, zIndex: 20 },
+  topBar: { position: 'absolute', zIndex: 2, top: 0, left: 0, right: 0, backgroundColor: '#000000',
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 14, paddingBottom: 20 },
+  toolbarIcons: { flexDirection: 'row', alignItems: 'center', marginRight: 29 },
+  toolbarButton: { alignItems: 'center', justifyContent: 'center', width: 40, height: 44 },
+  serif: { color: '#FFFFFF', fontSize: 26 },
+  background: { width: 22, height: 22, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
+  backgroundOn: { backgroundColor: '#FFFFFF' },
+  backgroundGlyph: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', includeFontPadding: false },
+  rainbow: { overflow: 'hidden', borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: '#FE2C55' },
+  sparkle: { position: 'absolute', top: 7, right: 4 },
+  done: { minHeight: 44, paddingLeft: 8, alignItems: 'center', justifyContent: 'center' },
+  doneLabel: { color: '#FFFFFF', fontWeight: '700', fontSize: 17 },
+  stage: { position: 'absolute', left: 0, right: 0, justifyContent: 'center', alignItems: 'center' },
+  dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.28)' },
+  inputWrap: { alignItems: 'center', maxWidth: '78%', minWidth: 60, maxHeight: '100%' },
+  input: { color: '#FFFFFF', minWidth: 48, minHeight: 34, maxWidth: '100%', padding: 0, textAlign: 'center', includeFontPadding: false,
+    ...(Platform.OS === 'web' ? ({ caretColor: CARET } as TextStyle) : {}) },
+  sizeSlider: { position: 'absolute', top: '8%', bottom: '8%', right: 4, width: 48 },
+  sizeTouchArea: { flex: 1, alignItems: 'center' },
+  track: { position: 'absolute', top: THUMB_SIZE / 2, alignItems: 'center', width: '100%' },
+  thumb: { position: 'absolute', width: THUMB_SIZE, height: THUMB_SIZE, borderRadius: THUMB_SIZE / 2, backgroundColor: '#FFFFFF' },
+  styleRow: { position: 'absolute', left: 0, right: 0, height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: '#1D1D1D' },
+  row: { alignItems: 'center', gap: 10, paddingHorizontal: 12 },
+  fontChip: { minWidth: 86, height: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, borderWidth: 1, borderRadius: 8,
+    borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(0,0,0,0.25)' },
+  selectedChip: { borderWidth: 2.5, borderColor: '#FFFFFF' },
+  fontLabel: { color: '#FFFFFF', fontSize: 15 },
+  unverified: { color: '#A7A7A7', fontSize: 11 },
+  colorSpacing: { gap: 4 },
+  swatchTouch: { width: 38, height: 38, borderRadius: 19, borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  swatchSelected: { borderColor: '#FFFFFF', transform: [{ scale: 1.12 }] },
+  swatch: { width: 32, height: 32, borderRadius: 16, borderWidth: 2, borderColor: '#FFFFFF' },
 });

@@ -53,19 +53,21 @@ test('the audio catalogue scopes templates to matching approved public posts and
   try {
     db.exec(`
       CREATE TABLE posts (id TEXT,user_id TEXT,media_type TEXT,image_key TEXT,poster_key TEXT,thumb_key TEXT,editor_data TEXT,
-        audio_track_id TEXT,deleted_at TEXT,moderation_status TEXT,audience TEXT,hide_from_feed INTEGER,created_at TEXT);
+        audio_track_id TEXT,deleted_at TEXT,moderation_status TEXT,audience TEXT,hide_from_feed INTEGER,created_at TEXT,allow_reuse INTEGER DEFAULT 1);
       CREATE TABLE users (id TEXT,username TEXT,is_private INTEGER,is_ai INTEGER,deactivated_at TEXT,deletion_requested_at TEXT);
       CREATE TABLE user_blocks (blocker_id TEXT, blocked_id TEXT);
       INSERT INTO users VALUES ('a','creator',0,0,NULL,NULL),('b','viewer',0,0,NULL,NULL),('p','private',1,0,NULL,NULL);
     `);
     const data = JSON.stringify({ template_v1: { version: 1, slots: [{ kind: 'video', filter: 'Paris' }], texts: [{ text: 'not public as template' }] } });
-    const insert = db.prepare('INSERT INTO posts VALUES (?, ?, \'video\', \'source-file\', \'cover\', NULL, ?, ?, ?, ?, ?, 0, \'1\')');
+    const insert = db.prepare('INSERT INTO posts (id,user_id,media_type,image_key,poster_key,thumb_key,editor_data,audio_track_id,deleted_at,moderation_status,audience,hide_from_feed,created_at) VALUES (?, ?, \'video\', \'source-file\', \'cover\', NULL, ?, ?, ?, ?, ?, 0, \'1\')');
     insert.run('public', 'a', data, 'track-1', null, 'approved', 'EVERYONE');
     insert.run('other-audio', 'a', data, 'track-2', null, 'approved', 'EVERYONE');
     insert.run('close', 'a', data, 'track-1', null, 'approved', 'CLOSE_FRIENDS');
     insert.run('private', 'p', data, 'track-1', null, 'approved', 'EVERYONE');
     insert.run('deleted', 'a', data, 'track-1', 'now', 'approved', 'EVERYONE');
     insert.run('sensitive', 'a', data, 'track-1', null, 'sensitive', 'EVERYONE');
+    insert.run('no-reuse', 'a', data, 'track-1', null, 'approved', 'EVERYONE');
+    db.exec("UPDATE posts SET allow_reuse=0 WHERE id='no-reuse'");
     const code = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
     const source = code.slice(code.indexOf('async function listAudioEditorTemplates('), code.indexOf('async function listAudioReels('));
     const handler = new Function('currentUser', 'all', 'parseEditorData', 'parseReusableEditorTemplate', 'hasReusableEdits', 'mediaUrl', 'json',

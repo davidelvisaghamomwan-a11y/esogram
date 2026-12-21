@@ -55,11 +55,11 @@ export type EditorClip = {
   end: number;
 };
 
-export type TextFont = 'Classic' | 'Modern' | 'Bold' | 'Typewriter' | 'Elegance' | 'Neon' | 'Retro' | 'Comic';
+export type TextFont = import('@/src/screens/TikTokStyleEditor/textEditorConfig').EditorTextFont | 'Modern' | 'Bold' | 'Comic';
 
 export type OverlayAnimation = 'None' | 'Fade In' | 'Pop' | 'Slide' | 'Bounce' | 'Fade' | 'Typewriter' | 'Glow';
 export type TextAnimation = 'None' | 'Fade' | 'Typewriter' | 'Bounce' | 'Glow';
-export type TextBackground = 'none' | 'solid' | 'translucent';
+export type TextBackground = 'none' | 'solid' | 'outline' | 'translucent';
 
 /**
  * A text overlay. `x` and `y` are the centre of the box, 0 to 1 of the preview.

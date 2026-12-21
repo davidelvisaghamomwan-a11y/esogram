@@ -15,6 +15,7 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { STORY_TEXT_LIMIT, captionIssue, characterCount, limitTextEdit, mentionsIn } from '@/lib/textLimits';
 import { lightHaptic } from '@/lib/haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFonts } from 'expo-font';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { BlurView } from 'expo-blur';
@@ -90,7 +91,12 @@ import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
-import { TextEditor } from './TextEditor';
+import { TextEditor, type TextEditorPanel } from './TextEditor';
+import {
+  EDITOR_TEXT_FONT_ASSETS,
+  TEXT_EDITOR_ROW_HEIGHT,
+  TEXT_EDITOR_TOOLBAR_HEIGHT,
+} from './textEditorConfig';
 
 // Corner radii; sizes and colours come from lib/layout.ts and lib/theme.tsx.
 const radius = { md: 16, pill: 999 } as const;
@@ -679,7 +685,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const discardClip = useEditorStore((state) => state.discardClip);
   const addText = useEditorStore((state) => state.addText);
   const updateText = useEditorStore((state) => state.updateText);
-  const setTextAnimation = useEditorStore((state) => state.setTextAnimation);
   const removeText = useEditorStore((state) => state.removeText);
   const addSticker = useEditorStore((state) => state.addSticker);
   const duplicateClip = useEditorStore((state) => state.duplicateClip);
@@ -886,8 +891,64 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const voiceStartedAt = useRef(0);
   const voiceRecordingRef = useRef(false);
   const voicePlayer = useRef<Audio.Sound | null>(null);
+  const [editorFontsReady, editorFontError] = useFonts(EDITOR_TEXT_FONT_ASSETS);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const textEditing = editingTextId !== null;
+  const [textPanel, setTextPanel] = useState<TextEditorPanel>('font');
+  const lastTextColor = useRef('#FFFFFF');
+  const [textImeInset, setTextImeInset] = useState(0);
+  const textHost = useRef<View>(null);
+  const [textHostHeight, setTextHostHeight] = useState(0);
+  const textKeyboardTop = useRef<number | null>(null);
+  const measureTextIme = useCallback(() => {
+    if (!textEditing) return;
+    if (Platform.OS === 'web') {
+      const viewport = window.visualViewport;
+      setTextImeInset(viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0);
+      return;
+    }
+    const keyboardTop = textKeyboardTop.current ?? Keyboard.metrics()?.screenY;
+    if (keyboardTop === undefined) {
+      setTextImeInset(0);
+      return;
+    }
+    textHost.current?.measureInWindow((_x, y, _width, height) => {
+      if (height > 0) setTextImeInset(Math.max(0, y + height - keyboardTop));
+    });
+  }, [textEditing]);
+  useEffect(() => {
+    measureTextIme();
+  }, [keyboardHeight, measureTextIme, screenHeight]);
+  useEffect(() => {
+    if (Platform.OS === 'web' || !textEditing) return;
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow', (event) => {
+      textKeyboardTop.current = event.endCoordinates.screenY;
+      measureTextIme();
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      textKeyboardTop.current = null;
+      setTextImeInset(0);
+    });
+    return () => {
+      show.remove();
+      hide.remove();
+      textKeyboardTop.current = null;
+    };
+  }, [measureTextIme, textEditing]);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !textEditing || !window.visualViewport) return;
+    const viewport = window.visualViewport;
+    viewport.addEventListener('resize', measureTextIme);
+    viewport.addEventListener('scroll', measureTextIme);
+    return () => {
+      viewport.removeEventListener('resize', measureTextIme);
+      viewport.removeEventListener('scroll', measureTextIme);
+    };
+  }, [measureTextIme, textEditing]);
+  const textTop = insetTop + TEXT_EDITOR_TOOLBAR_HEIGHT;
+  const textBottomInset = Math.max(insetBottom, textImeInset);
+  const textBottom = textBottomInset + TEXT_EDITOR_ROW_HEIGHT;
+  const textStageHeight = Math.max(0, (textHostHeight || screenHeight) - textTop - textBottom);
   const [longPressOverlay, setLongPressOverlay] = useState<{ kind: 'text' | 'sticker'; id: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -986,7 +1047,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       return previous;
     });
   }, [mediaKey]);
-  const mediaReady = Boolean(clip && mediaState.key === mediaKey && mediaState.status === 'ready');
+  const mediaReady = Boolean(clip && mediaState.key === mediaKey && mediaState.status === 'ready' && (editorFontsReady || texts.length === 0));
   const filter = clip ? slideFilters[clip.id]?.name ?? 'Normal' : 'Normal';
   const filterIntensity = clip ? slideFilters[clip.id]?.intensity ?? 100 : 100;
   const photoRatio = clip ? photoRatios[clip.id] ?? 'original' : 'original';
@@ -1085,8 +1146,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const videoStageInset = storyFooterVisible ? storyFooterHeight : 0;
   const videoFrameWidth = Math.min(screenWidth, Math.max(1, screenHeight - keyboardLift - (56 + insetTop) - videoStageInset) * videoRatioValue);
   const videoFrameHeight = videoFrameWidth / videoRatioValue;
-  const previewFrameWidth = soundOpen ? screenWidth : videoFrameWidth;
-  const previewFrameHeight = soundOpen ? musicPreviewHeight : videoFrameHeight;
+  const previewFrameWidth = soundOpen || textEditing ? screenWidth : videoFrameWidth;
+  const previewFrameHeight = textEditing ? textStageHeight : soundOpen ? musicPreviewHeight : videoFrameHeight;
+  const editingMediaFrame = textEditing ? { position: 'absolute' as const, top: textTop, bottom: textBottom, left: 0, right: 0 } : null;
   const previewPhotoFrame = { width: previewFrameWidth, height: previewFrameHeight, ratio: previewFrameWidth / Math.max(1, previewFrameHeight) };
   const videoCaptureWidth = CAPTURE_WIDTH;
   const videoCaptureHeight = Math.max(1, Math.round(CAPTURE_WIDTH / videoRatioValue));
@@ -1447,12 +1509,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, [currentClip, duplicateClip]);
 
   const onAddText = useCallback(() => {
+    if (!editorFontsReady) return;
+    setTextPanel('font');
     setPanel(null);
     const slot = useEditorStore.getState().texts.find((item) => item.id.startsWith('template-text-') && !item.text && item.start <= playhead && playhead < item.end);
-    const id = slot?.id ?? addText({ text: '', font: 'Classic', color: '#FFFFFF', background: false, backgroundStyle: 'none', align: 'center' }, 'slide');
+    const id = slot?.id ?? addText({ text: '', font: 'Classic', color: lastTextColor.current, background: false, backgroundStyle: 'none', align: 'center' }, 'slide');
     setSelection({ kind: 'text', id });
     setEditingTextId(id);
-  }, [addText, playhead]);
+  }, [addText, editorFontsReady, playhead]);
 
   const onAddSticker = useCallback(
     (emoji: string, label: string) => {
@@ -2847,11 +2911,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     panel || textEditing || moreOpen || videoSizeOpen || videoTool);
   function closeTextStyles() {
     Keyboard.dismiss();
+    setTextPanel('font');
+    setTextImeInset(0);
     if (editingTextId && !selectedText?.text.trim()) {
       removeText(editingTextId);
       if (selection?.id === editingTextId) setSelection(null);
     }
     setEditingTextId(null);
+    setSelection(null);
   }
   function closeCanvasSheet(): boolean {
     if (soundOpen) {
@@ -3020,17 +3087,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             onSelect={() => {
               setSelection({ kind, id: item.id });
               bringOverlayToFront(kind, item.id);
-              if (kind === 'text' && !canvasSheetOpen) setEditingTextId(item.id);
+              if (kind === 'text' && !canvasSheetOpen) { setTextPanel('font'); setEditingTextId(item.id); }
             }}
             onCommit={(next) => setOverlayTransform(kind, item.id, next)}
             onActivate={() => {
               setSelection({ kind, id: item.id });
               bringOverlayToFront(kind, item.id);
             }}
-            onDelete={() => {
-              if (editingTextId === item.id) setEditingTextId(null);
-              deleteOverlay(kind, item.id);
-            }}
+            onDelete={kind === 'sticker' ? () => deleteOverlay(kind, item.id) : undefined}
             onDeletePress={kind === 'sticker' ? () => {
               if (editingTextId === item.id) setEditingTextId(null);
               deleteOverlay(kind, item.id);
@@ -3052,7 +3116,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   );
 
   return (
-    <View style={styles.screen}>
+    <View style={styles.screen} ref={textHost} onLayout={(event) => {
+      setTextHostHeight(event.nativeEvent.layout.height);
+      measureTextIme();
+    }} collapsable={false}>
     <View style={[styles.root, !textEditing && keyboardLift > 0 && { marginBottom: keyboardLift }]}>
       {/* The video preview: a solid stage holds a framed, cropped video and the overlays at the chosen size. */}
       {clip.type === 'video' ? (
@@ -3062,6 +3129,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             soundOpen
               ? { top: 0, bottom: musicSheetHeight, justifyContent: 'flex-start', backgroundColor: '#000000' }
               : { top: 56 + insetTop, bottom: videoStageInset },
+            editingMediaFrame,
           ]}
           pointerEvents="box-none">
           <View style={[styles.videoFrame, { width: previewFrameWidth, height: previewFrameHeight }]}>
@@ -3084,7 +3152,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       ],
                     },
                   ]}
-                  resizeMode={ResizeMode.COVER}
+                  videoStyle={textEditing && Platform.OS === 'web' ? { width: '100%', height: '100%' } : undefined}
+                  resizeMode={textEditing ? ResizeMode.CONTAIN : ResizeMode.COVER}
                   shouldPlay={playing && (step === 'edit' || postPreview)}
                   rate={activeClipSpeed}
                   volume={originalPreviewLevel}
@@ -3170,7 +3239,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       {/* Photo carousel: swipe left and right between picked photos. Pinch with two fingers to resize the active photo. */}
       {clip.type === 'photo' ? (
         <View
-          style={[styles.photoStage, soundOpen && { flexGrow: 0, flexShrink: 0, flexBasis: musicPreviewHeight, height: musicPreviewHeight }]}
+          style={[styles.photoStage, soundOpen && { flexGrow: 0, flexShrink: 0, flexBasis: musicPreviewHeight, height: musicPreviewHeight }, editingMediaFrame]}
           pointerEvents="box-none">
           <ScrollView
             ref={photoCarouselRef}
@@ -3180,14 +3249,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             directionalLockEnabled
             keyboardShouldPersistTaps="always"
             showsHorizontalScrollIndicator={false}
-            scrollEnabled={!photoPinching && !dragging && !overlayGesture && !drawing && !busy && clips.length > 1}
+            scrollEnabled={!textEditing && !photoPinching && !dragging && !overlayGesture && !drawing && !busy && clips.length > 1}
             scrollEventThrottle={16}
             onMomentumScrollEnd={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
             onScrollEndDrag={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
-            style={[{ width: screenWidth }, soundOpen && { flexGrow: 0, flexShrink: 0, flexBasis: musicPreviewHeight, height: musicPreviewHeight }]}>
+            style={[{ width: screenWidth }, (soundOpen || textEditing) && {
+              flexGrow: 0, flexShrink: 0, flexBasis: previewFrameHeight, height: previewFrameHeight,
+            }]}>
             {clips.map((item, index) => {
-              if (item.type !== 'photo') return <View key={item.id} style={[styles.photoPage, { width: screenWidth, height: soundOpen ? musicPreviewHeight : photoStageHeight }]} />;
-              const frame = soundOpen ? previewPhotoFrame : photoFrameForClip(item);
+              if (item.type !== 'photo') return <View key={item.id} style={[styles.photoPage, { width: screenWidth, height: soundOpen || textEditing ? previewFrameHeight : photoStageHeight }]} />;
+              const frame = soundOpen || textEditing ? previewPhotoFrame : photoFrameForClip(item);
               const span = photoSlideSpan(clips, index, speed);
               const active = index === currentClip;
               const transform = photoTransforms[item.id] ?? DEFAULT_PHOTO_TRANSFORM;
@@ -3254,14 +3325,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 </View>
               );
               return (
-                <View key={`${item.id}-${index}`} style={[styles.photoPage, { width: screenWidth, height: soundOpen ? musicPreviewHeight : photoStageHeight }]}>
+                <View key={`${item.id}-${index}`} style={[styles.photoPage, { width: screenWidth, height: soundOpen || textEditing ? previewFrameHeight : photoStageHeight }]}>
 
                   {active ? <GestureDetector gesture={photoZoomGesture}>{pageFrame}</GestureDetector> : pageFrame}
                 </View>
               );
             })}
           </ScrollView>
-          {clips.length > 1 ? (
+          {clips.length > 1 && !textEditing ? (
             <View pointerEvents="none" style={styles.carouselDots}>
               {clips.map((item, index) => (
                 <View key={`dot-${item.id}-${index}`} style={[styles.carouselDot, index === currentClip && styles.carouselDotActive]} />
@@ -3274,6 +3345,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       {step === 'edit' && !mediaReady ? (
         <View pointerEvents="none" style={styles.mediaStatus}>
           <ActivityIndicator color="#FFFFFF" />
+          {editorFontError ? <Text accessibilityRole="alert" style={styles.editorError}>Could not load text fonts. Reopen the editor to try again.</Text> : null}
           {mediaState.status === 'error' ? <Text style={styles.mediaStatusText}>Could not load this media.</Text> : null}
         </View>
       ) : null}
@@ -3282,7 +3354,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <View style={[styles.rightTools, { top: 60 + insetTop }, settingsOpen && styles.hiddenChrome]}>
           <EditorIcon label="Share" icon="arrow-redo-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setShareOpen(true); }} />
           <EditorIcon label="Templates" icon="albums-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
-          <EditorIcon label="Add text" glyph="Aa" disabled={busy} onPress={() => { closeCanvasSheet(); onAddText(); }} />
+          <EditorIcon label="Add text" glyph="Aa" disabled={busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
           <EditorIcon label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={busy} onPress={() => openPanel('stickers')} />
           <EditorIcon label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={busy} onPress={() => openPanel('filters')} />
           <EditorIcon label="Crop" icon="crop-outline" disabled={busy} onPress={() => {
@@ -4126,17 +4198,21 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <TextEditor
           key={selectedText.id}
           item={selectedText}
-          screenWidth={screenWidth}
-          screenHeight={screenHeight}
+          width={screenWidth}
+          stageHeight={textStageHeight}
           topInset={insetTop}
-          keyboardLift={keyboardLift}
+          bottomInset={textBottomInset}
+          panel={textPanel}
+          onPanelChange={setTextPanel}
           onChangeText={(value) => {
             const text = limitTextEdit(selectedText.text, value, storyMode ? STORY_TEXT_LIMIT : 120);
             const center = storyMode && characterCount(text) > 120 && characterCount(selectedText.text) <= 120;
             updateText(selectedText.id, { text, ...(center ? { x: 0.5, y: 0.5, rotation: 0 } : {}) });
           }}
-          onUpdate={(patch) => updateText(selectedText.id, patch)}
-          onAnimationChange={(animation) => setTextAnimation(selectedText.id, animation)}
+          onUpdate={(patch) => {
+            if (patch.color) lastTextColor.current = patch.color;
+            updateText(selectedText.id, patch);
+          }}
           onDone={closeTextStyles}
         />
       ) : null}
@@ -4156,12 +4232,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             }
             void postStory(storyAudience);
           }} onNext={goNext}>
-          {selection ? (
+          {selection?.kind === 'sticker' ? (
             <View style={styles.trimRow}>
-              <ToolButton label="Remove overlay" disabled={busy} onPress={removeSelected} />
+              <ToolButton label="Remove sticker" disabled={busy} onPress={removeSelected} />
               <ToolButton label="Done" disabled={busy} onPress={() => setSelection(null)} />
             </View>
           ) : null}
+          {editorFontError ? <Text accessibilityRole="alert" style={styles.editorError}>Could not load text fonts. Reopen the editor to try again.</Text> : null}
           {mediaState.status === 'error' ? <Text accessibilityRole="alert" style={styles.editorError}>Could not load this media. Go back and choose it again.</Text> : null}
           {error ? <Text accessibilityRole="alert" style={styles.editorError}>{error}</Text> : null}
           {notice ? <Text style={styles.filterName}>{notice}</Text> : null}
@@ -4243,7 +4320,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       ) : null}
 
       {/* Trash target, bottom centre, while an overlay is dragged. */}
-      {dragging ? (
+      {dragging && selection?.kind === 'sticker' ? (
         <View pointerEvents="none" style={[styles.trashZone, { height: TRASH_ZONE_HEIGHT }]}>
           <View style={[styles.trashTarget, trashHover && styles.trashTargetActive]}>
             <Ionicons name="trash-outline" size={22} color={SOLID_WHITE} />

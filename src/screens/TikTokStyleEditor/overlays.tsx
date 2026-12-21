@@ -21,7 +21,6 @@ import {
   Animated as RNAnimated,
   Easing as RNEasing,
   Image,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -36,7 +35,8 @@ import Animated, {
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated';
-import type { StickerKind, StickerOverlay, TextFont, TextOverlay } from '@/src/types/create';
+import type { StickerKind, StickerOverlay, TextFont, TextOverlay, TextBackground } from '@/src/types/create';
+import { editorFontStyle, TEXT_SIZE_BASE } from './textEditorConfig';
 
 /** Height of the bottom band where dropping an overlay deletes it (screen pixels). */
 export const TRASH_ZONE_HEIGHT = 160;
@@ -49,7 +49,7 @@ export const OVERLAY_BASE_WIDTH = 360;
 export const MIN_OVERLAY_SCALE = 0.3;
 export const MAX_OVERLAY_SCALE = 4;
 
-const TEXT_BASE_SIZE = 22;
+const TEXT_BASE_SIZE = TEXT_SIZE_BASE;
 const EMOJI_BASE_SIZE = 48;
 const DELETE_BUTTON_SIZE = 28;
 
@@ -64,22 +64,13 @@ export function clampOverlayScale(scale: number): number {
 }
 
 export function fontStyle(font: TextFont): TextStyle {
-  if (font === 'Classic') {
-    return { fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }), fontWeight: '600' };
-  }
-  if (font === 'Elegance') return { fontFamily: Platform.select({ ios: 'Georgia', android: 'serif', default: 'Georgia' }), fontStyle: 'italic' };
-  if (font === 'Neon') return { fontWeight: '800', letterSpacing: 1.6 };
-  if (font === 'Retro') return { fontFamily: Platform.select({ ios: 'Courier', android: 'monospace', default: 'monospace' }), fontWeight: '800', fontStyle: 'italic' };
-  if (font === 'Comic') return { fontFamily: Platform.select({ ios: 'Chalkboard SE', android: 'casual', default: 'cursive' }), fontWeight: '700' };
+  if (font === 'Modern') return { fontWeight: '600' };
   if (font === 'Bold') return { fontWeight: '900' };
-  if (font === 'Typewriter') {
-    return { fontFamily: Platform.select({ ios: 'Courier', android: 'monospace' }), fontWeight: '700' };
-  }
-  return { fontWeight: '600' };
+  return editorFontStyle(font);
 }
 
 /** The stored background state. Older drafts only have the boolean field. */
-export function textBackgroundMode(item: Pick<TextOverlay, 'background' | 'backgroundStyle'>): 'none' | 'solid' | 'translucent' {
+export function textBackgroundMode(item: Pick<TextOverlay, 'background' | 'backgroundStyle'>): TextBackground {
   return item.backgroundStyle ?? (item.background ? 'translucent' : 'none');
 }
 
@@ -133,9 +124,9 @@ export function textOverlayStyle(item: TextOverlay, frameWidth = OVERLAY_BASE_WI
     while (size > 0.001 && lineCount(TEXT_BASE_SIZE * size) * TEXT_BASE_SIZE * size * 1.35 > maxHeight) size *= 0.88;
   }
   const backgroundMode = textBackgroundMode(item);
-  const hasBackground = backgroundMode !== 'none';
+  const hasBackground = backgroundMode === 'solid' || backgroundMode === 'translucent';
   const ink = hasBackground ? contrastInk(item.color) : item.color;
-  const glow = item.appearance === 'glow' || item.animation === 'Glow';
+  const glow = item.font === 'Neon' || item.appearance === 'glow' || item.animation === 'Glow';
   return {
     color: ink,
     fontSize: TEXT_BASE_SIZE * size,
@@ -145,12 +136,13 @@ export function textOverlayStyle(item: TextOverlay, frameWidth = OVERLAY_BASE_WI
     ...(hasBackground
       ? {
           backgroundColor: colorWithAlpha(item.color, backgroundMode === 'solid' ? 1 : 0.72),
-          paddingHorizontal: 10,
-          paddingVertical: 4,
-          borderRadius: 8,
+          paddingHorizontal: 10 * unit,
+          paddingVertical: 4 * unit,
+          borderRadius: 8 * unit,
           overflow: 'hidden',
         }
-      : { textShadowColor: 'rgba(0,0,0,0.85)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 }),
+      : { textShadowColor: 'rgba(0,0,0,0.85)', textShadowOffset: { width: 0, height: unit }, textShadowRadius: 4 * unit }),
+    ...(backgroundMode === 'outline' ? { borderColor: item.color, borderWidth: 1.5 * unit, borderRadius: 8 * unit, paddingHorizontal: 10 * unit, paddingVertical: 4 * unit } : {}),
     ...(glow
       ? {
           textShadowColor: hasBackground ? ink : item.color,
@@ -479,8 +471,8 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
       current.onTrashHoverChange?.(false);
 
       const moved = Math.abs(tx) > 0.01 || Math.abs(ty) > 0.01;
-      if (moved && isOverTrash(fx, fy, window.width, window.height)) {
-        current.onDelete?.();
+      if (moved && current.onDelete && isOverTrash(fx, fy, window.width, window.height)) {
+        current.onDelete();
         return;
       }
       const changedScale = Math.abs(pinchFactor - 1) > 0.001;
