@@ -87,7 +87,7 @@ export type CreateSettings = {
 
 /** The apps a post can also go to. The switches only record the choice. */
 export type ShareTargets = { facebook: boolean; threads: boolean; whatsapp: boolean };
-export type CreateAudience = 'Everyone' | 'Followers only' | 'Close friends';
+export type CreateAudience = 'Everyone' | 'Friends' | 'Subscribers' | 'Only you' | 'Followers only' | 'Close friends';
 
 export type MediaEdit = { filter: string; adjustments: Adjustments };
 

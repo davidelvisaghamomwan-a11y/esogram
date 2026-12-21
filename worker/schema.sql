@@ -57,6 +57,14 @@ CREATE TABLE IF NOT EXISTS follows (
   PRIMARY KEY (follower_id, following_id)
 );
 
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id TEXT PRIMARY KEY,
+  subscriber_id TEXT NOT NULL,
+  creator_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(subscriber_id, creator_id)
+);
+
 CREATE TABLE IF NOT EXISTS locations (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT, city TEXT, country TEXT,
   lat REAL, lng REAL, created_by TEXT, custom INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
@@ -108,7 +116,12 @@ CREATE TABLE IF NOT EXISTS posts (
   music_muted INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   deleted_at TEXT,
-  moderation_status TEXT NOT NULL DEFAULT 'approved'
+  moderation_status TEXT NOT NULL DEFAULT 'approved',
+  allow_comments INTEGER NOT NULL DEFAULT 1,
+  allow_reuse INTEGER NOT NULL DEFAULT 0,
+  content_disclosure TEXT NOT NULL DEFAULT 'none',
+  ai_generated INTEGER NOT NULL DEFAULT 0,
+  subscriber_preview_seconds REAL NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS audios (

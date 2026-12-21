@@ -120,10 +120,10 @@ export function PostShareSheet({
       people={people}
       onSendTo={sendTo}
       onCopyLink={() => void copyLink()}
-      onAddToStory={() => {
+      onAddToStory={post.allowReuse ? () => {
         onClose();
         go(`/create/story?postId=${post.id}`);
-      }}
+      } : undefined}
       onWhatsApp={() => void whatsapp()}
       onShare={() => void systemShare()}
     />

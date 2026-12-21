@@ -14,6 +14,7 @@ type Props = {
   bottom: number;
   onLike: () => void;
   onComment: () => void;
+  allowComments?: boolean;
   onShare: () => void;
   onSave?: () => void;
   onOptions?: () => void;
@@ -28,13 +29,14 @@ export function ReelActions({
   bottom,
   onLike,
   onComment,
+  allowComments = true,
   onShare,
   onSave,
   onOptions,
   onAudio,
   pageHeight,
 }: Props) {
-  const rows = 4 + Number(Boolean(onSave)) + Number(Boolean(onOptions));
+  const rows = 3 + Number(allowComments) + Number(Boolean(onSave)) + Number(Boolean(onOptions));
   const contentHeight = 3 * 46 + (rows - 3) * 30;
   const gap = Math.max(8, Math.min(18, (pageHeight / 2 - bottom - contentHeight) / (rows - 1)));
   return (
@@ -52,14 +54,16 @@ export function ReelActions({
         <Text style={styles.count}>{formatCount(reel.likes)}</Text>
       </Pressable>
 
-      <Pressable
-        onPress={onComment}
-        style={styles.item}
-        accessibilityRole="button"
-        accessibilityLabel={`Open comments, ${formatCount(reel.comments)}`}>
-        <Icon name="comment" size={30} color="#FFFFFF" />
-        <Text style={styles.count}>{formatCount(reel.comments)}</Text>
-      </Pressable>
+      {allowComments ? (
+        <Pressable
+          onPress={onComment}
+          style={styles.item}
+          accessibilityRole="button"
+          accessibilityLabel={`Open comments, ${formatCount(reel.comments)}`}>
+          <Icon name="comment" size={30} color="#FFFFFF" />
+          <Text style={styles.count}>{formatCount(reel.comments)}</Text>
+        </Pressable>
+      ) : null}
 
       <Pressable
         onPress={onShare}

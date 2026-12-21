@@ -14,7 +14,8 @@ const STICKERS: Record<ReelStickerType, StickerKind> = {
 };
 
 const AUDIENCES = {
-  Everyone: 'EVERYONE', 'Followers only': 'FOLLOWERS_ONLY', 'Close friends': 'CLOSE_FRIENDS',
+  Everyone: 'EVERYONE', Friends: 'FRIENDS', Subscribers: 'SUBSCRIBERS', 'Only you': 'ONLY_ME',
+  'Followers only': 'FOLLOWERS_ONLY', 'Close friends': 'CLOSE_FRIENDS',
 } as const;
 
 function makeClip(item: Pick<EditorClip, 'id' | 'uri' | 'width' | 'height'>, duration: number, start: number, end: number): EditorClip {

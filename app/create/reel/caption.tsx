@@ -68,8 +68,11 @@ import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation'
 
 const AUDIENCES: CreateAudience[] = ['Everyone', 'Followers only', 'Close friends'];
 // The label on the Audience row and the value the Worker stores.
-const AUDIENCE_VALUE: Record<CreateAudience, 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS'> = {
+const AUDIENCE_VALUE: Record<CreateAudience, 'EVERYONE' | 'FRIENDS' | 'SUBSCRIBERS' | 'ONLY_ME' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS'> = {
   Everyone: 'EVERYONE',
+  Friends: 'FRIENDS',
+  Subscribers: 'SUBSCRIBERS',
+  'Only you': 'ONLY_ME',
   'Followers only': 'FOLLOWERS_ONLY',
   'Close friends': 'CLOSE_FRIENDS',
 };

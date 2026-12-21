@@ -73,6 +73,8 @@ assert.deepEqual(first.items[0], {
   thumbUrl: 'https://local.test/media/a-thumb.jpg',
   type: 'image',
   carousel: false,
+  audience: 'EVERYONE',
+  privacyLabels: [],
   duration: null,
 });
 assert.ok(first.nextCursor);
@@ -82,6 +84,8 @@ assert.deepEqual(second.items, [{
   thumbUrl: '',
   type: 'video',
   carousel: false,
+  audience: 'EVERYONE',
+  privacyLabels: [],
   duration: 4200,
 }], 'a video without a poster never returns the video file as a grid image');
 assert.equal(second.nextCursor, null);

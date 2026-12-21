@@ -24,6 +24,7 @@
  */
 
 import { API_BASE_URL as API_BASE, MEDIA_CDN_URL, isApiConfigured as isFeedApiConfigured } from './config';
+import { postPrivacyLabels } from './postPrivacy';
 import { loadSession } from './session';
 import { getMediaAuthHeaders, setMediaAuthToken } from './media-auth';
 
@@ -126,8 +127,17 @@ export type FeedPost = {
   audio?: PostAudio;
   /** The first photo or poster frame, kept for grids and thumbnails. */
   image?: MediaSource;
-  /** Close Friends posts show only to that list and carry a green label. */
-  audience?: 'everyone' | 'close_friends';
+  /** Who can see the post. Close Friends posts keep their green label. */
+  audience?: 'everyone' | 'close_friends' | 'friends' | 'subscribers' | 'only_me';
+  /** False hides the comment button and comments on this post. */
+  allowComments?: boolean;
+  /** False blocks duet, stitch, stickers and add-to-Story reuse. */
+  allowReuse?: boolean;
+  /** Disclosure and AI labels shown on the post. */
+  contentDisclosure?: 'none' | 'own_brand' | 'third_party';
+  aiGenerated?: boolean;
+  privacyLabels?: string[];
+  subscriberPreviewSeconds?: number;
   /** The AI scan marked it sensitive: the media waits behind a tap-to-view cover. */
   sensitive?: boolean;
   /** Gifts already sent on this post, shown under the gift icon. */
@@ -254,6 +264,12 @@ export type PostRow = {
   sensitive?: boolean;
   /** 0 hides the Download action on a reel; missing means allowed. */
   allow_downloads?: number | boolean | null;
+  audience?: string | null;
+  allow_comments?: number | boolean | null;
+  allow_reuse?: number | boolean | null;
+  content_disclosure?: string | null;
+  ai_generated?: number | boolean | null;
+  subscriber_preview_seconds?: number | null;
   view_count?: number | null;
   /** Reel tag positions, show time and movement keyframes from the Worker. */
   tagged_users?: { username: string; x: number; y: number; time?: number; track?: { t: number; x: number; y: number }[] }[];
@@ -378,6 +394,17 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     ],
     image: url,
     sensitive: Boolean(row.sensitive),
+    audience: row.audience === 'FRIENDS' ? 'friends'
+      : row.audience === 'SUBSCRIBERS' ? 'subscribers'
+        : row.audience === 'ONLY_ME' ? 'only_me'
+          : row.audience === 'CLOSE_FRIENDS' ? 'close_friends' : 'everyone',
+    allowComments: row.allow_comments === undefined || row.allow_comments === null ? true : Boolean(row.allow_comments),
+    allowReuse: row.allow_reuse === true || Number(row.allow_reuse ?? 0) === 1,
+    contentDisclosure: row.content_disclosure === 'own_brand' || row.content_disclosure === 'third_party'
+      ? row.content_disclosure : 'none',
+    aiGenerated: row.ai_generated === true || Number(row.ai_generated ?? 0) === 1,
+    privacyLabels: postPrivacyLabels({ contentDisclosure: row.content_disclosure, aiGenerated: row.ai_generated }),
+    subscriberPreviewSeconds: Math.max(0, Number(row.subscriber_preview_seconds ?? 0) || 0),
     allowDownloads: row.allow_downloads === undefined || row.allow_downloads === null ? true : Boolean(row.allow_downloads),
     caption: row.caption ?? '',
     hasEditorTemplate: row.has_editor_template === true,

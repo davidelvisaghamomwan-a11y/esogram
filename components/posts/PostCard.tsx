@@ -11,6 +11,9 @@ import * as Haptics from 'expo-haptics';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { showDeleteError } from '@/utils/deleteError';
 import type { FeedPost } from '@/lib/feed';
+import { normalizePostPrivacy, postPrivacyLabels, type PostPrivacySettings } from '@/lib/postPrivacy';
+import { updatePostPrivacy, type PostAudience } from '@/lib/api';
+import { PostPrivacySheet } from './PostPrivacySheet';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { useFollowStore } from '@/store/followStore';
@@ -130,6 +133,22 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
     : post.comments;
 
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [privacy, setPrivacy] = useState<PostPrivacySettings>(() => normalizePostPrivacy({
+    audience: (post.audience === 'friends' ? 'FRIENDS' : post.audience === 'subscribers' ? 'SUBSCRIBERS' : post.audience === 'only_me' ? 'ONLY_ME' : post.audience === 'close_friends' ? 'CLOSE_FRIENDS' : 'EVERYONE') as PostAudience,
+    allowComments: post.allowComments !== false,
+    allowReuse: post.allowReuse === true,
+    contentDisclosure: post.contentDisclosure ?? 'none',
+    aiGenerated: post.aiGenerated === true,
+    subscriberPreviewSeconds: post.subscriberPreviewSeconds ?? 0,
+  }));
+  const changePrivacy = (patch: Partial<PostPrivacySettings>) => {
+    setPrivacy((previous) => normalizePostPrivacy({ ...previous, ...patch }));
+    if (isOwn) void updatePostPrivacy(post.id, patch).catch(() => showToast('Could not save privacy settings'));
+  };
+  const privacyLabels = postPrivacyLabels(privacy);
+  const commentsAllowed = privacy.allowComments;
+  const headerPost = { ...post, privacyLabels };
   const [blockOpen, setBlockOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -170,7 +189,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const following = (followingMap[me] ?? []).includes(post.author.username);
   const locationSlug =
     post.locationId ?? findLocationByName(post.location)?.id ?? slugify(post.location ?? '');
-  const commentCount = comments.length;
+  const commentCount = commentsAllowed ? comments.length : 0;
 
   const haptic = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -397,7 +416,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
     <View style={[styles.card, { backgroundColor: theme.background, borderBottomColor: theme.border }]}>
       {!headerOverVideo ? (
         <PostHeader
-          post={post}
+          post={headerPost}
           onOpenProfile={openProfile}
           onOpenLocation={openLocation}
           onOpenOptions={openOptions}
@@ -418,7 +437,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         {headerOverVideo ? (
           <PostHeader
             overlay
-            post={post}
+            post={headerPost}
             onOpenProfile={openProfile}
             onOpenLocation={openLocation}
             onOpenOptions={openOptions}
@@ -442,6 +461,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         saved={saved}
         onLike={like}
         onComment={openComments}
+        allowComments={commentsAllowed}
         onShare={openShare}
         onSave={() => {
           haptic();
@@ -506,14 +526,16 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         onOpenProfile={openCommentProfile}
       />
 
-      <PostCommentsPreview
-        comments={comments}
-        commentCount={commentCount}
-        likedIds={likedIds}
-        onOpenComments={openComments}
-        onToggleCommentLike={toggleCommentLike}
-        onOpenProfile={openCommentProfile}
-      />
+      {commentsAllowed ? (
+        <PostCommentsPreview
+          comments={comments}
+          commentCount={commentCount}
+          likedIds={likedIds}
+          onOpenComments={openComments}
+          onToggleCommentLike={toggleCommentLike}
+          onOpenProfile={openCommentProfile}
+        />
+      ) : null}
 
       <PostTimestamp
         createdAt={post.createdAt}
@@ -543,6 +565,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
           // Edit starts at the caption, never at the photo picker.
           openPostEditor(post);
         }}
+        onPrivacy={isOwn ? () => { setOptionsOpen(false); setPrivacyOpen(true); } : undefined}
         onDelete={isOwn ? confirmDelete : moderatorDelete}
         onArchive={archive}
         canModerate={canModerate}
@@ -561,8 +584,9 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         onBlocked={() => showToast(`Blocked @${post.author.username}`)}
       />
 
-      <PostShareSheet post={post} visible={shareOpen} onClose={() => setShareOpen(false)} />
-      <CommentsSheet visible={commentsOpen} postId={post.id} onClose={() => setCommentsOpen(false)} fallbackComments={post.comments} />
+      <PostShareSheet post={{ ...post, allowReuse: privacy.allowReuse }} visible={shareOpen} onClose={() => setShareOpen(false)} />
+      <PostPrivacySheet visible={privacyOpen} settings={privacy} onChange={changePrivacy} onClose={() => setPrivacyOpen(false)} />
+      <CommentsSheet visible={commentsOpen && commentsAllowed} postId={post.id} onClose={() => setCommentsOpen(false)} fallbackComments={commentsAllowed ? post.comments : []} />
     </View>
   );
 }

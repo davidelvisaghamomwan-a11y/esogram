@@ -89,7 +89,7 @@ export type ProfileState = {
       locationId?: string;
       locationName?: string;
       tagged?: string[];
-      audience?: 'everyone' | 'close_friends';
+      audience?: 'everyone' | 'close_friends' | 'friends' | 'subscribers' | 'only_me';
       media?: ProfilePost['media'];
     }
   ) => string;

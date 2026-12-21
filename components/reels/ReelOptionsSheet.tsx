@@ -31,6 +31,7 @@ type Props = {
   onProfile: () => void;
   onFollow: () => void;
   onEdit: () => void;
+  onPrivacy?: () => void;
   onArchive: () => void;
   onDelete: () => void;
   /** The sound state, so the mute tap that left the top bar still exists. */
@@ -57,6 +58,7 @@ export function ReelOptionsSheet({
   onProfile,
   onFollow,
   onEdit,
+  onPrivacy,
   onArchive,
   onDelete,
   muted,
@@ -78,6 +80,13 @@ export function ReelOptionsSheet({
             label="Edit"
             onPress={onEdit}
           />
+          {onPrivacy ? (
+            <ReelSheetRow
+              icon={<Ionicons name="lock-closed-outline" size={21} color="#FFFFFF" />}
+              label="Privacy settings"
+              onPress={onPrivacy}
+            />
+          ) : null}
           <ReelSheetRow
             icon={<Ionicons name="archive-outline" size={21} color="#FFFFFF" />}
             label="Archive"

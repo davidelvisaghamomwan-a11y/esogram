@@ -180,6 +180,11 @@ export function ReelInfo({
           showUsername={false}
           size={14}
         />
+        {(reel.privacyLabels ?? []).map((label) => (
+          <View key={label} style={styles.privacyPill} accessibilityLabel={`${label} label`}>
+            <Text style={styles.privacyPillText}>{label}</Text>
+          </View>
+        ))}
 
         {!isMine ? (
           <Pressable
@@ -247,8 +252,8 @@ export function ReelInfo({
         </ScrollView>
       ) : null}
 
-      {/* 3. Comment preview: hidden when the reel has no comments. */}
-      {totalComments > 0 ? (
+      {/* 3. Comment preview: hidden when comments are off or the reel has no comments. */}
+      {reel.allowComments !== false && totalComments > 0 ? (
         <Pressable
           onPress={onComments}
           style={styles.commentPreview}
@@ -368,6 +373,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.34)',
   },
   followText: { color: '#FFFFFF', fontFamily: fonts2026.sansBold, fontSize: 13 },
+  privacyPill: { backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
+  privacyPillText: { color: '#FFFFFF', fontSize: 10, fontFamily: fonts2026.sansSemiBold, ...textShadow },
   followPillOffline: { backgroundColor: 'rgba(120,120,120,0.75)', borderColor: 'rgba(120,120,120,0.75)' },
   caption: {
     color: '#FFFFFF',

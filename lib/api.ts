@@ -779,6 +779,9 @@ export type ProfileGridItem = {
   type: 'image' | 'video';
   /** True for a post with more than one slide (mixed carousels live in Grid). */
   carousel?: boolean;
+  /** Owner-only private posts show a lock icon on the profile grid. */
+  audience?: string;
+  privacyLabels?: string[];
   /** Reels only. Grid tiles never show a duration. */
   duration: number | null;
 };
@@ -850,6 +853,8 @@ type ProfileGridRow = {
   thumb_url?: string | null;
   type?: string | null;
   carousel?: boolean | number | null;
+  audience?: string | null;
+  privacyLabels?: string[] | null;
   duration?: number | null;
   image_key?: string | null;
   image_url?: string | null;
@@ -1009,6 +1014,8 @@ export async function fetchProfileGridPage(
     thumbUrl: String(item.thumbUrl ?? item.thumb_url ?? item.image_url ?? item.poster_url ?? mediaUrl(item.image_key ?? '') ?? ''),
     type: (item.type ?? item.media_type) === 'video' ? 'video' : 'image',
     carousel: Boolean(item.carousel),
+    audience: typeof item.audience === 'string' ? item.audience : undefined,
+    privacyLabels: Array.isArray(item.privacyLabels) ? item.privacyLabels.map(String) : undefined,
     duration: item.duration === null || item.duration === undefined ? null : Number(item.duration),
   })).filter((item) => item.id);
   if (!rawItems.length && Array.isArray(data.posts)) {
@@ -1307,6 +1314,16 @@ export type NewPostInput = {
   } | null;
   /** Who can see the post. Defaults to everyone. */
   audience?: PostAudience;
+  /** False hides comments and blocks new comments. */
+  allowComments?: boolean;
+  /** True enables duet, stitch, sticker and add-to-Story reuse. */
+  allowReuse?: boolean;
+  /** Content disclosure for promoted brand content. */
+  contentDisclosure?: 'none' | 'own_brand' | 'third_party';
+  /** Adds the AI-generated label to the post. */
+  aiGenerated?: boolean;
+  /** Preview length in seconds for non-subscribers. */
+  subscriberPreviewSeconds?: number;
   /** A reel with `hideFromFeed` stays on Reels and off the home feed. */
   hideFromFeed?: boolean;
   /** A reel with `allowDownloads` false hides the Download button for viewers. */
@@ -1322,8 +1339,14 @@ export type NewPostInput = {
   publishKey?: string;
 };
 
-/** The three audiences a post or reel can have. */
-export type PostAudience = 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS';
+/** Who may see a post. Legacy values stay accepted for older rows. */
+export type PostAudience =
+  | 'EVERYONE'
+  | 'FRIENDS'
+  | 'SUBSCRIBERS'
+  | 'ONLY_ME'
+  | 'FOLLOWERS_ONLY'
+  | 'CLOSE_FRIENDS';
 
 /**
  * Creates a post from an uploaded media key.
@@ -1397,6 +1420,11 @@ export async function createPost(
       music_muted: input.musicMuted ?? false,
       audio: input.audio ?? null,
       audience: input.audience ?? 'EVERYONE',
+      allow_comments: input.allowComments ?? true,
+      allow_reuse: input.allowReuse ?? false,
+      content_disclosure: input.contentDisclosure ?? 'none',
+      ai_generated: input.aiGenerated ?? false,
+      subscriber_preview_seconds: input.subscriberPreviewSeconds ?? 0,
       hide_from_feed: input.hideFromFeed ?? false,
       allow_downloads: input.allowDownloads ?? true,
       post_kind: input.postKind === 'reel' ? 'reel' : 'post',
@@ -1485,6 +1513,32 @@ export async function updatePostCaption(
   }
   if (edits?.taggedUsers) body.tagged_users = edits.taggedUsers;
   await apiRequest(`/api/posts/${encodeURIComponent(postId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
+}
+
+/** Saves privacy choices on your own post. Each choice applies at once. */
+export async function updatePostPrivacy(
+  postId: string,
+  patch: {
+    audience?: PostAudience;
+    allowComments?: boolean;
+    allowReuse?: boolean;
+    contentDisclosure?: 'none' | 'own_brand' | 'third_party';
+    aiGenerated?: boolean;
+    subscriberPreviewSeconds?: number;
+  }
+): Promise<void> {
+  if (!isApiConfigured) return;
+  const body: Record<string, unknown> = {};
+  if (patch.audience !== undefined) body.audience = patch.audience;
+  if (patch.allowComments !== undefined) body.allow_comments = patch.allowComments;
+  if (patch.allowReuse !== undefined) body.allow_reuse = patch.allowReuse;
+  if (patch.contentDisclosure !== undefined) body.content_disclosure = patch.contentDisclosure;
+  if (patch.aiGenerated !== undefined) body.ai_generated = patch.aiGenerated;
+  if (patch.subscriberPreviewSeconds !== undefined) body.subscriber_preview_seconds = patch.subscriberPreviewSeconds;
+  await apiRequest(`/api/posts/${encodeURIComponent(postId)}/privacy`, {
     method: 'PATCH',
     body: JSON.stringify(body),
   });

@@ -26,8 +26,11 @@ import { useMediaPickerStore } from '@/store/mediaPickerStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useTagStore } from '@/store/tagStore';
 
-const AUDIENCE_VALUE: Record<CreateAudience, 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS'> = {
+const AUDIENCE_VALUE: Record<CreateAudience, 'EVERYONE' | 'FRIENDS' | 'SUBSCRIBERS' | 'ONLY_ME' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS'> = {
   Everyone: 'EVERYONE',
+  Friends: 'FRIENDS',
+  Subscribers: 'SUBSCRIBERS',
+  'Only you': 'ONLY_ME',
   'Followers only': 'FOLLOWERS_ONLY',
   'Close friends': 'CLOSE_FRIENDS',
 };
@@ -49,6 +52,11 @@ export type PublishPostInput = {
   /** True when the Sound button is off: the post keeps the music label but plays no added music. */
   musicMuted?: boolean;
   audience: CreateAudience;
+  allowComments?: boolean;
+  allowReuse?: boolean;
+  contentDisclosure?: 'none' | 'own_brand' | 'third_party';
+  aiGenerated?: boolean;
+  subscriberPreviewSeconds?: number;
   settings?: CreateSettings;
   /** Editor settings saved with the post (filter, drawing, cover text). */
   editorData?: Record<string, unknown> | null;
@@ -187,6 +195,11 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       editorData: input.editorData ?? null,
       publishKey: input.publishKey,
       audience: AUDIENCE_VALUE[audience],
+      allowComments: input.allowComments ?? true,
+      allowReuse: input.allowReuse ?? false,
+      contentDisclosure: input.contentDisclosure ?? 'none',
+      aiGenerated: input.aiGenerated ?? false,
+      subscriberPreviewSeconds: input.subscriberPreviewSeconds ?? 0,
       hideFromFeed: settings?.hideFromFeed ?? false,
       audio: music
         ? (() => {
@@ -235,7 +248,7 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       locationId: location?.id,
       locationName: location?.name,
       tagged: tags.map((tag) => tag.username),
-      audience: audience === 'Close friends' ? 'close_friends' : 'everyone',
+      audience: audience === 'Close friends' ? 'close_friends' : audience === 'Friends' ? 'friends' : audience === 'Subscribers' ? 'subscribers' : audience === 'Only you' ? 'only_me' : 'everyone',
     });
   if (!id) throw new Error('Could not save the post.');
 

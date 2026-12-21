@@ -20,6 +20,7 @@
 import { ApiError, apiRequest, mediaUrl } from './api';
 import { isApiConfigured } from './config';
 import type { FeedPost, MediaSource, PostRow } from './feed';
+import { postPrivacyLabels } from './postPrivacy';
 import type { ProfileReel } from './profileData';
 
 /** How many reels the first load and every "load more" asks for. */
@@ -110,6 +111,17 @@ export type Reel = {
   savedByMe: boolean;
   /** False hides the Download action for viewers. */
   allowDownloads: boolean;
+  /** False hides the comment button and blocks new comments. */
+  allowComments?: boolean;
+  /** False blocks duet, stitch, stickers and add-to-Story reuse. */
+  allowReuse?: boolean;
+  /** Raw privacy fields used when the owner reopens Privacy settings. */
+  audience?: string;
+  contentDisclosure?: 'none' | 'own_brand' | 'third_party';
+  aiGenerated?: boolean;
+  subscriberPreviewSeconds?: number;
+  /** Labels shown on the reel (Paid partnership, Promotional content, AI-generated). */
+  privacyLabels?: string[];
   /** Tagged accounts with their position, show time and movement keyframes. */
   tagPins: ReelTagPin[];
 };
@@ -300,6 +312,13 @@ export function mapProfileReel(
     likedByMe: context.liked,
     savedByMe: context.saved,
     allowDownloads: reel.allowDownloads !== false,
+    allowComments: reel.allowComments !== false,
+    allowReuse: reel.allowReuse === true,
+    audience: reel.audience,
+    contentDisclosure: reel.contentDisclosure ?? 'none',
+    aiGenerated: reel.aiGenerated === true,
+    subscriberPreviewSeconds: reel.subscriberPreviewSeconds ?? 0,
+    privacyLabels: postPrivacyLabels({ contentDisclosure: reel.contentDisclosure, aiGenerated: reel.aiGenerated }),
     tagPins,
     commentPreview: null,
   };
@@ -368,6 +387,12 @@ type ReelRow = {
   saved_by_me?: number | boolean;
   sensitive?: boolean;
   allow_downloads?: number | null;
+  audience?: string | null;
+  allow_comments?: number | boolean | null;
+  allow_reuse?: number | boolean | null;
+  content_disclosure?: string | null;
+  ai_generated?: number | boolean | null;
+  subscriber_preview_seconds?: number | null;
   tagged_users?: ReelTagRow[] | null;
   comment_preview?: {
     username?: string | null;
@@ -471,6 +496,13 @@ export function mapReelRow(row: ReelRow): Reel {
     likedByMe: Boolean(row.liked_by_me),
     savedByMe: Boolean(row.saved_by_me),
     allowDownloads: row.allow_downloads === undefined || row.allow_downloads === null ? true : Boolean(row.allow_downloads),
+    allowComments: row.allow_comments === undefined || row.allow_comments === null ? true : Boolean(row.allow_comments),
+    allowReuse: row.allow_reuse === true || Number(row.allow_reuse ?? 0) === 1,
+    audience: typeof row.audience === 'string' ? row.audience : undefined,
+    contentDisclosure: row.content_disclosure === 'own_brand' || row.content_disclosure === 'third_party' ? row.content_disclosure : 'none',
+    aiGenerated: row.ai_generated === true || Number(row.ai_generated ?? 0) === 1,
+    subscriberPreviewSeconds: Math.max(0, Number(row.subscriber_preview_seconds ?? 0) || 0),
+    privacyLabels: postPrivacyLabels({ contentDisclosure: row.content_disclosure, aiGenerated: row.ai_generated }),
     tagPins,
   };
 }
@@ -530,6 +562,12 @@ export function reelFromFeedPost(post: FeedPost): Reel | null {
     saved_by_me: Number(post.savedByMe), sensitive: post.sensitive,
     views: post.views ?? 0,
     allow_downloads: post.allowDownloads === false ? 0 : 1,
+    audience: post.audience === 'friends' ? 'FRIENDS' : post.audience === 'subscribers' ? 'SUBSCRIBERS' : post.audience === 'only_me' ? 'ONLY_ME' : post.audience === 'close_friends' ? 'CLOSE_FRIENDS' : 'EVERYONE',
+    allow_comments: post.allowComments === false ? 0 : 1,
+    allow_reuse: post.allowReuse === true ? 1 : 0,
+    content_disclosure: post.contentDisclosure ?? 'none',
+    ai_generated: post.aiGenerated === true ? 1 : 0,
+    subscriber_preview_seconds: post.subscriberPreviewSeconds ?? 0,
     tagged_users: (post.taggedUsers ?? []).map((username, index) => ({
       username,
       x: 0.35 + ((index % 3) * 0.15),

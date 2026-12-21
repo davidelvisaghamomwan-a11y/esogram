@@ -5,6 +5,7 @@ import type { Location } from '@/lib/mockLocations';
 import type { VideoSize, VideoTransform } from '@/lib/media/editorTimeline';
 import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/types/create';
 import type { CaptionItem, DrawStroke, MusicChoice } from './editorData';
+import type { PostPrivacySettings } from '@/lib/postPrivacy';
 
 type PhotoRatio = 'original' | '1:1' | '3:4' | '4:5' | '9:16';
 export type SharedEditorDraft = {
@@ -17,6 +18,7 @@ export type SharedEditorDraft = {
   /** Retain Post mode if photo slides are removed from a mixed carousel. */
   postMode?: boolean;
   audience: PostAudience;
+  privacy?: Partial<PostPrivacySettings>;
   caption: string;
   publishKey?: string;
   postLocation?: Location | null;

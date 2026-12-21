@@ -368,6 +368,12 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0');
   // Reels default to downloadable; the author can turn the Download button off.
   await addColumn('ALTER TABLE posts ADD COLUMN allow_downloads INTEGER NOT NULL DEFAULT 1');
+  // Post privacy: comments, reuse, content disclosure, AI label and subscriber preview.
+  await addColumn('ALTER TABLE posts ADD COLUMN allow_comments INTEGER NOT NULL DEFAULT 1');
+  await addColumn('ALTER TABLE posts ADD COLUMN allow_reuse INTEGER NOT NULL DEFAULT 0');
+  await addColumn("ALTER TABLE posts ADD COLUMN content_disclosure TEXT NOT NULL DEFAULT 'none'");
+  await addColumn('ALTER TABLE posts ADD COLUMN ai_generated INTEGER NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE posts ADD COLUMN subscriber_preview_seconds REAL NOT NULL DEFAULT 0');
   // Reel tags can show at a set time and move with the person in the video.
   await addColumn('ALTER TABLE post_tags ADD COLUMN tag_time REAL NOT NULL DEFAULT 0');
   await addColumn('ALTER TABLE post_tags ADD COLUMN tag_track TEXT');
@@ -1060,20 +1066,27 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.music_muted, p.editor_data, p.created_at,
+         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.music_muted, p.editor_data, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
          EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me`;
 // Each post carries its own audience. The author always sees their own post;
-// EVERYONE is public, FOLLOWERS_ONLY needs a follow, and CLOSE_FRIENDS reads
-// the author's saved list. Five ? binds, all the viewer id.
+// EVERYONE is public, FRIENDS (legacy FOLLOWERS_ONLY) needs a mutual follow,
+// SUBSCRIBERS needs a subscription row, and CLOSE_FRIENDS reads the author's
+// saved list. Five ? binds, all the viewer id.
 const POST_AUDIENCE_VISIBILITY = `(
   p.user_id = ? OR COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
-  OR (p.audience = 'FOLLOWERS_ONLY' AND ? != ''
-    AND EXISTS (SELECT 1 FROM follows pf WHERE pf.follower_id = ? AND pf.following_id = p.user_id))
-  OR (p.audience = 'CLOSE_FRIENDS' AND ? != '' AND EXISTS (
+  OR (p.audience IN ('FRIENDS', 'FOLLOWERS_ONLY') AND EXISTS (
+    SELECT 1 FROM follows pf
+    WHERE pf.follower_id = ? AND pf.following_id = p.user_id
+      AND EXISTS (SELECT 1 FROM follows pfb WHERE pfb.follower_id = p.user_id AND pfb.following_id = ?)
+  ))
+  OR (p.audience = 'SUBSCRIBERS' AND EXISTS (
+    SELECT 1 FROM subscriptions sub WHERE sub.subscriber_id = ? AND sub.creator_id = p.user_id
+  ))
+  OR (p.audience = 'CLOSE_FRIENDS' AND EXISTS (
     SELECT 1 FROM user_settings pref,
       json_each(CASE WHEN json_valid(pref.value) THEN pref.value ELSE '[]' END) member
     WHERE pref.user_id = p.user_id AND pref.key = 'closeFriends'
@@ -1225,8 +1238,8 @@ async function setStoryAudienceMember(request, env, params, included) {
 
 async function assertCanViewPost(env, postId, viewerId) {
   // Liking, saving or commenting follows the same rule as the feed.
-  const post = await one(env, `SELECT p.user_id ${VISIBLE_POSTS} AND p.id = ?`, ...visiblePostParams(viewerId), postId);
-  if (!post) throw new HttpError(404, 'not_found', 'No such post');
+  const post = await one(env, `SELECT p.user_id, p.allow_comments, p.allow_reuse ${VISIBLE_POSTS} AND p.id = ?`, ...visiblePostParams(viewerId), postId);
+  if (!post) throw new HttpError(404, 'post_unavailable', 'This post is private or unavailable');
   return post;
 }
 
@@ -1478,11 +1491,17 @@ async function mapPosts(request, env, rows, viewerId) {
     // The app covers this post until the viewer taps it.
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
     allow_downloads: row.allow_downloads === null || row.allow_downloads === undefined ? 1 : Number(row.allow_downloads),
+    audience: row.audience ?? 'EVERYONE',
+    allow_comments: row.allow_comments === null || row.allow_comments === undefined ? 1 : Number(row.allow_comments),
+    allow_reuse: row.allow_reuse === null || row.allow_reuse === undefined ? 0 : Number(row.allow_reuse),
+    content_disclosure: row.content_disclosure === 'own_brand' || row.content_disclosure === 'third_party' ? row.content_disclosure : 'none',
+    ai_generated: Number(row.ai_generated ?? 0) === 1 ? 1 : 0,
+    subscriber_preview_seconds: Math.max(0, Number(row.subscriber_preview_seconds ?? 0) || 0),
     like_count: Number(row.like_count ?? 0),
     view_count: Number(row.view_count ?? 0),
     liked_by_me: Boolean(row.liked_by_me),
     saved_by_me: Boolean(row.saved_by_me),
-    comments: comments.get(row.id) ?? [],
+    comments: Number(row.allow_comments ?? 1) === 0 ? [] : (comments.get(row.id) ?? []),
     // Empty for a single photo; one row per extra slide for a carousel.
     carousel: slidesByPost.get(row.id) ?? [],
     // Position, show time and movement keyframes for each tagged account.
@@ -1492,7 +1511,7 @@ async function mapPosts(request, env, rows, viewerId) {
 
 async function postPayload(request, env, postId, viewerId) {
   const row = await one(env, `${POST_SELECT} AND p.id = ?`, ...postSelectParams(viewerId), postId);
-  if (!row) throw new HttpError(404, 'not_found', 'No such post');
+  if (!row) throw new HttpError(404, 'post_unavailable', 'This post is private or unavailable');
   return (await mapPosts(request, env, [row], viewerId))[0];
 }
 
@@ -2717,7 +2736,7 @@ async function getUserPosts(request, env, params) {
   const carousel = `(((p.media_type<>'video') + ${slideCount}) > 1 OR COALESCE((SELECT CASE WHEN json_valid(ai.media_keys) AND json_type(ai.media_keys) = 'array' THEN json_array_length(ai.media_keys) ELSE 1 END FROM ai_character_posts ai WHERE ai.id=p.id), 1) > 1)`;
   const tab = url.searchParams.get('tab');
   const filter = tab === 'reels' ? ` AND ${isReel}` : tab === 'posts' ? ` AND ${isPhoto}` : '';
-  const gridColumns = `p.id, CASE WHEN ${isReel} THEN 'video' ELSE 'image' END AS media_type, ${carousel} AS carousel, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at`;
+  const gridColumns = `p.id, CASE WHEN ${isReel} THEN 'video' ELSE 'image' END AS media_type, ${carousel} AS carousel, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at, p.audience, p.content_disclosure, p.ai_generated`;
   // (created_at DESC, id DESC) matches idx_posts_user_created_id and keeps
   // two posts with one timestamp from being skipped between pages.
   const rows = cursor?.createdAt && cursor?.id
@@ -2744,6 +2763,11 @@ async function getUserPosts(request, env, params) {
         : profileGridThumbUrl(request, env, post),
       type: post.media_type === 'video' ? 'video' : 'image',
       carousel: Boolean(Number(post.carousel)),
+      audience: post.audience ?? 'EVERYONE',
+      privacyLabels: [
+        ...(post.content_disclosure === 'own_brand' ? ['Paid partnership'] : post.content_disclosure === 'third_party' ? ['Promotional content'] : []),
+        ...(Number(post.ai_generated ?? 0) === 1 ? ['AI-generated'] : []),
+      ],
       // Grid tiles never carry a duration label. Reels carry their length.
       duration: tab === 'posts' || post.media_type !== 'video' || post.duration_ms === null || post.duration_ms === undefined
         ? null
@@ -3036,7 +3060,8 @@ async function listSavedPosts(request, env) {
 
 async function listComments(request, env, params) {
   const viewer = await currentUser(request, env);
-  await assertCanViewPost(env, params.id, viewer?.id ?? null);
+  const post = await assertCanViewPost(env, params.id, viewer?.id ?? null);
+  if (Number(post.allow_comments ?? 1) === 0) return json([]);
   const rows = await commentRowsForPostIds(env, [params.id]);
   return json(rows.map((row) => mapCommentRow(request, env, row)));
 }
@@ -3049,6 +3074,7 @@ async function addComment(request, env, params) {
   const text = rawText.trim();
   if (!text) throw new HttpError(400, 'empty_comment', 'Write something first');
   const post = await assertCanViewPost(env, params.id, user.id);
+  if (Number(post.allow_comments ?? 1) === 0) throw new HttpError(403, 'comments_disabled', 'Comments are turned off for this post');
   // A reply is stored flat under its top-level comment, matching the app's
   // one-level thread model. A parent must belong to this same post.
   const requestedParent = String(body.parent_id ?? body.parentId ?? body.reply_to_id ?? '').trim();
@@ -3542,6 +3568,14 @@ async function createPost(request, env) {
   if (!POST_AUDIENCES.has(audience)) throw new HttpError(400, 'invalid_audience', 'Choose a valid audience');
   const hideFromFeed = body.hide_from_feed === true || body.hide_from_feed === 1 || body.hide_from_feed === 'true' ? 1 : 0;
   const allowDownloads = body.allow_downloads === false || body.allow_downloads === 0 || body.allow_downloads === 'false' ? 0 : 1;
+  const allowComments = body.allow_comments === false || body.allow_comments === 0 || body.allow_comments === 'false' || body.allow_comments === '0' ? 0 : 1;
+  const allowReuse = body.allow_reuse === true || body.allow_reuse === 1 || body.allow_reuse === 'true' || body.allow_reuse === '1' ? 1 : 0;
+  const requestedDisclosure = String(body.content_disclosure ?? body.contentDisclosure ?? 'none').toLowerCase();
+  if (!['none', 'own_brand', 'third_party'].includes(requestedDisclosure)) throw new HttpError(400, 'invalid_content_disclosure', 'Choose a valid content disclosure');
+  const aiGenerated = body.ai_generated === true || body.ai_generated === 1 || body.ai_generated === 'true' || body.ai_generated === '1'
+    || body.aiGenerated === true || body.aiGenerated === 1 || body.aiGenerated === 'true' ? 1 : 0;
+  const requestedPreview = Number(body.subscriber_preview_seconds ?? body.subscriberPreviewSeconds ?? 0);
+  const subscriberPreviewSeconds = Number.isFinite(requestedPreview) ? Math.max(0, Math.min(60, Math.round(requestedPreview * 10) / 10)) : 0;
   // Phase 2 editor data (drawing, filter, cover text, ...) is kept with the post.
   const editorDataJson = serializeEditorData(body.editor_data ?? body.editorData);
   const timestamp = now();
@@ -3572,8 +3606,9 @@ async function createPost(request, env) {
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
                         audio_start_at, audio_duration, video_volume, music_volume, music_muted,
-                        created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads, editor_data)
-     VALUES (${new Array(40).fill('?').join(',')})`,
+                        created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads,
+                        allow_comments, allow_reuse, content_disclosure, ai_generated, subscriber_preview_seconds, editor_data)
+     VALUES (${new Array(45).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -3614,6 +3649,11 @@ async function createPost(request, env) {
     audience,
     hideFromFeed,
     allowDownloads,
+    allowComments,
+    allowReuse,
+    requestedDisclosure,
+    aiGenerated,
+    subscriberPreviewSeconds,
     editorDataJson
   );
   const inserts = slides.map((slide, index) => env.DB.prepare(
@@ -3842,6 +3882,60 @@ async function updatePost(request, env, params) {
     }
   }
   return json(await postPayload(request, env, post.id, user.id));
+}
+
+/** PATCH /api/posts/:id/privacy — save privacy choices on your own post at once. */
+async function updatePostPrivacy(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const post = await one(env, 'SELECT id, user_id FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!post) throw new HttpError(404, 'not_found', 'No such post');
+  if (post.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That post is not yours');
+  const sets = [];
+  const values = [];
+  if (Object.prototype.hasOwnProperty.call(body, 'audience')) {
+    const audience = String(body.audience ?? 'EVERYONE').toUpperCase();
+    if (!POST_AUDIENCES.has(audience)) throw new HttpError(400, 'invalid_audience', 'Choose a valid audience');
+    sets.push('audience = ?'); values.push(audience);
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'allow_comments')) {
+    const value = body.allow_comments;
+    sets.push('allow_comments = ?');
+    values.push(value === false || value === 0 || value === 'false' || value === '0' ? 0 : 1);
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'allow_reuse')) {
+    const value = body.allow_reuse;
+    sets.push('allow_reuse = ?');
+    values.push(value === true || value === 1 || value === 'true' || value === '1' ? 1 : 0);
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'content_disclosure')) {
+    const value = String(body.content_disclosure ?? 'none').toLowerCase();
+    if (!['none', 'own_brand', 'third_party'].includes(value)) throw new HttpError(400, 'invalid_content_disclosure', 'Choose a valid content disclosure');
+    sets.push('content_disclosure = ?'); values.push(value);
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'ai_generated')) {
+    const value = body.ai_generated;
+    sets.push('ai_generated = ?');
+    values.push(value === true || value === 1 || value === 'true' || value === '1' ? 1 : 0);
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'subscriber_preview_seconds')) {
+    const value = Number(body.subscriber_preview_seconds);
+    sets.push('subscriber_preview_seconds = ?');
+    values.push(Number.isFinite(value) ? Math.max(0, Math.min(60, Math.round(value * 10) / 10)) : 0);
+  }
+  if (!sets.length) return json(await postPayload(request, env, post.id, user.id));
+  await run(env, `UPDATE posts SET ${sets.join(', ')} WHERE id = ?`, ...values, post.id);
+  return json(await postPayload(request, env, post.id, user.id));
+}
+
+/** POST /api/posts/:id/reuse — duet, stitch, sticker and add-to-Story gate. */
+async function reusePost(request, env, params) {
+  const user = await requireUser(request, env);
+  const post = await assertCanViewPost(env, params.id, user.id);
+  if (Number(post.allow_reuse ?? 0) !== 1) {
+    throw new HttpError(403, 'reuse_disabled', 'The author does not allow reuse of this post');
+  }
+  return json({ allowed: true });
 }
 
 
@@ -4125,7 +4219,7 @@ function parseStoryList(value) {
 const STORY_MEDIA_TYPES = new Set(['IMAGE', 'VIDEO', 'TEXT', 'BOOMERANG']);
 const STORY_AUDIENCES = new Set(['EVERYONE', 'CLOSE_FRIENDS', 'HIDE']);
 // A post or reel is public, for followers only, or for the Close Friends list.
-const POST_AUDIENCES = new Set(['EVERYONE', 'FOLLOWERS_ONLY', 'CLOSE_FRIENDS']);
+const POST_AUDIENCES = new Set(['EVERYONE', 'FRIENDS', 'SUBSCRIBERS', 'ONLY_ME', 'FOLLOWERS_ONLY', 'CLOSE_FRIENDS']);
 
 function mapStoryRow(request, row, viewerId, extras = {}) {
   const mine = viewerId === row.user_id;
@@ -9395,12 +9489,13 @@ async function aiHostChat(request, env) {
 /* Reels: video posts in the same `posts` table                              */
 /* -------------------------------------------------------------------------- */
 
-const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audience, p.audio_track_id, p.editor_data, p.hide_from_feed, u.is_ai,
+const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audience, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.audio_track_id, p.editor_data, p.hide_from_feed, u.is_ai,
          p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.music_muted,
          p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
-         (SELECT COUNT(*) FROM comments c ${COMMENT_AUTHORS} WHERE c.post_id = p.id AND ${VISIBLE_COMMENT}) AS comment_count,
+         CASE WHEN COALESCE(p.allow_comments, 1) = 0 THEN 0 ELSE
+           (SELECT COUNT(*) FROM comments c ${COMMENT_AUTHORS} WHERE c.post_id = p.id AND ${VISIBLE_COMMENT}) END AS comment_count,
          (SELECT COUNT(*) FROM saves s WHERE s.post_id = p.id) AS save_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
@@ -9433,6 +9528,12 @@ function mapReel(request, row, taggedUsers = [], commentPreview = null) {
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
     audio_id: audioId,
     has_editor_template: hasPublicEditorTemplate(row),
+    audience: row.audience ?? 'EVERYONE',
+    allow_comments: Number(row.allow_comments ?? 1) === 0 ? 0 : 1,
+    allow_reuse: Number(row.allow_reuse ?? 0) === 1 ? 1 : 0,
+    content_disclosure: row.content_disclosure === 'own_brand' || row.content_disclosure === 'third_party' ? row.content_disclosure : 'none',
+    ai_generated: Number(row.ai_generated ?? 0) === 1 ? 1 : 0,
+    subscriber_preview_seconds: Math.max(0, Number(row.subscriber_preview_seconds ?? 0) || 0),
     audio_name: original ? 'Original audio' : (row.audio_title || 'Audio'),
     audio_artist: row.audio_artist || row.username,
     has_music: hasMusic,
@@ -9566,6 +9667,7 @@ function publicAudioSource(env, id) {
     JOIN users u ON u.id = a.owner_id AND p.user_id = u.id
     WHERE a.id = ? AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') = 'approved'
     AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE' AND COALESCE(p.allow_downloads, 1) = 1
+    AND COALESCE(p.allow_reuse, 0) = 1
     AND COALESCE(u.is_private, 0) = 0 AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
     AND (COALESCE(u.is_ai, 0) = 0 OR EXISTS (SELECT 1 FROM ai_characters c WHERE c.id=u.id AND c.active=1))`, id);
 }
@@ -9783,7 +9885,7 @@ async function getAudio(request, env, params) {
 
 function hasPublicEditorTemplate(row) {
   return Boolean(row.editor_data && row.audio_track_id && !Number(row.is_private) && !Number(row.is_ai) && !Number(row.hide_from_feed) &&
-    (row.audience ?? 'EVERYONE') === 'EVERYONE' && (row.moderation_status ?? 'approved') === 'approved' &&
+    Number(row.allow_reuse ?? 0) === 1 && (row.audience ?? 'EVERYONE') === 'EVERYONE' && (row.moderation_status ?? 'approved') === 'approved' &&
     hasReusableEdits(parseReusableEditorTemplate(parseEditorData(row.editor_data)?.template_v1)));
 }
 
@@ -9793,10 +9895,11 @@ async function listAudioEditorTemplates(request, env, params) {
   const viewer = await currentUser(request, env);
   const id = viewer?.id ?? '';
   const sourcePost = new URL(request.url).searchParams.get('post') ?? '';
-  const rows = await all(env, `SELECT p.id, p.media_type, p.image_key, p.poster_key, p.thumb_key, p.editor_data, u.username
+      const rows = await all(env, `SELECT p.id, p.media_type, p.image_key, p.poster_key, p.thumb_key, p.editor_data, p.allow_reuse, u.username
     FROM posts p JOIN users u ON u.id=p.user_id
     WHERE p.audio_track_id=? AND (?='' OR p.id=?) AND p.deleted_at IS NULL
       AND COALESCE(p.moderation_status,'approved')='approved' AND COALESCE(p.audience,'EVERYONE')='EVERYONE'
+      AND COALESCE(p.allow_reuse,0)=1
       AND COALESCE(p.hide_from_feed,0)=0 AND COALESCE(u.is_private,0)=0
       AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL AND COALESCE(u.is_ai,0)=0
       AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE
@@ -9845,7 +9948,8 @@ async function listAudioReels(request, env, params) {
             COALESCE(p.moderation_status, 'approved') AS moderation_status,
             (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
             (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
-            (SELECT COUNT(*) FROM comments c ${COMMENT_AUTHORS} WHERE c.post_id = p.id AND ${VISIBLE_COMMENT}) AS comment_count,
+            CASE WHEN COALESCE(p.allow_comments, 1) = 0 THEN 0 ELSE
+              (SELECT COUNT(*) FROM comments c ${COMMENT_AUTHORS} WHERE c.post_id = p.id AND ${VISIBLE_COMMENT}) END AS comment_count,
             EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
             EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
        FROM posts p JOIN users u ON u.id = p.user_id
@@ -11621,8 +11725,11 @@ const LOCATION_POST_VISIBLE = `p.location_id = l.id AND p.deleted_at IS NULL AND
   AND (COALESCE(pu.is_private,0)=0 OR pu.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=pu.id))
   AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=pu.id) OR (b.blocker_id=? AND b.blocker_id=pu.id))
   AND (p.user_id=? OR COALESCE(p.audience,'EVERYONE')='EVERYONE'
-    OR (p.audience='FOLLOWERS_ONLY' AND ?!='' AND EXISTS(SELECT 1 FROM follows pf WHERE pf.follower_id=? AND pf.following_id=p.user_id))
-    OR (p.audience='CLOSE_FRIENDS' AND ?!='' AND EXISTS(
+    OR (p.audience IN ('FRIENDS','FOLLOWERS_ONLY') AND EXISTS(
+      SELECT 1 FROM follows pf WHERE pf.follower_id=? AND pf.following_id=p.user_id
+        AND EXISTS(SELECT 1 FROM follows pfb WHERE pfb.follower_id=p.user_id AND pfb.following_id=?)))
+    OR (p.audience='SUBSCRIBERS' AND EXISTS(SELECT 1 FROM subscriptions sub WHERE sub.subscriber_id=? AND sub.creator_id=p.user_id))
+    OR (p.audience='CLOSE_FRIENDS' AND EXISTS(
       SELECT 1 FROM user_settings pref, json_each(CASE WHEN json_valid(pref.value) THEN pref.value ELSE '[]' END) member
       WHERE pref.user_id=p.user_id AND pref.key='closeFriends'
         AND lower(CAST(member.value AS TEXT))=lower(COALESCE((SELECT username FROM users WHERE id=?),'')))))`;
@@ -11870,6 +11977,34 @@ async function noteForUser(request, env, params) {
 /* -------------------------------------------------------------------------- */
 /* Subscriptions and the account center                                       */
 /* -------------------------------------------------------------------------- */
+
+async function mutualFriends(request, env, params) {
+  const user = await requireUser(request, env);
+  const target = await userByUsername(env, params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  const rows = await all(
+    env,
+    `SELECT u.id, u.username, u.display_name, u.avatar_key, u.is_verified
+       FROM users u
+      WHERE EXISTS (SELECT 1 FROM follows a WHERE a.follower_id = ? AND a.following_id = u.id)
+        AND EXISTS (SELECT 1 FROM follows b WHERE b.follower_id = u.id AND b.following_id = ?)
+        AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+      ORDER BY u.display_name COLLATE NOCASE ASC
+      LIMIT 100`,
+    user.id,
+    target.id
+  );
+  return json({
+    count: rows.length,
+    users: rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      display_name: row.display_name ?? row.username,
+      avatar_url: mediaUrl(request, row.avatar_key) ?? '',
+      is_verified: Number(row.is_verified ?? 0),
+    })),
+  });
+}
 
 async function listSubscriptions(request, env) {
   const user = await requireUser(request, env);
@@ -12716,6 +12851,9 @@ const ROUTES = [
   ['POST', /^\/api\/posts$/, createPost],
   ['DELETE', /^\/api\/posts\/(?<id>[^/]+)$/, deletePost],
   ['PATCH', /^\/api\/posts\/(?<id>[^/]+)$/, updatePost],
+  ['PATCH', /^\/api\/posts\/(?<id>[^/]+)\/privacy$/, updatePostPrivacy],
+  ['POST', /^\/api\/posts\/(?<id>[^/]+)\/reuse$/, reusePost],
+  ['GET', /^\/api\/users\/(?<username>[^/]+)\/mutual$/, mutualFriends],
 
   ['GET', /^\/api\/tag-settings$/, tagSettings],
   ['PUT', /^\/api\/tag-settings$/, tagSettings],

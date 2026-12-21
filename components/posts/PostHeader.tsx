@@ -20,7 +20,7 @@ import { partialProfileFromAuthor, usePrefetchProfile } from '@/lib/profileQueri
 import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 
 type Props = {
-  post: Pick<FeedPost, 'author' | 'audio' | 'location' | 'audience' | 'isSponsored' | 'source'> & {
+  post: Pick<FeedPost, 'author' | 'audio' | 'location' | 'audience' | 'isSponsored' | 'source' | 'privacyLabels'> & {
     media?: FeedPost['media'];
   };
   onOpenProfile: () => void;
@@ -150,6 +150,12 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
                 <Text style={[styles.closePillText, { color: theme.closeFriend }]}>Close Friends</Text>
               </View>
             ) : null}
+            {(post.privacyLabels ?? []).map((label) => (
+              <View key={label} style={[styles.closePill, { backgroundColor: theme.closeFriendBg }]}
+                accessibilityLabel={`${label} label`}>
+                <Text style={[styles.closePillText, { color: theme.closeFriend }]}>{label}</Text>
+              </View>
+            ))}
             {post.isSponsored ? (
               <Text style={[styles.sponsored, { color: mutedColor }]}>Sponsored</Text>
             ) : null}

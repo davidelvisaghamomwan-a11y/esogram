@@ -48,6 +48,9 @@ import { showDeleteError } from '@/utils/deleteError';
 import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 import { reelFromFeedPost, type Reel } from '@/lib/reels';
+import { normalizePostPrivacy, postPrivacyLabels, type PostPrivacySettings } from '@/lib/postPrivacy';
+import { updatePostPrivacy, type PostAudience } from '@/lib/api';
+import { PostPrivacySheet } from '@/components/posts/PostPrivacySheet';
 import { orderReels } from '@/lib/exploreViewer';
 import { cacheVideo, hydrateVideoCache } from '@/lib/videoCache';
 import { shouldPrepareReel, watchedReelCacheUrl } from '@/lib/media/reelPlayback';
@@ -68,7 +71,7 @@ import { ReelShareSheet } from './ReelShareSheet';
 import { ReelToast } from './ReelToast';
 import { ReelVideo } from './ReelVideo';
 
-type Sheet = 'comments' | 'share' | 'options' | 'tags' | null;
+type Sheet = 'comments' | 'share' | 'options' | 'privacy' | 'tags' | null;
 
 /** The speeds the player offers, slow to fast, as the Android player does. */
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const;
@@ -241,8 +244,16 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   ]);
 
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [privacyReelId, setPrivacyReelId] = useState<string | null>(null);
+  const [reelPrivacy, setReelPrivacy] = useState<PostPrivacySettings>(() => normalizePostPrivacy(null));
+  const changeReelPrivacy = (reelId: string, patch: Partial<PostPrivacySettings>) => {
+    setReelPrivacy((previous) => normalizePostPrivacy({ ...previous, ...patch }));
+    setPrivacyReelId(reelId);
+    void updatePostPrivacy(reelId, patch).catch(() => showToast('Could not save privacy settings'));
+  };
   const [commentReel, setCommentReel] = useState<Reel | null>(null);
   const openComments = (reel: Reel) => {
+    if (reel.allowComments === false) return;
     setCommentReel(reel);
     setSheet('comments');
   };
@@ -740,7 +751,13 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               </View>
             );
           }
-          const item = page.reel;
+          const rawItem = page.reel;
+          const item = privacyReelId === rawItem.id ? {
+            ...rawItem,
+            allowComments: reelPrivacy.allowComments,
+            allowReuse: reelPrivacy.allowReuse,
+            privacyLabels: postPrivacyLabels(reelPrivacy),
+          } : rawItem;
           const liked = Boolean(likedIds[item.id] ?? item.likedByMe);
           const canGift = Boolean(me && item.authorId && item.username !== me);
           const saved = Boolean(savedIds.includes(item.id) || item.savedByMe);
@@ -813,6 +830,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 bottom={controlsBottom}
                 pageHeight={pageHeight}
                 onOptions={() => setSheet('options')}
+                allowComments={item.allowComments !== false}
                 onLike={() => {
                   haptic();
                   toggleLike(item.id);
@@ -970,6 +988,18 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               onBeforeLeave?.();
               router.push(`/reel/edit-caption?reelId=${encodeURIComponent(currentReel.id)}` as never);
             }}
+            onPrivacy={() => {
+              setReelPrivacy(normalizePostPrivacy({
+                audience: (currentReel.audience === 'FRIENDS' ? 'FRIENDS' : currentReel.audience === 'SUBSCRIBERS' ? 'SUBSCRIBERS' : currentReel.audience === 'ONLY_ME' ? 'ONLY_ME' : 'EVERYONE') as PostAudience,
+                allowComments: currentReel.allowComments !== false,
+                allowReuse: currentReel.allowReuse === true,
+                contentDisclosure: currentReel.contentDisclosure ?? 'none',
+                aiGenerated: currentReel.aiGenerated === true,
+                subscriberPreviewSeconds: currentReel.subscriberPreviewSeconds ?? 0,
+              }));
+              setPrivacyReelId(currentReel.id);
+              setSheet('privacy');
+            }}
             onFollow={() => {
               followAuthor(currentReel);
               setSheet(null);
@@ -991,6 +1021,14 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
             people={currentReel.tagPins}
             onClose={() => setSheet(null)}
           />
+          {currentReel.username === me ? (
+            <PostPrivacySheet
+              visible={sheet === 'privacy'}
+              settings={reelPrivacy}
+              onChange={(patch) => changeReelPrivacy(currentReel.id, patch)}
+              onClose={() => setSheet(null)}
+            />
+          ) : null}
         </>
       ) : null}
 

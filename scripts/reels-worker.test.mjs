@@ -31,6 +31,7 @@ db.exec(`
     ('image', 'public', 'post/public/photo.jpg', 'image', '2026-01-03', NULL, 'approved'),
     ('deleted', 'public', 'post/public/deleted.mp4', 'video', '2026-01-02', '2026-01-03', 'approved'),
     ('blocked', 'public', 'post/public/blocked.mp4', 'video', '2026-01-01', NULL, 'blocked');
+  UPDATE posts SET allow_reuse = 1 WHERE id = 'video';
 `);
 const env = { DB: { prepare(sql) { return { bind(...args) { return { all: async () => ({ results: db.prepare(sql).all(...args) }), first: async () => db.prepare(sql).get(...args) ?? null }; } }; } } };
 async function list(viewer) {
@@ -43,7 +44,7 @@ assert.equal(publicPage.reels[0].video_url, 'https://local.test/media/post/publi
 assert.deepEqual((await list('private')).reels.map((r) => r.id), ['video', 'private-video']);
 assert.deepEqual((await list('follower')).reels.map((r) => r.id), ['video', 'private-video']);
 db.exec(`
-  INSERT INTO follows (follower_id, following_id, created_at) VALUES ('follower', 'public', '2026-01-01');
+  INSERT INTO follows (follower_id, following_id, created_at) VALUES ('follower', 'public', '2026-01-01'), ('public', 'follower', '2026-01-01');
   INSERT INTO user_settings (user_id, key, value, updated_at) VALUES ('public', 'closeFriends', '["follower"]', '2026-01-01');
   INSERT INTO posts (id, user_id, image_key, media_type, created_at, moderation_status, audience) VALUES
     ('followers-video', 'public', 'post/public/followers.mp4', 'video', '2026-01-07', 'approved', 'FOLLOWERS_ONLY'),

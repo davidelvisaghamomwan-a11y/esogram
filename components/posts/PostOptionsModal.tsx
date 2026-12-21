@@ -22,6 +22,8 @@ type Props = {
   onShare: () => void;
   onNotInterested: () => void;
   onEdit: () => void;
+  /** Opens the same Privacy settings sheet used in the editor. */
+  onPrivacy?: () => void;
   onDelete: () => void;
   onArchive: () => void;
   /** Administrator or platform moderator: may remove anyone's post. */
@@ -59,6 +61,7 @@ export function PostOptionsModal({
   onShare,
   onNotInterested,
   onEdit,
+  onPrivacy,
   onDelete,
   onArchive,
   isFavorite,
@@ -91,6 +94,7 @@ export function PostOptionsModal({
           {isOwn ? (
             <>
               <Row label="Edit post" onPress={onEdit} />
+              {onPrivacy ? <Row label="Privacy settings" onPress={onPrivacy} /> : null}
               <Row label="Archive" onPress={onArchive} />
               <Row label={labels.deletePost} onPress={onDelete} destructive />
               <Row label="Share to…" onPress={onShare} />

@@ -29,8 +29,13 @@ export async function publishVideoReel(input: {
     track?: { t: number; x: number; y: number }[];
   }[];
   locationId?: string;
-  /** Who can see the reel: everyone, followers only, or close friends. */
+  /** Who can see the reel: everyone, friends, subscribers or only you. */
   audience?: PostAudience;
+  allowComments?: boolean;
+  allowReuse?: boolean;
+  contentDisclosure?: 'none' | 'own_brand' | 'third_party';
+  aiGenerated?: boolean;
+  subscriberPreviewSeconds?: number;
   /** true keeps the reel off the home feed; it stays on Reels. */
   hideFromFeed?: boolean;
   /** false hides the Download button on the posted reel. */
@@ -161,6 +166,11 @@ export async function publishVideoReel(input: {
     locationId: input.locationId,
     taggedUsers: input.taggedUsers,
     audience: input.audience,
+    allowComments: input.allowComments ?? true,
+    allowReuse: input.allowReuse ?? false,
+    contentDisclosure: input.contentDisclosure ?? 'none',
+    aiGenerated: input.aiGenerated ?? false,
+    subscriberPreviewSeconds: input.subscriberPreviewSeconds ?? 0,
     hideFromFeed: input.hideFromFeed,
     allowDownloads: input.allowDownloads,
     postKind: 'reel',

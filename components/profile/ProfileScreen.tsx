@@ -468,6 +468,7 @@ export function ProfileScreen() {
         ? posts.filter(
             (post) =>
               post.username === account.username &&
+              (post.audience !== 'only_me' || post.username === me) &&
               (post.audience !== 'close_friends' ||
                 canSeeCloseFriendsContent(account.username, me))
           )
@@ -920,6 +921,7 @@ export function ProfileScreen() {
         carousel: publishedPost.media.length > 1,
         video: false,
         sensitive: publishedPost.sensitive,
+        audience: publishedPost.audience === 'only_me' ? 'ONLY_ME' : undefined,
         image: profileGridThumbnail(publishedPost),
       });
     }
@@ -929,6 +931,8 @@ export function ProfileScreen() {
         id: item.id,
         type: 'post',
         carousel: item.carousel === true,
+        audience: item.audience,
+        privacyLabels: item.privacyLabels,
         video: false,
         image: item.thumbUrl,
       });

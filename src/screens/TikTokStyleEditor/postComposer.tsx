@@ -8,6 +8,7 @@ import { searchDiscovery, type PostAudience } from '@/lib/api';
 import { nearbyLocations, searchLocations } from '@/lib/locationApi';
 import { CAPTION_LIMIT, captionIssue, characterCount, limitTextEdit } from '@/lib/textLimits';
 import type { Location } from '@/lib/mockLocations';
+import type { PostPrivacySettings } from '@/lib/postPrivacy';
 import { EDITOR_PINK } from './editorChrome';
 import { EditorSlidePreview, EditorWhiteSheet } from './editorSheets';
 
@@ -16,11 +17,12 @@ type Choice = { value: PostAudience; label: string };
 type Mode = 'audience' | 'location' | 'hashtag' | 'mention';
 
 
-export function EditorPostComposer({ backHandler, caption, onCaption, choices, audience, onAudience, location, onLocation,
+export function EditorPostComposer({ backHandler, caption, onCaption, choices, audience, onAudience, privacy, onPrivacy, location, onLocation,
   cover, editableCover, onCover, video, canAdd, onAdd, onBack, onPreview, onDraft, onPost, progress, error }: {
   backHandler: RefObject<(() => boolean) | null>;
   caption: string; onCaption: (value: string) => void;
   choices: Choice[]; audience: PostAudience; onAudience: (value: PostAudience) => void;
+  privacy?: PostPrivacySettings; onPrivacy?: (patch: Partial<PostPrivacySettings>) => void;
   location: Location | null; onLocation: (value: Location | null) => void;
   cover?: string; editableCover: boolean; onCover: () => void; video: boolean; canAdd: boolean; onAdd: () => void;
   onBack: () => void; onPreview: () => void; onDraft: () => void; onPost: () => void;
@@ -160,6 +162,44 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
         ) : null}
         <ComposerRow icon="globe-outline" label={`${choices.find(({ value }) => value === audience)?.label ?? 'Choose who'} can view this post`}
           disabled={busy} onPress={() => show('audience')} />
+        {audience === 'SUBSCRIBERS' && privacy && onPrivacy ? (
+          <View style={styles.previewCard}>
+            <Text style={styles.previewTitle}>Preview for non-subscribers</Text>
+            <Text style={styles.hint}>Choose how much of this post people who are not subscribed can preview.</Text>
+            <View style={styles.previewChips}>
+              {[{ label: 'Full', value: 0 }, { label: '5s', value: 5 }, { label: '10s', value: 10 }, { label: '15s', value: 15 }, { label: '30s', value: 30 }].map((option) => {
+                const selected = privacy.subscriberPreviewSeconds === option.value;
+                return (
+                  <Pressable key={option.value} accessibilityRole="button" accessibilityState={{ selected }}
+                    disabled={busy} style={[styles.previewChip, selected && styles.previewChipOn]}
+                    onPress={() => onPrivacy({ subscriberPreviewSeconds: option.value })}>
+                    <Text style={[styles.label, selected && styles.previewChipLabelOn]}>{option.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+        {privacy && onPrivacy ? (
+          <View style={styles.previewCard}>
+            <Text style={styles.previewTitle}>Video privacy</Text>
+            <Pressable accessibilityRole="switch" accessibilityState={{ checked: privacy.allowComments }} disabled={busy}
+              style={styles.previewRow} onPress={() => onPrivacy({ allowComments: !privacy.allowComments })}>
+              <Text style={[styles.label, styles.grow]}>Allow comments</Text>
+              <Text style={styles.previewState}>{privacy.allowComments ? 'On' : 'Off'}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="switch" accessibilityState={{ checked: privacy.allowReuse }} disabled={busy}
+              style={styles.previewRow} onPress={() => onPrivacy({ allowReuse: !privacy.allowReuse })}>
+              <Text style={[styles.label, styles.grow]}>Allow reuse of content</Text>
+              <Text style={styles.previewState}>{privacy.allowReuse ? 'On' : 'Off'}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="switch" accessibilityState={{ checked: privacy.aiGenerated }} disabled={busy}
+              style={styles.previewRow} onPress={() => onPrivacy({ aiGenerated: !privacy.aiGenerated })}>
+              <Text style={[styles.label, styles.grow]}>AI-generated content</Text>
+              <Text style={styles.previewState}>{privacy.aiGenerated ? 'On' : 'Off'}</Text>
+            </Pressable>
+          </View>
+        ) : null}
       </ScrollView>
       {invalidCaption || insertionError || error ? <Text accessibilityRole="alert" style={styles.error}>{invalidCaption || insertionError || error}</Text> : null}
       {progress ? <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(progress.value) }}
@@ -244,6 +284,14 @@ function ComposerRow({ icon, label, onPress, disabled }: { icon: Icon; label: st
 
 const styles = StyleSheet.create({
   page: { ...StyleSheet.absoluteFillObject, zIndex: 9, backgroundColor: '#fff' },
+  previewCard: { backgroundColor: '#F7F7F7', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12, gap: 8, marginTop: 12 },
+  previewTitle: { color: '#171717', fontSize: 16, fontWeight: '800' },
+  previewRow: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  previewState: { color: '#6b6b6b', fontSize: 14, fontWeight: '700' },
+  previewChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  previewChip: { minWidth: 54, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: '#fff', alignItems: 'center' },
+  previewChipOn: { backgroundColor: EDITOR_PINK },
+  previewChipLabelOn: { color: '#fff' },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, minHeight: 52 },
   icon: { height: 44, width: 44, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 17, fontWeight: '800', color: '#171717' },

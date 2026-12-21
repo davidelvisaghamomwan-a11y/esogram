@@ -44,7 +44,7 @@ export type PostComment = {
   isVerified?: boolean;
 };
 
-export type PostAudience = 'everyone' | 'close_friends';
+export type PostAudience = 'everyone' | 'close_friends' | 'friends' | 'subscribers' | 'only_me';
 
 export type ProfilePost = {
   id: string;
@@ -94,6 +94,12 @@ export type ProfileReel = {
   shares?: number;
   /** False hides the Download action on this reel. */
   allowDownloads?: boolean;
+  audience?: string;
+  allowComments?: boolean;
+  allowReuse?: boolean;
+  contentDisclosure?: 'none' | 'own_brand' | 'third_party';
+  aiGenerated?: boolean;
+  subscriberPreviewSeconds?: number;
   /** Reel tag positions, show times and movement keyframes. */
   tagPins?: { username: string; x: number; y: number; time?: number; track?: { t: number; x: number; y: number }[] }[];
 };

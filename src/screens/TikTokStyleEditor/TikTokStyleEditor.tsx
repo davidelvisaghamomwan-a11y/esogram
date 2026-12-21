@@ -55,10 +55,12 @@ import {
   type VideoSize,
 } from '@/lib/media/editorTimeline';
 import type { PostAudience } from '@/lib/api';
+import { DEFAULT_POST_PRIVACY, loadRememberedPrivacy, normalizePostPrivacy, rememberPrivacy, type PostPrivacySettings } from '@/lib/postPrivacy';
+import { PostPrivacySheet } from '@/components/posts/PostPrivacySheet';
 import { fitTemplateClips, parseReusableEditorTemplate } from '@/lib/media/reusableEditorTemplate';
 import { fetchEditorTemplates, makeEditorTemplate, type EditorTemplateChoice } from './templateApi';
 import type { Location } from '@/lib/mockLocations';
-import type { CreateAudience, CreateMedia, CreateSettings } from '@/store/createStore';
+import { useCreateStore, type CreateAudience, type CreateMedia, type CreateSettings } from '@/store/createStore';
 import {
   useEditorStore,
   MIN_CLIP_SECONDS,
@@ -94,13 +96,17 @@ const radius = { md: 16, pill: 999 } as const;
 
 const AUDIENCES: { value: PostAudience; label: string }[] = [
   { value: 'EVERYONE', label: 'Everyone' },
-  { value: 'FOLLOWERS_ONLY', label: 'Followers' },
-  { value: 'CLOSE_FRIENDS', label: 'Close friends' },
+  { value: 'FRIENDS', label: 'Friends' },
+  { value: 'SUBSCRIBERS', label: 'Subscribers' },
+  { value: 'ONLY_ME', label: 'Only you' },
 ];
 
 // The photo post flow names its audiences differently from the reel API.
 const PHOTO_AUDIENCE: Record<PostAudience, CreateAudience> = {
   EVERYONE: 'Everyone',
+  FRIENDS: 'Friends',
+  SUBSCRIBERS: 'Subscribers',
+  ONLY_ME: 'Only you',
   FOLLOWERS_ONLY: 'Followers only',
   CLOSE_FRIENDS: 'Close friends',
 };
@@ -727,7 +733,28 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [postLocation, setPostLocation] = useState<Location | null>(null);
   const [postPreview, setPostPreview] = useState(false);
   const composerBack = useRef<(() => boolean) | null>(null);
-  const [audience, setAudience] = useState<PostAudience>(initialAudience);
+  const [privacy, setPrivacy] = useState<PostPrivacySettings>(() => normalizePostPrivacy({ audience: initialAudience }));
+  const audience = privacy.audience;
+  const applyPrivacy = useCallback((patch: Partial<PostPrivacySettings>) => {
+    setPrivacy((previous) => normalizePostPrivacy({ ...previous, ...patch }));
+    void rememberPrivacy(patch);
+    if (patch.audience) useCreateStore.getState().setAudience(PHOTO_AUDIENCE[patch.audience]);
+  }, []);
+  const setAudience = useCallback((value: PostAudience) => applyPrivacy({ audience: value }), [applyPrivacy]);
+  useEffect(() => {
+    if (draft) return;
+    let active = true;
+    void loadRememberedPrivacy().then((saved) => {
+      if (!active || !saved) return;
+      setPrivacy((previous) => normalizePostPrivacy({
+        ...previous,
+        audience: saved.audience,
+        allowComments: saved.allowComments,
+        allowReuse: saved.allowReuse,
+      }));
+    });
+    return () => { active = false; };
+  }, [draft]);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
@@ -911,7 +938,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setMusicVolume(draft.musicLevel);
       setMusicMuted(draft.musicMuted);
       setVideoVolume(draft.videoVolume);
-      setAudience(draft.audience);
+      setPrivacy((previous) => normalizePostPrivacy({ ...previous, ...(draft.privacy ?? {}), audience: draft.audience }));
       setCaption(draft.caption);
       setPostLocation(draft.postLocation ?? null);
       setEffectId(draft.effectId);
@@ -1864,6 +1891,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           musicVolume,
           musicMuted,
           audience: PHOTO_AUDIENCE[audience],
+          allowComments: privacy.allowComments,
+          allowReuse: privacy.allowReuse,
+          contentDisclosure: privacy.contentDisclosure,
+          aiGenerated: privacy.aiGenerated,
+          subscriberPreviewSeconds: privacy.subscriberPreviewSeconds,
           settings: PHOTO_SETTINGS,
           postKind: state.createType === 'reel' ? 'reel' : 'post',
           editorData,
@@ -1891,6 +1923,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         videoVolume: voiceover && !keepOriginalSound ? 0 : videoVolume,
         voiceover,
         audience,
+        allowComments: privacy.allowComments,
+        allowReuse: privacy.allowReuse,
+        contentDisclosure: privacy.contentDisclosure,
+        aiGenerated: privacy.aiGenerated,
+        subscriberPreviewSeconds: privacy.subscriberPreviewSeconds,
         locationId: postLocation?.id,
         editorData,
         publishKey,
@@ -1909,7 +1946,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [renderMixedSlide, audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms]);
+  }, [renderMixedSlide, audience, privacy, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -2991,7 +3028,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     try {
       const owner = useProfileStore.getState().me;
       await saveSharedEditorDraft(owner, {
-        clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, caption, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel,
+        clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel,
         videoVolume, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
         transition: transitionId, strokes, captions,
         voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, keepsOriginal: keepOriginalSound } : undefined,
@@ -3318,7 +3355,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       ) : null}
 
       {!drawing && step === 'edit' && !soundOpen ? (
-        <View style={styles.topBar} pointerEvents="box-none">
+        <View style={[styles.topBar, settingsOpen && styles.hiddenChrome]} pointerEvents="box-none">
           <EditorIcon label="Back" icon="chevron-back" onPress={requestClose} disabled={busy} />
             <View style={styles.soundButton}>
               {music ? (
@@ -3459,7 +3496,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       ) : null}
 
       {step === 'edit' && !drawing && !textEditing && !soundOpen ? (
-        <View style={[styles.rightTools, { top: 60 + insetTop }]}>
+        <View style={[styles.rightTools, { top: 60 + insetTop }, settingsOpen && styles.hiddenChrome]}>
           <EditorIcon label="Share" icon="arrow-redo-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setShareOpen(true); }} />
           <EditorIcon label="Templates" icon="albums-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
           <EditorIcon label="Add text" glyph="Aa" disabled={busy} onPress={() => { closeCanvasSheet(); onAddText(); }} />
@@ -3473,34 +3510,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
 
-      {settingsOpen ? (
-        <EditorWhiteSheet canvasInteraction title="Settings" close={() => setSettingsOpen(false)}>
-          <Text style={styles.whiteMeta}>Who can view this post</Text>
-          <View accessibilityRole="radiogroup" style={styles.whiteGroup}>
-            {AUDIENCES.map((option) => (
-              <Pressable key={option.value} accessibilityRole="radio" aria-checked={audience === option.value}
-                onPress={() => setAudience(option.value)} style={styles.whiteRow}>
-                <Text style={styles.whiteTitle}>{option.label}</Text>
-                <Ionicons name={audience === option.value ? 'radio-button-on' : 'radio-button-off'} size={24}
-                  color={audience === option.value ? EDITOR_PINK : '#777777'} />
-              </Pressable>
-            ))}
-          </View>
-          <Pressable accessibilityRole="button" style={styles.whiteRow} onPress={() => {
-            setSettingsOpen(false);
-            if (clip.type === 'video') setVideoSizeOpen(true);
-            else setPhotoCropOpen(true);
-          }}>
-            <Ionicons name="resize-outline" size={19} color="#171717" />
-            <Text style={styles.whiteTitle}>{clip.type === 'video' ? 'Video Size' : 'Photo Size'}</Text>
-            <Text style={styles.whiteMeta}>{clip.type === 'video' ? videoSize : photoRatio === 'original' ? 'Original' : photoRatio}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" style={styles.whiteRow} onPress={() => { setSettingsOpen(false); setMoreOpen(true); }}>
-            <Ionicons name="options-outline" size={19} color="#171717" />
-            <Text style={styles.whiteTitle}>Editing tools</Text>
-          </Pressable>
-        </EditorWhiteSheet>
-      ) : null}
+      <PostPrivacySheet visible={settingsOpen} settings={privacy} onChange={applyPrivacy} onClose={() => setSettingsOpen(false)} />
 
       {shareOpen ? (
         <EditorWhiteSheet canvasInteraction title="Share" close={() => { Keyboard.dismiss(); setShareOpen(false); }} accessory={
@@ -3819,7 +3829,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
       {step === 'post' && !postPreview && !coverOpen ? (
         <EditorPostComposer backHandler={composerBack} caption={caption} onCaption={setCaption} audience={audience} choices={AUDIENCES}
-          onAudience={setAudience} location={postLocation} onLocation={setPostLocation}
+          privacy={privacy} onPrivacy={applyPrivacy} onAudience={setAudience} location={postLocation} onLocation={setPostLocation}
           video={clip.type === 'video'} cover={cover?.uri || (clips[0].type === 'photo' ? clips[0].uri : thumbnails[clips[0].uri])}
           editableCover={clips[0].type === 'video'} onCover={() => setCoverOpen(true)}
           canAdd={clips.length < 20} onAdd={() => setGalleryOpen(true)} onBack={requestClose}
@@ -4885,6 +4895,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     postLabel: { color: colors.text, fontSize: 15, fontWeight: '700' },
     postBusy: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
     rightTools: { position: 'absolute', right: 12, gap: 12, alignItems: 'flex-end' },
+    hiddenChrome: { display: 'none' },
     // Solid black rail pills and white glyphs stay readable over any video.
     sliderRow: { gap: 6 },
     textScreen: { ...StyleSheet.absoluteFillObject, overflow: 'hidden', paddingTop: inset.top + 8, paddingHorizontal: 16, paddingBottom: inset.bottom + 16, justifyContent: 'space-between' },

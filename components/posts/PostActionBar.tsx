@@ -10,6 +10,8 @@ type Props = {
   saved: boolean;
   onLike: () => void;
   onComment: () => void;
+  /** False hides the comment button when the author turned comments off. */
+  allowComments?: boolean;
   onShare: () => void;
   onSave: () => void;
   /** The gift button, after Share: it owns its own sheet. */
@@ -28,6 +30,7 @@ export function PostActionBar({
   saved,
   onLike,
   onComment,
+  allowComments = true,
   onShare,
   onSave,
   gift,
@@ -80,13 +83,15 @@ export function PostActionBar({
         </Animated.View>
       </Pressable>
 
-      <Pressable
-        onPress={onComment}
-        style={styles.action}
-        accessibilityRole="button"
-        accessibilityLabel="Comments">
-        <Icon name="comment" size={24} color={theme.text} />
-      </Pressable>
+      {allowComments ? (
+        <Pressable
+          onPress={onComment}
+          style={styles.action}
+          accessibilityRole="button"
+          accessibilityLabel="Comments">
+          <Icon name="comment" size={24} color={theme.text} />
+        </Pressable>
+      ) : null}
 
       <Pressable
         onPress={onShare}

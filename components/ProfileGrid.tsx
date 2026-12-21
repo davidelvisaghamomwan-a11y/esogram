@@ -43,6 +43,9 @@ export type GridItem = {
   views?: number;
   /** A carousel shows the stacked-squares mark in the top-right corner. */
   carousel?: boolean;
+  /** Only-you posts show a lock icon on the owner's grid. */
+  audience?: string;
+  privacyLabels?: string[];
 };
 
 const MAX_WIDTH = 600;
@@ -262,6 +265,11 @@ export function ProfileGrid({
               placeholder={GRID_PLACEHOLDER}
             />
           )}
+          {item.audience === 'ONLY_ME' ? (
+            <View style={styles.lockBadge} accessibilityLabel="Only you can see this post">
+              <Ionicons name="lock-closed" size={13} color="#FFFFFF" />
+            </View>
+          ) : null}
           {tagged ? (
             <View style={styles.taggedBadge}>
               <Ionicons name="person-outline" size={17} color="#171717" />
@@ -307,6 +315,7 @@ const styles = StyleSheet.create({
   reelGradient: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '34%', minHeight: 44 },
   reelViews: { position: 'absolute', left: 7, bottom: 6, flexDirection: 'row', alignItems: 'center', gap: 4 },
   carouselBadge: { position: 'absolute', right: 7, top: 6 },
+  lockBadge: { position: 'absolute', left: 7, top: 7, width: 24, height: 24, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
   empty: { paddingVertical: 44, alignItems: 'center', gap: 8, width: '100%' },
   footer: { paddingVertical: 16, alignItems: 'center', width: '100%' },
   emptyText: { fontSize: 14, textAlign: 'center' },
