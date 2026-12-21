@@ -8,7 +8,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AD_COLORS } from '@/config/ads';
 import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
@@ -52,7 +52,7 @@ export function InterstitialHost() {
 
   // A native build shows Google's interstitial; otherwise the card below runs.
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || Platform.OS === 'android') return;
     const ads = getMobileAds();
     const Interstitial = ads?.InterstitialAd;
     const events = ads?.AdEventType;

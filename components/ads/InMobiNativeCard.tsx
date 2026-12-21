@@ -3,7 +3,6 @@ import { Platform, Pressable, Text, View } from 'react-native';
 import { InMobiNativeAd, isInMobiNativeAvailable } from '@esogram/inmobi';
 import { canRequestAds, initializeMobileAds } from '@/lib/ads/mobileAds';
 import { useAdStore } from '@/store/adStore';
-import { AdMobNativeCard } from './AdMobNativeCard';
 
 const INMOBI_ACCOUNT_ID = '68186f3734764728a496310f21827591';
 const INMOBI_NATIVE_PLACEMENT_ID = 10000937021;
@@ -11,7 +10,7 @@ const INMOBI_HIDDEN_UNIT = { feed: 'inmobi:native:feed', reels: 'inmobi:native:r
 
 type Props = { placement: 'feed' | 'reels'; onHidden?: () => void; placeholder?: React.ReactNode };
 
-/** Direct InMobi native placement on Android; AdMob remains the fallback and iOS provider. */
+/** Direct InMobi native placement on Android. Failed InMobi requests stay empty; never fall back to Google. */
 export function InMobiNativeCard({ placement, onHidden, placeholder = null }: Props) {
   const unit = INMOBI_HIDDEN_UNIT[placement];
   const disabled = useAdStore(s => s.adsRemoved || s.isPremium || s.hiddenAds.includes(unit));
@@ -40,7 +39,7 @@ export function InMobiNativeCard({ placement, onHidden, placeholder = null }: Pr
     setClosed(true);
     onHidden?.();
   };
-  if (fallback) return <AdMobNativeCard placement={placement} onHidden={hide} placeholder={placeholder} />;
+  if (fallback) return placeholder;
 
   return (
     <View style={{ width: '100%', overflow: 'hidden', borderRadius: 14 }}>

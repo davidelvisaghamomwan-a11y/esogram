@@ -8,7 +8,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AD_COLORS, PLACEMENTS, type AdReward } from '@/config/ads';
 import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
@@ -78,7 +78,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
 
   // A native build plays Google's rewarded ad instead of the demo clock.
   useEffect(() => {
-    if (!visible || !reward) return;
+    if (!visible || !reward || Platform.OS === 'android') return;
     const ads = getMobileAds();
     const Rewarded = ads?.RewardedAd;
     const events = ads?.RewardedAdEventType;
@@ -95,7 +95,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
     };
   }, [reward, visible]);
 
-  if (!reward) return null;
+  if (!reward || Platform.OS === 'android') return null;
 
   const progress = Math.min(1, elapsed / TOTAL);
   const canClose = elapsed >= CLOSE_AT || earned;

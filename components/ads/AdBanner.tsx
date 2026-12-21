@@ -8,7 +8,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState, type ComponentType } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AD_COLORS, AD_SIZES, AD_UNITS } from '@/config/ads';
 import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { getMobileAds } from '@/lib/ads/mobileAds';
@@ -55,7 +55,8 @@ export function AdBanner({ placement }: Props) {
       }>
     | undefined;
 
-  if (!allowed) return null;
+  // Android monetization is InMobi-only. Never mount or request an AdMob banner there.
+  if (Platform.OS === 'android' || !allowed) return null;
 
   return (
     <View
