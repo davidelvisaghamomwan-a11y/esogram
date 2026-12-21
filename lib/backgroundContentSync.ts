@@ -134,10 +134,38 @@ function backgroundNotificationBody(row: NotificationRow): string {
   }
 }
 
+const ALERTED_KEY_PREFIX = 'esogram.background-alerts.v1:';
+const ALERTED_MAX = 200;
+
+/** Notification ids this background task already alerted for one account. */
+async function readAlertedIds(owner: string): Promise<Set<string>> {
+  try {
+    const raw = await AsyncStorage.getItem(`${ALERTED_KEY_PREFIX}${owner}`);
+    const ids = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+async function rememberAlertedIds(owner: string, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  try {
+    const current = await readAlertedIds(owner);
+    for (const id of ids) current.add(id);
+    // Keep the newest ids only, so the record never grows without limit.
+    const keep = [...current].slice(-ALERTED_MAX);
+    await AsyncStorage.setItem(`${ALERTED_KEY_PREFIX}${owner}`, JSON.stringify(keep));
+  } catch {
+    // Losing the record can at worst repeat one alert.
+  }
+}
+
 /**
  * Fallback alert for activity found by the background sync. The server push is
  * the normal path; this covers a device that missed it while the app was closed.
- * Presented alerts with the same event id are skipped, so no alert shows twice.
+ * Presented alerts with the same event id are skipped, and so are ids this task
+ * already alerted for the account, so clearing a push never brings it back.
  */
 async function showBackgroundNotifications(
   rows: NotificationRow[], previous: BackgroundContent | null, owner: string
@@ -145,10 +173,13 @@ async function showBackgroundNotifications(
   const old = previous?.notifications;
   if (!old || !rows.length) return;
   const seen = new Set(old.value.map((row) => row.id));
+  const alerted = await readAlertedIds(owner);
   const fresh = rows.filter((row) =>
-    !row.read_at && !seen.has(row.id) && Date.parse(row.created_at) > old.savedAt
+    !row.read_at && !seen.has(row.id) && !alerted.has(row.id) &&
+    Date.parse(row.created_at) > old.savedAt
   );
   if (!fresh.length) return;
+  const candidates = fresh.slice(0, 5);
   try {
     const Notifications = await import('expo-notifications');
     const permission = await Notifications.getPermissionsAsync();
@@ -157,7 +188,7 @@ async function showBackgroundNotifications(
     const already = new Set(
       presented.map(({ request }) => request.content.data?.eventId).filter((id): id is string => typeof id === 'string')
     );
-    for (const row of fresh.slice(0, 5)) {
+    for (const row of candidates) {
       if (already.has(row.id)) continue;
       await Notifications.scheduleNotificationAsync({
         content: {
@@ -177,6 +208,9 @@ async function showBackgroundNotifications(
         trigger: { channelId: row.type === 'message' || row.thread_id ? 'messages' : 'default' },
       }).catch(() => {});
     }
+    // A push that was already on screen counts as alerted too, so clearing it
+    // cannot make the background task show the same row again later.
+    await rememberAlertedIds(owner, candidates.map((row) => row.id));
   } catch {
     // A notification is best effort; the row stays in Activity.
   }
