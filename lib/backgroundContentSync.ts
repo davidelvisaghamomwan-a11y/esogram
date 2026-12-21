@@ -13,6 +13,7 @@ import { fetchStoryFeed } from './storyApi';
 import { fetchReelPage } from './reels';
 import { fetchThreads, fetchThreadMessages, type MessageRow } from './dmApi';
 import { fetchNotificationPage } from './notificationApi';
+import type { NotificationRow } from './notificationData';
 import {
   BACKGROUND_SYNC_MODE_KEY, backgroundSessionOwner, nativeSync, readBackgroundContent, syncMediaDirectory, writeBackgroundContent,
   type BackgroundContent,
@@ -24,7 +25,8 @@ import {
 export async function getBackgroundSyncMode(): Promise<BackgroundSyncMode> {
   if (!nativeSync()) return 'off';
   const value = await AsyncStorage.getItem(BACKGROUND_SYNC_MODE_KEY);
-  return value === 'off' || value === 'data' ? value : 'wifi';
+  // Default to any connected network (WiFi or mobile data).
+  return value === 'off' || value === 'wifi' ? value : 'data';
 }
 
 async function allowance() {
@@ -114,6 +116,72 @@ function firstAuthors(rows: Awaited<ReturnType<typeof fetchStoryFeed>>) {
   });
 }
 
+function backgroundNotificationBody(row: NotificationRow): string {
+  const actor = row.actor?.username ? `@${row.actor.username}` : 'Someone';
+  switch (row.type) {
+    case 'message': return `${actor} sent you a message`;
+    case 'like': return `${actor} liked your post`;
+    case 'comment': return `${actor} commented on your post`;
+    case 'follow': return `${actor} started following you`;
+    case 'follow_request': return `${actor} requested to follow you`;
+    case 'tag': return `${actor} tagged you in a post`;
+    case 'story_mention': return `${actor} mentioned you in their story`;
+    case 'caption_mention': return `${actor} mentioned you in a caption`;
+    case 'comment_mention': return `${actor} mentioned you in a comment`;
+    case 'story_reply': return `${actor} replied to your story`;
+    case 'follow_accepted': return `${actor} accepted your follow request`;
+    default: return `${actor} sent you an update`;
+  }
+}
+
+/**
+ * Fallback alert for activity found by the background sync. The server push is
+ * the normal path; this covers a device that missed it while the app was closed.
+ * Presented alerts with the same event id are skipped, so no alert shows twice.
+ */
+async function showBackgroundNotifications(
+  rows: NotificationRow[], previous: BackgroundContent | null, owner: string
+) {
+  const old = previous?.notifications;
+  if (!old || !rows.length) return;
+  const seen = new Set(old.value.map((row) => row.id));
+  const fresh = rows.filter((row) =>
+    !row.read_at && !seen.has(row.id) && Date.parse(row.created_at) > old.savedAt
+  );
+  if (!fresh.length) return;
+  try {
+    const Notifications = await import('expo-notifications');
+    const permission = await Notifications.getPermissionsAsync();
+    if (!permission.granted) return;
+    const presented = await Notifications.getPresentedNotificationsAsync().catch(() => []);
+    const already = new Set(
+      presented.map(({ request }) => request.content.data?.eventId).filter((id): id is string => typeof id === 'string')
+    );
+    for (const row of fresh.slice(0, 5)) {
+      if (already.has(row.id)) continue;
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: 'Esogram',
+          body: backgroundNotificationBody(row),
+          data: {
+            notificationId: row.id,
+            eventId: row.id,
+            recipientUid: owner,
+            type: row.type,
+            postId: row.post_id ?? '',
+            threadId: row.thread_id ?? '',
+            storyId: row.story_id ?? '',
+          },
+          sound: 'default',
+        },
+        trigger: { channelId: row.type === 'message' || row.thread_id ? 'messages' : 'default' },
+      }).catch(() => {});
+    }
+  } catch {
+    // A notification is best effort; the row stays in Activity.
+  }
+}
+
 let running: Promise<void> | null = null;
 
 async function runSync() {
@@ -140,6 +208,7 @@ async function runSync() {
   if (stories) cache.stories = timed(firstAuthors(stories));
   if (reels) cache.reels = timed(reels.slice(0, 5));
   if (notices) cache.notifications = timed(notices.slice(0, 30));
+  if (notices) await showBackgroundNotifications(notices, previous, owner);
   if (typeof profile?.user?.avatar_url === 'string') cache.profileAvatar = timed(profile.user.avatar_url);
   if (threads) {
     cache.threads = timed(threads.slice(0, 10));

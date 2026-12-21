@@ -138,5 +138,5 @@ export async function setBackgroundSyncMode(mode: BackgroundSyncMode) {
 }
 
 export function setAndroidHomeRefreshEnabled(enabled: boolean) {
-  return setBackgroundSyncMode(enabled ? 'wifi' : 'off');
+  return setBackgroundSyncMode(enabled ? 'data' : 'off');
 }

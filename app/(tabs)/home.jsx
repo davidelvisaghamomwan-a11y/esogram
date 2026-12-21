@@ -75,6 +75,7 @@ import { useFeedStore } from '@/store/feedStore';
 import { useStaffStore } from '@/store/staffStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useDmStore } from '@/store/dmStore';
+import { useUnreadNotifications } from '@/store/notificationStore';
 import { registerForPushToken } from '@/lib/notificationApi';
 import { Image as ExpoImage } from 'expo-image';
 
@@ -151,6 +152,8 @@ const Home = () => {
         .reduce((sum, thread) => sum + (thread.unread || 0), 0),
     [threads]
   );
+  // Unread activity badge on the notification heart and the Home alert bar.
+  const unreadNotifications = useUnreadNotifications();
   const feedView = useFeedViewStore((state) => state.view);
   const favoriteAccounts = useFeedViewStore((state) => state.favorites);
   const setFeedView = useFeedViewStore((state) => state.setView);
@@ -977,8 +980,21 @@ const Home = () => {
             onPress={() => router.push('/notifications')}
             style={styles.iconButton}
             accessibilityRole="button"
-            accessibilityLabel="Notifications">
-            <Ionicons name="heart-outline" size={28} color={theme.text} />
+            accessibilityLabel={
+              unreadNotifications > 0 ? `Notifications, ${unreadNotifications} new` : 'Notifications'
+            }>
+            <Ionicons
+              name={unreadNotifications > 0 ? 'heart' : 'heart-outline'}
+              size={28}
+              color={theme.text}
+            />
+            {unreadNotifications > 0 ? (
+              <View style={[styles.badge, { backgroundColor: theme.dmUnread }]}>
+                <Text style={[styles.badgeText, { color: theme.onAccent }]}>
+                  {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                </Text>
+              </View>
+            ) : null}
           </Pressable>
           <Pressable
             onPress={() => router.push('/direct/inbox')}
@@ -998,6 +1014,22 @@ const Home = () => {
           </Pressable>
         </View>
       </View> : null}
+      {!desktopWeb && unreadNotifications > 0 ? (
+        <Pressable
+          onPress={() => router.push('/notifications')}
+          style={[
+            styles.notificationBar,
+            { backgroundColor: theme.surface, borderBottomColor: theme.border },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={`${unreadNotifications} new notifications. Open activity.`}>
+          <Ionicons name="heart" size={16} color={theme.accent} />
+          <Text style={[styles.notificationBarText, { color: theme.text }]} numberOfLines={1}>
+            {unreadNotifications} new notification{unreadNotifications === 1 ? '' : 's'}
+          </Text>
+          <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+        </Pressable>
+      ) : null}
       <RestrictedBanner />
       {note ? (
         <Text style={[styles.note, { color: theme.textMuted, borderBottomColor: theme.border }]}>
@@ -1336,6 +1368,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  notificationBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    minHeight: TOUCH_TARGET,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  notificationBarText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
   },
   menuBackdrop: { flex: 1 },
   menuSheet: {

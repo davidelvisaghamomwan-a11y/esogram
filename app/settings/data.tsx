@@ -44,7 +44,7 @@ export default function DataScreen() {
   const { notice, show } = useNotice();
   const [requesting, setRequesting] = useState(false);
 
-  const [backgroundRefresh, setBackgroundRefresh] = useState<BackgroundSyncMode>('off');
+  const [backgroundRefresh, setBackgroundRefresh] = useState<BackgroundSyncMode>('data');
   const [updatingRefresh, setUpdatingRefresh] = useState(false);
 
   useEffect(() => {

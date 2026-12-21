@@ -7,11 +7,11 @@ export type BackgroundSyncMode = 'wifi' | 'data' | 'off';
 export function syncAllowance(
   mode: BackgroundSyncMode,
   network: { type: string; isConnected: boolean | null; isInternetReachable: boolean | null; details?: { isConnectionExpensive?: boolean } | null },
-  battery: { batteryLevel: number; lowPowerMode: boolean },
+  _battery: { batteryLevel: number; lowPowerMode: boolean },
   charging: boolean,
 ) {
-  if (mode === 'off' || network.isConnected !== true || network.isInternetReachable === false ||
-    (!charging && (battery.lowPowerMode || (battery.batteryLevel >= 0 && battery.batteryLevel <= 0.2)))) return null;
+  // Sync depends on the network only. Battery saver must not stop a refresh.
+  if (mode === 'off' || network.isConnected !== true || network.isInternetReachable === false) return null;
   const wifi = ['wifi', 'ethernet'].includes(network.type) && network.details?.isConnectionExpensive !== true;
   if (!wifi && mode !== 'data') return null;
   // Use actual file sizes. The API doesn't supply a lower bitrate on demand.

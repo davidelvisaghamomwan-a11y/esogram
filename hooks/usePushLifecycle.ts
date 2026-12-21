@@ -74,6 +74,11 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
       lastCheck = Date.now();
       void register();
       refresh();
+      // Register the background sync job for every signed-in user, even before
+      // Home finishes loading, so closing the app never leaves it unscheduled.
+      void import('@/lib/androidHomeBackground')
+        .then(({ registerAndroidHomeRefresh }) => registerAndroidHomeRefresh())
+        .catch(() => {});
     });
 
     const open = (data: PushData) => {

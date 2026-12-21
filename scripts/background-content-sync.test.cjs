@@ -83,7 +83,7 @@ function fixture({ connected = true, mode = 'data', networkType = 'cellular', sw
         return [{ id: 'message', body: 'A local fixture', story_caption: 'omit shared story metadata' }];
       },
     },
-    './notificationApi': { fetchNotificationPage: async () => [{ id: 'notice' }] },
+    './notificationApi': { fetchNotificationPage: async () => [{ id: 'notice', type: 'like', created_at: new Date().toISOString(), actor: { username: 'fan' } }] },
   };
   return {
     ...load('lib/backgroundContentSync.ts', mock),

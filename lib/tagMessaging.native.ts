@@ -1,15 +1,15 @@
-import { AppState, NativeModules, Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { getApp } from '@react-native-firebase/app';
 import { getInitialNotification, getMessaging, getToken, onMessage, onNotificationOpenedApp, onTokenRefresh } from '@react-native-firebase/messaging';
 import { auth } from '@/lib/firebase';
 
 export async function getAndroidFcmToken(): Promise<string | null> {
-  if (Platform.OS !== 'android' || !NativeModules.RNFBAppModule) return null;
+  if (Platform.OS !== 'android') return null;
   try { return await getToken(getMessaging(getApp())); } catch { return null; }
 }
 
 export function startTagMessaging(onOpen: (data: Record<string, unknown>) => void, onToken: (token: string) => void): () => void {
-  if (Platform.OS !== 'android' || !NativeModules.RNFBAppModule) return () => {};
+  if (Platform.OS !== 'android') return () => {};
   try {
     const messaging = getMessaging(getApp());
     let active = true;

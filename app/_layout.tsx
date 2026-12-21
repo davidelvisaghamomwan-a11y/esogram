@@ -3,7 +3,7 @@ import * as Linking from "expo-linking";
 import { router, Stack, usePathname, type Href } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Image, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Animated, AppState, Image, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as NativeSplash from "expo-splash-screen";
@@ -534,6 +534,18 @@ function RootNavigator() {
       }
       wasOffline = !online;
     });
+  }, []);
+
+  // Sync when the app goes to the background, so closing it starts the refresh
+  // at once instead of waiting only for the next scheduled OS job.
+  useEffect(() => {
+    if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background') {
+        void import('@/lib/backgroundContentSync').then(({ syncBackgroundContent }) => syncBackgroundContent()).catch(() => {});
+      }
+    });
+    return () => subscription.remove();
   }, []);
 
   const brandFontReady = useBrandFont();

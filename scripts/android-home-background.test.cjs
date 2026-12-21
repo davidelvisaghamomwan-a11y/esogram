@@ -159,8 +159,8 @@ test('background policy resists offline, metered, battery saver and stale-cache 
   assert.equal(syncAllowance('wifi', cell, normal, true), null);
   assert.equal(syncAllowance('off', wifi, normal, true), null);
   assert.equal(syncAllowance('data', { ...cell, isInternetReachable: false }, normal, true), null);
-  assert.equal(syncAllowance('data', cell, { ...normal, lowPowerMode: true }, false), null);
-  assert.equal(syncAllowance('data', cell, { batteryLevel: 0.19, lowPowerMode: false }, false), null);
+  assert.equal(syncAllowance('data', cell, { ...normal, lowPowerMode: true }, false).videoBytes, 1_000_000);
+  assert.equal(syncAllowance('data', cell, { batteryLevel: 0.19, lowPowerMode: false }, false).videoBytes, 1_000_000);
   assert.equal(syncAllowance('data', cell, normal, true).videoBytes, 1_000_000);
   assert.equal(syncAllowance('wifi', wifi, { ...normal, lowPowerMode: true }, true).videoBytes, 24_000_000);
   assert.equal(CACHE_MAX_BYTES, 200_000_000);
