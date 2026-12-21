@@ -24,7 +24,6 @@ import {
   facebookAuthErrorMessage,
   useFacebookAuthRequest,
 } from '@/lib/facebookAuth';
-import { saveAccountField } from '@/lib/settingsApi';
 import { dobProblem, isoFromParts, partsFromISO } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
@@ -114,13 +113,9 @@ const Createaccount = () => {
 
     setBusy(true);
     try {
-      await signUp(handle, password, displayName.trim(), address);
-      // Email is stored by register. Date of birth and gender are private on
-      // the account row and are saved before the account leaves signup.
-      await Promise.all([
-        saveAccountField('birthday', birthDate),
-        saveAccountField('gender', gender),
-      ]);
+      // Email, date of birth and gender go to register together. The Worker
+      // refuses the account when the birthday is missing or under 13.
+      await signUp(handle, password, displayName.trim(), address, birthDate, gender);
       await useAccountDeleteStore.getState().reset();
       router.replace({ pathname: '/verify-email', params: { email: address } });
     } catch (err) {
@@ -136,6 +131,8 @@ const Createaccount = () => {
         setError(t.createAccount.invalidEmail);
       } else if (err instanceof ApiError && err.code === 'weak_password') {
         setError(t.createAccount.weakPassword);
+      } else if (err instanceof ApiError && (err.code === 'underage' || err.code === 'invalid_birthday' || err.code === 'birthday_required')) {
+        setError(err.message);
       } else if (err instanceof ApiError && err.status === 400) {
         setError(err.message || t.createAccount.invalidUsername);
       } else if (

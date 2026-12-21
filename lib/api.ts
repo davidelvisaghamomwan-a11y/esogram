@@ -462,7 +462,9 @@ export async function signIn(email: string, password: string): Promise<UserProfi
  */
 export async function createProfileForSignedInAccount(
   username: string,
-  displayName: string
+  displayName: string,
+  birthday: string,
+  gender?: string
 ): Promise<UserProfile> {
   const instance = authInstance();
   if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
@@ -474,6 +476,8 @@ export async function createProfileForSignedInAccount(
     body: JSON.stringify({
       username,
       display_name: displayName.trim(),
+      birthday,
+      gender,
       // A Google sign-up carries its picture, so the first profile has a photo.
       photo_url: instance.currentUser.photoURL ?? null,
     }),
@@ -486,7 +490,9 @@ export async function signUp(
   username: string,
   password: string,
   displayName: string,
-  email: string
+  email: string,
+  birthday: string,
+  gender?: string
 ): Promise<UserProfile> {
   const instance = authInstance();
   if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
@@ -503,7 +509,7 @@ export async function signUp(
     await sendEmailVerification(credential.user);
     const data = await apiRequest<AuthResponse>('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ username, display_name: displayName ?? username }),
+      body: JSON.stringify({ username, display_name: displayName ?? username, birthday, gender }),
     });
     return mapProfile(data.user);
   } catch (err) {
