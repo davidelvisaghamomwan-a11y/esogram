@@ -1230,7 +1230,7 @@ const Home = () => {
             ) : null}
             {/* Native ad every fifth post, as a post with an Ad badge. */}
             {(index + 1) % PLACEMENTS.feedEvery === 0 ? (
-              <View style={{ marginHorizontal: gutter, marginVertical: 12 }}>
+              <View style={{ marginVertical: 8 }}>
                 <NativeAdCard
                   ad={sponsoredAds[0] ?? null}
                   placement="feed"

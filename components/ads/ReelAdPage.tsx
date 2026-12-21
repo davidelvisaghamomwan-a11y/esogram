@@ -124,9 +124,13 @@ function SponsoredReel({ ad, active, muted = false, topInset, bottomInset, onHid
       {/* Advertiser photo + name, title, CTA: bottom left. */}
       <View style={[styles.info, { bottom: bottomInset + 22 }]}>
         <View style={styles.advertiserRow}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarLetter}>{advertiser.slice(0, 1).toUpperCase()}</Text>
-          </View>
+          {ad?.advertiser_avatar_url ? (
+            <Image source={{ uri: ad.advertiser_avatar_url }} style={styles.avatar} contentFit="cover" />
+          ) : (
+            <View style={styles.avatar}>
+              <Text style={styles.avatarLetter}>{advertiser.slice(0, 1).toUpperCase()}</Text>
+            </View>
+          )}
           <View style={styles.advertiserText}>
             <Text style={styles.advertiserName} numberOfLines={1}>
               {advertiser}

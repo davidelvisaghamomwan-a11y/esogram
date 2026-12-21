@@ -111,6 +111,8 @@ export const AD_COLORS = {
   rewardBg: '#FFC107',
   rewardText: '#000000',
   closeBg: 'rgba(0,0,0,0.5)',
+  ctaBarBg: '#3A2416',
+  ctaBarText: '#FFFFFF',
   mediaBg: '#111111',
 } as const;
 

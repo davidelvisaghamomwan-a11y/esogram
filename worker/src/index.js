@@ -80,7 +80,7 @@ async function run(env, sql, ...args) {
 
 const SCHEMA = [
   ...AI_CHARACTER_SCHEMA,
-  `CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, advertiser_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT, media_url TEXT NOT NULL, media_type TEXT NOT NULL CHECK(media_type IN ('IMAGE','VIDEO')), cta_type TEXT NOT NULL CHECK(cta_type IN ('LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE')), cta_url TEXT NOT NULL, target_audience_json TEXT NOT NULL DEFAULT '{}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, bid_cents INTEGER NOT NULL CHECK(bid_cents > 0), pricing TEXT NOT NULL CHECK(pricing IN ('CPM','CPC')), placement TEXT NOT NULL CHECK(placement IN ('FEED','REELS','STORY','EXPLORE')), status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','PENDING_REVIEW','ACTIVE','PAUSED','ENDED','REJECTED')), start_at TEXT, end_at TEXT, impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, advertiser_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT, media_url TEXT NOT NULL, media_type TEXT NOT NULL CHECK(media_type IN ('IMAGE','VIDEO')), cta_type TEXT NOT NULL CHECK(cta_type IN ('LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE')), cta_url TEXT NOT NULL, target_audience_json TEXT NOT NULL DEFAULT '{}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, bid_cents INTEGER NOT NULL CHECK(bid_cents > 0), pricing TEXT NOT NULL CHECK(pricing IN ('CPM','CPC')), placement TEXT NOT NULL CHECK(placement IN ('FEED','REELS','STORY','EXPLORE')), status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','PENDING_REVIEW','ACTIVE','PAUSED','ENDED','REJECTED')), start_at TEXT, end_at TEXT, impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'ADVERTISER', advertiser_label TEXT, advertiser_avatar_key TEXT, media_key TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_delivery ON ads(status, placement, start_at, end_at)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_owner ON ads(advertiser_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS ad_events (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, event_type TEXT NOT NULL CHECK(event_type IN ('IMPRESSION','CLICK','HIDE','REPORT')), placement TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)`,
@@ -342,6 +342,7 @@ async function initializeSchema(env) {
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_id, created_at)').run().catch(() => {});
   await addColumn("ALTER TABLE ads ADD COLUMN source TEXT NOT NULL DEFAULT 'ADVERTISER'");
   await addColumn('ALTER TABLE ads ADD COLUMN advertiser_label TEXT');
+  await addColumn('ALTER TABLE ads ADD COLUMN advertiser_avatar_key TEXT');
   await addColumn('ALTER TABLE ads ADD COLUMN media_key TEXT');
   // Databases created before accounts had an email address need the column
   // added; SQLite has no ADD COLUMN IF NOT EXISTS, so the second run throws and
@@ -8402,8 +8403,8 @@ async function requirePlatformAdsAdmin(request, env) {
 }
 async function listPlatformAds(request, env) {
   await requirePlatformAdsAdmin(request, env);
-  const rows = await all(env, "SELECT id,title,description,media_url,media_type,cta_type,cta_url,placement,status,start_at,end_at,impressions,clicks,created_at,updated_at FROM ads WHERE source='PLATFORM' ORDER BY created_at DESC LIMIT 100");
-  return json({ ads: rows.map(row => ({...row, advertiser_label: 'Esogram', ctr: Number(row.impressions) ? Number(row.clicks)/Number(row.impressions) : 0})) });
+  const rows = await all(env, "SELECT id,title,description,media_url,media_type,cta_type,cta_url,placement,status,start_at,end_at,impressions,clicks,created_at,updated_at,advertiser_label,advertiser_avatar_key FROM ads WHERE source='PLATFORM' ORDER BY created_at DESC LIMIT 100");
+  return json({ ads: rows.map(row => ({...row, advertiser_label: row.advertiser_label || 'Esogram', advertiser_avatar_url: row.advertiser_avatar_key ? mediaUrl(request, row.advertiser_avatar_key, env) : null, ctr: Number(row.impressions) ? Number(row.clicks)/Number(row.impressions) : 0})) });
 }
 async function createPlatformAd(request, env) {
   const admin = await requirePlatformAdsAdmin(request, env);
@@ -8417,9 +8418,16 @@ async function createPlatformAd(request, env) {
   const placement = String(body.placement ?? 'REELS').toUpperCase();
   const startAt = body.startAt ? String(body.startAt) : now();
   const endAt = body.endAt ? String(body.endAt) : null;
+  const advertiserLabel = String(body.advertiserLabel ?? body.advertiser_label ?? 'Esogram').trim().slice(0, 60) || 'Esogram';
+  const advertiserAvatarKey = String(body.advertiserAvatarKey ?? body.advertiser_avatar_key ?? '').trim() || null;
   if (!title || !mediaKey || !['IMAGE','VIDEO'].includes(mediaType) || !safeHttpUrl(ctaUrl)) throw new HttpError(400, 'invalid_platform_ad', 'Title, uploaded media and a valid HTTPS destination are required');
   if (!['REELS','FEED'].includes(placement) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType)) throw new HttpError(400, 'invalid_platform_ad_options', 'Choose a supported placement and button');
   if (!mediaKey.startsWith('post/'+admin.id+'/')) throw new HttpError(400, 'invalid_media_key', 'Upload this advert media from the admin account first');
+  if (advertiserAvatarKey) {
+    if (!advertiserAvatarKey.startsWith('post/'+admin.id+'/')) throw new HttpError(400, 'invalid_logo_key', 'Upload this advertiser logo from the admin account first');
+    const logoObject = await env.FILES.head(advertiserAvatarKey);
+    if (!logoObject || !String(logoObject.httpMetadata?.contentType ?? '').startsWith('image/')) throw new HttpError(400, 'logo_missing', 'The uploaded advertiser logo was not found in R2');
+  }
   const mediaObject = await env.FILES.head(mediaKey);
   if (!mediaObject) throw new HttpError(400, 'media_missing', 'The uploaded advert media was not found in R2');
   const contentType = String(mediaObject.httpMetadata?.contentType ?? '');
@@ -8442,9 +8450,9 @@ async function createPlatformAd(request, env) {
   }
   const mediaUrl = new URL('/media/'+mediaKey, new URL(request.url).origin).toString();
   const createdAt = now();
-  await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', 'Esogram', mediaKey);
+  await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,advertiser_avatar_key,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', advertiserLabel, advertiserAvatarKey, mediaKey);
   await growthAudit(env, admin.id, 'PLATFORM_AD_CREATED', 'AD', id, {placement, mediaType});
-  return json({ad:{id,title,placement,status:'ACTIVE',advertiser_label:'Esogram'}},201);
+  return json({ad:{id,title,placement,status:'ACTIVE',advertiser_label:advertiserLabel}},201);
 }
 async function updatePlatformAd(request, env, params) {
   const admin = await requirePlatformAdsAdmin(request, env);
@@ -8471,13 +8479,26 @@ async function deliverAds(request,env) {
   const viewer=await requireUser(request,env), url=new URL(request.url);
   const placement=String(url.searchParams.get('placement')||'FEED').toUpperCase();
   if(!['FEED','REELS','STORY','EXPLORE'].includes(placement)) throw new HttpError(400,'invalid_placement','Unsupported ad placement');
-  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents,a.source
+  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents,a.source,
+      a.advertiser_label,u.username AS advertiser_username,u.avatar_key AS advertiser_avatar_key
     FROM ads a LEFT JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
+    LEFT JOIN users u ON u.id=a.advertiser_id
     WHERE a.status='ACTIVE' AND a.placement=? AND (a.source='PLATFORM' OR (p.id IS NOT NULL AND a.advertiser_id<>?))
       AND (a.start_at IS NULL OR a.start_at<=?) AND (a.end_at IS NULL OR a.end_at>?)
       AND a.spent_cents<a.budget_cents
     ORDER BY CASE WHEN a.source='PLATFORM' THEN 0 ELSE 1 END,a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
-  return json({ads:rows.map(a=>({...a,sponsored:true,advertiser_label:a.source==='PLATFORM'?'Esogram':'Advertiser',identity_label:'Sponsored'}))});
+  return json({ads:rows.map(a=>{
+    const label=String(a.advertiser_label||'').trim();
+    const username=String(a.advertiser_username||'').trim();
+    return {
+      ...a,
+      sponsored:true,
+      advertiser_label:a.source==='PLATFORM'?(label||'Esogram'):(username||label||'Advertiser'),
+      advertiser_username:a.advertiser_username||null,
+      advertiser_avatar_url:a.advertiser_avatar_key?mediaUrl(request,a.advertiser_avatar_key,env):null,
+      identity_label:'Sponsored',
+    };
+  })});
 }
 /* -------------------------------------------------------------------------- */
 /* AdMob client events, coins, rewards and settings                            */

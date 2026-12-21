@@ -1864,7 +1864,7 @@ export async function translateText(input: { text: string; targetLanguage: strin
 }
 
 
-export type DeliveredAd = { id:string; title:string; description:string|null; media_url:string; media_type:'IMAGE'|'VIDEO'; cta_type:string; cta_url:string; placement:string; sponsored:true; advertiser_label:string };
+export type DeliveredAd = { id:string; title:string; description:string|null; media_url:string; media_type:'IMAGE'|'VIDEO'; cta_type:string; cta_url:string; placement:string; sponsored:true; advertiser_label:string; advertiser_username?:string|null; advertiser_avatar_url?:string|null };
 export async function fetchDeliveredAds(placement:'FEED'|'REELS'|'STORY'|'EXPLORE'='FEED') {
   return apiRequest<{ads:DeliveredAd[]}>(`/api/ads/delivery?placement=${placement}`);
 }

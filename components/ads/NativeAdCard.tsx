@@ -1,10 +1,10 @@
 /**
  * Native ad card — the ad that behaves like content.
  *
- * Feed and Reels place it between posts, never over a video. It reads as a
- * post but says `Ad` and `Sponsored`, offers `Hide` and `Why this ad?`, and
- * opens the advertiser in the browser. The house fallback (Esogram Premium)
- * shows when no paid campaign is live, so the slot never renders empty.
+ * In the feed it follows the post layout used by the reference ads: advertiser
+ * photo, username and an `Ad` line, full-width media, a CTA bar under the
+ * media, and the like/comment/share/save row. The three-dot menu keeps
+ * `Why this ad?`, report and hide one tap away.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
@@ -18,16 +18,17 @@ import {
   Animated,
   Linking,
   Pressable,
+  Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { AD_COLORS, AD_SIZES, AD_UNITS } from '@/config/ads';
+import { AD_COLORS, AD_UNITS } from '@/config/ads';
 import { recordAdEvent, type DeliveredAd } from '@/lib/api';
 import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { useAdStore } from '@/store/adStore';
 import { useTheme } from '@/lib/theme';
-import { AdBadge, SponsoredLabel } from './AdBadge';
+import { Icon } from '@/components/Icon';
 import { InMobiNativeCard } from './InMobiNativeCard';
 
 type Props = {
@@ -37,16 +38,25 @@ type Props = {
   onHidden?: () => void;
 };
 
-const HOUSE = {
-  title: 'Go ad-free with Esogram Premium',
-  description: 'Remove every ad, keep every feature. See the plans in Ad settings.',
-  cta: 'SEE PLANS',
-  url: '',
-};
-
 const REPORT_REASONS = ['Misleading', 'Adult content', 'Scam', 'Repeated ad', 'Other'];
 
-export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Props) {
+function formatCta(value: string): string {
+  switch (value.toUpperCase()) {
+    case 'SHOP_NOW':
+      return 'Shop now';
+    case 'INSTALL_APP':
+      return 'Install app';
+    case 'SIGN_UP':
+      return 'Sign up';
+    case 'WATCH_MORE':
+      return 'Watch more';
+    case 'LEARN_MORE':
+    default:
+      return 'See details';
+  }
+}
+
+export function NativeAdCard({ ad, placement, onHidden }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const adUnitId = placement === 'reels' ? AD_UNITS.nativeReels : AD_UNITS.nativeFeed;
@@ -57,8 +67,10 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
   const recorded = useRef(false);
   const fade = useRef(new Animated.Value(0)).current;
   const [closed, setClosed] = useState(false);
+  const [liked, setLiked] = useState(false);
+  const [saved, setSaved] = useState(false);
 
-  const advertiser = ad ? String(ad.advertiser_label || 'Advertiser') : 'Esogram';
+  const advertiser = ad ? String(ad.advertiser_label || ad.advertiser_username || 'Advertiser') : 'Esogram';
   const unit = ad ? ad.id : adUnitId;
 
   useEffect(() => {
@@ -71,9 +83,8 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
     if (recorded.current || closed || !ad) return;
     if (hiddenAds.includes(unit) || mutedAdvertisers.includes(advertiser)) return;
     recorded.current = true;
-    if (ad) void recordAdEvent(ad.id, 'impression', placement.toUpperCase()).catch(() => {});
-    else void recordAdImpression({ adUnitId: unit, placement, type: 'NATIVE' });
-  }, [advertiser, closed, hiddenAds, mutedAdvertisers, placement, unit]);
+    void recordAdEvent(ad.id, 'impression', placement.toUpperCase()).catch(() => {});
+  }, [ad, advertiser, closed, hiddenAds, mutedAdvertisers, placement, unit]);
 
   if (closed) return null;
   if (hiddenAds.includes(unit) || mutedAdvertisers.includes(advertiser)) return null;
@@ -81,39 +92,33 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
 
   const close = () => {
     setClosed(true);
-    hideAd(unit, placement, ad ? advertiser : undefined);
+    hideAd(unit, placement, advertiser);
     onHidden?.();
   };
 
   const open = () => {
-    if (ad) void recordAdEvent(ad.id, 'click', placement.toUpperCase()).catch(() => {});
-    else void recordAdClick({ adUnitId: unit, placement, type: 'NATIVE' });
-    if (ad?.cta_url) {
+    void recordAdEvent(ad.id, 'click', placement.toUpperCase()).catch(() => {});
+    if (ad.cta_url) {
       Linking.openURL(ad.cta_url).catch(() => {});
     } else {
       router.push('/ads/settings' as never);
     }
   };
 
+  const share = () => {
+    void recordAdEvent(ad.id, 'click', placement.toUpperCase()).catch(() => {});
+    const message = [ad.title, ad.description, ad.cta_url].filter(Boolean).join('\n');
+    void Share.share({ message, title: ad.title }).catch(() => {});
+  };
+
   const whyThisAd = () => {
-    const muted = mutedAdvertisers.includes(advertiser);
-    const options = [
-      { text: 'Close', style: 'cancel' as const },
-      {
-        text: muted ? `Unmute ${advertiser}` : `Mute ${advertiser}`,
-        onPress: () =>
-          useAdStore.setState((state) => ({
-            mutedAdvertisers: muted
-              ? state.mutedAdvertisers.filter((name) => name !== advertiser)
-              : [...state.mutedAdvertisers, advertiser],
-          })),
-      },
-      { text: 'Ad settings', onPress: () => router.push('/ads/settings' as never) },
-    ];
     Alert.alert(
       'Why this ad?',
       `This ad is paid for by ${advertiser}. It is shown by placement and your ad settings. You can hide it now or turn off personalized ads.`,
-      options
+      [
+        { text: 'Close', style: 'cancel' },
+        { text: 'Ad settings', onPress: () => router.push('/ads/settings' as never) },
+      ]
     );
   };
 
@@ -132,60 +137,58 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
     ]);
   };
 
-  const dark = variant === 'reels';
-  const title = ad ? ad.title : HOUSE.title;
-  const description = ad ? ad.description ?? '' : HOUSE.description;
-  const cta = ad ? ad.cta_type.replaceAll('_', ' ') : HOUSE.cta;
+  const openMenu = () => {
+    Alert.alert('Ad options', `Paid for by ${advertiser}.`, [
+      { text: 'Why this ad?', onPress: whyThisAd },
+      { text: 'Report ad', onPress: report },
+      { text: 'Hide ad', style: 'destructive', onPress: close },
+    ]);
+  };
+
+  const cta = formatCta(ad.cta_type || 'LEARN_MORE');
+  const avatarUrl = ad.advertiser_avatar_url ?? '';
+  const initial = advertiser.replace(/^@+/, '').slice(0, 1).toUpperCase() || 'A';
 
   return (
     <Animated.View
-      style={[
-        styles.card,
-        {
-          opacity: fade,
-          backgroundColor: dark ? 'rgba(0,0,0,0.86)' : theme.background,
-          borderColor: dark ? 'rgba(255,255,255,0.16)' : theme.border,
-          padding: AD_SIZES.cardPadding,
-          gap: AD_SIZES.gap,
-        },
-      ]}
+      style={[styles.card, { opacity: fade, backgroundColor: theme.background, borderBottomColor: theme.border }]}
       accessibilityRole="none">
       <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <AdBadge light={dark} />
-          <SponsoredLabel light={dark} />
-          <Text
-            numberOfLines={1}
-            style={[styles.advertiser, { color: dark ? '#D3D3D3' : theme.textMuted }]}>
-            · {advertiser}
+        <View style={styles.avatarWrap}>
+          {avatarUrl ? (
+            <Image source={{ uri: avatarUrl }} style={styles.avatarImage} contentFit="cover" transition={120} />
+          ) : (
+            <View style={[styles.avatarImage, styles.avatarFallback, { backgroundColor: theme.accent }]}>
+              <Text style={styles.avatarLetter}>{initial}</Text>
+            </View>
+          )}
+        </View>
+        <View style={styles.headerText}>
+          <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
+            {advertiser}
+          </Text>
+          <Text style={[styles.adLabel, { color: theme.textMuted }]} numberOfLines={1}>
+            Ad
           </Text>
         </View>
-        <View style={styles.headerRight}>
-          <Pressable onPress={whyThisAd} hitSlop={8} accessibilityLabel="Why this ad?">
-            <Text style={[styles.why, { color: dark ? '#D3D3D3' : theme.textMuted }]}>
-              Why this ad?
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={close}
-            hitSlop={8}
-            style={styles.close}
-            accessibilityRole="button"
-            accessibilityLabel="Hide this ad">
-            <Ionicons name="close" size={14} color="#FFFFFF" />
-          </Pressable>
-        </View>
+        <Pressable
+          onPress={openMenu}
+          style={styles.moreButton}
+          accessibilityRole="button"
+          accessibilityLabel="Ad options">
+          <Icon name="more" size={22} color={theme.text} />
+        </Pressable>
       </View>
 
       <Pressable onPress={open} accessibilityRole="link" accessibilityLabel={`Open ${advertiser}`}>
-        {ad?.media_url && ad.media_type === 'IMAGE' ? (
+        {ad.media_type === 'IMAGE' && ad.media_url ? (
           <Image
             source={{ uri: ad.media_url }}
             style={styles.media}
             contentFit="cover"
             transition={160}
           />
-        ) : ad?.media_url && ad.media_type === 'VIDEO' ? (
+        ) : ad.media_type === 'VIDEO' && ad.media_url ? (
           <AdVideo uri={ad.media_url} />
         ) : (
           <View style={[styles.media, styles.mediaFallback]}>
@@ -193,36 +196,71 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
             <Text style={styles.fallbackText}>Esogram Premium</Text>
           </View>
         )}
-
-        <View style={styles.body}>
-          <Text
-            numberOfLines={2}
-            style={[styles.title, { color: dark ? '#FFFFFF' : theme.text }]}>
-            {title}
-          </Text>
-          {description ? (
-            <Text
-              numberOfLines={3}
-              style={[styles.description, { color: dark ? '#D3D3D3' : theme.textMuted }]}>
-              {description}
-            </Text>
-          ) : null}
-          <View style={styles.ctaRow}>
-            <Pressable
-              onPress={open}
-              style={styles.cta}
-              accessibilityRole="button"
-              accessibilityLabel={cta}>
-              <Text style={styles.ctaText}>{cta}</Text>
-            </Pressable>
-            <Pressable onPress={report} hitSlop={8} accessibilityLabel="Report this ad">
-              <Text style={[styles.report, { color: dark ? '#D3D3D3' : theme.textMuted }]}>
-                Report
-              </Text>
-            </Pressable>
-          </View>
-        </View>
       </Pressable>
+
+      <Pressable
+        onPress={open}
+        style={[styles.ctaBar, { backgroundColor: AD_COLORS.ctaBarBg }]}
+        accessibilityRole="button"
+        accessibilityLabel={cta}>
+        <Text style={styles.ctaBarText} numberOfLines={1}>
+          {cta}
+        </Text>
+        <Ionicons name="chevron-forward" size={22} color={AD_COLORS.ctaBarText} />
+      </Pressable>
+
+      <View style={styles.actions}>
+        <View style={styles.actionsLeft}>
+          <Pressable
+            onPress={() => setLiked((value) => !value)}
+            style={styles.actionButton}
+            accessibilityRole="button"
+            accessibilityLabel={liked ? 'Unlike ad' : 'Like ad'}>
+            <Icon
+              name={liked ? 'heart-filled' : 'heart'}
+              size={24}
+              color={liked ? theme.heartAccent : theme.text}
+            />
+          </Pressable>
+          <Pressable
+            onPress={() => Alert.alert('Comments', 'Comments are off for ads.')}
+            style={styles.actionButton}
+            accessibilityRole="button"
+            accessibilityLabel="Comment on ad">
+            <Icon name="comment" size={24} color={theme.text} />
+          </Pressable>
+          <Pressable
+            onPress={share}
+            style={styles.actionButton}
+            accessibilityRole="button"
+            accessibilityLabel="Share ad">
+            <Icon name="share" size={24} color={theme.text} />
+          </Pressable>
+        </View>
+        <Pressable
+          onPress={() => setSaved((value) => !value)}
+          style={styles.actionButton}
+          accessibilityRole="button"
+          accessibilityLabel={saved ? 'Remove from saved' : 'Save ad'}>
+          <Icon
+            name={saved ? 'bookmark-filled' : 'bookmark'}
+            size={24}
+            color={theme.text}
+          />
+        </Pressable>
+      </View>
+
+      <View style={styles.caption}>
+        <Text style={[styles.captionText, { color: theme.text }]} numberOfLines={2}>
+          <Text style={styles.captionUser}>{advertiser}</Text>
+          {ad.title ? ` ${ad.title}` : ''}
+        </Text>
+        {ad.description ? (
+          <Text style={[styles.description, { color: theme.textMuted }]} numberOfLines={3}>
+            {ad.description}
+          </Text>
+        ) : null}
+      </View>
     </Animated.View>
   );
 }
@@ -233,6 +271,7 @@ function AdVideo({ uri }: { uri: string }) {
   // it stopped when the card comes back.
   const focused = useIsFocused();
   const { ref, visible } = useOnScreen();
+  const [muted, setMuted] = useState(true);
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = true;
     instance.muted = true;
@@ -244,6 +283,10 @@ function AdVideo({ uri }: { uri: string }) {
     else player.pause();
   }, [player, shouldPlay]);
 
+  useEffect(() => {
+    player.muted = muted;
+  }, [muted, player]);
+
   return (
     <View ref={ref} style={[styles.media, { overflow: 'hidden' }]}>
       <VideoView
@@ -252,54 +295,145 @@ function AdVideo({ uri }: { uri: string }) {
         contentFit="cover"
         nativeControls={false}
       />
+      <Pressable
+        onPress={(event) => {
+          event.stopPropagation?.();
+          setMuted((value) => !value);
+        }}
+        style={styles.muteButton}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={muted ? 'Unmute ad' : 'Mute ad'}>
+        <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={17} color="#FFFFFF" />
+      </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 14,
-    overflow: 'hidden',
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
+    paddingLeft: 12,
+    paddingRight: 4,
+    minHeight: 58,
   },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  advertiser: { fontSize: 11, fontWeight: '600', flexShrink: 1 },
-  why: { fontSize: 11, fontWeight: '700', textDecorationLine: 'underline' },
-  close: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+  avatarWrap: {
+    width: 42,
+    height: 42,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: AD_COLORS.closeBg,
+  },
+  avatarImage: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: AD_COLORS.mediaBg,
+  },
+  avatarFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarLetter: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  headerText: {
+    flex: 1,
+    minWidth: 0,
+    marginLeft: 10,
+    justifyContent: 'center',
+  },
+  username: {
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 19,
+  },
+  adLabel: {
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 1,
+  },
+  moreButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   media: {
     width: '100%',
-    aspectRatio: 1.35,
-    borderRadius: 10,
+    aspectRatio: 4 / 5,
     backgroundColor: AD_COLORS.mediaBg,
   },
-  mediaFallback: { alignItems: 'center', justifyContent: 'center', gap: 6 },
-  fallbackText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
-  body: { gap: 6, marginTop: 10 },
-  title: { fontSize: 14, fontWeight: '700' },
-  description: { fontSize: 13, lineHeight: 18 },
-  ctaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  cta: {
-    minHeight: AD_SIZES.ctaHeight,
-    paddingHorizontal: 18,
-    borderRadius: 8,
-    backgroundColor: AD_COLORS.ctaBg,
+  mediaFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  fallbackText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  muteButton: {
+    position: 'absolute',
+    right: 12,
+    bottom: 12,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(0,0,0,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  ctaText: { color: AD_COLORS.ctaText, fontSize: 13, fontWeight: '800', letterSpacing: 0.3 },
-  report: { fontSize: 11, fontWeight: '600' },
+  ctaBar: {
+    minHeight: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  ctaBarText: {
+    flex: 1,
+    color: AD_COLORS.ctaBarText,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+  },
+  actionsLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  actionButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  caption: {
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    gap: 3,
+  },
+  captionText: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  captionUser: {
+    fontWeight: '700',
+  },
+  description: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
 });
