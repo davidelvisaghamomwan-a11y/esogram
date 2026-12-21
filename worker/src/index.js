@@ -310,7 +310,8 @@ async function initializeSchema(env) {
   // round trip, avoiding dozens of failed ALTER requests on every cold start.
   // If introspection fails, run the original migration statements instead.
   const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration',
-    'comments', 'post_tags', 'ai_characters', 'ai_character_posts', 'ai_character_scheduled_posts', 'ai_character_import_jobs'];
+    'comments', 'post_tags', 'ai_characters', 'ai_character_posts', 'ai_character_scheduled_posts', 'ai_character_import_jobs',
+    'story_highlights', 'story_highlight_items'];
   const knownColumns = new Map();
   try {
     const results = await env.DB.batch(tables.map((table) => env.DB.prepare(`PRAGMA table_info(${table})`)));

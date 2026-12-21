@@ -1047,7 +1047,7 @@ export async function ensureAiCharacterPhotoColumns(env, knownColumns = new Map(
     "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'",
     'ALTER TABLE ai_character_import_jobs ADD COLUMN max_pages INTEGER NOT NULL DEFAULT 100',
   ]) {
-    const match = /^ALTER TABLE ([a-z_]+) ADD COLUMN ([a-z_]+)/i.exec(sql);
+    const match = /^ALTER TABLE ([a-z_]+) ADD COLUMN ([a-z0-9_]+)/i.exec(sql);
     if (match && knownColumns.get(match[1])?.has(match[2])) continue;
     try {
       await env.DB.prepare(sql).run();
