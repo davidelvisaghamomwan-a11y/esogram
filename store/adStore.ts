@@ -133,12 +133,10 @@ export const useAdStore = create<AdState>((set, get) => ({
     const [settings, earnings] = await Promise.all([fetchAdSettings(), fetchAdEarnings()]);
     if (!settings && !earnings) return;
     set((state) => ({
-      adsRemoved: settings ? settings.hideAds || state.adsRemoved : state.adsRemoved,
+      adsRemoved: settings ? settings.hideAds : state.adsRemoved,
       personalizedAds: settings?.personalizedAds ?? state.personalizedAds,
-      hiddenAds: settings?.hiddenAds?.length ? settings.hiddenAds : state.hiddenAds,
-      mutedAdvertisers: settings?.mutedAdvertisers?.length
-        ? settings.mutedAdvertisers
-        : state.mutedAdvertisers,
+      hiddenAds: settings ? settings.hiddenAds : state.hiddenAds,
+      mutedAdvertisers: settings ? settings.mutedAdvertisers : state.mutedAdvertisers,
       coins: earnings ? earnings.coins : state.coins,
       aiCredits: earnings ? earnings.ai_credits : state.aiCredits,
     }));

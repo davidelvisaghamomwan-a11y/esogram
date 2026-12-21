@@ -3,18 +3,19 @@ import { Platform, Pressable, Text, View } from 'react-native';
 import { InMobiNativeAd, isInMobiNativeAvailable } from '@esogram/inmobi';
 import { canRequestAds, initializeMobileAds } from '@/lib/ads/mobileAds';
 import { useAdStore } from '@/store/adStore';
-import { AD_UNITS } from '@/config/ads';
 import { AdMobNativeCard } from './AdMobNativeCard';
 
 const INMOBI_ACCOUNT_ID = '68186f3734764728a496310f21827591';
 const INMOBI_NATIVE_PLACEMENT_ID = 10000937021;
+const INMOBI_HIDDEN_UNIT = { feed: 'inmobi:native:feed', reels: 'inmobi:native:reels' } as const;
 
 type Props = { placement: 'feed' | 'reels'; onHidden?: () => void; placeholder?: React.ReactNode };
 
 /** Direct InMobi native placement on Android; AdMob remains the fallback and iOS provider. */
 export function InMobiNativeCard({ placement, onHidden, placeholder = null }: Props) {
-  const unit = placement === 'feed' ? AD_UNITS.nativeFeed : AD_UNITS.nativeReels;
+  const unit = INMOBI_HIDDEN_UNIT[placement];
   const disabled = useAdStore(s => s.adsRemoved || s.isPremium || s.hiddenAds.includes(unit));
+  const hideAd = useAdStore(s => s.hideAd);
   const [closed, setClosed] = useState(false);
   const [fallback, setFallback] = useState(Platform.OS !== 'android' || !isInMobiNativeAvailable());
   const [loaded, setLoaded] = useState(false);
@@ -35,6 +36,7 @@ export function InMobiNativeCard({ placement, onHidden, placeholder = null }: Pr
 
   if (disabled || closed || !allowed) return placeholder;
   const hide = () => {
+    hideAd(unit, placement);
     setClosed(true);
     onHidden?.();
   };
