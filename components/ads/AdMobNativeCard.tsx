@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AD_COLORS, AD_UNITS } from '@/config/ads';
 import { getMobileAds } from '@/lib/ads/mobileAds';
 import { useAdStore } from '@/store/adStore';
@@ -59,7 +59,8 @@ export function AdMobNativeCard({ placement, onHidden, placeholder = null }: Pro
 
   useEffect(() => () => nativeAd?.destroy?.(), [nativeAd]);
 
-  if (adsRemoved || isPremium || closed || hiddenAds.includes(unitId) || failed || !nativeAd ||
+  // Hard safety guard: this legacy Google native-ad component must never serve on Android.
+  if (Platform.OS === 'android' || adsRemoved || isPremium || closed || hiddenAds.includes(unitId) || failed || !nativeAd ||
       !NativeAdView || !NativeAsset || !NativeMediaView || !NativeAssetType) {
     return placeholder;
   }
