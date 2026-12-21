@@ -79,11 +79,11 @@ assert.ok(first.nextCursor);
 const second = await page('owner', first.nextCursor);
 assert.deepEqual(second.items, [{
   id: 'b',
-  thumbUrl: 'https://local.test/media/b.jpg',
+  thumbUrl: '',
   type: 'video',
   carousel: false,
   duration: 4200,
-}]);
+}], 'a video without a poster never returns the video file as a grid image');
 assert.equal(second.nextCursor, null);
 assert.deepEqual(await page('outsider'), { items: [], nextCursor: null });
 

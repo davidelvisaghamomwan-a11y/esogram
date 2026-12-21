@@ -2614,10 +2614,10 @@ async function resolveProfileRow(env, lookup) {
 }
 
 function profileGridThumbUrl(request, env, row) {
-  // Grid tiles use the 320 px thumbnail when available. Videos fall back to
-  // the poster, never to the full video file.
+  // Reels use their cover/poster frame first, then the 320 px thumbnail.
+  // Videos never fall back to the full video file as an image.
   const key = row.media_type === 'video'
-    ? (row.thumb_key || row.poster_key || row.preview_key || row.image_key)
+    ? (row.poster_key || row.thumb_key || row.preview_key || '')
     : (row.thumb_key || row.preview_key || row.image_key);
   return mediaUrl(request, key, env) ?? '';
 }

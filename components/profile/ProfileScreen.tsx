@@ -487,6 +487,7 @@ export function ProfileScreen() {
         views: reel.views ?? 0,
         createdAt: reel.createdAt,
         image: sourceUri(reel.poster),
+        videoUrl: reel.video,
         duration: Math.max(1, Math.round(reel.duration ?? 15)) * 1000,
       }));
     const seen = new Set(fromServer.map((reel) => reel.id));
@@ -497,6 +498,7 @@ export function ProfileScreen() {
         views: reel.views ?? 0,
         createdAt: reel.createdAt,
         image: sourceUri(reel.image),
+        videoUrl: reel.video,
         duration: 15_000,
       }));
     return [...fromServer, ...fromDevice].sort(
@@ -956,10 +958,8 @@ export function ProfileScreen() {
           id: reel.id,
           type: 'reel' as const,
           image: reel.image,
+          videoUrl: reel.videoUrl,
           views: reel.views,
-          duration: reel.duration,
-          username: account.username,
-          createdAt: reel.createdAt,
         }))
       : tab === 'tagged'
         ? taggedLoaded && taggedTiles.length
@@ -1225,6 +1225,7 @@ export function ProfileScreen() {
           }
           loading={(tab === 'posts' && gridLoading) || (tab === 'tagged' && taggedLoading) || (tab === 'reels' && profileReelsLoading)}
           tagged={tab === 'tagged'}
+          reels={tab === 'reels'}
           emptyDescription={tab === 'tagged' ? 'When someone tags you in a photo or video, it will show here.' : undefined}
           emptyActionLabel={tab === 'posts' && gridError ? 'Try again' : undefined}
           onEmptyAction={tab === 'posts' && gridError ? retryFailedProfile : undefined}

@@ -1,9 +1,9 @@
 /**
- * Three-column square grid for the profile, saved and tagged tabs.
+ * Three-column portrait grid for the profile, saved and tagged tabs.
  *
  * Layout rules:
  *   - `FlatList numColumns={3}` keeps the Instagram-style three-column layout.
- *   - Each tile uses `aspectRatio: 4 / 5`, the portrait frame of the feed.
+ *   - Photo tiles use `aspectRatio: 1`; Reels tiles use the tall 3:4 frame.
  *   - The list is at most 600 wide and centred, so a tablet does not stretch
  *     the three photo columns across a huge row.
  *   - `useWindowDimensions()` reads the live width; a rotation or an unfolded
@@ -15,6 +15,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Image as ExpoImage, type ImageSource } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useEffect, useState } from 'react';
 import type { MediaSource } from '@/lib/feed';
 import {
   ActivityIndicator,
@@ -35,17 +37,17 @@ export type GridItem = {
   image: MediaSource;
   sensitive?: boolean;
   video?: boolean;
+  /** Video URL used to generate a cover frame when a reel has no thumbnail. */
+  videoUrl?: MediaSource;
   /** Reels show a play icon and the view count. */
   views?: number;
-  username?: string;
-  createdAt?: string;
   /** A carousel shows the stacked-squares mark in the top-right corner. */
   carousel?: boolean;
-  /** Video length in milliseconds; the slim grid returns it beside type. */
-  duration?: number | null;
 };
 
 const MAX_WIDTH = 600;
+/** Profile Reels tiles use the tall Instagram cover frame (width / height). */
+export const REEL_TILE_ASPECT_RATIO = 3 / 4;
 /** Neutral blurred placeholder painted under a loading thumbnail. */
 const GRID_PLACEHOLDER = { blurhash: 'L1R{_R%M00t700t700t7~q00t700', width: 4, height: 4 };
 
@@ -59,32 +61,85 @@ function gridImageSource(source: MediaSource): ImageSource | number {
   return { uri: '' };
 }
 
+function mediaUri(source: MediaSource | undefined): string {
+  if (typeof source === 'string') return source;
+  if (typeof source === 'number') return '';
+  if (source && typeof source === 'object' && 'uri' in source) return String(source.uri ?? '');
+  return '';
+}
+
 function compact(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 10_000) return `${Math.round(value / 1000)}K`;
-  if (value >= 1_000) return `${(value / 1000).toFixed(1)}K`;
+  if (value >= 1_000_000) {
+    const short = (value / 1_000_000).toFixed(1).replace(/\.0$/, '');
+    return `${short}M`;
+  }
+  if (value >= 1_000) {
+    const short = (value / 1_000).toFixed(1).replace(/\.0$/, '');
+    return `${short}K`;
+  }
   return String(value);
 }
 
-function formatDuration(duration?: number | null): string {
-  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return '';
-  const totalSeconds = Math.max(1, Math.round(duration / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${String(seconds).padStart(2, '0')}`;
-}
+/**
+ * Reel tile cover. It fills the whole 3:4 tile with a centre crop. When the
+ * cover is missing or fails to load, it takes a frame from the video once.
+ */
+function ReelCover({ item, style }: { item: GridItem; style: object }) {
+  const theme = useTheme();
+  const imageUri = mediaUri(item.image);
+  const videoUri = mediaUri(item.videoUrl);
+  const [generatedUri, setGeneratedUri] = useState('');
+  const [imageFailed, setImageFailed] = useState(false);
+  const [generationFailed, setGenerationFailed] = useState(false);
 
-function timeAgo(value?: string): string {
-  if (!value) return '';
-  const timestamp = new Date(value).getTime();
-  if (!Number.isFinite(timestamp)) return '';
-  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  return `${Math.floor(days / 7)}w`;
+  useEffect(() => {
+    setGeneratedUri('');
+    setImageFailed(false);
+    setGenerationFailed(false);
+  }, [imageUri, item.id, videoUri]);
+
+  useEffect(() => {
+    if (!videoUri || generationFailed || generatedUri) return;
+    if (imageUri && !imageFailed) return;
+    let alive = true;
+    (async () => {
+      try {
+        const thumbnails = await import('expo-video-thumbnails');
+        const frame = await thumbnails.getThumbnailAsync(videoUri, { time: 500, quality: 0.7 });
+        if (!alive) return;
+        if (frame?.uri) setGeneratedUri(frame.uri);
+        else setGenerationFailed(true);
+      } catch {
+        if (alive) setGenerationFailed(true);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [generatedUri, generationFailed, imageFailed, imageUri, videoUri]);
+
+  const uri = imageUri && !imageFailed ? imageUri : generatedUri;
+  if (!uri) return <View style={[style, { backgroundColor: theme.skeleton }]} />;
+
+  return (
+    <ExpoImage
+      source={{ uri }}
+      style={[style, { backgroundColor: theme.skeleton }]}
+      contentFit="cover"
+      cachePolicy="memory-disk"
+      transition={100}
+      recyclingKey={`${item.id}-${uri === generatedUri ? 'frame' : 'cover'}`}
+      placeholder={GRID_PLACEHOLDER}
+      onError={() => {
+        if (uri === imageUri) {
+          setImageFailed(true);
+        } else {
+          setGeneratedUri('');
+          setGenerationFailed(true);
+        }
+      }}
+    />
+  );
 }
 
 export function ProfileGrid({
@@ -95,6 +150,7 @@ export function ProfileGrid({
   onPressPost,
   onPressReel,
   tagged = false,
+  reels = false,
   emptyDescription,
   emptyActionLabel,
   onEmptyAction,
@@ -109,6 +165,8 @@ export function ProfileGrid({
   onPressReel?: (reelId: string) => void;
   /** Tagged thumbnails are square and always carry the person-tag marker. */
   tagged?: boolean;
+  /** Reels tab: 3:4 covers with only a bottom-left play triangle and view count. */
+  reels?: boolean;
   emptyDescription?: string;
   /** Optional retry action shown under an error message. */
   emptyActionLabel?: string;
@@ -117,11 +175,12 @@ export function ProfileGrid({
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const { gridMaxWidth } = useLayout();
-  // Instagram profile grid: always three fixed square columns.
+  // Instagram profile grid: always three fixed columns.
   const columns = 3;
   const gap = 2;
   const gridWidth = Math.min(width, gridMaxWidth);
   const tileWidth = Math.floor((gridWidth - gap * (columns - 1)) / columns);
+  const tileAspectRatio = reels ? REEL_TILE_ASPECT_RATIO : 1;
 
   if (items.length === 0) {
     if (loading) {
@@ -132,7 +191,7 @@ export function ProfileGrid({
           {Array.from({ length: 9 }, (_, index) => (
             <View
               key={`grid-skeleton-${index}`}
-              style={{ width: tileWidth, aspectRatio: 1, backgroundColor: theme.skeleton }}
+              style={{ width: tileWidth, aspectRatio: tileAspectRatio, backgroundColor: theme.skeleton }}
             />
           ))}
         </View>
@@ -172,6 +231,7 @@ export function ProfileGrid({
       style={{ width: gridWidth, alignSelf: 'center' }}
       contentContainerStyle={styles.grid}
       columnWrapperStyle={styles.row}
+      ItemSeparatorComponent={reels ? () => <View style={styles.rowGap} /> : undefined}
       ListFooterComponent={
         loading ? (
           <View style={styles.footer}>
@@ -182,32 +242,40 @@ export function ProfileGrid({
       renderItem={({ item }) => (
         <TouchableOpacity
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
-          style={{ width: tileWidth, aspectRatio: 1 }}
+          style={{ width: tileWidth, aspectRatio: tileAspectRatio }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
-          {item.sensitive ? <View style={[styles.tile, { backgroundColor: theme.skeleton, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="eye-off-outline" size={24} color={theme.textMuted} /></View> : <ExpoImage source={gridImageSource(item.image)} style={[styles.tile, { backgroundColor: theme.skeleton }]} contentFit="cover" cachePolicy="memory-disk" transition={100} recyclingKey={item.id} placeholder={GRID_PLACEHOLDER} />}
+          {item.sensitive ? (
+            <View style={[styles.tile, { backgroundColor: theme.skeleton, alignItems: 'center', justifyContent: 'center' }]}>
+              <Ionicons name="eye-off-outline" size={24} color={theme.textMuted} />
+            </View>
+          ) : item.type === 'reel' ? (
+            <ReelCover item={item} style={styles.tile} />
+          ) : (
+            <ExpoImage
+              source={gridImageSource(item.image)}
+              style={[styles.tile, { backgroundColor: theme.skeleton }]}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={100}
+              recyclingKey={item.id}
+              placeholder={GRID_PLACEHOLDER}
+            />
+          )}
           {tagged ? (
             <View style={styles.taggedBadge}>
               <Ionicons name="person-outline" size={17} color="#171717" />
             </View>
           ) : item.type === 'reel' ? (
             <>
-              <View style={styles.reelPlayCircle}>
-                <Ionicons name="play" size={19} color="#FFFFFF" />
-              </View>
-              {formatDuration(item.duration) ? (
-                <View style={styles.carouselBadge}>
-                  <Text style={styles.durationBadge}>{formatDuration(item.duration)}</Text>
-                </View>
-              ) : null}
-              <View style={styles.reelMeta}>
-                <View style={styles.reelViews}>
-                  <Ionicons name="play" size={12} color="#FFFFFF" />
-                  {typeof item.views === 'number' ? <Text style={styles.badgeText}>{compact(item.views)}</Text> : null}
-                </View>
-                <Text style={styles.reelAuthor} numberOfLines={1}>
-                  {item.username ? '@' + item.username : ''}{timeAgo(item.createdAt) ? ' · ' + timeAgo(item.createdAt) : ''}
-                </Text>
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.58)']}
+                style={styles.reelGradient}
+              />
+              <View style={styles.reelViews}>
+                <Ionicons name="play-outline" size={14} color="#FFFFFF" />
+                {typeof item.views === 'number' ? <Text style={styles.badgeText}>{compact(item.views)}</Text> : null}
               </View>
             </>
           ) : item.carousel ? (
@@ -225,22 +293,19 @@ const styles = StyleSheet.create({
   // No outer padding: the grid starts flush, with a 2 px gap between tiles.
   grid: { paddingVertical: 0 },
   row: { justifyContent: 'flex-start', gap: 2 },
+  rowGap: { height: 2 },
   skeletonGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
-  durationBadge: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
   tile: { width: '100%', height: '100%' },
-  badge: {
-    position: 'absolute',
-    left: 7,
-    bottom: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
+  badgeText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+    textShadowColor: 'rgba(0,0,0,0.65)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
   },
-  badgeText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
-  reelPlayCircle: { position: 'absolute', top: '50%', left: '50%', width: 43, height: 43, marginLeft: -21.5, marginTop: -21.5, borderRadius: 22, borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.18)', alignItems: 'center', justifyContent: 'center', paddingLeft: 2 },
-  reelMeta: { position: 'absolute', left: 7, right: 5, bottom: 7, gap: 3, paddingTop: 24, paddingBottom: 2 },
-  reelViews: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  reelAuthor: { color: '#FFFFFF', fontSize: 11, fontWeight: '500' },
+  reelGradient: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '34%', minHeight: 44 },
+  reelViews: { position: 'absolute', left: 7, bottom: 6, flexDirection: 'row', alignItems: 'center', gap: 4 },
   carouselBadge: { position: 'absolute', right: 7, top: 6 },
   empty: { paddingVertical: 44, alignItems: 'center', gap: 8, width: '100%' },
   footer: { paddingVertical: 16, alignItems: 'center', width: '100%' },

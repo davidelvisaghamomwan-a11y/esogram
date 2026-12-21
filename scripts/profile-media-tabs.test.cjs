@@ -15,9 +15,19 @@ assert.match(tabs, /\{ key: 'posts', label: 'Photos', icon: 'grid-outline' \}/, 
 assert.match(tabs, /\{ key: 'reels', label: 'Reels', icon: 'film-outline' \}/, 'Reels tab uses the film icon');
 
 const grid = read('components/ProfileGrid.tsx');
-assert.ok(!/item\.type === 'post'[\s\S]{0,200}formatDuration/.test(grid), 'Grid photo tiles never render a duration');
-assert.match(grid, /item\.type === 'reel' \? \([\s\S]*?formatDuration\(item\.duration\)/, 'Reels tiles render duration');
-assert.match(grid, /item\.type === 'reel' \? \([\s\S]*?item\.views/, 'Reels tiles render the view count');
+assert.ok(!grid.includes('formatDuration'), 'Profile tiles never render a duration');
+assert.ok(!grid.includes('reelPlayCircle'), 'Reels tiles have no center play circle');
+assert.ok(!grid.includes('reelAuthor') && !grid.includes('item.username'), 'Reels tiles have no username overlay');
+assert.ok(!grid.includes('durationBadge'), 'Reels tiles have no duration badge');
+const ratioMatch = grid.match(/const REEL_TILE_ASPECT_RATIO = (\d+) \/ (\d+)/);
+assert.ok(ratioMatch, 'Reels tiles define a fixed aspect ratio');
+assert.equal(Number(ratioMatch[1]) / Number(ratioMatch[2]), 0.75, 'Reels tile ratio is 3:4');
+assert.match(grid, /const tileAspectRatio = reels \? REEL_TILE_ASPECT_RATIO : 1;/, 'Only Reels use the 3:4 tile; photo grid stays square');
+assert.match(grid, /import \{ LinearGradient \} from 'expo-linear-gradient'/, 'Reels view count has a bottom gradient');
+assert.match(grid, /item\.type === 'reel' \? \([\s\S]*?<LinearGradient[\s\S]*?item\.views/, 'Reels tiles render only the play icon and view count');
+assert.match(grid, /name="play-outline"[\s\S]*?compact\(item\.views\)/, 'Reels view count uses the compact 1.2K/3.4M format');
+assert.match(grid, /contentFit="cover"/, 'Thumbnails fill the tile without stretch');
+assert.match(grid, /getThumbnailAsync\(videoUri/, 'Missing reel covers generate a video frame');
 assert.match(grid, /\) : item\.carousel \? \([\s\S]*?copy-outline/, 'Grid carousel posts show the carousel mark');
 assert.ok(!grid.includes("Ionicons name={item.carousel ? \"copy-outline\" : \"videocam\"}"), 'Grid has no video duration badge');
 
@@ -27,7 +37,9 @@ assert.match(screen, /const hasPhoto = \([\s\S]*?slides\.some\(\(slide\) => slid
 assert.match(screen, /if \(item\.video \|\| !item\.id/, 'Grid rejects any video tile');
 assert.match(screen, /carousel: item\.carousel === true,[\s\S]*?video: false,/, 'Grid uses the server carousel flag and never marks a video');
 assert.ok(!/for \(const item of slimGridItems\) \{[\s\S]{0,160}duration: item\.duration/.test(screen), 'Grid does not pass video duration to tiles');
-assert.match(screen, /type: 'reel' as const,[\s\S]*?duration: reel\.duration/, 'Reels pass their duration to the tile overlay');
+assert.match(screen, /type: 'reel' as const,[\s\S]*?videoUrl: reel\.videoUrl,[\s\S]*?views: reel\.views,/, 'Reels pass the cover video URL and view count to the tile');
+assert.ok(!/type: 'reel' as const,[\s\S]{0,180}duration: reel\.duration/.test(screen), 'Reels do not pass duration to the tile overlay');
+assert.match(screen, /reels=\{tab === 'reels'\}/, 'Only the Reels tab uses the 3:4 layout');
 assert.match(screen, /fromServer = storeReels[\s\S]*?Boolean\(reel\.video\)/, 'Reels tab only uses reels with video');
 assert.match(screen, /fromDevice = reels[\s\S]*?Boolean\(reel\.video\)/, 'Device reels also require video');
 assert.match(screen, /profileReelOrder=\{myReelOrder\}/, 'Reels viewer is limited to this profile reel order');
@@ -38,6 +50,7 @@ assert.match(screen, /: 'No photos yet'/, 'Grid empty state says No photos yet')
 assert.ok(!screen.includes("No posts yet"), 'Old No posts yet text is removed');
 
 const worker = read('worker/src/index.js');
+assert.match(worker, /const key = row\.media_type === 'video'\s*\? \(row\.poster_key \|\| row\.thumb_key \|\| row\.preview_key \|\| ''\)/, 'Reel tiles prefer their cover/poster frame and never use the video as an image');
 assert.match(worker, /ALTER TABLE posts ADD COLUMN post_kind TEXT NOT NULL DEFAULT ''/, 'Worker stores server post classification');
 assert.ok(worker.includes('const isReel = `((${explicitReel} AND ${video}) OR (${video} AND NOT ${photo}))`;'), 'Reels are videos/reels only');
 assert.ok(worker.includes('const isPhoto = `(NOT ${explicitReel} AND ${photo})`;'), 'Grid is photo/mixed only and excludes Reels');
