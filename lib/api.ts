@@ -960,10 +960,11 @@ export async function fetchProfile(username?: string): Promise<UserProfile> {
 export async function fetchProfileGridPage(
   lookup: string,
   cursor: string | null = null,
-  limit = 12
+  limit = 12,
+  tab?: 'posts' | 'reels'
 ): Promise<ProfileGridPage> {
   if (!isApiConfigured) return { items: [], nextCursor: null };
-  const query = `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+  const query = `limit=${limit}${tab ? `&tab=${tab}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
   const data = await apiRequest<
     { items?: ProfileGridRow[]; posts?: PostRow[]; nextCursor?: string | null; next_cursor?: string | null } | PostRow[]
   >(`/api/users/${encodeURIComponent(lookup)}/posts?${query}`);
@@ -973,7 +974,7 @@ export async function fetchProfileGridPage(
       items: posts.map((post) => {
         const thumb = profileGridThumbnail(post);
         const thumbUrl = typeof thumb === 'string' ? thumb : (thumb && typeof thumb === 'object' ? thumb.uri ?? '' : '');
-        return { id: post.id, thumbUrl, type: post.media[0]?.type === 'video' ? 'video' : 'image', duration: null };
+        return { id: post.id, thumbUrl, type: post.media.some((slide) => slide.type === 'video') ? 'video' : 'image', duration: null };
       }),
       nextCursor: null,
     };
@@ -990,7 +991,7 @@ export async function fetchProfileGridPage(
     for (const post of posts) {
       const thumb = profileGridThumbnail(post);
       const thumbUrl = typeof thumb === 'string' ? thumb : (thumb && typeof thumb === 'object' ? thumb.uri ?? '' : '');
-      items.push({ id: post.id, thumbUrl, type: post.media[0]?.type === 'video' ? 'video' : 'image', duration: null });
+      items.push({ id: post.id, thumbUrl, type: post.media.some((slide) => slide.type === 'video') ? 'video' : 'image', duration: null });
     }
   }
   return {

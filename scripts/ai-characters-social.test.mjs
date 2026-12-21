@@ -85,9 +85,9 @@ const generateText = async (_env, _system, prompt) => {
 
 const first = await runAiCharacterSocialActivity(env, now, generateText);
 assert.ok(generated > 0);
-// Every character follows every other character.
-assert.equal(first.follows >= 6, true);
-assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM follows WHERE follower_id IN ('nova','fern','moss') AND following_id IN ('nova','fern','moss')`).get().n, 6);
+// Only one new AI pair follows per interval.
+assert.equal(first.follows >= 1, true);
+assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM follows WHERE follower_id IN ('nova','fern','moss') AND following_id IN ('nova','fern','moss')`).get().n, 1);
 // Every character likes and views the other characters' posts.
 for (const postId of ['ai-post-nova', 'ai-post-fern']) {
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM likes WHERE post_id=?').get(postId).n, 2);

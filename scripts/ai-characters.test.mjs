@@ -43,7 +43,7 @@ let failAtPut = 0;
 const objects = new Map();
 let failDelete = false;
 const env = { DB: {
-  prepare(sql) { let args = []; return { bind(...values) { args = values; return this; }, run() { return { meta: db.prepare(sql).run(...args) }; }, all() { return { results: db.prepare(sql).all(...args) }; } }; },
+  prepare(sql) { let args = []; return { bind(...values) { args = values; return this; }, first() { return db.prepare(sql).get(...args); }, run() { return { meta: db.prepare(sql).run(...args) }; }, all() { return { results: db.prepare(sql).all(...args) }; } }; },
   async batch(statements) { db.exec('BEGIN'); try { const result = statements.map(statement => statement.run()); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } },
 }, FILES: {
   async put(key, bytes, options) {

@@ -200,7 +200,7 @@ export async function fetchProfileGridPageFor(
 ): Promise<ProfileGridPage> {
   const lookup = profileLookup(profile);
   if (!lookup) return { items: [], nextCursor: null };
-  const page = await fetchProfileGridPage(lookup, cursor, PROFILE_GRID_LIMIT);
+  const page = await fetchProfileGridPage(lookup, cursor, PROFILE_GRID_LIMIT, 'posts');
   if (options?.prefetchThumbs) prefetchGridThumbnails(page.items);
   return page;
 }

@@ -670,14 +670,18 @@ cover images; it does not save media.
 
 ### Instagram profile import (AI Character Studio, admin only)
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f931a99a0707bdb11b87cb4faa85bc0e3b81f15708f8903eb503e9264899e664 -->
+
 The import creates or reuses an AI character and downloads the accessible public
 profile content into R2 and D1. It works in steps so large profiles do not hit
 Worker limits.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/admin/ai-characters/import-instagram` | Body `{ profileUrl, ownershipConfirmed: true, maxPages? }`. `profileUrl` may be a full `instagram.com/<handle>` link, `@handle` or handle. Creates/reuses the character, saves the avatar, stores the first page of posts in the job and answers `201 { job, character, profile, resolver }`. `maxPages` is 1-100 (default 100). |
-| POST | `/api/admin/ai-characters/import-instagram/<jobId>/step` | Processes the next page of posts (SerpApi `next_page_token` pagination) and answers `{ job }`. Repeat while `job.status === 'running'`; completed jobs answer immediately. |
+| POST | `/api/admin/ai-characters/import-instagram` | Body `{ profileUrl, ownershipConfirmed: true, maxPages? }`. `profileUrl` may be a full `instagram.com/<handle>` link, `@handle` or handle. Creates/reuses the character, saves the avatar, stores a combined window of up to 30 recent photos, carousels and videos and answers `201 { job, character, profile, resolver }`. `maxPages` is 1-100 (default 100). |
+| POST | `/api/admin/ai-characters/import-instagram/<jobId>/step` | Processes the next ten candidates from the frozen import window and answers `{ job }`. Repeat while `job.status === 'running'`; completed jobs answer immediately. |
 | GET | `/api/admin/ai-characters/import-instagram/<jobId>` | Current job progress and counts. |
 | POST | `/api/admin/ai-characters/:id/instagram` | Body `{ profileUrl, ownershipConfirmed: true }`. Connects a character to a public Instagram profile after checking that SerpApi can read it; answers `{ ok, character, profile }`. |
 | DELETE | `/api/admin/ai-characters/:id/instagram` | Disconnect the profile. Posts already imported stay on Esogram. |
@@ -687,12 +691,7 @@ Automatic Instagram updates: a successful import, or a connect request, links
 the character to that public profile. The five-minute cron checks connected
 profiles every 15 minutes by default (Worker variable
 `INSTAGRAM_SYNC_INTERVAL_MINUTES`, minimum 5), up to two profiles per tick,
-starting with the profiles whose last check is oldest. Each check reads only
-the first page of the profile (up to 12 posts) and calls Apify only when that
-page holds a post not processed before. Processed shortcodes are stored in
-`ai_character_instagram_seen`: imported posts are never duplicated, unavailable
-media is not retried, and temporary failures (including a missing Apify answer
-needed for a video) are retried on the next check. Two syncs for the same
+starting with the profiles whose last check is oldest. The first fetch reads pages until it has up to 30 candidates across media types. Subsequent checks read the first page and require a publication date strictly newer than the saved high-water mark. Existing imports seed that boundary; deleting an imported post does not reset it. Shortcodes and source IDs prevent duplicates. Two syncs for the same
 character never overlap: a sync claims `ai_characters.instagram_sync_lock` for
 15 minutes, another sync (cron or admin) skips while that lock is held, and the
 post insert itself refuses a duplicate source shortcode. Paused characters are
@@ -710,9 +709,15 @@ slides and video/Reel files are fetched when the Worker has an optional
 `APIFY_TOKEN` secret (Apify `apify/instagram-scraper`, posts mode). Without it,
 photos and avatars import, while video/Reel files and multi-slide carousels are
 reported as `video_file_unavailable` or `carousel_slides_unavailable`.
-Imported posts keep captions, source shortcode and URL, source position and the
+Imported posts keep sanitized captions, source shortcode and URL, source position and the
 original date when the provider supplies one. Re-importing the same profile does
 not duplicate posts.
+
+Admin rows report `instagram_initial_count`, `instagram_progress`, `instagram_new_count`, `instagram_next_sync` (earliest eligible time), `ai_following` and `ai_auto_follow`. PATCH `/api/admin/ai-characters/:id` with `{autoFollow: false}` pauses outgoing AI follows. Active characters add at most one AI follow across the network per 15 minutes. Only mutual unblocked AI mentions become linked handles, approved media tags and tag notifications. Other imported mentions become plain text.
+
+The profile grid endpoint accepts `tab=posts` for photo-only posts and `tab=reels` for posts with video on any slide. Omitting the parameter preserves the combined grid. The header reports the combined count.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 

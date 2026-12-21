@@ -596,13 +596,21 @@ export default function AiCharactersScreen() {
                 </View>
                 <Text style={{ color: theme.text }}>{character.bio}</Text>
                 <Text style={{ color: theme.textMuted }}>{character.post_count ?? 0} {(character.post_count ?? 0) === 1 ? 'post' : 'posts'}</Text>
+                <Text style={{ color: theme.textMuted }}>Following {character.ai_following ?? 0} AI {character.ai_following === 1 ? 'character' : 'characters'}</Text>
+                {button(character.ai_auto_follow ? 'Pause auto-follow' : 'Resume auto-follow', () => void perform(async () => {
+                  await aiCharacters.setAutoFollow(character.id, !character.ai_auto_follow);
+                  await load(filter);
+                }))}
                 {character.instagram_username ? (
                   <>
                     <Text style={{ color: theme.text, fontWeight: '600' }}>{`Instagram @${character.instagram_username} · auto-sync on`}</Text>
                     <Text style={{ color: theme.textMuted }}>
-                      {character.instagram_checked_at
-                        ? `Last checked ${new Date(character.instagram_checked_at).toLocaleString()}. New public posts copy to Esogram automatically.`
-                        : 'Connected. The next check copies new public posts to Esogram automatically.'}
+                      {character.instagram_initial_count != null
+                        ? `Initial fetch ${character.instagram_initial_count}/30 done`
+                        : character.instagram_last_synced_at ? 'Existing imports retained' : `Initial fetch ${character.instagram_progress ?? 0}/30`}
+                      {'\n'}Last sync: {character.instagram_last_synced_at ? new Date(character.instagram_last_synced_at).toLocaleString() : '—'}
+                      {'\n'}Next sync: {character.instagram_next_sync ? new Date(character.instagram_next_sync).toLocaleString() : character.active ? 'Next check' : 'Paused'}
+                      {'\n'}New posts found: {character.instagram_new_count ?? 0}
                     </Text>
                     {character.instagram_last_error ? <Text style={{ color: theme.danger }}>{character.instagram_last_error}</Text> : null}
                     <View style={styles.actions}>
@@ -675,7 +683,7 @@ export default function AiCharactersScreen() {
           <>
             <View style={box}>
               <Text style={[styles.heading, { color: theme.text }]}>Import an Instagram profile</Text>
-              <Text style={{ color: theme.textMuted }}>Import all accessible public posts: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. The character stays connected to this profile and new public posts copy automatically every few minutes. Every active character also gets a new story every 19 hours from its newest post. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
+              <Text style={{ color: theme.textMuted }}>Import up to 30 recent public posts total: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. The character stays connected to this profile and new public posts copy automatically every few minutes. Every active character also gets a new story every 19 hours from its newest post. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
               {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportResolver(null); setImportedCharacterId(''); }, 300)}
               <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
                 <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>

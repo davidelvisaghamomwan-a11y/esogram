@@ -513,7 +513,7 @@ export function reelFromPostRow(row: PostRow): Reel {
 
 /** A profile post page can contain video posts that are outside the main feed page. */
 export function reelFromFeedPost(post: FeedPost): Reel | null {
-  const media = post.media[0];
+  const media = post.media.find((slide) => slide.type === 'video');
   if (media?.type !== 'video') return null;
   const uri = (source: MediaSource | undefined) =>
     typeof source === 'string' ? source : typeof source === 'object' && source !== null ? source.uri : undefined;

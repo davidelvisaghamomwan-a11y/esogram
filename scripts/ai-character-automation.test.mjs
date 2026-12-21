@@ -36,6 +36,7 @@ for (const column of ['instagram_username', 'instagram_checked_at', 'instagram_l
 const db = new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
 db.exec(`
+  CREATE TABLE user_blocks (blocker_id TEXT, blocked_id TEXT);
   ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user';
   ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0;
@@ -365,6 +366,40 @@ try {
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_posts WHERE character_id='routechar'").get().n, 2, 'disconnect keeps imported posts');
   const syncWithoutLink = await call('POST', 'admin/ai-characters/routechar/instagram/sync');
   assert.equal(syncWithoutLink.status, 409);
+
+  serpPosts = Array.from({ length: 45 }, (_, i) => ({
+    ...serpPhoto, id: String(i), shortcode: 'SET' + i, taken_at: at(i),
+    ...(i % 2 ? { is_video: true, product_type: 'clips', video_url: 'https://cdn.test/video-test.mp4' } : {}),
+  }));
+  const start = await call('POST', 'admin/ai-characters/import-instagram', { profileUrl: '@sample_ai', ownershipConfirmed: true });
+  assert.equal((await call('POST', 'admin/ai-characters/import-instagram', { profileUrl: '@sample_ai', ownershipConfirmed: true })).status, 409);
+  assert.equal((await call('POST', 'admin/ai-characters/' + start.character.id + '/instagram/sync')).status, 409);
+  let job = start.job;
+  for (let i = 0; job.status === 'running' && i < 5; i++) {
+    job = (await call('POST', 'admin/ai-characters/import-instagram/' + job.id + '/step')).job;
+  }
+  assert.equal(job.imported, 30);
+  assert.equal(job.reels, 15);
+  assert.equal(job.photos, 15);
+  const author = start.character.id;
+  const report = () => db.prepare('SELECT instagram_initial_count,instagram_watermark,instagram_new_count FROM ai_characters WHERE id=?').get(author);
+  assert.equal(report().instagram_watermark, at(44));
+  assert.equal(db.prepare('SELECT MIN(published_at) AS oldest FROM ai_character_posts WHERE character_id=?').get(author).oldest, at(15));
+  db.prepare('INSERT INTO follows VALUES (?,?,?), (?,?,?)').run(author, 'linked', NOW, 'linked', author, NOW);
+  const sync = () => call('POST', 'admin/ai-characters/' + author + '/instagram/sync');
+  const fresh = { ...serpPhoto, id: 'fresh', shortcode: 'FRESH', taken_at: at(46), media_captions: ['Hello @studio_one @plainchar @outsider'] };
+  serpPosts = [fresh, { ...fresh, shortcode: 'DUP' }, serpPosts[1]];
+  assert.equal((await sync()).imported, 1);
+  assert.equal(report().instagram_initial_count, 30);
+  console.log('Import', JSON.stringify({ photos: job.photos, reels: job.reels, ...report() }));
+  const tagged = db.prepare("SELECT p.body, t.status, n.type FROM ai_character_posts p JOIN post_tags t ON t.post_id=p.id JOIN notifications n ON n.post_id=p.id AND n.user_id=t.user_id WHERE t.user_id='linked' AND p.character_id=?").all(author);
+  assert.deepEqual(tagged.map(row => ({ ...row })), [{ body: 'Hello @linked plainchar outsider', status: 'approved', type: 'tag' }]);
+  db.prepare('INSERT INTO user_blocks VALUES (?,?)').run('linked', author);
+  serpPosts = [{ ...fresh, shortcode: 'BLOCK', id: 'blocked', taken_at: at(47) }];
+  assert.equal((await sync()).imported, 1);
+  assert.equal(db.prepare("SELECT body FROM ai_character_posts WHERE source_shortcode='BLOCK'").get().body, 'Hello studio_one plainchar outsider');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM post_tags WHERE tagged_by=?').get(author).n, 1);
+  console.log('Tags', JSON.stringify(tagged[0]), 'Non-mutual and blocked mentions stripped; previous tag retained.');
 
   console.log('Instagram auto-sync, connect routes and 19-hour character story checks passed');
 } finally {

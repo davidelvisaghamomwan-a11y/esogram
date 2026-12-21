@@ -2578,19 +2578,24 @@ async function getUserPosts(request, env, params) {
       : null;
     if (!following) return json({ items: [], nextCursor: null });
   }
-  const gridColumns = 'p.id, p.media_type, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at';
+  // A video on any slide puts the entire post in Reels. Filter before
+  // applying the cursor limit so photo pages cannot be starved by videos.
+  const video = "(p.media_type='video' OR EXISTS (SELECT 1 FROM post_media m WHERE m.post_id=p.id AND m.media_type='video'))";
+  const tab = url.searchParams.get('tab');
+  const filter = tab === 'reels' ? ` AND ${video}` : tab === 'posts' ? ` AND p.media_type='image' AND NOT ${video}` : '';
+  const gridColumns = `p.id, CASE WHEN ${video} THEN 'video' ELSE p.media_type END AS media_type, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at`;
   // (created_at DESC, id DESC) matches idx_posts_user_created_id and keeps
   // two posts with one timestamp from being skipped between pages.
   const rows = cursor?.createdAt && cursor?.id
     ? await all(
         env,
-        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ? AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ?${filter} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
         ...visiblePostParams(viewerId), row.id,
         cursor.createdAt, cursor.createdAt, cursor.id, limit + 1
       )
     : await all(
         env,
-        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ?${filter} ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
         ...visiblePostParams(viewerId), row.id, limit + 1
       );
   const hasMore = rows.length > limit;

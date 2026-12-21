@@ -7,6 +7,7 @@ export const AI_CHARACTER_SCHEMA = [
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
     instagram_username TEXT, instagram_connected_at TEXT, instagram_checked_at TEXT, instagram_last_synced_at TEXT,
     instagram_last_error TEXT, instagram_auto_sync INTEGER NOT NULL DEFAULT 1, story_post_id TEXT,
+    ai_auto_follow INTEGER NOT NULL DEFAULT 1, instagram_watermark TEXT, instagram_initial_count INTEGER, instagram_new_count INTEGER NOT NULL DEFAULT 0,
     instagram_sync_lock TEXT, instagram_sync_lock_until TEXT,
     instagram_highlights_checked_at TEXT, instagram_highlights_next_at TEXT, instagram_highlights_last_status TEXT,
     instagram_highlights_last_error TEXT, instagram_highlights_last_new INTEGER NOT NULL DEFAULT 0,
@@ -271,6 +272,49 @@ function allPostMediaKeys(post) {
 }
 
 /** Publish each due item in a single D1 transaction; repeated cron runs are safe. */
+// Resolve captions only against character identities. Preserve an existing
+// tag on edits even if its original relationship has since ended.
+async function characterTags(env, author, postId, text, timestamp, imported = false) {
+  if (!text?.includes('@')) return { caption: text, statements: [] };
+  const { results } = await env.DB.prepare(
+    'SELECT id, handle, instagram_username FROM ai_characters WHERE id<>?'
+  ).bind(author).all();
+  const targets = new Map();
+  const eligible = await env.DB.prepare(`SELECT c.id FROM ai_characters c
+    WHERE EXISTS (SELECT 1 FROM post_tags t WHERE t.post_id=? AND t.user_id=c.id)
+    OR (EXISTS (SELECT 1 FROM follows WHERE follower_id=? AND following_id=c.id)
+      AND EXISTS (SELECT 1 FROM follows WHERE following_id=? AND follower_id=c.id)
+      AND NOT EXISTS (SELECT 1 FROM user_blocks WHERE (blocker_id=? AND blocked_id=c.id) OR (blocked_id=? AND blocker_id=c.id)))`)
+    .bind(postId, author, author, author, author).all();
+  const allowed = new Set(eligible.results.map((c) => c.id));
+  const caption = text.replace(/@([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*)/g, (_, name) => {
+    const key = name.toLowerCase();
+    const matches = imported ? results.filter((c) => c.instagram_username?.toLowerCase() === key) : [];
+    const target = matches.length ? (matches.length === 1 ? matches[0] : null)
+      : results.find((c) => c.handle.toLowerCase() === key);
+    if (!target || !allowed.has(target.id) || (targets.size >= 20 && !targets.has(target.id))) return name;
+    targets.set(target.id, target);
+    return '@' + target.handle;
+  });
+  const statements = [];
+  for (const [i, target] of [...targets.values()].entries()) {
+    const tagId = crypto.randomUUID();
+    statements.push(
+      env.DB.prepare(`INSERT OR IGNORE INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at)
+        SELECT ?,id,?,user_id,?,?,'approved',? FROM posts WHERE id=? AND user_id=?
+          AND EXISTS (SELECT 1 FROM follows WHERE follower_id=? AND following_id=?)
+          AND EXISTS (SELECT 1 FROM follows WHERE follower_id=? AND following_id=?)
+          AND NOT EXISTS (SELECT 1 FROM user_blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?))`)
+        .bind(tagId, target.id, 0.2 + i % 4 * 0.2, 0.25 + Math.floor(i / 4) * 0.12, timestamp, postId, author,
+          author, target.id, target.id, author, author, target.id, target.id, author),
+      env.DB.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at)
+        SELECT ?,user_id,tagged_by,'tag',post_id,? FROM post_tags WHERE id=?`)
+        .bind(crypto.randomUUID(), timestamp, tagId)
+    );
+  }
+  return { caption, statements };
+}
+
 export async function publishDueAiCharacterPosts(env, timestamp = new Date().toISOString(), generateText) {
   const due = await env.DB.prepare(`SELECT s.id, s.character_id, s.body, s.media_key, s.media_type FROM ai_character_scheduled_posts s
     JOIN ai_characters c ON c.id=s.character_id AND c.active=1
@@ -280,11 +324,12 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
   for (const post of due.results ?? []) {
     const { id } = post;
     try {
+      const tags = await characterTags(env, post.character_id, id, post.body, timestamp);
       const [published] = await env.DB.batch([
         env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys, media_metadata)
           SELECT s.id, s.character_id, ?, s.media_key, s.media_keys, s.media_type, ?, s.poster_key, s.thumb_key, s.preview_key, s.low_key, s.thumb_keys, s.preview_keys, s.media_metadata
           FROM ai_character_scheduled_posts s JOIN ai_characters c ON c.id=s.character_id AND c.active=1
-          WHERE s.id=? AND s.status='pending' AND s.scheduled_at<=?`).bind(boundGeneratedCaption(post.body ?? ''), timestamp, id, timestamp),
+          WHERE s.id=? AND s.status='pending' AND s.scheduled_at<=?`).bind(boundGeneratedCaption(tags.caption ?? ''), timestamp, id, timestamp),
         env.DB.prepare(`INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, media_type, caption, created_at, hide_from_feed, audio_track_id, audio_title, audio_artist, music_volume)
           SELECT p.id, p.character_id, COALESCE(p.media_key, ''), p.poster_key, p.thumb_key, p.preview_key, p.low_key,
             CASE WHEN COALESCE(p.media_key, '')='' THEN 'text' ELSE p.media_type END,
@@ -296,6 +341,7 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
         env.DB.prepare(`DELETE FROM ai_character_scheduled_posts WHERE id=? AND status='pending' AND scheduled_at<=?
           AND EXISTS (SELECT 1 FROM ai_characters c WHERE c.id=ai_character_scheduled_posts.character_id AND c.active=1)
           AND EXISTS (SELECT 1 FROM ai_character_posts p WHERE p.id=ai_character_scheduled_posts.id)`).bind(id, timestamp),
+        ...tags.statements,
       ]);
       if (Number(published?.meta?.changes ?? 0) > 0) publishedPosts.push(post);
     } catch (error) {
@@ -343,7 +389,12 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
   try {
     const result = await env.DB.prepare(`INSERT OR IGNORE INTO follows (follower_id, following_id, created_at)
       SELECT a.id, b.id, ? FROM ai_characters a JOIN ai_characters b ON b.id != a.id
-      WHERE a.active=1 AND b.active=1`).bind(timestamp).run();
+      WHERE a.active=1 AND b.active=1 AND a.ai_auto_follow=1
+        AND NOT EXISTS (SELECT 1 FROM follows WHERE follower_id=a.id AND following_id=b.id)
+        AND NOT EXISTS (SELECT 1 FROM user_blocks WHERE (blocker_id=a.id AND blocked_id=b.id) OR (blocker_id=b.id AND blocked_id=a.id))
+        AND NOT EXISTS (SELECT 1 FROM follows f JOIN ai_characters x ON x.id=f.follower_id
+          JOIN ai_characters y ON y.id=f.following_id WHERE f.created_at>?)
+      ORDER BY random() LIMIT 1`).bind(timestamp, new Date(Date.parse(timestamp)-15*60000).toISOString()).run();
     addChanges(result, 'follows');
   } catch { /* Social activity is best effort. */ }
 
@@ -664,7 +715,7 @@ function instagramCaption(raw) {
   return '';
 }
 function normalizeInstagramPost(serp, apify, position) {
-  const shortcode = String(apify?.shortCode ?? apify?.shortcode ?? serp?.shortcode ?? '').trim();
+  const shortcode = String(apify?.shortCode ?? apify?.shortcode ?? serp?.shortcode ?? serp?.shortCode ?? serp?.id ?? '').trim();
   const caption = instagramCaption(apify) || instagramCaption(serp);
   const type = String(apify?.type ?? '').toLowerCase();
   const productType = String(apify?.productType ?? apify?.product_type ?? serp?.product_type ?? '').toLowerCase();
@@ -690,7 +741,7 @@ function normalizeInstagramPost(serp, apify, position) {
   const isReel = productType === 'clips' || productType === 'reel' || /\/reels?\//i.test(String(apify?.url ?? ''));
   const isVideo = Boolean(serp?.is_video || type === 'video' || videoUrls.length || isReel);
   const isCarousel = !isVideo && (productType === 'carousel_container' || productType === 'sidecar' || type === 'sidecar' || children.length > 0 || images.length > 1);
-  const publishedAt = [apify?.timestamp, serp?.taken_at, serp?.timestamp].find((value) => typeof value === 'string' && Number.isFinite(Date.parse(value))) || null;
+  const publishedAt = sourceDate(apify?.timestamp, serp?.taken_at, serp?.timestamp);
   const imageOrder = isCarousel ? images : displayCandidates;
   const seconds = Number(apify?.videoDuration ?? serp?.video_duration);
   const durationMs = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : null;
@@ -719,6 +770,7 @@ async function importInstagramPost(env, character, post, timestamp) {
   const cleanup = async () => { await Promise.all(stored.map((key) => env.FILES.delete(key).catch(() => {}))); };
   const insert = async (keys, isVideo, posterKey) => {
     const postId = crypto.randomUUID();
+    const tags = await characterTags(env, character.id, postId, post.caption, timestamp, true);
     const createdAt = post.publishedAt || new Date(Date.parse(timestamp) - Math.max(0, Number(post.position) || 0) * 1000).toISOString();
     // The duplicate check is inside the INSERT, so two callers that race cannot
     // both add the same source post. One gets the row; the other gets null.
@@ -726,14 +778,15 @@ async function importInstagramPost(env, character, post, timestamp) {
       env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, media_metadata, source, source_post_id, source_shortcode, source_url, source_position, published_at)
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'instagram', ?, ?, ?, ?, ?
         WHERE NOT EXISTS (SELECT 1 FROM ai_character_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?))`).bind(
-        postId, character.id, boundGeneratedCaption(post.caption || '') || '', keys[0], JSON.stringify(keys), isVideo ? 'video' : 'image', createdAt,
+        postId, character.id, boundGeneratedCaption(tags.caption || '') || '', keys[0], JSON.stringify(keys), isVideo ? 'video' : 'image', createdAt,
         posterKey ?? null, isVideo && post.durationMs ? JSON.stringify({ duration_ms: post.durationMs }) : null, post.sourcePostId, post.shortcode, post.url, Number(post.position) || 0, post.publishedAt,
         character.id, post.sourcePostId, shortcode),
       env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
         SELECT ?, ?, ?, ?, ?, ?, ?, 0
         WHERE EXISTS (SELECT 1 FROM ai_character_posts WHERE id=?)
           AND EXISTS (SELECT 1 FROM ai_characters WHERE id=? AND active=1)`).bind(
-        postId, character.id, keys[0], posterKey ?? null, isVideo ? 'video' : 'image', boundGeneratedCaption(post.caption || '') || null, createdAt, postId, character.id),
+        postId, character.id, keys[0], posterKey ?? null, isVideo ? 'video' : 'image', boundGeneratedCaption(tags.caption || '') || null, createdAt, postId, character.id),
+      ...tags.statements,
     ]);
     return changes(results?.[0]) > 0 ? postId : null;
   };
@@ -806,11 +859,66 @@ async function importInstagramPost(env, character, post, timestamp) {
   }
 }
 
-/**
- * Import new public posts for one connected character. Only the first page of
- * the profile is checked, and Apify is called only when that page holds a post
- * that was not processed before. Media is copied into R2; nothing is generated.
- */
+const INITIAL_LIMIT = 30;
+
+function syncMinutes(env) {
+  const value = Number(env.INSTAGRAM_SYNC_INTERVAL_MINUTES);
+  return Number.isFinite(value) && value >= 5 ? value : INSTAGRAM_SYNC_INTERVAL_MINUTES;
+}
+
+function sourceDate(...values) {
+  for (const value of values) {
+    if (!value) continue;
+    const n = Number(value);
+    const ms = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(value);
+    if (Number.isFinite(new Date(ms).getTime())) return new Date(ms).toISOString();
+  }
+  return null;
+}
+
+async function instagramBoundary(env, id) {
+  const state = await env.DB.prepare(`SELECT instagram_watermark, instagram_last_synced_at,
+    (SELECT MAX(COALESCE(published_at,created_at)) FROM ai_character_posts
+      WHERE character_id=c.id AND source='instagram') AS latest
+    FROM ai_characters c WHERE id=?`).bind(id).first();
+  return sourceDate(state.instagram_watermark, state.latest, state.instagram_last_synced_at);
+}
+
+// Freeze a single combined window before downloading any files. Provider
+// order breaks ties and supplies the recommendation order for undated rows.
+async function instagramWindow(env, username, first, boundary, maxPages, HttpError) {
+  const rows = new Map();
+  const tokens = new Set();
+  let page = first;
+  let pages = 0;
+  do {
+    pages++;
+    for (const raw of page.posts) {
+      const key = String(raw.shortcode ?? raw.shortCode ?? raw.id ?? '').trim();
+      if (key && !rows.has(key)) rows.set(key, raw);
+    }
+    if (boundary || rows.size >= INITIAL_LIMIT || !page.next || !page.posts.length ||
+        tokens.has(page.next) || pages >= maxPages) break;
+    tokens.add(page.next);
+    page = await serpApiPage(env, username, page.next, HttpError);
+  } while (true);
+  const date = (raw) => sourceDate(raw.taken_at, raw.timestamp) || '';
+  const posts = [...rows.values()].sort((a,b) => date(b).localeCompare(date(a)))
+    .slice(0, INITIAL_LIMIT);
+  return { posts, pages };
+}
+
+async function finishInstagramSync(env, id, username, boundary, imported, timestamp) {
+  const latest = await env.DB.prepare(`SELECT MAX(COALESCE(published_at,created_at)) AS latest
+    FROM ai_character_posts WHERE character_id=? AND source='instagram'`).bind(id).first();
+  const watermark = sourceDate(latest.latest) || boundary || timestamp;
+  await env.DB.prepare(`UPDATE ai_characters SET instagram_checked_at=?, instagram_last_synced_at=?,
+    instagram_last_error=NULL, instagram_new_count=?, instagram_initial_count=COALESCE(instagram_initial_count,?),
+    instagram_watermark=MAX(COALESCE(instagram_watermark,''),?,?)
+    WHERE id=? AND instagram_username=?`).bind(timestamp,timestamp,imported,boundary ? null : imported,
+      boundary || '',watermark,id,username).run();
+}
+
 export async function syncConnectedAiCharacterInstagram(env, character, timestamp = new Date().toISOString(), HttpError = InstagramImportError) {
   const username = String(character?.instagram_username ?? '').trim().toLowerCase();
   if (!username) throw new HttpError(409, 'character_conflict', 'Connect this character to an Instagram profile first.');
@@ -823,23 +931,28 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
   const lockBase = Number.isFinite(Date.parse(timestamp)) ? Date.parse(timestamp) : Date.now();
   const lockUntil = new Date(lockBase + AI_INSTAGRAM_SYNC_LOCK_MS).toISOString();
   const claim = await env.DB.prepare(`UPDATE ai_characters SET instagram_sync_lock=?, instagram_sync_lock_until=?
-    WHERE id=? AND (instagram_sync_lock_until IS NULL OR instagram_sync_lock_until <= ?)`)
-    .bind(lockToken, lockUntil, character.id, timestamp).run();
+    WHERE id=? AND NOT EXISTS (SELECT 1 FROM ai_character_import_jobs j WHERE j.character_id=ai_characters.id
+      AND j.status='running' AND datetime(j.updated_at)>datetime(?, '-15 minutes'))
+    AND (instagram_sync_lock_until IS NULL OR instagram_sync_lock_until <= ?)`)
+    .bind(lockToken, lockUntil, character.id, timestamp, timestamp).run();
   if (changes(claim) === 0) return { ...summary, alreadyRunning: true };
   try {
     const first = await serpApiPage(env, username, null, HttpError);
+    const boundary = await instagramBoundary(env, character.id);
+    const window = await instagramWindow(env, username, first, boundary, 30, HttpError);
     const prior = await socialAll(env, `SELECT shortcode FROM ai_character_instagram_seen WHERE character_id=? AND status IN ('imported','unavailable')
       UNION SELECT source_post_id AS shortcode FROM ai_character_posts WHERE character_id=? AND source='instagram' AND source_post_id IS NOT NULL
       UNION SELECT source_shortcode AS shortcode FROM ai_character_posts WHERE character_id=? AND source='instagram' AND source_shortcode IS NOT NULL`, character.id, character.id, character.id);
     const seen = new Set(prior.map((row) => String(row.shortcode)));
     const fresh = [];
     const queued = new Set();
-    for (const raw of first.posts) {
-      const shortcode = String(raw?.shortcode ?? raw?.shortCode ?? '').trim();
+    for (const raw of window.posts) {
+      const date = sourceDate(raw.taken_at, raw.timestamp);
+      if (boundary && date && date <= boundary) continue;
+      const shortcode = String(raw?.shortcode ?? raw?.shortCode ?? raw?.id ?? '').trim();
       if (!shortcode || seen.has(shortcode) || queued.has(shortcode)) continue;
       queued.add(shortcode);
       fresh.push(raw);
-      if (fresh.length >= 12) break;
     }
     const apifyByShortcode = new Map();
     let apifyFailed = false;
@@ -860,10 +973,11 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
       'INSERT OR REPLACE INTO ai_character_instagram_seen (character_id, shortcode, status, created_at) VALUES (?, ?, ?, ?)',
       character.id, shortcode, status, timestamp);
     for (const [index, raw] of fresh.entries()) {
-      const shortcode = String(raw?.shortcode ?? raw?.shortCode ?? '').trim();
+      const shortcode = String(raw?.shortcode ?? raw?.shortCode ?? raw?.id ?? '').trim();
       let outcome;
       try {
         const normalized = normalizeInstagramPost(raw, apifyByShortcode.get(shortcode), index);
+        if (boundary && (!normalized.publishedAt || normalized.publishedAt <= boundary)) continue;
         outcome = await importInstagramPost(env, character, normalized, timestamp);
       } catch {
         outcome = { status: 'failed', shortcode };
@@ -882,8 +996,7 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
         summary.failed += 1;
       }
     }
-    await socialTryRun(env, 'UPDATE ai_characters SET instagram_checked_at=?, instagram_last_synced_at=?, instagram_last_error=NULL WHERE id=? AND instagram_username=?',
-      timestamp, timestamp, character.id, username);
+    await finishInstagramSync(env, character.id, username, boundary, summary.imported, timestamp);
     return summary;
   } catch (error) {
     const message = String(error?.message ?? error).slice(0, 300);
@@ -903,7 +1016,7 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
  * list of characters spreads its provider calls.
  */
 export async function syncConnectedAiCharacters(env, timestamp = new Date().toISOString(), HttpError = InstagramImportError, options = {}) {
-  const configured = Number(options.intervalMinutes ?? env?.INSTAGRAM_SYNC_INTERVAL_MINUTES ?? INSTAGRAM_SYNC_INTERVAL_MINUTES);
+  const configured = Number(options.intervalMinutes ?? syncMinutes(env));
   const intervalMinutes = Number.isFinite(configured) && configured >= 5 ? configured : INSTAGRAM_SYNC_INTERVAL_MINUTES;
   const cutoff = new Date(Date.parse(timestamp) - intervalMinutes * 60 * 1000).toISOString();
   const limit = Math.max(1, Math.min(5, Math.floor(Number(options.limit ?? 2)) || 2));
@@ -1022,6 +1135,10 @@ export async function ensureAiCharacterPhotoColumns(env, knownColumns = new Map(
     'ALTER TABLE ai_characters ADD COLUMN instagram_last_error TEXT',
     'ALTER TABLE ai_characters ADD COLUMN instagram_auto_sync INTEGER NOT NULL DEFAULT 1',
     'ALTER TABLE ai_characters ADD COLUMN story_post_id TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN ai_auto_follow INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_watermark TEXT',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_initial_count INTEGER',
+    'ALTER TABLE ai_characters ADD COLUMN instagram_new_count INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE ai_characters ADD COLUMN instagram_sync_lock TEXT',
     'ALTER TABLE ai_characters ADD COLUMN instagram_sync_lock_until TEXT',
     'ALTER TABLE ai_characters ADD COLUMN instagram_highlights_checked_at TEXT',
@@ -1515,10 +1632,14 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           caption, when, params.id);
         if (!changed(result)) throw conflict('This post has already published or was cancelled.');
       } else {
+        const owner = await one(env, 'SELECT character_id FROM ai_character_posts WHERE id=?', params.id);
+        if (!owner) throw missing();
+        const tags = await characterTags(env, owner.character_id, params.id, caption, now());
         const [result] = await env.DB.batch([
-          env.DB.prepare('UPDATE ai_character_posts SET body=? WHERE id=?').bind(caption, params.id),
+          env.DB.prepare('UPDATE ai_character_posts SET body=? WHERE id=?').bind(tags.caption, params.id),
           env.DB.prepare(`UPDATE posts SET caption=? WHERE id=? AND EXISTS
-            (SELECT 1 FROM ai_character_posts p WHERE p.id=posts.id AND p.character_id=posts.user_id)`).bind(caption || null, params.id),
+            (SELECT 1 FROM ai_character_posts p WHERE p.id=posts.id AND p.character_id=posts.user_id)`).bind(tags.caption || null, params.id),
+          ...tags.statements,
         ]);
         if (!changed(result)) throw missing();
       }
@@ -1526,6 +1647,10 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     })],
     ['GET', /^\/api\/admin\/ai-characters$/, asAdmin(async (request, env, _params, admin) => {
       const characters = await all(env, `SELECT c.id, c.handle, c.name, c.bio, c.active, c.avatar_key,
+          c.ai_auto_follow, c.instagram_initial_count, c.instagram_new_count,
+          (SELECT j.imported FROM ai_character_import_jobs j WHERE j.character_id=c.id AND j.status='running'
+            ORDER BY j.created_at DESC LIMIT 1) AS instagram_progress,
+          (SELECT count(*) FROM follows f JOIN ai_characters a ON a.id=f.following_id WHERE f.follower_id=c.id) AS ai_following,
           c.instagram_username, c.instagram_auto_sync, c.instagram_connected_at, c.instagram_checked_at, c.instagram_last_synced_at, c.instagram_last_error,
           (SELECT COUNT(*) FROM ai_character_posts p WHERE p.character_id=c.id) AS post_count
         FROM ai_characters c ORDER BY c.name, c.id`);
@@ -1533,6 +1658,11 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         characters: characters.map((character) => ({
           ...characterUrl(request, character),
           post_count: Number(character.post_count ?? 0),
+          ai_following: character.ai_following, ai_auto_follow: character.ai_auto_follow,
+          instagram_progress: character.instagram_progress,
+          instagram_initial_count: character.instagram_initial_count, instagram_new_count: character.instagram_new_count,
+          instagram_next_sync: character.instagram_checked_at && character.instagram_auto_sync && character.active
+            ? new Date(Date.parse(character.instagram_checked_at) + syncMinutes(env)*60000).toISOString() : null,
           instagram_username: character.instagram_username ?? null,
           instagram_auto_sync: Number(character.instagram_auto_sync ?? 0),
           instagram_connected_at: character.instagram_connected_at ?? null,
@@ -1685,6 +1815,11 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     }],
     ['PATCH', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
       const body = await bodyOf(request);
+      if (typeof body.autoFollow === 'boolean') {
+        const result = await run(env, 'UPDATE ai_characters SET ai_auto_follow=? WHERE id=?', Number(body.autoFollow), params.id);
+        if (!changed(result)) throw missing();
+        return json({ ok: true });
+      }
       if (body.name !== undefined && body.active === undefined) {
         const name = text(body.name, 60, 'Character name');
         const [result] = await env.DB.batch([
@@ -1720,7 +1855,9 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/posts$/, asAdmin(async (request, env, params) => {
       const { body: input, files, videos } = await inputOf(request);
       const rawBody = input.body === undefined || input.body === null ? '' : input.body;
-      const body = validatePostCaption(rawBody, HttpError);
+      const postId = id();
+      const tags = await characterTags(env, params.id, postId, validatePostCaption(rawBody, HttpError), now());
+      const body = tags.caption;
       const scheduledAt = Object.prototype.hasOwnProperty.call(input, 'scheduledAt') ? scheduledTime(input.scheduledAt) : null;
       await findCharacter(env, params.id);
       // The admin may credit a catalogue track already mixed into the video.
@@ -1728,7 +1865,6 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const title = typeof input.audioName === 'string' ? input.audioName.trim().slice(0, 160) : '';
       const artist = typeof input.audioArtist === 'string' ? input.audioArtist.trim().slice(0, 160) : '';
 
-      const postId = id();
       const namespace = scheduledAt ? 'ai-scheduled' : 'ai-character';
       const cleanupKeys = new Set();
       // Multipart uploads work as before. The fast app path uploads compressed
@@ -1851,6 +1987,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
               CASE WHEN COALESCE(p.media_key, '') = '' THEN 'text' ELSE p.media_type END,
               NULLIF(p.body, ''), p.created_at, CASE WHEN COALESCE(p.media_key, '') = '' THEN 1 ELSE 0 END, ?, ?, ?, 0
             FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`).bind(track || null, title || null, artist || null, postId),
+          ...tags.statements,
         ]);
         if (!changed(result)) throw missing();
         cleanupKeys.clear();
@@ -1939,6 +2076,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           character = { id: characterId, handle, name, bio, avatar_key: null, active: 1 };
         }
       }
+      const window = await instagramWindow(env, username, first, await instagramBoundary(env, character.id), maxPages, HttpError);
       let avatarImported = false;
       const avatar = await downloadMedia([rawProfile.serpapi_profile_pic_url, rawProfile.profile_pic_url], 'image');
       if (avatar) {
@@ -1951,18 +2089,12 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         } catch { /* The import continues; the profile reports no new avatar. */ }
       }
       await mirrorUser(env, character);
-      // An import connects the character to the same public profile, so the
-      // five-minute cron keeps importing new posts on Esogram automatically.
-      await run(env, `UPDATE ai_characters SET instagram_username=?, instagram_connected_at=COALESCE(instagram_connected_at, ?),
-        instagram_auto_sync=1, instagram_last_error=NULL WHERE id=?`, username, now(), character.id);
-      // A newly imported/activated character fetches its Instagram Highlights at once.
-      await syncAiCharacterHighlights(env, { ...character, active: Number(character.active ?? 1), instagram_username: username }, now(), HttpError).catch(() => {});
       const jobId = id();
       let apifyKey = null;
       let resolverError = null;
       if (String(env.APIFY_TOKEN ?? '').trim()) {
         try {
-          const items = await apifyPosts(env, username);
+          const items = await apifyPosts(env, username, INITIAL_LIMIT);
           if (items?.length) {
             apifyKey = `ai-character-import/${jobId}/apify.json`;
             await env.FILES.put(apifyKey, JSON.stringify(items), { httpMetadata: { contentType: 'application/json' } });
@@ -1972,12 +2104,26 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         }
       }
       const timestamp = now();
-      await run(env, `INSERT INTO ai_character_import_jobs
+      const boundary = await instagramBoundary(env, character.id);
+      const created = await run(env, `INSERT INTO ai_character_import_jobs
         (id, character_id, username, status, next_page_token, pending_json, profile_json, apify_key, page, avatar_imported,
           seen, imported, photos, videos, reels, carousels, skipped, failed, unavailable_json, resolver_error, last_error, created_at, updated_at, max_pages)
-        VALUES (?, ?, ?, 'running', ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, 0, 0, 0, 0, '[]', ?, NULL, ?, ?, ?)`,
-      jobId, character.id, username, first.next || null, JSON.stringify(first.posts), JSON.stringify(summary), apifyKey,
-      avatarImported ? 1 : 0, resolverError, timestamp, timestamp, maxPages);
+        SELECT ?, ?, ?, 'running', ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, 0, 0, 0, 0, '[]', ?, NULL, ?, ?, ?
+        FROM ai_characters c WHERE c.id=? AND (c.instagram_sync_lock_until IS NULL OR c.instagram_sync_lock_until<=?)
+          AND NOT EXISTS (SELECT 1 FROM ai_character_import_jobs j WHERE j.character_id=c.id
+            AND j.status='running' AND datetime(j.updated_at)>datetime(?, '-15 minutes'))`,
+      jobId, character.id, username, null, JSON.stringify(window.posts), JSON.stringify({ ...summary, boundary, pages: window.pages }), apifyKey,
+      avatarImported ? 1 : 0, resolverError, timestamp, timestamp, maxPages, character.id, timestamp, timestamp);
+      if (!changed(created)) {
+        if (apifyKey) await env.FILES.delete(apifyKey).catch(() => {});
+        throw conflict('An Instagram import is already running for this character.');
+      }
+      // An import connects the character to the same public profile, so the
+      // five-minute cron keeps importing new posts on Esogram automatically.
+      await run(env, `UPDATE ai_characters SET instagram_username=?, instagram_connected_at=COALESCE(instagram_connected_at, ?),
+        instagram_auto_sync=1, instagram_last_error=NULL WHERE id=?`, username, now(), character.id);
+      // A newly imported/activated character fetches its Instagram Highlights at once.
+      await syncAiCharacterHighlights(env, { ...character, active: Number(character.active ?? 1), instagram_username: username }, now(), HttpError).catch(() => {});
       const job = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', jobId);
       return json({ job: importJobState(job), character: characterUrl(request, character), profile: summary,
         resolver: { serpApi: true, apify: Boolean(apifyKey) } }, 201);
@@ -1996,6 +2142,11 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         await run(env, "UPDATE ai_character_import_jobs SET status='failed', last_error='character_missing', updated_at=? WHERE id=?", now(), job.id);
         const failedJob = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', job.id);
         return json({ job: importJobState(failedJob) });
+      }
+      const current = await one(env, 'SELECT instagram_username,instagram_last_synced_at FROM ai_characters WHERE id=?', job.character_id);
+      if (current.instagram_username !== job.username || current.instagram_last_synced_at > job.created_at) {
+        await run(env, "UPDATE ai_character_import_jobs SET status='failed', last_error='superseded' WHERE id=?", job.id);
+        throw conflict('This import was superseded by a newer sync or connection.');
       }
       let apifyByShortcode = new Map();
       let resolverError = job.resolver_error || null;
@@ -2016,20 +2167,18 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       let unavailable = [];
       try { const list = JSON.parse(job.unavailable_json || '[]'); if (Array.isArray(list)) unavailable = list; } catch { unavailable = []; }
       let pending = [];
-      let nextToken = String(job.next_page_token ?? '');
+      const profile = JSON.parse(job.profile_json || '{}');
+      const boundary = Object.hasOwn(profile, 'boundary') ? profile.boundary : await instagramBoundary(env, character.id);
       try { const list = JSON.parse(job.pending_json || '[]'); if (Array.isArray(list)) pending = list; } catch { pending = []; }
-      if (!pending.length && nextToken) {
-        const nextPage = await serpApiPage(env, job.username, nextToken);
-        pending = nextPage.posts;
-        nextToken = nextPage.posts.length ? nextPage.next : '';
-      }
-      for (const raw of pending) {
+      pending = pending.slice(0, Math.max(0, INITIAL_LIMIT - seen));
+      for (const raw of pending.splice(0, 10)) {
         const position = seen;
         seen += 1;
         let outcome;
         try {
-          const shortcode = String(raw?.shortcode ?? raw?.shortCode ?? '');
+          const shortcode = String(raw?.shortcode ?? raw?.shortCode ?? raw?.id ?? '');
           const normalized = normalizeInstagramPost(raw, apifyByShortcode.get(shortcode), position);
+          if (boundary && (!normalized.publishedAt || normalized.publishedAt <= boundary)) continue;
           outcome = await importInstagramPost(env, character, normalized, now());
         } catch {
           outcome = { status: 'failed', kind: 'post', reason: 'post_import_failed', shortcode: String(raw?.shortcode ?? ''), url: null };
@@ -2048,15 +2197,12 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           if (unavailable.length < 200) unavailable.push({ shortcode: outcome.shortcode, kind: outcome.kind, reason: outcome.reason, url: outcome.url });
         }
       }
-      const processedPages = Number(job.page ?? 0) + 1;
-      let lastError = null;
-      if (processedPages >= Number(job.max_pages ?? 100) && nextToken) {
-        lastError = 'page_limit_reached';
-        nextToken = '';
-      }
-      const done = !nextToken;
+      const processedPages = profile.pages ?? Number(job.page) + 1;
+      const lastError = null;
+      const done = pending.length === 0;
+      if (done) await finishInstagramSync(env, character.id, job.username, boundary, imported, now());
       await run(env, `UPDATE ai_character_import_jobs SET status=?, next_page_token=?, pending_json=?, page=?, seen=?, imported=?, photos=?, videos=?, reels=?, carousels=?, skipped=?, failed=?, unavailable_json=?, resolver_error=?, last_error=?, updated_at=? WHERE id=?`,
-        done ? 'completed' : 'running', nextToken || null, JSON.stringify(nextToken ? [] : pending), processedPages, seen, imported,
+        done ? 'completed' : 'running', null, JSON.stringify(pending), processedPages, seen, imported,
         counts.photos, counts.videos, counts.reels, counts.carousels, counts.skipped, counts.failed,
         JSON.stringify(unavailable), resolverError, lastError, now(), job.id);
       const updated = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', job.id);

@@ -1031,6 +1031,7 @@ CREATE TABLE IF NOT EXISTS ai_characters (
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
     instagram_username TEXT, instagram_connected_at TEXT, instagram_checked_at TEXT, instagram_last_synced_at TEXT,
     instagram_last_error TEXT, instagram_auto_sync INTEGER NOT NULL DEFAULT 1, story_post_id TEXT,
+    ai_auto_follow INTEGER NOT NULL DEFAULT 1, instagram_watermark TEXT, instagram_initial_count INTEGER, instagram_new_count INTEGER NOT NULL DEFAULT 0,
     instagram_sync_lock TEXT, instagram_sync_lock_until TEXT,
     instagram_highlights_checked_at TEXT, instagram_highlights_next_at TEXT, instagram_highlights_last_status TEXT,
     instagram_highlights_last_error TEXT, instagram_highlights_last_new INTEGER NOT NULL DEFAULT 0,

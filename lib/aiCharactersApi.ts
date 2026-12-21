@@ -7,6 +7,8 @@ import type { PickedMedia } from '@/lib/uploads';
 export type AiCharacter = { id: string; handle: string; name: string; bio: string; avatar_url?: string | null };
 export type ManagedAiCharacter = AiCharacter & {
   active: 0 | 1; post_count?: number;
+  ai_following?: number; ai_auto_follow?: number;
+  instagram_progress?: number | null; instagram_initial_count?: number | null; instagram_new_count?: number; instagram_next_sync?: string | null;
   instagram_username?: string | null; instagram_auto_sync?: number | boolean;
   instagram_connected_at?: string | null; instagram_checked_at?: string | null;
   instagram_last_synced_at?: string | null; instagram_last_error?: string | null;
@@ -177,6 +179,7 @@ export const aiCharacters = {
   syncInstagram: (character: string) =>
     write<InstagramSyncResult>(`${adminPath}/${encodeURIComponent(character)}/instagram/sync`, 'POST', {}, 180000),
   rename: (character: string, name: string) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { name }),
+  setAutoFollow: (character: string, autoFollow: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { autoFollow }),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
   highlightFolders: () => apiRequest<{ characters: HighlightAdminCharacter[]; removed_pre_2026: number }>(`${adminPath}/highlights`),
   checkHighlights: (character: string) =>

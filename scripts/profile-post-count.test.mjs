@@ -8,8 +8,8 @@ let source = `const AI_CHARACTER_SCHEMA = [];\n` + workerSource.replace(/^import
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
-source = source.slice(0, start) + `async function currentUser(request) {\n  const id = request.headers.get('x-test-user');\n  return id ? { id } : null;\n}\n` + source.slice(end, source.indexOf('const ROUTES')) + '\nexport { getUser, getUserPosts, postPayload };\n';
-const { getUser, getUserPosts, postPayload } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+source = source.slice(0, start) + `async function currentUser(request) {\n  const id = request.headers.get('x-test-user');\n  return id ? { id } : null;\n}\n` + source.slice(end, source.indexOf('const ROUTES')) + '\nexport { getUser, getUserPosts, postPayload, taggedPosts };\n';
+const { getUser, getUserPosts, postPayload, taggedPosts } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const db = new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
@@ -134,3 +134,27 @@ assert.deepEqual(fullAiPost.carousel.map(({ image_url }) => image_url), [1, 2, 3
   index => `https://local.test/api/ai/character-media/post/ai-post/${index}`,
 ));
 console.log('Profile slim header, stored counters, cursor grid and private visibility checks passed');
+
+for (const [username, userId, photo] of [['creator','owner','a'], ['nova','character','ai-post']]) {
+  const mixed = userId + '-mixed';
+  db.prepare("INSERT INTO posts (id,user_id,image_key,media_type,created_at) VALUES (?,?, 'first.jpg','image','2026-02-01')").run(mixed,userId);
+  db.prepare("INSERT INTO post_media (post_id,position,image_key,media_type) VALUES (?,1,'clip.mp4','video')").run(mixed);
+  const grid = async (tab) => {
+    const request = new Request('https://local.test/api/users/' + username + '/posts?tab=' + tab, { headers: { 'x-test-user': 'owner' } });
+    return (await (await getUserPosts(request, env, { username })).json()).items;
+  };
+  const photos = await grid('posts');
+  const reels = await grid('reels');
+  assert.ok(photos.some(row => row.id === photo));
+  assert.ok(photos.every(row => row.type === 'image' && row.id !== mixed));
+  assert.ok(reels.some(row => row.id === mixed));
+  assert.ok(reels.every(row => row.type === 'video'));
+  console.log(username, JSON.stringify({ posts: photos.map(p => p.id), reels: reels.map(p => p.id) }));
+}
+
+db.exec(`INSERT INTO post_tags (id,post_id,user_id,tagged_by,status,created_at)
+  VALUES ('tag1','a','character','owner','approved','2026-02-01')`);
+const tagged = await (await taggedPosts(new Request('https://local.test/api/profile/nova/tagged', {
+  headers: { 'x-test-user': 'owner' },
+}), env, { username: 'nova' })).json();
+assert.deepEqual(tagged.map(post => post.id), ['a']);

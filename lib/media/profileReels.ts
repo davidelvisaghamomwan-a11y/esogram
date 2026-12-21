@@ -18,7 +18,7 @@ export async function loadProfileReels(
   const reels: Reel[] = [];
   const ids = new Set<string>();
   do {
-    const page = await fetchProfileGridPage(username, cursor, 60);
+    const page = await fetchProfileGridPage(username, cursor, 60, 'reels');
     if (!isCurrent()) return;
     for (const item of page.items) {
       if (item.type !== 'video' || ids.has(item.id)) continue;
