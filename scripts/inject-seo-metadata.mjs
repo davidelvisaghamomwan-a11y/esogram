@@ -15,6 +15,54 @@ const pages = [
     title: 'Esogram Privacy Policy',
     description: 'Read the Esogram Privacy Policy to learn how account information, content, messages, device data and advertising choices are handled.',
   },
+  {
+    route: '/help',
+    candidates: ['help.html', join('help', 'index.html')],
+    title: 'Help Center — Esogram',
+    description: 'Find answers about your Esogram account, safety, reports, account status, suspensions, restrictions, deletions and disabled accounts.',
+  },
+  {
+    route: '/help/guidelines',
+    candidates: [join('help', 'guidelines.html'), join('help', 'guidelines', 'index.html')],
+    title: 'Community Guidelines — Esogram',
+    description: 'Read the Esogram Community Guidelines on staying real, keeping people safe, respecting every person, protecting minors, copyright, spam and enforcement.',
+  },
+  {
+    route: '/help/terms',
+    candidates: [join('help', 'terms.html'), join('help', 'terms', 'index.html')],
+    title: 'Terms of Use — Esogram',
+    description: 'Read the Esogram Terms of Use for accounts, posting, moderation, appeals, privacy and ending your use of the service.',
+  },
+  {
+    route: '/account/suspended',
+    candidates: [join('account', 'suspended.html'), join('account', 'suspended', 'index.html')],
+    title: 'Suspended Account — Esogram',
+    description: 'See why an Esogram account is suspended, when it restores, the appeal deadline and how to request a review.',
+  },
+  {
+    route: '/account/restricted',
+    candidates: [join('account', 'restricted.html'), join('account', 'restricted', 'index.html')],
+    title: 'Restricted Account — Esogram',
+    description: 'See why an Esogram account is restricted, which actions are blocked and when the restriction ends.',
+  },
+  {
+    route: '/account/deleted',
+    candidates: [join('account', 'deleted.html'), join('account', 'deleted', 'index.html')],
+    title: 'Deleted Account — Esogram',
+    description: 'Learn about the Esogram account deletion window, how to cancel deletion, download your data or create a new account.',
+  },
+  {
+    route: '/account/deactivated',
+    candidates: [join('account', 'deactivated.html'), join('account', 'deactivated', 'index.html')],
+    title: 'Deactivated Account — Esogram',
+    description: 'Learn how to reactivate a deactivated Esogram account, download your data or create a new account.',
+  },
+  {
+    route: '/account/disabled',
+    candidates: [join('account', 'disabled.html'), join('account', 'disabled', 'index.html')],
+    title: 'Disabled Account — Esogram',
+    description: 'See why an Esogram account is disabled, the restriction type and end date, and how to submit an appeal.',
+  },
 ];
 
 for (const metadata of pages) {

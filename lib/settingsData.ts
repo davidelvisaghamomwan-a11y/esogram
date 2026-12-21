@@ -384,7 +384,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         key: 'privacy-center',
         title: 'Privacy Center',
         icon: 'shield-checkmark-outline',
-        url: 'https://esogram.app/privacy',
+        url: 'https://esogram.com/privacy-policy',
         keywords: 'policy data privacy center',
       },
       {
@@ -576,9 +576,9 @@ export const HELP_TOPICS = [
 ];
 
 export const ABOUT_LINKS = [
-  { key: 'privacy', title: 'Privacy Policy', url: 'https://esogram.app/privacy' },
-  { key: 'terms', title: 'Terms of Use', url: 'https://esogram.app/terms' },
-  { key: 'cookies', title: 'Cookies Policy', url: 'https://esogram.app/cookies' },
+  { key: 'privacy', title: 'Privacy Policy', url: 'https://esogram.com/privacy-policy' },
+  { key: 'terms', title: 'Terms of Use', url: 'https://esogram.com/help/terms' },
+  { key: 'cookies', title: 'Cookies Policy', url: 'https://esogram.com/privacy-policy' },
 ];
 
 export const ACCOUNT_STATUS_CHECKS = [

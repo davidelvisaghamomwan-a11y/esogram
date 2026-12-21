@@ -13,10 +13,9 @@
  *   [Help Center] -> the public help page
  */
 import * as Haptics from 'expo-haptics';
-import * as Linking from 'expo-linking';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import {
   CountdownCard,
   DeletedBody,
@@ -34,7 +33,7 @@ import {
 import {
   countdownHeadline,
   countdownText,
-  DELETED_HELP_URL,
+  demoDeletedInfo,
   deletionDataSaved,
   deletionInfoRows,
 } from '@/data/mockDeleted';
@@ -54,7 +53,12 @@ export default function DeactivatedAccountScreen() {
   const [error, setError] = useState<string | null>(null);
   const leaving = useRef(false);
 
-  const countdown = useDeletedCountdown(info?.deleteAt);
+  const fallback = demoDeletedInfo(
+    'deactivated',
+    typeof params.username === 'string' ? params.username : undefined
+  );
+  const current = info && info.status === 'deactivated' ? info : fallback;
+  const countdown = useDeletedCountdown(current.deleteAt);
 
   // A cold deep link on a fresh install needs a row before the page can draw.
   useEffect(() => {
@@ -80,17 +84,9 @@ export default function DeactivatedAccountScreen() {
     });
   }, [countdown.expired, expireIfDue, info]);
 
-  if (!info || info.status !== 'deactivated') {
-    return (
-      <DeletedScreen scroll={false} contentStyle={styles.loading}>
-        <ActivityIndicator color={DELETED_COLORS.primary} />
-      </DeletedScreen>
-    );
-  }
-
   const login = () => {
     go(
-      `/login?username=${encodeURIComponent(info.username)}&reactivate=1`
+      `/login?username=${encodeURIComponent(current.username)}&reactivate=1`
     );
   };
 
@@ -98,7 +94,7 @@ export default function DeactivatedAccountScreen() {
     setError(null);
     setMessage(null);
     setDownloading(true);
-    const result = await requestDownload(info.email);
+    const result = await requestDownload(current.email);
     setDownloading(false);
     if (!result.ok) {
       setError(result.message);
@@ -106,12 +102,12 @@ export default function DeactivatedAccountScreen() {
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     setMessage(
-      `We sent the archive link to ${result.info?.downloadEmail ?? info.email}. The link expires in 4 days.`
+      `We sent the archive link to ${result.info?.downloadEmail ?? current.email}. The link expires in 4 days.`
     );
   };
 
   const help = () => {
-    Linking.openURL(DELETED_HELP_URL).catch(() => setError('Could not open the Help Center.'));
+    go('/help/article/account-deleted');
   };
 
   return (
@@ -119,17 +115,17 @@ export default function DeactivatedAccountScreen() {
       <GoneIllustration kind="deactivated" />
       <DeletedTitle>Your account has been deactivated</DeletedTitle>
       <DeletedBody>
-        Hi @{info.username}, you deactivated your account on{' '}
-        {deletionInfoRows(info)[0].value}. Your profile and posts are hidden. Log in again to
+        Hi @{current.username}, you deactivated your account on{' '}
+        {deletionInfoRows(current)[0].value}. Your profile and posts are hidden. Log in again to
         reactivate.
       </DeletedBody>
 
       <CountdownCard
         headline={`You have ${countdownHeadline(countdown)} left to reactivate`}
-        detail={`${countdownText(countdown)} · Reactivate by ${deletionInfoRows(info)[1].value}`}
+        detail={`${countdownText(countdown)} · Reactivate by ${deletionInfoRows(current)[1].value}`}
       />
 
-      <DeletedInfoCard rows={deletionInfoRows(info)} />
+      <DeletedInfoCard rows={deletionInfoRows(current)} />
 
       <View style={styles.actions}>
         <DeletedButton
@@ -137,7 +133,7 @@ export default function DeactivatedAccountScreen() {
           variant="primary"
           icon="log-in-outline"
           onPress={login}
-          accessibilityLabel={`Log in again as ${info.username}`}
+          accessibilityLabel={`Log in again as ${current.username}`}
         />
         <DeletedButton label="Create New Account" variant="black" onPress={() => go('/signup')} />
         <DeletedButton
@@ -149,7 +145,7 @@ export default function DeactivatedAccountScreen() {
           onPress={() => void download()}
         />
         <DeletedLink label="Help Center" onPress={help} />
-        {info.preview ? (
+        {current.preview ? (
           <DeletedLink label="Back to the app" onPress={() => goReplace('/home')} />
         ) : null}
       </View>
@@ -158,7 +154,7 @@ export default function DeactivatedAccountScreen() {
       <DeletedError message={error} />
       <DeletedFootnote>
         Deactivation is temporary. Your data is saved for 30 days
-        {deletionDataSaved(info) ? ' and comes back when you log in' : ''}.
+        {deletionDataSaved(current) ? ' and comes back when you log in' : ''}.
       </DeletedFootnote>
     </DeletedScreen>
   );

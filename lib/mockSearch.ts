@@ -340,5 +340,5 @@ export const SEED_SEARCH_HISTORY: string[] = [];
 
 /** The https link the Share button copies. */
 export function searchLink(query: string): string {
-  return `https://esogram.app/search/${encodeURIComponent(query)}`;
+  return `https://esogram.com/search/${encodeURIComponent(query)}`;
 }

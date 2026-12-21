@@ -114,8 +114,8 @@ export const DELETE_REASONS: DeletedReasonOption[] = [
   },
 ];
 
-export const DELETED_HELP_URL = 'https://esogram.app/help/account-deleted';
-export const DELETED_DATA_HELP_URL = 'https://esogram.app/help/download-your-data';
+export const DELETED_HELP_URL = 'https://esogram.com/account/deleted';
+export const DELETED_DATA_HELP_URL = 'https://esogram.com/help/article/download-your-data';
 export const DELETED_LOGIN_URL = '/login';
 
 /** The brief's two headline dates: 9 Dec 2026 -> 8 Jan 2027. */

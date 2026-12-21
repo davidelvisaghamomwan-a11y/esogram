@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   ACTION_META,
+  demoRestrictedInfo,
   formatStatusDate,
   restrictedDescription,
 } from '@/data/mockSuspended';
@@ -45,12 +46,11 @@ export default function RestrictedScreen() {
     if (!info || status !== 'restricted') seedPreview('restricted');
   }, [info, seedPreview, status]);
 
-  if (!info) return null;
-
-  const blocked = info.blockedActions;
+  const current = info ?? demoRestrictedInfo();
+  const blocked = current.blockedActions;
   const rows = [
-    { label: 'Reason', value: `${info.reason} - ${info.reasonDetail}` },
-    { label: 'Restriction ends', value: formatStatusDate(info.restrictedUntil) },
+    { label: 'Reason', value: `${current.reason} - ${current.reasonDetail}` },
+    { label: 'Restriction ends', value: formatStatusDate(current.restrictedUntil) },
     { label: 'Can browse', value: 'Yes' },
     { label: 'Can view profiles', value: 'Yes' },
   ];
@@ -93,7 +93,7 @@ export default function RestrictedScreen() {
         <Ionicons name="warning" size={58} color={SUSPENDED.yellowText} />
       </View>
       <SuspendedTitle>Your account is restricted</SuspendedTitle>
-      <BodyText>{restrictedDescription(info)}</BodyText>
+      <BodyText>{restrictedDescription(current)}</BodyText>
 
       {preview ? (
         <InlineNotice tone="info">
@@ -115,7 +115,7 @@ export default function RestrictedScreen() {
       ) : null}
 
       <InfoCard rows={rows} />
-      <CountdownCard target={info.restrictedUntil} label="Restriction ends in:" red={false} />
+      <CountdownCard target={current.restrictedUntil} label="Restriction ends in:" red={false} />
 
       <Text style={styles.sectionTitle}>Restricted actions</Text>
       <RestrictedActionsList actions={actions} />

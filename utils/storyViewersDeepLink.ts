@@ -18,7 +18,7 @@
  * that lands for anyone else shows "Only owner can see viewers"; it is never
  * shared, because a share link would leak the viewer list.
  */
-const APP_DOMAIN = 'https://esogram.app';
+const APP_DOMAIN = 'https://esogram.com';
 
 export type StoryViewersScreen = 'viewers' | 'likes' | 'replies' | 'insights';
 

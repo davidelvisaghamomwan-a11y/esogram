@@ -19,7 +19,7 @@ import { go, goBack } from '@/utils/navigation';
 export default function SecurityErrorScreen() {
   const theme = useTheme();
   const params = useLocalSearchParams<{ url?: string }>();
-  const url = typeof params.url === 'string' ? params.url : 'https://esogram.app';
+  const url = typeof params.url === 'string' ? params.url : 'https://esogram.com';
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['bottom']}>

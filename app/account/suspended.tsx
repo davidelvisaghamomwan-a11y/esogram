@@ -7,10 +7,9 @@
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   ACTION_META,
-  SUSPENDED_HELP_URL,
   formatStatusDate,
   suspendedDescription,
 } from '@/data/mockSuspended';
@@ -185,7 +184,7 @@ export default function SuspendedScreen() {
           If you think this was a mistake, request a review.
         </Text>
         <Pressable
-          onPress={() => void Linking.openURL(SUSPENDED_HELP_URL).catch(() => {})}
+          onPress={() => router.push('/help/article/account-suspended' as never)}
           accessibilityRole="link"
           accessibilityLabel="Open the Help Center">
           <Text style={styles.footerLink}>Help Center</Text>

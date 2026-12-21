@@ -7,10 +7,9 @@ export async function verifySeoDeployment(host, options = {}) {
     return response;
   };
 
-  const [home, about, privacy, robots, sitemap] = await Promise.all([
-    request('/'),
-    request('/about'),
-    request('/privacy-policy'),
+  const publicRoutes = ['/', '/about', '/privacy-policy', '/help', '/help/guidelines', '/help/terms', '/account/suspended', '/account/restricted', '/account/deleted', '/account/deactivated', '/account/disabled'];
+  const [pages, robots, sitemap] = await Promise.all([
+    Promise.all(publicRoutes.map((route) => request(route))),
     request('/robots.txt'),
     request('/sitemap.xml'),
   ]);
@@ -24,9 +23,9 @@ export async function verifySeoDeployment(host, options = {}) {
     return body;
   };
 
-  await html(home, '/', 'https://esogram.com/');
-  await html(about, '/about', 'https://esogram.com/about');
-  await html(privacy, '/privacy-policy', 'https://esogram.com/privacy-policy');
+  await Promise.all(publicRoutes.map((route, index) =>
+    html(pages[index], route, 'https://esogram.com' + route)
+  ));
 
   const robotsBody = await robots.text();
   if (!(robots.headers.get('content-type') || '').includes('text/plain')) throw new Error(host + '/robots.txt is not text/plain');
@@ -40,8 +39,8 @@ export async function verifySeoDeployment(host, options = {}) {
   if (!/<urlset\s+xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">[\s\S]*<\/urlset>/.test(xml)) {
     throw new Error(host + '/sitemap.xml is not a valid sitemap urlset');
   }
-  for (const url of ['https://esogram.com/', 'https://esogram.com/about', 'https://esogram.com/privacy-policy']) {
+  for (const url of publicRoutes.map((route) => 'https://esogram.com' + route)) {
     if (!xml.includes('<loc>' + url + '</loc>')) throw new Error(host + '/sitemap.xml is missing ' + url);
   }
-  return { host, pages: 3, sitemap: true, robots: true };
+  return { host, pages: publicRoutes.length, sitemap: true, robots: true };
 }

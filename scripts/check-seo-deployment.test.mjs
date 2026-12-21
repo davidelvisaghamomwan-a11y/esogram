@@ -6,6 +6,14 @@ const urls = {
   '/': 'https://esogram.com/',
   '/about': 'https://esogram.com/about',
   '/privacy-policy': 'https://esogram.com/privacy-policy',
+  '/help': 'https://esogram.com/help',
+  '/help/guidelines': 'https://esogram.com/help/guidelines',
+  '/help/terms': 'https://esogram.com/help/terms',
+  '/account/suspended': 'https://esogram.com/account/suspended',
+  '/account/restricted': 'https://esogram.com/account/restricted',
+  '/account/deleted': 'https://esogram.com/account/deleted',
+  '/account/deactivated': 'https://esogram.com/account/deactivated',
+  '/account/disabled': 'https://esogram.com/account/disabled',
 };
 const response = (body, type = 'text/html; charset=utf-8', status = 200) =>
   new Response(body, { status, headers: { 'content-type': type } });
@@ -25,7 +33,7 @@ function makeFetch(overrides = {}) {
 
 test('accepts all public SEO endpoints', async () => {
   const result = await verifySeoDeployment('https://esogram.com', { fetchImpl: makeFetch() });
-  assert.deepEqual(result, { host: 'https://esogram.com', pages: 3, sitemap: true, robots: true });
+  assert.deepEqual(result, { host: 'https://esogram.com', pages: 11, sitemap: true, robots: true });
 });
 
 test('rejects a missing sitemap', async () => {

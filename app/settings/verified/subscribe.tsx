@@ -48,7 +48,7 @@ import { Notice, useNotice } from '@/components/profile/ui';
 import { go, goReplace } from '@/utils/navigation';
 import { confirm } from '@/utils/confirm';
 
-const TERMS_URL = 'https://esogram.app/terms';
+const TERMS_URL = 'https://esogram.com/help/terms';
 
 export default function SubscribeVerifiedScreen() {
   const theme = useTheme();

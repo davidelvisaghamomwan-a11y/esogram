@@ -3,13 +3,12 @@
  * The avatar and name stay, the content and Follow button do not.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Image, Linking, StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { SUSPENDED_HELP_URL } from '@/data/mockSuspended';
 import type { ProfileUser } from '@/lib/profileData';
 import { SUSPENDED } from '@/components/suspended/ui';
-import { goBack } from '@/utils/navigation';
+import { go, goBack } from '@/utils/navigation';
 
 export function SuspendedProfile({ account }: { account: ProfileUser }) {
   return (
@@ -44,7 +43,7 @@ export function SuspendedProfile({ account }: { account: ProfileUser }) {
 
         <Text style={styles.help}>If you reached this profile from a link, the account may return later.</Text>
         <Pressable
-          onPress={() => void Linking.openURL(SUSPENDED_HELP_URL).catch(() => {})}
+          onPress={() => go('/help/article/account-suspended')}
           accessibilityRole="link"
           style={styles.link}>
           <Text style={styles.linkText}>Learn about suspended accounts</Text>

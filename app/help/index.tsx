@@ -90,7 +90,7 @@ export default function HelpCenterScreen() {
         />
       </SettingsGroup>
       <View style={{ height: 8 }} />
-      <SettingsNote text="All help pages open inside the app." icon="phone-portrait-outline" />
+      <SettingsNote text="All help pages work in the app and on esogram.com." icon="globe-outline" />
     </SettingsScreen>
   );
 }
