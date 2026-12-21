@@ -18,6 +18,7 @@ export const AI_CHARACTER_SCHEMA = [
     source TEXT, source_post_id TEXT, source_shortcode TEXT, source_url TEXT, source_position INTEGER, published_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_posts_owner_newest ON ai_character_posts(character_id, created_at DESC, id DESC)`,
   `CREATE TABLE IF NOT EXISTS ai_character_scheduled_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image',
@@ -26,6 +27,8 @@ export const AI_CHARACTER_SCHEMA = [
     poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, thumb_keys TEXT, preview_keys TEXT, media_metadata TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_due ON ai_character_scheduled_posts(status, scheduled_at, id)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_newest ON ai_character_scheduled_posts(status, created_at DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_owner_newest ON ai_character_scheduled_posts(character_id, status, created_at DESC, id DESC)`,
   `CREATE TABLE IF NOT EXISTS ai_character_replies (
     id TEXT PRIMARY KEY, post_id TEXT NOT NULL REFERENCES ai_character_posts(id) ON DELETE CASCADE,
     character_id TEXT NOT NULL REFERENCES ai_characters(id), body TEXT NOT NULL, created_at TEXT NOT NULL
@@ -677,11 +680,13 @@ function normalizeInstagramPost(serp, apify, position) {
   const isCarousel = !isVideo && (productType === 'carousel_container' || productType === 'sidecar' || type === 'sidecar' || children.length > 0 || images.length > 1);
   const publishedAt = [apify?.timestamp, serp?.taken_at, serp?.timestamp].find((value) => typeof value === 'string' && Number.isFinite(Date.parse(value))) || null;
   const imageOrder = isCarousel ? images : displayCandidates;
+  const seconds = Number(apify?.videoDuration ?? serp?.video_duration);
+  const durationMs = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : null;
   return {
     shortcode, sourcePostId: String(apify?.id ?? serp?.id ?? shortcode), caption: boundGeneratedCaption(caption),
     url: shortcode ? `https://www.instagram.com/${isReel ? 'reel' : 'p'}/${shortcode}/` : null,
     isVideo, isReel, isCarousel, hasVideoChildren, images: imageOrder,
-    videoUrl: videoUrls[0] || null, publishedAt, position,
+    videoUrl: videoUrls[0] || null, durationMs, publishedAt, position,
   };
 }
 const importJobState = (job) => ({
@@ -706,11 +711,11 @@ async function importInstagramPost(env, character, post, timestamp) {
     // The duplicate check is inside the INSERT, so two callers that race cannot
     // both add the same source post. One gets the row; the other gets null.
     const results = await env.DB.batch([
-      env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, source, source_post_id, source_shortcode, source_url, source_position, published_at)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'instagram', ?, ?, ?, ?, ?
+      env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at, poster_key, media_metadata, source, source_post_id, source_shortcode, source_url, source_position, published_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'instagram', ?, ?, ?, ?, ?
         WHERE NOT EXISTS (SELECT 1 FROM ai_character_posts WHERE character_id=? AND source='instagram' AND (source_post_id=? OR source_shortcode=?))`).bind(
         postId, character.id, boundGeneratedCaption(post.caption || '') || '', keys[0], JSON.stringify(keys), isVideo ? 'video' : 'image', createdAt,
-        posterKey ?? null, post.sourcePostId, post.shortcode, post.url, Number(post.position) || 0, post.publishedAt,
+        posterKey ?? null, isVideo && post.durationMs ? JSON.stringify({ duration_ms: post.durationMs }) : null, post.sourcePostId, post.shortcode, post.url, Number(post.position) || 0, post.publishedAt,
         character.id, post.sourcePostId, shortcode),
       env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
         SELECT ?, ?, ?, ?, ?, ?, ?, 0
@@ -1136,6 +1141,64 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         : [],
       media_metadata: metadata };
   };
+  const streamMedia = async (request, env, key, isVideo, cacheControl = 'private, max-age=3600', thumbnail = false) => {
+    // Video players read the file in byte ranges; without them the whole clip
+    // has to arrive before the first frame can play.
+    let requestedRange = null;
+    const match = /^bytes=(\d*)-(\d*)$/.exec((request.headers.get('range') ?? '').trim());
+    if (match && (match[1] !== '' || match[2] !== '')) {
+      if (match[1] !== '') {
+        const start = Number(match[1]);
+        const end = match[2] !== '' ? Number(match[2]) : undefined;
+        requestedRange = { offset: start, ...(end !== undefined && end >= start ? { length: end - start + 1 } : {}) };
+      } else if (match[2] !== '') {
+        requestedRange = { suffix: Number(match[2]) };
+      }
+    }
+    const object = await env.FILES.get(key, requestedRange ? { range: requestedRange } : undefined);
+    if (!object) throw missing();
+    if (thumbnail && Number(object.size ?? 0) > 160 * 1024) {
+      await object.body?.cancel?.();
+      throw missing();
+    }
+    const headers = new Headers({ 'access-control-allow-origin': '*', 'cache-control': cacheControl, 'x-content-type-options': 'nosniff' });
+    object.writeHttpMetadata(headers);
+    if (thumbnail && !headers.get('content-type')?.startsWith('image/')) {
+      await object.body?.cancel?.();
+      throw missing();
+    }
+    if (new URL(request.url).pathname.startsWith('/api/admin/')) {
+      headers.set('vary', 'Authorization, x-esogram-session, x-2fa-device');
+    }
+    headers.set('accept-ranges', 'bytes');
+    if (isVideo) {
+      if (!headers.get('content-type') || headers.get('content-type') === 'application/octet-stream') {
+        headers.set('content-type', 'video/mp4');
+      }
+    }
+    const fullSize = Number(object.size ?? 0);
+    if (requestedRange && object.range) {
+      const offset = Number(object.range.offset) || 0;
+      const length = Number(object.range.length) || Math.max(0, fullSize - offset);
+      headers.set('content-range', `bytes ${offset}-${offset + Math.max(0, length - 1)}/${fullSize}`);
+      headers.set('content-length', String(length));
+      return new Response(object.body, { status: 206, headers });
+    }
+    return new Response(object.body, { headers });
+  };
+  const folderLetter = `CASE WHEN UPPER(SUBSTR(TRIM(c.name),1,1)) GLOB '[A-Z]'
+    THEN UPPER(SUBSTR(TRIM(c.name),1,1)) ELSE '#' END`;
+  const publishedCount = '(SELECT COUNT(*) FROM ai_character_posts p WHERE p.character_id=c.id)';
+  const directoryColumns = `c.id, c.name, c.handle, c.active, c.avatar_key, ${folderLetter} AS letter,
+    ${publishedCount} AS post_count,
+    (SELECT MAX(p.created_at) FROM ai_character_posts p WHERE p.character_id=c.id) AS last_post_at`;
+  const managedMediaUrl = (kind, postId, variant) =>
+    `/api/admin/ai-character-post-media/${kind}/${postId}/${variant}`;
+  const folderCharacter = ({ avatar_key, ...row }) => ({
+    ...row, avatar_url: avatar_key ? `/api/admin/ai-character-avatar/${row.id}` : null,
+  });
+  const thumbnailKey = (post) =>
+    post.thumb_key || jsonKeyList(post.thumb_keys)[0] || (post.media_type === 'video' ? post.poster_key : post.media_key);
   const changed = (result) => Number(result.meta?.changes ?? 0) > 0;
   // An AI character is also a normal user row. The profile, follow, post and
   // comment screens then work without any AI-only branch.
@@ -1295,38 +1358,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const index = params.index === undefined ? 0 : Number(params.index);
       const key = params.kind === 'avatar' ? record.media_key : params.kind === 'poster' ? record.poster_key : keysForPost(record)[index];
       if (!key) throw missing();
-      // Video players read the file in byte ranges; without them the whole clip
-      // has to arrive before the first frame can play.
-      let requestedRange = null;
-      const match = /^bytes=(\d*)-(\d*)$/.exec((request.headers.get('range') ?? '').trim());
-      if (match && (match[1] !== '' || match[2] !== '')) {
-        if (match[1] !== '') {
-          const start = Number(match[1]);
-          const end = match[2] !== '' ? Number(match[2]) : undefined;
-          requestedRange = { offset: start, ...(end !== undefined && end >= start ? { length: end - start + 1 } : {}) };
-        } else if (match[2] !== '') {
-          requestedRange = { suffix: Number(match[2]) };
-        }
-      }
-      const object = await env.FILES.get(key, requestedRange ? { range: requestedRange } : undefined);
-      if (!object) throw missing();
-      const headers = new Headers({ 'access-control-allow-origin': '*', 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' });
-      object.writeHttpMetadata(headers);
-      headers.set('accept-ranges', 'bytes');
-      if (record.media_type === 'video' && params.kind === 'post') {
-        if (!headers.get('content-type') || headers.get('content-type') === 'application/octet-stream') {
-          headers.set('content-type', 'video/mp4');
-        }
-      }
-      const fullSize = Number(object.size ?? 0);
-      if (requestedRange && object.range) {
-        const offset = Number(object.range.offset) || 0;
-        const length = Number(object.range.length) || Math.max(0, fullSize - offset);
-        headers.set('content-range', `bytes ${offset}-${offset + Math.max(0, length - 1)}/${fullSize}`);
-        headers.set('content-length', String(length));
-        return new Response(object.body, { status: 206, headers });
-      }
-      return new Response(object.body, { headers });
+      return streamMedia(request, env, key, record.media_type === 'video' && params.kind === 'post');
     }],
     ['GET', /^\/api\/ai\/character-posts\/(?<id>[\w-]+)\/replies$/, async (request, env, params) => {
       await findPost(env, params.id);
@@ -1349,6 +1381,118 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }));
       return json({ replies });
     }],
+    ['GET', /^\/api\/admin\/ai-character-post-folders$/, asAdmin(async (request, env) => {
+      const query = new URL(request.url).searchParams;
+      const letter = query.get('letter');
+      const search = query.get('q')?.trim().slice(0, 100);
+      if (letter !== null && !/^[A-Z#]$/.test(letter)) throw invalid('Choose a letter folder.');
+      if (letter !== null || search) {
+        const term = (search || '').replace(/^@/, '');
+        const where = letter !== null ? `${folderLetter}=?` : 'INSTR(LOWER(c.name), LOWER(?))>0 OR INSTR(LOWER(c.handle), LOWER(?))>0';
+        const rows = await all(env, `SELECT ${directoryColumns} FROM ai_characters c
+          WHERE ${where} ORDER BY c.name COLLATE NOCASE, c.id`, ...(letter !== null ? [letter] : [term, term]));
+        return json({ characters: rows.map(folderCharacter) });
+      }
+      const folders = await all(env, `SELECT ${folderLetter} AS letter, COUNT(*) AS character_count,
+        COALESCE(SUM(${publishedCount}),0) AS post_count FROM ai_characters c GROUP BY letter ORDER BY letter`);
+      return json({ folders });
+    })],
+    ['GET', /^\/api\/admin\/ai-character-posts$/, asAdmin(async (request, env) => {
+      const query = new URL(request.url).searchParams;
+      const characterId = query.get('character') || '';
+      const filter = query.get('filter') || 'all';
+      if (!['all', 'photos', 'videos', 'scheduled', 'paused'].includes(filter)) throw invalid('Choose a post filter.');
+      const scheduled = filter === 'scheduled';
+      const table = scheduled ? 'ai_character_scheduled_posts' : 'ai_character_posts';
+      const kind = scheduled ? 'scheduled' : 'published';
+      const character = characterId ? await one(env, `SELECT ${directoryColumns} FROM ai_characters c WHERE c.id=?`, characterId) : null;
+      if (characterId && !character) throw missing();
+      const clauses = [];
+      const args = [];
+      if (characterId) { clauses.push('p.character_id=?'); args.push(characterId); }
+      if (scheduled) clauses.push("p.status='pending'");
+      if (filter === 'photos') clauses.push("p.media_type='image' AND COALESCE(p.media_key,'')<>''");
+      if (filter === 'videos') clauses.push("p.media_type='video'");
+      if (filter === 'paused') clauses.push('c.active=0');
+      const before = query.get('before');
+      if (before) {
+        let cursor;
+        try { cursor = JSON.parse(before); } catch { throw invalid('Invalid post cursor.'); }
+        if (!Array.isArray(cursor) || cursor.length !== 2 ||
+          typeof cursor[0] !== 'string' || cursor[0].length > 40 || !Number.isFinite(Date.parse(cursor[0])) ||
+          typeof cursor[1] !== 'string' || !/^[\w-]{1,128}$/.test(cursor[1])) throw invalid('Invalid post cursor.');
+        clauses.push('(p.created_at,p.id)<(?,?)');
+        args.push(...cursor);
+      }
+      const rows = await all(env, `SELECT p.id, p.character_id, p.created_at, SUBSTR(p.body,1,180) AS body,
+          p.media_type, p.media_key, p.thumb_key, p.thumb_keys, p.poster_key, p.media_metadata,
+          c.name AS author_name, c.active AS character_active, ${scheduled ? 'p.scheduled_at' : 'NULL'} AS scheduled_at
+        FROM ${table} p JOIN ai_characters c ON c.id=p.character_id
+        ${clauses.length ? 'WHERE ' + clauses.join(' AND ') : ''}
+        ORDER BY p.created_at DESC, p.id DESC LIMIT 21`, ...args);
+      const page = rows.slice(0, 20);
+      return json({
+        character: character ? folderCharacter(character) : null,
+        posts: page.map(({ media_key, thumb_key, thumb_keys, poster_key, media_metadata, ...post }) => {
+          let duration = null;
+          try {
+            const value = JSON.parse(media_metadata || '{}')?.duration_ms;
+            if (typeof value === 'number' && Number.isFinite(value) && value > 0) duration = value;
+          } catch { /* Legacy metadata can be absent. */ }
+          return { ...post, duration_ms: duration, thumbnail_path: thumbnailKey({ ...post, media_key, thumb_key, thumb_keys, poster_key })
+            ? managedMediaUrl(kind, post.id, 'thumb') : null };
+        }),
+        next: rows.length > 20 ? JSON.stringify([page[19].created_at, page[19].id]) : null,
+      });
+    })],
+    ['GET', /^\/api\/admin\/ai-character-posts\/(?<kind>published|scheduled)\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
+      const scheduled = params.kind === 'scheduled';
+      const row = await one(env, `SELECT p.id, p.character_id, p.body, p.media_key, p.media_keys,
+          p.media_type, p.created_at, c.name AS author_name, c.active AS character_active,
+          ${scheduled ? 'p.scheduled_at' : 'NULL'} AS scheduled_at
+        FROM ${scheduled ? 'ai_character_scheduled_posts' : 'ai_character_posts'} p JOIN ai_characters c ON c.id=p.character_id
+        WHERE p.id=? ${scheduled ? "AND p.status='pending'" : ''}`, params.id);
+      if (!row) throw missing();
+      const { media_key, media_keys, ...post } = row;
+      return json({ post: { ...post, media_paths: keysForPost({ media_key, media_keys })
+        .map((_, index) => managedMediaUrl(params.kind, row.id, index)) } });
+    })],
+    ['GET', /^\/api\/admin\/ai-character-avatar\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
+      const row = await one(env, 'SELECT avatar_key FROM ai_characters WHERE id=?', params.id);
+      if (!row?.avatar_key) throw missing();
+      return streamMedia(request, env, row.avatar_key, false, 'private, max-age=3600', true);
+    })],
+    ['GET', /^\/api\/admin\/ai-character-post-media\/(?<kind>published|scheduled)\/(?<id>[\w-]+)\/(?<variant>thumb|\d+)$/, asAdmin(async (request, env, params) => {
+      const scheduled = params.kind === 'scheduled';
+      const row = await one(env, `SELECT media_key, media_keys, media_type, poster_key, thumb_key, thumb_keys
+        FROM ${scheduled ? 'ai_character_scheduled_posts' : 'ai_character_posts'}
+        WHERE id=? ${scheduled ? "AND status='pending'" : ''}`, params.id);
+      if (!row) throw missing();
+      const thumbnail = params.variant === 'thumb';
+      const key = thumbnail ? thumbnailKey(row) : keysForPost(row)[Number(params.variant)];
+      if (!key) throw missing();
+      return streamMedia(request, env, key, !thumbnail && row.media_type === 'video',
+        thumbnail ? 'private, max-age=3600' : 'private, no-store', thumbnail);
+    })],
+    ['PATCH', /^\/api\/admin\/ai-character-posts\/(?<kind>published|scheduled)\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
+      const input = await bodyOf(request);
+      if (typeof input.body !== 'string') throw invalid('Send a caption.');
+      const caption = validatePostCaption(input.body, HttpError);
+      if (params.kind === 'scheduled') {
+        const when = scheduledTime(input.scheduledAt);
+        const result = await run(env, "UPDATE ai_character_scheduled_posts SET body=?, scheduled_at=? WHERE id=? AND status='pending'",
+          caption, when, params.id);
+        if (!changed(result)) throw conflict('This post has already published or was cancelled.');
+      } else {
+        const [result] = await env.DB.batch([
+          env.DB.prepare('UPDATE ai_character_posts SET body=? WHERE id=?').bind(caption, params.id),
+          env.DB.prepare(`UPDATE posts SET caption=? WHERE id=? AND EXISTS
+            (SELECT 1 FROM ai_character_posts p WHERE p.id=posts.id AND p.character_id=posts.user_id)`).bind(caption || null, params.id),
+        ]);
+        if (!changed(result)) throw missing();
+      }
+      return json({ ok: true });
+    })],
     ['GET', /^\/api\/admin\/ai-characters$/, asAdmin(async (request, env, _params, admin) => {
       const characters = await all(env, `SELECT c.id, c.handle, c.name, c.bio, c.active, c.avatar_key,
           c.instagram_username, c.instagram_auto_sync, c.instagram_connected_at, c.instagram_checked_at, c.instagram_last_synced_at, c.instagram_last_error,
@@ -1510,6 +1654,15 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     }],
     ['PATCH', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
       const body = await bodyOf(request);
+      if (body.name !== undefined && body.active === undefined) {
+        const name = text(body.name, 60, 'Character name');
+        const [result] = await env.DB.batch([
+          env.DB.prepare('UPDATE ai_characters SET name=? WHERE id=?').bind(name, params.id),
+          env.DB.prepare('UPDATE users SET display_name=? WHERE id=? AND is_ai=1 AND EXISTS (SELECT 1 FROM ai_characters WHERE id=?)').bind(name, params.id, params.id),
+        ]);
+        if (!changed(result)) throw missing();
+        return json({ ok: true });
+      }
       if (typeof body.active !== 'boolean') throw invalid('Choose active or paused.');
       // Keep mirrored text posts hidden while a character is paused; do not
       // restore posts deleted for another reason when the character resumes.

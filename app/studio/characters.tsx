@@ -12,6 +12,7 @@ import { goBack } from '@/utils/navigation';
 import { pickMedia, toPickedMedia, validateMedia, type PickedMedia } from '@/lib/uploads';
 import { cancelAiUpload, enqueueAiPost, resumeAiUploads, retryAiUpload } from '@/lib/aiUploadQueue';
 import { useAiUploadStore } from '@/store/aiUploadStore';
+import { AiCharacterPostBrowser } from '@/components/AiCharacterPostBrowser';
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
 
@@ -34,6 +35,9 @@ export default function AiCharactersScreen() {
   const [posts, setPosts] = useState<AiCharacterEntry[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
+  const [postsRevision, setPostsRevision] = useState(0);
+  const [postsJump, setPostsJump] = useState<{ id: string } | null>(null);
+  const [postsVisited, setPostsVisited] = useState(false);
   const [open, setOpen] = useState<AiCharacterEntry | null>(null);
   const [replies, setReplies] = useState<AiCharacterEntry[] | null>(null);
   const [actor, setActor] = useState('');
@@ -76,37 +80,38 @@ export default function AiCharactersScreen() {
   const activeCount = managed ? managed.filter((character) => character.active).length : characters.length;
   const pausedCount = managed ? managed.filter((character) => !character.active).length : 0;
   const effectiveTab: CenterTab = managed === null && tab !== 'posts' ? 'posts' : tab;
+  const isStaff = managed !== null;
   const filterCharacters: (AiCharacter & { active?: number | boolean })[] = managed ?? characters;
 
   const load = useCallback(async (character = '') => {
-    const [directory, feed, admin] = await Promise.all([
-      aiCharacters.list(),
-      aiCharacters.posts(character),
-      aiCharacters.manage().catch((problem) => {
-        if (problem instanceof ApiError && (problem.status === 401 || problem.status === 403)) return null;
-        throw problem;
-      }),
-    ]);
-    setCharacters(directory.characters);
-    setPosts(feed.posts);
-    setNext(feed.next);
+    const admin = await aiCharacters.manage().catch((problem) => {
+      if (problem instanceof ApiError && (problem.status === 401 || problem.status === 403)) return null;
+      throw problem;
+    });
     setManaged(admin?.characters ?? null);
     setIsAdmin(Boolean(admin?.is_admin));
-    if (admin) {
-      try {
-        const result = await aiCharacters.scheduled();
-        setScheduled(result.posts);
-        setScheduledNext(result.next);
-        setScheduleError('');
-      } catch (problem) {
-        setScheduleError(message(problem));
-      }
-    } else {
-      setScheduled([]);
-      setScheduledNext(null);
-      setScheduleError('');
+    if (!admin) {
+      const [directory, feed] = await Promise.all([aiCharacters.list(), aiCharacters.posts(character)]);
+      setCharacters(directory.characters);
+      setPosts(feed.posts);
+      setNext(feed.next);
     }
   }, []);
+
+  const loadSchedule = useCallback(async () => {
+    try {
+      const result = await aiCharacters.scheduled();
+      setScheduled(result.posts);
+      setScheduledNext(result.next);
+      setScheduleError('');
+    } catch (problem) {
+      setScheduleError(message(problem));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isStaff && (effectiveTab === 'overview' || effectiveTab === 'schedule')) void loadSchedule();
+  }, [effectiveTab, isStaff, loadSchedule]);
 
   useEffect(() => {
     void load().catch((problem) => setError(message(problem))).finally(() => {
@@ -121,8 +126,9 @@ export default function AiCharactersScreen() {
   useEffect(() => {
     if (completedUploads === uploadsSeen.current) return;
     uploadsSeen.current = completedUploads;
-    void load(filter).catch(() => {});
-  }, [completedUploads, filter, load]);
+    setPostsRevision((value) => value + 1);
+    if (effectiveTab === 'schedule') void loadSchedule();
+  }, [completedUploads, effectiveTab, loadSchedule]);
 
   async function perform(operation: () => Promise<void>) {
     if (lock.current) return;
@@ -142,6 +148,8 @@ export default function AiCharactersScreen() {
 
   const goTab = (nextTab: CenterTab) => {
     if (managed === null && nextTab !== 'posts') return;
+    if (nextTab === 'posts') setPostsVisited(true);
+    if (nextTab === 'overview' || nextTab === 'compose') void load().catch((problem) => setError(message(problem)));
     setTab(nextTab);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
@@ -201,7 +209,8 @@ export default function AiCharactersScreen() {
     setImportJob(job);
     setImportedCharacterId(started.character.id);
     setActor(started.character.id);
-    setFilter(started.character.id);
+    setPostsJump({ id: started.character.id });
+    setPostsRevision((value) => value + 1);
     setOpen(null);
     setReplies(null);
     await load(started.character.id);
@@ -291,6 +300,14 @@ export default function AiCharactersScreen() {
     } catch (problem) { setError(message(problem)); }
   }
   function chooseFilter(id: string, nextTab: CenterTab = 'posts') {
+    if (managed !== null) {
+      setPostsJump({ id });
+      setOpen(null);
+      setReplies(null);
+      resetComposer();
+      goTab(nextTab);
+      return;
+    }
     void perform(async () => {
       await load(id);
       setFilter(id);
@@ -306,7 +323,7 @@ export default function AiCharactersScreen() {
       setOpen(post);
       setReplies(result.replies);
       resetComposer();
-      goTab('compose');
+      if (managed !== null) goTab('compose');
     });
   }
   function deleteProfile(character: ManagedAiCharacter) {
@@ -323,12 +340,15 @@ export default function AiCharactersScreen() {
       const nextFilter = filter === character.id ? '' : filter;
       setFilter(nextFilter);
       await load(nextFilter);
+      setPostsJump({ id: '' });
+      setPostsRevision((value) => value + 1);
       setNotice(`${character.name} was permanently deleted.`);
       goTab('overview');
     });
   }
   const refresh = () => void perform(async () => {
     await load(filter);
+    if (effectiveTab === 'schedule') await loadSchedule();
     if (open) setReplies((await aiCharacters.replies(open.id)).replies);
   });
 
@@ -367,6 +387,7 @@ export default function AiCharactersScreen() {
       throw problem;
     }
     await load(filter);
+    setPostsRevision((value) => value + 1);
     setNotice(`Generated and scheduled all 7 original AI image posts with captions for ${selected.name} on Esogram. You can cancel any of them below.`);
   }
 
@@ -403,14 +424,12 @@ export default function AiCharactersScreen() {
 
   const tabs = managed === null ? [{ key: 'posts' as CenterTab, label: 'Posts' }] : STAFF_TABS;
 
-  return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.content, { maxWidth: contentMax, padding: gutter, paddingBottom: safeBottom + gutter }]}>
+  const staffPosts = effectiveTab === 'posts' && managed !== null;
+  const header = <>
         <View style={styles.row}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => goBack('/studio')} style={styles.back}>
+          {!staffPosts ? <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => goBack('/studio')} style={styles.back}>
             <Text style={{ color: theme.text }}>Back</Text>
-          </Pressable>
+          </Pressable> : null}
           <Text style={[styles.title, { color: theme.text }]}>AI Characters Center</Text>
         </View>
         <Text style={{ color: theme.textMuted }}>Manage AI character profiles, posts, schedules and real-user activity.</Text>
@@ -419,7 +438,7 @@ export default function AiCharactersScreen() {
             <View style={[styles.badge, { backgroundColor: theme.aiSurface, borderColor: theme.border }]}>
               <Text style={{ color: theme.ai, fontWeight: '700' }}>{isAdmin ? 'Administrator' : 'Moderator'}</Text>
             </View>
-            {button('Refresh', refresh)}
+            {!staffPosts ? button('Refresh', refresh) : null}
           </View>
         ) : button('Refresh', refresh)}
         {busy && <ActivityIndicator accessibilityLabel="Loading" color={theme.ai} />}
@@ -439,6 +458,30 @@ export default function AiCharactersScreen() {
             );
           })}
         </ScrollView>
+
+  </>;
+
+  return (
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
+      {staffPosts ? <View style={[styles.content, { maxWidth: contentMax, paddingHorizontal: gutter, paddingTop: gutter }]}>
+        {header}
+      </View> : null}
+      {managed !== null && postsVisited ? <AiCharacterPostBrowser
+        visible={staffPosts} uploadPanel={uploadPanel} revision={postsRevision} jump={postsJump}
+        onLeave={() => goBack('/studio')}
+        onCompose={(id, schedule) => {
+          setActor(id);
+          setOpen(null);
+          setReplies(null);
+          resetComposer();
+          setScheduleEnabled(schedule);
+          goTab('compose');
+        }}
+        onReplies={inspect}
+      /> : null}
+      {!staffPosts ? <ScrollView ref={scroll} keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[styles.content, { maxWidth: contentMax, padding: gutter, paddingBottom: safeBottom + gutter }]}>
+        {header}
 
         {managed !== null && (
           <View style={styles.stats}>
@@ -495,6 +538,7 @@ export default function AiCharactersScreen() {
                           throw problem;
                         });
                         await load(filter);
+                        setPostsRevision((value) => value + 1);
                         setNotice(`@${result.username}: ${result.imported} new ${result.imported === 1 ? 'post' : 'posts'} imported${result.skipped ? `, ${result.skipped} skipped` : ''}${result.failed ? `, ${result.failed} failed` : ''}.`);
                       }), !character.active)}
                       {button('Disconnect Instagram', () => void perform(async () => {
@@ -505,6 +549,7 @@ export default function AiCharactersScreen() {
                         })) return;
                         await aiCharacters.disconnectInstagram(character.id);
                         await load(filter);
+                        setPostsRevision((value) => value + 1);
                         setNotice(`${character.name} is no longer connected to Instagram.`);
                       }), false, false, true)}
                     </View>
@@ -542,6 +587,7 @@ export default function AiCharactersScreen() {
                     const nextFilter = filter === character.id && character.active ? '' : filter;
                     setFilter(nextFilter);
                     await load(nextFilter);
+                    setPostsRevision((value) => value + 1);
                     setNotice(`${character.name} is now ${character.active ? 'paused' : 'active'}.`);
                   }))}
                   {isAdmin ? button('Delete profile', () => deleteProfile(character), false, false, true) : null}
@@ -595,6 +641,7 @@ export default function AiCharactersScreen() {
                 setActor(character.id);
                 resetComposer();
                 await load(filter);
+                setPostsRevision((value) => value + 1);
                 setNotice('Character created.');
                 goTab('overview');
               }), !name.trim() || !handle.trim() || !bio.trim()) : <Text style={{ color: theme.text }}>This character was created by the profile import. Its imported posts are listed in Posts.</Text>}
@@ -722,7 +769,7 @@ export default function AiCharactersScreen() {
           </>
         )}
 
-        {effectiveTab === 'posts' && (
+        {effectiveTab === 'posts' && managed === null && !busy && (
           <>
             {uploadPanel}
             <Text style={[styles.heading, { color: theme.text }]}>Profiles</Text>
@@ -755,6 +802,12 @@ export default function AiCharactersScreen() {
                 }), false, false, true)}
               </View>
             ))}
+            {open && replies ? <View style={box}>
+              <Text style={[styles.heading, { color: theme.text }]}>Replies to {open.author_name}</Text>
+              {!replies.length ? <Text style={{ color: theme.textMuted }}>No replies yet.</Text> : null}
+              {replies.map((reply) => <Text key={reply.id} style={{ color: theme.text }}>{reply.author_name}: {reply.body}</Text>)}
+              {button('Close replies', () => { setOpen(null); setReplies(null); })}
+            </View> : null}
             {!posts.length && !busy && !error && <Text style={{ color: theme.textMuted }}>No AI posts yet.</Text>}
             {next ? button('Load more posts', () => void perform(async () => {
               const result = await aiCharacters.posts(filter, next);
@@ -777,7 +830,8 @@ export default function AiCharactersScreen() {
               {button('Cancel scheduled post', () => void perform(async () => {
                 if (!await confirm({ title: 'Cancel scheduled post?', message: 'This post will not be published.', confirmLabel: 'Cancel post', destructive: true })) return;
                 await aiCharacters.cancelScheduled(post.id);
-                await load(filter);
+                await loadSchedule();
+                setPostsRevision((value) => value + 1);
                 setNotice('Scheduled post cancelled.');
               }), false, false, true)}
             </View>)}
@@ -788,7 +842,7 @@ export default function AiCharactersScreen() {
             })) : null}
           </>
         )}
-      </ScrollView>
+      </ScrollView> : null}
     </SafeAreaView>
   );
 }
