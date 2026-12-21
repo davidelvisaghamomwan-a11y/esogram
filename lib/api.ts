@@ -464,7 +464,7 @@ export async function createProfileForSignedInAccount(
   username: string,
   displayName: string,
   birthday: string,
-  gender?: string
+  gender: string
 ): Promise<UserProfile> {
   const instance = authInstance();
   if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
@@ -482,6 +482,13 @@ export async function createProfileForSignedInAccount(
       photo_url: instance.currentUser.photoURL ?? null,
     }),
   });
+  // Never open a profile when the private account fields did not save.
+  if (data.user.birthday !== birthday) {
+    throw new ApiError('Could not save your date of birth. Try again.', 500, 'profile_save_failed');
+  }
+  if (data.user.gender !== gender) {
+    throw new ApiError('Could not save your gender. Try again.', 500, 'profile_save_failed');
+  }
   return mapProfile(data.user);
 }
 
@@ -492,7 +499,7 @@ export async function signUp(
   displayName: string,
   email: string,
   birthday: string,
-  gender?: string
+  gender: string
 ): Promise<UserProfile> {
   const instance = authInstance();
   if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
@@ -511,6 +518,13 @@ export async function signUp(
       method: 'POST',
       body: JSON.stringify({ username, display_name: displayName ?? username, birthday, gender }),
     });
+    // A saved account must carry the date of birth and gender that were sent.
+    if (data.user.birthday !== birthday) {
+      throw new ApiError('Could not save your date of birth. Try again.', 500, 'profile_save_failed');
+    }
+    if (data.user.gender !== gender) {
+      throw new ApiError('Could not save your gender. Try again.', 500, 'profile_save_failed');
+    }
     return mapProfile(data.user);
   } catch (err) {
     // A retry after a lost response finds the row already there: that is success.

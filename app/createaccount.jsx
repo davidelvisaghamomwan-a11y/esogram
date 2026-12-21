@@ -131,7 +131,7 @@ const Createaccount = () => {
         setError(t.createAccount.invalidEmail);
       } else if (err instanceof ApiError && err.code === 'weak_password') {
         setError(t.createAccount.weakPassword);
-      } else if (err instanceof ApiError && (err.code === 'underage' || err.code === 'invalid_birthday' || err.code === 'birthday_required')) {
+      } else if (err instanceof ApiError && (err.code === 'underage' || err.code === 'invalid_birthday' || err.code === 'birthday_required' || err.code === 'invalid_gender' || err.code === 'profile_save_failed')) {
         setError(err.message);
       } else if (err instanceof ApiError && err.status === 400) {
         setError(err.message || t.createAccount.invalidUsername);

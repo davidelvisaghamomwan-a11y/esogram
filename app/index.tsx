@@ -93,6 +93,7 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [profileFullName, setProfileFullName] = useState('');
   const [profileDob, setProfileDob] = useState<DobParts>(partsFromISO(''));
+  const [profileGender, setProfileGender] = useState('Prefer not to say');
   const [googleBusy, setGoogleBusy] = useState(false);
   const [facebookBusy, setFacebookBusy] = useState(false);
   const [facebookRequest, , promptFacebook] = useFacebookAuthRequest();
@@ -521,7 +522,7 @@ export default function App() {
 
     setBusy(true);
     try {
-      await createProfileForSignedInAccount(username, profileFullName.trim(), birthDate);
+      await createProfileForSignedInAccount(username, profileFullName.trim(), birthDate, profileGender);
       router.replace('/home');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'username_taken') {
@@ -693,6 +694,24 @@ export default function App() {
               }}
               hint="Only you can see this. You must be 13 or older."
             />
+            <View style={styles.genderRow}>
+              {['Male', 'Female', 'Prefer not to say'].map((option) => {
+                const active = profileGender === option;
+                return (
+                  <TouchableOpacity
+                    key={option}
+                    onPress={() => setProfileGender(option)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={[
+                      styles.genderChip,
+                      { borderColor: active ? theme.text : theme.border, backgroundColor: active ? theme.text : theme.background },
+                    ]}>
+                    <Text style={[styles.genderChipText, { color: active ? theme.background : theme.text }]}>{option}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
             <TextInput
               placeholder={t.createAccount.usernamePlaceholder}
               placeholderTextColor={theme.textMuted}
@@ -872,6 +891,9 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     marginBottom: 4,
     gap: 10,
   },
+  genderRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  genderChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, borderWidth: 1 },
+  genderChipText: { fontSize: 14, fontWeight: '600' },
   linkNotice: {
     fontSize: 13,
     color: theme.text,
