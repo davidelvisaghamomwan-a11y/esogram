@@ -96,7 +96,7 @@ export default function CameraPermissionScreen() {
               label="Open Settings"
               variant="secondary"
               onPress={() => {
-                if (Platform.OS === 'web') void Linking.openURL('https://esogram.app/settings');
+                if (Platform.OS === 'web') void Linking.openURL('https://esogram.com/settings');
                 else void Linking.openSettings();
               }}
               fullWidth

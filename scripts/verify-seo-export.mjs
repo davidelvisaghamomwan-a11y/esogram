@@ -37,12 +37,31 @@ requireMatch(privacy, /<link rel="canonical" href="https:\/\/esogram\.com\/priva
 requireMatch(privacy, /This Privacy Policy explains how Esogram/, 'server-rendered Privacy Policy content');
 requireMatch(privacy, /property="og:url" content="https:\/\/esogram\.com\/privacy-policy"/, 'Privacy Policy Open Graph URL');
 
+const publicPages = [
+  { route: '/help', content: /Search help articles/, title: 'Help Center' },
+  { route: '/help/guidelines', content: /Be real/, title: 'Community Guidelines' },
+  { route: '/help/terms', content: /About Esogram/, title: 'Terms of Use' },
+  { route: '/account/suspended', content: /Your account has been suspended/, title: 'Suspended Account' },
+  { route: '/account/restricted', content: /Your account is restricted/, title: 'Restricted Account' },
+  { route: '/account/deleted', content: /Your account is deleted|Your account will be deleted|deleted/, title: 'Deleted Account' },
+  { route: '/account/deactivated', content: /Your account has been deactivated/, title: 'Deactivated Account' },
+  { route: '/account/disabled', content: /Your account is disabled/, title: 'Disabled Account' },
+];
+for (const page of publicPages) {
+  const html = findPage(page.route).html;
+  requireMatch(html, new RegExp('<title>[^<]*' + page.title), page.route + ' title');
+  requireMatch(html, page.content, page.route + ' server-rendered content');
+  requireMatch(html, new RegExp('<link rel="canonical" href="https:\\/\\/esogram\\.com' + page.route + '"'), page.route + ' canonical');
+  requireMatch(html, new RegExp('property="og:url" content="https:\\/\\/esogram\\.com' + page.route + '"'), page.route + ' Open Graph URL');
+}
+
 if (!read('robots.txt').includes('Sitemap: https://esogram.com/sitemap.xml')) fail('robots.txt sitemap declaration');
 const sitemap = read('sitemap.xml');
-for (const url of ['https://esogram.com/', 'https://esogram.com/about', 'https://esogram.com/privacy-policy']) {
+const publicUrls = ['https://esogram.com/', 'https://esogram.com/about', 'https://esogram.com/privacy-policy', ...publicPages.map((page) => 'https://esogram.com' + page.route)];
+for (const url of publicUrls) {
   if (!sitemap.includes('<loc>' + url + '</loc>')) fail('sitemap missing ' + url);
 }
-console.log('SEO export verification passed: homepage, About, Privacy Policy, canonical URLs, social metadata, JSON-LD, robots.txt and sitemap.xml.');
+console.log('SEO export verification passed: homepage, About, Privacy Policy, Help Center, Guidelines, Terms and account status pages, canonical URLs, social metadata, JSON-LD, robots.txt and sitemap.xml.');
 
 if (!/^\s*<\?xml version="1\.0" encoding="UTF-8"\?>/i.test(sitemap)) fail('sitemap XML declaration');
 if (!/<urlset\s+xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">[\s\S]*<\/urlset>\s*$/.test(sitemap)) fail('sitemap XML root or namespace');
@@ -59,11 +78,7 @@ const entries = [...sitemap.matchAll(/<url>([\s\S]*?)<\/url>/g)].map(([, entry])
   }
   return loc;
 });
-const expectedUrls = [
-  'https://esogram.com/',
-  'https://esogram.com/about',
-  'https://esogram.com/privacy-policy',
-];
+const expectedUrls = publicUrls;
 if (entries.length !== expectedUrls.length) fail('sitemap contains unexpected or missing public URLs');
 if (new Set(entries).size !== entries.length) fail('sitemap contains duplicate URLs');
 for (const url of expectedUrls) if (!entries.includes(url)) fail('sitemap missing ' + url);

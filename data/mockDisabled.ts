@@ -66,8 +66,9 @@ export type AppealRecord = {
   };
 };
 
-export const DISABLED_HELP_URL = 'https://esogram.app/help/disabled';
-export const COMMUNITY_GUIDELINES_URL = 'https://esogram.app/guidelines';
+export const DISABLED_HELP_URL = 'https://esogram.com/account/disabled';
+export const COMMUNITY_GUIDELINES_URL = 'https://esogram.com/help/guidelines';
+export const DISABLED_DATA_HELP_URL = 'https://esogram.com/help/article/download-your-data';
 
 export const DISABLED_TYPES: {
   type: DisabledAccountType;
@@ -92,21 +93,21 @@ export const DISABLED_ARTICLES = [
     id: 'reasons',
     title: 'Why accounts get disabled',
     description: 'Severe or repeated violations, spam and impersonation.',
-    url: `${DISABLED_HELP_URL}/reasons`,
+    url: 'https://esogram.com/help/article/account-disabled',
     icon: 'reasons',
   },
   {
     id: 'avoid',
     title: 'How to avoid a disable',
     description: 'Report mistakes, keep one account and do not spam.',
-    url: `${DISABLED_HELP_URL}/avoid`,
+    url: 'https://esogram.com/help/article/account-disabled',
     icon: 'avoid',
   },
   {
     id: 'data',
     title: 'What happens to your data',
     description: 'What we keep, what we remove and how to download it.',
-    url: `${DISABLED_HELP_URL}/data`,
+    url: DISABLED_DATA_HELP_URL,
     icon: 'data',
   },
 ];

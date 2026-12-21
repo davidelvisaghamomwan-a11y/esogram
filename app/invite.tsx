@@ -18,7 +18,7 @@ import { useTheme } from '@/lib/theme';
 import { type } from '@/lib/typography';
 import { goBack } from '@/utils/navigation';
 
-const LINK = 'https://esogram.app/yourname/?r=nametag';
+const LINK = 'https://esogram.com/yourname/?r=nametag';
 
 export default function InviteFriendScreen() {
   const theme = useTheme();

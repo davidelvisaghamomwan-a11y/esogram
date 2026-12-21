@@ -248,13 +248,13 @@ export default function AddCardScreen() {
           Esogram Pay, where it can be managed.{' '}
           <Text
             style={{ color: theme.accent }}
-            onPress={() => void Linking.openURL('https://esogram.app/policies')}>
+            onPress={() => void Linking.openURL('https://esogram.com/help/terms')}>
             Terms
           </Text>{' '}
           and{' '}
           <Text
             style={{ color: theme.accent }}
-            onPress={() => void Linking.openURL('https://esogram.app/policies')}>
+            onPress={() => void Linking.openURL('https://esogram.com/help/guidelines')}>
             Policies
           </Text>{' '}
           apply.

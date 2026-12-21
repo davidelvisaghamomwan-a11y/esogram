@@ -4,11 +4,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
-import {
-  COMMUNITY_GUIDELINES_URL,
-  SUSPENDED_HELP_URL,
-} from '@/data/mockSuspended';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import {
   BodyText,
@@ -72,7 +68,7 @@ export default function SuspendedLearnScreen() {
 
       <View style={styles.links}>
         <Pressable
-          onPress={() => void Linking.openURL(COMMUNITY_GUIDELINES_URL).catch(() => {})}
+          onPress={() => router.push('/help/guidelines' as never)}
           accessibilityRole="link"
           style={styles.linkRow}>
           <Ionicons name="document-text-outline" size={19} color={SUSPENDED.blue} />
@@ -80,7 +76,7 @@ export default function SuspendedLearnScreen() {
           <Ionicons name="open-outline" size={16} color={SUSPENDED.muted} />
         </Pressable>
         <Pressable
-          onPress={() => void Linking.openURL(SUSPENDED_HELP_URL).catch(() => {})}
+          onPress={() => router.push('/help/article/account-suspended' as never)}
           accessibilityRole="link"
           style={styles.linkRow}>
           <Ionicons name="help-circle-outline" size={19} color={SUSPENDED.blue} />

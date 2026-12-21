@@ -11,10 +11,9 @@
  * Account, and the username is free for other people.
  */
 import * as Haptics from 'expo-haptics';
-import * as Linking from 'expo-linking';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import {
   CountdownCard,
   DeletedBody,
@@ -32,8 +31,7 @@ import {
 import {
   countdownHeadline,
   countdownText,
-  DELETED_DATA_HELP_URL,
-  DELETED_HELP_URL,
+  demoDeletedInfo,
   deletionInfoRows,
 } from '@/data/mockDeleted';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
@@ -52,8 +50,13 @@ export default function DeletedAccountScreen() {
   const leaving = useRef(false);
 
   const permanentPreview = params.type === 'permanent' || params.type === 'deleted';
-  const countdown = useDeletedCountdown(info?.deleteAt);
-  const permanent = info?.status === 'deleted';
+  const fallback = demoDeletedInfo(
+    permanentPreview ? 'deleted' : 'pending_deletion',
+    typeof params.username === 'string' ? params.username : undefined
+  );
+  const current = info ?? fallback;
+  const countdown = useDeletedCountdown(current.deleteAt);
+  const permanent = current.status === 'deleted';
 
   useEffect(() => {
     if (!hydrated || info) return;
@@ -76,25 +79,17 @@ export default function DeletedAccountScreen() {
     });
   }, [countdown.expired, expireIfDue, info]);
 
-  if (!info) {
-    return (
-      <DeletedScreen scroll={false} contentStyle={styles.loading}>
-        <ActivityIndicator color={DELETED_COLORS.primary} />
-      </DeletedScreen>
-    );
-  }
-
-  const rows = deletionInfoRows(info);
+  const rows = deletionInfoRows(current);
 
   const login = () => {
-    go(`/login?username=${encodeURIComponent(info.username)}&cancelDeletion=1`);
+    go(`/login?username=${encodeURIComponent(current.username)}&cancelDeletion=1`);
   };
 
   const download = async () => {
     setError(null);
     setMessage(null);
     setDownloading(true);
-    const result = await requestDownload(info.email);
+    const result = await requestDownload(current.email);
     setDownloading(false);
     if (!result.ok) {
       setError(result.message);
@@ -102,7 +97,7 @@ export default function DeletedAccountScreen() {
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     setMessage(
-      `Archive link sent to ${result.info?.downloadEmail ?? info.email}. It expires in 4 days.`
+      `Archive link sent to ${result.info?.downloadEmail ?? current.email}. It expires in 4 days.`
     );
   };
 
@@ -114,7 +109,7 @@ export default function DeletedAccountScreen() {
       </DeletedTitle>
       <DeletedBody>
         {permanent
-          ? `@${info.username} no longer exists. Its profile, photos, comments, likes and followers were permanently deleted. The username is available to other people.`
+          ? `@${current.username} no longer exists. Its profile, photos, comments, likes and followers were permanently deleted. The username is available to other people.`
           : `Your account is scheduled for permanent deletion on ${rows[1].value}. You have 30 days to log in and cancel deletion.`}
       </DeletedBody>
 
@@ -138,11 +133,7 @@ export default function DeletedAccountScreen() {
           />
           <DeletedLink
             label="Help Center"
-            onPress={() => {
-              Linking.openURL(DELETED_HELP_URL).catch(() =>
-                setError('Could not open the Help Center.')
-              );
-            }}
+            onPress={() => go('/help/article/account-deleted')}
           />
         </View>
       ) : (
@@ -165,7 +156,7 @@ export default function DeletedAccountScreen() {
             busy={downloading}
             onPress={() => void download()}
           />
-          <DeletedLink label="Help Center" onPress={() => Linking.openURL(DELETED_HELP_URL).catch(() => {})} />
+          <DeletedLink label="Help Center" onPress={() => go('/help/article/account-deleted')} />
         </View>
       )}
 
@@ -179,10 +170,10 @@ export default function DeletedAccountScreen() {
       {permanent ? null : (
         <DeletedLink
           label="What happens to my data?"
-          onPress={() => Linking.openURL(DELETED_DATA_HELP_URL).catch(() => {})}
+          onPress={() => go('/help/article/download-your-data')}
         />
       )}
-      {info.preview ? (
+      {current.preview ? (
         <DeletedLink label="Back to the app" onPress={() => goReplace('/home')} />
       ) : null}
     </DeletedScreen>

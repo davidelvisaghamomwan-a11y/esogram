@@ -65,7 +65,7 @@ export default function AboutScreen() {
           subtitle="Tell others what you think"
           icon="star-outline"
           onPress={() =>
-            void Linking.openURL('https://esogram.app/rate').catch(() =>
+            void Linking.openURL('https://esogram.com/settings/about').catch(() =>
               show('Could not open the store page.')
             )
           }
@@ -87,14 +87,14 @@ export default function AboutScreen() {
       </SettingsGroup>
 
       <SettingsNote text="Esogram is an independent social app, unaffiliated with Instagram or Facebook." icon="information-circle-outline" />
-      <SettingsNote text="Deep links: esogram://settings and https://esogram.app/settings open this menu from another app." icon="link-outline" />
+      <SettingsNote text="Deep links: esogram://settings and https://esogram.com/settings open this menu from another app or the web." icon="link-outline" />
 
       <View style={styles.footer}>
         <SettingsButton
           label="Open the privacy center"
           variant="secondary"
           onPress={() =>
-            void Linking.openURL('https://esogram.app/privacy').catch(() =>
+            void Linking.openURL('https://esogram.com/privacy-policy').catch(() =>
               show('Could not open that page.')
             )
           }

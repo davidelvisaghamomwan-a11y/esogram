@@ -94,9 +94,9 @@ export type PublicAccountStanding = {
   until?: string | null;
 };
 
-export const SUSPENDED_HELP_URL = 'https://esogram.app/help/account-suspended';
-export const RESTRICTED_HELP_URL = 'https://esogram.app/help/account-restricted';
-export const COMMUNITY_GUIDELINES_URL = 'https://esogram.app/guidelines';
+export const SUSPENDED_HELP_URL = 'https://esogram.com/account/suspended';
+export const RESTRICTED_HELP_URL = 'https://esogram.com/account/restricted';
+export const COMMUNITY_GUIDELINES_URL = 'https://esogram.com/help/guidelines';
 export const APPEAL_SECURE_KEY = 'esogram.appeal.draft.v1';
 
 export const REASON_DETAILS: Record<SuspensionReason, string> = {
