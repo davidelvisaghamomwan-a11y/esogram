@@ -1,16 +1,8 @@
-/**
- * The right action bar: like, comment, share, more, and the audio disc.
- *
- * It is a vertical stack on the right edge, as on Instagram: only the heart
- * carries its count, so the rail stays quiet next to the video. The avatar and
- * the Follow button live beside the username at the bottom left, not here.
- */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
 import { Animated, Image, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Icon } from '@/components/Icon';
-import { useTheme } from '@/lib/theme';
 import { formatCount, type Reel } from '@/lib/reels';
 import { fonts2026 } from '@/src/theme/fonts2026';
 
@@ -23,13 +15,10 @@ type Props = {
   onLike: () => void;
   onComment: () => void;
   onShare: () => void;
-  onSave: () => void;
+  onSave?: () => void;
+  onOptions?: () => void;
   onAudio: () => void;
-  /** Gifts already sent on this reel. */
-  gifts: number;
-  onGift: () => void;
-  muted: boolean;
-  onToggleMute: () => void;
+  pageHeight: number;
 };
 
 export function ReelActions({
@@ -41,15 +30,15 @@ export function ReelActions({
   onComment,
   onShare,
   onSave,
+  onOptions,
   onAudio,
-  gifts,
-  onGift,
-  muted,
-  onToggleMute,
+  pageHeight,
 }: Props) {
-  const theme = useTheme();
+  const rows = 4 + Number(Boolean(onSave)) + Number(Boolean(onOptions));
+  const contentHeight = 3 * 46 + (rows - 3) * 30;
+  const gap = Math.max(8, Math.min(18, (pageHeight / 2 - bottom - contentHeight) / (rows - 1)));
   return (
-    <View style={[styles.rail, { bottom }]}>
+    <View style={[styles.rail, { bottom, gap }]}>
       <Pressable
         onPress={onLike}
         style={styles.item}
@@ -57,7 +46,7 @@ export function ReelActions({
         accessibilityLabel={liked ? 'Unlike reel' : 'Like reel'}>
         <Icon
           name={liked ? 'heart-filled' : 'heart'}
-          size={32}
+          size={30}
           color={liked ? '#FF3040' : '#FFFFFF'}
         />
         <Text style={styles.count}>{formatCount(reel.likes)}</Text>
@@ -81,39 +70,23 @@ export function ReelActions({
         <Text style={styles.count}>{formatCount(reel.shares)}</Text>
       </Pressable>
 
-      <Pressable
-        onPress={onSave}
-        style={styles.item}
-        accessibilityRole="button"
-        accessibilityLabel={saved ? 'Remove reel from saved' : 'Save reel'}>
-        <Icon
-          name={saved ? 'bookmark-filled' : 'bookmark'}
-          size={27}
-          color="#FFFFFF"
-        />
-      </Pressable>
-
-      {/* The gold gift: the bottom of the icon stack, as on Instagram. */}
-      <Pressable
-        onPress={onGift}
-        style={styles.item}
-        accessibilityRole="button"
-        accessibilityLabel={`Send a gift, ${gifts} sent`}>
-        <Ionicons name="gift" size={30} color={theme.giftAccent} />
-        <Text style={styles.count}>{formatCount(gifts)}</Text>
-      </Pressable>
-
-      <Pressable
-        onPress={onToggleMute}
-        style={styles.item}
-        accessibilityRole="button"
-        accessibilityLabel={muted ? 'Turn sound on' : 'Turn sound off'}>
-        <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={27} color="#FFFFFF" />
-      </Pressable>
+      {onSave ? (
+        <Pressable onPress={onSave} style={styles.item} touchSize={44} accessibilityRole="button"
+          accessibilityLabel={saved ? 'Remove reel from saved' : 'Save reel'}>
+          <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={28} color="#FFFFFF" />
+        </Pressable>
+      ) : null}
+      {onOptions ? (
+        <Pressable onPress={onOptions} style={styles.item} touchSize={44} accessibilityRole="button"
+          accessibilityLabel="More reel options">
+          <Ionicons name="ellipsis-vertical" size={24} color="#FFFFFF" />
+        </Pressable>
+      ) : null}
 
       <Pressable
         onPress={onAudio}
-        style={styles.discPress}
+        style={styles.item}
+        touchSize={44}
         accessibilityRole="button"
         accessibilityLabel="Open audio page">
         <SpinningDisc avatar={reel.avatar as string} />
@@ -154,16 +127,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 12,
     alignItems: 'center',
-    gap: 18,
     // Sits above the scrim.
     zIndex: 3,
   },
-  item: { alignItems: 'center', gap: 4, minWidth: 48, minHeight: 44, justifyContent: 'center' },
-  count: { color: '#FFFFFF', fontFamily: fonts2026.sansSemiBold, fontSize: 12 },
-  discPress: { marginTop: 2 },
+  item: { alignItems: 'center', gap: 2, width: 44, minHeight: 30, justifyContent: 'center' },
+  count: { color: '#FFFFFF', fontFamily: fonts2026.sansSemiBold, fontSize: 12, lineHeight: 14 },
   disc: {
-    width: 44,
-    height: 44,
+    width: 30,
+    height: 30,
     borderRadius: 10,
     backgroundColor: '#1E1E1E',
     borderWidth: 1.5,
@@ -171,12 +142,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  discImage: { width: 34, height: 34, borderRadius: 7 },
+  discImage: { width: 26, height: 26, borderRadius: 7 },
   discNote: {
     position: 'absolute',
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',

@@ -432,7 +432,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
           </View>
         ) : null}
         {/* A photo's music has a mute button over the picture, like Instagram. */}
-        {post.audio && !isVideo ? (
+        {post.audio && !isVideo && post.media.length === 1 ? (
           <PostAudioRow audio={post.audio} active={isVisible} playable overlay />
         ) : null}
       </View> : null}

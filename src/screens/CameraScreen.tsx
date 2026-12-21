@@ -368,7 +368,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     setPickerOpen(false);
     const hasVideo = picked.some((asset) => asset.type === 'video');
     const hasPhoto = picked.some((asset) => asset.type !== 'video');
-    if (hasVideo && hasPhoto) {
+    if (hasVideo && hasPhoto && cameraMode !== 'Post') {
       setHint('Choose only photos or only videos.');
       return;
     }
@@ -376,7 +376,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       setGalleryUri(picked[0].uri);
       navigation.replace('Editor', {
         assets: picked,
-        type: hasVideo ? 'reel' : 'post',
+        type: hasPhoto ? 'post' : 'reel',
         direct: true,
         storyMode: cameraMode === 'Story',
         audio: audioPreset ?? undefined,
@@ -400,7 +400,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const validatePick = (picked: MediaAsset[]): string | null => {
     const hasVideo = picked.some((asset) => asset.type === 'video');
     const hasPhoto = picked.some((asset) => asset.type !== 'video');
-    return hasVideo && hasPhoto ? 'Choose only photos or only videos.' : null;
+    return hasVideo && hasPhoto && cameraMode !== 'Post' ? 'Choose only photos or only videos.' : null;
   };
 
   /** Picks photos or videos. Post can pick up to 10 photos for a carousel. */

@@ -6,7 +6,7 @@ import { loadSession } from '@/lib/session';
  * - Fills the full-screen frame with no bars (`cover`), like Reels/TikTok.
  * - Only the reel on screen plays; every other mounted reel pauses and buffers
  *   its source, which is the preload for the next swipe.
- * - A tap pauses or plays. The pause icon fades in and out, never a hard cut.
+ * - A tap toggles sound while playback continues, with brief speaker feedback.
  * - A double tap likes the reel and plays the big centred heart.
  * - A photo reel (no video file) shows its poster instead of a player.
  */
@@ -16,7 +16,7 @@ import { Image as ExpoImage } from 'expo-image';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Platform, Pressable as RNPressable, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
-import { Icon } from '@/components/Icon';
+import { Ionicons } from '@expo/vector-icons';
 import { LikeAnimation } from '@/components/posts/LikeAnimation';
 import { toImageSource } from '@/lib/feed';
 import { API_BASE_URL } from '@/lib/config';
@@ -37,8 +37,7 @@ type Props = {
   ducked?: boolean;
   /** Playback speed: 1 is normal, 0.25 to 2 is the range the bar offers. */
   rate?: number;
-  labels: { play: string; pause: string; like: string };
-  onTap?: () => void;
+  onToggleMute: () => void;
   onLongPress?: () => void;
   onDoubleTapLike: () => void;
   onProgress?: (progress: number) => void;
@@ -54,8 +53,7 @@ export function ReelVideo({
   muted,
   ducked = false,
   rate = 1,
-  labels,
-  onTap,
+  onToggleMute,
   onLongPress,
   onDoubleTapLike,
   onProgress,
@@ -126,10 +124,10 @@ export function ReelVideo({
     instance.loop = true;
   });
   const loadedMusic = useRef<string | null>(null);
-  const [paused, setPaused] = useState(false);
   const [burst, setBurst] = useState(0);
-  const lastTap = useRef(0);
-  const pauseFade = useRef(new Animated.Value(0)).current;
+  const pendingTap = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speakerFade = useRef(new Animated.Value(0)).current;
+  const speakerAnimation = useRef<Animated.CompositeAnimation | null>(null);
 
   // useEvent retains its last value when the source creates a new player.
   // Read the current player so an old cache error cannot poison its fallback.
@@ -223,12 +221,12 @@ export function ReelVideo({
   useEffect(() => {
     if (!musicUrl) return;
     try {
-      if (playingActive && !paused) audioPlayer.play();
+      if (playingActive) audioPlayer.play();
       else audioPlayer.pause();
     } catch {
       // A player released during a route change has nothing left to stop.
     }
-  }, [audioPlayer, audioStatus, musicUrl, paused, playingActive, status]);
+  }, [audioPlayer, audioStatus, musicUrl, playingActive, status]);
 
   // Playback speed. A player that does not know the property keeps 1x.
   useEffect(() => {
@@ -240,7 +238,7 @@ export function ReelVideo({
   }, [player, rate]);
 
   // The phone leaves the app (home button, another app): the reel stops. When
-  // the app comes back the reel on screen plays again, unless it was paused.
+  // the app comes back the reel on screen plays again.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
       if (next !== 'active') {
@@ -248,20 +246,16 @@ export function ReelVideo({
         if (musicUrl) audioPlayer.pause();
         return;
       }
-      if (playingActive && !paused) {
+      if (playingActive) {
         player.play();
         if (musicUrl) audioPlayer.play();
       }
     });
     return () => subscription.remove();
-  }, [audioPlayer, musicUrl, playingActive, paused, player]);
+  }, [audioPlayer, musicUrl, playingActive, player]);
 
   useEffect(() => {
     if (!playingActive) {
-      player.pause();
-      return;
-    }
-    if (paused) {
       player.pause();
       return;
     }
@@ -270,10 +264,10 @@ export function ReelVideo({
     // the still frame; the screen then turns the sound off, which is allowed.
     if (Platform.OS !== 'web') return;
     const timer = setTimeout(() => {
-      if (!player.playing && playingActive && !paused) onAutoplayBlocked?.();
+      if (!player.playing && playingActive) onAutoplayBlocked?.();
     }, 700);
     return () => clearTimeout(timer);
-  }, [playingActive, paused, muted, player, onAutoplayBlocked]);
+  }, [playingActive, muted, player, onAutoplayBlocked]);
 
   // Progress bar. The player has no event for "time changed", so poll while the
   // reel is on screen; 0.2 s is smooth for a 2-pixel line. The parent passes a
@@ -301,13 +295,12 @@ export function ReelVideo({
   // The first `play()` can arrive before the source is ready, so once the
   // player reports ready the visible reel starts itself.
   useEffect(() => {
-    if (status === 'readyToPlay' && playingActive && !paused) player.play();
-  }, [status, playingActive, paused, player]);
+    if (status === 'readyToPlay' && playingActive) player.play();
+  }, [status, playingActive, player]);
 
   // The reel changed or the screen was left: start again from the top.
   useEffect(() => {
     if (playingActive) return;
-    setPaused(false);
     try {
       // A newly prepared neighbour is already at the start. Avoid seeking it
       // while it is filling its first buffer.
@@ -324,17 +317,15 @@ export function ReelVideo({
     }
   }, [audioPlayer, musicUrl, playingActive, player]);
 
-  useEffect(() => {
-    Animated.timing(pauseFade, {
-      toValue: paused && active ? 1 : 0,
-      duration: 160,
-      useNativeDriver: true,
-    }).start();
-  }, [paused, active, pauseFade]);
+  useEffect(() => () => {
+    if (pendingTap.current) clearTimeout(pendingTap.current);
+    pendingTap.current = null;
+    speakerAnimation.current?.stop();
+    speakerFade.setValue(0);
+  }, [playingActive, reel.id, speakerFade]);
 
   const retry = async () => {
     if (reel.video == null) return;
-    setPaused(false);
     try {
       let next = (toImageSource(reel.video) ?? null) as VideoSource;
       if (Platform.OS !== 'web' && typeof reel.video === 'string' && isWorkerVideo(reel.video, API_BASE_URL)) {
@@ -349,19 +340,26 @@ export function ReelVideo({
   };
 
   const handlePress = () => {
-    const now = Date.now();
-    if (now - lastTap.current < 300) {
-      lastTap.current = 0;
+    if (!playingActive) return;
+    // Resolve the pair first: a double tap likes without changing sound.
+    if (pendingTap.current) {
+      clearTimeout(pendingTap.current);
+      pendingTap.current = null;
       onDoubleTapLike();
       setBurst((value) => value + 1);
-      // The first tap of the pair paused the reel. A double tap means "like",
-      // so the reel keeps playing.
-      setPaused(false);
       return;
     }
-    lastTap.current = now;
-    onTap?.();
-    setPaused((value) => !value);
+    pendingTap.current = setTimeout(() => {
+      pendingTap.current = null;
+      onToggleMute();
+      speakerAnimation.current?.stop();
+      speakerFade.setValue(1);
+      speakerAnimation.current = Animated.sequence([
+        Animated.delay(530),
+        Animated.timing(speakerFade, { toValue: 0, duration: 180, useNativeDriver: true }),
+      ]);
+      speakerAnimation.current.start();
+    }, 250);
   };
 
   if (!allowed) {
@@ -390,7 +388,7 @@ export function ReelVideo({
           delayLongPress={450}
           style={StyleSheet.absoluteFill}
           accessibilityRole="button"
-          accessibilityLabel={labels.like}
+          accessibilityLabel="Like reel"
         />
         <LikeAnimation trigger={burst} />
       </View>
@@ -405,7 +403,7 @@ export function ReelVideo({
         delayLongPress={450}
         style={StyleSheet.absoluteFill}
         accessibilityRole="button"
-        accessibilityLabel={isPlaying && !paused ? labels.pause : labels.play}>
+        accessibilityLabel={muted ? 'Turn sound on' : 'Turn sound off'}>
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <VideoView
             player={player}
@@ -415,7 +413,7 @@ export function ReelVideo({
             contentFit="cover"
             nativeControls={false}
             allowsFullscreen={false}
-            // The player keeps buffering the next reel while paused.
+            // The player keeps buffering the next reel while offscreen.
             allowsPictureInPicture={false}
           />
         </View>
@@ -450,10 +448,9 @@ export function ReelVideo({
         </View>
       ) : null}
 
-      {/* Fades in on tap, fades out when the reel plays again. */}
-      <Animated.View style={[styles.pauseWrap, { opacity: pauseFade }]} pointerEvents="none">
-        <View style={styles.pauseCircle}>
-          <Icon name="pause" size={28} color="#FFFFFF" />
+      <Animated.View style={[styles.speakerWrap, { opacity: speakerFade }]} pointerEvents="none">
+        <View style={styles.speakerCircle}>
+          <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={30} color="#FFFFFF" />
         </View>
       </Animated.View>
 
@@ -466,12 +463,12 @@ const styles = StyleSheet.create({
   sensitive: { ...StyleSheet.absoluteFillObject, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', gap: 12 },
   sensitiveText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
   video: { width: '100%', height: '100%' },
-  pauseWrap: {
+  speakerWrap: {
     ...StyleSheet.absoluteFillObject,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pauseCircle: {
+  speakerCircle: {
     width: 72,
     height: 72,
     borderRadius: 36,

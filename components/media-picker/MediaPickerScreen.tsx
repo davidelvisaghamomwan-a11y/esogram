@@ -76,9 +76,8 @@ import { useMediaPickerStore } from '@/store/mediaPickerStore';
 import { useStoryStore } from '@/store/storyStore';
 import { go, goBack } from '@/utils/navigation';
 import { clearReelDraft, updateReelDraft } from '@/src/navigation/reelDraft';
-import { goToPostCrop } from '@/src/navigation/PostFlow';
 import { editorHrefFor } from '@/utils/mediaPickerDeepLink';
-import { openCreateStoryFlow } from '@/src/navigation/createFlow';
+import { openCreatePostEditor, openCreateStoryFlow } from '@/src/navigation/createFlow';
 import type { MediaAsset } from '@/src/types/create';
 
 type Props = { kind: PickerKind };
@@ -87,10 +86,10 @@ type Props = { kind: PickerKind };
 const PAGE_SIZE = 120;
 
 function openSelectedPhotos(assets: PickerAsset[]) {
-  const photos = assets.map(({ uri, width, height, creationTime, fileName, mimeType, fileSize }) => ({
-    uri, width, height, createdAt: creationTime ?? Date.now(), filename: fileName, mimeType, fileSize,
-  }));
-  if (photos.length) goToPostCrop(photos[0], photos);
+  openCreatePostEditor(assets.map((asset) => ({
+    id: asset.id, uri: asset.uri, type: 'photo', width: asset.width, height: asset.height,
+    duration: 0, filename: asset.fileName, creationTime: asset.creationTime,
+  })));
 }
 
 /** Maps an expo-media-library asset to the type the picker uses. */
@@ -467,6 +466,22 @@ export function MediaPickerScreen({ kind }: Props) {
     };
   };
 
+  /** Preserve the preview edits when a Post contains both media types. */
+  const toMixedPostAsset = (item: PickerSelection): MediaAsset => {
+    const isVideo = item.type === 'video';
+    const filters = ['Clarendon', 'Juno', 'Lark', 'Moon', 'Gingham', 'Valencia'] as const;
+    const filter = filters.find((name) => name === item.edit.filter);
+    return {
+      ...toStoryAsset(item),
+      initialPhotoRatio: isVideo ? undefined : item.edit.cropRatio,
+      initialFilter: filter,
+      initialMuted: isVideo && item.edit.muted,
+      initialSpeed: isVideo ? item.edit.speed : undefined,
+      trim: isVideo && item.edit.trimEnd > item.edit.trimStart
+        ? { start: item.edit.trimStart, end: item.edit.trimEnd } : undefined,
+    };
+  };
+
   const onSelect = (asset: PickerAsset) => {
     if (kind === 'story' && !multiSelect) {
       openCreateStoryFlow([toStoryAsset(asset)]);
@@ -527,8 +542,8 @@ export function MediaPickerScreen({ kind }: Props) {
           ? 'reel'
           : kind;
     const targetIsPost = targetKind === 'post';
-    if (targetIsPost && !hasVideo) {
-      openSelectedPhotos(chosen);
+    if (targetIsPost) {
+      openCreatePostEditor(chosen.map(toMixedPostAsset));
       return;
     }
     const primary = targetIsPost ? chosen[0] : (chosen[previewIndex] ?? chosen[0]);

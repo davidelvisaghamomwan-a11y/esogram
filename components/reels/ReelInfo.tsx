@@ -2,11 +2,11 @@
  * The bottom-left reel block, in the Instagram order:
  *
  *   [avatar] username [Follow / Following]
- *   caption (one line, tap to expand; hashtags and mentions open their pages)
+ *   caption (up to two lines, tap to expand; hashtags and mentions open their pages)
  *   [avatar] username and X others commented
  *   [♪ audio name • artist] [👤 X people]
  *
- * Every line stops before the right-hand action rail (`maxWidth = width - 84`),
+ * Every line stops before the right-hand action rail (with room reserved for the rail),
  * and the bottom scrim plus text shadows keep white text readable on any frame.
  */
 import { truncateCharacters } from '@/lib/textLimits';
@@ -41,6 +41,7 @@ type Props = {
   following: boolean;
   /** Bottom of the block, above the progress line and tab bar. */
   bottom: number;
+  onGift?: () => void;
   onFollow: () => void;
   onOpenProfile: () => void;
   onComments: () => void;
@@ -69,6 +70,7 @@ export function ReelInfo({
   reel,
   following,
   bottom,
+  onGift,
   onFollow,
   onOpenProfile,
   onComments,
@@ -77,7 +79,7 @@ export function ReelInfo({
   onLocation,
   lockLinks = false,
 }: Props) {
-  const { width, height } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
@@ -143,7 +145,13 @@ export function ReelInfo({
         accessibilityLabel="Close expanded caption" onPress={() => setExpanded(false)} />
     ) : null}
 
-    <View style={[styles.wrap, { bottom, maxWidth: Math.max(180, width - 84) }]}>
+    <View style={[styles.wrap, { bottom, right: 66 }]}>
+      {onGift ? (
+        <Pressable onPress={onGift} style={styles.giftPill} touchSize={44} accessibilityRole="button">
+          <Ionicons name="gift-outline" size={15} color="#151515" />
+          <Text style={styles.giftLabel}>Send gift</Text>
+        </Pressable>
+      ) : null}
       {/* 1. Avatar + username + Follow / Following */}
       <View style={styles.ownerRow}>
         <Pressable
@@ -151,8 +159,8 @@ export function ReelInfo({
           accessibilityRole="button"
           accessibilityLabel={`Open ${reel.username}`}
           hitSlop={4}>
-          <StoryRing size={46} thickness={2.5} gap={1.5} backgroundColor="#000000">
-            <EsogramAvatar imageUrl={avatarUrl as string} username={reel.username} size={36} />
+          <StoryRing size={38} thickness={2} gap={1.5} backgroundColor="#000000">
+            <EsogramAvatar imageUrl={avatarUrl as string} username={reel.username} size={30} />
           </StoryRing>
         </Pressable>
 
@@ -192,7 +200,7 @@ export function ReelInfo({
         ) : null}
       </View>
 
-      {/* 2. One-line caption with "..." until tapped; links stay tappable. */}
+      {/* 2. Compact caption with "..." until tapped; links stay tappable. */}
       {caption ? (
         <ScrollView scrollEnabled={expanded} nestedScrollEnabled style={expanded ? { maxHeight: height * 0.45, backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 8 } : undefined}>
         <Text
@@ -234,8 +242,8 @@ export function ReelInfo({
               </Text>
             );
           })}
+          {!expanded && caption.length > 100 ? <Text style={styles.link}> …more</Text> : null}
         </Text>
-        {!expanded ? <Text style={styles.link} accessibilityRole="button" onPress={() => setExpanded(true)}>...more</Text> : null}
         </ScrollView>
       ) : null}
 
@@ -332,10 +340,13 @@ const styles = StyleSheet.create({
   wrap: {
     position: 'absolute',
     left: 12,
-    gap: 7,
+    gap: 6,
     zIndex: 3,
   },
-  ownerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46 },
+  giftPill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5,
+    minHeight: 28, paddingHorizontal: 10, borderRadius: 16, backgroundColor: '#FFFFFF' },
+  giftLabel: { color: '#151515', fontSize: 12, fontFamily: fonts2026.sansSemiBold },
+  ownerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 38 },
   ownerNamePress: { flexShrink: 1, minWidth: 0 },
   username: {
     color: '#FFFFFF',
@@ -379,7 +390,7 @@ const styles = StyleSheet.create({
   pillsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    minHeight: 30,
     gap: 6,
     paddingLeft: 2,
     maxWidth: '100%',
@@ -395,6 +406,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 5,
     maxWidth: 220,
+    minWidth: 0,
+    flexShrink: 1,
   },
   pillText: { color: '#FFFFFF', fontSize: 12, flexShrink: 1, ...textShadow },
   locationText: { maxWidth: 140 },

@@ -14,6 +14,8 @@ export type SharedEditorDraft = {
   currentClip: number;
   speed: number;
   storyMode: boolean;
+  /** Retain Post mode if photo slides are removed from a mixed carousel. */
+  postMode?: boolean;
   audience: PostAudience;
   caption: string;
   publishKey?: string;

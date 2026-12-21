@@ -35,6 +35,7 @@ import { getAudiusStreamUrl } from '@/lib/audius';
 import { useMusicStore } from '@/store/musicStore';
 import { publishVideoReel } from '@/lib/media/publishReel';
 import { preparePostMedia } from '@/lib/media/postPhoto';
+import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import AudioMixer from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, photoMusicStorySeconds, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
@@ -63,6 +64,7 @@ import {
   MIN_CLIP_SECONDS,
   clipIndexAtTime,
   clipOutputDuration,
+  effectiveClipSpeed,
   photoSlideSpan,
   sourceAtTimeline,
   timelineDuration,
@@ -296,6 +298,7 @@ export type TikTokStyleEditorProps = {
   initialSpeed?: number;
   /** Story mode starts with the story framing. */
   storyMode?: boolean;
+  postMode?: boolean;
   initialAudience?: PostAudience;
   /** A sound chosen on an audio page, preselected and attached to the post. */
   initialAudio?: { id: string; title: string; artist: string; isOriginal?: boolean; streamUrl?: string; template?: EditorTemplateChoice } | null;
@@ -617,7 +620,7 @@ function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted, backHandler }: TikTokStyleEditorProps) {
+export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted, backHandler }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
   // Android draws edge to edge and Modal windows ignore resize, so the window
@@ -631,6 +634,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const picked = useMemo(() => assets, [assets]);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const clips = useEditorStore((state) => state.clips);
+  const createType = useEditorStore((state) => state.createType);
   const currentClip = useEditorStore((state) => state.currentClip);
   const trimStart = useEditorStore((state) => state.trimStart);
   const trimEnd = useEditorStore((state) => state.trimEnd);
@@ -860,7 +864,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   // Start a fresh timeline from the picked media; the store is shared app-wide.
   useEffect(() => {
-    if (picked.length) useEditorStore.getState().initEditor(picked, picked[0].type === 'photo' ? 'post' : 'reel', { speed: initialSpeed });
+    if (picked.length) {
+      useEditorStore.getState().initEditor(picked, postMode || draft?.postMode || picked.some((item) => item.type === 'photo') ? 'post' : 'reel', { speed: initialSpeed });
+      if (!draft) {
+        const initialClips = useEditorStore.getState().clips;
+        setPhotoRatios(Object.fromEntries(initialClips.flatMap((item, index) =>
+          picked[index].initialPhotoRatio ? [[item.id, picked[index].initialPhotoRatio]] : [])));
+        setSlideFilters(Object.fromEntries(initialClips.flatMap((item, index) =>
+          picked[index].initialFilter ? [[item.id, { name: picked[index].initialFilter, intensity: 100 }]] : [])));
+      }
+    }
     if (draft) {
       const index = Math.max(0, Math.min(draft.clips.length - 1, draft.currentClip));
       useEditorStore.setState({ clips: draft.clips, texts: draft.texts, stickers: draft.stickers, speed: draft.speed });
@@ -929,6 +942,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clips]);
   const photoMode = clips.length > 0 && clips.every((item) => item.type === 'photo');
+  const mixedPost = !storyMode && createType === 'post' && clips.some((item) => item.type === 'video');
   const totalSeconds = timelineDuration(clips, speed);
   const clipSeconds = clip ? clipOutputDuration(clip, speed) : 0;
   const busy = progress !== null;
@@ -953,13 +967,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // The Volume page edits drafts and Done applies them; the preview hears the mix.
   const volumePageOpen = soundOpen && soundView === 'volume';
   const previewVideoVolume = Math.max(0, Math.min(1, volumePageOpen ? draftVideoVolume : videoVolume));
-  const originalPreviewLevel = soundOpen && soundView === 'list' && previewId ? 0 : previewVideoVolume;
+  const originalPreviewLevel = clip?.initialMuted || (soundOpen && soundView === 'list' && previewId) ? 0 : previewVideoVolume;
+  const activeClipSpeed = clip ? effectiveClipSpeed(clip, speed) : speed;
   const syncWebVideoSettings = useCallback(() => {
     if (Platform.OS === 'web') {
       // Expo AV's web view does not apply the rate or volume props to the HTML video.
-      void videoRef.current?.setStatusAsync({ rate: speed, volume: originalPreviewLevel }).catch(() => {});
+      void videoRef.current?.setStatusAsync({ rate: activeClipSpeed, volume: originalPreviewLevel }).catch(() => {});
     }
-  }, [speed, originalPreviewLevel]);
+  }, [activeClipSpeed, originalPreviewLevel]);
   useEffect(syncWebVideoSettings, [syncWebVideoSettings]);
   const previewMusicVolume = Math.max(0, Math.min(1, volumePageOpen ? draftMusicVolume : musicVolume));
   // Sound off sets only the added music to silence. The slider level never changes.
@@ -1189,6 +1204,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       if (state.currentClip !== currentClip) return;
       const position = (status.positionMillis ?? 0) / 1000;
       if (status.didJustFinish || (status.isPlaying && position >= trimEnd - 0.05)) {
+        if (mixedPost) {
+          setPlaying(true);
+          setPlaybackCycle((value) => value + 1);
+          setPlayhead(timelineStartOf(state.clips, state.currentClip, state.speed));
+          void videoRef.current?.setStatusAsync({ positionMillis: trimStart * 1000, shouldPlay: true }).catch(() => {});
+          return;
+        }
         const nextIndex = state.currentClip + 1 < state.clips.length ? state.currentClip + 1 : 0;
         if (nextIndex !== state.currentClip) {
           // Play through the timeline: move to the next clip (or back to the first at the end).
@@ -1212,11 +1234,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         void videoRef.current?.setStatusAsync({ positionMillis: trimStart * 1000, shouldPlay: true }).catch(() => {});
         return;
       }
-      setPlaying(status.isPlaying);
+      // A newly mounted carousel video first reports a paused/loading status.
+      // Keep the user's play intent while it starts or while slides change.
+      if (!mixedPost) setPlaying(status.isPlaying);
       const base = timelineStartOf(state.clips, state.currentClip, state.speed);
-      setPlayhead(base + Math.max(0, position - trimStart) / state.speed);
+      setPlayhead(base + Math.max(0, position - trimStart) / effectiveClipSpeed(state.clips[state.currentClip], state.speed));
     },
-    [currentClip, setPlayhead, trimEnd, trimStart]
+    [currentClip, mixedPost, setPlayhead, trimEnd, trimStart]
   );
 
   const togglePlay = useCallback(() => {
@@ -1528,7 +1552,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       state: ReturnType<typeof useEditorStore.getState>,
       controller: AbortController,
       report: (value: number, label: string) => void,
-      watermark = false
+      watermark = false,
+      slideSpan?: { start: number; end: number }
     ): Promise<CreateMedia> => {
       const original = state.clips[0];
       const total = timelineDuration(state.clips, state.speed);
@@ -1542,18 +1567,20 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       });
       const textLayers = state.texts.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
       const stickerLayers = state.stickers.filter((item) => item.end > item.start && item.start < total);
-      const captionLayers = captions.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
+      const visibleExportCaptions = slideSpan ? localSlideLayers(captions, slideSpan) : captions;
+      const captionLayers = visibleExportCaptions.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
       const transformMoved =
         videoTransform.scale !== 1 || videoTransform.x !== 0 || videoTransform.y !== 0;
       const transitionActive =
         transitionId !== 'none' && state.clips.length > 1 && state.clips.every((item) => item.type === 'video');
-      const sourceWidth = picked[0]?.width ?? 0;
-      const sourceHeight = picked[0]?.height ?? 0;
+      const sourceWidth = original.width ?? 0;
+      const sourceHeight = original.height ?? 0;
       const ratio = VIDEO_SIZE_VALUES[videoSize];
       const cropToSelectedSize = hasVideoSizePreference &&
         (sourceWidth <= 0 || sourceHeight <= 0 || Math.abs(sourceWidth - sourceHeight * ratio) > 1);
       const edited =
         watermark ||
+        Boolean(original.initialMuted) ||
         cropToSelectedSize ||
         textLayers.length > 0 ||
         stickerLayers.length > 0 ||
@@ -1570,12 +1597,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       let media: CreateMedia = {
         uri: original.uri,
         type: 'video',
-        width: picked[0]?.width ?? 0,
-        height: picked[0]?.height ?? 0,
+        width: sourceWidth,
+        height: sourceHeight,
         duration: original.sourceDuration,
       };
       if (!edited) return media;
-      const timeline = { ...state, videoSize, videoTransform };
+      const timeline = { ...state, cameraVolume: original.initialMuted ? 0 : state.cameraVolume, videoSize, videoTransform };
       makeTimelineExportPlan(timeline, []);
       // Layer order matches the live preview: filter, effect, drawing, captions, then texts and stickers in z order, then transitions.
       const layers: { start: number; end: number; node: ReactNode }[] = [];
@@ -1676,8 +1703,51 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       };
       return media;
     },
-    [activeEffect, captions, captureOverlay, hasVideoSizePreference, picked, slideFilters, strokes, transitionId, videoCaptureHeight, videoCaptureWidth, videoSize, videoTransform]
+    [activeEffect, captions, captureOverlay, hasVideoSizePreference, slideFilters, strokes, transitionId, videoCaptureHeight, videoCaptureWidth, videoSize, videoTransform]
   );
+
+  /** Render a mixed carousel slide in local timeline coordinates. */
+  const renderMixedSlide = useCallback(async (
+    state: ReturnType<typeof useEditorStore.getState>, index: number,
+    controller: AbortController, report: (value: number, label: string) => void,
+    watermark = false,
+  ): Promise<{ media: CreateMedia; span: { start: number; end: number } }> => {
+    const slideClip = state.clips[index];
+    const span = mixedSlideSpan(state.clips, index, state.speed);
+    let media: CreateMedia;
+    if (slideClip.type === 'photo') {
+      const slideRatio = photoRatioForClip(slideClip);
+      const exportWidth = PHOTO_EXPORT_WIDTH;
+      const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / slideRatio);
+      const uri = await captureEditedPhoto(slideClip, span, state, exportWidth, exportHeight, watermark);
+      media = { uri, type: 'image', width: exportWidth, height: exportHeight };
+    } else {
+      // Overlay timings refer to the whole carousel, not this video alone.
+      const localState = {
+        ...state,
+        clips: [{ ...slideClip, initialSpeed: undefined }],
+        speed: effectiveClipSpeed(slideClip, state.speed),
+        texts: localSlideLayers(state.texts, span),
+        stickers: localSlideLayers(state.stickers, span),
+      };
+      media = await exportEditedVideo(localState, controller, (value) => {
+        report(Math.round((index / state.clips.length) * 70 + value / state.clips.length), 'Drawing video');
+      }, watermark, span);
+    }
+    if (voiceover && span.start < voiceover.durationMs / 1000) {
+      const durationMs = Math.max(1, Math.round((span.end - span.start) * 1000));
+      const voiceStartMs = Math.round(span.start * 1000);
+      const voiceDurationMs = Math.min(durationMs, voiceover.durationMs - voiceStartMs);
+      const mixed = await AudioMixer.mix(media.uri, voiceover.uri, {
+        sourceIsPhoto: media.type === 'image', videoDurationMs: durationMs,
+        musicStartMs: voiceStartMs, musicDurationMs: voiceDurationMs,
+        videoVolume: keepOriginalSound ? 1 : 0, musicVolume: voiceover.volume,
+      });
+      if (controller.signal.aborted) throw new Error('cancelled');
+      media = { ...media, uri: mixed.uri, type: 'video', duration: mixed.durationMs / 1000, editedExport: true };
+    }
+    return { media, span };
+  }, [captureEditedPhoto, exportEditedVideo, keepOriginalSound, photoRatioForClip, voiceover]);
 
   const post = useCallback(async () => {
     if (!picked.length || busy || abortRef.current || captionIssue(caption)) return;
@@ -1704,12 +1774,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const baseEditorData = buildEditorData({ ...state, drawings: strokes, music, musicVolume, musicMuted, videoVolume, voiceover, captions, effect: activeEffect, transition: transitionId, videoSize, videoTransform });
       const withTemplate = reusableTemplate ? { ...baseEditorData, template_v1: reusableTemplate } : baseEditorData;
       const editorData = JSON.stringify(withTemplate).length <= 64 * 1024 ? withTemplate : baseEditorData;
-      if (state.clips.some((item) => item.type === 'photo')) {
-        if (!state.clips.every((item) => item.type === 'photo')) {
-          throw new Error('Use only photos or only videos in one post.');
-        }
-        // One slide per photo. Each slide carries the overlays that are on it, so a
-        // carousel keeps its text and stickers on the right photo.
+      if (state.createType === 'post' || state.clips.some((item) => item.type === 'photo')) {
+        // Render every slide separately, retaining its media type and overlays.
         const frames: CreateMedia[] = [];
         if (cover) {
           setProgress({ value: 0, label: 'Drawing cover' });
@@ -1726,15 +1792,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         for (let index = 0; index < state.clips.length; index += 1) {
           if (controller.signal.aborted) return;
           setProgress({ value: Math.round((index / state.clips.length) * 10), label: 'Drawing photos' });
-          const slideClip = state.clips[index];
-          const span = photoSlideSpan(state.clips, index, state.speed);
-          if (!span) throw new Error('A photo slide has no timing. Try again.');
-          // Photo posts keep their shape: the whole photo by default, or 1:1, 4:5 or 9:16 at 1080 px wide.
-          const slideRatio = photoRatioForClip(slideClip);
-          const exportWidth = PHOTO_EXPORT_WIDTH;
-          const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / slideRatio);
-          const uri = await captureEditedPhoto(slideClip, span, state, exportWidth, exportHeight);
-          frames.push({ uri, type: 'image', width: exportWidth, height: exportHeight });
+          const { media } = await renderMixedSlide(state, index, controller, (value, label) => setProgress({ value, label }));
+          frames.push(media);
         }
         if (controller.signal.aborted) return;
         await publishSinglePhotoPost({
@@ -1802,7 +1861,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, captureEditedPhoto, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, photoRatioForClip, photoStageHeight, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms]);
+  }, [renderMixedSlide, audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -2545,7 +2604,34 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const state = useEditorStore.getState();
       const allPhotos = state.clips.every((item) => item.type === 'photo');
       const allVideos = state.clips.every((item) => item.type === 'video');
-      if (!allPhotos && !allVideos) throw new Error('Use only photos or only videos in one post.');
+      if (!allPhotos && (!allVideos || state.createType === 'post')) {
+        for (let index = 0; index < state.clips.length; index += 1) {
+          if (controller.signal.aborted) return;
+          const { media, span } = await renderMixedSlide(state, index, controller,
+            (value, label) => setProgress({ value, label }), options.watermark);
+          let output = media.uri;
+          let kind: 'photo' | 'video' = media.type === 'image' ? 'photo' : 'video';
+          const durationMs = Math.max(1, Math.round((span.end - span.start) * 1000));
+          if (music && !music.isOriginal && !musicMuted && musicVolume > 0) {
+            const startMs = Math.max(0, Math.round(music.startTime * 1000));
+            const remaining = music.trackDuration == null ? durationMs : Math.max(0, music.trackDuration * 1000 - startMs);
+            const musicDurationMs = Math.min(durationMs, remaining);
+            if (!musicDurationMs) throw new Error('Choose a valid music segment before downloading.');
+            setProgress({ value: 75, label: 'Adding music' });
+            const mixed = await mixVideoAudio(output, music.id, {
+              sourceIsPhoto: kind === 'photo', videoDurationMs: durationMs,
+              musicStartMs: startMs, musicDurationMs,
+              videoVolume: kind === 'photo' ? 0 : videoVolume, musicVolume,
+            });
+            output = mixed.uri;
+            kind = 'video';
+          }
+          await saveOrSend([output], kind, durationMs);
+        }
+        setProgress(null);
+        setNotice(options.threadId ? 'Sent in Messages.' : 'Edited media saved to your gallery.');
+        return;
+      }
       const files: string[] = [];
       if (allPhotos) {
         if (cover && !options.threadId && !options.watermark) {
@@ -2666,7 +2752,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setCapture(null);
       abortRef.current = null;
     }
-  }, [busy, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover]);
+  }, [busy, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, renderMixedSlide, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover]);
 
   // Story posts the edited current photo, or the edited video, with its music and mix levels.
   const postStory = useCallback(async (targetAudience: 'EVERYONE' | 'CLOSE_FRIENDS') => {
@@ -2813,7 +2899,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     try {
       const owner = useProfileStore.getState().me;
       await saveSharedEditorDraft(owner, {
-        clips, currentClip, speed, storyMode, audience, caption, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel,
+        clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, caption, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel,
         videoVolume, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
         transition: transitionId, strokes, captions,
         voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, keepsOriginal: keepOriginalSound } : undefined,
@@ -3080,7 +3166,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   ]}
                   resizeMode={ResizeMode.COVER}
                   shouldPlay={playing && (step === 'edit' || postPreview)}
-                  rate={speed}
+                  rate={activeClipSpeed}
                   volume={originalPreviewLevel}
                   onLoad={syncWebVideoSettings}
                   onPlaybackStatusUpdate={onPlaybackStatus}
@@ -3177,7 +3263,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             onScrollEndDrag={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
             style={{ width: screenWidth }}>
             {clips.map((item, index) => {
-              if (item.type !== 'photo') return null;
+              if (item.type !== 'photo') return <View key={item.id} style={[styles.photoPage, { width: screenWidth, height: photoStageHeight }]} />;
               const frame = photoFrameForClip(item);
               const span = photoSlideSpan(clips, index, speed);
               const active = index === currentClip;
@@ -3375,10 +3461,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <Modal visible statusBarTranslucent animationType="slide" onRequestClose={() => setGalleryOpen(false)}>
           <MediaGalleryPicker maxSelect={Math.max(1, 20 - clips.length)}
             onClose={() => setGalleryOpen(false)}
-            validate={(selected) => selected.every((item) => item.type === clip.type) ? null :
+            validate={(selected) => (!storyMode && createType === 'post') || selected.every((item) => item.type === clip.type) ? null :
               clip.type === 'photo' ? 'Choose photos for this carousel.' : 'Choose videos for this timeline.'}
             onPick={(selected) => {
-              useEditorStore.getState().appendMedia(selected);
+              useEditorStore.getState().appendMedia(selected, { allowMixed: !storyMode && createType === 'post' });
               setSelection(null);
               setGalleryOpen(false);
             }} />

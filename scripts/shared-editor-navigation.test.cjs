@@ -1,0 +1,70 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+const { test } = require('node:test');
+
+const read = (file) => fs.readFileSync(file, 'utf8');
+const js = ts.transpileModule(read('src/navigation/createFlow.ts'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+}).outputText;
+const calls = [];
+const mod = { exports: {} };
+new Function('require', 'module', 'exports', js)((id) => {
+  if (id === 'expo-router') return { router: {
+    push: (route) => calls.push(['push', route]), replace: (route) => calls.push(['replace', route]),
+  } };
+  if (id === '@/lib/restrictedActions') return { guardRestrictedAction: () => true };
+  throw Error(`Unexpected import ${id}`);
+}, mod, mod.exports);
+const nav = mod.exports;
+const photo = (id) => ({ id, uri: `file:///${id}.jpg`, type: 'photo', width: 800, height: 1200, duration: 0 });
+const video = { id: 'v', uri: 'file:///v.mp4', type: 'video', width: 1080, height: 1920, duration: 12, trim: {start: 2, end: 7} };
+
+test('Post, Story, and Reel all open the shared editor with their selected media and mode', () => {
+  calls.length = 0;
+  const photos = [photo('one'), photo('two')];
+  nav.openCreatePostEditor(photos);
+  assert.deepEqual(calls.pop(), ['push', '/create-flow/editor']);
+  assert.deepEqual(nav.peekEditorHandoff().assets, photos);
+  assert.equal(nav.peekEditorHandoff().storyMode, false);
+  assert.equal(nav.peekEditorHandoff().type, 'post');
+  nav.openCreateStoryFlow(photos, { audience: 'CLOSE_FRIENDS', replace: true });
+  assert.deepEqual(calls.pop(), ['replace', '/create-flow/editor']);
+  assert.deepEqual(nav.peekEditorHandoff().assets, photos);
+  assert.equal(nav.peekEditorHandoff().storyMode, true);
+  assert.equal(nav.peekEditorHandoff().audience, 'CLOSE_FRIENDS');
+  nav.createRouterNavigation().navigate('Editor', { assets: [video], type: 'reel' });
+  assert.deepEqual(calls.pop(), ['push', '/create-flow/editor']);
+  assert.deepEqual(nav.peekEditorHandoff().assets, [video]);
+  assert.equal(nav.peekEditorHandoff().type, 'reel');
+});
+
+test('camera photo without a direct flag and audio presets still reach the shared editor', () => {
+  calls.length = 0;
+  const music = { id: 'test-audio', title: 'Track', artist: 'Artist' };
+  nav.openCreateWithAudio(music);
+  calls.length = 0;
+  nav.createRouterNavigation().replace('Editor', { assets: [photo('three')], type: 'post' });
+  assert.deepEqual(calls.pop(), ['replace', '/create-flow/editor']);
+  assert.equal(nav.peekEditorHandoff().assets[0].uri, 'file:///three.jpg');
+  assert.equal(nav.peekEditorHandoff().audio.id, 'test-audio');
+  assert.equal(nav.peekEditorHandoff().type, 'post');
+  assert.equal(nav.openCreatePostEditor([]), false);
+  assert.deepEqual(calls, []);
+});
+
+test('mixed selections and video-first Posts retain their order and Post mode', () => {
+  const mixed = [video, photo('two')];
+  nav.openCreatePostEditor(mixed);
+  assert.deepEqual(nav.peekEditorHandoff().assets, mixed);
+  assert.equal(nav.peekEditorHandoff().type, 'post');
+  nav.createRouterNavigation().navigate('Editor', { assets: mixed, type: 'post' });
+  assert.deepEqual(nav.peekEditorHandoff().assets, mixed);
+});
+
+test('both photo pickers call the common handoff and the old Reel component is removed', () => {
+  assert.match(read('src/screens/PostPicker.tsx'), /openCreatePostEditor\(ordered\.map/);
+  assert.match(read('components/media-picker/MediaPickerScreen.tsx'), /openCreatePostEditor\(assets\.map/);
+  assert.equal(fs.existsSync('src/screens/ReelEditor.tsx'), false);
+  assert.match(read('app/create/reel/edit.tsx'), /resumeSharedEditorDraft/);
+});

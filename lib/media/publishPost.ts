@@ -33,7 +33,7 @@ const AUDIENCE_VALUE: Record<CreateAudience, 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CL
 };
 
 export type PublishPostInput = {
-  /** One photo, or several in carousel order. */
+  /** A photo or video, or several in carousel order. */
   media: CreateMedia | CreateMedia[];
   caption: string;
   tags: CreateTag[];
@@ -67,6 +67,9 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
   const { media, caption, tags, location, music, audience, settings, signal, onProgress } = input;
   const mediaList = Array.isArray(media) ? media : [media];
   if (mediaList.length === 0) throw new Error('Choose a photo first.');
+  if (!isUploadApiConfigured && mediaList.some((item) => item.type === 'image') && mediaList.some((item) => item.type === 'video')) {
+    throw new Error('Connect to the server before publishing a mixed-media post.');
+  }
   const report = (value: number, label: string) => onProgress?.(value, label);
 
   report(3, 'Preparing photo');
@@ -97,6 +100,8 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       key: string;
       url: string;
       mediaType: 'image' | 'video';
+      posterKey: string | null;
+      posterUrl: string | null;
       thumbKey: string | null;
       thumbUrl: string | null;
       previewKey: string | null;
@@ -109,7 +114,7 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
     for (let index = 0; index < prepared.length; index += 1) {
       const picked = prepared[index];
       const base = 10 + index * step;
-      const result = await optimizeMedia(picked, DEFAULT_QUALITY, {
+      const result = await optimizeMedia(picked, mediaList[index].editedExport ? 'original' : DEFAULT_QUALITY, {
         signal,
         onProgress: (stage, value) =>
           report(
@@ -125,6 +130,9 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
         signal,
         onProgress: (fraction) => report(Math.round(base + (0.4 + fraction * 0.55) * step), 'Uploading photo'),
       });
+      const posterUpload = result.poster
+        ? await uploadMedia(result.poster, { signal }).catch(() => null)
+        : null;
       const thumbUpload = result.thumbnail
         ? await uploadMedia(result.thumbnail, { signal }).catch(() => null)
         : null;
@@ -135,6 +143,8 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
         key: uploaded.key,
         url: uploaded.url,
         mediaType: picked.kind,
+        posterKey: posterUpload?.key ?? null,
+        posterUrl: posterUpload?.url ?? null,
         thumbKey: thumbUpload?.key ?? null,
         thumbUrl: thumbUpload?.url ?? null,
         previewKey: previewUpload?.key ?? null,
@@ -150,8 +160,8 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       imageKey: uploadedCover.key,
       mediaUrl: uploadedCover.url,
       mediaType: uploadedCover.mediaType,
-      posterKey: null,
-      posterUrl: null,
+      posterKey: uploadedCover.posterKey,
+      posterUrl: uploadedCover.posterUrl,
       thumbKey: uploadedCover.thumbKey,
       thumbUrl: uploadedCover.thumbUrl,
       previewKey: uploadedCover.previewKey,
@@ -160,7 +170,7 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       carousel: slides.map((slide) => ({
         imageKey: slide.key,
         mediaType: slide.mediaType,
-        posterKey: null,
+        posterKey: slide.posterKey,
         thumbKey: slide.thumbKey,
         previewKey: slide.previewKey,
       })),

@@ -469,7 +469,7 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
       .filter((asset): asset is MediaAsset => Boolean(asset));
     if (assets.length === 0) return;
     const hasVideo = assets.some((asset) => asset.type === 'video');
-    if (hasVideo && assets.some((asset) => asset.type === 'photo')) {
+    if (hasVideo && assets.some((asset) => asset.type === 'photo') && mode !== 'post') {
       Alert.alert('Choose one media type', 'Choose only videos for a Reel or only photos for a photo post.');
       return;
     }
@@ -477,7 +477,7 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
     // keeps the Story buttons (Your Story / Close Friends) in that same editor.
     navigation.navigate('Editor', {
       assets,
-      type: hasVideo ? 'reel' : 'post',
+      type: assets.some((asset) => asset.type === 'photo') ? 'post' : 'reel',
       direct: true,
       storyMode: mode === 'story',
     });

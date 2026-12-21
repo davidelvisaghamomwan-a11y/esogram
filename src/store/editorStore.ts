@@ -58,8 +58,12 @@ function nextId(prefix: string): string {
   return `${prefix}-${Date.now()}-${sequence}`;
 }
 
+export function effectiveClipSpeed(clip: EditorClip, speed: number): number {
+  return clamp(speed * (clip.type === 'video' ? clip.initialSpeed ?? 1 : 1), 0.25, 4);
+}
+
 export function clipOutputDuration(clip: EditorClip, speed: number): number {
-  return (clip.end - clip.start) / speed;
+  return (clip.end - clip.start) / effectiveClipSpeed(clip, speed);
 }
 
 /**
@@ -109,7 +113,7 @@ export function sourceAtTimeline(
   const clip = clips[index];
   if (!clip) return { index: 0, source: 0 };
   const start = timelineStartOf(clips, index, speed);
-  return { index, source: clip.start + Math.max(0, time - start) * speed };
+  return { index, source: clip.start + Math.max(0, time - start) * effectiveClipSpeed(clip, speed) };
 }
 
 export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background' | 'align' | 'appearance'>;
@@ -174,7 +178,7 @@ export type EditorState = {
   duplicateClip: (index: number) => boolean;
   reorderClip: (from: number, to: number) => void;
   appendVideos: (assets: MediaAsset[]) => void;
-  appendMedia: (assets: MediaAsset[]) => void;
+  appendMedia: (assets: MediaAsset[], options?: { allowMixed?: boolean }) => void;
   discardClip: (index: number) => boolean;
   replaceClip: (index: number, uri: string, type: MediaAsset['type'], sourceDuration: number) => void;
   addText: (input: TextInput, span?: 'slide') => string;
@@ -293,6 +297,8 @@ function makeClip(asset: MediaAsset): EditorClip {
     width: asset.width,
     height: asset.height,
     sourceDuration: length,
+    initialMuted: asset.initialMuted,
+    initialSpeed: asset.initialSpeed,
     start,
     end,
   };
@@ -411,10 +417,10 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     // Keep the same source frame under the playhead after the time scale changes.
     const oldStart = timelineStartOf(state.clips, state.currentClip, state.speed);
     const localOutput = clamp(state.playhead - oldStart, 0, clipOutputDuration(clip, state.speed));
-    const sourceOffset = localOutput * state.speed;
+    const sourceOffset = localOutput * effectiveClipSpeed(clip, state.speed);
     const newStart = timelineStartOf(state.clips, state.currentClip, safe);
     const total = timelineDuration(state.clips, safe);
-    set({ speed: safe, playhead: clamp(newStart + sourceOffset / safe, 0, total) });
+    set({ speed: safe, playhead: clamp(newStart + sourceOffset / effectiveClipSpeed(clip, safe), 0, total) });
   },
 
   setPlayhead: (time) => {
@@ -465,7 +471,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     if (localOutput <= SPLIT_MARGIN_SECONDS || localOutput >= clipOutput - SPLIT_MARGIN_SECONDS) {
       return false;
     }
-    const splitSource = clip.start + localOutput * state.speed;
+    const splitSource = clip.start + localOutput * effectiveClipSpeed(clip, state.speed);
     if (
       splitSource - clip.start < SPLIT_MARGIN_SECONDS ||
       clip.end - splitSource < SPLIT_MARGIN_SECONDS
@@ -528,17 +534,18 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
 
   appendVideos: (assets) => get().appendMedia(assets.filter((asset) => asset.type === 'video')),
 
-  appendMedia: (assets) => {
+  appendMedia: (assets, options) => {
     const state = get();
     // Each supported export takes either a video timeline or a photo carousel.
     const type = state.clips[0]?.type ?? assets[0]?.type;
-    const selected = assets.filter((asset) => asset.type === type &&
+    const selected = assets.filter((asset) => (options?.allowMixed || asset.type === type) &&
       (asset.type === 'photo' || (Number.isFinite(asset.duration) && asset.duration > 0)));
     const added = selected.slice(0, Math.max(0, 20 - state.clips.length)).map(makeClip);
     if (!added.length) return;
     const index = state.clips.length;
     set({
       selectedAssets: [...state.selectedAssets, ...selected.slice(0, added.length)],
+      createType: [...state.clips, ...added].some((item) => item.type === 'photo') ? 'post' : state.createType,
       clips: [...state.clips, ...added],
       currentClip: index,
       trimStart: added[0].start,

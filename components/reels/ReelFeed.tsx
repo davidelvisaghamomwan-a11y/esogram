@@ -45,7 +45,6 @@ import { findLocationByName } from '@/lib/mockLocations';
 import { useReelsStore } from '@/store/reelsStore';
 import { Image as ExpoImage } from 'expo-image';
 import { showDeleteError } from '@/utils/deleteError';
-import { useGiftStore } from '@/store/giftStore';
 import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 import { reelFromFeedPost, type Reel } from '@/lib/reels';
@@ -101,11 +100,7 @@ type Props = {
   onBeforeLeave?: () => void;
 };
 
-const LABELS = {
-  play: 'Play',
-  pause: 'Pause',
-  like: 'Like reel',
-};
+
 
 /** One full-screen page in the Reels pager: a reel or a sponsored page. */
 type FeedPage =
@@ -348,8 +343,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   const safeBottom = Math.max(insets.bottom, 8);
   const tabBarHeight = showTabBar ? safeBottom + 54 : 0;
-  const railBottom = tabBarHeight + 28;
-  const infoBottom = showTabBar ? tabBarHeight + 70 : safeBottom + 40;
+  const controlsBottom = (showTabBar ? tabBarHeight : safeBottom) + 12;
 
   useEffect(() => {
     if (status === 'idle') void load();
@@ -412,14 +406,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       setCurrentIndex(list.length - 1);
     }
   }, [currentIndex, list.length, setCurrentIndex]);
-  // Gifts already on this reel: the seeded count plus every gift sent here.
-  const sentGifts = useGiftStore((state) => state.gifts);
-  const giftsOnReel = useCallback(
-    (reel: { id: string; gifts?: number }) =>
-      (reel.gifts ?? 0) + sentGifts.filter((gift) => gift.postId === reel.id).length,
-    [sentGifts]
-  );
-
   /*
    * The settled offset is the active reel. Full-height paging makes this exact,
    * and unlike `onViewableItemsChanged` it cannot report row 1 after a deep
@@ -756,6 +742,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
           }
           const item = page.reel;
           const liked = Boolean(likedIds[item.id] ?? item.likedByMe);
+          const canGift = Boolean(me && item.authorId && item.username !== me);
           const saved = Boolean(savedIds.includes(item.id) || item.savedByMe);
           return (
             <View style={{ height: pageHeight, width: frameWidth, alignSelf: 'center', backgroundColor: '#000000' }}>
@@ -766,7 +753,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 muted={muted}
                 ducked={active && giftOpen}
                 rate={speed}
-                labels={LABELS}
+                onToggleMute={toggleMuted}
                 onLongPress={() => {
                   if (!active) return;
                   lightHaptic();
@@ -801,7 +788,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               <ReelInfo
                 reel={item}
                 following={isFollowing(item)}
-                bottom={infoBottom}
+                bottom={controlsBottom}
+                onGift={canGift ? () => setGiftOpen(true) : undefined}
                 onFollow={() => followAuthor(item)}
                 onOpenProfile={() => openProfile(item)}
                 onComments={() => openComments(item)}
@@ -822,7 +810,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 reel={item}
                 liked={liked}
                 saved={saved}
-                bottom={railBottom}
+                bottom={controlsBottom}
+                pageHeight={pageHeight}
+                onOptions={() => setSheet('options')}
                 onLike={() => {
                   haptic();
                   toggleLike(item.id);
@@ -834,10 +824,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                   toggleSave(item.id);
                 }}
                 onAudio={() => openAudio(item)}
-                gifts={giftsOnReel(item)}
-                onGift={() => setGiftOpen(true)}
-                muted={muted}
-                onToggleMute={toggleMuted}
               />
 
               {active && item.video ? (
