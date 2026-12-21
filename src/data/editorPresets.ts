@@ -16,31 +16,78 @@ export const FILTER_TABS: FilterTab[] = ['Portrait', 'Landscape', 'Food', 'Vibe'
 
 export type FilterPresetDef = {
   name: FilterName;
+  /** The name shown under the thumbnail in the TikTok-style filter row. */
+  label: string;
   /** The sheet tab the filter is listed under. Normal is listed under every tab. */
   tab?: FilterTab;
   /** Colour laid over the preview; "transparent" means no overlay. */
   tint: string;
   /** Overlay opacity at intensity 100. */
   opacity: number;
+  /** 1 = unchanged; the tone curve applied to the media. */
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  /** -100 cool .. +100 warm. */
+  warmth: number;
+  /** 0..100 lifted blacks. */
+  fade: number;
   isNew?: boolean;
 };
 
-/** November 2026 filter list. Saudade, Cafuné and Borogodó are the new presets. */
+/** Bold filter list: strong colour on the media and on the live thumbnail. */
 export const FILTER_PRESETS: FilterPresetDef[] = [
-  { name: 'Normal', tint: 'transparent', opacity: 0 },
-  { name: 'Clarendon', tint: '#B9D4FF', opacity: 0.18, tab: 'Landscape' },
-  { name: 'Juno', tint: '#FFD9A0', opacity: 0.16, tab: 'Portrait' },
-  { name: 'Lark', tint: '#CFF5D8', opacity: 0.14, tab: 'Landscape' },
-  { name: 'Moon', tint: '#D8D8D8', opacity: 0.3, tab: 'Vibe' },
-  { name: 'Gingham', tint: '#FFF2D6', opacity: 0.22, tab: 'Portrait' },
-  { name: 'Valencia', tint: '#FFC9A3', opacity: 0.2, tab: 'Food' },
-  { name: 'Saudade', tint: '#5F7CFF', opacity: 0.24, isNew: true, tab: 'Landscape' },
-  { name: 'Cafuné', tint: '#FFAE85', opacity: 0.24, isNew: true, tab: 'Portrait' },
-  { name: 'Borogodó', tint: '#FF5FA8', opacity: 0.2, isNew: true, tab: 'Vibe' },
-  { name: 'Paris', tint: '#FFD1DC', opacity: 0.2, tab: 'Portrait' },
-  { name: 'Los Angeles', tint: '#FFB36B', opacity: 0.22, tab: 'Food' },
-  { name: 'Oslo', tint: '#A9C7FF', opacity: 0.22, tab: 'Landscape' },
+  { name: 'Normal', label: 'None', tint: 'transparent', opacity: 0, brightness: 1, contrast: 1, saturation: 1, warmth: 0, fade: 0 },
+  { name: 'Clarendon', label: 'Pure', tint: '#DCEBFF', opacity: 0.28, brightness: 1.1, contrast: 1.12, saturation: 1.15, warmth: 4, fade: 0, tab: 'Landscape' },
+  { name: 'Juno', label: 'Sunrise', tint: '#FF8A2B', opacity: 0.42, brightness: 1.06, contrast: 1.15, saturation: 1.55, warmth: 30, fade: 0, tab: 'Portrait' },
+  { name: 'Lark', label: 'Hawaii', tint: '#3FD0B8', opacity: 0.4, brightness: 1.12, contrast: 1.12, saturation: 1.3, warmth: 8, fade: 0, tab: 'Landscape' },
+  { name: 'Moon', label: 'Mirage', tint: '#9A8CFF', opacity: 0.42, brightness: 1.05, contrast: 1.15, saturation: 1.2, warmth: -15, fade: 0, tab: 'Vibe' },
+  { name: 'Gingham', label: 'Bookstore', tint: '#FFD28A', opacity: 0.4, brightness: 1.08, contrast: 1.1, saturation: 1.15, warmth: 18, fade: 0, tab: 'Portrait' },
+  { name: 'Valencia', label: 'Quality', tint: '#FFC988', opacity: 0.3, brightness: 1.05, contrast: 1.35, saturation: 1.3, warmth: 8, fade: 0, tab: 'Food' },
+  { name: 'Saudade', label: 'Saudade', tint: '#2F5BFF', opacity: 0.45, brightness: 1, contrast: 1.25, saturation: 1.4, warmth: -20, fade: 0, isNew: true, tab: 'Landscape' },
+  { name: 'Cafuné', label: 'Cafuné', tint: '#FF9A57', opacity: 0.42, brightness: 1.08, contrast: 1.12, saturation: 1.35, warmth: 25, fade: 0, isNew: true, tab: 'Portrait' },
+  { name: 'Borogodó', label: 'Borogodó', tint: '#FF3D9A', opacity: 0.42, brightness: 1.06, contrast: 1.18, saturation: 1.45, warmth: 10, fade: 0, isNew: true, tab: 'Vibe' },
+  { name: 'Paris', label: 'Paris', tint: '#FF8FB8', opacity: 0.4, brightness: 1.1, contrast: 1.08, saturation: 1.25, warmth: 6, fade: 0, tab: 'Portrait' },
+  { name: 'Los Angeles', label: 'Los Angeles', tint: '#FFB347', opacity: 0.42, brightness: 1.1, contrast: 1.15, saturation: 1.3, warmth: 22, fade: 0, tab: 'Food' },
+  { name: 'Oslo', label: 'Oslo', tint: '#5AA9FF', opacity: 0.42, brightness: 1.06, contrast: 1.16, saturation: 1.2, warmth: -18, fade: 0, tab: 'Landscape' },
+  { name: 'Bright', label: 'Bright', tint: '#FFD9A8', opacity: 0.32, brightness: 1.18, contrast: 1.06, saturation: 1.18, warmth: 22, fade: 0, tab: 'Portrait' },
+  { name: 'Sunset', label: 'Sunset', tint: '#FF7A5C', opacity: 0.42, brightness: 1.08, contrast: 1.12, saturation: 1.4, warmth: 35, fade: 6, tab: 'Portrait' },
+  { name: 'Clean', label: 'Clean', tint: '#B8E2FF', opacity: 0.34, brightness: 1.12, contrast: 1.12, saturation: 1.1, warmth: -18, fade: 4, tab: 'Portrait' },
+  { name: 'Crush', label: 'Crush', tint: '#0F7C9B', opacity: 0.38, brightness: 0.94, contrast: 1.3, saturation: 1.25, warmth: -12, fade: 0, tab: 'Portrait' },
+  { name: 'Vivid', label: 'Vivid', tint: '#1E7BFF', opacity: 0.42, brightness: 1.04, contrast: 1.22, saturation: 1.7, warmth: -12, fade: 0, tab: 'Portrait' },
+  { name: 'HD', label: 'HD', tint: '#123A8C', opacity: 0.4, brightness: 0.92, contrast: 1.4, saturation: 1.3, warmth: -16, fade: 0, tab: 'Portrait' },
+  { name: 'Twilight', label: 'Twilight', tint: '#6B3FA0', opacity: 0.44, brightness: 0.88, contrast: 1.15, saturation: 1.15, warmth: 0, fade: 0, tab: 'Portrait' },
+  { name: 'Solo', label: 'Solo', tint: '#8A8A8A', opacity: 0.25, brightness: 1.02, contrast: 1.08, saturation: 0.25, warmth: 0, fade: 0, tab: 'Portrait' },
 ];
+
+/** The filter row groups, in order. A vertical line follows each group. */
+export const FILTER_SECTIONS: { tab: FilterTab | 'Trending'; names: FilterName[] }[] = [
+  {
+    tab: 'Trending',
+    names: ['Clarendon', 'Juno', 'Lark', 'Moon', 'Gingham', 'Valencia', 'Saudade', 'Cafuné', 'Borogodó', 'Paris', 'Los Angeles', 'Oslo'],
+  },
+  {
+    tab: 'Portrait',
+    names: ['Clarendon', 'Bright', 'Valencia', 'Sunset', 'Clean', 'Crush', 'Vivid', 'HD', 'Twilight', 'Solo'],
+  },
+  { tab: 'Landscape', names: ['Clarendon', 'Lark', 'Saudade', 'Oslo'] },
+  { tab: 'Food', names: ['Valencia', 'Los Angeles'] },
+  { tab: 'Vibe', names: ['Moon', 'Borogodó'] },
+];
+
+/** The tone curve of a filter at part strength: 0 is untouched, 100 is the full look. */
+export function filterLook(name: FilterName, intensity: number) {
+  const preset = FILTER_PRESETS.find((item) => item.name === name);
+  const k = Math.max(0, Math.min(1, intensity / 100));
+  if (!preset) return { brightness: 1, contrast: 1, saturation: 1, warmth: 0, fade: 0 };
+  return {
+    brightness: 1 + (preset.brightness - 1) * k,
+    contrast: 1 + (preset.contrast - 1) * k,
+    saturation: 1 + (preset.saturation - 1) * k,
+    warmth: preset.warmth * k,
+    fade: preset.fade * k,
+  };
+}
 
 export const EFFECT_NAMES: EffectName[] = ['Normal', '4K', '8K', 'Blur', 'Zoom', 'Shake', 'Glitch'];
 
