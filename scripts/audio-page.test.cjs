@@ -192,7 +192,7 @@ assert.match(audioPage, /useTheme\(\)/, 'page follows the active theme, dark or 
 const createFlow = read('src/navigation/createFlow.ts');
 assert.match(createFlow, /export function openCreateWithAudio\(audio: CreateAudioPreset\)/, 'Use audio opens the Create flow');
 assert.match(createFlow, /createAudioPreset = \{ \.\.\.audio \}/, 'the audio preset waits for the picker and editor');
-assert.match(createFlow, /router\.push\(cameraPath\('reel'\) as Href\)/, 'Use audio opens the Create camera/picker');
+assert.match(createFlow, /router\.push\(galleryPath\('reel'\) as Href\)/, 'Use audio opens the Create gallery picker');
 assert.match(createFlow, /audio: record\.audio === null \? null : recordAudio \?\? createAudioPreset/, 'the preset travels into the Editor handoff');
 
 const camera = read('src/screens/CameraScreen.tsx');
@@ -219,8 +219,8 @@ const publishPost = read('lib/media/publishPost.ts');
 assert.match(publishPost, /audioId\?: string;/, 'photo publisher accepts an attached audio_id');
 assert.match(publishPost, /: input\.audioId\s*\?\s*\{\s*id: input\.audioId,/, 'photo publisher stores the attached audio_id');
 
-const gallery = read('src/screens/GalleryPicker.tsx');
-assert.match(gallery, /navigation\.navigate\('Editor', \{[\s\S]*?direct: true/, 'gallery picker opens the shared Editor');
+const gallery = read('app/create-flow/gallery.tsx');
+assert.match(gallery, /navigation\.push\('Editor', \{[\s\S]*?direct: true/, 'gallery picker opens the shared Editor');
 assert.match(createFlow, /routeTo\(name: string, params: unknown, replace: boolean\)[\s\S]*?audio: record\.audio === null/, 'gallery route also picks up the pending sound');
 
 console.log('Audio page and Create flow checks passed');

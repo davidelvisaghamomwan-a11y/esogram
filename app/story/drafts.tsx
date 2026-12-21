@@ -22,12 +22,12 @@ export default function StoryDraftsScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <Pressable onPress={() => goBack('/create-flow/camera?mode=story')} hitSlop={10} accessibilityLabel="Back">
+        <Pressable onPress={() => goBack('/create-flow/gallery?mode=story')} hitSlop={10} accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={26} color={STORY.text} />
         </Pressable>
         <Text style={styles.title}>Drafts</Text>
         <Pressable
-          onPress={() => go('/create-flow/camera?mode=story')}
+          onPress={() => go('/create-flow/gallery?mode=story')}
           hitSlop={10}
           accessibilityLabel="New story"
           style={styles.newButton}
@@ -47,7 +47,7 @@ export default function StoryDraftsScreen() {
             <Text style={styles.emptyText}>
               In the editor, tap Save Draft. Your photo, video and music stay here.
             </Text>
-            <Pressable onPress={() => go('/create-flow/camera?mode=story')} style={styles.primary}>
+            <Pressable onPress={() => go('/create-flow/gallery?mode=story')} style={styles.primary}>
               <Text style={styles.primaryText}>Open the camera</Text>
             </Pressable>
           </View>
@@ -57,7 +57,7 @@ export default function StoryDraftsScreen() {
             style={styles.card}
             onPress={() => {
               if (!item.uri) {
-                go('/create-flow/camera?mode=story');
+                go('/create-flow/gallery?mode=story');
                 return;
               }
               const video = item.kind === 'video' || item.kind === 'boomerang';

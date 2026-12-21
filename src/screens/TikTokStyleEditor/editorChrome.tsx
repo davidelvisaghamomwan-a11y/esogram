@@ -27,13 +27,15 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected }: 
   );
 }
 
-export function EditorDock({ clips, thumbnails, current, expanded, busy, avatar, bottom, onToggle, onAdd,
+export function EditorDock({ clips, thumbnails, current, expanded, busy, disabled = false, avatar, bottom, onToggle, onAdd,
   onSelect, onDelete, onStory, onNext, onLayout, children }: {
   clips: EditorClip[];
   thumbnails: Record<string, string>;
   current: number;
   expanded: boolean;
   busy: boolean;
+  /** True until the active media has loaded; disables Your Story and Next. */
+  disabled?: boolean;
   avatar?: string;
   bottom: number;
   onToggle: () => void;
@@ -45,6 +47,7 @@ export function EditorDock({ clips, thumbnails, current, expanded, busy, avatar,
   onLayout: (height: number) => void;
   children?: ReactNode;
 }) {
+  const locked = busy || disabled;
   return (
     <View style={[styles.dock, { paddingBottom: bottom + 8 }]} onLayout={(e) => onLayout(e.nativeEvent.layout.height)}>
       {children}
@@ -74,14 +77,15 @@ export function EditorDock({ clips, thumbnails, current, expanded, busy, avatar,
         </ScrollView>
       ) : null}
       <View style={styles.actions}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Your Story" onPress={onStory} disabled={busy}
-          style={[styles.publish, styles.story, busy && styles.disabled]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Your Story" onPress={onStory} disabled={locked}
+          accessibilityState={{ disabled: locked }} style={[styles.publish, styles.story, locked && styles.disabled]}>
           {avatar ? <Image source={{ uri: avatar }} style={styles.avatar} contentFit="cover" /> : (
             <Ionicons name="person-circle-outline" size={27} color="#171717" />
           )}
           <Text style={[styles.buttonText, styles.storyText]}>Your Story</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" onPress={onNext} disabled={busy} style={[styles.publish, styles.next, busy && styles.disabled]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Next" onPress={onNext} disabled={locked}
+          accessibilityState={{ disabled: locked }} style={[styles.publish, styles.next, locked && styles.disabled]}>
           <Text style={styles.buttonText}>Next</Text>
         </Pressable>
       </View>

@@ -3,7 +3,7 @@
  *
  * Root navigation:
  *   Main (floating tab bar: Home, Reels, DMs, Search, Profile)
- *   -> GalleryPicker (Trim on Import) -> Camera -> Editor (Export sheet)
+ *   -> Camera / Gallery -> Editor (Export sheet)
  *
  * The repo's app.json entry is expo-router for the existing app. This file is
  * the standalone entry for the Create flow: run it with `expo start` after
@@ -19,7 +19,6 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BottomTabNavigator } from './src/components/BottomTabNavigator';
 import type { RootStackParamList } from './src/navigation/types';
 import CameraScreen from './src/screens/CameraScreen';
-import GalleryPicker from './src/screens/GalleryPicker';
 import { colors } from './src/theme';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -52,7 +51,6 @@ export default function App() {
                 animation: 'fade',
               }}>
               <Stack.Screen name="Main" component={BottomTabNavigator} />
-              <Stack.Screen name="GalleryPicker" component={GalleryPicker} />
               <Stack.Screen
                 name="Camera"
                 component={CameraScreen}

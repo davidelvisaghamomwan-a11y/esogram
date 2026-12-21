@@ -45,11 +45,7 @@ export default function HomeScreen({ navigation }: MainTabScreenProps<'Home'>) {
 
   const pickMode = (option: SheetOption) => {
     sheetRef.current?.dismiss();
-    if (option.opensCamera) {
-      navigation.navigate('Camera', { mode: option.mode });
-    } else {
-      navigation.navigate('GalleryPicker', { mode: option.mode });
-    }
+    navigation.navigate('Camera', { mode: option.mode });
   };
 
   return (

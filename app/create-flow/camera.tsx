@@ -1,4 +1,4 @@
-/** November 2026 Create flow - Camera route (/create-flow/camera?mode=story). */
+/** Create flow - Camera route (/create-flow/camera?mode=post). Capture opens the editor directly. */
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
 import { createRouterNavigation, parseCreateMode } from '@/src/navigation/createFlow';

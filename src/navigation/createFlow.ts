@@ -73,34 +73,35 @@ export function parseCreateMode(value: string | undefined): CreateMode {
   return CREATE_MODES.includes(value as CreateMode) ? (value as CreateMode) : 'reel';
 }
 
-export function galleryPath(mode: CreateMode = 'reel'): string {
+export function galleryPath(mode: CreateMode = 'post'): string {
   return `/create-flow/gallery?mode=${mode}`;
 }
 
-export function cameraPath(mode: CreateMode = 'reel'): string {
+export function cameraPath(mode: CreateMode = 'post'): string {
   return `/create-flow/camera?mode=${mode}`;
 }
 
 /**
  * The one Create action: the centre + in the bottom bar, the + in the Home
- * header and `/create` all open the same camera page. The Story plus opens the
- * same camera page and editor in Story mode.
+ * header and `/create` all open the gallery picker first. The Story plus opens
+ * the same gallery picker in Story mode. A picked item goes straight to the
+ * editor; the gallery has a camera button for capture.
  */
 export function openCreateCamera(mode: CreateMode = 'post'): void {
   if (!guardRestrictedAction('post')) return;
   createAudioPreset = null;
-  router.push(cameraPath(mode) as Href);
+  router.push(galleryPath(mode) as Href);
 }
 
 /**
- * "Use audio": opens the Create camera and picker with this exact sound
- * preselected. The preset travels through the picker into the editor, where
- * the post is published with the same audio_id.
+ * "Use audio": opens the Create gallery with this exact sound preselected.
+ * The preset travels through the picker into the editor, where the post is
+ * published with the same audio_id.
  */
 export function openCreateWithAudio(audio: CreateAudioPreset): void {
   if (!guardRestrictedAction('post')) return;
   createAudioPreset = { ...audio };
-  router.push(cameraPath(audio.template?.structure.slots[0]?.kind === 'photo' ? 'post' : 'reel') as Href);
+  router.push(galleryPath(audio.template?.structure.slots[0]?.kind === 'photo' ? 'post' : 'reel') as Href);
 }
 
 /**
@@ -162,9 +163,9 @@ function toRecord(params: unknown): Record<string, unknown> {
 
 function routeTo(name: string, params: unknown, replace: boolean): void {
   const record = toRecord(params);
-  if (name === 'GalleryPicker' || name === 'Camera') {
+  if (name === 'Camera') {
     const mode = typeof record.mode === 'string' ? parseCreateMode(record.mode) : undefined;
-    const path = name === 'GalleryPicker' ? galleryPath(mode) : cameraPath(mode);
+    const path = cameraPath(mode);
     if (replace) router.replace(path as Href);
     else router.push(path as Href);
     return;

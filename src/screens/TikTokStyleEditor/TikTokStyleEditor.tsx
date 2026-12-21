@@ -916,6 +916,20 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, [picked]);
 
   const clip = clips[currentClip];
+  // The editor buttons stay disabled until the active photo or video is ready.
+  const mediaKey = clip ? `${clip.id}|${clip.uri}` : '';
+  const [mediaState, setMediaState] = useState<{ key: string; status: 'loading' | 'ready' | 'error' }>(() => ({ key: mediaKey, status: 'loading' }));
+  useEffect(() => {
+    setMediaState((previous) => previous.key === mediaKey ? previous : { key: mediaKey, status: 'loading' });
+  }, [mediaKey]);
+  const markMedia = useCallback((key: string, ready: boolean) => {
+    setMediaState((previous) => {
+      if (previous.key === key) return previous.status === (ready ? 'ready' : 'error') ? previous : { key, status: ready ? 'ready' : 'error' };
+      if (key === mediaKey) return { key, status: ready ? 'ready' : 'error' };
+      return previous;
+    });
+  }, [mediaKey]);
+  const mediaReady = Boolean(clip && mediaState.key === mediaKey && mediaState.status === 'ready');
   const filter = clip ? slideFilters[clip.id]?.name ?? 'Normal' : 'Normal';
   const filterIntensity = clip ? slideFilters[clip.id]?.intensity ?? 100 : 100;
   const photoRatio = clip ? photoRatios[clip.id] ?? 'original' : 'original';
@@ -3038,6 +3052,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   });
 
   const goNext = () => {
+    if (!mediaReady) return;
     closeCanvasSheet();
     setError(null);
     setNotice(null);
@@ -3168,7 +3183,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   shouldPlay={playing && (step === 'edit' || postPreview)}
                   rate={activeClipSpeed}
                   volume={originalPreviewLevel}
-                  onLoad={syncWebVideoSettings}
+                  onLoad={() => { syncWebVideoSettings(); markMedia(mediaKey, true); }}
+                  onError={() => markMedia(mediaKey, false)}
                   onPlaybackStatusUpdate={onPlaybackStatus}
                 />
               </Pressable>
@@ -3291,6 +3307,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       },
                     ]}
                     contentFit="cover"
+                    cachePolicy="memory-disk"
+                    onLoad={() => markMedia(mediaKey, true)}
+                    onError={() => markMedia(mediaKey, false)}
                   />
                   {canvasSheetOpen ? (
                     <Pressable accessibilityRole="button" accessibilityLabel="Close editor sheet"
@@ -3341,6 +3360,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               ))}
             </View>
           ) : null}
+        </View>
+      ) : null}
+
+      {step === 'edit' && !mediaReady ? (
+        <View pointerEvents="none" style={styles.mediaStatus}>
+          <ActivityIndicator color="#FFFFFF" />
+          {mediaState.status === 'error' ? <Text style={styles.mediaStatusText}>Could not load this media.</Text> : null}
         </View>
       ) : null}
 
@@ -4306,11 +4332,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
       {storyFooterVisible ? (
         <EditorDock clips={clips} thumbnails={thumbnails} current={currentClip} expanded={trayExpanded} busy={busy}
-          avatar={avatar} bottom={insetBottom} onLayout={setStoryFooterHeight}
+          disabled={!mediaReady} avatar={avatar} bottom={insetBottom} onLayout={setStoryFooterHeight}
           onToggle={() => setTrayExpanded((value) => !value)} onAdd={() => setGalleryOpen(true)}
           onSelect={(index) => { setSelection(null); setCurrentClip(index); }}
           onDelete={(index) => { const slideId = clips[index]?.id; if (slideId) setConfirmation({ slideId }); }}
           onStory={() => {
+            if (!mediaReady) return;
             const storyAudience = storyAudienceForPost(audience);
             if (!storyAudience) {
               setError('Choose Everyone or Close friends before sharing a Story.');
@@ -4324,6 +4351,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               <ToolButton label="Done" disabled={busy} onPress={() => setSelection(null)} />
             </View>
           ) : null}
+          {mediaState.status === 'error' ? <Text accessibilityRole="alert" style={styles.editorError}>Could not load this media. Go back and choose it again.</Text> : null}
           {error ? <Text accessibilityRole="alert" style={styles.editorError}>{error}</Text> : null}
           {notice ? <Text style={styles.filterName}>{notice}</Text> : null}
           {busy ? <View style={styles.progressRow}><ActivityIndicator color="#FFFFFF" />
@@ -4606,7 +4634,9 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
       ...(Platform.OS === 'web' ? ({ touchAction: 'none' } as unknown as { touchAction: string }) : {}),
     },
     // Solid bottom dock for active tools and status messages.
-    photoStage: { flex: 1, alignItems: 'center', justifyContent: 'center', width: '100%' },
+    photoStage: { flex: 1, alignItems: 'center', justifyContent: 'center', width: '100%', backgroundColor: SOLID_BLACK },
+    mediaStatus: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', zIndex: 2, gap: 10 },
+    mediaStatusText: { color: SOLID_WHITE, fontSize: 14, fontWeight: '600', textAlign: 'center', paddingHorizontal: 24 },
     photoPage: { alignItems: 'center', justifyContent: 'center' },
     carouselDots: { position: 'absolute', bottom: 10, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 6 },
     carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.55)' },
@@ -4614,7 +4644,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     // Web: stop the browser's own pinch zoom so the two-finger gesture only resizes the photo.
     photoFrame: {
       overflow: 'hidden',
-      backgroundColor: colors.mediaBackground,
+      backgroundColor: SOLID_BLACK,
       ...(Platform.OS === 'web' ? ({ touchAction: 'none' } as unknown as { touchAction: string }) : {}),
     },
     // The keyboard already covers the bottom safe area, so the lifted panel needs no extra inset.

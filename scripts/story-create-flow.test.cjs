@@ -68,10 +68,10 @@ new Function('require', 'module', 'exports', js)((id) => {
 
 assert.equal(typeof mod.exports.openCreateStoryFlow, 'function', 'createFlow exposes the Story editor handoff');
 mod.exports.openCreateCamera('story');
-assert.deepEqual(pushes, ['/create-flow/camera?mode=story'], 'Story mode opens the same Create camera route');
+assert.deepEqual(pushes, ['/create-flow/gallery?mode=story'], 'Story mode opens the Create gallery picker');
 pushes.length = 0;
 mod.exports.openCreateCamera('post');
-assert.deepEqual(pushes, ['/create-flow/camera?mode=post'], 'bottom + still opens Post mode by default');
+assert.deepEqual(pushes, ['/create-flow/gallery?mode=post'], 'bottom + opens the gallery picker by default');
 pushes.length = 0;
 mod.exports.openCreateStoryFlow(
   [{ id: 's1', uri: 'file:///photo.jpg', type: 'photo', width: 1080, height: 1920, duration: 0 }],
@@ -109,26 +109,25 @@ assert.match(bottomBar, /const openCamera = \(\) => openCreateCamera\(\)/, 'bott
 const camera = read('src/screens/CameraScreen.tsx');
 assert.ok(!camera.includes('/story/editor'), 'camera no longer routes to the old Story editor');
 assert.ok(!camera.includes('goStory') && !camera.includes('useStoryStore'), 'camera no longer quick-publishes a Story outside the editor');
-assert.match(camera, /storyMode:\s*cameraMode === 'Story'/, 'camera Next selects Story mode in the shared editor');
-assert.match(camera, /navigation\.replace\('Editor', \{[\s\S]{0,360}storyMode:\s*cameraMode === 'Story'/, 'single canvas media opens the shared editor with Story mode');
-assert.match(camera, /<MediaGalleryPicker[\s\S]{0,260}allowMultiple=\{cameraMode === 'Post'\}/, 'gallery picker is the same component for Post and Story');
-assert.match(camera, /const openGallery = async \(\) => \{[\s\S]{0,160}setPickerOpen\(true\)/, 'gallery option opens that picker');
+assert.match(camera, /storyMode,/, 'camera passes Story mode to the shared editor');
+assert.match(camera, /navigation\.replace\('Editor', \{[\s\S]{0,320}storyMode,/, 'a camera capture opens the shared editor directly');
+assert.ok(!camera.includes('Ready to edit') && !camera.includes('CAMERA_MODES'), 'camera has no Ready-to-edit page or mode selector');
+assert.match(camera, /<MediaGalleryPicker[\s\S]{0,260}allowMultiple=\{!storyMode\}/, 'gallery picker is the same component for photos and Story');
 
-const gallery = read('src/screens/GalleryPicker.tsx');
-assert.ok(!gallery.includes('onOpenStory'), 'gallery picker has no separate old Story editor path');
-assert.match(gallery, /storyMode:\s*mode === 'story'/, 'gallery picker passes Story mode to the editor');
-
-const galleryRoute = read('app/create-flow/gallery.tsx');
-assert.ok(!galleryRoute.includes('/story/editor') && !galleryRoute.includes('onOpenStory'), 'gallery route no longer opens the old editor');
+const gallery = read('app/create-flow/gallery.tsx');
+assert.match(gallery, /MediaGalleryPicker/, 'gallery route uses the shared gallery picker');
+assert.match(gallery, /navigation\.push\('Editor', \{[\s\S]*?storyMode: mode === 'story'/, 'gallery picker pushes the editor with Story mode');
+assert.ok(!gallery.includes('/story/editor') && !gallery.includes('onOpenStory'), 'gallery route no longer opens the old editor');
+assert.equal(fs.existsSync('src/screens/GalleryPicker.tsx'), false, 'old mode-selector GalleryPicker is deleted');
 
 const editorRoute = read('app/create-flow/editor.tsx');
 assert.match(editorRoute, /storyMode=\{handoff\.storyMode === true\}/, 'new editor route passes Story mode to TikTokStyleEditor');
 assert.match(editorRoute, /initialAudience=\{handoff\.audience === 'CLOSE_FRIENDS' \? 'CLOSE_FRIENDS' : 'EVERYONE'\}/, 'new editor route passes the Story audience');
 
 // Story deep links and the story shortcut open the shared Story picker.
-assert.match(read('app/create/story.tsx'), /Redirect href="\/create-flow\/camera\?mode=story"/, '/create/story opens the shared picker in Story mode');
-assert.match(read('app/create/story/picker.tsx'), /Redirect href="\/create-flow\/camera\?mode=story"/, '/create/story/picker opens the shared picker in Story mode');
-assert.match(read('app/story/camera.tsx'), /Redirect href="\/create-flow\/camera\?mode=story"/, '/story/camera redirects to the shared picker in Story mode');
+assert.match(read('app/create/story.tsx'), /Redirect href="\/create-flow\/gallery\?mode=story"/, '/create/story opens the shared picker in Story mode');
+assert.match(read('app/create/story/picker.tsx'), /Redirect href="\/create-flow\/gallery\?mode=story"/, '/create/story/picker opens the shared picker in Story mode');
+assert.match(read('app/story/camera.tsx'), /Redirect href="\/create-flow\/gallery\?mode=story"/, '/story/camera redirects to the shared picker in Story mode');
 
 // ---- Both entries post through the same Story code -------------------------
 const editor = read('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx');

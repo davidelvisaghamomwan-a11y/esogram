@@ -66,6 +66,10 @@ type Props = {
   maxSelect?: number;
   onClose: () => void;
   onPick: (assets: MediaAsset[]) => void;
+  /** Opens the camera page. Omitted when the picker already sits in the camera. */
+  onCamera?: () => void;
+  /** Web fallback that opens the browser file chooser. */
+  onChooseFiles?: () => void;
   /** Returns a message when the picked set is not valid; the picker stays open. */
   validate?: (assets: MediaAsset[]) => string | null;
 };
@@ -170,6 +174,8 @@ export default function MediaGalleryPicker({
   maxSelect = 10,
   onClose,
   onPick,
+  onCamera,
+  onChooseFiles,
   validate,
 }: Props) {
   const insets = useSafeAreaInsets();
@@ -410,6 +416,11 @@ export default function MediaGalleryPicker({
       <View style={[styles.root, styles.center, { paddingTop: insets.top }]}>
         <StatusBar style="dark" />
         <Text style={styles.emptyText}>Choose photos and videos from your device.</Text>
+        {onChooseFiles ? (
+          <Pressable style={styles.permBtn} onPress={onChooseFiles} accessibilityRole="button" accessibilityLabel="Choose photos and videos">
+            <Text style={styles.permBtnText}>Choose files</Text>
+          </Pressable>
+        ) : null}
         <Pressable style={styles.permBtn} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close gallery">
           <Text style={styles.permBtnText}>Close</Text>
         </Pressable>
@@ -477,7 +488,11 @@ export default function MediaGalleryPicker({
             <Ionicons name={foldersOpen ? 'chevron-up' : 'chevron-down'} size={18} color={BLACK} />
           </Pressable>
         </View>
-        <View style={styles.iconBtn} />
+        {onCamera ? (
+          <Pressable style={styles.iconBtn} onPress={onCamera} accessibilityRole="button" accessibilityLabel="Open camera">
+            <Ionicons name="camera-outline" size={27} color={BLACK} />
+          </Pressable>
+        ) : <View style={styles.iconBtn} />}
       </View>
 
       {permission.accessPrivileges === 'limited' ? (

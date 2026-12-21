@@ -1131,17 +1131,7 @@ export function MediaPickerScreen({ kind }: Props) {
             </Pressable>
           ) : null}
 
-          {isPost ? (
-            <View style={[styles.postModes, { borderColor: tokens.border, paddingBottom: insets.bottom }]}>
-              <Text accessibilityRole="tab" accessibilityState={{ selected: true }} style={[styles.modeText, { color: tokens.text }]}>POST</Text>
-              <Pressable style={styles.modeButton} onPress={() => go('/create/story')} accessibilityRole="button">
-                <Text style={[styles.modeText, { color: tokens.muted }]}>STORY</Text>
-              </Pressable>
-              <Pressable style={styles.modeButton} onPress={() => go('/create/reel/picker')} accessibilityRole="button">
-                <Text style={[styles.modeText, { color: tokens.muted }]}>REEL</Text>
-              </Pressable>
-            </View>
-          ) : kind !== 'story' || selected.length ? bottomBar : null}
+          {kind !== 'story' || selected.length ? bottomBar : null}
         </>
       )}
 
@@ -1280,9 +1270,6 @@ export function MediaPickerScreen({ kind }: Props) {
 const styles = StyleSheet.create({
   postSources: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
   sourceIcon: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  postModes: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, borderTopWidth: StyleSheet.hairlineWidth },
-  modeButton: { minHeight: 48, paddingHorizontal: 8, justifyContent: 'center' },
-  modeText: { fontWeight: '700', fontSize: 13, letterSpacing: 0.8 },
   screen: { flex: 1, alignItems: 'center' },
   column: { flex: 1 },
   header: {

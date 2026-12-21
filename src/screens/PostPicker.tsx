@@ -11,14 +11,12 @@
  *   DECEMBER
  *   [ ] [ ] [ ]   real device photos, or empty dashed boxes
  *   [ ] [ ] [ ]
- *                          ( POST | VIDEO | REEL | STORY | LIVE )
  *
  * Real gallery photos fill the big box as soon as they are tapped. When the
  * device has no photos yet (or on the web build), the tiles stay empty dashed
  * boxes so the design is visible without demo images.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
 import { useIsFocused } from '@react-navigation/native';
@@ -41,9 +39,6 @@ import {
   TouchableOpacity,
   View,
   useWindowDimensions,
-  type LayoutChangeEvent,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pickMedia, validateMedia } from '@/lib/uploads';
@@ -100,7 +95,6 @@ export type PhotoGroup = {
 };
 
 type SizeMode = 'square' | 'full' | 'feed45';
-type PillMode = 'post' | 'video' | 'reel' | 'story' | 'live';
 
 const RECENT_ALBUM = { key: 'recents', label: 'Recents' };
 
@@ -108,23 +102,6 @@ const SIZE_CYCLE: Record<SizeMode, SizeMode> = {
   square: 'full',
   full: 'feed45',
   feed45: 'square',
-};
-
-const PILL_MODES: { key: PillMode; label: string }[] = [
-  { key: 'post', label: 'POST' },
-  { key: 'video', label: 'VIDEO' },
-  { key: 'reel', label: 'REEL' },
-  { key: 'story', label: 'STORY' },
-  { key: 'live', label: 'LIVE' },
-];
-
-const PILL_ITEM_W = 64;
-
-const PILL_ROUTES: Record<Exclude<PillMode, 'post'>, string> = {
-  video: '/create-flow/gallery?mode=post',
-  reel: '/create/reel/picker',
-  story: '/create-flow/camera?mode=story',
-  live: '/create/live',
 };
 
 /** Keeps the picked photo highlighted when the user returns from crop. */
@@ -359,12 +336,6 @@ export default function PostPicker() {
     ids: postPickerMemory.selectedIds.slice(),
     activeId: postPickerMemory.selectedId,
   }));
-  const [pillMode, setPillMode] = useState<PillMode>('post');
-  const [galleryHeight, setGalleryHeight] = useState(0);
-
-  const pillScrollRef = useRef<ScrollView>(null);
-  const pillModeRef = useRef<PillMode>('post');
-  const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const galleryRequestRef = useRef(0);
 
   const preview = useMemo(() => {
@@ -435,13 +406,6 @@ export default function PostPicker() {
     setHasMore(Boolean(page.hasMore && page.cursor && page.cursor !== endCursor));
     setLoadingMore(false);
   }, [album, endCursor, galleryLoading, hasMore, loadingMore]);
-
-  useEffect(
-    () => () => {
-      if (navTimerRef.current) clearTimeout(navTimerRef.current);
-    },
-    []
-  );
 
   const groups = useMemo(() => groupPhotosByMonth(galleryPhotos), [galleryPhotos]);
   const activePhoto = (galleryPhotos.find((photo) => photo.id === selection.activeId)
@@ -578,44 +542,6 @@ export default function PostPicker() {
     setSizeMode((current) => SIZE_CYCLE[current]);
   }, []);
 
-  const onGalleryLayout = useCallback((event: LayoutChangeEvent) => {
-    setGalleryHeight(event.nativeEvent.layout.height);
-  }, []);
-
-  const goToPillMode = useCallback((mode: PillMode) => {
-    if (mode === 'post') return;
-    router.push(PILL_ROUTES[mode] as never);
-  }, []);
-
-  const selectPillMode = useCallback(
-    (mode: PillMode, index: number) => {
-      if (navTimerRef.current) clearTimeout(navTimerRef.current);
-      setPillMode(mode);
-      pillModeRef.current = mode;
-      pillScrollRef.current?.scrollTo({ x: index * PILL_ITEM_W, animated: true });
-      if (mode === 'post') return;
-      navTimerRef.current = setTimeout(() => goToPillMode(mode), 140);
-    },
-    [goToPillMode]
-  );
-
-  const onPillMomentumEnd = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      const index = Math.max(
-        0,
-        Math.min(PILL_MODES.length - 1, Math.round(event.nativeEvent.contentOffset.x / PILL_ITEM_W))
-      );
-      const mode = PILL_MODES[index].key;
-      if (mode === pillModeRef.current) return;
-      setPillMode(mode);
-      pillModeRef.current = mode;
-      goToPillMode(mode);
-    },
-    [goToPillMode]
-  );
-
-  const pillWidth = Math.min(width * 0.55, 280);
-  const pillPadding = Math.max(0, (pillWidth - PILL_ITEM_W) / 2);
   const dropdownTop = insets.top + TOP_BAR + preview.height + TOOLBAR_H + 2;
   const expandIcon = sizeMode === 'full' ? 'contract-outline' : 'expand-outline';
   const expandLabel =
@@ -712,8 +638,8 @@ export default function PostPicker() {
         </View>
       </View>
 
-      {/* Gallery + floating mode pill */}
-      <View style={styles.galleryWrap} onLayout={onGalleryLayout}>
+      {/* Gallery */}
+      <View style={styles.galleryWrap}>
         {fileError ? <Text accessibilityRole="alert">{fileError}</Text> : null}
         <FlatList
           style={styles.gallery}
@@ -744,50 +670,6 @@ export default function PostPicker() {
           }
         />
 
-        {/* Floating horizontal pill: POST | VIDEO | REEL | STORY | LIVE */}
-        <View
-          style={[
-            styles.pill,
-            {
-              width: pillWidth,
-              right: 12,
-              bottom: Math.max(insets.bottom + 28, Math.min(96, galleryHeight * 0.24)),
-            },
-          ]}>
-          <BlurView
-            intensity={38}
-            tint="dark"
-            experimentalBlurMethod="dimezisBlurView"
-            style={StyleSheet.absoluteFill}
-          />
-          <View pointerEvents="none" style={styles.pillTint} />
-          <ScrollView
-            ref={pillScrollRef}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            bounces={false}
-            snapToInterval={PILL_ITEM_W}
-            decelerationRate="fast"
-            onMomentumScrollEnd={onPillMomentumEnd}
-            contentContainerStyle={{ paddingHorizontal: pillPadding, alignItems: 'center' }}>
-            {PILL_MODES.map((item, index) => {
-              const active = pillMode === item.key;
-              return (
-                <Pressable
-                  key={item.key}
-                  style={styles.pillItem}
-                  onPress={() => selectPillMode(item.key, index)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  accessibilityLabel={item.label}>
-                  <Text style={[styles.pillText, active ? styles.pillTextActive : null]}>
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
       </View>
 
       {/* Folder dropdown: Recents / Downloads / Camera / Screenshots / Favorites */}
@@ -1007,39 +889,6 @@ const styles = StyleSheet.create({
     backgroundColor: BLUE,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  pill: {
-    position: 'absolute',
-    height: 40,
-    borderRadius: 20,
-    overflow: 'hidden',
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    shadowColor: '#000000',
-    shadowOpacity: 0.28,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 7,
-  },
-  pillTint: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-  },
-  pillItem: {
-    width: PILL_ITEM_W,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pillText: {
-    color: 'rgba(255, 255, 255, 0.66)',
-    fontSize: 14,
-    lineHeight: 18,
-    fontFamily: fonts2026.sansMedium,
-    includeFontPadding: false,
-  },
-  pillTextActive: {
-    color: WHITE,
-    fontFamily: fonts2026.sansBold,
   },
   dropdownBackdrop: {
     ...StyleSheet.absoluteFillObject,

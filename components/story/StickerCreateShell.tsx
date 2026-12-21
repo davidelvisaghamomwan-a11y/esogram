@@ -40,7 +40,7 @@ export function StickerCreateShell({ title, uri, canSave = true, onDone, preview
   const window = useWindowDimensions();
   const previewHeight = Math.max(220, Math.min(400, window.height * 0.40));
   const previewWidth = previewHeight * (9 / 16);
-  const back = () => (router.canGoBack() ? router.back() : router.replace('/create-flow/camera?mode=story'));
+  const back = () => (router.canGoBack() ? router.back() : router.replace('/create-flow/gallery?mode=story'));
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>

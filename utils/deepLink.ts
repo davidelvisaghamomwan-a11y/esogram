@@ -1047,7 +1047,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       // Old Story editor links now open the Create picker in Story mode.
       return {
         route: 'story',
-        path: '/create-flow/camera?mode=story',
+        path: '/create-flow/gallery?mode=story',
         params: { ...params, mode: 'story' },
       };
     }

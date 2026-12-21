@@ -32,9 +32,10 @@ export default function CreateFlowEditorRoute() {
   const assets = useMemo<MediaAsset[]>(() => handoff.assets ?? [], [handoff]);
   const speed = handoff.speed ?? 1;
 
+  // Back returns to the gallery picker so another photo or video can be picked.
   const close = () => {
     if (router.canGoBack()) router.back();
-    else router.replace('/home' as Href);
+    else router.replace('/create-flow/gallery?mode=post' as Href);
   };
 
   return (

@@ -13,7 +13,6 @@ export type MainTabParamList = {
 
 export type RootStackParamList = {
   Main: undefined;
-  GalleryPicker: { mode?: CreateMode } | undefined;
   Camera: { mode?: CreateMode } | undefined;
   Editor: {
     assets?: MediaAsset[];
