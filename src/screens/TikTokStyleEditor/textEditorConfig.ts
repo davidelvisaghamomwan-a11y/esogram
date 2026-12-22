@@ -14,7 +14,6 @@ export const EDITOR_TEXT_FONTS = [
   { id: 'Neon', name: 'Neon', family: 'Editor-Abel', asset: require('@/assets/fonts/editor/Abel-Regular.ttf'),
     style: { letterSpacing: 0.8, textShadowColor: '#FFFFFF', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 5 } },
   { id: 'Retro', name: 'Retro', family: 'Editor-Fraunces', asset: require('@/assets/fonts/editor/Fraunces-ExtraBoldItalic.ttf') },
-  { id: 'unverified-after-retro', name: 'TODO-VERIFY' },
   { id: 'Signature', name: 'Signature', family: 'Editor-Caveat', asset: require('@/assets/fonts/editor/Caveat-Regular.ttf') },
   { id: 'Printer', name: 'Printer', family: 'Editor-Vollkorn', asset: require('@/assets/fonts/editor/Vollkorn-BlackItalic.ttf') },
   { id: 'Typewriter', name: 'Typewriter', family: 'Editor-CourierPrime', asset: require('@/assets/fonts/editor/CourierPrime-Regular.ttf') },
@@ -22,12 +21,11 @@ export const EDITOR_TEXT_FONTS = [
   { id: 'Ice Cube', name: 'Ice Cube', family: 'Editor-Orbitron', asset: require('@/assets/fonts/editor/Orbitron-Medium.ttf') },
   { id: 'Verve', name: 'Verve', family: 'Editor-Oswald', asset: require('@/assets/fonts/editor/Oswald-Bold.ttf') },
   { id: 'Oxygen', name: 'Oxygen', family: 'Editor-Oxygen', asset: require('@/assets/fonts/editor/Oxygen-Light.ttf') },
-  { id: 'unverified-after-oxygen', name: 'TODO-VERIFY' },
   { id: 'Comic Sans', name: 'Comic Sans', family: 'Editor-ComicNeue', asset: require('@/assets/fonts/editor/ComicNeue-Bold.ttf') },
   { id: 'TALLHAUS', name: 'TALLHAUS', family: 'Editor-Anton', asset: require('@/assets/fonts/editor/Anton-Regular.ttf') },
   { id: 'Vintage', name: 'Vintage', family: 'Editor-PlayfairBold', asset: require('@/assets/fonts/editor/PlayfairDisplay-Bold.ttf') },
   { id: 'Bomb', name: 'Bomb', family: 'Editor-Baloo', asset: require('@/assets/fonts/editor/Baloo2-ExtraBold.ttf') },
-] as const satisfies readonly (EditorFontEntry | { id: string; name: string })[];
+] as const satisfies readonly EditorFontEntry[];
 
 type Font = Extract<(typeof EDITOR_TEXT_FONTS)[number], EditorFontEntry>;
 export type EditorTextFont = Font['id'];

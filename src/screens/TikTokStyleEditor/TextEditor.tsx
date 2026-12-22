@@ -573,7 +573,6 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(0,0,0,0.28)' },
   selectedChip: { borderWidth: 1.5, borderColor: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.45)' },
   fontLabel: { color: '#FFFFFF', fontSize: 15 },
-  unverified: { color: '#A7A7A7', fontSize: 11 },
   colorSpacing: { gap: 4 },
   swatchTouch: { width: 38, height: 38, borderRadius: 19, borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
   swatchSelected: { borderColor: '#FFFFFF', transform: [{ scale: 1.12 }] },

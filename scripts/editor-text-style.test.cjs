@@ -12,10 +12,11 @@ test('ordered editor faces are bundled and each public template retains its font
   const { parseReusableEditorTemplate } = await import('../lib/media/reusableEditorTemplate.js');
   const fonts = config.EDITOR_TEXT_FONTS;
   assert.deepEqual(fonts.map((f) => f.name), [
-    'Classic', 'Elegance', 'Neon', 'Retro', 'TODO-VERIFY', 'Signature', 'Printer',
-    'Typewriter', 'Lyrical', 'Ice Cube', 'Verve', 'Oxygen', 'TODO-VERIFY',
+    'Classic', 'Elegance', 'Neon', 'Retro', 'Signature', 'Printer',
+    'Typewriter', 'Lyrical', 'Ice Cube', 'Verve', 'Oxygen',
     'Comic Sans', 'TALLHAUS', 'Vintage', 'Bomb',
   ]);
+  assert.ok(fonts.every((f) => f.asset), 'every editor font has a bundled asset');
   const supported = fonts.filter((f) => f.asset);
   assert.equal(new Set(supported.map((f) => f.asset)).size, 15);
   for (const font of supported) {

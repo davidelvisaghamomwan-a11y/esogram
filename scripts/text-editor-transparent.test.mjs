@@ -92,7 +92,7 @@ test('font row shows by default and colour circles appear only after tapping the
   assert.match(textEditor, /const openFont = \(\) => \{\s*onPanelChange\('font'\);/, 'the A font button hides colours');
   assert.match(textEditor, /onPress=\{\(\) => \{ onPanelChange\('font'\); onUpdate\(\{ font: font\.id \}\); keepTyping\(\); \}\}/, 'tapping a font hides colours and keeps typing');
   assert.match(textEditor, /const availableFonts = EDITOR_TEXT_FONTS\.flatMap\(\(font\) => \('asset' in font \? \[font\] : \[\]\)\);/, 'only real fonts Classic, Elegance, Neon, Retro and others are shown');
-  assert.ok(!textEditor.includes('TODO-VERIFY'), 'placeholder fonts are not rendered');
+  assert.ok(!readFileSync('src/screens/TikTokStyleEditor/textEditorConfig.ts', 'utf8').includes('TODO-VERIFY'), 'font config has no placeholder entries');
   assert.match(textEditor, /height: panel === 'color' \? TEXT_EDITOR_ROW_HEIGHT \* 2 : TEXT_EDITOR_ROW_HEIGHT,/, 'colour row adds one row height; default uses only the font row');
   assert.match(textEditor, /onPress=\{\(\) => \{ onUpdate\(\{ color \}\); keepTyping\(\); \}\}/, 'colour taps apply and keep typing');
   assert.match(editor, /setTextPanel\('font'\);/, 'closing or starting an edit always resets the colour row hidden');
