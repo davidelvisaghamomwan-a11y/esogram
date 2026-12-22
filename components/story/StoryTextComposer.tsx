@@ -8,6 +8,7 @@ import { MentionSuggestions } from '@/components/MentionSuggestions';
 import { useCaptionTokens } from '@/lib/hooks/useCaptionTokens';
 import type { StoryTextLayer } from '@/lib/storyData';
 import { STORY } from '@/lib/storyTheme';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 
 export type TextDraft = Pick<StoryTextLayer, 'text' | 'color' | 'font' | 'size' | 'background' | 'alignment' | 'animated'>;
 
@@ -32,6 +33,7 @@ export function StoryTextComposer({ draft, onChange, onDone, onCancel, onTag, sh
   const slider = useRef({ trackHeight, onChange });
   slider.current = { trackHeight, onChange };
   const opacity = useRef(new Animated.Value(1)).current;
+  const keyboardPad = useKeyboardPadding();
   useEffect(() => {
     if (!draft.animated) { opacity.setValue(1); return; }
     const loop = Animated.loop(Animated.sequence([
@@ -54,7 +56,7 @@ export function StoryTextComposer({ draft, onChange, onDone, onCancel, onTag, sh
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={[styles.overlay, visibleHeight !== undefined && { height: visibleHeight, bottom: undefined }]}>
+      style={[styles.overlay, visibleHeight !== undefined && { height: visibleHeight, bottom: undefined }, keyboardPad > 0 && { marginBottom: keyboardPad }]}>
       <View style={styles.toolbar}>
         <Pressable onPress={onCancel} style={styles.tool} accessibilityRole="button" accessibilityLabel="Cancel text">
           <Ionicons name="close" size={24} color={STORY.text} />

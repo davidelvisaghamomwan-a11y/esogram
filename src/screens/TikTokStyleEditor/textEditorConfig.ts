@@ -72,8 +72,11 @@ export const EDITOR_TEXT_COLORS = [
   { name: 'Dark Grey', hex: '#333333' },
 ] as const;
 
-export const TEXT_EDITOR_TOOLBAR_HEIGHT = 88;
-export const TEXT_EDITOR_ROW_HEIGHT = 58;
+export {
+  TEXT_EDITOR_TOOLBAR_HEIGHT,
+  TEXT_EDITOR_ROW_HEIGHT,
+  TEXT_EDITOR_ROWS_HEIGHT,
+} from './textEditorLayout';
 export const TEXT_SIZE_BASE = 22;
 export const TEXT_SIZE_MIN = 12;
 export const TEXT_SIZE_MAX = 72;

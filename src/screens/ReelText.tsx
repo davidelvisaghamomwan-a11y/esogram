@@ -56,6 +56,7 @@ import {
   type ReelTextItem,
 } from '../navigation/reelDraft';
 import { fonts2026 } from '../theme/fonts2026';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 
 const BLACK = '#000000';
 const WHITE = '#FFFFFF';
@@ -79,6 +80,7 @@ function clamp(value: number, min: number, max: number) {
 
 export default function ReelText() {
   const insets = useSafeAreaInsets();
+  const keyboardPad = useKeyboardPadding();
   const draft = peekReelDraft();
 
   const [text, setText] = useState('');
@@ -246,7 +248,7 @@ export default function ReelText() {
   };
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top }]}>
+    <View style={[styles.root, { paddingTop: insets.top }, keyboardPad > 0 && { marginBottom: keyboardPad }]}>
       {/* Top bar: back <, Add Text, Done (BLUE text) */}
       <View style={styles.topBar}>
         <Pressable style={styles.topIcon} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back">
@@ -266,7 +268,7 @@ export default function ReelText() {
 
       <ScrollView
         contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
         showsVerticalScrollIndicator={false}>
         {/* Video box: empty placeholder + live editable text overlay */}
         <View
@@ -380,7 +382,7 @@ export default function ReelText() {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.fontRow}
-          keyboardShouldPersistTaps="handled">
+          keyboardShouldPersistTaps="always">
           {REEL_TEXT_FONTS.map((item) => {
             const active = font === item;
             const sample = reelTextStyle(item, active ? BLACK : WHITE, 17);

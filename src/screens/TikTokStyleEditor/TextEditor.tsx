@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
-  Keyboard,
   Platform,
   Pressable,
   ScrollView,
@@ -36,6 +35,7 @@ const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
 
 export type TextEditorPanel = 'font' | 'color';
 type TextStylePatch = Partial<Pick<TextOverlay, 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'scale' | 'rotation' | 'appearance'>>;
+export type TextEditorFrame = { x: number; y: number; width: number; height: number };
 
 type Props = {
   item: TextOverlay;
@@ -43,6 +43,8 @@ type Props = {
   stageHeight: number;
   topInset: number;
   bottomInset: number;
+  /** The visible media rectangle inside the stage, in root coordinates. */
+  frame: TextEditorFrame;
   panel: TextEditorPanel;
   onPanelChange: (panel: TextEditorPanel) => void;
   onChangeText: (value: string) => void;
@@ -50,6 +52,10 @@ type Props = {
   onDone: () => void;
   onCancel: () => void;
 };
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(min, value), Math.max(min, max));
+}
 
 function Rainbow({ size }: { size: number }) {
   return <View style={[styles.rainbow, { width: size, height: size, borderRadius: size / 2 }]}>
@@ -97,17 +103,14 @@ function TextSizeSlider({ value, onChange }: { value: number; onChange: (value: 
 }
 
 export function TextEditor({
-  item, width, stageHeight, topInset, bottomInset, panel, onPanelChange,
-  onChangeText, onUpdate, onDone, onCancel,
+  item, width, stageHeight, topInset, bottomInset, frame, panel, onPanelChange,
+  onChangeText, onUpdate, onDone,
 }: Props) {
   const inputRef = useRef<TextInput>(null);
   const fontScroll = useRef<ScrollView>(null);
   const fontPositions = useRef<Record<string, number>>({});
-  const latestDone = useRef(onDone);
-  latestDone.current = onDone;
-  const latestCancel = useRef(onCancel);
-  latestCancel.current = onCancel;
   const motion = useRef(new Animated.Value(1)).current;
+  const [inputHeight, setInputHeight] = useState(0);
   const currentFont = item.font === 'Comic' ? 'Comic Sans' : item.font;
   const backgroundMode = textBackgroundMode(item);
   const value = clampTextSize(TEXT_SIZE_BASE * (item.scale ?? 1));
@@ -131,8 +134,7 @@ export function TextEditor({
 
   useEffect(() => {
     const timer = setTimeout(() => inputRef.current?.focus(), 60);
-    const hide = Platform.OS === 'web' ? undefined : Keyboard.addListener('keyboardDidHide', () => latestCancel.current());
-    return () => { clearTimeout(timer); hide?.remove(); };
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -167,10 +169,21 @@ export function TextEditor({
     keepTyping();
   };
   const top = topInset + TEXT_EDITOR_TOOLBAR_HEIGHT;
+  const frameWidth = Math.max(1, frame.width);
+  const frameHeight = Math.max(1, frame.height);
+  const inputWidth = Math.max(48, frameWidth * 0.86);
+  const measuredHeight = Math.min(inputHeight || 40, Math.max(32, frameHeight - 8));
+  // Keep the editable text and cursor inside the visible picture, even when the
+  // saved position is close to an edge or the text grows while typing.
+  const anchorX = clamp(item.x * frameWidth, inputWidth / 2 + 4, frameWidth - inputWidth / 2 - 4);
+  const anchorY = clamp(item.y * frameHeight, measuredHeight / 2 + 4, frameHeight - measuredHeight / 2 - 4);
+  const bounce = item.animation === 'Bounce' ? motion.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) : 0;
   const animatedStyle = {
     opacity: item.animation === 'Fade' ? motion : item.animation === 'Glow' ? motion.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] }) : 1,
     transform: [
-      { translateY: item.animation === 'Bounce' ? motion.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] }) : 0 },
+      { translateX: '-50%' as const },
+      { translateY: '-50%' as const },
+      { translateY: bounce },
       { rotate: `${item.rotation ?? 0}rad` },
     ],
   };
@@ -207,56 +220,81 @@ export function TextEditor({
       </View>
 
       <View pointerEvents="box-none" style={[styles.stage, { top, height: stageHeight }]}>
-        <GestureDetector gesture={transformGesture}>
-          <Animated.View style={[styles.inputWrap, animatedStyle]}>
-            <AnimatedTextInput
-              ref={inputRef}
-              multiline
-              value={item.text}
-              onChangeText={onChangeText}
-              onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') onDone(); }}
-              selectionColor={CARET}
-              cursorColor={CARET}
-              autoCapitalize="sentences"
-              autoCorrect={false}
-              submitBehavior="newline"
-              accessibilityLabel="Text overlay"
-              style={[styles.input, textOverlayStyle(item, width, stageHeight), { maxHeight: Math.max(28, stageHeight - 8) }]}
-            />
-          </Animated.View>
-        </GestureDetector>
+        <View
+          pointerEvents="box-none"
+          style={[styles.frameBox, {
+            left: frame.x,
+            top: Math.max(0, frame.y - top),
+            width: frameWidth,
+            height: frameHeight,
+          }]}>
+          <GestureDetector gesture={transformGesture}>
+            <Animated.View
+              onLayout={({ nativeEvent: { layout } }) => {
+                const nextHeight = Math.ceil(layout.height);
+                if (nextHeight !== inputHeight) setInputHeight(nextHeight);
+              }}
+              style={[styles.inputAnchor, {
+                left: anchorX,
+                top: anchorY,
+                width: inputWidth,
+              }, animatedStyle]}>
+              <AnimatedTextInput
+                ref={inputRef}
+                multiline
+                value={item.text}
+                onChangeText={onChangeText}
+                onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') onDone(); }}
+                selectionColor={CARET}
+                cursorColor={CARET}
+                autoCapitalize="sentences"
+                autoCorrect={false}
+                submitBehavior="newline"
+                accessibilityLabel="Text overlay"
+                style={[styles.input, textOverlayStyle(item, frameWidth, frameHeight), {
+                  width: '100%',
+                  maxHeight: Math.max(28, frameHeight - 8),
+                }]}
+              />
+            </Animated.View>
+          </GestureDetector>
+        </View>
         {stageHeight >= THUMB_SIZE ? <TextSizeSlider value={value} onChange={setSize} /> : null}
       </View>
 
-      {panel === 'font' ? <View style={[styles.styleRow, { bottom: bottomInset }]} testID="text-font-row">
-        <ScrollView ref={fontScroll} horizontal keyboardShouldPersistTaps="always" contentContainerStyle={styles.row} showsHorizontalScrollIndicator={false}>
-          {EDITOR_TEXT_FONTS.map((font) => {
-            const available = 'asset' in font;
-            const selected = currentFont === font.id;
-            return <Pressable key={font.id} accessibilityRole="button" accessibilityLabel={font.name} accessibilityState={{ selected, disabled: !available }}
-              disabled={!available} onPress={() => { if ('asset' in font) { onUpdate({ font: font.id }); keepTyping(); } }}
-              onLayout={({ nativeEvent: { layout } }) => {
-                fontPositions.current[font.id] = layout.x;
-                if (selected && layout.x + layout.width > width) {
-                  fontScroll.current?.scrollTo({ x: Math.max(0, layout.x - 12), animated: false });
-                }
-              }}
-              style={[styles.fontChip, selected && styles.selectedChip]}>
-              <Text style={[styles.fontLabel, available ? fontStyle(font.id) : styles.unverified]}>{font.name}</Text>
-            </Pressable>;
-          })}
-        </ScrollView>
-      </View> : <View style={[styles.styleRow, { bottom: bottomInset }]} testID="text-color-row">
-        <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={[styles.row, styles.colorSpacing]} showsHorizontalScrollIndicator={false}>
-          {EDITOR_TEXT_COLORS.map(({ name, hex: color }) => {
-            const selected = item.color.toUpperCase() === color;
-            return <Pressable key={color} accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ selected }}
-              onPress={() => { onUpdate({ color }); keepTyping(); }} style={[styles.swatchTouch, selected && styles.swatchSelected]}>
-              <View style={[styles.swatch, { backgroundColor: color }]} />
-            </Pressable>;
-          })}
-        </ScrollView>
-      </View>}
+      {/* Both style rows stay directly above the keyboard, tappable while typing. */}
+      <View pointerEvents="box-none" style={[styles.rows, { bottom: bottomInset }]}>
+        <View style={styles.styleRow} testID="text-color-row">
+          <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={[styles.row, styles.colorSpacing]} showsHorizontalScrollIndicator={false}>
+            {EDITOR_TEXT_COLORS.map(({ name, hex: color }) => {
+              const selected = item.color.toUpperCase() === color;
+              return <Pressable key={color} accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ selected }}
+                onPress={() => { onUpdate({ color }); keepTyping(); }} style={[styles.swatchTouch, selected && styles.swatchSelected]}>
+                <View style={[styles.swatch, { backgroundColor: color }]} />
+              </Pressable>;
+            })}
+          </ScrollView>
+        </View>
+        <View style={styles.styleRow} testID="text-font-row">
+          <ScrollView ref={fontScroll} horizontal keyboardShouldPersistTaps="always" contentContainerStyle={styles.row} showsHorizontalScrollIndicator={false}>
+            {EDITOR_TEXT_FONTS.map((font) => {
+              const available = 'asset' in font;
+              const selected = currentFont === font.id;
+              return <Pressable key={font.id} accessibilityRole="button" accessibilityLabel={font.name} accessibilityState={{ selected, disabled: !available }}
+                disabled={!available} onPress={() => { if ('asset' in font) { onUpdate({ font: font.id }); keepTyping(); } }}
+                onLayout={({ nativeEvent: { layout } }) => {
+                  fontPositions.current[font.id] = layout.x;
+                  if (selected && layout.x + layout.width > width) {
+                    fontScroll.current?.scrollTo({ x: Math.max(0, layout.x - 12), animated: false });
+                  }
+                }}
+                style={[styles.fontChip, selected && styles.selectedChip]}>
+                <Text style={[styles.fontLabel, available ? fontStyle(font.id) : styles.unverified]}>{font.name}</Text>
+              </Pressable>;
+            })}
+          </ScrollView>
+        </View>
+      </View>
     </View>
   );
 }
@@ -277,14 +315,16 @@ const styles = StyleSheet.create({
   doneLabel: { color: '#FFFFFF', fontWeight: '700', fontSize: 17 },
   stage: { position: 'absolute', left: 0, right: 0, justifyContent: 'center', alignItems: 'center' },
   dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.30)' },
-  inputWrap: { alignItems: 'center', maxWidth: '78%', minWidth: 60, maxHeight: '100%' },
-  input: { color: '#FFFFFF', minWidth: 48, minHeight: 34, maxWidth: '100%', padding: 0, textAlign: 'center', includeFontPadding: false,
+  frameBox: { position: 'absolute' },
+  inputAnchor: { position: 'absolute', alignItems: 'center' },
+  input: { color: '#FFFFFF', minWidth: 48, minHeight: 34, padding: 0, textAlign: 'center', includeFontPadding: false,
     ...(Platform.OS === 'web' ? ({ caretColor: CARET } as TextStyle) : {}) },
-  sizeSlider: { position: 'absolute', top: '8%', bottom: '8%', right: 4, width: 48 },
+  sizeSlider: { position: 'absolute', top: 8, bottom: 8, right: 4, width: 48 },
   sizeTouchArea: { flex: 1, alignItems: 'center' },
   track: { position: 'absolute', top: THUMB_SIZE / 2, alignItems: 'center', width: '100%' },
   thumb: { position: 'absolute', width: THUMB_SIZE, height: THUMB_SIZE, borderRadius: THUMB_SIZE / 2, backgroundColor: '#FFFFFF' },
-  styleRow: { position: 'absolute', left: 0, right: 0, height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: 'transparent' },
+  rows: { position: 'absolute', left: 0, right: 0, height: TEXT_EDITOR_ROW_HEIGHT * 2 },
+  styleRow: { height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: 'transparent' },
   row: { alignItems: 'center', gap: 10, paddingHorizontal: 12 },
   fontChip: { minWidth: 86, height: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, borderWidth: 1, borderRadius: 8,
     borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(0,0,0,0.25)' },
