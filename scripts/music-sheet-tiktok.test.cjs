@@ -44,10 +44,11 @@ assert.match(editor, /musicList: \{ flex: 1 \}/, 'list scrolls inside the sheet'
 
 /* Playing or chosen row: red title, equalizer bars and red artwork border. */
 assert.match(editor, /const active = music\?\.id === track\.id;/, 'playing and selected rows both show active style');
-assert.match(editor, /\{active \? <PlayingBars color=\{EDITOR_PINK\} \/> : null\}/, 'equalizer bars appear before the active title');
+assert.match(editor, /playing=\{playingNow\}/, 'equalizer bars follow the real playback state, not selection');
+assert.match(editor, /const playingNow = active && previewStatus === 'playing';/, 'bars animate only after the native sound starts');
 assert.match(editor, /musicArtworkPlaying: \{ borderWidth: 2\.5, borderColor: EDITOR_PINK \}/, 'active artwork has a red/pink border');
 assert.match(editor, /onPress=\{\(\) => applySound\(track\)\}/, 'one tap selects and previews');
-assert.match(editor, /accessibilityLabel=\{`Use \$\{track\.title\}`\}[\s\S]*?onPress=\{closeSounds\}/, 'check button selects the previewing song');
+assert.match(editor, /accessibilityLabel=\{`Use \$\{track\.title\}`\}[\s\S]*?onPress=\{commitSounds\}/, 'check button commits the previewing song');
 
 /* Fixed white footer: black Sound and Volume icons/labels, list pads under it. */
 const footer = slice(editor, '<View style={styles.musicFooter}>', 'accessibilityLabel="Volume"');

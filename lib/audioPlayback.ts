@@ -22,6 +22,20 @@ export function getTrackStreamUrl(track: PlayableTrack | string | null | undefin
   return getAudiusStreamUrl(id);
 }
 
+/**
+ * The editor always streams catalogue songs through the Worker so the URL is
+ * stable and supports Range requests. A saved track may still hold an old
+ * direct preview URL that expired; only original audio needs that URL.
+ */
+export function editorMusicStreamUrl(track: (PlayableTrack & { isOriginal?: boolean }) | null | undefined): string | null {
+  if (!track) return null;
+  const id = track.id?.trim();
+  if (!track.isOriginal && id && isApiConfigured) return getAudiusStreamUrl(id);
+  if (track.previewUrl) return track.previewUrl;
+  if (id && isApiConfigured) return getAudiusStreamUrl(id);
+  return null;
+}
+
 /** Keeps an editor level (0 to 1) valid, including an intentional zero. */
 export function clampVolume(value: unknown, fallback = 1): number {
   if (value === undefined || value === null || value === '') return fallback;

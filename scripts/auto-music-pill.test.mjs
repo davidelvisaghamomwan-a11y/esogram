@@ -82,16 +82,17 @@ test('pill look: dark rounded pill, white note, white bold one-line title, divid
 
 test('controls: tap pill pauses and opens picker; previews play; X removes to silence; Add music opens picker', () => {
   const picker = editor.slice(editor.indexOf('const showSoundPicker = () =>'), editor.indexOf('const saveDraftAndClose'));
-  assert.match(picker, /setPickerPlaying\(false\);\n\s*void musicSound\.current\?\.pauseAsync\(\)/, 'tapping the pill pauses the music');
+  assert.match(picker, /committedMusicRef\.current = music;/, 'opening remembers the attached song for cancel');
+  assert.match(picker, /setSoundRows\(\[\]\);/, 'opening starts a fresh list so the first row previews');
   assert.match(picker, /setSoundOpen\(true\)/, 'tapping the pill opens the picker');
-  assert.match(editor, /const musicLive = Boolean\(music\) && \(\n\s*\(soundOpen \? pickerPlaying :/, 'the chosen song stays paused in the picker until a row previews');
+  assert.match(editor, /const musicLive = Boolean\(music\) && \(\n\s*\(soundOpen \? pickerPlaying :/, 'the picker preview follows its own play intent');
   const apply = editor.slice(editor.indexOf('const applySound = useCallback'), editor.indexOf('// Automatic first song for a new edit'));
   assert.match(apply, /if \(soundOpen\) setPickerPlaying\(true\);/, 'tapping a song row plays its preview');
   const close = editor.slice(editor.indexOf('const closeSounds = useCallback'), editor.indexOf('/** Make a track the chosen sound'));
   assert.match(close, /setPickerPlaying\(false\);\n\s*setSoundOpen\(false\)/, 'closing the picker returns to the editor song');
   const remove = editor.slice(editor.indexOf('const removeSound = useCallback'), editor.indexOf('const toggleMusicMuted = useCallback'));
   assert.match(remove, /void stopMusicSound\(\);\n\s*setPickerPlaying\(false\);\n\s*setMusic\(null\);/, 'X stops the sound and clears the song');
-  assert.match(editor, /Audio\.setAudioModeAsync\(\{ playsInSilentModeIOS: false, staysActiveInBackground: false, playThroughEarpieceAndroid: false \}\)/, 'preview uses normal media volume and respects silent mode');
+  assert.match(editor, /playsInSilentModeIOS: true,[\s\S]*?interruptionModeAndroid: InterruptionModeAndroid\.DoNotMix,[\s\S]*?shouldDuckAndroid: false,[\s\S]*?playThroughEarpieceAndroid: false,/, 'preview uses the normal media stream and audio focus so volume keys control it');
   assert.match(editor, /const defaultMusicLevel = originalAudioAvailable \? 0\.5 : 0\.4;/, 'music is mixed quietly, not at full blast');
 });
 

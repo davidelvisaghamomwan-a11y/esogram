@@ -2414,6 +2414,12 @@ async function musicTrackStream(request, env, params) {
     const value = upstream.headers.get(name);
     if (value) responseHeaders.set(name, value);
   }
+  // Android media players probe with HEAD before a Range request. Return the
+  // same headers without streaming audio bytes for that probe.
+  if (request.method === 'HEAD') {
+    await upstream.body?.cancel().catch(() => {});
+    return new Response(null, { status: upstream.status, headers: responseHeaders });
+  }
   return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
 }
 
@@ -13194,6 +13200,7 @@ const ROUTES = [
   ['GET', /^\/api\/music\/tracks\/search$/, musicTrackSearch],
   ['GET', /^\/api\/music\/artists\/search$/, musicArtistSearch],
   ['GET', /^\/api\/music\/tracks\/(?<id>[^/]+)\/stream$/, musicTrackStream],
+  ['HEAD', /^\/api\/music\/tracks\/(?<id>[^/]+)\/stream$/, musicTrackStream],
   ['GET', /^\/api\/instagram\/profile$/, instagramProfile],
   ['POST', /^\/api\/auth\/two-factor$/, verifyLoginTwoFactor],
   ['GET', /^\/api\/settings\/translation$/, getTranslationSettings],
