@@ -3,8 +3,11 @@
 This service runs gallery-dl in a separate Python/Docker runtime and exposes
 authenticated endpoints to the Esogram Cloudflare Worker. SerpApi remains the
 primary Instagram profile/post provider and Apify remains the preferred full-media
-resolver. gallery-dl takes over profile discovery when SerpApi is missing or out of
-quota, and supplies media when Apify is unavailable.
+resolver. The Worker tries SerpApi first for profile discovery, then Apify for full media.
+This service tries gallery-dl and automatically falls through to Instaloader if
+gallery-dl is blocked, unavailable, or returns no usable media. If the service
+cannot return media, the Worker still retains SerpApi's profile/post metadata as
+the final lightweight source.
 
 ## Deploy the service
 
@@ -67,5 +70,7 @@ Request body:
 ```
 
 The service does not bypass Instagram login, rate limits, privacy settings, or access
-controls. If Instagram blocks the request, it returns an error and Esogram retains
-the existing unavailable-media reporting/retry behavior.
+controls. A provider failure triggers the next provider automatically. If both
+providers fail, the service returns an error; the Worker can still use the SerpApi
+profile/post metadata already fetched for the import, and the next scheduled sync
+can retry. A private or deleted profile is not made accessible by rotating providers.
