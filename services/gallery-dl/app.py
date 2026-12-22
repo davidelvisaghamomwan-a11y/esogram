@@ -79,7 +79,7 @@ def gallery_dl_records(username, limit):
     if not USERNAME_RE.fullmatch(username):
         raise ValueError("Invalid Instagram username.")
     url = f"https://www.instagram.com/{username}/"
-    command = ["gallery-dl", "--dump-json", "--post-range", f"1-{limit}", url]
+    command = ["gallery-dl", "--dump-json", "-o", "extractor.instagram.include=posts,reels", "--post-range", f"1-{limit}", url]
     config = os.environ.get("GALLERY_DL_CONFIG", "").strip()
     if config:
         command[1:1] = ["--config", config]
@@ -108,26 +108,56 @@ def extract(username, limit):
     return normalize_records(gallery_dl_records(username, limit))
 
 
+def gallery_dl_info(username):
+    url = f"https://www.instagram.com/{username}/info/"
+    command = ["gallery-dl", "--dump-json", url]
+    config = os.environ.get("GALLERY_DL_CONFIG", "").strip()
+    if config:
+        command[1:1] = ["--config", config]
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        timeout=int(os.environ.get("GALLERY_DL_TIMEOUT_SECONDS", "60")),
+        check=False,
+    )
+    if result.returncode != 0:
+        return []
+    rows = []
+    for line in result.stdout.splitlines():
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return rows
+
+
 def profile_from_records(username, records):
     def owner_value(*keys):
         for row in records:
-            if isinstance(row, dict):
-                value = first_value(row, *keys)
+            if not isinstance(row, dict):
+                continue
+            candidates = [row]
+            if isinstance(row.get("user"), dict):
+                candidates.insert(0, row["user"])
+            for candidate in candidates:
+                value = first_value(candidate, *keys)
                 if value not in (None, ""):
                     return value
         return None
 
     return {
         "username": username,
-        "full_name": owner_value("owner_fullname", "owner_full_name", "fullname", "full_name", "fullName") or username,
-        "biography": owner_value("owner_biography", "biography", "bio") or "",
-        "profile_pic_url": owner_value("owner_profile_picture", "profile_pic_url", "profile_picture"),
-        "external_url": owner_value("owner_external_url", "external_url", "externalUrl"),
-        "followers": owner_value("owner_followers", "followers", "followers_count", "count_followed"),
-        "following": owner_value("owner_following", "following", "following_count", "count_follow"),
-        "is_verified": bool(owner_value("owner_verified", "is_verified", "verified") or False),
-        "is_private": False,
+        "full_name": owner_value("full_name", "fullname", "owner_fullname", "owner_full_name", "fullName") or username,
+        "biography": owner_value("biography", "owner_biography", "bio") or "",
+        "profile_pic_url": owner_value("profile_pic_url_hd", "profile_pic_url", "owner_profile_picture", "profile_picture"),
+        "external_url": owner_value("external_url", "owner_external_url", "externalUrl"),
+        "followers": owner_value("follower_count", "followers", "followers_count", "count_followed", "owner_followers"),
+        "following": owner_value("following_count", "following", "count_follow", "owner_following"),
+        "is_verified": bool(owner_value("is_verified", "verified", "owner_verified") or False),
+        "is_private": bool(owner_value("is_private", "is_private_account") or False),
     }
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -168,7 +198,8 @@ class Handler(BaseHTTPRequestHandler):
             records = gallery_dl_records(username, limit)
             items = normalize_records(records)
             if self.path == "/profile":
-                self.send_json(200, {"profile": profile_from_records(username, records), "posts": items, "provider": "gallery-dl"})
+                info_records = gallery_dl_info(username)
+                self.send_json(200, {"profile": profile_from_records(username, info_records + records), "posts": items, "provider": "gallery-dl"})
             else:
                 self.send_json(200, {"items": items, "count": len(items), "provider": "gallery-dl"})
         except subprocess.TimeoutExpired:
