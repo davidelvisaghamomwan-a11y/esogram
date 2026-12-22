@@ -3,36 +3,40 @@ import { Image } from 'expo-image';
 import type { ComponentProps, ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
+import { TOUCH_TARGET } from '@/lib/layout';
+import { editorChromeColors as chrome } from '@/lib/theme';
 import type { EditorClip } from '@/src/types/create';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
 
 export const EDITOR_PINK = '#FF2856';
 
-export function EditorIcon({ label, icon, glyph, onPress, disabled, selected }: {
+export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, rail }: {
   label: string;
   icon?: Icon;
   glyph?: string;
   onPress: () => void;
   disabled?: boolean;
   selected?: boolean;
+  rail?: boolean;
 }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }}
-      onPress={onPress} disabled={disabled} style={[styles.icon, disabled && styles.disabled]}>
-      {icon ? <Ionicons name={icon} size={28} color={selected ? EDITOR_PINK : '#FFFFFF'} style={styles.shadow} /> : (
+      onPress={onPress} disabled={disabled} style={[styles.icon, rail && styles.tool, disabled && styles.disabled]}>
+      {icon ? <Ionicons name={icon} size={rail ? 24 : 27} color={selected ? EDITOR_PINK : '#FFFFFF'} style={styles.shadow} /> : (
         <Text style={[styles.glyph, styles.shadow]}>{glyph}</Text>
       )}
     </Pressable>
   );
 }
 
-export function EditorDock({ clips, thumbnails, current, expanded, busy, disabled = false, avatar, bottom, onToggle, onAdd,
+export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet, busy, disabled = false, avatar, bottom, onToggle, onAdd,
   onSelect, onDelete, onStory, onNext, onLayout, children }: {
   clips: EditorClip[];
   thumbnails: Record<string, string>;
   current: number;
   expanded: boolean;
+  collapseSheet?: boolean;
   busy: boolean;
   /** True until the active media has loaded; disables Your Story and Next. */
   disabled?: boolean;
@@ -52,8 +56,8 @@ export function EditorDock({ clips, thumbnails, current, expanded, busy, disable
     <View style={[styles.dock, { paddingBottom: bottom + 8 }]} onLayout={(e) => onLayout(e.nativeEvent.layout.height)}>
       {children}
       <View style={styles.toggle}>
-        <EditorIcon label={expanded ? 'Collapse slides' : 'Expand slides'}
-          icon={expanded ? 'chevron-down' : 'chevron-up'} onPress={onToggle} />
+        <EditorIcon label={collapseSheet ? 'Collapse templates' : expanded ? 'Collapse slides' : 'Expand slides'}
+          icon={expanded || collapseSheet ? 'chevron-down' : 'chevron-up'} onPress={onToggle} />
       </View>
       {expanded ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.slides}>
@@ -94,19 +98,20 @@ export function EditorDock({ clips, thumbnails, current, expanded, busy, disable
 }
 
 const styles = StyleSheet.create({
-  icon: { width: 46, height: 42, alignItems: 'center', justifyContent: 'center' },
+  icon: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
+  tool: { borderRadius: TOUCH_TARGET / 2, backgroundColor: chrome.tool },
   glyph: { color: '#FFFFFF', fontSize: 26, fontWeight: '700' },
   shadow: { textShadowColor: '#000000', textShadowRadius: 5, textShadowOffset: { width: 0, height: 1 } },
   disabled: { opacity: 0.5 },
-  dock: { marginTop: 'auto', backgroundColor: '#000000', paddingHorizontal: 12, gap: 8 },
+  dock: { marginTop: 'auto', backgroundColor: chrome.dock, borderTopWidth: StyleSheet.hairlineWidth, borderColor: chrome.hairline, paddingHorizontal: 14, gap: 6 },
   toggle: { alignItems: 'center' },
   slides: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 8, paddingHorizontal: 6 },
-  thumb: { width: 48, height: 48, borderRadius: 9, backgroundColor: '#272727', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: 2, borderColor: 'transparent' },
+  thumb: { width: TOUCH_TARGET, height: TOUCH_TARGET, borderRadius: 10, backgroundColor: chrome.control, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: 2, borderColor: 'transparent' },
   thumbSelected: { borderColor: '#FFFFFF' },
-  actions: { flexDirection: 'row', gap: 6, paddingTop: 6 },
-  publish: { flex: 1, borderRadius: 32, minHeight: 48, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 },
+  actions: { flexDirection: 'row', gap: 8, paddingTop: 7 },
+  publish: { flex: 1, borderRadius: 32, minHeight: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 },
   story: { backgroundColor: '#FFFFFF' },
-  next: { backgroundColor: EDITOR_PINK },
+  next: { backgroundColor: chrome.primary },
   avatar: { width: 28, height: 28, borderWidth: 2, borderColor: '#27C8ED', borderRadius: 15 },
   buttonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
   storyText: { color: '#171717' },

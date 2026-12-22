@@ -164,3 +164,8 @@ export function feedMediaHeight(media: FeedMediaShape | undefined, width: number
   }
   return Math.round(width / mediaAspectRatio(media.width, media.height));
 }
+
+/** Fit about four portrait template cards across a phone, with a peek at the next one. */
+export function editorTemplateTileWidth(width: number, height: number): number {
+  return Math.round(Math.min(108, Math.max(64, width * 0.21), Math.max(48, height * 0.16)));
+}

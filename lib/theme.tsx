@@ -473,3 +473,18 @@ export function useTheme(): ThemeContextValue {
   }
   return value;
 }
+
+/** The immersive media editor uses the same dark chrome across account themes. */
+export const editorChromeColors = {
+  canvas: '#000000',
+  dock: '#161618',
+  sheet: 'rgba(20, 20, 22, 0.94)',
+  hairline: 'rgba(255,255,255,0.12)',
+  handle: 'rgba(255,255,255,0.30)',
+  control: '#272729',
+  tool: 'rgba(20,20,22,0.60)',
+  text: '#FFFFFF',
+  muted: '#E5E7EB',
+  onLight: '#171717',
+  primary: '#FE2C55',
+} as const;
