@@ -10,7 +10,6 @@
  * straight away; there is no Ready-to-edit page or mode selector.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
 import {
   CameraView,
   useCameraPermissions,
@@ -95,7 +94,6 @@ function RecordingRing({ progress }: { progress: number }) {
 }
 
 export default function CameraScreen({ navigation, route }: RootStackScreenProps<'Camera'>) {
-  useCreateFlowBrightness();
   const insets = useSafeAreaInsets();
   // "Use audio" sends a sound into this picker; it travels on to the editor.
   const audioPreset = getCreateAudioPreset();

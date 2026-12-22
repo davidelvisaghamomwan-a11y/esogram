@@ -10,7 +10,6 @@
  * with its filter, text and stickers and captured as one image.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
-import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
 import { ActivityIndicator, Animated, AppState, Easing, Keyboard, LayoutAnimation, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, UIManager, View, useWindowDimensions, type GestureResponderEvent, type ImageStyle } from 'react-native';
 import { track } from '@/lib/diagnostics';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
@@ -141,6 +140,9 @@ const SOLID_WHITE = '#FFFFFF';
 const SOLID_BLACK = '#000000';
 const CHIP_GREY = '#EFEFEF';
 const SHEET_MUTED = '#6B6B6B';
+
+/** True when a picked sticker is an image URL or a local upload instead of a glyph. */
+const isImageStickerValue = (value: string) => /^(https?:\/\/|file:\/\/|content:\/\/|data:image\/)/i.test(value.trim());
 /** How long a photo with music becomes when it is downloaded as a video. */
 const PHOTO_MUSIC_EXPORT_MS = 15000;
 
@@ -624,7 +626,6 @@ function delay(ms: number) {
 }
 
 export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted, backHandler }: TikTokStyleEditorProps) {
-  useCreateFlowBrightness();
   const colors = useTheme();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
   // Android draws edge to edge and Modal windows ignore resize, so the window
@@ -1633,12 +1634,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       if (replaceStickerId) {
         // Replace keeps the exact position, size and rotation of the old sticker.
         updateSticker(replaceStickerId, { kind: 'Emoji', label, emoji });
+        if (isImageStickerValue(emoji)) updateSticker(replaceStickerId, { kind: 'GIF' });
         setReplaceStickerId(null);
         setPanel(null);
         setSelection(null);
         return;
       }
       const id = addSticker('Emoji', label, emoji);
+      if (isImageStickerValue(emoji)) updateSticker(id, { kind: 'GIF' });
       // Both photos and videos keep stickers on the selected slide.
       if (clip.type === 'video') {
         const start = timelineStartOf(clips, currentClip, speed);
@@ -1682,6 +1685,20 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     },
     [removeSticker, removeText]
   );
+
+  // Delete from the text editor is final: no Undo toast, and the keyboard closes.
+  const deleteTextWhileEditing = useCallback((id: string) => {
+    textEditStart.current = null;
+    Keyboard.dismiss();
+    setTextPanel('font');
+    setLongPressOverlay(null);
+    setDragging(false);
+    setTrashHover(false);
+    removeText(id);
+    setSelection((current) => (current && current.id === id ? null : current));
+    setEditingTextId(null);
+    lightHaptic();
+  }, [removeText]);
 
   const undoDeleteOverlay = useCallback(() => {
     if (!deletedOverlay) return;
@@ -3631,7 +3648,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   return (
     <View style={styles.screen}>
-    <View style={[styles.root, keyboardLift > 0 && !textEditing && { marginBottom: keyboardLift }]}>
+    <View style={[styles.root, keyboardLift > 0 && !textEditing && { marginBottom: keyboardLift }, textEditing && styles.textEditingClear]}>
       {/* The video preview: a solid stage holds a framed, cropped video and the overlays at the chosen size. */}
       {clip.type === 'video' ? (
         <View
@@ -3640,11 +3657,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             soundOpen
               ? { top: 0, left: 0, right: 0, height: activeMusicPreviewHeight, justifyContent: 'center', backgroundColor: '#000000', zIndex: 1 }
               : textEditing
-                ? { top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center' }
+                ? { top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center', backgroundColor: 'transparent' }
                 : { top: 56 + insetTop, bottom: videoStageInset },
           ]}
           pointerEvents="box-none">
-          <View style={[styles.videoFrame, { width: previewFrameWidth, height: previewFrameHeight }]}>
+          <View style={[styles.videoFrame, { width: previewFrameWidth, height: previewFrameHeight }, textEditing && styles.textEditingClear]}>
             <GestureDetector gesture={videoZoomGesture}>
               <Pressable
                 accessibilityRole="button"
@@ -3740,7 +3757,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
 
-      {!drawing && !textEditing && step === 'edit' && !soundOpen ? (
+      {!drawing && !textEditing && step === 'edit' && !soundOpen && panel !== 'stickers' ? (
         <View style={[styles.topBar, settingsOpen && styles.hiddenChrome]} pointerEvents="box-none">
           <EditorIcon label="Back" icon="chevron-back" onPress={requestClose} disabled={busy} />
             <View style={styles.soundPillWrap} pointerEvents="box-none">
@@ -3779,7 +3796,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <View
           style={[
             styles.photoStage,
-            textEditing && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight },
+            textEditing && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight, backgroundColor: 'transparent' },
             soundOpen && { position: 'absolute', top: 0, left: 0, right: 0, height: activeMusicPreviewHeight, flexGrow: 0, flexShrink: 0, zIndex: 1 },
           ]}
           pointerEvents="box-none">
@@ -3806,7 +3823,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               const transform = photoTransforms[item.id] ?? DEFAULT_PHOTO_TRANSFORM;
               const pageFrame = active ? (
                 <View
-                  style={[styles.photoFrame, { width: frame.width, height: frame.height }]}
+                  style={[styles.photoFrame, { width: frame.width, height: frame.height }, textEditing && styles.textEditingClear]}
                   onTouchStart={(event) => {
                     if (event.nativeEvent.touches.length >= 2) setPhotoPinching(true);
                   }}
@@ -3861,7 +3878,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   ) : null}
                 </View>
               ) : (
-                <View style={[styles.photoFrame, { width: frame.width, height: frame.height }]}>
+                <View style={[styles.photoFrame, { width: frame.width, height: frame.height }, textEditing && styles.textEditingClear]}>
                   {span ? (
                     <StaticFrame
                       uri={item.uri}
@@ -4450,8 +4467,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       ) : null}
 
       {panel === 'stickers' && step === 'edit' && !drawing ? (
-        <View style={[styles.stickerSheetPosition, { bottom: storyFooterVisible ? storyFooterHeight : 0 }]}>
-          <EditorStickerPicker backdrop={<GlassBackdrop inline />} favorites={favoriteStickers} onPick={onPickSticker}
+        <View style={styles.stickerSheetPosition}>
+          <EditorStickerPicker favorites={favoriteStickers} onPick={onPickSticker}
             onClose={closeStickerPicker}
             onFavorite={(emoji) => setFavoriteStickers((previous) => previous.includes(emoji) ?
               previous.filter((value) => value !== emoji) : [...previous, emoji])} />
@@ -4844,6 +4861,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           bottomInset={keyboardHeight > 0 ? keyboardHeight : insetBottom}
           frame={editingMediaFrame}
           panel={textPanel}
+          mediaBackdrop={clip.type === 'photo' ? (
+            <Image
+              source={{ uri: clip.uri }}
+              style={[
+                StyleSheet.absoluteFill,
+                { transform: photoTransformStyle(activePhotoTransform, editingMediaFrame.width, editingMediaFrame.height) },
+                filterLookStyle(slideFilters[clip.id]?.name ?? 'Normal', slideFilters[clip.id]?.intensity ?? 100),
+              ]}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+            />
+          ) : null}
           onPanelChange={setTextPanel}
           onChangeText={(value) => {
             const text = limitTextEdit(selectedText.text, value, storyMode ? STORY_TEXT_LIMIT : 120);
@@ -4856,10 +4885,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           }}
           onDone={closeTextStyles}
           onCancel={cancelTextEdit}
+          onDelete={() => deleteTextWhileEditing(selectedText.id)}
         />
       ) : null}
 
-      {storyFooterVisible && !dragging ? (
+      {storyFooterVisible && !dragging && panel !== 'stickers' ? (
         <EditorDock clips={clips} thumbnails={thumbnails} current={currentClip} expanded={trayExpanded} busy={busy}
           disabled={!mediaReady} avatar={avatar} bottom={insetBottom} onLayout={setStoryFooterHeight}
           onToggle={() => setTrayExpanded((value) => !value)} onAdd={() => setGalleryOpen(true)}
@@ -5169,6 +5199,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: colors.background },
     root: { flex: 1, backgroundColor: '#000000' },
+    textEditingClear: { backgroundColor: 'transparent' },
     message: { color: colors.text, textAlign: 'center', marginTop: 120, fontSize: 16 },
     textButton: { alignSelf: 'center', marginTop: 16, minHeight: TOUCH, justifyContent: 'center' },
     textButtonLabel: { color: colors.accent, fontSize: 16, fontWeight: '600' },
@@ -5231,7 +5262,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     swatchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'center' },
     swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: '#BDBDBD' },
     swatchSelected: { borderWidth: 3, borderColor: colors.accent },
-    stickerSheetPosition: { position: 'absolute', left: 0, right: 0 },
+    stickerSheetPosition: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 60, elevation: 60 },
     filtersSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 12, overflow: 'hidden', borderTopLeftRadius: 24, borderTopRightRadius: 24 },
     tiktokFilterPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: '#000000', overflow: 'hidden', zIndex: 50, elevation: 50 },
     tiktokFilterTabs: { alignItems: 'center', gap: 24, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 },

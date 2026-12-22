@@ -37,8 +37,6 @@ import {
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TOUCH } from '../theme';
-import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
-import { PickerBrightnessSlider } from '@/components/PickerBrightnessSlider';
 import type { MediaAsset } from '../types/create';
 
 const WHITE = '#FFFFFF';
@@ -180,7 +178,6 @@ export default function MediaGalleryPicker({
   onChooseFiles,
   validate,
 }: Props) {
-  useCreateFlowBrightness();
   const insets = useSafeAreaInsets();
   const { width: winW } = useWindowDimensions();
   const isWeb = Platform.OS === 'web';
@@ -498,10 +495,6 @@ export default function MediaGalleryPicker({
         ) : <View style={styles.iconBtn} />}
       </View>
 
-      <View style={styles.brightnessRow}>
-        <PickerBrightnessSlider color={BLACK} />
-      </View>
-
       {permission.accessPrivileges === 'limited' ? (
         <LimitedGalleryAccess
           color={WHITE}
@@ -692,10 +685,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingBottom: 6,
     minHeight: 56,
-  },
-  brightnessRow: {
-    alignItems: 'center',
-    paddingBottom: 4,
   },
   iconBtn: {
     width: TOUCH,
