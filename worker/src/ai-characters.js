@@ -884,7 +884,7 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
     const apifyByShortcode = new Map();
     let apifyFailed = false;
     if (fresh.length) {
-      let items = first.provider === 'gallery-dl' && Array.isArray(first.mediaItems) ? first.mediaItems : null;
+      let items = ['gallery-dl', 'instaloader'].includes(first.provider) && Array.isArray(first.mediaItems) ? first.mediaItems : null;
       if (!items && String(env.APIFY_TOKEN ?? '').trim()) {
         try { items = await apifyPosts(env, username, 30); }
         catch { apifyFailed = true; }
