@@ -257,13 +257,16 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/healthz":
+        # Ignore tracking/query parameters added by browsers and link previews.
+        request_path = urlparse(self.path).path
+        if request_path == "/healthz":
             self.send_json(200, {"ok": True, "provider": "gallery-dl"})
         else:
             self.send_json(404, {"error": "not_found"})
 
     def do_POST(self):
-        if self.path not in ("/extract", "/profile"):
+        request_path = urlparse(self.path).path
+        if request_path not in ("/extract", "/profile"):
             self.send_json(404, {"error": "not_found"})
             return
         expected = os.environ.get("GALLERY_DL_TOKEN", "")
@@ -280,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
             username = str(body.get("username", "")).strip().lstrip("@")
             limit = max(1, min(200, int(body.get("limit", 100))))
             items, provider = extract_with_fallback(username, limit)
-            if self.path == "/profile":
+            if request_path == "/profile":
                 if provider == "instaloader":
                     profile = instaloader_profile(username)
                 else:
