@@ -718,10 +718,12 @@ Job counts: `seen`, `imported`, `photos`, `carousels`, `videos`, `reels`,
 with `{ shortcode, kind, reason, url }`. Nothing is generated in place of
 missing media.
 
-Media sources: SerpApi supplies profile details and cover images. Full carousel
-slides and video/Reel files are fetched when the Worker has an optional
-`APIFY_TOKEN` secret (Apify `apify/instagram-scraper`, posts mode). Without it,
-photos and avatars import, while video/Reel files and multi-slide carousels are
+Media sources: SerpApi supplies profile details and cover images. Apify
+(`APIFY_TOKEN`) is the preferred full-media resolver. If Apify is unavailable or
+returns no media, the Worker can call the optional gallery-dl container when both
+`GALLERY_DL_URL` and `GALLERY_DL_TOKEN` are configured. gallery-dl runs outside
+Cloudflare Workers and returns normalized media records to the same R2 importer.
+Without either full-media provider, video/Reel files and multi-slide carousels are
 reported as `video_file_unavailable` or `carousel_slides_unavailable`.
 Imported posts keep sanitized captions, source shortcode and URL, source position and the
 original date when the provider supplies one. Re-importing the same profile does

@@ -480,31 +480,92 @@ function parseInstagramUsername(value, HttpError = InstagramImportError) {
   }
   return username;
 }
-async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError) {
-  if (!env.SERPAPI_API_KEY) throw new HttpError(503, 'instagram_not_configured', 'Instagram search is not configured on the server.');
-  const endpoint = new URL('https://serpapi.com/search.json');
-  endpoint.searchParams.set('engine', 'instagram_profile');
-  endpoint.searchParams.set('profile_id', username);
-  endpoint.searchParams.set('api_key', env.SERPAPI_API_KEY);
-  if (pageToken) endpoint.searchParams.set('next_page_token', pageToken);
-  let status = 0;
-  let payload = null;
+async function galleryDlProfilePage(env, username, HttpError = InstagramImportError) {
+  const service = String(env.GALLERY_DL_URL ?? '').trim();
+  const token = String(env.GALLERY_DL_TOKEN ?? '').trim();
+  if (!service || !token) throw new HttpError(503, 'instagram_not_configured', 'Instagram search is unavailable and gallery-dl is not configured.');
   try {
-    const response = await fetch(endpoint.toString(), { headers: { accept: 'application/json' } });
-    status = response.status;
-    payload = await response.json().catch(() => null);
-  } catch {
-    throw new HttpError(502, 'instagram_unreachable', 'Instagram search could not be reached.');
+    const endpoint = new URL('/profile', service);
+    if (endpoint.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(endpoint.hostname)) {
+      throw new Error('gallery-dl service URL must use HTTPS.');
+    }
+    const response = await fetch(endpoint.toString(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ username, limit: 100 }),
+      signal: AbortSignal.timeout(160000),
+    });
+    if (!response.ok) throw new Error(`gallery-dl profile service returned ${response.status}.`);
+    const payload = await response.json().catch(() => null);
+    if (!payload?.profile?.username || !Array.isArray(payload.posts)) throw new Error('gallery-dl returned an invalid profile response.');
+    return { profile: payload.profile, posts: payload.posts, next: '', mediaItems: payload.posts, provider: payload.provider || 'gallery-dl' };
+  } catch (error) {
+    throw new HttpError(502, 'instagram_search_failed', String(error?.message ?? error).slice(0, 220));
   }
-  const failure = typeof payload?.error === 'string' ? payload.error.trim() : '';
-  if (status === 401) throw new HttpError(502, 'instagram_key_rejected', 'Instagram search is not configured correctly on the server.');
-  if (status === 429) throw new HttpError(429, 'instagram_search_busy', 'Instagram search is busy. Try again in a minute.');
-  if (/not found/i.test(failure)) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
-  if (!payload || failure || status < 200 || status >= 300) throw new HttpError(502, 'instagram_search_failed', failure || 'Instagram search failed.');
-  const profile = payload.profile_results ?? {};
-  if (!profile.username) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
-  if (profile.is_private === true) throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
-  return { profile, posts: Array.isArray(profile.posts) ? profile.posts : [], next: String(payload?.serpapi_pagination?.next_page_token ?? '') || '' };
+}
+async function apifyProfilePage(env, username, HttpError = InstagramImportError) {
+  const items = await apifyPosts(env, username, 100);
+  if (!Array.isArray(items) || !items.length) throw new Error('Apify returned no profile media.');
+  const first = items[0] ?? {};
+  const profile = {
+    username,
+    full_name: first.ownerFullName ?? first.fullName ?? first.owner_full_name ?? username,
+    biography: first.ownerBiography ?? first.biography ?? '',
+    profile_pic_url: first.ownerProfilePicUrl ?? first.profilePicUrl ?? first.profile_pic_url ?? null,
+    external_url: first.externalUrl ?? null,
+    followers: Number(first.followersCount ?? first.followers ?? 0),
+    following: Number(first.followsCount ?? first.following ?? 0),
+    is_verified: Boolean(first.ownerIsVerified ?? first.isVerified),
+    is_private: false,
+  };
+  return { profile, posts: items, next: '', mediaItems: items, provider: 'apify' };
+}
+async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError) {
+  const requestSerpApi = async () => {
+    if (!env.SERPAPI_API_KEY) throw new Error('SerpApi is not configured.');
+    const endpoint = new URL('https://serpapi.com/search.json');
+    endpoint.searchParams.set('engine', 'instagram_profile');
+    endpoint.searchParams.set('profile_id', username);
+    endpoint.searchParams.set('api_key', env.SERPAPI_API_KEY);
+    if (pageToken) endpoint.searchParams.set('next_page_token', pageToken);
+    const response = await fetch(endpoint.toString(), { headers: { accept: 'application/json' } });
+    const payload = await response.json().catch(() => null);
+    const failure = typeof payload?.error === 'string' ? payload.error.trim() : '';
+    if (/not found/i.test(failure)) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
+    if (statusIsProviderUnavailable(response.status, failure)) throw new Error(failure || `SerpApi returned ${response.status}.`);
+    if (!payload || failure || !response.ok) throw new Error(failure || 'SerpApi profile lookup failed.');
+    const profile = payload.profile_results ?? {};
+    if (!profile.username) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
+    if (profile.is_private === true) throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
+    return { profile, posts: Array.isArray(profile.posts) ? profile.posts : [], next: String(payload?.serpapi_pagination?.next_page_token ?? '') || '', provider: 'serpapi' };
+  };
+  const statusIsProviderUnavailable = (status, message = '') =>
+    [401, 402, 403, 429].includes(status) || status >= 500 ||
+    /quota|credit|limit|out of searches|run out of/i.test(message);
+  let serpFailure = null;
+  if (env.SERPAPI_API_KEY) {
+    try { return await requestSerpApi(); }
+    catch (error) {
+      if (error instanceof HttpError && [403, 404].includes(error.status)) throw error;
+      serpFailure = error;
+    }
+  } else {
+    serpFailure = new Error('SerpApi API key is not configured.');
+  }
+
+  const failures = [`SerpApi: ${String(serpFailure?.message ?? serpFailure).slice(0, 180)}`];
+  try { return await apifyProfilePage(env, username, HttpError); }
+  catch (error) { failures.push(`Apify: ${String(error?.message ?? error).slice(0, 180)}`); }
+  try { return await galleryDlProfilePage(env, username, HttpError); }
+  catch (error) { failures.push(`gallery-dl/Instaloader: ${String(error?.message ?? error).slice(0, 180)}`); }
+
+  // One bounded SerpApi retry after the alternate providers have been tried.
+  // Never loop indefinitely; a later scheduled sync starts a fresh rotation.
+  if (env.SERPAPI_API_KEY) {
+    try { return { ...(await requestSerpApi()), retryAfterFallback: true }; }
+    catch (error) { failures.push(`SerpApi retry: ${String(error?.message ?? error).slice(0, 180)}`); }
+  }
+  throw new HttpError(502, 'instagram_search_failed', failures.join(' | ').slice(0, 700));
 }
 async function apifyPosts(env, username, resultsLimit = 200) {
   const token = String(env.APIFY_TOKEN ?? '').trim();
@@ -521,6 +582,31 @@ async function apifyPosts(env, username, resultsLimit = 200) {
   if (!response.ok) throw new Error(`Apify returned ${response.status}.`);
   const items = await response.json().catch(() => null);
   if (!Array.isArray(items)) throw new Error('Apify returned no posts.');
+  return items;
+}
+/**
+ * gallery-dl runs in a separate Python container, never inside the Worker.
+ * Its small authenticated adapter returns Apify-compatible post records so
+ * the existing R2 importer and deduplication path remain unchanged.
+ */
+async function galleryDlPosts(env, username, resultsLimit = 200) {
+  const service = String(env.GALLERY_DL_URL ?? '').trim();
+  const token = String(env.GALLERY_DL_TOKEN ?? '').trim();
+  if (!service || !token) return null;
+  const endpoint = new URL('/extract', service);
+  if (endpoint.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(endpoint.hostname)) {
+    throw new Error('gallery-dl service URL must use HTTPS.');
+  }
+  const response = await fetch(endpoint.toString(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ username, limit: Math.max(1, Math.min(200, Number(resultsLimit) || 200)) }),
+    signal: AbortSignal.timeout(160000),
+  });
+  if (!response.ok) throw new Error(`gallery-dl service returned ${response.status}.`);
+  const payload = await response.json().catch(() => null);
+  const items = Array.isArray(payload) ? payload : payload?.items;
+  if (!Array.isArray(items)) throw new Error('gallery-dl service returned an invalid media list.');
   return items;
 }
 function imageTypeFromBytes(bytes) {
@@ -833,17 +919,23 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
     }
     const apifyByShortcode = new Map();
     let apifyFailed = false;
-    if (fresh.length && String(env.APIFY_TOKEN ?? '').trim()) {
-      try {
-        const items = await apifyPosts(env, username, 30);
-        if (Array.isArray(items)) {
-          for (const item of items) {
-            const key = String(item?.shortCode ?? item?.shortcode ?? '');
-            if (key) apifyByShortcode.set(key, item);
-          }
+    if (fresh.length) {
+      let items = ['apify', 'gallery-dl', 'instaloader'].includes(first.provider) && Array.isArray(first.mediaItems) ? first.mediaItems : null;
+      if (!items && String(env.APIFY_TOKEN ?? '').trim()) {
+        try { items = await apifyPosts(env, username, 30); }
+        catch { apifyFailed = true; }
+      }
+      if ((!Array.isArray(items) || !items.length) && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
+        try {
+          const fallback = await galleryDlPosts(env, username, 30);
+          if (Array.isArray(fallback) && fallback.length) items = fallback;
+        } catch { apifyFailed = true; }
+      }
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          const key = String(item?.shortCode ?? item?.shortcode ?? '');
+          if (key) apifyByShortcode.set(key, item);
         }
-      } catch {
-        apifyFailed = true;
       }
     }
     const markSeen = (shortcode, status) => socialTryRun(env,
@@ -2046,8 +2138,16 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       await mirrorUser(env, character);
       const jobId = id();
       let apifyKey = null;
+      let galleryDlUsed = first.provider === 'gallery-dl';
+      let apifyUsed = first.provider === 'apify';
+      let instaloaderUsed = first.provider === 'instaloader';
+      const fallbackProviderUsed = galleryDlUsed || instaloaderUsed;
       let resolverError = null;
-      if (String(env.APIFY_TOKEN ?? '').trim()) {
+      if ((fallbackProviderUsed || apifyUsed) && Array.isArray(first.mediaItems) && first.mediaItems.length) {
+        apifyKey = `ai-character-import/${jobId}/gallery-dl.json`;
+        await env.FILES.put(apifyKey, JSON.stringify(first.mediaItems), { httpMetadata: { contentType: 'application/json' } });
+      }
+      if (!apifyKey && String(env.APIFY_TOKEN ?? '').trim()) {
         try {
           const items = await apifyPosts(env, username, INITIAL_LIMIT);
           if (items?.length) {
@@ -2055,7 +2155,19 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
             await env.FILES.put(apifyKey, JSON.stringify(items), { httpMetadata: { contentType: 'application/json' } });
           }
         } catch (error) {
-          resolverError = `Apify media lookup failed: ${String(error?.message ?? error).slice(0, 180)}`;
+          resolverError = `Apify media lookup failed: ${String(error?.message ?? error).slice(0, 140)}`;
+        }
+      }
+      if (!apifyKey && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
+        try {
+          const items = await galleryDlPosts(env, username, INITIAL_LIMIT);
+          if (items?.length) {
+            apifyKey = `ai-character-import/${jobId}/gallery-dl.json`;
+            await env.FILES.put(apifyKey, JSON.stringify(items), { httpMetadata: { contentType: 'application/json' } });
+            galleryDlUsed = true;
+          }
+        } catch (error) {
+          resolverError = [resolverError, `gallery-dl fallback failed: ${String(error?.message ?? error).slice(0, 140)}`].filter(Boolean).join(' | ');
         }
       }
       const timestamp = now();
@@ -2081,7 +2193,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       await syncAiCharacterHighlights(env, { ...character, active: Number(character.active ?? 1), instagram_username: username }, now(), HttpError).catch(() => {});
       const job = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', jobId);
       return json({ job: importJobState(job), character: characterUrl(request, character), profile: summary,
-        resolver: { serpApi: true, apify: Boolean(apifyKey) } }, 201);
+        resolver: { serpApi: first.provider === 'serpapi', apify: (Boolean(apifyKey) && !galleryDlUsed && !instaloaderUsed) || apifyUsed, galleryDl: galleryDlUsed, instaloader: instaloaderUsed } }, 201);
     })],
     ['GET', /^\/api\/admin\/ai-characters\/import-instagram\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
       const job = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', params.id);
