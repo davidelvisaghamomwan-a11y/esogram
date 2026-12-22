@@ -15,10 +15,10 @@ const worker = read('worker/src/index.js');
 /* Song picker and Volume have distinct heights and leave media visible. */
 assert.match(editor, /const musicSheetHeight = soundView === 'volume'[\s\S]*?screenHeight \* 0\.40[\s\S]*?: Math\.round\(screenHeight \* 0\.55\)/, 'Volume is compact while the picker keeps its list height');
 assert.match(editor, /const musicPreviewHeight = Math\.max\(0, screenHeight - musicSheetHeight\);/, 'preview fills the space above either sheet');
-assert.match(editor, /const previewFrameWidth = soundOpen \|\| textEditing \? screenWidth : videoFrameWidth;/, 'video preview uses full width when the sheet is open');
-assert.match(editor, /const previewFrameHeight = textEditing \? textStageHeight : soundOpen \? musicPreviewHeight : videoFrameHeight;/, 'video preview fills the space above the sheet');
+assert.match(editor, /const previewFrameWidth = soundOpen \? screenWidth : videoFrameWidth;/, 'video preview uses full width when the sheet is open');
+assert.match(editor, /const previewFrameHeight = soundOpen \? musicPreviewHeight : videoFrameHeight;/, 'video preview fills the space above the sheet');
 assert.match(editor, /soundOpen\s*\?\s*\{ top: 0, bottom: musicSheetHeight, justifyContent: 'flex-start', backgroundColor: '#000000' \}/, 'video stage moves to the top edge-to-edge');
-assert.match(editor, /style=\{\[styles\.photoStage, soundOpen && \{ flexGrow: 0, flexShrink: 0, flexBasis: musicPreviewHeight, height: musicPreviewHeight \}, editingMediaFrame\]\}/, 'photo preview fills the top edge-to-edge');
+assert.match(editor, /style=\{\[styles\.photoStage, soundOpen && \{ flexGrow: 0, flexShrink: 0, flexBasis: musicPreviewHeight, height: musicPreviewHeight \}\]\}/, 'photo preview fills the top edge-to-edge');
 assert.match(editor, /musicSheet: \{ backgroundColor: SOLID_WHITE, borderTopLeftRadius: 24, borderTopRightRadius: 24,/, 'sheet is white with rounded top corners');
 assert.match(editor, /musicHandle: \{ alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#C7C7CC'/, 'small grey drag handle');
 assert.match(editor, /const musicSheetPan = useMemo\([\s\S]*?PanResponder\.create\([\s\S]*?closeSounds\(\)/, 'dragging down closes the sheet');

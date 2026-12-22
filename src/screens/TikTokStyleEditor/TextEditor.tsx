@@ -48,6 +48,7 @@ type Props = {
   onChangeText: (value: string) => void;
   onUpdate: (patch: TextStylePatch) => void;
   onDone: () => void;
+  onCancel: () => void;
 };
 
 function Rainbow({ size }: { size: number }) {
@@ -97,13 +98,15 @@ function TextSizeSlider({ value, onChange }: { value: number; onChange: (value: 
 
 export function TextEditor({
   item, width, stageHeight, topInset, bottomInset, panel, onPanelChange,
-  onChangeText, onUpdate, onDone,
+  onChangeText, onUpdate, onDone, onCancel,
 }: Props) {
   const inputRef = useRef<TextInput>(null);
   const fontScroll = useRef<ScrollView>(null);
   const fontPositions = useRef<Record<string, number>>({});
   const latestDone = useRef(onDone);
   latestDone.current = onDone;
+  const latestCancel = useRef(onCancel);
+  latestCancel.current = onCancel;
   const motion = useRef(new Animated.Value(1)).current;
   const currentFont = item.font === 'Comic' ? 'Comic Sans' : item.font;
   const backgroundMode = textBackgroundMode(item);
@@ -128,7 +131,7 @@ export function TextEditor({
 
   useEffect(() => {
     const timer = setTimeout(() => inputRef.current?.focus(), 60);
-    const hide = Platform.OS === 'web' ? undefined : Keyboard.addListener('keyboardDidHide', () => latestDone.current());
+    const hide = Platform.OS === 'web' ? undefined : Keyboard.addListener('keyboardDidHide', () => latestCancel.current());
     return () => { clearTimeout(timer); hide?.remove(); };
   }, []);
 
@@ -174,6 +177,8 @@ export function TextEditor({
 
   return (
     <View pointerEvents="box-none" style={styles.root}>
+      {/* Transparent overlay: only a light dim sits over the picture/video. No black page. */}
+      <View pointerEvents="none" style={styles.dim} />
       <View style={[styles.topBar, { height: top, paddingTop: topInset }]}>
         <View style={styles.toolbarIcons}>
           <Pressable accessibilityRole="button" accessibilityLabel="Choose font" onPress={openFont} style={styles.toolbarButton}>
@@ -202,7 +207,6 @@ export function TextEditor({
       </View>
 
       <View pointerEvents="box-none" style={[styles.stage, { top, height: stageHeight }]}>
-        <View pointerEvents="none" style={styles.dim} />
         <GestureDetector gesture={transformGesture}>
           <Animated.View style={[styles.inputWrap, animatedStyle]}>
             <AnimatedTextInput
@@ -258,7 +262,7 @@ export function TextEditor({
 }
 
 const styles = StyleSheet.create({
-  root: { ...StyleSheet.absoluteFillObject, zIndex: 20 },
+  root: { ...StyleSheet.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' },
   topBar: { position: 'absolute', zIndex: 2, top: 0, left: 0, right: 0, backgroundColor: '#000000',
     flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 14, paddingBottom: 20 },
   toolbarIcons: { flexDirection: 'row', alignItems: 'center', marginRight: 29 },
@@ -272,7 +276,7 @@ const styles = StyleSheet.create({
   done: { minHeight: 44, paddingLeft: 8, alignItems: 'center', justifyContent: 'center' },
   doneLabel: { color: '#FFFFFF', fontWeight: '700', fontSize: 17 },
   stage: { position: 'absolute', left: 0, right: 0, justifyContent: 'center', alignItems: 'center' },
-  dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.28)' },
+  dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.30)' },
   inputWrap: { alignItems: 'center', maxWidth: '78%', minWidth: 60, maxHeight: '100%' },
   input: { color: '#FFFFFF', minWidth: 48, minHeight: 34, maxWidth: '100%', padding: 0, textAlign: 'center', includeFontPadding: false,
     ...(Platform.OS === 'web' ? ({ caretColor: CARET } as TextStyle) : {}) },
@@ -280,7 +284,7 @@ const styles = StyleSheet.create({
   sizeTouchArea: { flex: 1, alignItems: 'center' },
   track: { position: 'absolute', top: THUMB_SIZE / 2, alignItems: 'center', width: '100%' },
   thumb: { position: 'absolute', width: THUMB_SIZE, height: THUMB_SIZE, borderRadius: THUMB_SIZE / 2, backgroundColor: '#FFFFFF' },
-  styleRow: { position: 'absolute', left: 0, right: 0, height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: '#1D1D1D' },
+  styleRow: { position: 'absolute', left: 0, right: 0, height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: 'transparent' },
   row: { alignItems: 'center', gap: 10, paddingHorizontal: 12 },
   fontChip: { minWidth: 86, height: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, borderWidth: 1, borderRadius: 8,
     borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(0,0,0,0.25)' },
