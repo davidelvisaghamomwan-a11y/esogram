@@ -53,7 +53,12 @@ def normalize_records(records):
             media_url = video_url or image_url or direct_url
             if not isinstance(media_url, str) or not media_url.startswith(("https://", "http://")):
                 continue
-            extension = str(first_value(media, "extension", "file_extension") or urlparse(media_url).path.rsplit(".", 1)[-1]).lower()
+            parsed_media_url = urlparse(media_url)
+            # gallery-dl can place the Instagram post permalink in "url";
+            # it is not a downloadable media file and must never be imported.
+            if (parsed_media_url.hostname or "").lower().endswith("instagram.com"):
+                continue
+            extension = str(first_value(media, "extension", "file_extension") or parsed_media_url.path.rsplit(".", 1)[-1]).lower()
             media_type = str(first_value(media, "post_type", "media_type", "type") or "").lower()
             is_video = bool(video_url) or extension in VIDEO_EXTENSIONS or "video" in media_type or bool(media.get("is_video"))
             if is_video:
