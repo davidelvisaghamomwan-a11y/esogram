@@ -906,7 +906,7 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
     const apifyByShortcode = new Map();
     let apifyFailed = false;
     if (fresh.length) {
-      let items = ['gallery-dl', 'instaloader'].includes(first.provider) && Array.isArray(first.mediaItems) ? first.mediaItems : null;
+      let items = ['apify', 'gallery-dl', 'instaloader'].includes(first.provider) && Array.isArray(first.mediaItems) ? first.mediaItems : null;
       if (!items && String(env.APIFY_TOKEN ?? '').trim()) {
         try { items = await apifyPosts(env, username, 30); }
         catch { apifyFailed = true; }
@@ -2125,10 +2125,11 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const jobId = id();
       let apifyKey = null;
       let galleryDlUsed = first.provider === 'gallery-dl';
+      let apifyUsed = first.provider === 'apify';
       let instaloaderUsed = first.provider === 'instaloader';
       const fallbackProviderUsed = galleryDlUsed || instaloaderUsed;
       let resolverError = null;
-      if (fallbackProviderUsed && Array.isArray(first.mediaItems) && first.mediaItems.length) {
+      if ((fallbackProviderUsed || apifyUsed) && Array.isArray(first.mediaItems) && first.mediaItems.length) {
         apifyKey = `ai-character-import/${jobId}/gallery-dl.json`;
         await env.FILES.put(apifyKey, JSON.stringify(first.mediaItems), { httpMetadata: { contentType: 'application/json' } });
       }
@@ -2178,7 +2179,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       await syncAiCharacterHighlights(env, { ...character, active: Number(character.active ?? 1), instagram_username: username }, now(), HttpError).catch(() => {});
       const job = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', jobId);
       return json({ job: importJobState(job), character: characterUrl(request, character), profile: summary,
-        resolver: { serpApi: first.provider === 'serpapi', apify: Boolean(apifyKey) && !galleryDlUsed && !instaloaderUsed, galleryDl: galleryDlUsed, instaloader: instaloaderUsed } }, 201);
+        resolver: { serpApi: first.provider === 'serpapi', apify: (Boolean(apifyKey) && !galleryDlUsed && !instaloaderUsed) || apifyUsed, galleryDl: galleryDlUsed, instaloader: instaloaderUsed } }, 201);
     })],
     ['GET', /^\/api\/admin\/ai-characters\/import-instagram\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
       const job = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', params.id);
