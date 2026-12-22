@@ -1198,3 +1198,38 @@ CREATE TABLE IF NOT EXISTS ai_comment_checks (post_id TEXT PRIMARY KEY, next_at 
 CREATE TABLE IF NOT EXISTS ai_admin_follow_owner (
   id INTEGER PRIMARY KEY CHECK(id=1), user_id TEXT NOT NULL
 );
+
+-- Private per-account ranking signals and learned interest topics.
+CREATE TABLE IF NOT EXISTS ranking_signals (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, post_id TEXT, creator_id TEXT,
+  signal TEXT NOT NULL, value REAL NOT NULL DEFAULT 1,
+  topics_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ranking_signals_user ON ranking_signals (user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS ranking_topics (
+  user_id TEXT NOT NULL, topic TEXT NOT NULL, score REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL, PRIMARY KEY (user_id, topic)
+);
+CREATE TABLE IF NOT EXISTS ranking_creators (
+  user_id TEXT NOT NULL, creator_id TEXT NOT NULL, score REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL, PRIMARY KEY (user_id, creator_id)
+);
+CREATE TABLE IF NOT EXISTS ranking_blocked_topics (
+  user_id TEXT NOT NULL, topic TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, topic)
+);
+CREATE TABLE IF NOT EXISTS ranking_blocked_creators (
+  user_id TEXT NOT NULL, creator_id TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, creator_id)
+);
+CREATE TABLE IF NOT EXISTS ranking_preferences (
+  user_id TEXT PRIMARY KEY, reset_at TEXT, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS content_rank_stats (
+  post_id TEXT PRIMARY KEY, impressions INTEGER NOT NULL DEFAULT 0,
+  completions INTEGER NOT NULL DEFAULT 0, quick_skips INTEGER NOT NULL DEFAULT 0,
+  rewinds INTEGER NOT NULL DEFAULT 0, likes INTEGER NOT NULL DEFAULT 0,
+  comments INTEGER NOT NULL DEFAULT 0, saves INTEGER NOT NULL DEFAULT 0,
+  shares INTEGER NOT NULL DEFAULT 0, watch_seconds REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);

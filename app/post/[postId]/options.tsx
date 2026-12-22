@@ -17,6 +17,7 @@ import { SPACE } from '@/lib/design';
 import { loadHomeFeed } from '@/lib/feed';
 import { openPostEditor } from '@/lib/postEdit';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
+import { sendRankingSignal } from '@/lib/rankingApi';
 import { useTheme } from '@/lib/theme';
 import { type } from '@/lib/typography';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
@@ -117,6 +118,13 @@ export default function PostOptionsScreen() {
 
   const notInterested = () => {
     hidePost(post.id);
+    sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'not_interested' });
+    goBack('/home');
+  };
+
+  const interested = () => {
+    sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'interested' });
+    showToast('More like this in your feed');
     goBack('/home');
   };
 
@@ -243,6 +251,7 @@ export default function PostOptionsScreen() {
               icon="share-outline"
               onPress={() => go(`/post/${post.id}/share`)}
             />
+            <ListRow title="Interested" icon="heart-outline" onPress={interested} />
             <ListRow title="Not interested" icon="eye-off-outline" onPress={notInterested} />
             <ListRow
               title="About this account"

@@ -34,6 +34,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { sendRankingSignal } from '@/lib/rankingApi';
 import { SearchBar } from '@/components/search/SearchBar';
 import { SearchResultsView } from '@/components/search/SearchResultsView';
 import { SwipeToDelete } from '@/components/search/SwipeToDelete';
@@ -67,6 +68,7 @@ export default function SearchScreen() {
 
   const openResult = (value: string) => {
     addHistory(value);
+    sendRankingSignal({ signal: 'search', query: value });
     go(`/search/${encodeURIComponent(value)}`);
   };
 

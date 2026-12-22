@@ -12,6 +12,7 @@ import { useTheme } from '@/lib/theme';
 import { PostVideoPlayer } from './PostVideoPlayer';
 import { FeedPhoto } from './FeedPhoto';
 import { PostAudioRow } from './PostAudioRow';
+import { sendRankingSignal } from '@/lib/rankingApi';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
@@ -63,6 +64,8 @@ export function PostCarousel({
     pageRef.current = next;
     setPage(next);
     onPageChange(next);
+    // A carousel swipe is a private interest signal for this post.
+    sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'carousel_swipe', value: next + 1 });
   };
 
   const tapPhoto = () => {

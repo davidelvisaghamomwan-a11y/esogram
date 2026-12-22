@@ -194,11 +194,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       },
       {
         key: 'suggested',
-        title: 'Suggested accounts',
-        subtitle: 'Discover People, Feed, profile, contacts and location',
+        title: 'Suggested content',
+        subtitle: 'Manage interest topics, reset preferences and suggested accounts',
         icon: 'sparkles-outline',
         path: '/settings/suggested',
-        keywords: 'suggested discover people suggestions dismiss contacts location feed profile',
+        keywords: 'suggested content discover people interest topics reset ranking preferences dismiss contacts location feed profile',
       },
       {
         key: 'close-friends',

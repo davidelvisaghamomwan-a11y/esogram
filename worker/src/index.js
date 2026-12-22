@@ -8,6 +8,7 @@ import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckou
 import { hasReusableEdits, parseReusableEditorTemplate } from '../../lib/media/reusableEditorTemplate.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
+import { ensureRankingSchema, recordRankingSignal, getRankingProfile, resetRankingPreferences, removeRankingTopic, rankHomeRows, rankReels, rankExploreRows, rankSuggestedPeople, scoreCandidate, topicsFromPost, isCarouselPost } from './ranking.js';
 
 /**
  * Esogram API — Cloudflare Worker over D1 (rows) and R2 (media).
@@ -568,7 +569,108 @@ async function initializeSchema(env) {
     env.DB.prepare('DROP TABLE IF EXISTS link_attempts'),
   ]).catch(() => {});
   await ensureProfileCounters(env);
+  await ensureRankingSchema(env);
   await ensureCommentUnification(env).catch((error) => console.error('comment thread backfill skipped', error));
+}
+
+/** Add personal ranking fields to raw post rows without changing API shape. */
+async function addRankingSignals(env, viewerId, rows) {
+  if (!rows.length) return rows;
+  const ids = rows.map((row) => row.id);
+  const marks = ids.map(() => '?').join(',');
+  const [statsRows, slideRows, followRows, seenRows] = await Promise.all([
+    all(env, `SELECT * FROM content_rank_stats WHERE post_id IN (${marks})`, ...ids).catch(() => []),
+    all(env, `SELECT post_id, COUNT(*) AS total FROM post_media WHERE post_id IN (${marks}) GROUP BY post_id`, ...ids).catch(() => []),
+    viewerId ? all(env, `SELECT following_id AS id FROM follows WHERE follower_id = ?`).catch(() => []) : [],
+    viewerId ? all(env, `SELECT post_id FROM post_views WHERE user_id = ? AND post_id IN (${marks})`, viewerId, ...ids).catch(() => []) : [],
+  ]);
+  const stats = new Map(statsRows.map((row) => [row.post_id, row]));
+  const slides = new Map(slideRows.map((row) => [row.post_id, Number(row.total ?? 0)]));
+  const following = new Set(followRows.map((row) => row.id));
+  const seen = new Set(seenRows.map((row) => row.post_id));
+  const followedBack = viewerId ? new Set((await all(env, 'SELECT follower_id AS id FROM follows WHERE following_id = ?', viewerId).catch(() => [])).map((row) => row.id)) : new Set();
+  return rows.map((row) => ({
+    ...row,
+    topics: topicsFromPost(row),
+    stats: stats.get(row.id) ?? {},
+    slide_count: slides.get(row.id) ?? 0,
+    seen: seen.has(row.id),
+    is_following: row.user_id === viewerId || following.has(row.user_id),
+    is_mutual: following.has(row.user_id) && followedBack.has(row.user_id),
+    is_own: row.user_id === viewerId,
+  }));
+}
+
+async function rankedHomeRows(env, viewer, cursorValue, limit) {
+  const profile = await getRankingProfile(env, viewer.id);
+  let offset = 0;
+  if (cursorValue) {
+    try {
+      const parsed = JSON.parse(atob(cursorValue));
+      if (parsed?.v === 2 && Number.isFinite(Number(parsed.offset))) offset = Math.max(0, Number(parsed.offset));
+    } catch { /* treat as first page */ }
+  }
+  const candidateLimit = 180;
+  const rows = await all(
+    env,
+    `${POST_SELECT}
+      AND (p.user_id = ? OR COALESCE(p.hide_from_feed, 0) = 0)
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = p.user_id) OR (b.blocked_id = ? AND b.blocker_id = p.user_id))
+      AND NOT EXISTS (SELECT 1 FROM user_mutes m WHERE m.muter_id = ? AND m.muted_id = p.user_id AND m.mute_posts = 1)
+      AND (COALESCE(u.is_private, 0) = 0 OR p.user_id = ? OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id))
+      ORDER BY p.created_at DESC LIMIT ?`,
+    ...postSelectParams(viewer.id), viewer.id, viewer.id, viewer.id, viewer.id, viewer.id, viewer.id, candidateLimit
+  );
+  const enriched = await addRankingSignals(env, viewer.id, rows);
+  const ranked = rankHomeRows(enriched, profile, { limit, offset, candidateLimit, hasMoreCandidates: rows.length >= candidateLimit });
+  return {
+    rows: ranked.rows,
+    next: ranked.next ? btoa(JSON.stringify({ v: 2, offset: ranked.next.offset })) : null,
+    debug: ranked.debug,
+  };
+}
+
+async function rankingSignal(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  try {
+    return json(await recordRankingSignal(env, user.id, body));
+  } catch (error) {
+    if (error?.message === 'invalid_signal') throw new HttpError(400, 'invalid_signal', 'Unknown ranking signal');
+    if (error?.message === 'missing_post') throw new HttpError(400, 'missing_post', 'Choose a post for this signal');
+    if (error?.message === 'missing_query') throw new HttpError(400, 'missing_query', 'Write a search term first');
+    throw error;
+  }
+}
+
+async function rankingInterests(request, env) {
+  const user = await requireUser(request, env);
+  const profile = await getRankingProfile(env, user.id);
+  return json({
+    topics: profile.topics,
+    blockedTopics: profile.blockedTopics,
+    blockedCreatorCount: profile.blockedCreators.length,
+    resetAt: profile.resetAt,
+  });
+}
+
+async function rankingReset(request, env) {
+  const user = await requireUser(request, env);
+  return json(await resetRankingPreferences(env, user.id));
+}
+
+async function rankingRemoveTopic(request, env, params) {
+  const user = await requireUser(request, env);
+  return json(await removeRankingTopic(env, user.id, params.topic));
+}
+
+async function rankingExplain(request, env, params) {
+  const user = await requireUser(request, env);
+  const profile = await getRankingProfile(env, user.id);
+  const row = await one(env, `${POST_SELECT} AND p.id = ?`, ...postSelectParams(user.id), params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such post');
+  const [enriched] = await addRankingSignals(env, user.id, [row]);
+  return json({ postId: row.id, ranking: scoreCandidate(enriched, profile) });
 }
 
 /**
@@ -2932,7 +3034,7 @@ async function home(request, env) {
     }
   }
 
-  const mixed = viewer && view === 'for_you' ? await mixedHomeRows(env, viewer, url.searchParams.get('cursor'), limit) : null;
+  const mixed = viewer && view === 'for_you' ? await rankedHomeRows(env, viewer, url.searchParams.get('cursor'), limit) : null;
   const rows = mixed ? mixed.rows : cursor?.createdAt && cursor?.id
     ? await all(
         env,
@@ -3002,6 +3104,7 @@ async function home(request, env) {
       visibility_verified: true,
     })),
     next_cursor: mixed ? mixed.next : rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
+    ...(viewer && view === 'for_you' ? { ranking_debug: url.searchParams.get('explain') === '1' ? mixed?.debug ?? [] : undefined } : {}),
   });
 }
 
@@ -3980,9 +4083,14 @@ async function explore(request, env) {
     ...postSelectParams(viewer?.id),
     viewer?.id ?? null,
     viewer?.id ?? '',
-    limit
+    Math.max(limit, 90)
   );
-  return json(await mapPosts(request, env, rows, viewer?.id ?? null));
+  if (!viewer) return json(await mapPosts(request, env, rows.slice(0, limit), null));
+  const profile = await getRankingProfile(env, viewer.id);
+  const enriched = await addRankingSignals(env, viewer.id, rows);
+  const ranked = rankExploreRows(enriched, profile, { limit });
+  const mapped = await mapPosts(request, env, ranked, viewer.id);
+  return json(mapped.map((post) => ({ ...post, ranking: ranked.find((row) => row.id === post.id)?.ranking })));
 }
 
 function cleanHashtag(value) {
@@ -4076,9 +4184,14 @@ async function discoverExplore(request, env) {
     AND COALESCE(u.is_private, 0) = 0
     AND p.user_id != ?
     AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id)
-    ORDER BY like_count DESC, p.created_at DESC, p.id DESC LIMIT 30`,
+    ORDER BY like_count DESC, p.created_at DESC, p.id DESC LIMIT 90`,
     ...postSelectParams(viewer?.id), ...discoverViewerArgs(viewer), id, id);
-  return json({ posts: await mapPosts(request, env, rows, viewer?.id ?? null) });
+  if (!viewer) return json({ posts: await mapPosts(request, env, rows.slice(0, 30), null) });
+  const profile = await getRankingProfile(env, viewer.id);
+  const enriched = await addRankingSignals(env, viewer.id, rows);
+  const ranked = rankExploreRows(enriched, profile, { limit: 30 });
+  const mapped = await mapPosts(request, env, ranked, viewer.id);
+  return json({ posts: mapped.map((post) => ({ ...post, ranking: ranked.find((row) => row.id === post.id)?.ranking })) });
 }
 
 async function discoverSearch(request, env) {
@@ -9746,23 +9859,44 @@ async function listReels(request, env) {
   const page = Math.max(1, Math.min(500, Number(url.searchParams.get('page') ?? 1) || 1));
   const limit = Math.max(1, Math.min(20, Number(url.searchParams.get('limit') ?? 5) || 5));
   const viewerId = viewer?.id ?? '';
-  const rows = await all(
-    env,
-    `${REEL_SELECT} ORDER BY p.created_at DESC LIMIT ? OFFSET ?`,
-    ...postSelectParams(viewerId),
-    limit,
-    (page - 1) * limit
-  );
+  let rows;
+  let nextCursor = null;
+  let rankingById = new Map();
+  if (viewer) {
+    const profile = await getRankingProfile(env, viewer.id);
+    const candidates = await all(
+      env,
+      `${REEL_SELECT} AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = p.user_id) OR (b.blocked_id = ? AND b.blocker_id = p.user_id)) ORDER BY p.created_at DESC LIMIT 120`,
+      ...postSelectParams(viewerId), viewer.id, viewer.id
+    );
+    const enriched = await addRankingSignals(env, viewer.id, candidates);
+    const ranked = rankReels(enriched, profile, { limit, offset: (page - 1) * limit, page });
+    rows = ranked.rows;
+    rankingById = new Map(rows.map((row) => [row.id, row.ranking]));
+    nextCursor = ranked.next ? String(page + 1) : null;
+  } else {
+    rows = await all(
+      env,
+      `${REEL_SELECT} ORDER BY p.created_at DESC LIMIT ? OFFSET ?`,
+      ...postSelectParams(viewerId),
+      limit,
+      (page - 1) * limit
+    );
+    nextCursor = rows.length === limit ? String(page + 1) : null;
+  }
   const extras = await reelViewerExtras(env, request, rows.map((row) => row.id));
   return json({
-    reels: rows.map((row) => mapReel(
-      request,
-      row,
-      extras.tagsByReel.get(row.id) ?? [],
-      extras.previewsByReel.get(row.id) ?? null
-    )),
+    reels: rows.map((row) => ({
+      ...mapReel(
+        request,
+        row,
+        extras.tagsByReel.get(row.id) ?? [],
+        extras.previewsByReel.get(row.id) ?? null
+      ),
+      ranking: rankingById.get(row.id),
+    })),
     page,
-    next_cursor: rows.length === limit ? String(page + 1) : null,
+    next_cursor: nextCursor,
   });
 }
 
@@ -11574,8 +11708,34 @@ async function suggestedPeople(request, env) {
     limit + 1,
     (page - 1) * limit
   );
+  let ordered = rows.slice(0, limit).map((row) => ({ ...row, mutual_count: 0, topics: [] }));
+  if (viewer) {
+    const profile = await getRankingProfile(env, viewer.id);
+    const ids = ordered.map((row) => row.id);
+    if (ids.length) {
+      const marks = ids.map(() => '?').join(',');
+      const [postRows, mutualRows] = await Promise.all([
+        all(env, `SELECT user_id, caption, tags FROM posts WHERE user_id IN (${marks}) AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 500`, ...ids).catch(() => []),
+        all(env, `SELECT following_id AS id, COUNT(*) AS total FROM follows WHERE follower_id IN (${marks}) AND following_id = ? GROUP BY following_id`, ...ids, viewer.id).catch(() => []),
+      ]);
+      const topicsByUser = new Map();
+      for (const post of postRows) {
+        const list = topicsByUser.get(post.user_id) ?? [];
+        list.push(...topicsFromPost(post));
+        topicsByUser.set(post.user_id, list);
+      }
+      const mutuals = new Map(mutualRows.map((row) => [row.id, Number(row.total ?? 0)]));
+      ordered = ordered.map((row) => ({ ...row, topics: [...new Set(topicsByUser.get(row.id) ?? [])], mutual_count: mutuals.get(row.id) ?? 0 }));
+      const ranked = rankSuggestedPeople(ordered, profile);
+      return json({
+        users: ranked.map((row) => ({ ...suggestedRow(request, row), reason: 'interest', reasonOverride: row.ranking.reason })),
+        page,
+        hasMore: rows.length > limit,
+      });
+    }
+  }
   return json({
-    users: rows.slice(0, limit).map((row) => suggestedRow(request, row)),
+    users: ordered.map((row) => suggestedRow(request, row)),
     page,
     hasMore: rows.length > limit,
   });
@@ -13023,6 +13183,11 @@ const ROUTES = [
   ['GET', /^\/api\/discover\/search$/, discoverSearch],
   ['GET', /^\/api\/discover\/hashtags\/(?<tag>[^/]+)$/, discoverHashtag],
   ['GET', /^\/api\/explore$/, explore],
+  ['POST', /^\/api\/ranking\/signal$/, rankingSignal],
+  ['GET', /^\/api\/ranking\/interests$/, rankingInterests],
+  ['POST', /^\/api\/ranking\/reset$/, rankingReset],
+  ['DELETE', /^\/api\/ranking\/interests\/(?<topic>[^/]+)$/, rankingRemoveTopic],
+  ['GET', /^\/api\/ranking\/explain\/(?<id>[^/]+)$/, rankingExplain],
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],
   ['GET', /^\/api\/stories\/privacy-capabilities$/, async (_request, env) => {

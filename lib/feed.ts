@@ -104,7 +104,7 @@ export type FeedAuthor = FeedUser & { isVerified?: boolean };
 
 export type FeedPost = {
   id: string;
-  source?: 'followingUser' | 'followedHashtag';
+  source?: 'followingUser' | 'followedHashtag' | 'suggested' | 'own';
   author: FeedAuthor;
   /** Every photo and video in order. One item is a single post, more is a carousel. */
   media: PostMediaItem[];
@@ -195,7 +195,7 @@ export type PostRow = {
   editor_data?: { music?: { loopToFit?: boolean } | null } | null;
   location_id?: string | null;
   location_name?: string | null;
-  source?: 'followingUser' | 'followedHashtag';
+  source?: 'followingUser' | 'followedHashtag' | 'suggested' | 'own';
   audio?: {
     id: string;
     name: string;

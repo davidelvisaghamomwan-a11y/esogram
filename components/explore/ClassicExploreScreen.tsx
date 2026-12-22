@@ -31,6 +31,7 @@ import { useExploreStore, useTileSaved } from '@/store/exploreStore';
 import { useTabStore } from '@/store/tabStore';
 import { useProfileStore } from '@/store/profileStore';
 import type { ExploreTile } from '@/lib/exploreData';
+import { sendRankingSignal } from '@/lib/rankingApi';
 
 export default function ExploreScreen() {
   const palette = useExplorePalette();
@@ -196,6 +197,13 @@ export default function ExploreScreen() {
         onNotInterested={() => {
           if (!sheetTile) return;
           hide(sheetTile);
+          sendRankingSignal({ postId: sheetTile.reelId || sheetTile.postId, signal: 'not_interested' });
+          setSheetTile(null);
+        }}
+        onInterested={() => {
+          if (!sheetTile) return;
+          sendRankingSignal({ postId: sheetTile.reelId || sheetTile.postId, signal: 'interested' });
+          flash('More like this in Explore');
           setSheetTile(null);
         }}
         onCopyLink={() => {

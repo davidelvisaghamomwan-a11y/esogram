@@ -82,6 +82,7 @@ export function TileActionsSheet({
   onClose,
   onSave,
   onNotInterested,
+  onInterested,
   onCopyLink,
   onOpen,
   onReport,
@@ -92,6 +93,7 @@ export function TileActionsSheet({
   onClose: () => void;
   onSave: () => void;
   onNotInterested: () => void;
+  onInterested?: () => void;
   onCopyLink: () => void;
   onOpen: () => void;
   onReport: () => void;
@@ -110,6 +112,7 @@ export function TileActionsSheet({
         </Text>
       </View>
       <SheetRow icon={saved ? 'bookmark' : 'bookmark-outline'} label={saved ? 'Saved' : 'Save'} onPress={onSave} />
+      {onInterested ? <SheetRow icon="heart-outline" label="Interested" onPress={onInterested} /> : null}
       <SheetRow icon="eye-off-outline" label="Not interested" onPress={onNotInterested} />
       <SheetRow icon="link-outline" label="Copy link" onPress={onCopyLink} />
       <SheetRow

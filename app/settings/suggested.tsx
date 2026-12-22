@@ -9,7 +9,7 @@
  * /explore/people still works with both off. Contacts and Location change which
  * reasons can appear; Clear History re-allows every dismissed account.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import {
   SectionHeader,
@@ -23,6 +23,12 @@ import { Notice, useNotice } from '@/components/profile/ui';
 import { ContactsPickerSheet } from '@/components/suggested/ContactsPickerSheet';
 import { useSuggestedStore } from '@/store/suggestedStore';
 import { clearSuggestedSearches } from '@/lib/suggestedApi';
+import {
+  fetchRankingInterests,
+  removeRankingInterest,
+  resetRankingInterests,
+  type RankingInterests,
+} from '@/lib/rankingApi';
 import { confirm } from '@/utils/confirm';
 import { go } from '@/utils/navigation';
 
@@ -33,8 +39,40 @@ export default function SuggestedSettingsScreen() {
   const clearHistory = useSuggestedStore((state) => state.clearHistory);
   const { notice, show } = useNotice();
   const [contactsOpen, setContactsOpen] = useState(false);
+  const [interests, setInterests] = useState<RankingInterests | null>(null);
 
   const dismissedCount = Object.keys(dismissedAt).length;
+
+  useEffect(() => {
+    let alive = true;
+    void fetchRankingInterests()
+      .then((result) => { if (alive) setInterests(result); })
+      .catch(() => { if (alive) setInterests({ topics: [], blockedTopics: [], resetAt: null }); });
+    return () => { alive = false; };
+  }, []);
+
+  const removeTopic = async (topic: string) => {
+    setInterests((current) => current ? {
+      ...current,
+      topics: current.topics.filter((item) => item.topic !== topic),
+      blockedTopics: current.blockedTopics.filter((item) => item !== topic),
+    } : current);
+    await removeRankingInterest(topic).catch(() => {});
+    show(`Removed ${topic} from your interests`);
+  };
+
+  const confirmReset = async () => {
+    const ok = await confirm({
+      title: 'Reset suggested content?',
+      message: 'Your interest topics and content preferences are deleted. Your likes, comments and follows do not change. The next feed starts fresh.',
+      confirmLabel: 'Reset',
+      destructive: true,
+    });
+    if (!ok) return;
+    await resetRankingInterests().catch(() => {});
+    setInterests({ topics: [], blockedTopics: [], resetAt: new Date().toISOString() });
+    show('Suggested content reset');
+  };
 
   const confirmClear = async () => {
     const ok = await confirm({
@@ -50,7 +88,7 @@ export default function SuggestedSettingsScreen() {
   };
 
   return (
-    <SettingsScreen title="Suggested accounts">
+    <SettingsScreen title="Suggested content">
       <SectionHeader title="Where suggestions appear" />
       <SettingsGroup footer="Explore People and direct links still work when both switches are off.">
         <SettingsToggleRow
@@ -90,6 +128,39 @@ export default function SuggestedSettingsScreen() {
           subtitle="Review or invite people from your phone book"
           icon="book-outline"
           onPress={() => setContactsOpen(true)}
+        />
+      </SettingsGroup>
+
+      <SectionHeader title="Suggested content" />
+      <SettingsGroup footer="Signals are private and only change ranking. Reset deletes your interest history. Your likes, comments and follows do not change.">
+        {interests && interests.topics.length > 0 ? interests.topics.slice(0, 12).map((item) => (
+          <SettingsRow
+            key={item.topic}
+            title={`#${item.topic}`}
+            subtitle={`Interest strength ${Math.max(1, Math.round(item.score * 10))}`}
+            icon="pricetag-outline"
+            onPress={() => void removeTopic(item.topic)}
+          />
+        )) : (
+          <SettingsRow
+            title="No interest topics yet"
+            subtitle="Watch, save and like content to build your topics"
+            icon="pricetag-outline"
+          />
+        )}
+        {interests && interests.blockedTopics.length > 0 ? (
+          <SettingsRow
+            title="Reduced topics"
+            subtitle={interests.blockedTopics.map((topic) => `#${topic}`).join(', ')}
+            icon="eye-off-outline"
+          />
+        ) : null}
+        <SettingsRow
+          title="Reset suggested content"
+          subtitle="Delete interest history and blocked topics"
+          icon="refresh-outline"
+          destructive
+          onPress={() => void confirmReset()}
         />
       </SettingsGroup>
 

@@ -19,6 +19,7 @@ type Props = {
   onClose: () => void;
   onSave: () => void;
   onNotInterested: () => void;
+  onInterested?: () => void;
   onReport: () => void;
   onCopyLink: () => void;
   onShare: () => void;
@@ -48,6 +49,7 @@ export function ReelOptionsSheet({
   onClose,
   onSave,
   onNotInterested,
+  onInterested,
   onReport,
   onCopyLink,
   onShare,
@@ -134,6 +136,13 @@ export function ReelOptionsSheet({
             label={saved ? 'Remove from saved' : 'Save'}
             onPress={onSave}
           />
+          {onInterested ? (
+            <ReelSheetRow
+              icon={<Ionicons name="heart-outline" size={21} color="#FFFFFF" />}
+              label="Interested"
+              onPress={onInterested}
+            />
+          ) : null}
           <ReelSheetRow
             icon={<Ionicons name="eye-off-outline" size={21} color="#FFFFFF" />}
             label="Not interested"

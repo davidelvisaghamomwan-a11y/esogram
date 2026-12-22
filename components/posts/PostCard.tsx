@@ -17,6 +17,7 @@ import { PostPrivacySheet } from './PostPrivacySheet';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { useFollowStore } from '@/store/followStore';
+import { sendRankingSignal } from '@/lib/rankingApi';
 import { useFeedStore, usePostComments } from '@/store/feedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
@@ -186,6 +187,15 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   useEffect(() => {
     if (!isOwn) void checkStaff();
   }, [checkStaff, isOwn]);
+
+  // Photo/carousel dwell: 2.5 seconds on screen is a private positive signal.
+  useEffect(() => {
+    if (!isVisible || isVideo) return;
+    const timer = setTimeout(() => {
+      sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'photo_dwell', value: 2.5 });
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [isVisible, isVideo, post.id, post.author.id]);
   const following = (followingMap[me] ?? []).includes(post.author.username);
   const locationSlug =
     post.locationId ?? findLocationByName(post.location)?.id ?? slugify(post.location ?? '');
@@ -198,6 +208,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const like = () => {
     if (!guardRestrictedAction('like')) return;
     haptic();
+    if (!liked) sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'like' });
     toggleLike(post.id);
   };
 
@@ -213,6 +224,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const openProfile = () => {
     // Inside the profile viewer the header always belongs to this profile.
     if (profileViewer.active) return;
+    sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'profile_tap' });
     const author = taggedUsers[post.author.username];
     const partial = partialProfileFromAuthor({
       userId: post.author.id,
@@ -250,6 +262,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   // Share opens over the feed: the post stays where it is.
   const openShare = () => {
     setOptionsOpen(false);
+    sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'share' });
     setShareOpen(true);
   };
   const openReport = () => {
@@ -274,6 +287,13 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const notInterested = () => {
     setOptionsOpen(false);
     hidePost(post.id);
+    sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'not_interested' });
+  };
+
+  const interested = () => {
+    setOptionsOpen(false);
+    sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'interested' });
+    showToast('More like this in your feed');
   };
 
   const unfollow = () => {
@@ -465,6 +485,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         onShare={openShare}
         onSave={() => {
           haptic();
+          if (!saved) sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'save' });
           toggleSave(post.id);
         }}
         gift={
@@ -559,6 +580,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         onCopyLink={() => void copyLink()}
         onShare={openShare}
         onNotInterested={notInterested}
+        onInterested={interested}
         onEdit={() => {
           setOptionsOpen(false);
           profileViewer.beforeLeave?.();

@@ -21,6 +21,7 @@ type Props = {
   onCopyLink: () => void;
   onShare: () => void;
   onNotInterested: () => void;
+  onInterested?: () => void;
   onEdit: () => void;
   /** Opens the same Privacy settings sheet used in the editor. */
   onPrivacy?: () => void;
@@ -60,6 +61,7 @@ export function PostOptionsModal({
   onCopyLink,
   onShare,
   onNotInterested,
+  onInterested,
   onEdit,
   onPrivacy,
   onDelete,
@@ -125,6 +127,7 @@ export function PostOptionsModal({
               <Row label="Block author" onPress={onBlock} destructive />
               <Row label="Copy link" onPress={onCopyLink} />
               <Row label="Share to…" onPress={onShare} />
+              {onInterested ? <Row label="Interested" onPress={onInterested} /> : null}
               <Row label="Not interested" onPress={onNotInterested} />
             </>
           )}
