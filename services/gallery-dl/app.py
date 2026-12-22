@@ -20,7 +20,7 @@ def first_value(row, *keys):
 
 
 def normalize_records(records):
-    """Group gallery-dl's per-file metadata into Apify-compatible post rows."""
+    """Group gallery-dl's post-level metadata and nested _files into post rows."""
     grouped = {}
     for row in records:
         if not isinstance(row, dict):
@@ -33,12 +33,7 @@ def normalize_records(records):
         if not shortcode:
             continue
 
-        media_url = first_value(row, "url", "file_url", "media_url")
-        if not isinstance(media_url, str) or not media_url.startswith(("https://", "http://")):
-            continue
-        extension = str(first_value(row, "extension", "file_extension") or urlparse(media_url).path.rsplit(".", 1)[-1]).lower()
-        media_type = str(first_value(row, "post_type", "media_type", "type") or "").lower()
-        is_video = extension in VIDEO_EXTENSIONS or "video" in media_type or bool(row.get("is_video"))
+        file_rows = row.get("_files") if isinstance(row.get("_files"), list) else [row]
         post = grouped.setdefault(str(shortcode), {
             "shortCode": str(shortcode),
             "id": str(first_value(row, "post_id", "id") or shortcode),
@@ -49,13 +44,24 @@ def normalize_records(records):
             "childPosts": [],
             "videoUrl": None,
         })
-        if is_video:
-            post["videoUrl"] = post["videoUrl"] or media_url
-            post["childPosts"].append({"type": "video", "videoUrl": media_url})
-        else:
-            if media_url not in post["images"]:
+        for media in file_rows:
+            if not isinstance(media, dict):
+                continue
+            video_url = first_value(media, "video_url", "videoUrl")
+            image_url = first_value(media, "display_url", "displayUrl", "image_url")
+            direct_url = first_value(media, "url", "file_url", "media_url")
+            media_url = video_url or image_url or direct_url
+            if not isinstance(media_url, str) or not media_url.startswith(("https://", "http://")):
+                continue
+            extension = str(first_value(media, "extension", "file_extension") or urlparse(media_url).path.rsplit(".", 1)[-1]).lower()
+            media_type = str(first_value(media, "post_type", "media_type", "type") or "").lower()
+            is_video = bool(video_url) or extension in VIDEO_EXTENSIONS or "video" in media_type or bool(media.get("is_video"))
+            if is_video:
+                post["videoUrl"] = post["videoUrl"] or media_url
+                post["childPosts"].append({"type": "video", "videoUrl": media_url})
+            elif media_url not in post["images"]:
                 post["images"].append(media_url)
-            post["childPosts"].append({"type": "image", "displayUrl": media_url})
+                post["childPosts"].append({"type": "image", "displayUrl": media_url})
 
     output = []
     for post in grouped.values():
@@ -68,7 +74,6 @@ def normalize_records(records):
         post["displayUrl"] = post["images"][0] if post["images"] else None
         output.append(post)
     return output
-
 
 def gallery_dl_records(username, limit):
     if not USERNAME_RE.fullmatch(username):
@@ -114,7 +119,7 @@ def profile_from_records(username, records):
 
     return {
         "username": username,
-        "full_name": owner_value("owner_fullname", "owner_full_name", "full_name", "fullName") or username,
+        "full_name": owner_value("owner_fullname", "owner_full_name", "fullname", "full_name", "fullName") or username,
         "biography": owner_value("owner_biography", "biography", "bio") or "",
         "profile_pic_url": owner_value("owner_profile_picture", "profile_pic_url", "profile_picture"),
         "external_url": owner_value("owner_external_url", "external_url", "externalUrl"),
