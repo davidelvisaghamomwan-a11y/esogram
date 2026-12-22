@@ -178,7 +178,7 @@ export const aiCharacters = {
     return withPhoto<{ character: ManagedAiCharacter }>(adminPath, input, upload ? [upload] : []);
   },
   startInstagramImport: (profileUrl: string, ownershipConfirmed: boolean) =>
-    write<{ job: InstagramImportJob; character: ManagedAiCharacter; profile: InstagramImportProfile; resolver: { serpApi: boolean; apify: boolean } }>(
+    write<{ job: InstagramImportJob; character: ManagedAiCharacter; profile: InstagramImportProfile; resolver: { serpApi: boolean; apify: boolean; galleryDl: boolean } }>(
       `${adminPath}/import-instagram`, 'POST', { profileUrl, ownershipConfirmed }, 300000
     ),
   instagramImportStep: (jobId: string) =>
