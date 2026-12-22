@@ -113,6 +113,81 @@ def gallery_dl_records(username, limit):
     return records
 
 
+def instaloader_records(username, limit):
+    """Last-resort provider. Return the same normalized post shape as gallery-dl."""
+    import instaloader
+
+    if not USERNAME_RE.fullmatch(username):
+        raise ValueError("Invalid Instagram username.")
+    loader = instaloader.Instaloader(quiet=True, download_pictures=False,
+        download_videos=False, download_video_thumbnails=False,
+        save_metadata=False, compress_json=False)
+    profile = instaloader.Profile.from_username(loader.context, username)
+    posts = []
+    for post in profile.get_posts():
+        if len(posts) >= limit:
+            break
+        media_rows = []
+        if post.typename == "GraphSidecar":
+            for node in post.get_sidecar_nodes():
+                media_rows.append({
+                    "video_url": getattr(node, "video_url", None) if node.is_video else None,
+                    "display_url": getattr(node, "display_url", None),
+                    "is_video": bool(node.is_video),
+                })
+        else:
+            media_rows.append({
+                "video_url": post.video_url if post.is_video else None,
+                "display_url": post.url,
+                "is_video": bool(post.is_video),
+            })
+        posts.append({
+            "post_shortcode": post.shortcode,
+            "post_id": str(post.mediaid),
+            "post_caption": post.caption or "",
+            "post_date": post.date_utc.isoformat() if post.date_utc else None,
+            "post_url": f"https://www.instagram.com/p/{post.shortcode}/",
+            "_files": media_rows,
+        })
+    return posts
+
+
+def extract_with_fallback(username, limit):
+    failures = []
+    for provider, fetch in (
+        ("gallery-dl", gallery_dl_records),
+        ("instaloader", instaloader_records),
+    ):
+        try:
+            records = fetch(username, limit)
+            items = normalize_records(records)
+            if items:
+                return items, provider
+            failures.append(f"{provider}: returned no usable media")
+        except Exception as error:
+            failures.append(f"{provider}: {str(error)[:220]}")
+    raise RuntimeError("All extraction providers failed. " + " | ".join(failures))
+
+
+def instaloader_profile(username):
+    import instaloader
+    loader = instaloader.Instaloader(quiet=True, download_pictures=False,
+        download_videos=False, download_video_thumbnails=False,
+        save_metadata=False, compress_json=False)
+    profile = instaloader.Profile.from_username(loader.context, username)
+    return {
+        "username": profile.username,
+        "full_name": profile.full_name or username,
+        "biography": profile.biography or "",
+        "profile_pic_url": profile.profile_pic_url,
+        "external_url": profile.external_url,
+        "followers": profile.followers,
+        "following": profile.followees,
+        "is_verified": profile.is_verified,
+        "is_private": profile.is_private,
+    }
+
+
 def extract(username, limit):
     return normalize_records(gallery_dl_records(username, limit))
 
@@ -204,13 +279,16 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             username = str(body.get("username", "")).strip().lstrip("@")
             limit = max(1, min(200, int(body.get("limit", 100))))
-            records = gallery_dl_records(username, limit)
-            items = normalize_records(records)
+            items, provider = extract_with_fallback(username, limit)
             if self.path == "/profile":
-                info_records = gallery_dl_info(username)
-                self.send_json(200, {"profile": profile_from_records(username, info_records + records), "posts": items, "provider": "gallery-dl"})
+                if provider == "instaloader":
+                    profile = instaloader_profile(username)
+                else:
+                    info_records = gallery_dl_info(username)
+                    profile = profile_from_records(username, info_records)
+                self.send_json(200, {"profile": profile, "posts": items, "provider": provider})
             else:
-                self.send_json(200, {"items": items, "count": len(items), "provider": "gallery-dl"})
+                self.send_json(200, {"items": items, "count": len(items), "provider": provider})
         except subprocess.TimeoutExpired:
             self.send_json(504, {"error": "extract_timeout"})
         except (ValueError, TypeError, json.JSONDecodeError) as error:
