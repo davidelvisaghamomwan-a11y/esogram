@@ -18,6 +18,7 @@ import { STORY_TEXT_LIMIT, captionIssue, characterCount, limitTextEdit, mentions
 import { lightHaptic } from '@/lib/haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFonts } from 'expo-font';
+import { getLocales } from 'expo-localization';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { BlurView } from 'expo-blur';
@@ -35,6 +36,7 @@ import { publishSinglePhotoPost } from '@/lib/media/publishPost';
 import { buildEditorData, type CaptionItem, type DrawStroke, type MusicChoice } from './editorData';
 import { fetchGlobalTracks, formatTrackTime, MUSIC_UNAVAILABLE, type AudioTrack } from '@/lib/globalMusic';
 import { getAudiusStreamUrl } from '@/lib/audius';
+import { choosePreferenceTrack, chooseTrendingTrack, describeAutoMusicPick, musicCategoryForRegion, type AutoMusicRule } from '@/lib/autoMusic';
 import { useMusicStore } from '@/store/musicStore';
 import { publishVideoReel } from '@/lib/media/publishReel';
 import { preparePostMedia } from '@/lib/media/postPhoto';
@@ -142,10 +144,6 @@ const CHIP_GREY = '#EFEFEF';
 const SHEET_MUTED = '#6B6B6B';
 /** How long a photo with music becomes when it is downloaded as a video. */
 const PHOTO_MUSIC_EXPORT_MS = 15000;
-/** Marquee timing for a long song name inside the top music pill. */
-const MARQUEE_START_PAUSE_MS = 900;
-const MARQUEE_GAP = 28;
-const MARQUEE_PIXELS_PER_SECOND = 45;
 
 /** Photo post shapes: the whole photo by default, or square, portrait feed or tall story. */
 const PHOTO_RATIOS: { id: Exclude<PhotoSize, 'original' | 'freeform'>; value: number }[] = [
@@ -270,84 +268,6 @@ function MusicArtwork({
           <Ionicons name="musical-notes" size={24} color={EDITOR_PINK} />
         </View>
       )}
-    </View>
-  );
-}
-
-/** One-line song title. It stays still when the music is inactive; when active, a title wider than the pill scrolls in a loop with a short pause at the start. */
-function ScrollingTitle({
-  text,
-  active,
-  color,
-  styles,
-}: {
-  text: string;
-  active: boolean;
-  color: string;
-  styles: EditorStyles;
-}) {
-  const translateX = useRef(new Animated.Value(0)).current;
-  const [viewportWidth, setViewportWidth] = useState(0);
-  const [textWidth, setTextWidth] = useState(0);
-  const canScroll = active && viewportWidth > 0 && textWidth > viewportWidth + 1;
-
-  useEffect(() => {
-    translateX.stopAnimation();
-    translateX.setValue(0);
-    if (!canScroll) return;
-    // Two copies with a gap make the loop seamless: the second copy is in the
-    // start position when the first copy moves out of view.
-    const travel = textWidth + MARQUEE_GAP;
-    const duration = Math.max(1600, Math.round((travel / MARQUEE_PIXELS_PER_SECOND) * 1000));
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.delay(MARQUEE_START_PAUSE_MS),
-        Animated.timing(translateX, {
-          toValue: -travel,
-          duration,
-          easing: Easing.linear,
-          useNativeDriver: true,
-        }),
-        // Jump back by one copy in a single frame; the second copy makes it seamless.
-        Animated.timing(translateX, {
-          toValue: 0,
-          duration: 1,
-          easing: Easing.linear,
-          useNativeDriver: true,
-        }),
-      ]),
-      { resetBeforeIteration: true }
-    );
-    loop.start();
-    return () => {
-      loop.stop();
-      translateX.setValue(0);
-    };
-  }, [canScroll, textWidth, translateX]);
-
-  return (
-    <View
-      style={styles.marqueeViewport}
-      onLayout={(event) => {
-        const next = Math.round(event.nativeEvent.layout.width);
-        setViewportWidth((current) => (current === next ? current : next));
-      }}>
-      <Animated.View style={[styles.marqueeRow, { transform: [{ translateX }] }]}>
-        <Animated.Text
-          style={[styles.marqueeTitle, { color }]}
-          numberOfLines={1}
-          onLayout={(event) => {
-            const next = Math.round(event.nativeEvent.layout.width);
-            setTextWidth((current) => (current === next ? current : next));
-          }}>
-          {text}
-        </Animated.Text>
-        {canScroll ? (
-          <Animated.Text style={[styles.marqueeTitle, { color }]} numberOfLines={1} accessible={false}>
-            {text}
-          </Animated.Text>
-        ) : null}
-      </Animated.View>
     </View>
   );
 }
@@ -899,6 +819,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   /** The chosen song preview, in the editor and on the Volume page. */
   const musicSound = useRef<Audio.Sound | null>(null);
   const musicSoundToken = useRef(0);
+  const [pickerPlaying, setPickerPlaying] = useState(false);
+  const autoMusicStarted = useRef(false);
   const musicWindowRef = useRef({ startMs: 0, durationMs: 15000 });
   const savedIds = useMusicStore((state) => state.savedIds);
   const savedTracks = useMusicStore((state) => state.savedTracks);
@@ -1088,8 +1010,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const effectiveMusicVolumeRef = useRef(effectiveMusicVolume);
   effectiveMusicVolumeRef.current = effectiveMusicVolume;
   // Both the picker and editor own the same selected track and player.
-  const musicLive = Boolean(music) && (soundOpen ||
-    ((step === 'edit' || postPreview) && !captionsOpen && !voiceOpen &&
+  // Music plays in the editor, or in the picker while a row previews. Tapping the
+  // pill pauses it and opens the picker; closing the picker resumes the chosen song.
+  const musicLive = Boolean(music) && (
+    (soundOpen ? pickerPlaying : (step === 'edit' || postPreview) && !captionsOpen && !voiceOpen &&
       (clip?.type === 'video' ? playing : true)));
   const musicLiveRef = useRef(musicLive);
   musicLiveRef.current = musicLive;
@@ -2156,7 +2080,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       await musicRelease.current;
       if (musicSoundToken.current !== token) return;
       try {
-        await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
+        // Preview music follows the phone: Android uses normal media volume, iPhone respects the silent switch.
+        await Audio.setAudioModeAsync({ playsInSilentModeIOS: false, staysActiveInBackground: false, playThroughEarpieceAndroid: false });
         const { sound } = await Audio.Sound.createAsync(
           { uri: musicSource },
           { shouldPlay: false, isLooping: loopSound, progressUpdateIntervalMillis: 50, volume: effectiveMusicVolumeRef.current }
@@ -2225,6 +2150,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   const closeSounds = useCallback(() => {
     // The list hands the same player to the editor without starting another.
+    setPickerPlaying(false);
     setSoundOpen(false);
     setSoundView('list');
     setSearchOpen(false);
@@ -2234,6 +2160,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   /** Make a track the chosen sound of the photo or video. */
   const applySound = useCallback((track: AudioTrack) => {
+    if (soundOpen) setPickerPlaying(true);
     if (music?.id === track.id && music.loopToFit) {
       const sound = musicSound.current;
       void sound?.setPositionAsync(0).then(() => {
@@ -2256,7 +2183,56 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       tracks: store.tracks.some((item) => item.id === track.id) ? store.tracks : [track, ...store.tracks],
     });
     store.remember(track.id, track);
-  }, [music?.id, music?.loopToFit, musicSegmentSeconds]);
+  }, [music?.id, music?.loopToFit, musicSegmentSeconds, soundOpen]);
+
+  // Automatic first song for a new edit: preference, then country trending, then global trending.
+  // Drafts and audio-page picks keep their own song. Removing the song never triggers it again.
+  useEffect(() => {
+    if (autoMusicStarted.current) return;
+    autoMusicStarted.current = true;
+    if (draft || initialAudio || music) return;
+    let active = true;
+    void (async () => {
+      const startedAt = Date.now();
+      if (useMusicStore.getState().status === 'idle') void useMusicStore.getState().hydrate();
+      while (useMusicStore.getState().status !== 'ready' && Date.now() - startedAt < 2200) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      if (!active) return;
+      const library = useMusicStore.getState();
+      const pickTrack = (ids: string[], map: Record<string, AudioTrack>) =>
+        ids.map((id) => map[id] ?? library.tracks.find((track) => track.id === id)).filter((track): track is AudioTrack => Boolean(track));
+      const preference = choosePreferenceTrack(pickTrack(library.recentIds, library.recentTracks), pickTrack(library.savedIds, library.savedTracks));
+      let chosen = preference;
+      if (!chosen) {
+        const locale = getLocales()[0];
+        const category = musicCategoryForRegion(locale?.regionCode, locale?.languageCode);
+        if (category.value) {
+          try {
+            const rows = category.mode === 'search'
+              ? await fetchGlobalTracks(category.value)
+              : await fetchGlobalTracks('', 0, category.value);
+            chosen = chooseTrendingTrack(rows, 'country-trending');
+          } catch {
+            chosen = null;
+          }
+        }
+        if (!chosen) {
+          try {
+            chosen = chooseTrendingTrack(await fetchGlobalTracks(), 'global-trending');
+          } catch {
+            chosen = null;
+          }
+        }
+      }
+      if (!active || !chosen) return;
+      const rule: AutoMusicRule = chosen.rule;
+      track('editor_auto_music', { rule, trackId: chosen.track.id, reason: describeAutoMusicPick(chosen) });
+      applySound(chosen.track);
+    })();
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Keep the saved music clip matched to the current photo or video length.
   useEffect(() => {
@@ -2272,6 +2248,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   const removeSound = useCallback(() => {
     void stopMusicSound();
+    setPickerPlaying(false);
     setMusic(null);
     setMusicMuted(false);
     setMusicVolume(null);
@@ -2987,6 +2964,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, [captureEditedPhoto, exportEditedVideo, music, musicMuted, musicVolume, onPosted, photoFrameForClip, picked, videoVolume]);
 
   const showSoundPicker = () => {
+    // Tapping the pill pauses the music while the picker is open.
+    setPickerPlaying(false);
+    void musicSound.current?.pauseAsync().catch(() => {});
     closeCanvasSheet();
     setSoundView('list');
     setSearchOpen(false);
@@ -3352,23 +3332,27 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       {!drawing && !textEditing && step === 'edit' && !soundOpen ? (
         <View style={[styles.topBar, settingsOpen && styles.hiddenChrome]} pointerEvents="box-none">
           <EditorIcon label="Back" icon="chevron-back" onPress={requestClose} disabled={busy} />
-            <View style={styles.soundButton}>
-              {music ? (
-                <Pressable accessibilityRole="button" accessibilityLabel={musicMuted ? 'Unmute music' : 'Mute music'}
-                  disabled={busy} onPress={toggleMusicMuted} style={styles.soundMuteButton}>
-                  <Ionicons name={musicMuted ? 'volume-mute' : 'musical-note'} size={17} color={musicMuted ? '#AFAFAF' : EDITOR_PINK} />
+            <View style={styles.soundPillWrap} pointerEvents="box-none">
+              <View style={styles.soundPill}>
+                <Pressable accessibilityRole="button" accessibilityLabel={music ? `Change music, ${music.title}` : 'Add music'}
+                  disabled={busy} onPress={showSoundPicker} style={styles.soundPillMain}>
+                  <View style={styles.soundPillNote}>
+                    <Ionicons name="musical-note" size={17} color="#FFFFFF" />
+                  </View>
+                  <Text style={styles.soundPillTitle} numberOfLines={1} ellipsizeMode="tail">
+                    {music ? music.title : 'Add music'}
+                  </Text>
                 </Pressable>
-              ) : null}
-              <Pressable accessibilityRole="button" onPress={showSoundPicker} disabled={busy} style={styles.soundNameButton}>
-                {music ? <ScrollingTitle text={music.title} active={!musicMuted} color={musicMuted ? '#FFFFFF' : EDITOR_PINK} styles={styles} /> :
-                  <Text style={styles.soundLabel}>♪ Add music</Text>}
-              </Pressable>
-              {music ? (
-                <Pressable accessibilityRole="button" accessibilityLabel="Remove music" onPress={removeSound}
-                  disabled={busy} style={styles.soundRemoveButton}>
-                  <Ionicons name="close" size={19} color="#FFFFFF" />
-                </Pressable>
-              ) : null}
+                {music ? (
+                  <>
+                    <View style={styles.soundPillDivider} />
+                    <Pressable accessibilityRole="button" accessibilityLabel="Remove music" onPress={removeSound}
+                      disabled={busy} style={styles.soundPillRemove}>
+                      <Ionicons name="close" size={19} color="#FFFFFF" />
+                    </Pressable>
+                  </>
+                ) : null}
+              </View>
             </View>
           <EditorIcon label="Settings" icon="settings-outline" onPress={() => { closeCanvasSheet(); setSettingsOpen(true); }} disabled={busy} />
         </View>
@@ -4762,11 +4746,16 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     templateTile: { width: 105, alignItems: 'center', gap: 6 },
     templateThumb: { width: 86, height: 105, borderWidth: 2, borderColor: '#555555', borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
     templateSelected: { borderColor: '#FFFFFF', borderWidth: 4 },
+    // Top music pill: dark rounded pill, note + white bold name + divider + X, all centred on one line.
+    soundPillWrap: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', marginHorizontal: 10 },
+    soundPill: { maxWidth: '100%', height: 44, borderRadius: 22, backgroundColor: '#222224', flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
+    soundPillMain: { flexDirection: 'row', alignItems: 'center', height: 44, flexShrink: 1, minWidth: 0 },
+    soundPillNote: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
+    soundPillTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', lineHeight: 20, paddingRight: 10, flexShrink: 1, minWidth: 0, includeFontPadding: false },
+    soundPillDivider: { width: StyleSheet.hairlineWidth, height: 20, backgroundColor: 'rgba(255,255,255,0.28)', alignSelf: 'center' },
+    soundPillRemove: { width: 38, height: 44, alignItems: 'center', justifyContent: 'center' },
     soundButton: { maxWidth: '70%', minHeight: 42, borderRadius: 24, backgroundColor: '#202020', flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
     soundMuteButton: { width: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    marqueeViewport: { flex: 1, minWidth: 0, overflow: 'hidden' },
-    marqueeRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: MARQUEE_GAP },
-    marqueeTitle: { color: SOLID_BLACK, fontSize: 15, fontWeight: '600', flexShrink: 0 },
     soundNameButton: { paddingHorizontal: 12, minHeight: 42, flexShrink: 1, justifyContent: 'center' },
     soundLabel: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
 
