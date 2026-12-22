@@ -61,21 +61,42 @@ function loadBrightness(os = 'android', options = {}) {
   };
 }
 
-test('low phone brightness opens picker at 70%, not 100%', async () => {
-  const b = loadBrightness('android', { system: 0.2 });
+test('phone at 30% opens picker at 45% (plus 15%), not 70% or 100%', async () => {
+  const b = loadBrightness('android', { system: 0.3 });
   const release = b.acquireCreateFlowBrightness();
   await settle();
   const sets = b.calls.filter(([kind]) => kind === 'set');
   assert.equal(sets.length, 1);
-  assert.equal(sets[0][1], 0.7);
+  assert.equal(sets[0][1], 0.45);
   assert.equal(b.calls.some(([kind]) => kind === 'setSystem'), false, 'system brightness is never written');
   release();
   await settle();
   assert.deepEqual(b.calls.at(-1), ['restore', null]);
-  assert.equal(b.effective, 0.2);
+  assert.equal(b.effective, 0.3);
 });
 
-test('phone already brighter than 70% keeps the user brightness', async () => {
+test('phone at 40% caps the picker at 55%', async () => {
+  const b = loadBrightness('android', { system: 0.4 });
+  const release = b.acquireCreateFlowBrightness();
+  await settle();
+  assert.deepEqual(b.calls.filter(([kind]) => kind === 'set').at(-1), ['set', 0.55]);
+  release();
+  await settle();
+  assert.equal(b.effective, 0.4);
+});
+
+test('phone already at 60% or more gets no boost and keeps the user brightness', async () => {
+  const b = loadBrightness('android', { system: 0.6 });
+  const release = b.acquireCreateFlowBrightness();
+  await settle();
+  assert.deepEqual(b.calls.filter(([kind]) => kind === 'set').at(-1), ['set', 0.6]);
+  assert.equal(b.calls.some(([kind, value]) => kind === 'set' && value === 0.7), false);
+  release();
+  await settle();
+  assert.equal(b.effective, 0.6);
+});
+
+test('phone at 90% keeps the user brightness', async () => {
   const b = loadBrightness('android', { system: 0.9 });
   const release = b.acquireCreateFlowBrightness();
   await settle();
@@ -115,15 +136,15 @@ test('reopening picker remembers the reduced slider level', async () => {
 });
 
 test('notification shade yields to user, reduced brightness stays, no snap back', async () => {
-  const b = loadBrightness('android', { system: 0.2 });
+  const b = loadBrightness('android', { system: 0.3 });
   const release = b.acquireCreateFlowBrightness();
   await settle();
-  assert.equal(b.effective, 0.7);
+  assert.equal(b.effective, 0.45);
 
   // Pull notification shade: app override is dropped at once.
   b.fireAppState('blur');
   await settle();
-  assert.equal(b.effective, 0.2);
+  assert.equal(b.effective, 0.3);
   assert.equal(b.calls.filter(([kind]) => kind === 'restore').length, 1);
 
   // User drags phone brightness to 25%.
@@ -173,18 +194,18 @@ test('picker to editor keeps one hold and restores original on final exit', asyn
   releasePicker();
   await settle();
   assert.equal(b.calls.filter(([kind]) => kind === 'restore').length, 0);
-  assert.equal(b.effective, 0.7);
+  assert.equal(b.effective, 0.45);
   releaseEditor();
   await settle();
   assert.equal(b.calls.filter(([kind]) => kind === 'restore').length, 1);
   assert.equal(b.effective, 0.3);
 });
 
-test('editor preview uses the same moderate boost and restores on exit', async () => {
+test('editor preview uses the same +15% cap 55% boost and restores on exit', async () => {
   const b = loadBrightness('android', { system: 0.2 });
   const release = b.acquireCreateFlowBrightness();
   await settle();
-  assert.deepEqual(b.calls.filter(([kind]) => kind === 'set').at(-1), ['set', 0.7]);
+  assert.deepEqual(b.calls.filter(([kind]) => kind === 'set').at(-1), ['set', 0.35]);
   release();
   await settle();
   assert.deepEqual(b.calls.at(-1), ['restore', null]);
@@ -195,7 +216,7 @@ test('iOS restores the exact original level after the picker closes', async () =
   const b = loadBrightness('ios', { system: 0.2 });
   const release = b.acquireCreateFlowBrightness();
   await settle();
-  assert.deepEqual(b.calls.filter(([kind]) => kind === 'set').at(-1), ['set', 0.7]);
+  assert.deepEqual(b.calls.filter(([kind]) => kind === 'set').at(-1), ['set', 0.35]);
   release();
   await settle();
   assert.deepEqual(b.calls.at(-1), ['set', 0.2]);

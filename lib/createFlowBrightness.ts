@@ -1,9 +1,10 @@
 /**
  * Create-flow brightness with user control.
  *
- * The gallery picker and editor lift the screen only a little: the target is
- * max(system brightness, 70%), never a forced 100%. A remembered slider choice
- * from an earlier picker wins over the default lift.
+ * The gallery picker and editor lift the screen only a little: the picker
+ * starts at the user's brightness + 15%, capped at 55%. A user at 60% or more
+ * gets no boost and keeps their own level. A remembered slider choice from an
+ * earlier picker wins over the default lift.
  *
  * The user always wins. If the notification shade or Control Center opens, or
  * the system brightness changes while a create screen is open, Esogram drops
@@ -24,8 +25,10 @@ import { AppState, Platform } from 'react-native';
 export const PICKER_BRIGHTNESS_KEY = 'esogram.pickerBrightness';
 export const PICKER_BRIGHTNESS_MIN = 0.2;
 export const PICKER_BRIGHTNESS_MAX = 1;
-/** Moderate lift for the picker and editor preview. Never blinding. */
-export const PICKER_BRIGHTNESS_BOOST = 0.7;
+/** Small lift for the picker and editor preview: user brightness + 15%. */
+export const PICKER_BRIGHTNESS_BOOST = 0.15;
+/** Highest automatic picker level. The user slider can still choose more. */
+export const PICKER_BRIGHTNESS_CAP = 0.55;
 
 let holds = 0;
 let epoch = 0;
@@ -208,8 +211,12 @@ async function acquire() {
   originalBrightness = systemNow;
   systemAtOpen = systemNow;
   const base = systemNow ?? 0.5;
-  // Remembered user choice wins; otherwise moderate lift: max(system, 70%).
-  targetLevel = rawPreference !== null ? rawPreference : Math.max(base, PICKER_BRIGHTNESS_BOOST);
+  // Remembered user choice wins; otherwise user brightness + 15%, capped at 55%.
+  // A phone already at 55% or more gets no boost and keeps its own level.
+  const defaultLevel = base >= PICKER_BRIGHTNESS_CAP
+    ? base
+    : Math.round(Math.min(PICKER_BRIGHTNESS_CAP, base + PICKER_BRIGHTNESS_BOOST) * 100) / 100;
+  targetLevel = rawPreference !== null ? rawPreference : defaultLevel;
   emit(targetLevel);
   await writeBrightness(targetLevel, token);
 }
@@ -279,7 +286,7 @@ export function useCreateFlowBrightness(): void {
 }
 
 export function getPickerBrightnessLevel(): number {
-  return currentLevel ?? savedPreference ?? PICKER_BRIGHTNESS_BOOST;
+  return currentLevel ?? savedPreference ?? PICKER_BRIGHTNESS_CAP;
 }
 
 export function subscribePickerBrightness(listener: (value: number) => void): () => void {
