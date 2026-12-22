@@ -641,6 +641,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // All picked media: several videos for a reel, or one or more photos for a photo post.
   const picked = useMemo(() => assets, [assets]);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  // Keep the window size from before the keyboard opens. The text-edit photo
+  // canvas is laid out with this locked height, so Gboard never resizes it.
+  const lockedWindow = useRef({ width: screenWidth, height: screenHeight });
+  if (keyboardHeight === 0) lockedWindow.current = { width: screenWidth, height: screenHeight };
   const clips = useEditorStore((state) => state.clips);
   const createType = useEditorStore((state) => state.createType);
   const currentClip = useEditorStore((state) => state.currentClip);
@@ -1153,10 +1157,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // Photo canvas: the whole photo by default, or the chosen shape (1:1, 4:5 or 9:16).
   // During text editing the picture keeps its exact editor size and position: the
   // keyboard, toolbar and font row sit over it and never resize or move it.
+  const textScreenWidth = keyboardHeight > 0 ? lockedWindow.current.width : screenWidth;
+  const textScreenHeight = keyboardHeight > 0 ? lockedWindow.current.height : screenHeight;
   const textMediaReserve = storyFooterHeight || 150;
   const textMediaTop = 56 + insetTop;
-  const textPhotoBoxHeight = Math.max(1, screenHeight - textMediaReserve);
-  const textStageHeight = Math.max(160, screenHeight - textMediaTop - textMediaReserve);
+  const textPhotoBoxHeight = Math.max(1, textScreenHeight - textMediaReserve);
+  const textStageHeight = Math.max(160, textScreenHeight - textMediaTop - textMediaReserve);
   const photoBottomAllowance = step === 'post' || textEditing ? 0 : storyFooterHeight || 150;
   const photoStageHeight = textEditing
     ? textStageHeight
@@ -1214,14 +1220,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // this rectangle at the same x/y share as the saved overlay.
   const editingMediaFrame = clip?.type === 'photo'
     ? placeMediaFrame({
-        screenWidth,
+        screenWidth: textScreenWidth,
         stageTop: 0,
         stageHeight: textPhotoBoxHeight,
         width: photoFrameWidth,
         height: photoFrameHeight,
       })
     : placeMediaFrame({
-        screenWidth,
+        screenWidth: textScreenWidth,
         stageTop: textMediaTop,
         stageHeight: textStageHeight,
         width: previewFrameWidth,
@@ -4920,9 +4926,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <TextEditor
           key={selectedText.id}
           item={selectedText}
-          width={screenWidth}
+          width={textScreenWidth}
           topInset={insetTop}
-          bottomInset={keyboardHeight > 0 ? keyboardHeight : insetBottom}
+          bottomInset={insetBottom}
           frame={editingMediaFrame}
           panel={textPanel}
           mediaBackdrop={clip.type === 'photo' ? (

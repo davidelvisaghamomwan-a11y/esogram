@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   Easing,
+  Keyboard,
   Platform,
   Pressable,
   ScrollView,
@@ -16,6 +17,8 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import type { TextBackground, TextOverlay } from '@/src/types/create';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { fontStyle, textBackgroundMode, textOverlayStyle } from './overlays';
 import {
   clampTextSize,
@@ -43,11 +46,17 @@ const TRASH_CIRCLE_SIZE = 64;
 const TRASH_HIT_RADIUS = 56;
 
 export type TextEditorPanel = 'font' | 'color';
+/** The value stored in `TextOverlay.font`: a real bundled font preset id. */
+export type TextStylePreset = TextOverlay['font'];
+/** One editable text item drawn on the media canvas. */
+export type OverlayTextItem = TextOverlay;
+/** Closed hides the style strip; styles shows it; editing shows it with the input focused. */
+export type EditorSheetState = 'closed' | 'styles' | 'editing';
 type TextStylePatch = Partial<Pick<TextOverlay, 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'scale' | 'rotation' | 'appearance' | 'x' | 'y'>>;
 export type TextEditorFrame = { x: number; y: number; width: number; height: number };
 
 type Props = {
-  item: TextOverlay;
+  item: OverlayTextItem;
   width: number;
   topInset: number;
   bottomInset: number;
@@ -95,8 +104,16 @@ function textSliderDragValue(input: {
 }
 
 function Rainbow({ size }: { size: number }) {
-  return <View style={[styles.rainbow, { width: size, height: size, borderRadius: size / 2 }]}>
-    <LinearGradient colors={RAINBOW} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+  const radius = size / 2;
+  return <View style={[styles.rainbow, { width: size, height: size, borderRadius: radius }]}>
+    <LinearGradient
+      colors={RAINBOW}
+      locations={[0, 0.14, 0.29, 0.43, 0.57, 0.71, 0.86, 1]}
+      start={{ x: 0.5, y: 0 }}
+      end={{ x: 0.5, y: 1 }}
+      style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+    />
+    <View pointerEvents="none" style={[styles.rainbowCore, { width: size * 0.34, height: size * 0.34, borderRadius: size * 0.17 }]} />
   </View>;
 }
 
@@ -183,6 +200,13 @@ export function TextEditor({
   onChangeText, onUpdate, onDone, onDelete, mediaBackdrop,
 }: Props) {
   const { height: screenHeight } = useWindowDimensions();
+  // Only the floating style strip lifts for the keyboard. The photo canvas never moves.
+  const keyboardPad = useKeyboardPadding();
+  const keyboardHeight = useKeyboardHeight();
+  const styleBarLift = Platform.OS === 'ios' ? keyboardHeight : keyboardPad;
+  const styleBarBottom = styleBarLift > 0 ? styleBarLift : bottomInset;
+  const [editorSheetState, setEditorSheetState] = useState<EditorSheetState>('editing');
+  const sheetVisible = editorSheetState !== 'closed';
   const inputRef = useRef<TextInput>(null);
   const fontScroll = useRef<ScrollView>(null);
   const fontPositions = useRef<Record<string, number>>({});
@@ -220,7 +244,16 @@ export function TextEditor({
     return () => effect.stop();
   }, [item.animation, motion]);
 
-  const keepTyping = () => inputRef.current?.focus();
+  const keepTyping = () => {
+    setEditorSheetState('editing');
+    inputRef.current?.focus();
+  };
+  // A tap on empty photo area collapses the style strip and blurs the input.
+  const hideSheet = () => {
+    setEditorSheetState('closed');
+    inputRef.current?.blur();
+    Keyboard.dismiss();
+  };
   const cycleBackground = () => {
     const next: TextBackground = backgroundMode === 'none' ? 'solid' : backgroundMode === 'solid' ? 'outline' : 'none';
     onUpdate({ background: next !== 'none', backgroundStyle: next });
@@ -260,7 +293,7 @@ export function TextEditor({
   const sliderAvailable = Math.max(0, frameHeight - TEXT_SLIDER_TOP_GAP * 2);
   const sliderHeight = Math.min(sliderAvailable, Math.max(200, frameHeight * 0.52));
   const activeRowHeight = panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT;
-  const trashTop = Math.max(frame.y + 12, screenHeight - bottomInset - activeRowHeight - TRASH_CIRCLE_SIZE - 18);
+  const trashTop = Math.max(frame.y + 12, screenHeight - styleBarBottom - activeRowHeight - TRASH_CIRCLE_SIZE - 18);
   const trashCenterX = width / 2;
   const trashCenterY = trashTop + TRASH_CIRCLE_SIZE / 2;
   const dragState = useRef({
@@ -365,6 +398,12 @@ export function TextEditor({
         </View>
       ) : null}
       <View pointerEvents="none" style={styles.dim} />
+      {/* Full-screen backdrop behind the text, slider, toolbar and style strip. Tap empty photo to close the sheet. */}
+      <Pressable
+        accessible={false}
+        onPress={hideSheet}
+        style={styles.canvasBackdrop}
+      />
       <View style={[styles.topBar, { height: top, paddingTop: topInset }]}>
         <View style={styles.toolbarIcons}>
           <Pressable accessibilityRole="button" accessibilityLabel="Choose font" onPress={openFont} style={styles.toolbarButton}>
@@ -417,6 +456,8 @@ export function TextEditor({
                 multiline
                 value={item.text}
                 onChangeText={onChangeText}
+                onFocus={() => setEditorSheetState('editing')}
+                onBlur={() => setEditorSheetState((state) => (state === 'editing' ? 'styles' : state))}
                 onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') onDone(); }}
                 selectionColor={CARET}
                 cursorColor={CARET}
@@ -445,11 +486,14 @@ export function TextEditor({
         </View>
       ) : null}
 
-      {/* Font row is always shown. Colour circles appear above it only after the rainbow button is tapped. */}
-      <View pointerEvents="box-none" style={[styles.rows, {
-        bottom: bottomInset,
-        height: panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT,
-      }]}>
+      {/* Floating style strip: the only layer lifted by the keyboard. It sits flush above the keys. */}
+      {sheetVisible ? (
+      <View
+        onStartShouldSetResponder={() => true}
+        style={[styles.rows, {
+          bottom: styleBarBottom,
+          height: panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT,
+        }]}>
         {panel === 'color' ? (
           <View style={styles.styleRow} testID="text-color-row">
             <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={[styles.row, styles.colorSpacing]} showsHorizontalScrollIndicator={false}>
@@ -482,13 +526,15 @@ export function TextEditor({
           </ScrollView>
         </View>
       </View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { ...StyleSheet.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' },
-  topBar: { position: 'absolute', zIndex: 2, top: 0, left: 0, right: 0, backgroundColor: '#000000',
+  canvasBackdrop: { ...StyleSheet.absoluteFillObject, zIndex: 1, backgroundColor: 'transparent' },
+  topBar: { position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, backgroundColor: '#000000',
     flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 14, paddingBottom: 20 },
   toolbarIcons: { flexDirection: 'row', alignItems: 'center', marginRight: 29 },
   toolbarButton: { alignItems: 'center', justifyContent: 'center', width: 40, height: 44 },
@@ -496,14 +542,15 @@ const styles = StyleSheet.create({
   background: { width: 22, height: 22, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
   backgroundOn: { backgroundColor: '#FFFFFF' },
   backgroundGlyph: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', includeFontPadding: false },
-  rainbow: { overflow: 'hidden', borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: '#FE2C55',
-    shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 3 },
+  rainbow: { overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#FFFFFF',
+    backgroundColor: '#FE2C55' },
+  rainbowCore: { backgroundColor: '#FFFFFF' },
   sparkle: { position: 'absolute', top: 7, right: 4 },
   done: { minHeight: 44, paddingLeft: 8, alignItems: 'center', justifyContent: 'center' },
   doneLabel: { color: '#FFFFFF', fontWeight: '700', fontSize: 17 },
   mediaBackdrop: { position: 'absolute', overflow: 'hidden', backgroundColor: 'transparent' },
   dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.16)' },
-  stage: { ...StyleSheet.absoluteFillObject },
+  stage: { ...StyleSheet.absoluteFillObject, zIndex: 2 },
   frameBox: { position: 'absolute' },
   inputAnchor: { position: 'absolute', alignItems: 'center' },
   input: { color: '#FFFFFF', minWidth: 48, minHeight: 34, padding: 0, textAlign: 'center', includeFontPadding: false,
@@ -519,12 +566,12 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(58,58,60,0.92)', alignItems: 'center', justifyContent: 'center', zIndex: 30,
     shadowColor: '#000000', shadowOpacity: 0.3, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 8 },
   trashCircleHot: { backgroundColor: '#FF2D55', transform: [{ scale: 1.12 }] },
-  rows: { position: 'absolute', left: 0, right: 0 },
+  rows: { position: 'absolute', zIndex: 4, left: 0, right: 0 },
   styleRow: { height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: 'transparent' },
-  row: { alignItems: 'center', gap: 10, paddingHorizontal: 12 },
-  fontChip: { minWidth: 86, height: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, borderWidth: 1, borderRadius: 8,
-    borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'transparent' },
-  selectedChip: { borderWidth: 2.5, borderColor: '#FFFFFF' },
+  row: { alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingRight: 32 },
+  fontChip: { minWidth: 86, height: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 14, borderWidth: 1.5, borderRadius: 10,
+    borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(0,0,0,0.28)' },
+  selectedChip: { borderWidth: 1.5, borderColor: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.45)' },
   fontLabel: { color: '#FFFFFF', fontSize: 15 },
   unverified: { color: '#A7A7A7', fontSize: 11 },
   colorSpacing: { gap: 4 },

@@ -17,7 +17,11 @@ test('text editor overlay is transparent with only a light TikTok dim and the ph
   assert.match(textEditor, /dim: \{ \.\.\.StyleSheet\.absoluteFillObject, backgroundColor: 'rgba\(0,0,0,0\.16\)' \}/, 'only a light TikTok dim covers the media');
   assert.doesNotMatch(textEditor, /rgba\(0,0,0,0\.8/, 'no opaque black sheet covers the picture');
   assert.match(textEditor, /styleRow: \{[^}]*backgroundColor: 'transparent' \}/, 'font and colour rows show the picture behind them');
-  assert.match(textEditor, /fontChip: \{[^}]*backgroundColor: 'transparent' \}/, 'font chips are transparent over the picture');
+  assert.match(textEditor, /fontChip: \{[^}]*backgroundColor: 'rgba\(0,0,0,0\.28\)' \}/, 'font chips use a subtle dark translucent backdrop over the picture');
+  assert.match(textEditor, /selectedChip: \{ borderWidth: 1\.5, borderColor: '#FFFFFF'/, 'active chip uses a crisp 1.5dp white border');
+  assert.match(textEditor, /row: \{ alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingRight: 32 \}/, 'style row has generous padding so the last chip never clips');
+  assert.match(textEditor, /useKeyboardPadding\(\)/, 'floating style strip uses keyboard padding');
+  assert.match(textEditor, /canvasBackdrop: \{ \.\.\.StyleSheet\.absoluteFillObject, zIndex: 1/, 'full-screen backdrop sits behind the editor controls');
   assert.doesNotMatch(textEditor, /styleRow: \{[^}]*backgroundColor: '#1D1D1D'/, 'no opaque dark row');
   assert.match(textEditor, /mediaBackdrop: \{ position: 'absolute', overflow: 'hidden', backgroundColor: 'transparent' \}/, 'photo backdrop layer is transparent');
   assert.doesNotMatch(editor, /textEditStill/, 'no black still layer covers the picture');
