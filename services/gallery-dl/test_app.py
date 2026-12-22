@@ -15,6 +15,21 @@ class NormalizeGalleryDlTests(unittest.TestCase):
         self.assertEqual(posts[0]["productType"], "carousel_container")
         self.assertEqual(posts[0]["images"], ["https://cdn.example/a.jpg", "https://cdn.example/b.jpg"])
 
+    def test_reads_gallery_dl_nested_files_array(self):
+        posts = normalize_records([{
+            "post_shortcode": "SIDE456",
+            "post_id": "2",
+            "description": "carousel caption",
+            "post_url": "https://www.instagram.com/p/SIDE456/",
+            "_files": [
+                {"display_url": "https://cdn.example/one.jpg", "video_url": None},
+                {"display_url": "https://cdn.example/two.jpg", "video_url": None},
+            ],
+        }])
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]["caption"], "carousel caption")
+        self.assertEqual(posts[0]["images"], ["https://cdn.example/one.jpg", "https://cdn.example/two.jpg"])
+
     def test_maps_video_as_video_url(self):
         posts = normalize_records([
             {"post_shortcode": "REEL9", "post_url": "https://www.instagram.com/reel/REEL9/", "url": "https://cdn.example/reel.mp4", "extension": "mp4"}
