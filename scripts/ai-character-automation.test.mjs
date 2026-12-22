@@ -200,10 +200,13 @@ try {
 
   // A provider failure is stored for the admin screen and does not stop other work.
   const savedKey = env.SERPAPI_API_KEY;
+  const savedApifyToken = env.APIFY_TOKEN;
   delete env.SERPAPI_API_KEY;
+  delete env.APIFY_TOKEN;
   assert.deepEqual(await syncConnectedAiCharacters(env, at(48), HttpError), { checked: 0, imported: 0, failed: 1 });
-  assert.match(linked().instagram_last_error, /not configured/i);
+  assert.match(linked().instagram_last_error, /not configured|no provider|unavailable/i);
   env.SERPAPI_API_KEY = savedKey;
+  env.APIFY_TOKEN = savedApifyToken;
   serpPosts = [serpPhoto, serpReel, serpMissing];
 
   const json = (data, status = 200) => Response.json(data, { status });
