@@ -46,7 +46,7 @@ import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import AudioMixer, { probeVideoAudio } from '@esogram/audio-mixer';
 import { musicSegmentSelection, photoMusicSelection, photoMusicStorySeconds, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
-import { uploadMedia, uploadMessageFile, validateMedia } from '@/lib/uploads';
+import { uploadMessageFile, uploadStoryMedia, validateMedia } from '@/lib/uploads';
 import { fetchThreads, postThreadMedia, type ThreadRow } from '@/lib/dmApi';
 import { createStory } from '@/lib/storyApi';
 import { useProfileStore } from '@/store/profileStore';
@@ -3234,7 +3234,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       }
       setProgress({ value: 40, label: 'Uploading story' });
       const optimized = await optimizeMedia(preparedMedia, storyQuality, { signal: controller.signal });
-      const uploaded = await uploadMedia(optimized.media, { signal: controller.signal });
+      const uploaded = await uploadStoryMedia(optimized.media, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setProgress({ value: 90, label: 'Publishing story' });
       const photoMusic = music && allPhotos ? photoMusicSelection(music.trackDuration, music.startTime) : null;
