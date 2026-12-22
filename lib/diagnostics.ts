@@ -61,6 +61,15 @@ const KEYS = {
   breadcrumbs: 'esogram.diagnostics.breadcrumbs.v1',
   reports: 'esogram.diagnostics.reports.v1',
   pendingFile: 'esogram-diagnostics-pending.json',
+  journalFile: 'esogram-diagnostics-journal.json',
+};
+
+export type ResumeDiagnostic = {
+  awayMs: number;
+  bucket: string;
+  appVersion: string;
+  androidVersion: string;
+  screen: string;
 };
 
 let started = false;
@@ -118,6 +127,27 @@ function newReportId() {
 
 function persistBreadcrumbs() {
   void AsyncStorage.setItem(KEYS.breadcrumbs, JSON.stringify(breadcrumbs)).catch(() => {});
+  // A synchronous phone journal survives a native resume crash before the
+  // async write lands. Keep only the newest small entries; no private content.
+  try {
+    const dir = new Directory(Paths.document, 'diagnostics');
+    if (!dir.exists) dir.create({ intermediates: true });
+    const file = new File(dir, KEYS.journalFile);
+    file.write(JSON.stringify(breadcrumbs.slice(-12)));
+  } catch { /* The async copy still exists. */ }
+}
+
+function readJournalBreadcrumbs(): Breadcrumb[] {
+  try {
+    const file = new File(Paths.document, 'diagnostics', KEYS.journalFile);
+    if (!file.exists) return [];
+    const text = file.textSync();
+    if (text.length > 60_000) return [];
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed) ? (parsed as Breadcrumb[]).filter((item) => item && typeof item.action === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 function persistReports() {
@@ -256,6 +286,27 @@ export function setDiagnosticScreen(screen: string): void {
 
 export function getCurrentScreen(): string {
   return currentScreen;
+}
+
+/** Safe, non-private facts attached to resume marks and crash reports. */
+export function resumeFacts(awayMs: number, bucket: string): ResumeDiagnostic {
+  const facts = deviceFacts();
+  return {
+    awayMs: Math.max(0, Math.round(Number.isFinite(awayMs) ? awayMs : 0)),
+    bucket: String(bucket || 'unknown'),
+    appVersion: facts.appVersion,
+    androidVersion: facts.androidVersion,
+    screen: currentScreen,
+  };
+}
+
+/** Called before first-frame resume work so a native resume crash is visible next open. */
+export function trackResumeStarted(awayMs: number, bucket: string): void {
+  track('resume_started', resumeFacts(awayMs, bucket) as unknown as Record<string, unknown>);
+}
+
+export function trackResumeFrame(awayMs: number, bucket: string): void {
+  track('resume_frame', resumeFacts(awayMs, bucket) as unknown as Record<string, unknown>);
 }
 
 function recordFreeze(durationMs: number, source: string) {
@@ -430,7 +481,38 @@ export function initDiagnostics(): Promise<void> {
         const parsed: unknown = JSON.parse(savedCrumbs);
         if (Array.isArray(parsed)) breadcrumbs = [...(parsed as Breadcrumb[]), ...breadcrumbs].slice(-MAX_BREADCRUMBS);
       }
+      const journal = readJournalBreadcrumbs();
+      if (journal.length) {
+        const known = new Set(breadcrumbs.map((item) => `${item.at}|${item.action}`));
+        const extra = journal.filter((item) => !known.has(`${item.at}|${item.action}`));
+        breadcrumbs = [...breadcrumbs, ...extra].sort((a, b) => a.at.localeCompare(b.at)).slice(-MAX_BREADCRUMBS);
+      }
     } catch { /* Start with empty logs if storage is unreadable. */ }
+
+    // The previous session wrote resume_started but never resume_frame. That is
+    // the signature of a native crash or freeze during return from background.
+    const lastSession = [...breadcrumbs].reverse().find((item) =>
+      item.action === 'app_open' || item.action === 'app_foreground' || item.action === 'resume_frame' ||
+      item.action === 'resume_started' || item.action === 'app_background');
+    if (lastSession?.action === 'resume_started') {
+      const data = lastSession.data ?? {};
+      const awayMs = typeof data.awayMs === 'number' ? data.awayMs : 0;
+      const report = makeReport(
+        'crash',
+        `resume_process_lost: app ended during return from background (${String(data.bucket ?? 'unknown')})`,
+        'No JS stack: the OS ended the process during resume. Last phase: resume_started.',
+        awayMs
+      );
+      if (typeof data.screen === 'string' && data.screen) report.screen = data.screen;
+      const crashFacts = deviceFacts();
+      report.appVersion = typeof data.appVersion === 'string' ? data.appVersion : crashFacts.appVersion;
+      report.androidVersion = typeof data.androidVersion === 'string' ? data.androidVersion : crashFacts.androidVersion;
+      track('resume_crash_detected', { reportId: report.reportId, bucket: data.bucket ?? 'unknown' });
+      report.breadcrumbs = breadcrumbs.slice();
+      saveReport(report);
+      notify();
+      void uploadReport(report);
+    }
 
     // Surface the Report ID of a report sent after a freeze or crash.
     const unnotified = reports.find((item) => item.sent && !item.notified && item.kind !== 'manual');
@@ -457,7 +539,7 @@ export function initDiagnostics(): Promise<void> {
         backgroundedAt = 0;
         lastBeat = t;
         resumeAt = t;
-        track('app_foreground', { awayMs: away });
+        track('app_foreground', { awayMs: away, bucket: away >= 300_000 ? '5min+' : away >= 60_000 ? '1-5min' : away >= 5_000 ? '5-60s' : '<5s', appVersion: deviceFacts().appVersion, androidVersion: deviceFacts().androidVersion });
         // A queued tick that runs late is the signal that the JS thread was
         // blocked while the screen came back.
         setTimeout(() => {
@@ -508,7 +590,8 @@ export function initDiagnostics(): Promise<void> {
   return initialized;
 }
 
-function installGlobalErrorHandler() {
+/** Install the JS error recorder synchronously at startup, before async hydration. */
+export function installGlobalErrorHandler() {
   const g = globalThis as unknown as {
     ErrorUtils?: {
       getGlobalHandler?: () => (error: unknown, isFatal?: boolean) => void;
@@ -520,7 +603,11 @@ function installGlobalErrorHandler() {
   (errorUtils as unknown as { __esogramWrapped?: boolean }).__esogramWrapped = true;
   const previous = errorUtils.getGlobalHandler?.();
   errorUtils.setGlobalHandler((error, isFatal) => {
-    try { recordCrash(error, isFatal ? 'fatal_js_error' : 'js_error'); } catch { /* Never block the original handler. */ }
+    try {
+      const state = AppState.currentState ?? 'unknown';
+      track(isFatal ? 'fatal_js_error' : 'js_error', { appState: state, appVersion: deviceFacts().appVersion });
+      recordCrash(error, isFatal ? 'fatal_js_error' : 'js_error');
+    } catch { /* Never block the original handler. */ }
     if (previous) previous(error, isFatal);
     else console.error('ESOGRAM CRASH', error);
   });

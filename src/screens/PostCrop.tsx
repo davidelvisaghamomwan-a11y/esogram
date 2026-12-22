@@ -22,7 +22,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   PanResponder,
   StyleSheet,
@@ -34,6 +34,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { goToPostFilter, peekPostDraft } from '../navigation/PostFlow';
+import { clearResumeSection, getResumeSection, hydrateResumeState, saveResumeSection } from '@/lib/resumeState';
 import { colors } from '../theme';
 import { fonts2026 } from '../theme/fonts2026';
 
@@ -134,12 +135,20 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
   useCreateFlowBrightness();
   const insets = useSafeAreaInsets();
   const savedCrop = peekPostDraft().cropData;
-  const [shape, setShape] = useState<CropShape>(savedCrop?.shape ?? 'original');
+  const resumedCrop = selectedPhoto?.uri && getResumeSection('crop')?.uri === selectedPhoto.uri
+    ? getResumeSection('crop')
+    : undefined;
+  const [shape, setShape] = useState<CropShape>(
+    (savedCrop?.shape ?? resumedCrop?.shape ?? 'original') as CropShape
+  );
   const [transform, setTransform] = useState<Transform>(() =>
     savedCrop
       ? { scale: savedCrop.zoom, x: savedCrop.offsetX, y: savedCrop.offsetY }
-      : { scale: 1, x: 0, y: 0 }
+      : resumedCrop
+        ? { scale: resumedCrop.zoom ?? 1, x: resumedCrop.offsetX ?? 0, y: resumedCrop.offsetY ?? 0 }
+        : { scale: 1, x: 0, y: 0 }
   );
+  const cropTouched = useRef(false);
   const transformRef = useRef<Transform>(transform);
   const boxRef = useRef({ width: 0, height: 0 });
   const gestureRef = useRef({
@@ -152,9 +161,44 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
   const [area, setArea] = useState({ width: 0, height: 0 });
 
   const applyTransform = useCallback((next: Transform) => {
+    cropTouched.current = true;
     transformRef.current = next;
     setTransform(next);
   }, []);
+
+  // The route can paint before the resume cache finishes loading. Restore the
+  // crop shape and pan/zoom only if the user has not already touched it.
+  useEffect(() => {
+    if (!selectedPhoto?.uri || savedCrop) return;
+    let alive = true;
+    void hydrateResumeState().then(() => {
+      if (!alive || cropTouched.current) return;
+      const saved = getResumeSection('crop');
+      if (!saved || saved.uri !== selectedPhoto.uri) return;
+      if (saved.shape) setShape(saved.shape as CropShape);
+      const next = {
+        scale: Number.isFinite(saved.zoom) ? Number(saved.zoom) : 1,
+        x: Number.isFinite(saved.offsetX) ? Number(saved.offsetX) : 0,
+        y: Number.isFinite(saved.offsetY) ? Number(saved.offsetY) : 0,
+      };
+      transformRef.current = next;
+      setTransform(next);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [savedCrop, selectedPhoto?.uri]);
+
+  // Crop selection and position stay in small JSON while this screen is in
+  // the background, so a process kill returns to the exact crop frame.
+  useEffect(() => {
+    if (!selectedPhoto?.uri) return;
+    saveResumeSection('crop', {
+      uri: selectedPhoto.uri,
+      shape,
+      zoom: transform.scale,
+      offsetX: transform.x,
+      offsetY: transform.y,
+    });
+  }, [selectedPhoto?.uri, shape, transform]);
 
   const resetTransform = useCallback(() => {
     applyTransform({ scale: 1, x: 0, y: 0 });
@@ -162,6 +206,7 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
 
   const onSelectShape = useCallback(
     (nextShape: CropShape) => {
+      cropTouched.current = true;
       setShape(nextShape);
       resetTransform();
     },
@@ -278,6 +323,7 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
   }
 
   const handleBack = useCallback(() => {
+    clearResumeSection('crop');
     if (onBack) {
       onBack();
       return;
@@ -288,6 +334,7 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
 
   const handleNext = useCallback(() => {
     if (!selectedPhoto?.uri) return;
+    clearResumeSection('crop');
     const result: CropResult = {
       photo: selectedPhoto,
       shape,

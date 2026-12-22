@@ -72,6 +72,7 @@ import { nextFeedImageUris, nextFeedVideoToPrepare } from '@/lib/media/feedPlayb
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { shouldRefreshHomeAfterBackground } from '@/lib/homeRefreshPolicy';
 import { RESUME_DEFER_MS } from '@/lib/resumeOptimizer';
+import { flushResumeState, getResumeSection, hydrateResumeState, saveResumeSection } from '@/lib/resumeState';
 import { useFeedStore } from '@/store/feedStore';
 import { useStaffStore } from '@/store/staffStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
@@ -306,6 +307,9 @@ const Home = () => {
   const listRef = useRef(null);
   // Last feed offset, so Back from a suggested reel lands on the same spot.
   const homeScrollOffset = useRef(0);
+  // Saved feed place after Android kills the process in the background.
+  const pendingFeedOffset = useRef(null);
+  const lastFeedSaveAt = useRef(0);
   const seenHashtagPosts = useRef(null);
   const feedGeneration = useRef(0);
   const feedOwner = useRef({ username: me, id: suggestionOwnerId });
@@ -401,9 +405,33 @@ const Home = () => {
   const scrollHomeToTop = useCallback(() => {
     queuedHome.current = null;
     setNewHomeCount(0);
+    pendingFeedOffset.current = null;
     homeScrollOffset.current = 0;
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, []);
+
+  const applyFeedOffset = useCallback((offset) => {
+    if (!Number.isFinite(offset) || offset <= 0) return;
+    homeScrollOffset.current = offset;
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToOffset({ offset, animated: false });
+    });
+  }, []);
+
+  // Restore the saved scroll place after process death. If posts are still
+  // loading, onContentSizeChange applies it once the list has content.
+  useEffect(() => {
+    let alive = true;
+    void hydrateResumeState().then(() => {
+      if (!alive) return;
+      const saved = getResumeSection('feed')?.offset;
+      if (typeof saved !== 'number' || !Number.isFinite(saved) || saved <= 0) return;
+      homeScrollOffset.current = saved;
+      if (postsOnScreen.current.length > 0) applyFeedOffset(saved);
+      else pendingFeedOffset.current = saved;
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [applyFeedOffset]);
 
   const loadFirstPage = useCallback(async (options) => {
     const forceLatest = options?.forceLatest === true;
@@ -553,6 +581,8 @@ const Home = () => {
       lastSwitchAt = now;
       if (state === 'background' && previous !== 'background') {
         backgroundedAt.current = now;
+        saveResumeSection('feed', { offset: homeScrollOffset.current });
+        void flushResumeState();
         if (resumeRefreshTimer.current) { clearTimeout(resumeRefreshTimer.current); resumeRefreshTimer.current = null; }
       } else if (state === 'active' && previous !== 'active') {
         const since = backgroundedAt.current;
@@ -1081,9 +1111,21 @@ const Home = () => {
         maxToRenderPerBatch={4}
         initialNumToRender={4}
         removeClippedSubviews
+        onContentSizeChange={() => {
+          if (pendingFeedOffset.current === null || !postsOnScreen.current.length) return;
+          const offset = pendingFeedOffset.current;
+          pendingFeedOffset.current = null;
+          applyFeedOffset(offset);
+        }}
         // Ad videos measure their place in the window on every scroll.
         onScroll={(event) => {
-          homeScrollOffset.current = event.nativeEvent.contentOffset.y;
+          const y = event.nativeEvent.contentOffset.y;
+          homeScrollOffset.current = y;
+          const now = Date.now();
+          if (now - lastFeedSaveAt.current >= 220) {
+            lastFeedSaveAt.current = now;
+            saveResumeSection('feed', { offset: y });
+          }
           notifyScroll();
         }}
         scrollEventThrottle={16}

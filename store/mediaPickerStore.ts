@@ -11,7 +11,9 @@
  * Only the picker keeps this state. `createStore` still owns the post, reel or
  * story after Next, so the two flows stay separate.
  */
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { saveResumeSection } from '@/lib/resumeState';
 import {
   editFor,
   toSelection,
@@ -69,6 +71,9 @@ export type MediaPickerState = {
   addCaptured: (asset: PickerAsset) => void;
 };
 
+let configuredKind: PickerKind | null = null;
+let hydrated = false;
+
 export const useMediaPickerStore = create<MediaPickerState>((set, get) => ({
   kind: 'story',
   tab: 'gallery',
@@ -84,7 +89,8 @@ export const useMediaPickerStore = create<MediaPickerState>((set, get) => ({
   loading: false,
   error: null,
 
-  configure: (kind, options) =>
+  configure: (kind, options) => {
+    configuredKind = kind;
     set((state) => {
       const changed = state.kind !== kind;
       return {
@@ -105,7 +111,8 @@ export const useMediaPickerStore = create<MediaPickerState>((set, get) => ({
         maxSeconds: options?.maxSeconds ?? state.maxSeconds,
         length: options?.length ?? state.length,
       };
-    }),
+    });
+  },
 
   setTab: (tab) => set({ tab }),
 
@@ -216,5 +223,74 @@ export const useMediaPickerStore = create<MediaPickerState>((set, get) => ({
       };
     }),
 }));
+
+export const MEDIA_PICKER_KEY = 'esogram.media-picker.v1';
+
+/** Small JSON only: selected media keeps file URIs, never inline bitmaps. */
+export function pickerSnapshot(state: MediaPickerState) {
+  const selected = state.selected
+    .filter((item) => !/^data:/i.test(item.uri) && item.uri.length < 1200)
+    .slice(0, 10);
+  return {
+    kind: state.kind,
+    tab: state.tab,
+    selectedAlbumId: state.selectedAlbumId,
+    currentAlbum: state.currentAlbum,
+    selected,
+    multiSelect: state.multiSelect,
+    maxSelect: state.maxSelect,
+    previewIndex: Math.max(0, Math.min(state.previewIndex, Math.max(0, selected.length - 1))),
+    length: state.length,
+    maxSeconds: state.maxSeconds,
+  };
+}
+
+async function hydrateMediaPicker() {
+  try {
+    const raw = await AsyncStorage.getItem(MEDIA_PICKER_KEY);
+    if (!raw || raw.length > 120_000) return;
+    const saved = JSON.parse(raw) as Partial<ReturnType<typeof pickerSnapshot>>;
+    if (!saved || typeof saved !== 'object') return;
+    const savedKind = saved.kind === 'post' || saved.kind === 'story' || saved.kind === 'reel' ? saved.kind : null;
+    if (!savedKind) return;
+    // A picker already configured for another mode must keep its clean start.
+    if (configuredKind && configuredKind !== savedKind) return;
+    const selected = Array.isArray(saved.selected)
+      ? saved.selected.filter((item) => item && typeof item.uri === 'string' && !/^data:/i.test(item.uri)).slice(0, 10)
+      : [];
+    useMediaPickerStore.setState((state) => ({
+      ...state,
+      kind: savedKind,
+      tab: saved.tab === 'camera' || saved.tab === 'gallery' ? saved.tab : state.tab,
+      selectedAlbumId: typeof saved.selectedAlbumId === 'string' ? saved.selectedAlbumId : null,
+      currentAlbum: typeof saved.currentAlbum === 'string' ? saved.currentAlbum : 'Recents',
+      selected,
+      multiSelect: Boolean(saved.multiSelect),
+      maxSelect: typeof saved.maxSelect === 'number' && saved.maxSelect > 0 ? saved.maxSelect : state.maxSelect,
+      previewIndex: Math.max(0, Math.min(Number(saved.previewIndex) || 0, Math.max(0, selected.length - 1))),
+      length: typeof saved.length === 'number' && saved.length > 0 ? saved.length : state.length,
+      maxSeconds: typeof saved.maxSeconds === 'number' && saved.maxSeconds > 0 ? saved.maxSeconds : state.maxSeconds,
+    }));
+  } catch {
+    // A corrupt picker snapshot starts clean.
+  } finally {
+    hydrated = true;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  void hydrateMediaPicker();
+  useMediaPickerStore.subscribe((state, previous) => {
+    if (!hydrated) return;
+    if (
+      state.kind === previous.kind && state.tab === previous.tab && state.selected === previous.selected &&
+      state.previewIndex === previous.previewIndex && state.selectedAlbumId === previous.selectedAlbumId &&
+      state.multiSelect === previous.multiSelect && state.length === previous.length
+    ) return;
+    const snapshot = pickerSnapshot(state);
+    saveResumeSection('picker', snapshot);
+    AsyncStorage.setItem(MEDIA_PICKER_KEY, JSON.stringify(snapshot)).catch(() => {});
+  });
+}
 
 export default useMediaPickerStore;

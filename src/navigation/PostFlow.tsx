@@ -11,6 +11,7 @@
 import { router, type Href } from 'expo-router';
 import type { CropPhoto, CropShape } from '../screens/PostCrop';
 import { DEFAULT_EDITS, type EditValues, type FilterPresetId } from '../utils/filters';
+import { getResumeSection, hydrateResumeState, saveResumeSection } from '@/lib/resumeState';
 
 export type ScheduledAt = {
   date: string;
@@ -82,6 +83,25 @@ let draft: PostDraft = {
   scheduledTime: null,
 };
 
+function persistPostDraft(): void {
+  // Small JSON only; selected photos and edits use file URIs and ids.
+  saveResumeSection('postDraft', draft as unknown as Record<string, unknown>);
+}
+
+/** Restore the Post draft after Android kills the process in the background. */
+export async function hydratePostDraft(): Promise<void> {
+  await hydrateResumeState().catch(() => null);
+  const saved = getResumeSection('postDraft');
+  if (!saved || typeof saved !== 'object') return;
+  const candidate = saved as Partial<PostDraft>;
+  const photo = candidate.selectedPhoto;
+  if (!photo || typeof photo !== 'object' || typeof (photo as CropPhoto).uri !== 'string') return;
+  if (/^data:/i.test((photo as CropPhoto).uri)) return;
+  draft = { ...draft, ...candidate, selectedPhoto: photo as CropPhoto } as PostDraft;
+}
+
+void hydratePostDraft();
+
 /** Reads the pending Post data without clearing it (safe for a render). */
 export function peekPostDraft(): PostDraft {
   return draft;
@@ -90,6 +110,7 @@ export function peekPostDraft(): PostDraft {
 /** Merges one step's data into the Post draft. */
 export function setPostDraft(patch: Partial<PostDraft>): void {
   draft = { ...draft, ...patch };
+  persistPostDraft();
 }
 
 /** Clears the draft when the flow ends or starts over. */
@@ -108,6 +129,7 @@ export function clearPostDraft(): void {
     scheduledDate: null,
     scheduledTime: null,
   };
+  persistPostDraft();
 }
 
 export const POST_FLOW_ROUTES = {
@@ -138,6 +160,7 @@ export function goToPostCrop(photo: CropPhoto, photos?: CropPhoto[], replace = f
     scheduledDate: null,
     scheduledTime: null,
   };
+  persistPostDraft();
   const target = { pathname: POST_FLOW_ROUTES.crop, params: { uri: photo.uri, createdAt: String(photo.createdAt) } } as const;
   if (replace) router.replace(target);
   else router.push(target);
@@ -146,12 +169,14 @@ export function goToPostCrop(photo: CropPhoto, photos?: CropPhoto[], replace = f
 /** Crop Next: carries selectedPhoto + cropData to Filters / Edit. */
 export function goToPostFilter(selectedPhoto: CropPhoto, cropData: CropData): void {
   draft = { ...draft, selectedPhoto, cropData };
+  persistPostDraft();
   router.push(POST_FLOW_ROUTES.filter as Href);
 }
 
 /** Filter Done: saves filter + edits and opens the Caption page. */
 export function goToPostCaption(patch: Pick<PostDraft, 'filterId' | 'strength' | 'edits'>): void {
   draft = { ...draft, ...patch };
+  persistPostDraft();
   router.push(POST_FLOW_ROUTES.caption as Href);
 }
 

@@ -2756,8 +2756,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       if (!appActiveRef.current) return;
       appActiveRef.current = false;
       setAppActive(false);
-      const shouldResume = playingRef.current;
-      wasPlayingBeforeBackground.current = shouldResume;
+      wasPlayingBeforeBackground.current = playingRef.current;
+      const shouldResume = wasPlayingBeforeBackground.current;
       resumeWasPlayingRef.current = shouldResume;
       const state = useEditorStore.getState();
       const activeClip = state.clips[state.currentClip];

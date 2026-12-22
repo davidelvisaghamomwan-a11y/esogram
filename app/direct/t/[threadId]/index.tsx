@@ -150,6 +150,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
     thankGiftId ? state.gifts.find((item) => item.id === thankGiftId) : undefined
   );
   const [text, setText] = useState(definitions);
+  const draftDirty = useRef(false);
   // The Gratitude button on the gift page thanks the sender when this message
   // goes out, not when the chat opens.
   const [thankPending, setThankPending] = useState(Boolean(thankGiftId));
@@ -182,7 +183,10 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
   useEffect(() => {
     if (noteReplyApplied || !params.noteReply) return;
     const quote = String(params.noteReply).slice(0, 80);
-    setText(`Replied to your note: “${quote}”`);
+    const replied = `Replied to your note: “${quote}”`;
+    setText(replied);
+    setDraft(threadId, replied);
+    draftDirty.current = true;
     setNoteReplyApplied(true);
     // POST /notes/:id/reply is also recorded by the viewer store.
   }, [noteReplyApplied, params.noteReply, params.noteUser]);
@@ -224,8 +228,22 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
   useEffect(() => {
     if (callReplyApplied || !params.callReply) return;
     setText(String(params.callReply));
+    setDraft(threadId, String(params.callReply));
+    draftDirty.current = true;
     setCallReplyApplied(true);
-  }, [callReplyApplied, params.callReply]);
+  }, [callReplyApplied, params.callReply, setDraft, threadId]);
+
+  // Switching chats loads that chat's saved unsent text once. Later hydration
+  // from AsyncStorage fills an untouched composer, but never overwrites typing.
+  useEffect(() => {
+    draftDirty.current = false;
+    setText(definitions);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId]);
+  useEffect(() => {
+    if (draftDirty.current) return;
+    setText((current) => (current === definitions ? current : definitions));
+  }, [definitions]);
 
   const thread = useMemo(() => threads.find((item) => item.id === threadId), [threads, threadId]);
   const other = thread?.kind === 'direct' ? thread.members.find((member) => member !== me) : undefined;
@@ -365,6 +383,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
       return;
     }
     setText('');
+    draftDirty.current = false;
     setDraft(threadId, '');
     setReplyTo(null);
     setNoteRef(null);
@@ -785,6 +804,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
           <Composer
             value={text}
             onChangeText={(value) => {
+              draftDirty.current = true;
               setText(value);
               setDraft(threadId, value);
             }}

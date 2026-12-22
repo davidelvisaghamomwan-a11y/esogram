@@ -75,6 +75,7 @@ import { toPickedMedia, validateMedia } from '@/lib/uploads';
 import { useLayout } from '@/lib/layout';
 import { useCreateStore } from '@/store/createStore';
 import { useMediaPickerStore } from '@/store/mediaPickerStore';
+import { clearResumeSection, getResumeSection, hydrateResumeState } from '@/lib/resumeState';
 import { useStoryStore } from '@/store/storyStore';
 import { go, goBack } from '@/utils/navigation';
 import { clearReelDraft, updateReelDraft } from '@/src/navigation/reelDraft';
@@ -184,6 +185,20 @@ export function MediaPickerScreen({ kind }: Props) {
   useEffect(() => {
     configure(kind, { maxSelect: config.maxSelect, maxSeconds: config.maxSeconds });
   }, [kind, config.maxSelect, config.maxSeconds, configure]);
+
+  // A crop sheet that was open before process death reopens on the same item.
+  useEffect(() => {
+    if (cropId) return;
+    let alive = true;
+    void hydrateResumeState().then(() => {
+      if (!alive) return;
+      const saved = getResumeSection('crop');
+      if (!saved?.uri) return;
+      const match = useMediaPickerStore.getState().selected.find((item) => item.uri === saved.uri);
+      if (match) setCropId(match.id);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [cropId, selected]);
 
   /* ------------------------------- Library -------------------------------- */
   const loadAlbums = useCallback(
@@ -1279,12 +1294,13 @@ export function MediaPickerScreen({ kind }: Props) {
         exportCrop={!isPost}
         ratio={cropTarget?.edit.cropRatio ?? 'original'}
         tokens={tokens}
-        onCancel={() => setCropId(null)}
+        onCancel={() => { clearResumeSection('crop'); setCropId(null); }}
         onDone={(ratio, uri) => {
           if (cropTarget) {
             updateEdit(cropTarget.id, { cropRatio: ratio });
             if (uri && !isPost) replaceUri(cropTarget.id, uri);
           }
+          clearResumeSection('crop');
           setCropId(null);
         }}
       />

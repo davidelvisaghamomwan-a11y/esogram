@@ -176,6 +176,16 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
         ...init?.headers,
       },
     });
+    // A Firebase ID token can expire while the app sits in the background.
+    // Refresh it once and replay the request silently; a multipart upload body
+    // cannot be replayed safely, so it keeps the normal error path.
+    if (response.status === 401 && !forceTokenRefresh && path !== '/api/auth/sessions') {
+      const isMultipart = typeof FormData !== 'undefined' && init?.body instanceof FormData;
+      if (!isMultipart) {
+        await response.body?.cancel().catch(() => {});
+        return await apiRequest<T>(path, init, timeoutMs, true, requireAuth);
+      }
+    }
     if (!response.ok) {
       let message = `${path} failed`;
       let code: string | undefined;

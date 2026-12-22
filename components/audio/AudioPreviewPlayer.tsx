@@ -4,8 +4,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer } from 'expo-video';
-import { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 import { useTheme } from '@/lib/theme';
@@ -23,9 +23,23 @@ export function AudioPreviewPlayer() {
   const player = useVideoPlayer(null, (instance) => {
     instance.loop = true;
   });
+  const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
+
+  // Release the floating audio source while another app is open. Return loads
+  // it lazily, so a long background pause cannot leave a dead native player.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active');
+      if (state === 'background' || state === 'inactive') {
+        try { player.pause(); player.replace(null); } catch { /* Player already released. */ }
+      }
+    });
+    return () => subscription.remove();
+  }, [player]);
 
   useEffect(() => {
-    if (!track?.url) return;
+    if (!track?.url || !appActive) return;
     let seekSubscription: { remove: () => void } | undefined;
     try {
       if ((track.startAt ?? 0) > 0) {
@@ -45,16 +59,16 @@ export function AudioPreviewPlayer() {
       // A missing preview URL must not break the screen.
     }
     return () => seekSubscription?.remove();
-  }, [player, track?.url, track?.id, track?.startAt]);
+  }, [appActive, player, track?.url, track?.id, track?.startAt]);
 
   useEffect(() => {
     try {
-      if (wanted && track?.url) player.play();
+      if (appActive && wanted && track?.url) player.play();
       else player.pause();
     } catch {
       // The player may be released during a route change.
     }
-  }, [player, track?.url, wanted]);
+  }, [appActive, player, track?.url, wanted]);
 
   if (!track) return null;
 

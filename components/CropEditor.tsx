@@ -11,11 +11,12 @@
  * stops on a failed crop.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Image, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CROP_RATIOS, type CropRatio, type PickerAsset } from '@/lib/mediaPickerData';
 import { PICKER_BLUE, type PickerTokens } from '@/lib/mediaPickerTheme';
+import { clearResumeSection, getResumeSection, hydrateResumeState, saveResumeSection } from '@/lib/resumeState';
 
 type Props = {
   visible: boolean;
@@ -32,6 +33,30 @@ export function CropEditor({ visible, asset, ratio, tokens, onCancel, onDone, ex
   const insets = useSafeAreaInsets();
   const [chosen, setChosen] = useState<CropRatio>(ratio);
   const [busy, setBusy] = useState(false);
+  const cropTouched = useRef(false);
+
+  // The crop sheet can be open when Android kills the process. Restore the
+  // chosen ratio from the small resume JSON and keep saving it on each tap.
+  useEffect(() => {
+    if (!visible) return;
+    let alive = true;
+    void hydrateResumeState().then(() => {
+      if (!alive || !asset) return;
+      const saved = getResumeSection('crop');
+      if (!cropTouched.current) {
+        if (saved?.uri === asset.uri && CROP_RATIOS.some((item) => item.id === saved.shape)) {
+          setChosen(saved.shape as CropRatio);
+        } else {
+          setChosen(ratio);
+        }
+      }
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [asset, ratio, visible]);
+  useEffect(() => {
+    if (!visible || !asset || /^data:/i.test(asset.uri)) return;
+    saveResumeSection('crop', { uri: asset.uri, shape: chosen });
+  }, [asset, chosen, visible]);
 
   const active = CROP_RATIOS.find((item) => item.id === chosen) ?? CROP_RATIOS[3];
 
@@ -81,7 +106,12 @@ export function CropEditor({ visible, asset, ratio, tokens, onCancel, onDone, ex
     setBusy(true);
     const uri = exportCrop ? await crop() : undefined;
     setBusy(false);
+    clearResumeSection('crop');
     onDone(chosen, uri);
+  };
+  const cancel = () => {
+    clearResumeSection('crop');
+    onCancel();
   };
 
   const frameRatio = active.ratio ?? (asset && asset.width && asset.height ? asset.width / asset.height : 1);
@@ -90,10 +120,10 @@ export function CropEditor({ visible, asset, ratio, tokens, onCancel, onDone, ex
   const frameHeight = Math.min(460, frameWidth / frameRatio);
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onCancel}>
+    <Modal visible={visible} animationType="slide" onRequestClose={cancel}>
       <View style={[styles.root, { backgroundColor: '#000000', paddingTop: insets.top + 8 }]}>
         <View style={styles.header}>
-          <Pressable onPress={onCancel} style={styles.headerButton} accessibilityRole="button" accessibilityLabel="Cancel crop">
+          <Pressable onPress={cancel} style={styles.headerButton} accessibilityRole="button" accessibilityLabel="Cancel crop">
             <Ionicons name="close" size={24} color="#FFFFFF" />
           </Pressable>
           <Text style={styles.title}>Crop</Text>
@@ -122,7 +152,7 @@ export function CropEditor({ visible, asset, ratio, tokens, onCancel, onDone, ex
           {CROP_RATIOS.map((item) => (
             <Pressable
               key={item.id}
-              onPress={() => setChosen(item.id)}
+              onPress={() => { cropTouched.current = true; setChosen(item.id); }}
               style={[styles.ratio, chosen === item.id ? styles.ratioActive : null]}
               accessibilityRole="button"
               accessibilityState={{ selected: chosen === item.id }}

@@ -1174,8 +1174,14 @@ export const useDmStore = create<DmState>()((set, get) => ({
       ),
     })),
 
-  setDraft: (threadId, text) =>
-    set((state) => ({ drafts: { ...state.drafts, [threadId]: text } })),
+  setDraft: (threadId, text) => {
+    set((state) => ({ drafts: { ...state.drafts, [threadId]: text } }));
+    // Draft text has its own tiny key so early typing survives a process kill
+    // even while the larger DM snapshot is still hydrating.
+    if (typeof window !== 'undefined') {
+      AsyncStorage.setItem(DM_DRAFTS_KEY, JSON.stringify(get().drafts)).catch(() => {});
+    }
+  },
 
   setSettings: (patch) => set((state) => ({ settings: { ...state.settings, ...patch } })),
 
@@ -1225,6 +1231,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
 
 // v2: builds before this shipped demo threads, so their saved rows are dropped.
 const STORAGE_KEY = 'esogram.dm.v1';
+const DM_DRAFTS_KEY = 'esogram.dm.drafts.v1';
 
 /**
  * Data fields only. Zustand's `persist` middleware ships `import.meta`, which
@@ -1241,7 +1248,7 @@ function persistedFields(state: DmState): Record<string, unknown> {
     unpinAll, unarchiveAll, unmuteAll,
     toggleMuteThread, toggleArchiveThread, markUnread, deleteThread, clearMessages, setTheme,
     applyTheme, setWallpaper, setQuickEmoji, setNickname, setDraft, setSettings, addHiddenWord, removeHiddenWord, setNote, clearNote,
-    addRecentSearch, clearRecentSearches, reset, activeThreadId, typing, ...data
+    addRecentSearch, clearRecentSearches, reset, activeThreadId, typing, drafts, ...data
   } = state;
   return {
     ...data,
@@ -1255,12 +1262,30 @@ let hydrated = false;
 
 async function hydrate() {
   try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const saved = JSON.parse(raw) as Partial<DmState>;
-      // Data only: actions and live values stay from this bundle.
-      useDmStore.setState((state) => ({ ...state, ...saved, activeThreadId: null, typing: {} }));
+    const [raw, rawDrafts] = await Promise.all([
+      AsyncStorage.getItem(STORAGE_KEY),
+      AsyncStorage.getItem(DM_DRAFTS_KEY),
+    ]);
+    const saved = raw ? JSON.parse(raw) as Partial<DmState> : {};
+    let dedicated: Record<string, string> = {};
+    try {
+      const parsed = rawDrafts ? JSON.parse(rawDrafts) as unknown : null;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        dedicated = Object.fromEntries(
+          Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+        );
+      }
+    } catch {
+      // Keep drafts from the main snapshot if the small key is unreadable.
     }
+    useDmStore.setState((state) => ({
+      ...state,
+      ...saved,
+      // Live text typed while the disk read was in flight wins over old text.
+      drafts: { ...(saved.drafts ?? {}), ...dedicated, ...state.drafts },
+      activeThreadId: null,
+      typing: {},
+    }));
   } catch {
     // Corrupt or missing values start empty.
   } finally {
