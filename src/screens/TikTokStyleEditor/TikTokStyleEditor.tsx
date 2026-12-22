@@ -81,7 +81,7 @@ import { storyAudienceForPost } from './storyAudience';
 import { EditorStickerPicker } from './stickerPicker';
 import { EditorPhotoCrop, type PhotoRatio } from './photoCrop';
 
-type PhotoSize = Exclude<PhotoRatio, 'freeform'>;
+type PhotoSize = PhotoRatio;
 import { FisheyeView } from './FisheyeView';
 import { EditorSlidePreview, EditorWhiteSheet } from './editorSheets';
 import { EditorPostComposer } from './postComposer';
@@ -139,14 +139,14 @@ const MARQUEE_GAP = 28;
 const MARQUEE_PIXELS_PER_SECOND = 45;
 
 /** Photo post shapes: the whole photo by default, or square, portrait feed or tall story. */
-const PHOTO_RATIOS: { id: Exclude<PhotoSize, 'original'>; value: number }[] = [
+const PHOTO_RATIOS: { id: Exclude<PhotoSize, 'original' | 'freeform'>; value: number }[] = [
   { id: '1:1', value: 1 },
   { id: '3:4', value: 3 / 4 },
   { id: '4:5', value: 4 / 5 },
   { id: '9:16', value: 9 / 16 },
 ];
 /** Photo zoom and position inside its frame. x and y are shares of the frame size. */
-type PhotoTransform = { scale: number; x: number; y: number; rotation?: number; flipX?: boolean; angle?: number };
+type PhotoTransform = { scale: number; x: number; y: number; rotation?: number; flipX?: boolean; angle?: number; aspect?: number };
 
 /** Mirrors the crop screen: rotate, straighten and flip on top of scale and position. */
 function photoTransformStyle(imageTransform: PhotoTransform, width: number, height: number) {
@@ -1078,9 +1078,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const setFilter = (name: FilterName) => {
     if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name, intensity: filterIntensity } }));
   };
-  const setPhotoRatio = (ratio: PhotoSize) => {
-    if (clip) setPhotoRatios((previous) => ({ ...previous, [clip.id]: ratio }));
-  };
   useEffect(() => {
     let live = true;
     const pending = clips.filter((item) => item.type === 'video' && !thumbnails[item.uri]);
@@ -1162,10 +1159,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const photoRatioForClip = useCallback(
     (item: EditorClip) => {
       const ratio = photoRatios[item.id] ?? 'original';
+      if (ratio === 'freeform') {
+        const aspect = photoTransforms[item.id]?.aspect;
+        if (aspect && aspect > 0) return aspect;
+        return item.width && item.height ? item.width / item.height : 4 / 5;
+      }
       if (ratio === 'original' && item.width && item.height) return item.width / item.height;
       return PHOTO_RATIOS.find((entry) => entry.id === ratio)?.value ?? 4 / 5;
     },
-    [photoRatios]
+    [photoRatios, photoTransforms]
   );
   const photoFrameForClip = useCallback(
     (item: EditorClip) => {
@@ -3328,11 +3330,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       style={[
                         StyleSheet.absoluteFill,
                         {
-                          transform: [
-                            { translateX: transform.x * frame.width },
-                            { translateY: transform.y * frame.height },
-                            { scale: transform.scale },
-                          ],
+                          transform: photoTransformStyle(transform, frame.width, frame.height),
                         },
                       ]}
                       onLoaded={() => markMedia(mediaKey, true)}
@@ -3343,11 +3341,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       style={[
                         StyleSheet.absoluteFill,
                         {
-                          transform: [
-                            { translateX: transform.x * frame.width },
-                            { translateY: transform.y * frame.height },
-                            { scale: transform.scale },
-                          ],
+                          transform: photoTransformStyle(transform, frame.width, frame.height),
                         },
                         filterLookStyle(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100),
                       ]}
@@ -3500,7 +3494,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <EditorPhotoCrop clip={clip} value={photoRatio} transform={activePhotoTransform} onClose={() => setPhotoCropOpen(false)}
           onSave={(source, ratio, transform) => {
             useEditorStore.setState((state) => ({ clips: state.clips.map((entry) => entry.id === source.id ? source : entry) }));
-            setPhotoRatio(ratio === 'freeform' ? 'original' : ratio);
+            setPhotoRatios((previous) => ({ ...previous, [source.id]: ratio }));
             setPhotoTransforms((previous) => ({ ...previous, [source.id]: transform }));
             setPhotoCropOpen(false);
           }} />

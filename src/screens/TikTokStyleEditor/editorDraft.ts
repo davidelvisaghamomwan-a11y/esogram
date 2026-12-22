@@ -7,7 +7,7 @@ import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/
 import type { CaptionItem, DrawStroke, MusicChoice } from './editorData';
 import type { PostPrivacySettings } from '@/lib/postPrivacy';
 
-type PhotoRatio = 'original' | '1:1' | '3:4' | '4:5' | '9:16';
+type PhotoRatio = 'original' | 'freeform' | '1:1' | '3:4' | '4:5' | '9:16';
 export type SharedEditorDraft = {
   clips: EditorClip[];
   texts: TextOverlay[];

@@ -1,5 +1,4 @@
 import { Image } from 'expo-image';
-import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -35,6 +34,8 @@ export type PhotoCropTransform = {
   rotation?: number;
   flipX?: boolean;
   angle?: number;
+  /** Width / height of the frame for a Freeform crop. */
+  aspect?: number;
 };
 
 const OPTIONS: { id: PhotoRatio; label: string }[] = [
@@ -98,7 +99,6 @@ export function EditorPhotoCrop({
   const [angle, setAngle] = useState(transform.angle ?? 0);
   const [stage, setStage] = useState({ width: 0, height: 0 });
   const [frame, setFrame] = useState<Rect>({ x: 0, y: 0, w: 0, h: 0 });
-  const [writing, setWriting] = useState(false);
   const frameRef = useRef(frame);
   frameRef.current = frame;
   const stateRef = useRef({ ratio, rotation, flipX, angle });
@@ -164,10 +164,10 @@ export function EditorPhotoCrop({
   }, [sc, tx, ty]);
 
   /* A frame of the chosen ratio, centred on the picture. */
-  const computeFrame = useCallback((mode: PhotoRatio, img: Rect): Rect => {
+  const computeFrame = useCallback((mode: PhotoRatio, img: Rect, savedAspect?: number): Rect => {
     if (!img.w || !img.h) return { x: 0, y: 0, w: 0, h: 0 };
     if (mode === 'original') return { ...img };
-    const aspect = mode === 'freeform' ? img.w / img.h : RATIO_VALUES[mode];
+    const aspect = mode === 'freeform' ? (savedAspect && savedAspect > 0 ? savedAspect : img.w / img.h) : RATIO_VALUES[mode];
     let w = img.w - 24;
     let h = w / aspect;
     if (h > img.h - 24) {
@@ -182,16 +182,19 @@ export function EditorPhotoCrop({
   useEffect(() => {
     if (!imageRect.w || !imageRect.h || initialised.current) return;
     initialised.current = true;
-    const startFrame = computeFrame(ratio, imageRect);
+    const startFrame = computeFrame(ratio, imageRect, transform.aspect);
     setFrame(startFrame);
     frameRef.current = startFrame;
-    const coverScale = Math.max(startFrame.w / imageRect.w, startFrame.h / imageRect.h);
-    // Saved transform was normalised to the frame size of the editor.
+    // Saved values use the editor's cover-fit frame model. Convert the zoom
+    // back to this stage so the frame shows the same source area as saved.
+    const imageScale = Math.max(imageRect.w / sourceW, imageRect.h / sourceH);
+    const frameScale = Math.max(startFrame.w / sourceW, startFrame.h / sourceH);
+    const startScale = clamp((transform.scale ?? 1) * frameScale / Math.max(0.0001, imageScale), 0.2, 12);
     const dxC = startFrame.x + startFrame.w / 2 - (imageRect.x + imageRect.w / 2);
     const dyC = startFrame.y + startFrame.h / 2 - (imageRect.y + imageRect.h / 2);
     const startTx = dxC + (transform.x ?? 0) * startFrame.w;
     const startTy = dyC + (transform.y ?? 0) * startFrame.h;
-    setTransformNow({ tx: startTx, ty: startTy, scale: Math.max(1, transform.scale ?? 1) });
+    setTransformNow({ tx: startTx, ty: startTy, scale: startScale });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageRect.w, imageRect.h]);
 
@@ -199,6 +202,17 @@ export function EditorPhotoCrop({
     const { width, height } = event.nativeEvent.layout;
     setStage({ width, height });
   }, []);
+
+  // Original mode keeps the frame on the whole picture, even after a rotation
+  // changes the picture rectangle.
+  useEffect(() => {
+    if (stateRef.current.ratio !== 'original' || !imageRect.w || !imageRect.h) return;
+    const prev = frameRef.current;
+    if (prev.x === imageRect.x && prev.y === imageRect.y && prev.w === imageRect.w && prev.h === imageRect.h) return;
+    const next = { ...imageRect };
+    frameRef.current = next;
+    setFrame(next);
+  }, [imageRect]);
 
   /* Picture gestures: free drag (visible outside frame), pinch zoom; spring back on release. */
   const gestureRef = useRef({ mode: 'none' as 'none' | 'pan' | 'pinch', startTx: 0, startTy: 0, startScale: 1, startDistance: 0 });
@@ -397,7 +411,6 @@ export function EditorPhotoCrop({
   };
 
   const rotate90 = () => {
-    if (writing) return;
     haptic();
     const nextRotation = (rotation + 90) % 360;
     setRotation(nextRotation);
@@ -454,64 +467,33 @@ export function EditorPhotoCrop({
     })
   ).current;
 
-  async function save() {
-    if (writing) return;
+  function save() {
     const mode = ratio;
     const img = imageRectRef.current;
     const f = frameRef.current;
+    if (!img.w || !img.h || !f.w || !f.h) { onClose(); return; }
     // The editor centres the picture in the frame, so the saved offset is the
     // picture shift relative to the frame centre, not the stage origin.
     const dxC = f.x + f.w / 2 - (img.x + img.w / 2);
     const dyC = f.y + f.h / 2 - (img.y + img.h / 2);
+    // The crop page draws the whole picture (scaled to the contain rect) under
+    // the frame, while the editor covers the frame with the picture. Convert
+    // the zoom so both show the same source pixels inside the frame.
+    const imageScale = Math.max(img.w / sourceW, img.h / sourceH);
+    const frameScale = Math.max(f.w / sourceW, f.h / sourceH);
+    const scale = current.current.scale * imageScale / Math.max(0.0001, frameScale);
     const baseTransform: PhotoCropTransform = {
-      scale: current.current.scale,
+      scale: Number.isFinite(scale) && scale > 0 ? scale : 1,
       x: (current.current.tx - dxC) / f.w,
       y: (current.current.ty - dyC) / f.h,
       rotation,
       flipX,
       angle,
+      ...(mode === 'freeform' ? { aspect: f.w / f.h } : {}),
     };
-    if (mode !== 'freeform') {
-      onSave(clip, mode, baseTransform);
-      return;
-    }
-    if (!clip.uri) { onClose(); return; }
-    if (!sourceW || !sourceH) {
-      onSave(clip, mode, baseTransform);
-      return;
-    }
-    // Map the frame rectangle back into source pixels. Rotation, flip and the
-    // straighten angle are applied by the editor preview and the photo capture.
-    const cx = img.x + img.w / 2;
-    const cy = img.y + img.h / 2;
-    const zoom = Math.max(0.0001, current.current.scale);
-    const toSource = (stageX: number, stageY: number) => {
-      const u = 0.5 + (stageX - cx - current.current.tx) / (img.w * zoom);
-      const v = 0.5 + (stageY - cy - current.current.ty) / (img.h * zoom);
-      return { u: clamp(u, 0, 1), v: clamp(v, 0, 1) };
-    };
-    const a = toSource(f.x, f.y);
-    const b = toSource(f.x + f.w, f.y + f.h);
-    const originX = Math.round(Math.min(a.u, b.u) * sourceW);
-    const originY = Math.round(Math.min(a.v, b.v) * sourceH);
-    const width = Math.max(1, Math.round(Math.abs(b.u - a.u) * sourceW));
-    const height = Math.max(1, Math.round(Math.abs(b.v - a.v) * sourceH));
-    setWriting(true);
-    try {
-      const result = await manipulateAsync(
-        clip.uri,
-        [{ crop: { originX: Math.min(sourceW - 1, originX), originY: Math.min(sourceH - 1, originY), width: Math.min(width, sourceW - originX), height: Math.min(height, sourceH - originY) } }],
-        { format: SaveFormat.PNG }
-      );
-      onSave(
-        { ...clip, uri: result.uri, width: result.width, height: result.height },
-        'original',
-        { scale: 1, x: 0, y: 0, rotation: 0, flipX: false, angle: 0 }
-      );
-    } catch {
-      setWriting(false);
-      onSave(clip, mode, baseTransform);
-    }
+    // Nothing is baked into the file: the original picture and these values are
+    // kept, so the crop page can reopen and adjust them again.
+    onSave(clip, mode, baseTransform);
   }
 
   const editableFrame = ratio !== 'original' && frame.w > 0;
@@ -661,11 +643,11 @@ export function EditorPhotoCrop({
         </View>
 
         <View style={styles.bottomBar}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Cancel crop" onPress={onClose} disabled={writing} style={styles.bottomButton}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Cancel crop" onPress={onClose} style={styles.bottomButton}>
             <Text style={styles.bottomText}>Cancel</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Save crop" onPress={() => void save()} disabled={writing} style={styles.bottomButton}>
-            <Text style={styles.bottomText}>{writing ? 'Saving…' : 'Save'}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Save crop" onPress={save} style={styles.bottomButton}>
+            <Text style={styles.bottomText}>Save</Text>
           </Pressable>
         </View>
       </View>
