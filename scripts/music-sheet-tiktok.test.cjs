@@ -14,16 +14,16 @@ const worker = read('worker/src/index.js');
 
 /* Song picker and Volume have distinct heights and leave media visible. */
 assert.match(editor, /const musicSheetHeight = soundView === 'volume'[\s\S]*?screenHeight \* 0\.40[\s\S]*?: Math\.round\(screenHeight \* 0\.55\)/, 'Volume is compact while the picker keeps its list height');
-assert.match(editor, /const musicPreviewHeight = Math\.max\(0, screenHeight - musicSheetHeight\);/, 'preview fills the space above either sheet');
-assert.match(editor, /const previewFrameWidth = soundOpen \? screenWidth : videoFrameWidth;/, 'video preview uses full width when the sheet is open');
-assert.match(editor, /const activeMusicSheetHeight = soundOpen && soundView === 'list' && musicSheetDragHeight !== null[\s\S]*?screenHeight - activeMusicSheetHeight/, 'picker sheet height can be dragged while preview scales above it');
-assert.match(editor, /const previewFrameHeight = soundOpen \? activeMusicPreviewHeight : videoFrameHeight;/, 'video preview fills the space above the sheet');
-assert.match(editor, /const previewPhotoFitted = fitMediaFrame\(\{ containerWidth: screenWidth, containerHeight: activeMusicPreviewHeight, ratio: photoActiveRatio \}\)/, 'photo preview is fitted whole inside the top area, never cropped to black');
-assert.match(editor, /soundOpen\s*\?\s*\{ top: 0, left: 0, right: 0, height: activeMusicPreviewHeight, justifyContent: 'center', backgroundColor: '#000000', zIndex: 1 \}/, 'video stage stays at the top under the sheet');
-assert.match(editor, /soundOpen && \{ position: 'absolute', top: 0, left: 0, right: 0, height: activeMusicPreviewHeight, flexGrow: 0, flexShrink: 0, zIndex: 1 \}/, 'photo preview stays visible at the top edge');
+assert.match(editor, /const activeMusicSheetHeight = soundOpen && soundView === 'list' && musicSheetDragHeight !== null/, 'picker sheet height can be dragged');
+assert.match(editor, /const previewFrameWidth = videoFrameWidth;\s*const previewFrameHeight = videoFrameHeight;/, 'the video frame keeps its editor dimensions');
+assert.match(editor, /const frame = photoFrameForClip\(item\);/, 'photos keep their editor frame');
+assert.match(editor, /const videoStageInset = storyFooterVisible \|\| soundOpen \? storyFooterHeight : 0;/, 'the video retains the dock reserve');
+assert.match(editor, /soundOpen \? <View pointerEvents="none" style=\{\{ height: 56 \+ insetTop \}\} \/> : null/, 'the hidden header keeps its layout space');
+assert.match(editor, /soundOpen \? <View pointerEvents="none" style=\{\{ height: storyFooterHeight, marginTop: 'auto' \}\} \/> : null/, 'the hidden dock keeps its layout space');
+assert.match(editor, /accessibilityLabel="Close music sheet"[\s\S]*?onPress=\{\(\) => \{ Keyboard\.dismiss\(\); commitSounds\(\); \}\}/, 'tapping the visible media keeps the selected sound');
 assert.match(editor, /volume=\{soundOpen \? 0 : originalPreviewLevel\}/, 'video is muted while the song sheet previews music');
-assert.match(editor, /musicScrim: \{ \.\.\.StyleSheet\.absoluteFillObject, justifyContent: 'flex-end' \}/, 'no full-screen elevated scrim sits over the picture or video surface');
-assert.match(editor, /const next = clampNumber\(\s*sheetDragStartHeight\.current - gesture\.dy,\s*minMusicSheetHeight,\s*maxMusicSheetHeight\s*\);/, 'dragging the sheet changes its height, so the preview scales instead of hiding');
+assert.match(editor, /musicScrim: \{ \.\.\.StyleSheet\.absoluteFillObject, justifyContent: 'flex-end', zIndex: 60 \}/, 'the transparent sheet wrapper sits above the preview');
+assert.match(editor, /const next = clampNumber\(\s*sheetDragStartHeight\.current - gesture\.dy,\s*minMusicSheetHeight,\s*maxMusicSheetHeight\s*\);/, 'dragging the sheet changes its height');
 assert.match(editor, /const dragged = sheetDragStartHeight\.current - gesture\.dy;[\s\S]*?gesture\.dy > 90 && compact <= minMusicSheetHeight \+ 12/, 'pulling the sheet far down still closes it');
 assert.match(editor, /musicSheet: \{ backgroundColor: SOLID_WHITE, borderTopLeftRadius: 24, borderTopRightRadius: 24,/, 'sheet is white with rounded top corners');
 assert.match(editor, /musicHandle: \{ alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#C7C7CC'/, 'small grey drag handle');
@@ -34,7 +34,12 @@ assert.match(editor, /musicTabLabel: \{ color: '#8A8A8A', fontSize: 17, fontWeig
 assert.match(editor, /musicTabLabelActive: \{ color: SOLID_BLACK, fontWeight: '800' \}/, 'active tab is bold black');
 assert.match(editor, /musicTabUnderline: \{[^}]*backgroundColor: SOLID_BLACK \}/, 'underline is black');
 assert.ok(!editor.includes("musicTabUnderline: { position: 'absolute', bottom: 4, height: 3, width: '100%', borderRadius: 2, backgroundColor: '#428BFF' }"), 'blue underline is gone');
-assert.match(editor, /<Ionicons name=\{searchOpen \? 'close' : 'search'\} size=\{25\} color=\{SOLID_BLACK\} \/>/, 'search icon is black');
+assert.match(editor, /<Ionicons name="search" size=\{25\} color=\{SOLID_BLACK\} \/>/, 'search icon is black');
+const searchHeader = slice(editor, '<View {...musicSheetPan.panHandlers}>', '{soundError ?');
+assert.match(searchHeader, /\{!searchOpen \? <>[\s\S]*?SOUND_TABS\.map[\s\S]*?<\/\> : \([\s\S]*?styles\.musicSearchRow/, 'tabs are absent while searching');
+assert.match(searchHeader, /value=\{soundQuery\}[\s\S]*?onChangeText=\{setSoundQuery\}/, 'search keeps its existing query');
+assert.match(searchHeader, /setSearchOpen\(false\);[\s\S]*?>Cancel<\/Text>/, 'Cancel exits search');
+assert.match(editor, /\{!searchOpen \? <View style=\{styles\.musicFooter\}>/, 'the Sound and Volume controls are hidden in search');
 
 /* Rows: real artwork with light fallback, title, post count, duration, bookmark, divider. */
 assert.match(editor, /function MusicArtwork\(/, 'rows use the artwork component');
@@ -75,6 +80,7 @@ assert.match(editor, /\{step === 'edit' && !drawing && !textEditing && !soundOpe
 
 /* Search, Favorites, Recent and Hot use live data; Hot ranks by real use count. */
 assert.match(editor, /if \(searchOpen\) return fetchGlobalTracks\(query\);/, 'search fetches the typed query live');
+assert.match(editor, /if \(!searchOpen && \(soundTab === 'favorites' \|\| soundTab === 'recent'\)\)/, 'search also runs from Favorites and Recent');
 assert.match(editor, /if \(soundTab === 'favorites'\) return favoriteTracks;/, 'Favorites shows bookmarked tracks');
 assert.match(editor, /if \(soundTab === 'recent'\) return recentTracks;/, 'Recent shows used tracks');
 assert.match(editor, /if \(soundTab === 'hot'\) return \[\.\.\.soundRows\]\.sort\(\(left, right\) => \(right\.postsCount \?\? 0\) - \(left\.postsCount \?\? 0\)\);/, 'Hot sorts by post count');

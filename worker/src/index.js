@@ -373,6 +373,8 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE posts ADD COLUMN allow_downloads INTEGER NOT NULL DEFAULT 1');
   // Post privacy: comments, reuse, content disclosure, AI label and subscriber preview.
   await addColumn('ALTER TABLE posts ADD COLUMN allow_comments INTEGER NOT NULL DEFAULT 1');
+  await addColumn('ALTER TABLE posts ADD COLUMN title TEXT');
+  await addColumn('ALTER TABLE posts ADD COLUMN link_url TEXT');
   await addColumn('ALTER TABLE posts ADD COLUMN allow_reuse INTEGER NOT NULL DEFAULT 0');
   await addColumn("ALTER TABLE posts ADD COLUMN content_disclosure TEXT NOT NULL DEFAULT 'none'");
   await addColumn('ALTER TABLE posts ADD COLUMN ai_generated INTEGER NOT NULL DEFAULT 0');
@@ -1291,7 +1293,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.music_muted, p.editor_data, p.created_at,
+         p.caption, p.title, p.link_url, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.music_muted, p.editor_data, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
@@ -1690,6 +1692,8 @@ async function mapPosts(request, env, rows, viewerId) {
       upload_status: row.upload_status ?? 'ready',
     },
     caption: row.caption ?? '',
+    title: row.title ?? null,
+    link_url: row.link_url ?? null,
     location_id: row.location_id ?? null,
     location_name: row.location_name ?? null,
     tags: row.tags ?? '',
@@ -3772,7 +3776,7 @@ async function createPost(request, env) {
       }
     : null;
   const scans = [await inspectR2Media(env, imageKey, mediaType === 'video' ? 'video/mp4' : 'image/jpeg')];
-  if (mediaType === 'video' && posterKey) scans.push(await inspectR2Media(env, posterKey, 'image/jpeg'));
+  if (posterKey && posterKey !== imageKey) scans.push(await inspectR2Media(env, posterKey, 'image/jpeg'));
   for (const slide of slides) {
     scans.push(await inspectR2Media(env, slide.key, slide.type === 'video' ? 'video/mp4' : 'image/jpeg'));
     if (slide.type === 'video' && slide.poster) scans.push(await inspectR2Media(env, slide.poster, 'image/jpeg'));
@@ -3826,6 +3830,17 @@ async function createPost(request, env) {
   const allowDownloads = body.allow_downloads === false || body.allow_downloads === 0 || body.allow_downloads === 'false' ? 0 : 1;
   const allowComments = body.allow_comments === false || body.allow_comments === 0 || body.allow_comments === 'false' || body.allow_comments === '0' ? 0 : 1;
   const allowReuse = body.allow_reuse === true || body.allow_reuse === 1 || body.allow_reuse === 'true' || body.allow_reuse === '1' ? 1 : 0;
+  const title = String(body.title ?? '').trim();
+  if (characterCount(title) > 100 || /[\r\n]/.test(title)) throw new HttpError(400, 'invalid_title', 'Use a single line of up to 100 characters for the title');
+  let linkUrl = null;
+  if (body.link_url != null && body.link_url !== '') {
+    try {
+      if (typeof body.link_url !== 'string' || body.link_url.length > 2048) throw new Error();
+      const url = new URL(body.link_url);
+      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.href.length > 2048) throw new Error();
+      linkUrl = url.href;
+    } catch { throw new HttpError(400, 'invalid_link', 'Enter a valid HTTP or HTTPS link'); }
+  }
   const requestedDisclosure = String(body.content_disclosure ?? body.contentDisclosure ?? 'none').toLowerCase();
   if (!['none', 'own_brand', 'third_party'].includes(requestedDisclosure)) throw new HttpError(400, 'invalid_content_disclosure', 'Choose a valid content disclosure');
   const aiGenerated = body.ai_generated === true || body.ai_generated === 1 || body.ai_generated === 'true' || body.ai_generated === '1'
@@ -3863,8 +3878,8 @@ async function createPost(request, env) {
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
                         audio_start_at, audio_duration, video_volume, music_volume, music_muted,
                         created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads,
-                        allow_comments, allow_reuse, content_disclosure, ai_generated, subscriber_preview_seconds, editor_data)
-     VALUES (${new Array(45).fill('?').join(',')})`,
+                        allow_comments, allow_reuse, content_disclosure, ai_generated, subscriber_preview_seconds, editor_data, title, link_url)
+     VALUES (${new Array(47).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -3910,7 +3925,9 @@ async function createPost(request, env) {
     requestedDisclosure,
     aiGenerated,
     subscriberPreviewSeconds,
-    editorDataJson
+    editorDataJson,
+    title || null,
+    linkUrl
   );
   const inserts = slides.map((slide, index) => env.DB.prepare(
     `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)

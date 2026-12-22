@@ -50,4 +50,14 @@ test('publishing a mixed carousel preserves order, edited video, and its poster'
     { imageKey: 'edited-video', mediaType: 'video', posterKey: 'edited-video.poster' },
     { imageKey: 'photo-two', mediaType: 'image', posterKey: null },
   ]);
+
+  await mod.exports.publishSinglePhotoPost({ media, caption: 'Title', title: 'Title', linkUrl: 'https://example.test/',
+    coverUri: 'custom-cover', highQualityUpload: true, tags: [], location: null, music: null, audience: 'Everyone' });
+  assert.equal(payload.posterKey, 'custom-cover');
+  assert.equal(payload.thumbKey, 'custom-cover');
+  assert.equal(payload.imageKey, 'photo-one');
+  assert.equal(payload.carousel.length, 2, 'a cover does not consume a carousel slot');
+  assert.equal(payload.title, 'Title');
+  assert.equal(payload.linkUrl, 'https://example.test/');
+  assert.deepEqual(qualities.slice(3), ['original', 'original', 'original']);
 });

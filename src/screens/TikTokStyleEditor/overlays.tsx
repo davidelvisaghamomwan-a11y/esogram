@@ -426,6 +426,8 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
   const dropY = useSharedValue(0);
   const hover = useSharedValue(false);
   const gestureCount = useSharedValue(0);
+  const gestureSucceeded = useSharedValue(false);
+  const panSucceeded = useSharedValue(false);
   const panStarted = useSharedValue(false);
   const multiTouch = useSharedValue(false);
   const longPressTriggered = useSharedValue(false);
@@ -483,7 +485,7 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
   }, [props.x, props.y, props.scale, props.rotation, resetLive]);
 
   const finish = useCallback(
-    (tx: number, ty: number, pinchFactor: number, twistDelta: number, fx: number, fy: number, cancelled: boolean) => {
+    (tx: number, ty: number, pinchFactor: number, twistDelta: number, fx: number, fy: number, cancelled: boolean, dropped: boolean) => {
       const current = propsRef.current;
       hover.value = false;
       setDraggingNow(false);
@@ -497,7 +499,7 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
       if (cancelled) { resetLive(); return; }
 
       const moved = Math.abs(tx) > 0.01 || Math.abs(ty) > 0.01;
-      if (moved && current.onDelete && isOverTrash(fx, fy, window.width, window.height)) {
+      if (dropped && moved && current.onDelete && isOverTrash(fx, fy, window.width, window.height)) {
         current.onDelete();
         resetLive();
         return;
@@ -524,6 +526,8 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
     const beginGesture = () => {
       'worklet';
       if (gestureCount.value === 0) {
+        gestureSucceeded.value = false;
+        panSucceeded.value = false;
         if (gestureActiveShared) gestureActiveShared.value = true;
         runOnJS(setGestureActiveJS)(true);
       }
@@ -531,12 +535,13 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
     };
     const endGesture = (success: boolean) => {
       'worklet';
+      gestureSucceeded.value = gestureSucceeded.value || success;
       const previous = gestureCount.value;
       gestureCount.value = previous > 0 ? previous - 1 : 0;
       if (previous === 1) {
         if (gestureActiveShared) gestureActiveShared.value = false;
         runOnJS(setGestureActiveJS)(false);
-        runOnJS(finish)(dx.value, dy.value, pinch.value, twist.value, dropX.value, dropY.value, !success);
+        runOnJS(finish)(dx.value, dy.value, pinch.value, twist.value, dropX.value, dropY.value, !gestureSucceeded.value, panSucceeded.value);
       }
     };
 
@@ -573,6 +578,7 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
         }
       })
       .onFinalize((_event, success) => {
+        panSucceeded.value = success;
         endGesture(success);
       });
 
@@ -653,6 +659,8 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
     hover,
     hoverAnim,
     gestureCount,
+    gestureSucceeded,
+    panSucceeded,
     panStarted,
     multiTouch,
     longPressTriggered,

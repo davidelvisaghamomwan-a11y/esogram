@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as DeviceLocation from 'expo-location';
 import { useEffect, useState, type ComponentProps, type RefObject } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View, Switch, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { searchDiscovery, type PostAudience } from '@/lib/api';
@@ -11,15 +11,18 @@ import type { Location } from '@/lib/mockLocations';
 import type { PostPrivacySettings } from '@/lib/postPrivacy';
 import { EDITOR_PINK } from './editorChrome';
 import { EditorSlidePreview, EditorWhiteSheet } from './editorSheets';
+import { parsePostLink, postCaption, type PostDetails, type PostDraftState, type ShareTarget } from './postDraftState';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
 type Choice = { value: PostAudience; label: string };
-type Mode = 'audience' | 'location' | 'hashtag' | 'mention';
+type Mode = 'audience' | 'location' | 'hashtag' | 'mention' | 'disclosure' | 'link' | 'more' | 'share' | 'expand';
+const SHARE_LABEL: Record<ShareTarget, string> = { whatsapp: 'WhatsApp', instagram: 'Instagram (share sheet)', copy_link: 'Copy link' };
 
 
-export function EditorPostComposer({ backHandler, caption, onCaption, choices, audience, onAudience, privacy, onPrivacy, location, onLocation,
+export function EditorPostComposer({ backHandler, draft, onDetails, caption, onCaption, choices, audience, onAudience, privacy, onPrivacy, location, onLocation,
   cover, editableCover, onCover, video, canAdd, onAdd, onBack, onPreview, onDraft, onPost, progress, error }: {
   backHandler: RefObject<(() => boolean) | null>;
+  draft: PostDraftState; onDetails: (patch: Partial<PostDetails>) => void;
   caption: string; onCaption: (value: string) => void;
   choices: Choice[]; audience: PostAudience; onAudience: (value: PostAudience) => void;
   privacy?: PostPrivacySettings; onPrivacy?: (patch: Partial<PostPrivacySettings>) => void;
@@ -28,9 +31,18 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
   onBack: () => void; onPreview: () => void; onDraft: () => void; onPost: () => void;
   progress: { value: number; label: string } | null; error: string | null;
 }) {
+  const { height } = useWindowDimensions();
   const { top, bottom } = useSafeAreaInsets();
   const [mode, setMode] = useState<Mode | null>(null);
   const [query, setQuery] = useState('');
+  const [popular, setPopular] = useState<Location[]>([]);
+  const [linkError, setLinkError] = useState('');
+  const [symbolInserted, setSymbolInserted] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void searchLocations('').then((result) => { if (active && result.ok) setPopular(result.data); });
+    return () => { active = false; };
+  }, []);
   const [places, setPlaces] = useState<Location[]>([]);
   const [nearby, setNearby] = useState<Location[]>([]);
   const [found, setFound] = useState<string[]>([]);
@@ -38,7 +50,7 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
   const [searchState, setSearchState] = useState<'loading' | 'ready' | 'failed'>('ready');
   const [nearbyMessage, setNearbyMessage] = useState('');
   const busy = Boolean(progress);
-  const invalidCaption = captionIssue(caption);
+  const invalidCaption = captionIssue(postCaption(draft.title, caption));
   const [insertionError, setInsertionError] = useState<string | null>(null);
   useEffect(() => {
     backHandler.current = () => {
@@ -49,7 +61,12 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
     return () => { backHandler.current = null; };
   }, [backHandler, mode]);
   const show = (next: Mode) => {
-    setQuery('');
+    setQuery(next === 'link' ? draft.linkUrl ?? '' : '');
+    setLinkError('');
+    const token = next === 'hashtag' ? '#' : next === 'mention' ? '@' : '';
+    const prefix = caption.trimEnd() + (caption.trim() ? ' ' : '') + token;
+    setSymbolInserted(Boolean(token) && characterCount(prefix) <= CAPTION_LIMIT);
+    if (token && characterCount(prefix) <= CAPTION_LIMIT) onCaption(prefix);
     setFound([]);
     setPlaces([]);
     setSearchState('ready');
@@ -58,7 +75,7 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
 
   useEffect(() => {
     const active = query.trim();
-    if (!mode || mode === 'audience' || (mode !== 'location' && !active)) return;
+    if (mode !== 'location' && !((mode === 'hashtag' || mode === 'mention') && active)) return;
     let cancelled = false;
     setSearchState('loading');
     const timer = setTimeout(() => {
@@ -104,7 +121,8 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
 
   const selectPlace = (value: Location | null) => { onLocation(value); setMode(null); };
   const append = (value: string) => {
-    const next = caption.trimEnd() + (caption.trim() ? ' ' : '') + value + ' ';
+    const base = caption.trimEnd();
+    const next = (symbolInserted && base.endsWith(value[0]) ? base.slice(0, -1) : base + (base ? ' ' : '')) + value + ' ';
     const issue = characterCount(next) > CAPTION_LIMIT ? 'Use up to 2,000 characters' : null;
     if (issue) {
       setInsertionError(issue);
@@ -115,6 +133,11 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
     onCaption(next);
     setMode(null);
   };
+  const editDescription = (value: string) => {
+    setInsertionError(null);
+    onCaption(limitTextEdit(caption, value, CAPTION_LIMIT));
+  };
+  const quickPlaces = nearby.length ? nearby : popular;
   const locationRows = !query.trim() && nearby.length ? nearby : places;
 
   return (
@@ -129,7 +152,7 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
         </Pressable>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
-        <View style={styles.mediaRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mediaRow}>
           <Pressable accessibilityRole={editableCover ? 'button' : undefined} accessibilityLabel={editableCover ? 'Choose cover' : 'Cover'}
             style={styles.cover} disabled={!editableCover || busy} onPress={onCover}>
             <EditorSlidePreview uri={cover} video={video} />
@@ -137,22 +160,32 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
           </Pressable>
           {canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add media" style={styles.add}
             disabled={busy} onPress={onAdd}><Ionicons name="add" size={34} color="#141414" /></Pressable> : null}
-        </View>
-        <TextInput accessibilityLabel="Post description" value={caption} onChangeText={(value) => {
-            setInsertionError(null);
-            onCaption(limitTextEdit(caption, value, CAPTION_LIMIT));
-          }}
-          placeholder="Write a description…" placeholderTextColor="#636363"
-          multiline style={styles.description} editable={!busy} />
+          {draft.mediaItems.slice(1).map((item, index) => (
+            <View key={`${index}:${item.uri}`} style={styles.cover}>
+              <EditorSlidePreview uri={item.coverUri ?? (item.type === 'image' ? item.uri : undefined)}
+                video={item.type === 'video'} label={`Slide ${index + 2}`} />
+            </View>
+          ))}
+        </ScrollView>
+        <TextInput accessibilityLabel="Post title" value={draft.title}
+          onChangeText={(value) => onDetails({ title: limitTextEdit(draft.title, value.replace(/[\r\n]/g, ' '), 100) })}
+          placeholder="Add a catchy title" placeholderTextColor="#828282" style={styles.titleInput} editable={!busy} />
+        <TextInput accessibilityLabel="Post description" value={caption} onChangeText={editDescription}
+          placeholder="Writing a long description can help get 3x more views on average." placeholderTextColor="#828282"
+          multiline style={[styles.description, { minHeight: height * 0.20 }]} editable={!busy} />
         <View style={styles.tools}>
           <Pressable accessibilityRole="button" accessibilityLabel="Find hashtags" disabled={busy} style={styles.smallTool}
             onPress={() => show('hashtag')}><Text style={styles.symbol}>#</Text></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Mention someone" disabled={busy} style={styles.smallTool}
             onPress={() => show('mention')}><Text style={styles.symbol}>@</Text></Pressable>
+          <View style={styles.grow} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Expand description" disabled={busy} style={styles.smallTool}
+            onPress={() => show('expand')}><Ionicons name="expand-outline" size={20} color="#171717" /></Pressable>
         </View>
+        <ComposerRow icon="megaphone-outline" label="Content disclosure and ads" disabled={busy} onPress={() => show('disclosure')} />
         <View style={styles.locationRow}>
           <View style={styles.grow}>
-            <ComposerRow icon="location-outline" label={location?.name ?? 'Add location'} disabled={busy} onPress={() => show('location')} />
+            <ComposerRow icon="location-outline" label={location ? `Location · ${location.name}` : 'Location'} info disabled={busy} onPress={() => show('location')} />
           </View>
           {location ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Remove location" disabled={busy}
@@ -161,16 +194,17 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
             </Pressable>
           ) : null}
         </View>
-        {nearby.length ? (
+        {quickPlaces.length ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.tools}>
-            {nearby.slice(0, 6).map((place) => (
-              <Pressable key={place.id} accessibilityRole="button" disabled={busy} style={styles.chip} onPress={() => selectPlace(place)}>
-                <Text style={styles.label}>{place.name}</Text>
+            {quickPlaces.slice(0, 6).map((place) => (
+              <Pressable key={place.id} accessibilityRole="button" disabled={busy} style={[styles.chip, location?.id === place.id && styles.previewChipOn]} accessibilityState={{ selected: location?.id === place.id }} onPress={() => selectPlace(location?.id === place.id ? null : place)}>
+                <Text style={[styles.label, location?.id === place.id && styles.previewChipLabelOn]}>{place.name}</Text>
               </Pressable>
             ))}
           </ScrollView>
         ) : null}
-        <ComposerRow icon="globe-outline" label={`${choices.find(({ value }) => value === audience)?.label ?? 'Choose who'} can view this post`}
+        <ComposerRow icon="add-circle-outline" label="Add link" hint={draft.linkUrl ?? 'Products and more'} disabled={busy} onPress={() => show('link')} />
+        <ComposerRow icon={audience === 'EVERYONE' ? 'globe-outline' : 'lock-closed-outline'} label={`${choices.find(({ value }) => value === audience)?.label ?? 'Choose who'} can view this post`}
           disabled={busy} onPress={() => show('audience')} />
         {audience === 'SUBSCRIBERS' && privacy && onPrivacy ? (
           <View style={styles.previewCard}>
@@ -190,34 +224,71 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
             </View>
           </View>
         ) : null}
-        {privacy && onPrivacy ? (
-          <View style={styles.previewCard}>
-            <Text style={styles.previewTitle}>Video privacy</Text>
-            <Pressable accessibilityRole="switch" accessibilityState={{ checked: privacy.allowComments }} disabled={busy}
-              style={styles.previewRow} onPress={() => onPrivacy({ allowComments: !privacy.allowComments })}>
-              <Text style={[styles.label, styles.grow]}>Allow comments</Text>
-              <Text style={styles.previewState}>{privacy.allowComments ? 'On' : 'Off'}</Text>
-            </Pressable>
-            <Pressable accessibilityRole="switch" accessibilityState={{ checked: privacy.allowReuse }} disabled={busy}
-              style={styles.previewRow} onPress={() => onPrivacy({ allowReuse: !privacy.allowReuse })}>
-              <Text style={[styles.label, styles.grow]}>Allow reuse of content</Text>
-              <Text style={styles.previewState}>{privacy.allowReuse ? 'On' : 'Off'}</Text>
-            </Pressable>
-            <Pressable accessibilityRole="switch" accessibilityState={{ checked: privacy.aiGenerated }} disabled={busy}
-              style={styles.previewRow} onPress={() => onPrivacy({ aiGenerated: !privacy.aiGenerated })}>
-              <Text style={[styles.label, styles.grow]}>AI-generated content</Text>
-              <Text style={styles.previewState}>{privacy.aiGenerated ? 'On' : 'Off'}</Text>
-            </Pressable>
-          </View>
-        ) : null}
+        <SwitchRow label="Allow comments" icon="chatbubble-outline" value={draft.allowComments} disabled={busy}
+          onChange={(allowComments) => onPrivacy?.({ allowComments })} />
+        <SwitchRow label="Allow reuse of content" icon="albums-outline" value={draft.allowReuse} disabled={busy}
+          subtitle="Duet, Stitch, stickers, and add to Story" onChange={(allowReuse) => onPrivacy?.({ allowReuse })} />
+        <ComposerRow icon="settings-outline" label="More options" disabled={busy} onPress={() => show('more')} />
+        <View style={styles.locationRow}>
+          <View style={styles.grow}><ComposerRow icon="arrow-redo-outline" label="Share to" disabled={busy} onPress={() => show('share')} /></View>
+          {draft.shareTo ? <Pressable accessibilityRole="button" accessibilityLabel="Clear sharing target" disabled={busy}
+            style={styles.chip} onPress={() => onDetails({ shareTo: null })}>
+            <Text style={styles.hint}>{SHARE_LABEL[draft.shareTo]} ×</Text>
+          </Pressable> : null}
+        </View>
       </ScrollView>
       {invalidCaption || insertionError || error ? <Text accessibilityRole="alert" style={styles.error}>{invalidCaption || insertionError || error}</Text> : null}
       {progress ? <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(progress.value) }}
         style={styles.progress}><ActivityIndicator color={EDITOR_PINK} /><Text style={styles.label}>{progress.label} {Math.round(progress.value)}%</Text></View> : null}
       <View style={styles.dock}>
-        <Pressable accessibilityRole="button" disabled={busy} style={styles.draft} onPress={onDraft}><Text style={styles.title}>Drafts</Text></Pressable>
-        <Pressable accessibilityRole="button" disabled={busy || !!invalidCaption} style={[styles.post, invalidCaption ? { opacity: 0.5 } : null]} onPress={onPost}><Text style={styles.postLabel}>{error ? 'Retry post' : 'Post'}</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={busy} style={styles.draft} onPress={onDraft}><Ionicons name="archive-outline" size={20} color="#171717" /><Text style={styles.title}>Drafts</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={busy || !!invalidCaption} style={[styles.post, invalidCaption ? { opacity: 0.5 } : null]} onPress={onPost}><Ionicons name="arrow-up-circle" size={21} color="#fff" /><Text style={styles.postLabel}>{error ? 'Retry post' : 'Post'}</Text></Pressable>
       </View>
+      {mode === 'expand' ? (
+        <View style={[styles.page, styles.overlay, { paddingTop: top, paddingBottom: bottom }]}>
+          <View style={styles.header}><Text style={styles.title}>Description</Text>
+            <Pressable accessibilityRole="button" style={styles.textButton} onPress={() => setMode(null)}><Text style={styles.title}>Done</Text></Pressable>
+          </View>
+          <TextInput accessibilityLabel="Full description" value={caption} autoFocus multiline
+            onChangeText={editDescription} style={[styles.description, styles.grow, styles.body]} />
+        </View>
+      ) : null}
+      {mode === 'disclosure' || mode === 'more' || mode === 'share' || mode === 'link' ? (
+        <EditorWhiteSheet title={{ disclosure: 'Content disclosure and ads', more: 'More options', share: 'Share to', link: 'Add link' }[mode]}
+          close={() => setMode(null)}>
+          {mode === 'disclosure' ? <>
+            <SwitchRow label="Your brand" value={draft.contentDisclosure.ownBrand}
+              onChange={(value) => onPrivacy?.({ contentDisclosure: value ? 'own_brand' : 'none' })} />
+            <SwitchRow label="Branded content" value={draft.contentDisclosure.brandedContent}
+              onChange={(value) => onPrivacy?.({ contentDisclosure: value ? 'third_party' : 'none' })} />
+            <SwitchRow label="AI-generated content" value={draft.contentDisclosure.aiGenerated}
+              onChange={(aiGenerated) => onPrivacy?.({ aiGenerated })} />
+          </> : null}
+          {mode === 'more' ? <>
+            <SwitchRow label="Save to device" value={draft.moreOptions.saveToDevice}
+              onChange={(saveToDevice) => onDetails({ moreOptions: { ...draft.moreOptions, saveToDevice } })} />
+            <SwitchRow label="Allow high-quality uploads" value={draft.moreOptions.highQualityUpload}
+              onChange={(highQualityUpload) => onDetails({ moreOptions: { ...draft.moreOptions, highQualityUpload } })} />
+          </> : null}
+          {mode === 'share' ? (Object.keys(SHARE_LABEL) as ShareTarget[]).map((target) => (
+            <ComposerRow key={target} icon={draft.shareTo === target ? 'checkmark-circle' : 'radio-button-off'} label={SHARE_LABEL[target]}
+              onPress={() => { onDetails({ shareTo: draft.shareTo === target ? null : target }); setMode(null); }} />
+          )) : null}
+          {mode === 'link' ? <>
+            <TextInput accessibilityLabel="Link URL" placeholder="https://example.com" keyboardType="url"
+              autoCapitalize="none" autoCorrect={false} maxLength={2048} style={styles.search} value={query}
+              onChangeText={(value) => { setQuery(value); setLinkError(''); }} />
+            {linkError ? <Text accessibilityRole="alert" style={styles.error}>{linkError}</Text> : null}
+            <ComposerRow icon="checkmark-outline" label="Save link" onPress={() => {
+              const linkUrl = parsePostLink(query);
+              if (!linkUrl) { setLinkError('Enter a valid HTTP or HTTPS link.'); return; }
+              onDetails({ linkUrl }); setMode(null);
+            }} />
+            {draft.linkUrl ? <ComposerRow icon="close-circle-outline" label="Remove link"
+              onPress={() => { onDetails({ linkUrl: null }); setMode(null); }} /> : null}
+          </> : null}
+        </EditorWhiteSheet>
+      ) : null}
       {mode === 'audience' ? (
         <EditorWhiteSheet title="Who can view this post" close={() => setMode(null)}>
           {choices.map(({ value, label }) => (
@@ -231,7 +302,7 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
         </EditorWhiteSheet>
       ) : null}
       {mode === 'location' ? (
-        <View style={[styles.page, { paddingTop: top, paddingBottom: bottom }]}>
+        <View style={[styles.page, styles.overlay, { paddingTop: top, paddingBottom: bottom }]}>
           <View style={styles.header}>
             <Pressable accessibilityRole="button" accessibilityLabel="Close location" onPress={() => setMode(null)} style={styles.icon}>
               <Ionicons name="close" size={26} color="#171717" />
@@ -282,11 +353,23 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
   );
 }
 
-function ComposerRow({ icon, label, onPress, disabled }: { icon: Icon; label: string; onPress: () => void; disabled?: boolean }) {
+function SwitchRow({ icon, label, subtitle, value, onChange, disabled }: {
+  icon?: Icon; label: string; subtitle?: string; value: boolean; onChange: (value: boolean) => void; disabled?: boolean;
+}) {
+  return <View style={styles.row}>
+    {icon ? <Ionicons name={icon} size={21} color="#171717" /> : null}
+    <View style={styles.grow}><Text style={styles.label}>{label}</Text>
+      {subtitle ? <Text style={styles.hint}>{subtitle}</Text> : null}</View>
+    <Switch accessibilityLabel={label} value={value} disabled={disabled} onValueChange={onChange} />
+  </View>;
+}
+
+function ComposerRow({ icon, label, onPress, disabled, hint, info }: { icon: Icon; label: string; hint?: string; info?: boolean; onPress: () => void; disabled?: boolean }) {
   return (
     <Pressable accessibilityRole="button" style={styles.row} disabled={disabled} onPress={onPress}>
       <Ionicons name={icon} size={21} color="#171717" />
-      <Text style={[styles.label, styles.grow]}>{label}</Text>
+      <Text style={[styles.label, styles.grow]}>{label}{info ? <Text style={styles.hint}> ⓘ</Text> : null}</Text>
+      {hint ? <Text numberOfLines={1} style={[styles.hint, styles.rowHint]}>{hint}</Text> : null}
       <Ionicons name="chevron-forward" size={20} color="#6b6b6b" />
     </Pressable>
   );
@@ -296,8 +379,6 @@ const styles = StyleSheet.create({
   page: { ...StyleSheet.absoluteFillObject, zIndex: 9, backgroundColor: '#fff' },
   previewCard: { backgroundColor: '#F7F7F7', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12, gap: 8, marginTop: 12 },
   previewTitle: { color: '#171717', fontSize: 16, fontWeight: '800' },
-  previewRow: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  previewState: { color: '#6b6b6b', fontSize: 14, fontWeight: '700' },
   previewChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   previewChip: { minWidth: 54, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: '#fff', alignItems: 'center' },
   previewChipOn: { backgroundColor: EDITOR_PINK },
@@ -311,7 +392,10 @@ const styles = StyleSheet.create({
   cover: { backgroundColor: '#252525', width: 100, height: 100, borderRadius: 12, overflow: 'hidden', justifyContent: 'center', alignItems: 'center' },
   coverLabel: { position: 'absolute', left: 6, top: 5, color: '#fff', fontWeight: '800', textShadowColor: '#222', textShadowRadius: 4 },
   add: { backgroundColor: '#f2f2f2', width: 100, height: 100, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  description: { minHeight: 152, color: '#171717', paddingVertical: 10, fontSize: 16, textAlignVertical: 'top' },
+  overlay: { zIndex: 10 },
+  titleInput: { minHeight: 48, color: '#171717', fontWeight: '700', fontSize: 17, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#ddd' },
+  rowHint: { maxWidth: '45%' },
+  description: { color: '#171717', paddingVertical: 10, fontSize: 16, textAlignVertical: 'top' },
   tools: { flexDirection: 'row', gap: 8, paddingBottom: 8 },
   smallTool: { backgroundColor: '#f3f3f3', minHeight: 40, minWidth: 40, borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
   symbol: { fontSize: 22, fontWeight: '700', color: '#171717' },
@@ -325,8 +409,8 @@ const styles = StyleSheet.create({
   place: { minHeight: 68, paddingVertical: 10, gap: 4 },
   search: { minHeight: 44, borderRadius: 10, backgroundColor: '#f3f3f3', padding: 10, color: '#171717' },
   dock: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingVertical: 10 },
-  draft: { flex: 1, minHeight: 49, borderRadius: 30, backgroundColor: '#f1f1f1', alignItems: 'center', justifyContent: 'center' },
-  post: { flex: 1, minHeight: 49, borderRadius: 30, backgroundColor: EDITOR_PINK, alignItems: 'center', justifyContent: 'center' },
+  draft: { flex: 1, flexDirection: 'row', gap: 6, minHeight: 49, borderRadius: 30, backgroundColor: '#F1F1F2', alignItems: 'center', justifyContent: 'center' },
+  post: { flex: 1, flexDirection: 'row', gap: 6, minHeight: 49, borderRadius: 30, backgroundColor: '#FE2C55', alignItems: 'center', justifyContent: 'center' },
   postLabel: { fontWeight: '800', fontSize: 17, color: '#fff' },
   error: { color: '#a12138', paddingHorizontal: 16, paddingVertical: 6 },
   progress: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, alignItems: 'center' },

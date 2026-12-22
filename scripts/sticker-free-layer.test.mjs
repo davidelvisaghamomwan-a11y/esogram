@@ -38,7 +38,7 @@ test('all items share one free layer: drag, pinch, twist and drag-delete', () =>
   assert.match(draggable, /const pinchGesture = Gesture\.Pinch\(\)/, 'pinch out to enlarge and pinch in to shrink');
   assert.match(draggable, /const minFactor = MIN_OVERLAY_SCALE \/ baseScale;[\s\S]*?const maxFactor = MAX_OVERLAY_SCALE \/ baseScale;[\s\S]*?pinch\.value = Math\.min\(maxFactor, Math\.max\(minFactor, event\.scale\)\)/, 'min and max size limits');
   assert.match(draggable, /const rotation = Gesture\.Rotation\(\)/, 'two-finger twist rotates');
-  assert.match(draggable, /runOnJS\(finish\)\(dx\.value, dy\.value, pinch\.value, twist\.value, dropX\.value, dropY\.value, !success\)/, 'commit and delete use the shared transform');
+  assert.match(draggable, /runOnJS\(finish\)\(dx\.value, dy\.value, pinch\.value, twist\.value, dropX\.value, dropY\.value, !gestureSucceeded\.value, panSucceeded\.value\)/, 'commit and delete use the shared transform');
   assert.ok(!draggable.includes("kind === 'text'") && !draggable.includes("kind === 'sticker'"), 'no type is excluded from the shared layer');
 });
 

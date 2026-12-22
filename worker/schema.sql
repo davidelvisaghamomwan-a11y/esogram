@@ -103,6 +103,8 @@ CREATE TABLE IF NOT EXISTS posts (
   -- 'ready' once R2 holds the object; the row is only inserted after that check.
   upload_status TEXT NOT NULL DEFAULT 'ready',
   caption TEXT,
+  title TEXT,
+  link_url TEXT,
   location_id TEXT,
   tags TEXT,
   audio_track_id TEXT,

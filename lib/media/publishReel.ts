@@ -11,6 +11,9 @@ export async function publishVideoReel(input: {
   media: CreateMedia;
   cover: string | null;
   caption: string;
+  title?: string;
+  linkUrl?: string | null;
+  highQualityUpload?: boolean;
   music: CreateMusic | null;
   videoVolume?: number;
   musicVolume?: number;
@@ -55,7 +58,7 @@ export async function publishVideoReel(input: {
   if (picked.kind !== 'video') throw new Error('Choose a video for this reel.');
   if (input.signal.aborted) throw new Error('cancelled');
   input.onProgress(10, 'Preparing video');
-  const quality = input.media.editedExport ? 'original' : DEFAULT_QUALITY;
+  const quality = input.media.editedExport || input.highQualityUpload ? 'original' : DEFAULT_QUALITY;
   const optimized = await optimizeMedia(picked, quality, {
     signal: input.signal,
     onProgress: (stage, value) => input.onProgress(Math.round(10 + (stage === 'compressing' ? value * 16 : stage === 'thumbnails' ? 16 + value * 9 : stage === 'done' ? 25 : 0)), 'Preparing video'),
@@ -166,6 +169,8 @@ export async function publishVideoReel(input: {
     lowKey,
     mediaMetadata: optimized.metadata,
     caption: input.caption,
+    title: input.title,
+    linkUrl: input.linkUrl,
     locationId: input.locationId,
     taggedUsers: input.taggedUsers,
     audience: input.audience,

@@ -15,6 +15,7 @@ import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Linking,
   Image,
   Pressable,
   ScrollView,
@@ -451,6 +452,11 @@ export default function PostDetailScreen() {
             caption={`${author.username} ${post.caption}`}
             style={[styles.caption, { color: theme.text }]}
           />
+          {cachedVideo?.linkUrl && /^https?:\/\//i.test(cachedVideo.linkUrl) ? (
+            <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(cachedVideo.linkUrl!).catch(() => Alert.alert('Could not open link'))}>
+              <Text numberOfLines={1} style={{ color: theme.accent }}>{cachedVideo.linkUrl}</Text>
+            </Pressable>
+          ) : null}
           <Pressable onPress={() => setCommentsOpen(true)} accessibilityRole="button">
             <Text style={[styles.comments, { color: theme.textMuted }]}>
               {commentCount === 0 ? 'Add a comment…' : `View all ${commentCount} comments`}

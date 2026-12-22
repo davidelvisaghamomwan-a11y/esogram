@@ -4,14 +4,14 @@ import { DatabaseSync } from 'node:sqlite';
 
 // Run the real Worker handlers against an in-memory D1 database.
 const workerSource = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
-let source = `const AI_CHARACTER_SCHEMA = [];\nconst characterCount = (value) => Array.from(String(value)).length;\nconst COMMENT_LIMIT = 2200;\nconst captionIssue = () => null;\n` + workerSource.replace(/^import .*?;\n/gm, '');
+let source = `const AI_CHARACTER_SCHEMA = [];\nconst characterCount = (value) => Array.from(String(value)).length;\nconst COMMENT_LIMIT = 2200;\nconst hashtagPattern = /#[a-z]+/g;\nconst mentionsIn = () => [];\nconst captionIssue = () => null;\n` + workerSource.replace(/^import .*?;\n/gm, '');
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
 source = source.slice(0, start)
   + `async function currentUser(request, env) {\n  const id = request.headers.get('x-test-user');\n  return id ? env.__db.prepare('SELECT * FROM users WHERE id = ?').get(id) ?? null : null;\n}\n`
   + source.slice(end, source.indexOf('const ROUTES'))
-  + '\nexport { postPayload, getUserPosts, listComments, addComment, reusePost, updatePostPrivacy, mutualFriends };\n';
+  + '\nexport { createPost, postPayload, getUserPosts, listComments, addComment, reusePost, updatePostPrivacy, mutualFriends };\n';
 const api = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const db = new DatabaseSync(':memory:');
@@ -50,6 +50,7 @@ db.exec(`
 `);
 const env = {
   __db: db,
+  FILES: { head: async () => true, get: async () => null },
   DB: {
     batch(statements) {
       db.exec('BEGIN');
@@ -123,3 +124,25 @@ const mutual = await (await api.mutualFriends(req('/api/users/creator/mutual', '
   assert.equal(mutual.count, 1);
   assert.deepEqual(mutual.users.map((user) => user.username).sort(), ['friend']);
 console.log('post privacy worker tests passed');
+
+const payload = {
+  image_key: 'post/owner/photo.jpg', title: 'A title', caption: 'A title\n\nThe description',
+  link_url: 'https://example.test/product', audience: 'FRIENDS',
+  allow_comments: false, allow_reuse: true, content_disclosure: 'own_brand', ai_generated: true,
+};
+const published = await api.createPost(req('/api/posts', 'owner', 'POST', payload), env);
+assert.equal(published.status, 201);
+const publishedPost = await published.json();
+assert.equal(publishedPost.title, payload.title);
+assert.equal(publishedPost.link_url, payload.link_url);
+assert.equal(publishedPost.caption, payload.caption);
+assert.equal(publishedPost.allow_comments, 0);
+assert.equal(publishedPost.allow_reuse, 1);
+assert.equal(publishedPost.content_disclosure, 'own_brand');
+assert.equal(publishedPost.ai_generated, 1);
+await assert.rejects(api.postPayload(req('/api/posts/' + publishedPost.id, 'stranger'), env, publishedPost.id, 'stranger'), { code: 'post_unavailable' });
+for (const link_url of ['javascript:alert(1)', 'https://user:pass@example.test/']) {
+  await assert.rejects(api.createPost(req('/api/posts', 'owner', 'POST', { ...payload, link_url }), env), { code: 'invalid_link' });
+}
+await assert.rejects(api.createPost(req('/api/posts', 'owner', 'POST', { ...payload, title: 'a\nb' }), env), { code: 'invalid_title' });
+console.log('post details publication tests passed');
