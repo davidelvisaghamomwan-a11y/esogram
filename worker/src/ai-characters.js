@@ -503,8 +503,28 @@ async function galleryDlProfilePage(env, username, HttpError = InstagramImportEr
     throw new HttpError(502, 'instagram_search_failed', String(error?.message ?? error).slice(0, 220));
   }
 }
+async function apifyProfilePage(env, username, HttpError = InstagramImportError) {
+  const items = await apifyPosts(env, username, 100);
+  if (!Array.isArray(items) || !items.length) throw new Error('Apify returned no profile media.');
+  const first = items[0] ?? {};
+  const profile = {
+    username,
+    full_name: first.ownerFullName ?? first.fullName ?? first.owner_full_name ?? username,
+    biography: first.ownerBiography ?? first.biography ?? '',
+    profile_pic_url: first.ownerProfilePicUrl ?? first.profilePicUrl ?? first.profile_pic_url ?? null,
+    external_url: first.externalUrl ?? null,
+    followers: Number(first.followersCount ?? first.followers ?? 0),
+    following: Number(first.followsCount ?? first.following ?? 0),
+    is_verified: Boolean(first.ownerIsVerified ?? first.isVerified),
+    is_private: false,
+  };
+  return { profile, posts: items, next: '', mediaItems: items, provider: 'apify' };
+}
 async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError) {
-  if (!env.SERPAPI_API_KEY) return galleryDlProfilePage(env, username, HttpError);
+  if (!env.SERPAPI_API_KEY) {
+    try { return await apifyProfilePage(env, username, HttpError); }
+    catch { return galleryDlProfilePage(env, username, HttpError); }
+  }
   const endpoint = new URL('https://serpapi.com/search.json');
   endpoint.searchParams.set('engine', 'instagram_profile');
   endpoint.searchParams.set('profile_id', username);
@@ -517,13 +537,15 @@ async function serpApiPage(env, username, pageToken, HttpError = InstagramImport
     status = response.status;
     payload = await response.json().catch(() => null);
   } catch {
-    return galleryDlProfilePage(env, username, HttpError);
+    try { return await apifyProfilePage(env, username, HttpError); }
+    catch { return galleryDlProfilePage(env, username, HttpError); }
   }
   const failure = typeof payload?.error === 'string' ? payload.error.trim() : '';
   if (/not found/i.test(failure)) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
   if (status === 401 || status === 402 || status === 403 || status === 429 || status >= 500 ||
       /quota|credit|limit|out of searches|run out of/i.test(failure)) {
-    return galleryDlProfilePage(env, username, HttpError);
+    try { return await apifyProfilePage(env, username, HttpError); }
+    catch { return galleryDlProfilePage(env, username, HttpError); }
   }
   if (!payload || failure || status < 200 || status >= 300) throw new HttpError(502, 'instagram_search_failed', failure || 'Instagram search failed.');
   const profile = payload.profile_results ?? {};
