@@ -521,37 +521,51 @@ async function apifyProfilePage(env, username, HttpError = InstagramImportError)
   return { profile, posts: items, next: '', mediaItems: items, provider: 'apify' };
 }
 async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError) {
-  if (!env.SERPAPI_API_KEY) {
-    try { return await apifyProfilePage(env, username, HttpError); }
-    catch { return galleryDlProfilePage(env, username, HttpError); }
-  }
-  const endpoint = new URL('https://serpapi.com/search.json');
-  endpoint.searchParams.set('engine', 'instagram_profile');
-  endpoint.searchParams.set('profile_id', username);
-  endpoint.searchParams.set('api_key', env.SERPAPI_API_KEY);
-  if (pageToken) endpoint.searchParams.set('next_page_token', pageToken);
-  let status = 0;
-  let payload = null;
-  try {
+  const requestSerpApi = async () => {
+    if (!env.SERPAPI_API_KEY) throw new Error('SerpApi is not configured.');
+    const endpoint = new URL('https://serpapi.com/search.json');
+    endpoint.searchParams.set('engine', 'instagram_profile');
+    endpoint.searchParams.set('profile_id', username);
+    endpoint.searchParams.set('api_key', env.SERPAPI_API_KEY);
+    if (pageToken) endpoint.searchParams.set('next_page_token', pageToken);
     const response = await fetch(endpoint.toString(), { headers: { accept: 'application/json' } });
-    status = response.status;
-    payload = await response.json().catch(() => null);
-  } catch {
-    try { return await apifyProfilePage(env, username, HttpError); }
-    catch { return galleryDlProfilePage(env, username, HttpError); }
+    const payload = await response.json().catch(() => null);
+    const failure = typeof payload?.error === 'string' ? payload.error.trim() : '';
+    if (/not found/i.test(failure)) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
+    if (statusIsProviderUnavailable(response.status, failure)) throw new Error(failure || `SerpApi returned ${response.status}.`);
+    if (!payload || failure || !response.ok) throw new Error(failure || 'SerpApi profile lookup failed.');
+    const profile = payload.profile_results ?? {};
+    if (!profile.username) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
+    if (profile.is_private === true) throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
+    return { profile, posts: Array.isArray(profile.posts) ? profile.posts : [], next: String(payload?.serpapi_pagination?.next_page_token ?? '') || '', provider: 'serpapi' };
+  };
+  const statusIsProviderUnavailable = (status, message = '') =>
+    [401, 402, 403, 429].includes(status) || status >= 500 ||
+    /quota|credit|limit|out of searches|run out of/i.test(message);
+  let serpFailure = null;
+  if (env.SERPAPI_API_KEY) {
+    try { return await requestSerpApi(); }
+    catch (error) {
+      if (error instanceof HttpError && [403, 404].includes(error.status)) throw error;
+      serpFailure = error;
+    }
+  } else {
+    serpFailure = new Error('SerpApi API key is not configured.');
   }
-  const failure = typeof payload?.error === 'string' ? payload.error.trim() : '';
-  if (/not found/i.test(failure)) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
-  if (status === 401 || status === 402 || status === 403 || status === 429 || status >= 500 ||
-      /quota|credit|limit|out of searches|run out of/i.test(failure)) {
-    try { return await apifyProfilePage(env, username, HttpError); }
-    catch { return galleryDlProfilePage(env, username, HttpError); }
+
+  const failures = [`SerpApi: ${String(serpFailure?.message ?? serpFailure).slice(0, 180)}`];
+  try { return await apifyProfilePage(env, username, HttpError); }
+  catch (error) { failures.push(`Apify: ${String(error?.message ?? error).slice(0, 180)}`); }
+  try { return await galleryDlProfilePage(env, username, HttpError); }
+  catch (error) { failures.push(`gallery-dl/Instaloader: ${String(error?.message ?? error).slice(0, 180)}`); }
+
+  // One bounded SerpApi retry after the alternate providers have been tried.
+  // Never loop indefinitely; a later scheduled sync starts a fresh rotation.
+  if (env.SERPAPI_API_KEY) {
+    try { return { ...(await requestSerpApi()), retryAfterFallback: true }; }
+    catch (error) { failures.push(`SerpApi retry: ${String(error?.message ?? error).slice(0, 180)}`); }
   }
-  if (!payload || failure || status < 200 || status >= 300) throw new HttpError(502, 'instagram_search_failed', failure || 'Instagram search failed.');
-  const profile = payload.profile_results ?? {};
-  if (!profile.username) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
-  if (profile.is_private === true) throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
-  return { profile, posts: Array.isArray(profile.posts) ? profile.posts : [], next: String(payload?.serpapi_pagination?.next_page_token ?? '') || '', provider: 'serpapi' };
+  throw new HttpError(502, 'instagram_search_failed', failures.join(' | ').slice(0, 700));
 }
 async function apifyPosts(env, username, resultsLimit = 200) {
   const token = String(env.APIFY_TOKEN ?? '').trim();
