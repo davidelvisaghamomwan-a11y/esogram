@@ -17,7 +17,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import type { EditorClip } from '@/src/types/create';
 
-const MIN_FRAME = 56;
+const MIN_FRAME = 80;
+/** Invisible grab area (dp) around each corner bracket and edge tick. */
+const HANDLE_TOUCH = 48;
 export type PhotoRatio = 'original' | 'freeform' | '3:4' | '9:16' | '1:1' | '4:5';
 const RATIO_VALUES: Record<Exclude<PhotoRatio, 'original' | 'freeform'>, number> = {
   '3:4': 3 / 4,
@@ -185,8 +187,10 @@ export function EditorPhotoCrop({
     frameRef.current = startFrame;
     const coverScale = Math.max(startFrame.w / imageRect.w, startFrame.h / imageRect.h);
     // Saved transform was normalised to the frame size of the editor.
-    const startTx = (transform.x ?? 0) * startFrame.w;
-    const startTy = (transform.y ?? 0) * startFrame.h;
+    const dxC = startFrame.x + startFrame.w / 2 - (imageRect.x + imageRect.w / 2);
+    const dyC = startFrame.y + startFrame.h / 2 - (imageRect.y + imageRect.h / 2);
+    const startTx = dxC + (transform.x ?? 0) * startFrame.w;
+    const startTy = dyC + (transform.y ?? 0) * startFrame.h;
     setTransformNow({ tx: startTx, ty: startTy, scale: Math.max(1, transform.scale ?? 1) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageRect.w, imageRect.h]);
@@ -245,6 +249,42 @@ export function EditorPhotoCrop({
     })
   ).current;
 
+  /* The rect at finger-down. Every move is computed from this rect plus the
+   * total finger travel, so the grabbed point never jumps and grab offset stays. */
+  const gestureStart = useRef<Rect>({ x: 0, y: 0, w: 0, h: 0 });
+
+  /* Drag inside the frame: move the whole frame, size stays the same, picture stays still. */
+  const frameMovePan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        gestureStart.current = frameRef.current;
+      },
+      onPanResponderMove: (_event, gesture) => {
+        const img = imageRectRef.current;
+        const old = gestureStart.current;
+        if (!img.w || !img.h || !old.w || !old.h || stateRef.current.ratio === 'original') return;
+        const next = {
+          x: clamp(old.x + gesture.dx, img.x, img.x + img.w - old.w),
+          y: clamp(old.y + gesture.dy, img.y, img.y + img.h - old.h),
+          w: old.w,
+          h: old.h,
+        };
+        frameRef.current = next;
+        setFrame(next);
+      },
+      onPanResponderRelease: () => {
+        // Picture may settle to stay covering the frame; the frame does not move.
+        springToFill(false, false);
+      },
+      onPanResponderTerminate: () => {
+        springToFill(false, false);
+      },
+    })
+  ).current;
+
   /* Frame resize handles. Ratio modes keep the ratio; Freeform edges move alone. */
   const makeHandlePan = (hx: 'left' | 'right' | 'center', hy: 'top' | 'bottom' | 'center') =>
     PanResponder.create({
@@ -252,15 +292,15 @@ export function EditorPhotoCrop({
       onMoveShouldSetPanResponder: () => true,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
-        frameRef.current = frame;
+        gestureStart.current = frameRef.current;
       },
       onPanResponderMove: (_event, gesture) => {
         const img = imageRectRef.current;
-        const old = frameRef.current;
+        const old = gestureStart.current;
         const mode = stateRef.current.ratio;
-        if (mode === 'original' || !img.w) return;
-        const minW = MIN_FRAME;
-        const minH = MIN_FRAME;
+        if (mode === 'original' || !img.w || !img.h || !old.w || !old.h) return;
+        const minW = Math.min(MIN_FRAME, img.w);
+        const minH = Math.min(MIN_FRAME, img.h);
         if (mode === 'freeform') {
           let left = old.x;
           let topY = old.y;
@@ -275,23 +315,51 @@ export function EditorPhotoCrop({
           setFrame(next);
           return;
         }
-        // Fixed ratio: the corner/edge opposite to the drag stays anchored.
+        // Fixed ratio: the opposite corner or edge stays anchored.
         const aspect = RATIO_VALUES[mode as Exclude<PhotoRatio, 'original' | 'freeform'>];
-        const anchorX = hx === 'right' ? old.x : hx === 'left' ? old.x + old.w : old.x;
-        const anchorY = hy === 'bottom' ? old.y : hy === 'top' ? old.y + old.h : old.y;
+        const minWidth = Math.max(minW, minH * aspect);
+        let maxWidth = Math.min(img.w, img.h * aspect);
+        const growth = (width: number) => width - old.w;
         let width = old.w;
-        if (hx === 'right') width = old.w + gesture.dx;
-        else if (hx === 'left') width = old.w - gesture.dx;
-        else if (hy === 'bottom') width = (old.h + gesture.dy) * aspect;
-        else if (hy === 'top') width = (old.h - gesture.dy) * aspect;
-        width = clamp(width, minW, Math.min(img.w, img.h * aspect));
-        let height = width / aspect;
-        if (height > img.h) { height = img.h; width = height * aspect; }
-        let nextX = hx === 'right' ? anchorX : hx === 'left' ? old.x + old.w - width : old.x + (old.w - width) / 2;
-        let nextY = hy === 'bottom' ? anchorY : hy === 'top' ? old.y + old.h - height : old.y + (old.h - height) / 2;
-        nextX = clamp(nextX, img.x, img.x + img.w - width);
-        nextY = clamp(nextY, img.y, img.y + img.h - height);
-        const next = { x: nextX, y: nextY, w: width, h: height };
+        if (hx === 'right') {
+          width = old.w + gesture.dx;
+          maxWidth = Math.min(maxWidth, img.x + img.w - old.x);
+        } else if (hx === 'left') {
+          width = old.w - gesture.dx;
+          maxWidth = Math.min(maxWidth, old.x + old.w - img.x);
+        } else if (hy === 'bottom') {
+          width = (old.h + gesture.dy) * aspect;
+          const centreX = old.x + old.w / 2;
+          maxWidth = Math.min(maxWidth, 2 * Math.min(centreX - img.x, img.x + img.w - centreX));
+        } else if (hy === 'top') {
+          width = (old.h - gesture.dy) * aspect;
+          const centreX = old.x + old.w / 2;
+          maxWidth = Math.min(maxWidth, 2 * Math.min(centreX - img.x, img.x + img.w - centreX));
+        }
+        if (hx !== 'center' && hy !== 'center') {
+          // Corner: follow the finger on whichever axis moved more.
+          const widthFromY = (hy === 'bottom' ? old.h + gesture.dy : old.h - gesture.dy) * aspect;
+          if (Math.abs(growth(widthFromY)) > Math.abs(growth(width))) width = widthFromY;
+          if (hx === 'left') {
+            const maxByX = old.x + old.w - img.x;
+            const maxByY = hy === 'top' ? (old.y + old.h - img.y) * aspect : (img.y + img.h - old.y) * aspect;
+            maxWidth = Math.min(maxWidth, maxByX, maxByY);
+          } else {
+            const maxByX = img.x + img.w - old.x;
+            const maxByY = hy === 'top' ? (old.y + old.h - img.y) * aspect : (img.y + img.h - old.y) * aspect;
+            maxWidth = Math.min(maxWidth, maxByX, maxByY);
+          }
+        }
+        width = clamp(width, Math.min(minWidth, maxWidth), maxWidth);
+        const height = width / aspect;
+        const nextX = hx === 'right' ? old.x : hx === 'left' ? old.x + old.w - width : old.x + (old.w - width) / 2;
+        const nextY = hy === 'bottom' ? old.y : hy === 'top' ? old.y + old.h - height : old.y + (old.h - height) / 2;
+        const next = {
+          x: clamp(nextX, img.x, img.x + img.w - width),
+          y: clamp(nextY, img.y, img.y + img.h - height),
+          w: width,
+          h: height,
+        };
         frameRef.current = next;
         setFrame(next);
       },
@@ -391,12 +459,14 @@ export function EditorPhotoCrop({
     const mode = ratio;
     const img = imageRectRef.current;
     const f = frameRef.current;
-    const coverScale = Math.max(f.w / img.w, f.h / img.h);
-    const zoom = coverScale * current.current.scale;
+    // The editor centres the picture in the frame, so the saved offset is the
+    // picture shift relative to the frame centre, not the stage origin.
+    const dxC = f.x + f.w / 2 - (img.x + img.w / 2);
+    const dyC = f.y + f.h / 2 - (img.y + img.h / 2);
     const baseTransform: PhotoCropTransform = {
       scale: current.current.scale,
-      x: current.current.tx / f.w,
-      y: current.current.ty / f.h,
+      x: (current.current.tx - dxC) / f.w,
+      y: (current.current.ty - dyC) / f.h,
       rotation,
       flipX,
       angle,
@@ -414,6 +484,7 @@ export function EditorPhotoCrop({
     // straighten angle are applied by the editor preview and the photo capture.
     const cx = img.x + img.w / 2;
     const cy = img.y + img.h / 2;
+    const zoom = Math.max(0.0001, current.current.scale);
     const toSource = (stageX: number, stageY: number) => {
       const u = 0.5 + (stageX - cx - current.current.tx) / (img.w * zoom);
       const v = 0.5 + (stageY - cy - current.current.ty) / (img.h * zoom);
@@ -444,7 +515,7 @@ export function EditorPhotoCrop({
   }
 
   const editableFrame = ratio !== 'original' && frame.w > 0;
-  const handleTouch = 40;
+  const handleTouch = HANDLE_TOUCH;
   const corner = 24;
   const tick = 18;
   const angleBoost = angle ? 1 / Math.max(0.2, Math.cos((Math.abs(angle) * Math.PI) / 180)) : 1;
@@ -531,6 +602,7 @@ export function EditorPhotoCrop({
                 <View pointerEvents="none" style={[styles.tick, styles.tickRight]} />
                 {editableFrame ? (
                   <>
+                    <View {...frameMovePan.panHandlers} style={StyleSheet.absoluteFill} accessibilityLabel="Move crop frame" />
                     <View {...handlePans.tl.panHandlers} style={[styles.touch, { left: -handleTouch / 2, top: -handleTouch / 2, width: handleTouch, height: handleTouch }]} accessibilityLabel="Top left frame handle" />
                     <View {...handlePans.tr.panHandlers} style={[styles.touch, { right: -handleTouch / 2, top: -handleTouch / 2, width: handleTouch, height: handleTouch }]} accessibilityLabel="Top right frame handle" />
                     <View {...handlePans.bl.panHandlers} style={[styles.touch, { left: -handleTouch / 2, bottom: -handleTouch / 2, width: handleTouch, height: handleTouch }]} accessibilityLabel="Bottom left frame handle" />
