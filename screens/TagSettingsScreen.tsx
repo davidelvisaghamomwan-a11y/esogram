@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { TagRadioRow } from '@/components/TagRadioRow';
 import { TagToggleRow } from '@/components/TagToggleRow';
@@ -127,6 +128,6 @@ const styles = StyleSheet.create({
   info: { marginTop: 16, borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, padding: 12 },
   infoText: { fontSize: 14 },
   retry: { minHeight: 48, justifyContent: 'center' },
-  bold: { fontFamily: 'Poppins-Bold', fontWeight: 'normal' },
-  regular: { fontFamily: 'Inter-Regular' },
+  bold: { fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
+  regular: { fontFamily: fonts2026.body },
 });

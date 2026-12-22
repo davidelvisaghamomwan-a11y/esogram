@@ -9,10 +9,10 @@
  * Bold faces. DM Sans ExtraBold stays only on the Esogram brand wordmark.
  */
 import type { TextStyle } from 'react-native';
-import { fonts2026 } from '@/src/theme/fonts2026';
+import { DEFAULT_UI_FONT_FAMILY, fonts2026 } from '@/src/theme/fonts2026';
 
 /** Shared app-wide family for both light and dark themes. */
-export const FONT_FAMILY = fonts2026.body;
+export const FONT_FAMILY = DEFAULT_UI_FONT_FAMILY;
 
 /** Weights, named so a screen never writes a number. */
 export const WEIGHT = {

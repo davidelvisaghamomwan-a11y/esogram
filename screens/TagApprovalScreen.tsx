@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { TagApprovalButtons } from '@/components/TagApprovalButtons';
@@ -142,6 +143,6 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 18, fontWeight: '700' },
   body: { fontSize: 15 },
   preview: { width: '100%', aspectRatio: 1.3, borderRadius: 12 },
-  bold: { fontFamily: 'Poppins-Bold', fontWeight: 'normal' },
-  regular: { fontFamily: 'Inter-Regular' },
+  bold: { fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
+  regular: { fontFamily: fonts2026.body },
 });

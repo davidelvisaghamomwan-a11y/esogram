@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { PendingTagCard } from '@/components/PendingTagCard';
 import { TagApprovalButtons } from '@/components/TagApprovalButtons';
@@ -47,6 +48,6 @@ const styles = StyleSheet.create({
   list: { padding: 16, paddingBottom: 28 },
   header: { gap: 14, marginBottom: 16 },
   title: { fontSize: 22, fontWeight: '700' },
-  font: { fontFamily: 'Poppins-Bold', fontWeight: 'normal' },
+  font: { fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
   separator: { height: 12 },
 });

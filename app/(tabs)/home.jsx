@@ -1027,7 +1027,7 @@ const Home = () => {
           accessibilityRole="button"
           accessibilityLabel={`Choose the feed. Now: ${viewName}`}>
           {/* Original Esogram wordmark, styled with the app's registered headline face. */}
-          <Text style={[styles.feedTitle, { color: theme.text, fontFamily: undefined, fontStyle: 'normal', fontSize: 24 }]} numberOfLines={1}>
+          <Text style={[styles.feedTitle, { color: theme.text, fontFamily: fontsLoaded ? fonts2026.sansHeadline : undefined, fontStyle: 'normal', fontSize: 24 }]} numberOfLines={1}>
             {viewName}
           </Text>
           <Image

@@ -2,7 +2,7 @@
  * Shared text styles for Reel text overlays (ReelText preview, ReelEditor,
  * text burn-in). Keeps the five fonts and the Neon glow in one place.
  */
-import { Platform, type TextStyle } from 'react-native';
+import type { TextStyle } from 'react-native';
 import { fonts2026 } from '../src/theme/fonts2026';
 
 export type ReelTextFont = 'classic' | 'modern' | 'neon' | 'typewriter' | 'strong';
@@ -33,8 +33,8 @@ export function reelTextStyle(font: ReelTextFont, color: string, size: number): 
       return {
         color,
         fontSize: size,
-        fontFamily: Platform.select({ ios: 'Georgia', android: 'serif', default: 'serif' }),
-        fontWeight: '400',
+        fontFamily: fonts2026.body,
+        fontWeight: 'normal',
       };
     case 'neon':
       return {

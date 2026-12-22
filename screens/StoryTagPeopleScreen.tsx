@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { FlatList, SafeAreaView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SuggestedPeopleForStory } from '@/components/SuggestedPeopleForStory';
 import { fetchSearchSuggestions, searchAll, type SearchUser } from '@/lib/api';
@@ -77,7 +78,7 @@ export function StoryTagPeopleScreen({ searchPeople = findPeople, checkMention =
 }
 const styles = StyleSheet.create({
   screen: { flex: 1 }, nav: { flexDirection: 'row', alignItems: 'center', minHeight: 54 }, navSide: { minWidth: 70, paddingHorizontal: 14, minHeight: 48, justifyContent: 'center' },
-  back: { fontSize: 36 }, title: { flex: 1, textAlign: 'center', fontSize: 22, fontFamily: 'Poppins-Bold' }, done: { fontSize: 16, fontFamily: 'Poppins-Bold', textAlign: 'right' },
-  content: { paddingHorizontal: 16, paddingBottom: 20 }, header: { gap: 12, paddingTop: 12 }, section: { fontFamily: 'Inter-Regular', fontSize: 14 }, hint: { fontFamily: 'Inter-Regular', fontSize: 15, textAlign: 'center' }, search: { flexDirection: 'row', alignItems: 'center', borderRadius: 10, paddingHorizontal: 12 }, searchIcon: { fontSize: 25 }, input: { flex: 1, paddingHorizontal: 10, minHeight: 48, fontFamily: 'Inter-Regular', fontSize: 15 },
-  footer: { margin: 16, borderRadius: 10, padding: 14 }, footerText: { textAlign: 'center', fontFamily: 'Inter-Regular', fontSize: 15 },
+  back: { fontSize: 36 }, title: { flex: 1, textAlign: 'center', fontSize: 22, fontFamily: fonts2026.sansBold }, done: { fontSize: 16, fontFamily: fonts2026.sansBold, textAlign: 'right' },
+  content: { paddingHorizontal: 16, paddingBottom: 20 }, header: { gap: 12, paddingTop: 12 }, section: { fontFamily: fonts2026.body, fontSize: 14 }, hint: { fontFamily: fonts2026.body, fontSize: 15, textAlign: 'center' }, search: { flexDirection: 'row', alignItems: 'center', borderRadius: 10, paddingHorizontal: 12 }, searchIcon: { fontSize: 25 }, input: { flex: 1, paddingHorizontal: 10, minHeight: 48, fontFamily: fonts2026.body, fontSize: 15 },
+  footer: { margin: 16, borderRadius: 10, padding: 14 }, footerText: { textAlign: 'center', fontFamily: fonts2026.body, fontSize: 15 },
 });

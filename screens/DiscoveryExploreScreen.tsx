@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Keyboard, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -153,8 +154,8 @@ const styles = StyleSheet.create({
   header: { minHeight: 56, flexDirection: 'row', alignItems: 'center' },
   back: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, textAlign: 'center', fontSize: 24, fontWeight: '700' },
-  bold: { fontFamily: 'Poppins_700Bold', fontWeight: 'normal' },
-  regular: { fontFamily: 'Inter_400Regular' },
+  bold: { fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
+  regular: { fontFamily: fonts2026.body },
   search: { flexDirection: 'row', alignItems: 'center', borderRadius: 16, marginHorizontal: 16, marginBottom: 16, minHeight: 48, paddingLeft: 12, gap: 8 },
   input: { flex: 1, minWidth: 0, minHeight: 48, fontSize: 16, paddingVertical: 0 },
   cancel: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12 },

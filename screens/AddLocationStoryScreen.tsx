@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import * as LocationService from 'expo-location';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
@@ -78,6 +79,6 @@ export function AddLocationStoryScreen({ sessionId }: { sessionId: string }) {
   </SafeAreaView>;
 }
 const styles = StyleSheet.create({
-  screen: { flex: 1 }, header: { flexDirection: 'row', alignItems: 'center', minHeight: 56 }, headerSide: { width: 70, alignItems: 'center', justifyContent: 'center' }, title: { flex: 1, textAlign: 'center', fontSize: 24 }, done: { fontSize: 16 }, bold: { fontFamily: 'Poppins_700Bold' }, regular: { fontFamily: 'Inter_400Regular' },
+  screen: { flex: 1 }, header: { flexDirection: 'row', alignItems: 'center', minHeight: 56 }, headerSide: { width: 70, alignItems: 'center', justifyContent: 'center' }, title: { flex: 1, textAlign: 'center', fontSize: 24 }, done: { fontSize: 16 }, bold: { fontFamily: fonts2026.sansBold }, regular: { fontFamily: fonts2026.body },
   search: { marginHorizontal: 16, marginVertical: 12, borderRadius: 16, minHeight: 50, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }, input: { flex: 1, fontSize: 16, paddingVertical: 10 }, section: { fontSize: 16, marginHorizontal: 20, marginTop: 14, marginBottom: 8 }, sectionRow: { flexDirection: 'row', alignItems: 'center' }, variants: { flexDirection: 'row', gap: 5, marginHorizontal: 12 }, variant: { flex: 1, borderWidth: 2, borderRadius: 10, height: 78, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
 });

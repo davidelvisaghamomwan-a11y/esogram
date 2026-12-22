@@ -1,4 +1,5 @@
 import { useFocusEffect } from 'expo-router';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { useCallback, useState } from 'react';
 import { FlatList, SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { HashtagFollowButton } from '@/components/HashtagFollowButton';
@@ -35,4 +36,4 @@ export function FollowedHashtagsScreen() {
     <Sheet visible={Boolean(selected)} onClose={() => setSelected(null)} title={`#${selected?.name ?? ''}`}><ListRow title="Unfollow" onPress={() => void update('follow')} /><ListRow title={selected?.isMuted ? 'Unmute' : 'Mute'} onPress={() => void update('mute')} /><ListRow title="Cancel" onPress={() => setSelected(null)} /></Sheet>
   </SafeAreaView>;
 }
-const styles = StyleSheet.create({ screen: { flex: 1 }, nav: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, minHeight: 56 }, back: { fontSize: 36 }, title: { fontFamily: 'Poppins-Bold', fontSize: 22 }, row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, info: { flex: 1 }, name: { fontFamily: 'Poppins-Bold', fontSize: 18 } });
+const styles = StyleSheet.create({ screen: { flex: 1 }, nav: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, minHeight: 56 }, back: { fontSize: 36 }, title: { fontFamily: fonts2026.sansBold, fontSize: 22 }, row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, info: { flex: 1 }, name: { fontFamily: fonts2026.sansBold, fontSize: 18 } });

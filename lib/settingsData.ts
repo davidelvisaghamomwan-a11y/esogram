@@ -604,6 +604,7 @@ export const ABOUT_LINKS = [
   { key: 'privacy', title: 'Privacy Policy', path: '/privacy-policy' },
   { key: 'terms', title: 'Terms of Use', path: '/help/terms' },
   { key: 'guidelines', title: 'Community Guidelines', path: '/help/guidelines' },
+  { key: 'licenses', title: 'Licenses', path: '/settings/licenses' },
 ];
 
 export const ACCOUNT_STATUS_CHECKS = [

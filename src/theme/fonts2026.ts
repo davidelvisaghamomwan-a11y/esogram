@@ -27,13 +27,25 @@ export const fontWeights = {
 
 export const fonts2026 = { ...fonts, ...fontWeights } as const;
 
+/** Default family for all app interface text. */
+export const DEFAULT_UI_FONT_FAMILY = fonts.sans;
+
+/** Every family name that resolves to TikTok Sans, including legacy aliases. */
+export const TIKTOK_SANS_FONT_FAMILIES = [
+  fonts.sans, fonts.body,
+  fontWeights.sansMedium, fontWeights.sansSemiBold, fontWeights.sansBold, fontWeights.sansHeadline,
+  'Poppins-Regular', 'Poppins-Medium', 'Poppins-SemiBold', 'Poppins-Bold', 'Poppins_700Bold',
+  'Inter-Regular', 'Inter-Medium', 'Inter-SemiBold', 'Inter-Bold', 'Inter_400Regular',
+  'Roboto', 'Roboto-Medium', 'Roboto-SemiBold', 'Roboto-Bold', 'Roboto-ExtraBold',
+] as const;
+
 const regular = TikTokSans_400Regular;
 const medium = TikTokSans_500Medium;
 const semiBold = TikTokSans_600SemiBold;
 const bold = TikTokSans_700Bold;
 
 /** Legacy names remain registered so older routes never fall back to another font. */
-const legacyFontAliases = {
+export const legacyFontAliases = {
   'Poppins-Regular': regular, 'Poppins-Medium': medium,
   'Poppins-SemiBold': semiBold, 'Poppins-Bold': bold,
   'Inter-Regular': regular, 'Inter-Medium': medium,

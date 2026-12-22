@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -66,7 +67,7 @@ export function HashtagFeedScreen({ hashtagName, load, onBack, onOpenPost }: {
 }
 
 const styles = StyleSheet.create({
-  bold: { fontFamily: 'Poppins_700Bold' },
+  bold: { fontFamily: fonts2026.sansBold },
   screen: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', minHeight: 56 },
   back: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
