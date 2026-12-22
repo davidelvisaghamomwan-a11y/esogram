@@ -10,6 +10,7 @@
  * with its filter, text and stickers and captured as one image.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
 import { ActivityIndicator, Animated, AppState, Easing, Keyboard, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent, type ImageStyle } from 'react-native';
 import { track } from '@/lib/diagnostics';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
@@ -688,6 +689,7 @@ function delay(ms: number) {
 }
 
 export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted, backHandler }: TikTokStyleEditorProps) {
+  useCreateFlowBrightness();
   const colors = useTheme();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
   // Android draws edge to edge and Modal windows ignore resize, so the window

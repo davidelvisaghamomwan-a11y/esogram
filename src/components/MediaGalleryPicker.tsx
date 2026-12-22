@@ -37,6 +37,7 @@ import {
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TOUCH } from '../theme';
+import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
 import type { MediaAsset } from '../types/create';
 
 const WHITE = '#FFFFFF';
@@ -178,6 +179,7 @@ export default function MediaGalleryPicker({
   onChooseFiles,
   validate,
 }: Props) {
+  useCreateFlowBrightness();
   const insets = useSafeAreaInsets();
   const { width: winW } = useWindowDimensions();
   const isWeb = Platform.OS === 'web';

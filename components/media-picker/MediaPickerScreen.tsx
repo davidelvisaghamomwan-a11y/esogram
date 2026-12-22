@@ -27,6 +27,7 @@
  * toggle and the carousel counter.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
 import * as MediaLibrary from 'expo-media-library';
 import { useIsFocused } from '@react-navigation/native';
 import { LimitedGalleryAccess } from '@/src/components/LimitedGalleryAccess';
@@ -108,6 +109,7 @@ function toAsset(asset: MediaLibrary.Asset): PickerAsset {
 }
 
 export function MediaPickerScreen({ kind }: Props) {
+  useCreateFlowBrightness();
   const focused = useIsFocused();
   const config = PICKER_CONFIG[kind];
   const theme = useTheme();

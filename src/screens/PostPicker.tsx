@@ -17,6 +17,7 @@
  * boxes so the design is visible without demo images.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
 import { useIsFocused } from '@react-navigation/native';
@@ -315,6 +316,7 @@ const PhotoTileRow = memo(function PhotoTileRow({
 /* -------------------------------------------------------------------------- */
 
 export default function PostPicker() {
+  useCreateFlowBrightness();
   const focused = useIsFocused();
   const [limited, setLimited] = useState(false);
   const insets = useSafeAreaInsets();

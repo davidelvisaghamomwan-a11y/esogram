@@ -19,6 +19,7 @@
  * the photo inside the box; Next hands the result to the Filters / Edit page.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -130,6 +131,7 @@ function CropCorners() {
 }
 
 export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
+  useCreateFlowBrightness();
   const insets = useSafeAreaInsets();
   const savedCrop = peekPostDraft().cropData;
   const [shape, setShape] = useState<CropShape>(savedCrop?.shape ?? 'original');

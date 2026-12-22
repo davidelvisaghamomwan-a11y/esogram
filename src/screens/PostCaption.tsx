@@ -25,6 +25,7 @@
  * "Your post was shared".
  */
 import { CAPTION_LIMIT, captionIssue, limitTextEdit } from '@/lib/textLimits';
+import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
@@ -64,6 +65,7 @@ const BLUE = '#0095F6';
 const THUMB = '#E5E5E5';
 
 export default function PostCaption() {
+  useCreateFlowBrightness();
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH, gutter, contentMax, tablet, landscape, touchTarget } = useLayout();
   const pageMax = tablet ? Math.min(winW, landscape ? 900 : 760) : contentMax;
