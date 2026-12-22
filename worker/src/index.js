@@ -129,6 +129,9 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_audios_owner ON audios (owner_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS audio_saves (audio_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (audio_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
+  `CREATE TABLE IF NOT EXISTS reposts (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_reposts_user ON reposts (user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_reposts_post ON reposts (post_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS notification_migration_markers (name TEXT PRIMARY KEY, completed_at TEXT NOT NULL)`,
@@ -1375,6 +1378,27 @@ async function mapPosts(request, env, rows, viewerId) {
         ...ids
       )
     : [];
+  const repostRows = ids.length
+    ? await all(
+        env,
+        `SELECT r.post_id, r.user_id, r.created_at, u.username, u.avatar_key
+           FROM reposts r JOIN users u ON u.id = r.user_id
+          WHERE r.post_id IN (${ids.map(() => '?').join(',')})
+          ORDER BY r.created_at DESC`,
+        ...ids
+      )
+    : [];
+  const repostsByPost = new Map();
+  for (const repost of repostRows) {
+    const list = repostsByPost.get(repost.post_id) ?? [];
+    list.push({
+      user_id: repost.user_id,
+      username: repost.username,
+      avatar_url: mediaUrl(request, repost.avatar_key, env) ?? '',
+      created_at: repost.created_at,
+    });
+    repostsByPost.set(repost.post_id, list);
+  }
   const tagsByPost = new Map();
   for (const tag of tagRows) {
     let track = [];
@@ -1508,6 +1532,18 @@ async function mapPosts(request, env, rows, viewerId) {
     view_count: Number(row.view_count ?? 0),
     liked_by_me: Boolean(row.liked_by_me),
     saved_by_me: Boolean(row.saved_by_me),
+    repost_count: (repostsByPost.get(row.id) ?? []).length,
+    reposted_by_me: row.reposter_id
+      ? String(row.reposter_id) === String(viewerId ?? '')
+      : (repostsByPost.get(row.id) ?? []).some((repost) => String(repost.user_id) === String(viewerId ?? '')),
+    reposted_by: row.reposter_id
+      ? {
+          id: row.reposter_id,
+          username: row.reposter_username,
+          avatar_url: mediaUrl(request, row.reposter_avatar_key, env) ?? '',
+          reposted_at: row.reposted_at,
+        }
+      : null,
     comments: Number(row.allow_comments ?? 1) === 0 ? [] : (comments.get(row.id) ?? []),
     // Empty for a single photo; one row per extra slide for a carousel.
     carousel: slidesByPost.get(row.id) ?? [],
@@ -2983,8 +3019,51 @@ async function home(request, env) {
   );
 
   const last = rows[rows.length - 1];
+  const mappedPosts = await mapPosts(request, env, visible, viewer?.id ?? null);
+  // Reposts by the viewer and by accounts they follow join the home feed.
+  let repostedPosts = [];
+  if (viewer?.id) {
+    try {
+      const repostRows = await all(
+        env,
+        `SELECT ${POST_COLUMNS}, r.user_id AS reposter_id, ru.username AS reposter_username,
+                ru.avatar_key AS reposter_avatar_key, r.created_at AS reposted_at
+           FROM reposts r
+           JOIN posts p ON p.id = r.post_id
+           JOIN users u ON u.id = p.user_id
+           JOIN users ru ON ru.id = r.user_id
+          WHERE r.user_id != ?
+            AND r.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
+            AND p.deleted_at IS NULL
+            AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
+            AND ru.deactivated_at IS NULL AND ru.deletion_requested_at IS NULL
+            AND (COALESCE(u.is_private, 0) = 0 OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+            AND ${POST_AUDIENCE_VISIBILITY}
+            AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = r.user_id) OR (b.blocker_id = r.user_id AND b.blocked_id = ?))
+          ORDER BY r.created_at DESC LIMIT 15`,
+        viewer.id, viewer.id, viewer.id,
+        ...audienceParams(viewer.id),
+        viewer.id, viewer.id
+      );
+      const mappedReposts = await mapPosts(request, env, repostRows, viewer.id);
+      repostedPosts = mappedReposts.map((post, index) => ({
+        ...post,
+        reposted_by: {
+          id: repostRows[index].reposter_id,
+          username: repostRows[index].reposter_username,
+          avatar_url: mediaUrl(request, repostRows[index].reposter_avatar_key, env) ?? '',
+          reposted_at: repostRows[index].reposted_at,
+        },
+        reposted_by_me: false,
+      }));
+    } catch { repostedPosts = []; }
+  }
+  const visibleIds = new Set(mappedPosts.map((post) => post.id));
   return json({
-    posts: (await mapPosts(request, env, visible, viewer?.id ?? null)).map((post) => ({ ...post, source:visible.find((row) => row.id === post.id)?.feed_source ?? undefined })),
+    posts: [
+      ...repostedPosts.filter((post) => !visibleIds.has(post.id)),
+      ...mappedPosts.map((post) => ({ ...post, source: visible.find((row) => row.id === post.id)?.feed_source ?? undefined })),
+    ],
     stories: stories.map((story) => ({
       id: story.id,
       user_id: story.user_id,
@@ -3000,6 +3079,114 @@ async function home(request, env) {
       visibility_verified: true,
     })),
     next_cursor: mixed ? mixed.next : rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
+  });
+}
+
+const REPOST_WINDOW_MS = 60_000;
+const REPOST_MAX_PER_WINDOW = 30;
+
+/** POST /api/posts/:id/repost and /api/reels/:id/repost — create a repost. */
+async function repostPost(request, env, params) {
+  const user = await requireUser(request, env);
+  const post = await assertCanViewPost(env, params.id, user.id);
+  const recent = await one(
+    env,
+    'SELECT COUNT(*) AS total FROM reposts WHERE user_id = ? AND created_at > ?',
+    user.id,
+    new Date(Date.now() - REPOST_WINDOW_MS).toISOString()
+  );
+  if (Number(recent?.total ?? 0) >= REPOST_MAX_PER_WINDOW) {
+    throw new HttpError(429, 'rate_limited', 'Too many reposts. Try again in a minute.');
+  }
+  const inserted = await run(
+    env,
+    'INSERT OR IGNORE INTO reposts (post_id, user_id, created_at) VALUES (?,?,?)',
+    params.id,
+    user.id,
+    now()
+  );
+  // Notify once, and never for a retry or a self-repost.
+  if (Number(inserted?.meta?.changes ?? 0) > 0 && post.user_id !== user.id) {
+    await notify(request, env, post.user_id, user.id, 'repost', params.id);
+  }
+  const row = await one(env, 'SELECT COUNT(*) AS total FROM reposts WHERE post_id = ?', params.id);
+  return json({ reposted: true, repost_count: Number(row?.total ?? 0) });
+}
+
+/** DELETE /api/posts/:id/repost and /api/reels/:id/repost — remove a repost. */
+async function unrepostPost(request, env, params) {
+  const user = await requireUser(request, env);
+  await run(env, 'DELETE FROM reposts WHERE post_id = ? AND user_id = ?', params.id, user.id);
+  const row = await one(env, 'SELECT COUNT(*) AS total FROM reposts WHERE post_id = ?', params.id);
+  return json({ reposted: false, repost_count: Number(row?.total ?? 0) });
+}
+
+/** GET /api/posts/:id/reposts — accounts that reposted a post the viewer can see. */
+async function listPostReposters(request, env, params) {
+  const viewer = await currentUser(request, env);
+  await assertCanViewPost(env, params.id, viewer?.id ?? null);
+  const rows = await all(
+    env,
+    `SELECT r.user_id, r.created_at, u.username, u.avatar_key, u.is_verified
+       FROM reposts r JOIN users u ON u.id = r.user_id
+      WHERE r.post_id = ? AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+      ORDER BY r.created_at DESC LIMIT 100`,
+    params.id
+  );
+  return json({
+    users: rows.map((row) => ({
+      id: row.user_id,
+      username: row.username,
+      avatar_url: mediaUrl(request, row.avatar_key, env) ?? '',
+      is_verified: Number(row.is_verified ?? 0),
+      reposted_at: row.created_at,
+    })),
+  });
+}
+
+/** GET /api/users/:username/reposts — posts an account reposted, newest first. */
+async function listUserReposts(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const account = await one(
+    env,
+    'SELECT id, username, avatar_key FROM users WHERE lower(username) = lower(?)',
+    params.username
+  );
+  if (!account) throw new HttpError(404, 'not_found', 'No such account');
+  if (!(await canViewPrivateAccount(env, account.id, viewer?.id ?? null))) {
+    throw new HttpError(403, 'private_account', 'This account is private');
+  }
+  const rows = await all(
+    env,
+    `SELECT ${POST_COLUMNS}, r.user_id AS reposter_id, ru.username AS reposter_username,
+            ru.avatar_key AS reposter_avatar_key, r.created_at AS reposted_at
+       FROM reposts r
+       JOIN posts p ON p.id = r.post_id
+       JOIN users u ON u.id = p.user_id
+       JOIN users ru ON ru.id = r.user_id
+      WHERE r.user_id = ?
+        AND p.deleted_at IS NULL
+        AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
+        AND (COALESCE(u.is_private, 0) = 0 OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id) OR u.id = ?)
+        AND ${POST_AUDIENCE_VISIBILITY}
+        AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = r.user_id) OR (b.blocker_id = r.user_id AND b.blocked_id = ?))
+      ORDER BY r.created_at DESC LIMIT 100`,
+    viewer?.id ?? '', viewer?.id ?? '',
+    viewer?.id ?? '', viewer?.id ?? '',
+    ...audienceParams(viewer?.id ?? ''),
+    viewer?.id ?? '', viewer?.id ?? ''
+  );
+  const posts = await mapPosts(request, env, rows, viewer?.id ?? null);
+  return json({
+    posts: posts.map((post, index) => ({
+      ...post,
+      reposted_by: {
+        id: rows[index].reposter_id,
+        username: rows[index].reposter_username,
+        avatar_url: mediaUrl(request, rows[index].reposter_avatar_key, env) ?? '',
+        reposted_at: rows[index].reposted_at,
+      },
+    })),
   });
 }
 
@@ -12969,6 +13156,10 @@ const ROUTES = [
   ['GET', /^\/api\/saved$/, listSavedPosts],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)$/, getPost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
+  ['POST', /^\/api\/posts\/(?<id>[^/]+)\/repost$/, repostPost],
+  ['DELETE', /^\/api\/posts\/(?<id>[^/]+)\/repost$/, unrepostPost],
+  ['GET', /^\/api\/posts\/(?<id>[^/]+)\/reposts$/, listPostReposters],
+  ['GET', /^\/api\/users\/(?<username>[^/]+)\/reposts$/, listUserReposts],
   ['POST', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['DELETE', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],
@@ -13078,6 +13269,9 @@ const ROUTES = [
   ['POST', /^\/api\/reels\/(?<id>[^/]+)\/comments$/, addComment],
   ['POST', /^\/api\/reels\/(?<id>[^/]+)\/like$/, likePost],
   ['DELETE', /^\/api\/reels\/(?<id>[^/]+)\/like$/, likePost],
+  ['POST', /^\/api\/reels\/(?<id>[^/]+)\/repost$/, repostPost],
+  ['DELETE', /^\/api\/reels\/(?<id>[^/]+)\/repost$/, unrepostPost],
+  ['GET', /^\/api\/reels\/(?<id>[^/]+)\/reposts$/, listPostReposters],
   ['POST', /^\/api\/reels\/(?<id>[^/]+)\/save$/, savePost],
   ['DELETE', /^\/api\/reels\/(?<id>[^/]+)\/save$/, savePost],
   ['POST', /^\/api\/reels\/(?<id>[^/]+)\/report$/, reportReel],

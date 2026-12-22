@@ -148,6 +148,17 @@ export type FeedPost = {
   allowDownloads?: boolean;
   /** Play count for a reel, when the server row carries it. */
   views?: number;
+  /** How many accounts reposted this post. */
+  reposts?: number;
+  /** True when the signed-in account has reposted this post. */
+  repostedByMe?: boolean;
+  /** Set on feed and profile Reposts entries: who reposted, never the author. */
+  repostedBy?: {
+    id?: string;
+    username: string;
+    avatar?: MediaSource;
+    repostedAt?: string;
+  } | null;
 };
 
 /** The editor's notes behind a story: what it shows and where it came from. */
@@ -262,6 +273,14 @@ export type PostRow = {
   like_count: number;
   liked_by_me: number;
   saved_by_me: number;
+  repost_count?: number;
+  reposted_by_me?: boolean | number;
+  reposted_by?: {
+    id?: string;
+    username?: string;
+    avatar_url?: string;
+    reposted_at?: string;
+  } | null;
   comments?: CommentRow[];
   /** Present on newer Worker answers: the AI scan marked this post sensitive. */
   sensitive?: boolean;
@@ -417,6 +436,16 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     likes: Number(row.like_count ?? 0),
     likedByMe: Boolean(row.liked_by_me),
     savedByMe: Boolean(row.saved_by_me),
+    reposts: Number(row.repost_count ?? 0),
+    repostedByMe: Boolean(row.reposted_by_me),
+    repostedBy: row.reposted_by && row.reposted_by.username
+      ? {
+          id: row.reposted_by.id,
+          username: row.reposted_by.username,
+          avatar: mediaUrl(row.reposted_by.avatar_url) || undefined,
+          repostedAt: row.reposted_by.reposted_at,
+        }
+      : null,
     comments: (Array.isArray(row.comments) ? row.comments : []).filter((comment) => comment && typeof comment === 'object').map(mapComment),
     audio: row.audio
       ? {
@@ -567,6 +596,32 @@ export async function setPostLiked(postId: string, liked: boolean): Promise<void
     method: 'POST',
     body: JSON.stringify({ liked }),
   });
+}
+
+/** Loads the posts an account has reposted, newest first. */
+export async function loadUserReposts(username: string): Promise<FeedPost[]> {
+  if (!isFeedApiConfigured) return [];
+  const response = await request<{ posts: PostRow[] }>(`/api/users/${encodeURIComponent(username)}/reposts`);
+  return (Array.isArray(response.posts) ? response.posts : []).map(feedPostFromRow);
+}
+
+/** Creates or removes a repost. The original post and its media are untouched. */
+export async function setPostReposted(postId: string, reposted: boolean): Promise<{ reposted: boolean; repost_count: number }> {
+  if (!isFeedApiConfigured) {
+    const post = localPosts.find((item) => item.id === postId);
+    if (post) {
+      updateLocalPost(postId, {
+        repostedByMe: reposted,
+        reposts: Math.max(0, (post.reposts ?? 0) + (post.repostedByMe === reposted ? 0 : reposted ? 1 : -1)),
+      });
+    }
+    return { reposted, repost_count: post ? Math.max(0, (post.reposts ?? 0)) : 0 };
+  }
+  const data = await request<{ reposted?: boolean; repost_count?: number }>(
+    `/api/posts/${encodeURIComponent(postId)}/repost`,
+    { method: reposted ? 'POST' : 'DELETE' }
+  );
+  return { reposted: data?.reposted ?? reposted, repost_count: Number(data?.repost_count ?? 0) };
 }
 
 export async function loadSavedPosts(): Promise<FeedPost[]> {

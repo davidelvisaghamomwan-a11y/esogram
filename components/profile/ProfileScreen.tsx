@@ -53,7 +53,7 @@ import {
   type ProfileQueryData,
 } from '@/lib/profileQueries';
 import { savePickedAvatar } from '@/lib/profileAvatar';
-import { feedPostFromRow, type FeedPost, type PostRow } from '@/lib/feed';
+import { feedPostFromRow, loadUserReposts, type FeedPost, type PostRow } from '@/lib/feed';
 import { profileGridThumbnail } from '@/lib/profileGrid';
 import { fetchPostTags, fetchTaggedPosts } from '@/lib/tagApi';
 import type { Tag } from '@/lib/mockTags';
@@ -328,7 +328,7 @@ export function ProfileScreen() {
   }, [giftSentEvent]);
 
   const initialTab: ProfileTabKey =
-    params.tab === 'reels' ? 'reels' : params.tab === 'tagged' ? 'tagged' : 'posts';
+    params.tab === 'reels' ? 'reels' : params.tab === 'tagged' ? 'tagged' : params.tab === 'reposts' ? 'reposts' : 'posts';
   const [tab, setTab] = useState<ProfileTabKey>(initialTab);
   const [visibleGridCount, setVisibleGridCount] = useState(GRID_PAGE_SIZE);
   const [profileReelsLoading, setProfileReelsLoading] = useState(false);
@@ -339,6 +339,11 @@ export function ProfileScreen() {
   const [taggedFeed, setTaggedFeed] = useState<FeedPost[]>([]);
   const [taggedLoading, setTaggedLoading] = useState(false);
   const [taggedLoaded, setTaggedLoaded] = useState(false);
+  // Reposts tab: the original posts this account reposted, newest first.
+  const [repostTiles, setRepostTiles] = useState<GridItem[]>([]);
+  const [repostFeed, setRepostFeed] = useState<FeedPost[]>([]);
+  const [repostLoading, setRepostLoading] = useState(false);
+  const [repostLoaded, setRepostLoaded] = useState(false);
   // Another account: the follow options sheet, the photo at full size and the
   // facts sheet behind "About this account".
   const [followSheet, setFollowSheet] = useState(false);
@@ -452,7 +457,7 @@ export function ProfileScreen() {
   // Another profile can be opened while this screen is mounted (`router.push`).
   useFocusEffect(
     useCallback(() => {
-      setTab(params.tab === 'reels' ? 'reels' : params.tab === 'tagged' ? 'tagged' : 'posts');
+      setTab(params.tab === 'reels' ? 'reels' : params.tab === 'tagged' ? 'tagged' : params.tab === 'reposts' ? 'reposts' : 'posts');
     }, [params.tab])
   );
 
@@ -617,6 +622,39 @@ export function ProfileScreen() {
       alive = false;
     };
   }, [taggedFocus, accountName, me, tab]);
+
+  // Reposts tab follows the same grid tiles as Tagged, but the rows are the
+  // original creator's posts with the reposter kept separate.
+  useEffect(() => {
+    let alive = true;
+    if (tab !== 'reposts' || !accountName) return () => { alive = false; };
+    setRepostLoading(true);
+    setRepostLoaded(false);
+    loadUserReposts(accountName)
+      .then((feed) => {
+        if (!alive) return;
+        setRepostFeed(feed);
+        setRepostTiles(
+          feed.map((post) => ({
+            key: `repost-${post.id}`,
+            id: post.id,
+            type: 'post' as const,
+            carousel: post.media.length > 1,
+            video: post.media[0]?.type === 'video',
+            sensitive: post.sensitive,
+            image: profileGridThumbnail(post),
+          }))
+        );
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) {
+          setRepostLoaded(true);
+          setRepostLoading(false);
+        }
+      });
+    return () => { alive = false; };
+  }, [accountName, me, tab]);
 
   const [accountSheet, setAccountSheet] = useState(false);
   const [safetySheet, setSafetySheet] = useState(false);
@@ -982,7 +1020,9 @@ export function ProfileScreen() {
           : taggedLoaded
             ? []
             : []
-        : postTiles;
+        : tab === 'reposts'
+          ? repostLoaded ? repostTiles : []
+          : postTiles;
 
   const hiddenGridPosts = new Set([...hiddenFeedIds, ...pendingDeletions]);
   const availableGridItems = gridItems.filter((item) => item.type === 'reel' || !hiddenGridPosts.has(item.id));
@@ -997,7 +1037,9 @@ export function ProfileScreen() {
           : 'No reels yet'
       : tab === 'tagged'
         ? 'No tagged posts yet'
-        : gridError
+        : tab === 'reposts'
+          ? repostLoading ? 'Loading reposts…' : 'No reposts yet'
+          : gridError
           ? 'Could not load photos. Try again later.'
           : 'No photos yet';
   const visibleGridItems = tab === 'posts' ? availableGridItems : availableGridItems.slice(0, visibleGridCount);
@@ -1019,6 +1061,11 @@ export function ProfileScreen() {
     if (taggedPost && !hiddenTagged.includes(id)) {
       viewerPostCache.current[id] = taggedPost;
       return taggedPost;
+    }
+    const repostPost = repostFeed.find((entry) => entry.id === id);
+    if (repostPost) {
+      viewerPostCache.current[id] = repostPost;
+      return repostPost;
     }
     const storedPost = posts.find((entry) => entry.id === id);
     if (storedPost) {
@@ -1226,6 +1273,9 @@ export function ProfileScreen() {
         {tab === 'tagged' ? (
           <Text style={[styles.taggedDescription, { color: theme.textMuted }]}>Photos and videos you’re tagged in</Text>
         ) : null}
+        {tab === 'reposts' ? (
+          <Text style={[styles.taggedDescription, { color: theme.textMuted }]}>Posts you have reposted</Text>
+        ) : null}
 
         {/* Child 2: grid */}
         <ProfileGrid
@@ -1236,9 +1286,11 @@ export function ProfileScreen() {
               ? 'videocam-outline'
               : tab === 'tagged'
                 ? 'pricetag-outline'
-                : 'images-outline'
+                : tab === 'reposts'
+                  ? 'repeat'
+                  : 'images-outline'
           }
-          loading={(tab === 'posts' && gridLoading) || (tab === 'tagged' && taggedLoading) || (tab === 'reels' && profileReelsLoading)}
+          loading={(tab === 'posts' && gridLoading) || (tab === 'tagged' && taggedLoading) || (tab === 'reels' && profileReelsLoading) || (tab === 'reposts' && repostLoading)}
           tagged={tab === 'tagged'}
           reels={tab === 'reels'}
           emptyDescription={tab === 'tagged' ? 'When someone tags you in a photo or video, it will show here.' : undefined}

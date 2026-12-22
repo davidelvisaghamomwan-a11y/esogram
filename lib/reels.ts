@@ -94,6 +94,9 @@ export type Reel = {
   views: number;
   /** Gifts already sent on this reel, shown under the gold gift icon. */
   gifts?: number;
+  /** Repost count and whether the signed-in account reposted this reel. */
+  reposts?: number;
+  repostedByMe?: boolean;
   /** True only when a soundtrack is attached; no music hides the music pill. */
   hasMusic?: boolean;
   /** Photo posts that use this audio open as a post; reels open in the player. */
@@ -385,6 +388,8 @@ type ReelRow = {
   created_at?: string;
   liked_by_me?: number | boolean;
   saved_by_me?: number | boolean;
+  repost_count?: number;
+  reposted_by_me?: number | boolean;
   sensitive?: boolean;
   allow_downloads?: number | null;
   audience?: string | null;
@@ -495,6 +500,8 @@ export function mapReelRow(row: ReelRow): Reel {
     duration: DEFAULT_REEL_DURATION,
     likedByMe: Boolean(row.liked_by_me),
     savedByMe: Boolean(row.saved_by_me),
+    reposts: Number(row.repost_count ?? 0),
+    repostedByMe: Boolean(row.reposted_by_me),
     allowDownloads: row.allow_downloads === undefined || row.allow_downloads === null ? true : Boolean(row.allow_downloads),
     allowComments: row.allow_comments === undefined || row.allow_comments === null ? true : Boolean(row.allow_comments),
     allowReuse: row.allow_reuse === true || Number(row.allow_reuse ?? 0) === 1,

@@ -17,6 +17,10 @@ type Props = {
   allowComments?: boolean;
   onShare: () => void;
   onSave?: () => void;
+  /** The viewer has reposted this reel. */
+  reposted?: boolean;
+  reposts?: number;
+  onRepost?: () => void;
   onOptions?: () => void;
   onAudio: () => void;
   pageHeight: number;
@@ -32,11 +36,14 @@ export function ReelActions({
   allowComments = true,
   onShare,
   onSave,
+  reposted = false,
+  reposts = 0,
+  onRepost,
   onOptions,
   onAudio,
   pageHeight,
 }: Props) {
-  const rows = 3 + Number(allowComments) + Number(Boolean(onSave)) + Number(Boolean(onOptions));
+  const rows = 3 + Number(allowComments) + Number(Boolean(onSave)) + Number(Boolean(onOptions)) + Number(Boolean(onRepost));
   const contentHeight = 3 * 46 + (rows - 3) * 30;
   const gap = Math.max(8, Math.min(18, (pageHeight / 2 - bottom - contentHeight) / (rows - 1)));
   return (
@@ -73,6 +80,18 @@ export function ReelActions({
         <Icon name="share" size={28} color="#FFFFFF" />
         <Text style={styles.count}>{formatCount(reel.shares)}</Text>
       </Pressable>
+
+      {onRepost ? (
+        <Pressable
+          onPress={onRepost}
+          style={styles.item}
+          accessibilityRole="button"
+          accessibilityLabel={reposted ? 'Remove repost' : `Repost reel, ${formatCount(reposts)}`}
+          accessibilityState={{ selected: reposted }}>
+          <Ionicons name="repeat" size={30} color={reposted ? '#A78BFA' : '#FFFFFF'} />
+          <Text style={[styles.count, reposted ? { color: '#A78BFA' } : null]}>{formatCount(reposts)}</Text>
+        </Pressable>
+      ) : null}
 
       {onSave ? (
         <Pressable onPress={onSave} style={styles.item} touchSize={44} accessibilityRole="button"

@@ -60,6 +60,8 @@ import { ensureReelProfile } from '@/lib/reelPeople';
 import { ReelTaggedSheet } from './ReelTaggedSheet';
 import { notifyScroll } from '@/lib/hooks/useOnScreen';
 import { ReelActions } from './ReelActions';
+import { RepostSheet, type RepostSheetMode } from '@/components/posts/RepostSheet';
+import { setPostReposted } from '@/lib/feed';
 import { ReelCommentsSheet } from './ReelCommentsSheet';
 import { ReelGiftSheet } from './ReelGiftSheet';
 import { ReelInfo } from './ReelInfo';
@@ -140,6 +142,26 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const setCurrentIndex = useReelsStore((state) => state.setCurrentIndex);
   const toggleLike = useReelsStore((state) => state.toggleLike);
   const toggleSave = useReelsStore((state) => state.toggleSave);
+  const [repostOverrides, setRepostOverrides] = useState<Record<string, { reposted: boolean; count: number }>>({});
+  const [repostSheet, setRepostSheet] = useState<{ reel: Reel; mode: RepostSheetMode } | null>(null);
+  const updateRepost = (reel: Reel, next: boolean) => {
+    const current = repostOverrides[reel.id] ?? { reposted: Boolean(reel.repostedByMe), count: Number(reel.reposts ?? 0) };
+    const optimistic = { reposted: next, count: Math.max(0, current.count + (current.reposted === next ? 0 : next ? 1 : -1)) };
+    setRepostOverrides((all) => ({ ...all, [reel.id]: optimistic }));
+    return optimistic;
+  };
+  const commitRepost = (reel: Reel, next: boolean) => {
+    const before = repostOverrides[reel.id] ?? { reposted: Boolean(reel.repostedByMe), count: Number(reel.reposts ?? 0) };
+    updateRepost(reel, next);
+    setPostReposted(reel.id, next)
+      .then((answer) => {
+        setRepostOverrides((all) => ({ ...all, [reel.id]: { reposted: answer.reposted, count: answer.repost_count } }));
+      })
+      .catch(() => {
+        setRepostOverrides((all) => ({ ...all, [reel.id]: before }));
+        showToast('Could not update repost');
+      });
+  };
   const toggleMuted = useReelsStore((state) => state.toggleMuted);
   const markViewed = useReelsStore((state) => state.markViewed);
   const hideReel = useReelsStore((state) => state.hideReel);
@@ -827,6 +849,13 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 reel={item}
                 liked={liked}
                 saved={saved}
+                reposted={(repostOverrides[item.id] ?? { reposted: Boolean(item.repostedByMe) }).reposted}
+                reposts={(repostOverrides[item.id] ?? { count: Number(item.reposts ?? 0) }).count}
+                onRepost={() => {
+                  haptic();
+                  const active = (repostOverrides[item.id] ?? { reposted: Boolean(item.repostedByMe) }).reposted;
+                  setRepostSheet({ reel: item, mode: active ? 'remove' : 'confirm' });
+                }}
                 bottom={controlsBottom}
                 pageHeight={pageHeight}
                 onOptions={() => setSheet('options')}
@@ -842,6 +871,31 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                   toggleSave(item.id);
                 }}
                 onAudio={() => openAudio(item)}
+              />
+
+              <RepostSheet
+                visible={repostSheet?.reel.id === item.id}
+                mode={repostSheet?.reel.id === item.id ? repostSheet.mode : 'confirm'}
+                username={item.username}
+                avatar={item.avatar}
+                caption={item.caption}
+                media={item.poster}
+                onClose={() => setRepostSheet(null)}
+                onConfirm={() => {
+                  const reel = repostSheet?.reel;
+                  if (!reel) return;
+                  commitRepost(reel, true);
+                  setRepostSheet({ reel, mode: 'success' });
+                }}
+                onRemove={() => {
+                  const reel = repostSheet?.reel;
+                  if (reel) commitRepost(reel, false);
+                  setRepostSheet(null);
+                }}
+                onViewFeed={() => {
+                  setRepostSheet(null);
+                  router.push('/' as never);
+                }}
               />
 
               {active && item.video ? (

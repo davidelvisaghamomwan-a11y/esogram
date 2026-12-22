@@ -34,6 +34,7 @@ import { openPostEditor } from '@/lib/postEdit';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { partialProfileFromAuthor, profileRoute } from '@/lib/profileQueries';
 import { PostActionBar } from './PostActionBar';
+import { RepostSheet, type RepostSheetMode } from './RepostSheet';
 import { PostAudioRow } from './PostAudioRow';
 import { PostCaption } from './PostCaption';
 import { UseEditorTemplate } from './UseEditorTemplate';
@@ -116,6 +117,13 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const likedIds = useFeedStore((state) => state.commentLikes);
   const toggleLike = useFeedStore((state) => state.toggleLike);
   const toggleSave = useFeedStore((state) => state.toggleSave);
+  const toggleRepost = useFeedStore((state) => state.toggleRepost);
+  const storePost = useFeedStore((state) => state.posts.find((item) => item.id === post.id));
+  const reposted = storePost?.repostedByMe ?? post.repostedByMe ?? false;
+  const reposts = storePost?.reposts ?? post.reposts ?? 0;
+  const [repostSheet, setRepostSheet] = useState<RepostSheetMode | null>(null);
+  const repostedByOther = post.repostedBy && post.repostedBy.username !== post.author.username
+    ? post.repostedBy : null;
   const toggleCommentLike = useFeedStore((state) => state.toggleCommentLike);
   const hidePost = useFeedStore((state) => state.hidePost);
   const showToast = useFeedStore((state) => state.showToast);
@@ -414,6 +422,24 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
 
   return (
     <View style={[styles.card, { backgroundColor: theme.background, borderBottomColor: theme.border }]}>
+      {repostedByOther ? (
+        <Pressable
+          style={styles.repostedBanner}
+          onPress={() => {
+            if (repostedByOther.username === me) {
+              router.push(profileRoute({ username: me }, { tab: 'reposts' }) as never);
+            } else {
+              router.push(profileRoute({ username: repostedByOther.username }) as never);
+            }
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`${repostedByOther.username} reposted`}>
+          <Ionicons name="repeat" size={16} color={theme.textMuted} />
+          <Text style={[styles.repostedText, { color: theme.textMuted }]}>
+            <Text style={{ color: theme.text, fontWeight: '700' }}>{repostedByOther.username}</Text> reposted
+          </Text>
+        </Pressable>
+      ) : null}
       {!headerOverVideo ? (
         <PostHeader
           post={headerPost}
@@ -466,6 +492,12 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         onSave={() => {
           haptic();
           toggleSave(post.id);
+        }}
+        reposted={reposted}
+        reposts={reposts}
+        onRepost={() => {
+          haptic();
+          setRepostSheet(reposted ? 'remove' : 'confirm');
         }}
         gift={
           <GiftButton
@@ -587,6 +619,24 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
       <PostShareSheet post={{ ...post, allowReuse: privacy.allowReuse }} visible={shareOpen} onClose={() => setShareOpen(false)} />
       <PostPrivacySheet visible={privacyOpen} settings={privacy} onChange={changePrivacy} onClose={() => setPrivacyOpen(false)} />
       <CommentsSheet visible={commentsOpen && commentsAllowed} postId={post.id} onClose={() => setCommentsOpen(false)} fallbackComments={commentsAllowed ? post.comments : []} />
+      <RepostSheet
+        visible={repostSheet !== null}
+        mode={repostSheet ?? 'confirm'}
+        username={post.author.username}
+        avatar={post.author.avatar}
+        caption={post.caption}
+        media={post.image ?? post.media[0]?.thumbnail ?? post.media[0]?.url}
+        onClose={() => setRepostSheet(null)}
+        onConfirm={() => {
+          toggleRepost(post.id);
+          setRepostSheet('success');
+        }}
+        onRemove={() => {
+          toggleRepost(post.id);
+          setRepostSheet(null);
+        }}
+        onViewFeed={() => setRepostSheet(null)}
+      />
     </View>
   );
 }
@@ -601,6 +651,15 @@ function slugify(value: string): string {
 const styles = StyleSheet.create({
   // The card ends close to the time row, so the next post follows at the same
   // distance as the Instagram feed.
+  repostedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 2,
+  },
+  repostedText: { fontSize: 13 },
   card: {
     borderBottomWidth: StyleSheet.hairlineWidth,
     paddingBottom: 4,
