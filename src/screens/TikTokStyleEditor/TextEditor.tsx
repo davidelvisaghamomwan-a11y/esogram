@@ -15,6 +15,14 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import type { TextBackground, TextOverlay } from '@/src/types/create';
+import {
+  SMALL_SLIDER_EDGE_MARGIN,
+  SMALL_SLIDER_THUMB,
+  SMALL_SLIDER_TOUCH,
+  SMALL_SLIDER_TRACK,
+  verticalSliderDragValue,
+  verticalSliderThumbTop,
+} from '@/lib/sliderGeometry';
 import { fontStyle, textBackgroundMode, textOverlayStyle } from './overlays';
 import {
   clampTextSize,
@@ -30,7 +38,6 @@ import {
 const TEXT_EFFECTS = ['plain', 'glow', 'outline'] as const;
 const RAINBOW = ['#FE2C55', '#FF8A00', '#FFD60A', '#2ECC71', '#25F4EE', '#0095F6', '#7B61FF', '#E84393'] as const;
 const CARET = '#FE2C55';
-const THUMB_SIZE = 44;
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
 
 export type TextEditorPanel = 'font' | 'color';
@@ -63,25 +70,38 @@ function Rainbow({ size }: { size: number }) {
   </View>;
 }
 
-function TextSizeSlider({ value, onChange }: { value: number; onChange: (value: number) => void }) {
-  const [height, setHeight] = useState(0);
-  const latest = useRef(onChange);
-  latest.current = onChange;
-  const travel = Math.max(1, height - THUMB_SIZE);
-  const gesture = useMemo(() => {
-    const seek = (y: number) => {
-      const fraction = Math.min(1, Math.max(0, (y - THUMB_SIZE / 2) / travel));
-      latest.current(Math.round((TEXT_SIZE_MAX - fraction * (TEXT_SIZE_MAX - TEXT_SIZE_MIN)) * 2) / 2);
-    };
-    return Gesture.Pan().minDistance(0).runOnJS(true)
+function TextSizeSlider({ value, onChange, top, left, height }: {
+  value: number;
+  onChange: (value: number) => void;
+  top: number;
+  left: number;
+  height: number;
+}) {
+  const drag = useRef({ startY: 0, startValue: value });
+  const latest = useRef({ value, onChange, height });
+  latest.current = { value, onChange, height };
+  const gesture = useMemo(() =>
+    Gesture.Pan().minDistance(0).runOnJS(true)
       .shouldCancelWhenOutside(false)
-      .onBegin(({ y }) => seek(y))
-      .onUpdate(({ y }) => seek(y));
-  }, [travel]);
-  const thumbY = travel * (TEXT_SIZE_MAX - value) / (TEXT_SIZE_MAX - TEXT_SIZE_MIN);
-  const trackColor = 'rgba(255,255,255,0.42)';
+      .onBegin(({ y }) => {
+        drag.current = { startY: y, startValue: latest.current.value };
+      })
+      .onUpdate(({ y }) => {
+        const current = latest.current;
+        current.onChange(verticalSliderDragValue({
+          startValue: drag.current.startValue,
+          startY: drag.current.startY,
+          currentY: y,
+          trackHeight: current.height,
+          min: TEXT_SIZE_MIN,
+          max: TEXT_SIZE_MAX,
+          step: 0.5,
+        }));
+      }), []);
+  const travel = Math.max(0, height - SMALL_SLIDER_THUMB);
+  const thumbY = verticalSliderThumbTop(height, value, TEXT_SIZE_MIN, TEXT_SIZE_MAX);
   return (
-    <View style={styles.sizeSlider} accessibilityRole="adjustable" accessibilityLabel="Text size"
+    <View style={[styles.sizeSlider, { top, left, height }]} accessibilityRole="adjustable" accessibilityLabel="Text size"
       aria-valuemin={TEXT_SIZE_MIN} aria-valuemax={TEXT_SIZE_MAX} aria-valuenow={Math.round(value)}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={({ nativeEvent }) => {
@@ -89,12 +109,8 @@ function TextSizeSlider({ value, onChange }: { value: number; onChange: (value: 
         if (nativeEvent.actionName === 'decrement') onChange(clampTextSize(value - 2));
       }}>
       <GestureDetector gesture={gesture}>
-        <View style={styles.sizeTouchArea} onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
-          {height > 0 ? <View pointerEvents="none" style={styles.track}>
-            <View style={{ width: 28, height: 14, backgroundColor: trackColor, borderTopLeftRadius: 14, borderTopRightRadius: 14 }} />
-            <View style={{ width: 0, height: 0, borderLeftWidth: 14, borderRightWidth: 14,
-              borderTopWidth: Math.max(1, travel - 14), borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: trackColor }} />
-          </View> : null}
+        <View style={styles.sizeTouchArea}>
+          <View pointerEvents="none" style={[styles.track, { top: SMALL_SLIDER_THUMB / 2, height: travel }]} />
           <View pointerEvents="none" style={[styles.thumb, { top: thumbY }]} />
         </View>
       </GestureDetector>
@@ -177,6 +193,9 @@ export function TextEditor({
   // saved position is close to an edge or the text grows while typing.
   const anchorX = clamp(item.x * frameWidth, inputWidth / 2 + 4, frameWidth - inputWidth / 2 - 4);
   const anchorY = clamp(item.y * frameHeight, measuredHeight / 2 + 4, frameHeight - measuredHeight / 2 - 4);
+  const sliderLeft = frame.x + frameWidth - SMALL_SLIDER_TOUCH - SMALL_SLIDER_EDGE_MARGIN;
+  const sliderTop = Math.max(0, frame.y - top) + SMALL_SLIDER_EDGE_MARGIN;
+  const sliderHeight = Math.max(0, frameHeight - SMALL_SLIDER_EDGE_MARGIN * 2);
   const bounce = item.animation === 'Bounce' ? motion.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) : 0;
   const animatedStyle = {
     opacity: item.animation === 'Fade' ? motion : item.animation === 'Glow' ? motion.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] }) : 1,
@@ -259,7 +278,7 @@ export function TextEditor({
             </Animated.View>
           </GestureDetector>
         </View>
-        {stageHeight >= THUMB_SIZE ? <TextSizeSlider value={value} onChange={setSize} /> : null}
+        {sliderHeight >= SMALL_SLIDER_THUMB ? <TextSizeSlider value={value} onChange={setSize} top={sliderTop} left={sliderLeft} height={sliderHeight} /> : null}
       </View>
 
       {/* Both style rows stay directly above the keyboard, tappable while typing. */}
@@ -319,10 +338,12 @@ const styles = StyleSheet.create({
   inputAnchor: { position: 'absolute', alignItems: 'center' },
   input: { color: '#FFFFFF', minWidth: 48, minHeight: 34, padding: 0, textAlign: 'center', includeFontPadding: false,
     ...(Platform.OS === 'web' ? ({ caretColor: CARET } as TextStyle) : {}) },
-  sizeSlider: { position: 'absolute', top: 8, bottom: 8, right: 4, width: 48 },
-  sizeTouchArea: { flex: 1, alignItems: 'center' },
-  track: { position: 'absolute', top: THUMB_SIZE / 2, alignItems: 'center', width: '100%' },
-  thumb: { position: 'absolute', width: THUMB_SIZE, height: THUMB_SIZE, borderRadius: THUMB_SIZE / 2, backgroundColor: '#FFFFFF' },
+  sizeSlider: { position: 'absolute', width: SMALL_SLIDER_TOUCH },
+  sizeTouchArea: { flex: 1 },
+  track: { position: 'absolute', left: (SMALL_SLIDER_TOUCH - SMALL_SLIDER_TRACK) / 2, width: SMALL_SLIDER_TRACK,
+    borderRadius: SMALL_SLIDER_TRACK / 2, backgroundColor: '#FFFFFF' },
+  thumb: { position: 'absolute', left: (SMALL_SLIDER_TOUCH - SMALL_SLIDER_THUMB) / 2, width: SMALL_SLIDER_THUMB,
+    height: SMALL_SLIDER_THUMB, borderRadius: SMALL_SLIDER_THUMB / 2, backgroundColor: '#FFFFFF' },
   rows: { position: 'absolute', left: 0, right: 0, height: TEXT_EDITOR_ROW_HEIGHT * 2 },
   styleRow: { height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: 'transparent' },
   row: { alignItems: 'center', gap: 10, paddingHorizontal: 12 },

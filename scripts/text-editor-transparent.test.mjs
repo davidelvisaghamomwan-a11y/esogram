@@ -8,7 +8,16 @@ const textLayout = readFileSync('src/screens/TikTokStyleEditor/textEditorLayout.
 const keyboardHook = readFileSync('lib/hooks/useKeyboardHeight.ts', 'utf8');
 const storyTextComposer = readFileSync('components/story/StoryTextComposer.tsx', 'utf8');
 const reelText = readFileSync('src/screens/ReelText.tsx', 'utf8');
+const customSlider = readFileSync('components/create/editor/CustomSlider.tsx', 'utf8');
 const { computeTextEditorLayout, fitMediaFrame, placeMediaFrame, TEXT_EDITOR_ROWS_HEIGHT, TEXT_EDITOR_TOOLBAR_HEIGHT } = await import('../src/screens/TikTokStyleEditor/textEditorLayout.ts');
+const {
+  SMALL_SLIDER_EDGE_MARGIN,
+  SMALL_SLIDER_THUMB,
+  SMALL_SLIDER_TOUCH,
+  SMALL_SLIDER_TRACK,
+  verticalSliderDragValue,
+  verticalSliderThumbTop,
+} = await import('../lib/sliderGeometry.ts');
 
 test('text editor overlay is transparent with only a light dim over the media', () => {
   assert.match(textEditor, /root: \{ \.\.\.StyleSheet\.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' \}/, 'overlay root is transparent');
@@ -89,7 +98,61 @@ test('typed text stays on the picture and the cursor stays inside the visible fr
   assert.match(textEditor, /const anchorY = clamp\(item\.y \* frameHeight/, 'low text shifts up so it and the cursor stay visible');
   assert.match(textEditor, /textOverlayStyle\(item, frameWidth, frameHeight\)/, 'font size follows the displayed picture width');
   assert.match(textEditor, /cursorColor=\{CARET\}/, 'cursor keeps a visible colour');
-  assert.match(textEditor, /sizeSlider: \{ position: 'absolute', top: 8, bottom: 8, right: 4, width: 48 \}/, 'size slider fits the typing stage height');
+  assert.match(textEditor, /sizeSlider: \{ position: 'absolute', width: SMALL_SLIDER_TOUCH \}/, 'size slider has a 48dp touch area');
+  assert.match(textEditor, /sliderLeft = frame\.x \+ frameWidth - SMALL_SLIDER_TOUCH - SMALL_SLIDER_EDGE_MARGIN/, 'slider sits inside the picture right edge with a margin');
+  assert.match(textEditor, /sliderHeight = Math\.max\(0, frameHeight - SMALL_SLIDER_EDGE_MARGIN \* 2\)/, 'slider fits inside the picture height');
+});
+
+test('size slider uses a small 22dp circle, thin 3dp white line and a 48dp touch area', () => {
+  assert.equal(SMALL_SLIDER_THUMB, 22, 'visible circle diameter is 22dp');
+  assert.equal(SMALL_SLIDER_TRACK, 3, 'track line is 3dp');
+  assert.equal(SMALL_SLIDER_TOUCH, 48, 'invisible touch area is 48dp');
+  assert.equal(SMALL_SLIDER_EDGE_MARGIN, 6, 'slider keeps a margin from the picture edge');
+  assert.doesNotMatch(textEditor, /THUMB_SIZE = 44|width: 28, height: 14|borderLeftWidth: 14/, 'old 44dp thumb and thick cone track are removed');
+  assert.match(textEditor, /thumb: \{ position: 'absolute', left: \(SMALL_SLIDER_TOUCH - SMALL_SLIDER_THUMB\) \/ 2, width: SMALL_SLIDER_THUMB,/, 'thumb is the shared 22dp circle');
+  assert.match(textEditor, /track: \{ position: 'absolute', left: \(SMALL_SLIDER_TOUCH - SMALL_SLIDER_TRACK\) \/ 2, width: SMALL_SLIDER_TRACK,[\s\S]*?borderRadius: SMALL_SLIDER_TRACK \/ 2, backgroundColor: '#FFFFFF'/, 'track is a thin rounded white line');
+
+  const frame = { x: 20, y: 220, width: 320, height: 420 };
+  const sliderLeft = frame.x + frame.width - SMALL_SLIDER_TOUCH - SMALL_SLIDER_EDGE_MARGIN;
+  const sliderHeight = frame.height - SMALL_SLIDER_EDGE_MARGIN * 2;
+  assert.ok(sliderLeft >= frame.x, 'touch area stays inside the picture on the left');
+  assert.equal(sliderLeft + SMALL_SLIDER_TOUCH, frame.x + frame.width - SMALL_SLIDER_EDGE_MARGIN, 'touch area ends just inside the picture right edge');
+  assert.ok(sliderHeight + SMALL_SLIDER_EDGE_MARGIN * 2 === frame.height, 'slider touch area fits inside the picture height');
+  const circleRight = sliderLeft + SMALL_SLIDER_TOUCH / 2 + SMALL_SLIDER_THUMB / 2;
+  assert.ok(circleRight <= frame.x + frame.width - SMALL_SLIDER_EDGE_MARGIN, 'whole circle stays inside the picture and is not sliced');
+  const topThumb = verticalSliderThumbTop(sliderHeight, 72, 12, 72);
+  const middleThumb = verticalSliderThumbTop(sliderHeight, 42, 12, 72);
+  const bottomThumb = verticalSliderThumbTop(sliderHeight, 12, 12, 72);
+  assert.equal(topThumb, 0, 'largest text puts the whole circle at the top');
+  assert.ok(middleThumb > 0 && middleThumb < sliderHeight - SMALL_SLIDER_THUMB, 'middle size stays inside the track');
+  assert.equal(bottomThumb, sliderHeight - SMALL_SLIDER_THUMB, 'smallest text puts the whole circle at the bottom');
+  assert.ok(bottomThumb + SMALL_SLIDER_THUMB <= sliderHeight, 'bottom thumb is not cut off');
+});
+
+test('dragging the size slider up grows text, down shrinks it, and the circle never jumps', () => {
+  const trackHeight = 300;
+  const travel = trackHeight - SMALL_SLIDER_THUMB;
+  const up = verticalSliderDragValue({ startValue: 42, startY: 150, currentY: 140, trackHeight, min: 12, max: 72, step: 0.5 });
+  const down = verticalSliderDragValue({ startValue: 42, startY: 150, currentY: 160, trackHeight, min: 12, max: 72, step: 0.5 });
+  assert.ok(up > 42, 'drag up increases text size');
+  assert.ok(down < 42, 'drag down decreases text size');
+  assert.equal(verticalSliderDragValue({ startValue: 42, startY: 150, currentY: 150, trackHeight, min: 12, max: 72, step: 0.5 }), 42, 'touching down does not move the thumb');
+  const moved = verticalSliderDragValue({ startValue: 42, startY: 150, currentY: 150 - travel / 2, trackHeight, min: 12, max: 72, step: 0.5 });
+  assert.equal(moved, 72, 'moving half the track adds half the range');
+  assert.equal(verticalSliderDragValue({ startValue: 42, startY: 40, currentY: 30, trackHeight, min: 12, max: 72, step: 0.5 }), up, 'value depends only on finger movement, not where the touch starts');
+  assert.match(textEditor, /\.onBegin\(\(\{ y \}\) => \{\s*drag\.current = \{ startY: y, startValue: latest\.current\.value \};/, 'drag starts from the current thumb value without jumping');
+  assert.match(textEditor, /\.onUpdate\(\(\{ y \}\) => \{[\s\S]*?verticalSliderDragValue\(\{/, 'drag follows the finger with the shared geometry');
+});
+
+test('drawing brush and legacy story text sliders share the small circle, thin line and 48dp touch area', () => {
+  assert.match(customSlider, /height: SMALL_SLIDER_TRACK/, 'drawing brush track uses the shared 3dp line');
+  assert.match(customSlider, /width: SMALL_SLIDER_THUMB,[\s\S]*?height: SMALL_SLIDER_THUMB,[\s\S]*?borderRadius: SMALL_SLIDER_THUMB \/ 2/, 'drawing brush circle uses the shared 22dp thumb');
+  assert.match(customSlider, /area: \{ height: 48, justifyContent: 'center' \}/, 'drawing brush keeps a 48dp touch area');
+  assert.match(storyTextComposer, /slider: \{ width: SMALL_SLIDER_TOUCH,/, 'story text slider has a 48dp touch area');
+  assert.match(storyTextComposer, /sliderLine: \{ width: SMALL_SLIDER_TRACK, borderRadius: SMALL_SLIDER_TRACK \/ 2/, 'story text slider has a thin rounded line');
+  assert.match(storyTextComposer, /sliderThumb: \{ position: 'absolute', left: \(SMALL_SLIDER_TOUCH - SMALL_SLIDER_THUMB\) \/ 2, width: SMALL_SLIDER_THUMB,/, 'story text slider uses the shared 22dp circle');
+  assert.match(storyTextComposer, /verticalSliderDragValue\(\{/, 'story text slider follows finger movement without a jump');
+  assert.doesNotMatch(storyTextComposer, /width: 16, height: 16|marginTop: -8/, 'old story slider thumb is removed');
 });
 
 test('typing updates live and Done preserves the exact position, size and rotation', () => {

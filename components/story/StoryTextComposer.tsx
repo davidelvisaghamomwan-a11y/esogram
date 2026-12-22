@@ -9,6 +9,13 @@ import { useCaptionTokens } from '@/lib/hooks/useCaptionTokens';
 import type { StoryTextLayer } from '@/lib/storyData';
 import { STORY } from '@/lib/storyTheme';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import {
+  SMALL_SLIDER_THUMB,
+  SMALL_SLIDER_TOUCH,
+  SMALL_SLIDER_TRACK,
+  verticalSliderDragValue,
+  verticalSliderThumbTop,
+} from '@/lib/sliderGeometry';
 
 export type TextDraft = Pick<StoryTextLayer, 'text' | 'color' | 'font' | 'size' | 'background' | 'alignment' | 'animated'>;
 
@@ -30,8 +37,9 @@ export function StoryTextComposer({ draft, onChange, onDone, onCancel, onTag, sh
   const textInput = useCaptionTokens(draft.text, (text) => onChange({ text }));
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [trackHeight, setTrackHeight] = useState(1);
-  const slider = useRef({ trackHeight, onChange });
-  slider.current = { trackHeight, onChange };
+  const slider = useRef({ trackHeight, onChange, size: draft.size });
+  slider.current = { trackHeight, onChange, size: draft.size };
+  const sizeDrag = useRef({ startY: 0, startSize: draft.size });
   const opacity = useRef(new Animated.Value(1)).current;
   const keyboardPad = useKeyboardPadding();
   useEffect(() => {
@@ -44,12 +52,25 @@ export function StoryTextComposer({ draft, onChange, onDone, onCancel, onTag, sh
     return () => { loop.stop(); opacity.setValue(1); };
   }, [draft.animated, opacity]);
 
-  const changeSize = (y: number) => {
-    const { trackHeight: h, onChange: change } = slider.current;
-    change({ size: Math.round(14 + 50 * (1 - Math.max(0, Math.min(1, y / Math.max(1, h))))) });
-  };
   const sizeGesture = useMemo(() => Gesture.Pan().minDistance(0).runOnJS(true)
-    .onBegin(({ y }) => changeSize(y)).onUpdate(({ y }) => changeSize(y)), []);
+    .shouldCancelWhenOutside(false)
+    .onBegin(({ y }) => {
+      sizeDrag.current = { startY: y, startSize: slider.current.size };
+    })
+    .onUpdate(({ y }) => {
+      const { trackHeight: h, onChange: change } = slider.current;
+      if (h < SMALL_SLIDER_THUMB) return;
+      change({ size: verticalSliderDragValue({
+        startValue: sizeDrag.current.startSize,
+        startY: sizeDrag.current.startY,
+        currentY: y,
+        trackHeight: h,
+        min: 14,
+        max: 64,
+        step: 1,
+      }) });
+    }), []);
+  const sizeThumbY = verticalSliderThumbTop(trackHeight, draft.size, 14, 64);
   const alignments = ['left', 'center', 'right'] as const;
   const alignment = draft.alignment ?? 'center';
   const cycleAlignment = () => onChange({ alignment: alignments[(alignments.indexOf(alignment) + 1) % alignments.length] });
@@ -87,8 +108,8 @@ export function StoryTextComposer({ draft, onChange, onDone, onCancel, onTag, sh
             aria-valuemin={14} aria-valuemax={64} aria-valuenow={draft.size}
             accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
             onAccessibilityAction={(event) => onChange({ size: Math.max(14, Math.min(64, draft.size + (event.nativeEvent.actionName === 'increment' ? 2 : -2))) })}>
-            <View style={styles.sliderLine} />
-            <View style={[styles.sliderThumb, { top: `${(1 - (draft.size - 14) / 50) * 100}%` }]} />
+            <View pointerEvents="none" style={[styles.sliderLine, { height: Math.max(0, trackHeight - SMALL_SLIDER_THUMB) }]} />
+            <View pointerEvents="none" style={[styles.sliderThumb, { top: sizeThumbY }]} />
           </View>
         </GestureDetector>
         <Animated.View style={[styles.inputWrap, { opacity }]}>
@@ -134,9 +155,10 @@ const styles = StyleSheet.create({
   colorChoice: { width: 36, height: 36, borderRadius: 18, margin: 6, borderWidth: 1, borderColor: STORY.text },
   colorSelected: { borderWidth: 3 },
   editorArea: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-  slider: { width: 40, height: '60%', alignItems: 'center', justifyContent: 'center' },
-  sliderLine: { width: 2, height: '100%', backgroundColor: STORY.text },
-  sliderThumb: { position: 'absolute', marginTop: -8, width: 16, height: 16, borderRadius: 8, backgroundColor: STORY.text },
+  slider: { width: SMALL_SLIDER_TOUCH, height: '60%', alignItems: 'center', justifyContent: 'center' },
+  sliderLine: { width: SMALL_SLIDER_TRACK, borderRadius: SMALL_SLIDER_TRACK / 2, backgroundColor: STORY.text },
+  sliderThumb: { position: 'absolute', left: (SMALL_SLIDER_TOUCH - SMALL_SLIDER_THUMB) / 2, width: SMALL_SLIDER_THUMB,
+    height: SMALL_SLIDER_THUMB, borderRadius: SMALL_SLIDER_THUMB / 2, backgroundColor: STORY.text },
   inputWrap: { flex: 1, marginRight: 40 },
   input: { width: '100%', minHeight: 48 },
   fontStrip: { flexGrow: 0, maxHeight: 60 },

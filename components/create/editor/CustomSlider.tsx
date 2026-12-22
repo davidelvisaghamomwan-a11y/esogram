@@ -15,6 +15,7 @@ import Animated, {
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated';
+import { SMALL_SLIDER_THUMB, SMALL_SLIDER_TRACK } from '@/lib/sliderGeometry';
 
 type Props = {
   /** Current stored value. Used to sync the shared value when it changes. */
@@ -185,15 +186,15 @@ const styles = StyleSheet.create({
   root: { height: 48, justifyContent: 'center', paddingHorizontal: 8 },
   area: { height: 48, justifyContent: 'center' },
   track: {
-    height: 2,
+    height: SMALL_SLIDER_TRACK,
     width: '100%',
-    borderRadius: 1,
+    borderRadius: SMALL_SLIDER_TRACK / 2,
     backgroundColor: '#3A3A3C',
   },
   fill: {
     position: 'absolute',
-    height: 2,
-    borderRadius: 1,
+    height: SMALL_SLIDER_TRACK,
+    borderRadius: SMALL_SLIDER_TRACK / 2,
     backgroundColor: '#FFFFFF',
   },
   detent: {
@@ -208,9 +209,9 @@ const styles = StyleSheet.create({
   thumb: {
     position: 'absolute',
     left: 0,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: SMALL_SLIDER_THUMB,
+    height: SMALL_SLIDER_THUMB,
+    borderRadius: SMALL_SLIDER_THUMB / 2,
     backgroundColor: '#FFFFFF',
   },
   pillRoot: { height: 40, paddingHorizontal: 0 },
