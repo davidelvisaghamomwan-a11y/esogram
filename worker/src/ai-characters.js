@@ -480,8 +480,31 @@ function parseInstagramUsername(value, HttpError = InstagramImportError) {
   }
   return username;
 }
+async function galleryDlProfilePage(env, username, HttpError = InstagramImportError) {
+  const service = String(env.GALLERY_DL_URL ?? '').trim();
+  const token = String(env.GALLERY_DL_TOKEN ?? '').trim();
+  if (!service || !token) throw new HttpError(503, 'instagram_not_configured', 'Instagram search is unavailable and gallery-dl is not configured.');
+  try {
+    const endpoint = new URL('/profile', service);
+    if (endpoint.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(endpoint.hostname)) {
+      throw new Error('gallery-dl service URL must use HTTPS.');
+    }
+    const response = await fetch(endpoint.toString(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ username, limit: 100 }),
+      signal: AbortSignal.timeout(160000),
+    });
+    if (!response.ok) throw new Error(`gallery-dl profile service returned ${response.status}.`);
+    const payload = await response.json().catch(() => null);
+    if (!payload?.profile?.username || !Array.isArray(payload.posts)) throw new Error('gallery-dl returned an invalid profile response.');
+    return { profile: payload.profile, posts: payload.posts, next: '', mediaItems: payload.posts, provider: 'gallery-dl' };
+  } catch (error) {
+    throw new HttpError(502, 'instagram_search_failed', String(error?.message ?? error).slice(0, 220));
+  }
+}
 async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError) {
-  if (!env.SERPAPI_API_KEY) throw new HttpError(503, 'instagram_not_configured', 'Instagram search is not configured on the server.');
+  if (!env.SERPAPI_API_KEY) return galleryDlProfilePage(env, username, HttpError);
   const endpoint = new URL('https://serpapi.com/search.json');
   endpoint.searchParams.set('engine', 'instagram_profile');
   endpoint.searchParams.set('profile_id', username);
@@ -494,17 +517,19 @@ async function serpApiPage(env, username, pageToken, HttpError = InstagramImport
     status = response.status;
     payload = await response.json().catch(() => null);
   } catch {
-    throw new HttpError(502, 'instagram_unreachable', 'Instagram search could not be reached.');
+    return galleryDlProfilePage(env, username, HttpError);
   }
   const failure = typeof payload?.error === 'string' ? payload.error.trim() : '';
-  if (status === 401) throw new HttpError(502, 'instagram_key_rejected', 'Instagram search is not configured correctly on the server.');
-  if (status === 429) throw new HttpError(429, 'instagram_search_busy', 'Instagram search is busy. Try again in a minute.');
   if (/not found/i.test(failure)) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
+  if (status === 401 || status === 402 || status === 403 || status === 429 || status >= 500 ||
+      /quota|credit|limit|out of searches|run out of/i.test(failure)) {
+    return galleryDlProfilePage(env, username, HttpError);
+  }
   if (!payload || failure || status < 200 || status >= 300) throw new HttpError(502, 'instagram_search_failed', failure || 'Instagram search failed.');
   const profile = payload.profile_results ?? {};
   if (!profile.username) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
   if (profile.is_private === true) throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
-  return { profile, posts: Array.isArray(profile.posts) ? profile.posts : [], next: String(payload?.serpapi_pagination?.next_page_token ?? '') || '' };
+  return { profile, posts: Array.isArray(profile.posts) ? profile.posts : [], next: String(payload?.serpapi_pagination?.next_page_token ?? '') || '', provider: 'serpapi' };
 }
 async function apifyPosts(env, username, resultsLimit = 200) {
   const token = String(env.APIFY_TOKEN ?? '').trim();
@@ -859,8 +884,8 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
     const apifyByShortcode = new Map();
     let apifyFailed = false;
     if (fresh.length) {
-      let items = null;
-      if (String(env.APIFY_TOKEN ?? '').trim()) {
+      let items = first.provider === 'gallery-dl' && Array.isArray(first.mediaItems) ? first.mediaItems : null;
+      if (!items && String(env.APIFY_TOKEN ?? '').trim()) {
         try { items = await apifyPosts(env, username, 30); }
         catch { apifyFailed = true; }
       }
@@ -2077,9 +2102,13 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       await mirrorUser(env, character);
       const jobId = id();
       let apifyKey = null;
-      let galleryDlUsed = false;
+      let galleryDlUsed = first.provider === 'gallery-dl';
       let resolverError = null;
-      if (String(env.APIFY_TOKEN ?? '').trim()) {
+      if (galleryDlUsed && Array.isArray(first.mediaItems) && first.mediaItems.length) {
+        apifyKey = `ai-character-import/${jobId}/gallery-dl.json`;
+        await env.FILES.put(apifyKey, JSON.stringify(first.mediaItems), { httpMetadata: { contentType: 'application/json' } });
+      }
+      if (!apifyKey && String(env.APIFY_TOKEN ?? '').trim()) {
         try {
           const items = await apifyPosts(env, username, INITIAL_LIMIT);
           if (items?.length) {
