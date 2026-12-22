@@ -123,8 +123,8 @@ def profile_from_records(username, records):
         "biography": owner_value("owner_biography", "biography", "bio") or "",
         "profile_pic_url": owner_value("owner_profile_picture", "profile_pic_url", "profile_picture"),
         "external_url": owner_value("owner_external_url", "external_url", "externalUrl"),
-        "followers": owner_value("owner_followers", "followers", "followers_count"),
-        "following": owner_value("owner_following", "following", "following_count"),
+        "followers": owner_value("owner_followers", "followers", "followers_count", "count_followed"),
+        "following": owner_value("owner_following", "following", "following_count", "count_follow"),
         "is_verified": bool(owner_value("owner_verified", "is_verified", "verified") or False),
         "is_private": False,
     }
