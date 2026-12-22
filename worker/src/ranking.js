@@ -432,20 +432,29 @@ export async function saveLocale(env, userId, input = {}, timestamp = new Date()
   return { ok: true, country, city, language };
 }
 
-export async function resetRankingPreferences(env, userId) {
+/** Delete every private ranking row that belongs to one account. */
+export async function deleteRankingUserData(env, userId) {
   await ensureRankingSchema(env);
-  const timestamp = new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare('DELETE FROM ranking_signals WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM ranking_topics WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM ranking_creators WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM ranking_blocked_topics WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM ranking_blocked_creators WHERE user_id = ?').bind(userId),
-    env.DB.prepare(
-      `INSERT INTO ranking_preferences (user_id, reset_at, updated_at) VALUES (?,?,?)
-       ON CONFLICT(user_id) DO UPDATE SET reset_at = excluded.reset_at, updated_at = excluded.updated_at`
-    ).bind(userId, timestamp, timestamp),
+    env.DB.prepare('DELETE FROM ranking_preferences WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM ranking_onboarding WHERE user_id = ?').bind(userId),
   ]);
+}
+
+export async function resetRankingPreferences(env, userId) {
+  await deleteRankingUserData(env, userId);
+  const timestamp = new Date().toISOString();
+  // Keep only the reset time so the account can start fresh. No signals,
+  // learned topics, blocks, selected interests, locale or creator affinity stay.
+  await env.DB.prepare(
+    `INSERT INTO ranking_preferences (user_id, reset_at, updated_at) VALUES (?,?,?)
+     ON CONFLICT(user_id) DO UPDATE SET reset_at = excluded.reset_at, updated_at = excluded.updated_at`
+  ).bind(userId, timestamp, timestamp).run();
   return { ok: true, reset_at: timestamp };
 }
 

@@ -64,7 +64,7 @@ export default function SuggestedSettingsScreen() {
   const confirmReset = async () => {
     const ok = await confirm({
       title: 'Reset suggested content?',
-      message: 'Your interest topics and content preferences are deleted. Your likes, comments and follows do not change. The next feed starts fresh.',
+      message: 'Your interest history, selected interests, locale and hidden topics are deleted. Your likes, comments and follows do not change. The next feed starts fresh.',
       confirmLabel: 'Reset',
       destructive: true,
     });
@@ -132,7 +132,7 @@ export default function SuggestedSettingsScreen() {
       </SettingsGroup>
 
       <SectionHeader title="Suggested content" />
-      <SettingsGroup footer="Signals are private and only change ranking. Reset deletes your interest history. Your likes, comments and follows do not change.">
+      <SettingsGroup footer="Signals are private and only change ranking. Reset deletes all interest history, selected interests and locale. Your likes, comments and follows do not change.">
         {interests && interests.topics.length > 0 ? interests.topics.slice(0, 12).map((item) => (
           <SettingsRow
             key={item.topic}
@@ -163,7 +163,7 @@ export default function SuggestedSettingsScreen() {
         />
         <SettingsRow
           title="Reset suggested content"
-          subtitle="Delete interest history and blocked topics"
+          subtitle="Delete all interest history, selected interests and blocked topics"
           icon="refresh-outline"
           destructive
           onPress={() => void confirmReset()}

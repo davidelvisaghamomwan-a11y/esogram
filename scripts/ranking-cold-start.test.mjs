@@ -149,7 +149,17 @@ db.prepare("UPDATE ranking_onboarding SET onboarding_done_at = '2026-12-20T00:00
 await resetRankingPreferences(env, 'uNew');
 const oldProfile = await getRankingProfile(env, 'uNew');
 assert.equal(oldProfile.coldStart, false, '24 hours switch to full personal algorithm');
-assert.equal(oldProfile.onboarding.interests.length, 3, 'Reset keeps chosen interests');
+assert.equal(oldProfile.onboarding, null, 'Reset clears selected interests and locale');
+assert.equal(oldProfile.topics.length, 0, 'Reset clears learned and selected topics');
+assert.equal(oldProfile.interestPicks.length, 0, 'Reset clears selected interests');
+const resetRows = db.prepare(`SELECT
+  (SELECT COUNT(*) FROM ranking_signals WHERE user_id = 'uNew') +
+  (SELECT COUNT(*) FROM ranking_topics WHERE user_id = 'uNew') +
+  (SELECT COUNT(*) FROM ranking_creators WHERE user_id = 'uNew') +
+  (SELECT COUNT(*) FROM ranking_blocked_topics WHERE user_id = 'uNew') +
+  (SELECT COUNT(*) FROM ranking_blocked_creators WHERE user_id = 'uNew') +
+  (SELECT COUNT(*) FROM ranking_onboarding WHERE user_id = 'uNew') AS total`).get();
+assert.equal(resetRows.total, 0, 'Reset deletes all stored interest history');
 
 console.log('\nCold start proof:', JSON.stringify({
   feedMix: buckets,

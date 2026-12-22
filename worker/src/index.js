@@ -8,7 +8,7 @@ import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckou
 import { hasReusableEdits, parseReusableEditorTemplate } from '../../lib/media/reusableEditorTemplate.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
-import { ensureRankingSchema, recordRankingSignal, getRankingProfile, resetRankingPreferences, removeRankingTopic, rankHomeRows, rankReels, rankExploreRows, rankSuggestedPeople, scoreCandidate, topicsFromPost, isCarouselPost, saveOnboarding, saveLocale, rankColdStartHome, rankColdStartReels, rankColdStartExplore, INTEREST_CATEGORIES, normalizeInterests, rowMatchesLocation, detectLanguage } from './ranking.js';
+import { ensureRankingSchema, recordRankingSignal, getRankingProfile, resetRankingPreferences, removeRankingTopic, deleteRankingUserData, rankHomeRows, rankReels, rankExploreRows, rankSuggestedPeople, scoreCandidate, topicsFromPost, isCarouselPost, saveOnboarding, saveLocale, rankColdStartHome, rankColdStartReels, rankColdStartExplore, INTEREST_CATEGORIES, normalizeInterests, rowMatchesLocation, detectLanguage } from './ranking.js';
 
 /**
  * Esogram API — Cloudflare Worker over D1 (rows) and R2 (media).
@@ -635,8 +635,11 @@ async function rankedHomeRows(env, viewer, cursorValue, limit) {
 async function rankingSignal(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
+  // Never learn from or return topics of a post this account cannot view.
+  if (body?.postId) await assertCanViewPost(env, String(body.postId), user.id);
   try {
-    return json(await recordRankingSignal(env, user.id, body));
+    const result = await recordRankingSignal(env, user.id, body);
+    return json({ ok: true, signal: result.signal, delta: result.delta, immediate: result.immediate });
   } catch (error) {
     if (error?.message === 'invalid_signal') throw new HttpError(400, 'invalid_signal', 'Unknown ranking signal');
     if (error?.message === 'missing_post') throw new HttpError(400, 'missing_post', 'Choose a post for this signal');
@@ -747,7 +750,7 @@ async function onboardingState(request, env) {
     selected,
     locale,
     profile: profile.onboarding,
-    creators: creators.slice(0, 18).map((item) => ({ ...suggestedRow(request, item.row), reason: item.interestHits.length ? 'interests' : item.localHit ? 'local' : 'popular', reasonOverride: item.reason, ranking: { score: Number(item.score.toFixed(3)), interestHits: item.interestHits, local: item.localHit } })),
+    creators: creators.slice(0, 18).map((item) => ({ ...suggestedRow(request, item.row), reason: item.interestHits.length ? 'interests' : item.localHit ? 'local' : 'popular', reasonOverride: item.reason })),
   });
 }
 
@@ -3217,7 +3220,6 @@ async function home(request, env) {
       visibility_verified: true,
     })),
     next_cursor: mixed ? mixed.next : rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
-    ...(viewer && view === 'for_you' ? { ranking_debug: url.searchParams.get('explain') === '1' ? mixed?.debug ?? [] : undefined } : {}),
   });
 }
 
@@ -4203,7 +4205,7 @@ async function explore(request, env) {
   const enriched = await addRankingSignals(env, viewer.id, rows);
   const ranked = profile.coldStart ? rankColdStartExplore(enriched, profile, { limit }) : rankExploreRows(enriched, profile, { limit });
   const mapped = await mapPosts(request, env, ranked, viewer.id);
-  return json(mapped.map((post) => ({ ...post, ranking: ranked.find((row) => row.id === post.id)?.ranking })));
+  return json(mapped);
 }
 
 function cleanHashtag(value) {
@@ -4304,7 +4306,7 @@ async function discoverExplore(request, env) {
   const enriched = await addRankingSignals(env, viewer.id, rows);
   const ranked = profile.coldStart ? rankColdStartExplore(enriched, profile, { limit: 30 }) : rankExploreRows(enriched, profile, { limit: 30 });
   const mapped = await mapPosts(request, env, ranked, viewer.id);
-  return json({ posts: mapped.map((post) => ({ ...post, ranking: ranked.find((row) => row.id === post.id)?.ranking })) });
+  return json({ posts: mapped });
 }
 
 async function discoverSearch(request, env) {
@@ -7144,8 +7146,12 @@ async function purgeAccount(env, userId) {
     ['DELETE FROM two_factor_devices WHERE user_id = ?', userId],
     ['DELETE FROM user_translation_settings WHERE user_id = ?', userId],
     ['DELETE FROM account_data_requests WHERE user_id = ?', userId],
+    ['DELETE FROM content_rank_stats WHERE post_id IN (SELECT id FROM posts WHERE user_id = ?)', userId],
   ];
   for (const [sql, ...bind] of statements) await run(env, sql, ...bind).catch(() => {});
+  // Private ranking signals, learned topics, blocks, onboarding interests and
+  // locale must be removed with the account.
+  await deleteRankingUserData(env, userId).catch((error) => console.error('account ranking delete failed', error));
   await run(env, 'DELETE FROM users WHERE id = ?', userId);
 }
 
@@ -9977,7 +9983,6 @@ async function listReels(request, env) {
   const viewerId = viewer?.id ?? '';
   let rows;
   let nextCursor = null;
-  let rankingById = new Map();
   if (viewer) {
     const profile = await getRankingProfile(env, viewer.id);
     const candidates = await all(
@@ -9990,7 +9995,6 @@ async function listReels(request, env) {
       ? rankColdStartReels(enriched, profile, { limit, offset: (page - 1) * limit, page })
       : rankReels(enriched, profile, { limit, offset: (page - 1) * limit, page });
     rows = ranked.rows;
-    rankingById = new Map(rows.map((row) => [row.id, row.ranking]));
     nextCursor = ranked.next ? String(page + 1) : null;
   } else {
     rows = await all(
@@ -10004,15 +10008,12 @@ async function listReels(request, env) {
   }
   const extras = await reelViewerExtras(env, request, rows.map((row) => row.id));
   return json({
-    reels: rows.map((row) => ({
-      ...mapReel(
-        request,
-        row,
-        extras.tagsByReel.get(row.id) ?? [],
-        extras.previewsByReel.get(row.id) ?? null
-      ),
-      ranking: rankingById.get(row.id),
-    })),
+    reels: rows.map((row) => mapReel(
+      request,
+      row,
+      extras.tagsByReel.get(row.id) ?? [],
+      extras.previewsByReel.get(row.id) ?? null
+    )),
     page,
     next_cursor: nextCursor,
   });

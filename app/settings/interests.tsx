@@ -72,12 +72,13 @@ export default function InterestsSettingsScreen() {
   const reset = async () => {
     const ok = await confirm({
       title: 'Reset suggested content?',
-      message: 'Your learned interest history and hidden topics are deleted. Your selected interests stay, and your likes, comments and follows do not change.',
+      message: 'Your learned interest history, selected interests, locale and hidden topics are deleted. Your likes, comments and follows do not change. Pick interests again to personalize your feed.',
       confirmLabel: 'Reset',
       destructive: true,
     });
     if (!ok) return;
     await resetRankingInterests().catch(() => {});
+    setSelected([]);
     show('Suggested content reset');
   };
 
