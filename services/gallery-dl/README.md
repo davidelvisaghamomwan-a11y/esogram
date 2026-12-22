@@ -1,23 +1,34 @@
 # Esogram gallery-dl fallback service
 
-This service runs gallery-dl in a Cloudflare Container, outside the Esogram API
-Worker's JavaScript runtime. SerpApi remains the primary profile/post provider and
-Apify remains the preferred full-media resolver. gallery-dl takes over profile
-discovery when SerpApi has no key or its quota is exhausted, and supplies media
-when Apify is unavailable.
+This service runs gallery-dl in a separate Python/Docker runtime and exposes
+authenticated endpoints to the Esogram Cloudflare Worker. SerpApi remains the
+primary Instagram profile/post provider and Apify remains the preferred full-media
+resolver. gallery-dl takes over profile discovery when SerpApi is missing or out of
+quota, and supplies media when Apify is unavailable.
 
-## Deployment
+## Deploy the service
 
-The repository's main Worker deployment workflow deploys this container as the
-`esogram-gallery-dl` Worker whenever the changes are merged to `main`. It also
-sets matching `GALLERY_DL_TOKEN` secrets on the container Worker and the Esogram
-API Worker, and configures `GALLERY_DL_URL` on the API Worker. The service URL is:
+Deploy this folder to a host that supports Docker, HTTPS, and outbound HTTPS
+requests. A free Docker host may sleep when idle, impose usage limits, or have
+unreliable outbound access; the first import can therefore be slower and Instagram
+may still block automated requests.
 
-`https://esogram-gallery-dl.davidelvisaghamomwan.workers.dev`
+Set these environment variables on the host:
 
-No separate Docker host or manual API key is required. The workflow derives a
-stable service-specific token from the existing Cloudflare deployment credential;
-the Cloudflare API token itself is never passed into the container.
+- `GALLERY_DL_TOKEN`: a long random secret shared with the Esogram Worker.
+- `PORT`: `8080` (the default).
+
+The host must expose the service over HTTPS. Do not expose it without the bearer
+token. The service URL should be the origin only, for example
+`https://your-gallery-dl-host.example`.
+
+Then set these two secrets on the Esogram API Worker (Cloudflare Dashboard →
+Workers & Pages → `esogram-api` → Settings → Variables and Secrets):
+
+- `GALLERY_DL_URL`: the HTTPS origin of the deployed service.
+- `GALLERY_DL_TOKEN`: the exact same token used by the container.
+
+Never put this token in Expo environment variables, the mobile app, or Git.
 
 ## Local development
 
@@ -31,17 +42,15 @@ docker run --rm -p 8080:8080 \
 python -m unittest -v
 ```
 
-Check `GET /healthz`. For local Worker integration, set `GALLERY_DL_URL` to the
-local HTTPS tunnel origin and set the matching `GALLERY_DL_TOKEN` secret on the
-Worker. Do not commit tokens or cookie files.
+Check `GET /healthz` to confirm the service is running.
 
 ## Optional Instagram session
 
 Instagram may restrict unauthenticated automated access. If a permitted account
-session is required for a self-hosted test, mount a gallery-dl configuration file
-into the container and set `GALLERY_DL_CONFIG` to its path. Keep cookies private,
-rotate them when needed, and only import profiles/media you own or have permission
-to use. Do not commit cookie files.
+session is required, mount a gallery-dl configuration file into the container and
+set `GALLERY_DL_CONFIG` to its path. Keep cookies private, rotate them when needed,
+and only import profiles/media you own or have permission to use. Do not commit
+cookie files.
 
 ## API
 
