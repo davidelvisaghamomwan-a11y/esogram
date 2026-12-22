@@ -1,0 +1,18 @@
+name = "esogram-gallery-dl"
+main = "src/index.js"
+compatibility_date = "2026-12-17"
+workers_dev = true
+
+[[containers]]
+class_name = "GalleryDlContainer"
+image = "./Dockerfile"
+instance_type = "lite"
+max_instances = 1
+
+[[durable_objects.bindings]]
+name = "GALLERY_DL_CONTAINER"
+class_name = "GalleryDlContainer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GalleryDlContainer"]
