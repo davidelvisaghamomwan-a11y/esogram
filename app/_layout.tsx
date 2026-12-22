@@ -1,6 +1,6 @@
 import NetInfo from '@react-native-community/netinfo';
 import * as Linking from "expo-linking";
-import { router, Stack, usePathname, useRootNavigationState, type Href } from "expo-router";
+import { router, Stack, usePathname, type Href } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Animated, AppState, Image, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
@@ -61,16 +61,16 @@ import { queryClient } from "@/lib/queryClient";
 import { observeStartupSession, startupSplashPolicy, type StartupSession } from "@/lib/startupSplash";
 import { cancelBackgroundSync } from "@/lib/backgroundContentSync";
 import { markResumeActive, markResumeBackground, markResumeFrame } from "@/lib/resumeTiming";
-import { flushResumeState, getResumeState, hydrateResumeState, resumeBackgroundBucket, saveResumeSection } from "@/lib/resumeState";
-import { compactRoute, hasRecentExplicitNavigation, isRestorablePath, noteExplicitNavigation } from "@/lib/resumeRoute";
+import { resumeBackgroundBucket } from "@/lib/resumeState";
+import { ensureLaunchCleanup } from "@/lib/launchCleanup";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
 if (Platform.OS !== 'web') NativeSplash.preventAutoHideAsync().catch(() => {});
 // Capture early resume/startup JS errors synchronously, before hydration awaits.
 if (Platform.OS !== 'web') installGlobalErrorHandler();
-// Start loading the tiny resume JSON before the first screen mounts.
-if (Platform.OS !== 'web') void hydrateResumeState().catch(() => {});
+// Drop legacy route snapshots and clear transient draft state after an app update.
+void ensureLaunchCleanup().catch(() => {});
 
 /*
  * Deep link routing
@@ -490,8 +490,6 @@ function useDeepLinks() {
       if (!link) return;
       if (handled.current === link.path) return;
       handled.current = link.path;
-      // A real link wins over the last-screen restore hint after process death.
-      noteExplicitNavigation();
       // Already there (Expo Router may have opened it first): do not push twice.
       if (pathname === link.path.split("?")[0]) return;
       router.push(link.path as Href);
@@ -551,21 +549,6 @@ function RootNavigator() {
   // Resume: stop any background sync that would compete with the first frame,
   // measure time to the first painted frame, and let screens schedule their own
   // deferred refresh after the UI is visible.
-  const [resumeHydrated, setResumeHydrated] = useState(false);
-  const savedRouteRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (Platform.OS === 'web') { setResumeHydrated(true); return; }
-    let alive = true;
-    void hydrateResumeState()
-      .then(() => {
-        if (!alive) return;
-        savedRouteRef.current = getResumeState().route?.path ?? null;
-        setResumeHydrated(true);
-      })
-      .catch(() => { if (alive) setResumeHydrated(true); });
-    return () => { alive = false; };
-  }, []);
-
   const backgroundAtRef = useRef<number | null>(null);
   useEffect(() => {
     if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
@@ -575,9 +558,6 @@ function RootNavigator() {
         markResumeBackground();
         backgroundAtRef.current = Date.now();
         cancelBackgroundSync();
-        // Persist the small JSON state now: Android can kill the process at any
-        // moment after this event, without another JS callback.
-        void flushResumeState();
         // Drop decoded pictures while another app is open. They reload from the
         // disk/network cache when the screen draws again.
         void ExpoImage.clearMemoryCache().catch(() => {});
@@ -623,12 +603,9 @@ function RootNavigator() {
    * device. The white cover hides the old screen until the replace finishes.
    */
   const pathname = usePathname();
-  const rootNavigationState = useRootNavigationState();
   useEffect(() => {
     setDiagnosticScreen(pathname);
-    if (Platform.OS === 'web' || !resumeHydrated || !isRestorablePath(pathname)) return;
-    saveResumeSection('route', { path: compactRoute(pathname), at: Date.now() });
-  }, [pathname, resumeHydrated]);
+  }, [pathname]);
   const suspendedInfo = useSuspendedStore((state) => state.suspendedInfo);
   const suspendedStatus = useSuspendedStore((state) => state.status);
   const suspendedPreview = useSuspendedStore((state) => state.preview);
@@ -742,33 +719,6 @@ function RootNavigator() {
   const { skipBrandedSplash, ready: splashReady } = startupSplashPolicy(
     Platform.OS, startupSession, brandFontReady && iconsReady && instagramFontsLoaded
   );
-
-  // Android may kill the process while another app is open, then restart it at
-  // the root or Home route. After auth has chosen a safe landing screen (not
-  // login), reopen the last screen with small JSON state only. The route's
-  // own screen reloads media, draft, crop or DM text lazily from storage.
-  const restoreRouteTried = useRef(false);
-  useEffect(() => {
-    if (Platform.OS === 'web' || restoreRouteTried.current) return;
-    if (!resumeHydrated || !splashReady || !rootNavigationState?.key) return;
-    restoreRouteTried.current = true;
-    let alive = true;
-    void (async () => {
-      if (!alive || hasRecentExplicitNavigation()) return;
-      // Captured before this launch could overwrite the saved route with Home.
-      const saved = savedRouteRef.current;
-      if (!isRestorablePath(saved)) return;
-      const initialUrl = await Linking.getInitialURL().catch(() => null);
-      if (initialUrl) return;
-      // Only take over the default landing routes; an already restored route or
-      // a login/onboarding route must stay exactly where auth put it.
-      if (pathname !== '/home' && pathname !== '/' && pathname !== '/feed') return;
-      const target = saved.split('?')[0];
-      if (target === pathname) return;
-      router.replace(saved as Href);
-    })();
-    return () => { alive = false; };
-  }, [pathname, resumeHydrated, rootNavigationState?.key, splashReady]);
 
   useEffect(() => {
     if (Platform.OS === 'web' || !instagramFontsLoaded || !brandFontReady || !iconsReady || nativeSplashHidden.current) return;

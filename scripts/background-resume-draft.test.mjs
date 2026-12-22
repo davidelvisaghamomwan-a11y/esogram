@@ -50,11 +50,12 @@ test('feed, reel and story players unload media in background and reload lazily'
   assert.match(layout, /if \(state === 'background'\) \{[\s\S]*?ExpoImage\.clearMemoryCache\(\)\.catch\(\(\) => \{\}\);/);
 });
 
-test('draft JSON stays small, rejects inline bitmaps and restores the cold editor route', () => {
+test('draft JSON stays small, rejects inline bitmaps and never auto-opens on a cold editor route', () => {
   assert.match(editorDraft, /SHARED_DRAFT_MAX_CHARS = 512_000/);
   assert.match(editorDraft, /data:image/);
   assert.match(editorDraft, /assertSmallDraftPayload\(payload,/);
-  assert.match(editorRoute, /loadSharedEditorDraft\(owner\)/);
-  assert.match(editorRoute, /handoffFromSharedDraft\(draft\)/);
-  assert.match(editorRoute, /profileStoreReady/);
+  assert.ok(!editorRoute.includes('loadSharedEditorDraft'), 'cold editor route does not load an old draft');
+  assert.ok(!editorRoute.includes('handoffFromSharedDraft'), 'cold editor route does not rebuild a draft');
+  assert.match(editorRoute, /if \(!hasMedia\) router\.replace\('\/home' as Href\)/, 'missing handoff returns to Home');
+  assert.match(read('app/create/drafts.tsx'), /loadSharedEditorDraft/, 'saved editor drafts stay reachable from the explicit Drafts screen');
 });

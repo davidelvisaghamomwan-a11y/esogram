@@ -76,6 +76,9 @@ function withAndroidMainActivity(config) {
       let source = fs.readFileSync(mainActivityPath, 'utf8');
       source = stripExistingThemeBlock(source);
       source = source.replace(/^[ \t]*esogramApplySavedTheme\(\)\n/gm, '');
+      // Re-running prebuild must not stack the no-restore override. Leave the
+      // super.onCreate line so the replacement below can run again.
+      source = source.replace(/[ \t]*\/\/ @esogram-no-state-restore\n[^\n]*\n/g, '');
       source = source.replace(/\n{3,}/g, '\n\n');
 
       const imports = [
@@ -111,13 +114,15 @@ function withAndroidMainActivity(config) {
 ${MARKER_END}
 
 `;
-      source = source.replace(/(\s*override fun onCreate\()/, `\n${helper}$1`);
-      // Run after super.onCreate: touching the window before Expo installs the
-      // splash screen creates the decor view with the splash theme, which has a
-      // native ActionBar (it stays as a black "Esogram" top bar over the app).
+      source = source.replace(/\n*([ \t]*)override fun onCreate\(/, `\n${helper}$1override fun onCreate(`);
+      // Never let Android restore an old Activity/Fragment stack after a kill
+      // or update. Passing null keeps the launch at the app's default entry.
+      // Run the theme after super.onCreate: touching the window before Expo
+      // installs the splash screen creates the decor view with the splash
+      // theme, which has a native ActionBar (a black "Esogram" top bar).
       source = source.replace(
-        /([ \t]*super\.onCreate\([^)]*\)\n)/,
-        '$1    esogramApplySavedTheme()\n'
+        /([ \t]*)super\.onCreate\([^)]*\)\n/,
+        '$1// @esogram-no-state-restore\n$1// Ignore Android savedInstanceState so old screens never reopen.\n$1super.onCreate(null)\n$1esogramApplySavedTheme()\n'
       );
 
       fs.writeFileSync(mainActivityPath, source);

@@ -14,7 +14,6 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { routeForPushData } from '@/utils/notificationDeepLink';
 import { RESUME_DEFER_MS, RESUME_MIN_REFRESH_GAP_MS, RESUME_PUSH_REREGISTER_MS, shouldRunResumeWork } from '@/lib/resumeOptimizer';
 import { markResumePhase } from '@/lib/resumeTiming';
-import { noteExplicitNavigation } from '@/lib/resumeRoute';
 
 type PushData = Record<string, unknown>;
 
@@ -93,7 +92,6 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
 
     const open = (data: PushData) => {
       if (active && routeForPushData(data)) {
-        noteExplicitNavigation();
         setPending((queue) => [...queue.slice(-7), data]);
       }
     };
@@ -171,7 +169,6 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
     for (const [id, at] of handled.current) if (now - at > 3000) handled.current.delete(id);
     if (previous !== undefined && now - previous < 3000) return;
     handled.current.set(key, now);
-    noteExplicitNavigation();
     if (typeof eventId === 'string' && eventId) {
       const id = eventId;
       const activity = useNotificationStore.getState();

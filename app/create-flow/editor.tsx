@@ -1,16 +1,13 @@
 /** Create flow - Editor route (/create-flow/editor). Uses the TikTok-style editor. */
 import { router, Stack, type Href } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
+import { Modal, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { profileStoreReady, useProfileStore } from '@/store/profileStore';
 import {
   clearEditorHandoff,
-  handoffFromSharedDraft,
   peekEditorHandoff,
   type EditorHandoff,
 } from '@/src/navigation/createFlow';
-import { loadSharedEditorDraft } from '@/src/screens/TikTokStyleEditor/editorDraft';
 import TikTokStyleEditor from '@/src/screens/TikTokStyleEditor/TikTokStyleEditor';
 import { useEditorStore } from '@/src/store/editorStore';
 import type { MediaAsset } from '@/src/types/create';
@@ -30,48 +27,20 @@ export default function CreateFlowEditorRoute() {
   // never draws with an empty clip list before its mount effect runs.
   const handoffRef = useRef<EditorHandoff | null>(null);
   const backHandler = useRef<(() => void) | null>(null);
-  const hydratedRef = useRef(false);
   if (handoffRef.current === null) {
     const handoff = peekEditorHandoff();
     handoffRef.current = handoff;
     hydrateStore(handoff);
-    hydratedRef.current = (handoff.assets ?? []).length > 0;
   }
   const initial = handoffRef.current ?? EMPTY_HANDOFF;
-  const needsRecovery = !hydratedRef.current;
-  const [handoff, setHandoff] = useState<EditorHandoff>(initial);
-  const [restoring, setRestoring] = useState(needsRecovery);
+  const [handoff] = useState<EditorHandoff>(initial);
+  const hasMedia = (handoff.assets ?? []).length > 0;
 
-  // Android can cold-restore this route after killing the process in the
-  // background. The in-memory handoff is gone, so reload the small draft JSON
-  // from AsyncStorage, then rebuild the timeline (media files load lazily).
+  // A cold start or deep link without picked media never reopens an old draft
+  // or the editor. Saved drafts open only from the Drafts screen.
   useEffect(() => {
-    if (!restoring) return;
-    let alive = true;
-    void profileStoreReady
-      .then(async () => {
-        const owner = useProfileStore.getState().me;
-        const draft = await loadSharedEditorDraft(owner);
-        if (!alive) return;
-        if (!draft) {
-          setRestoring(false);
-          router.replace('/home' as Href);
-          return;
-        }
-        const restored = handoffFromSharedDraft(draft);
-        handoffRef.current = restored;
-        hydrateStore(restored);
-        hydratedRef.current = true;
-        setHandoff(restored);
-        setRestoring(false);
-      })
-      .catch(() => {
-        if (!alive) return;
-        setRestoring(false);
-        router.replace('/home' as Href);
-      });
-    return () => { alive = false; };
-  }, [restoring]);
+    if (!hasMedia) router.replace('/home' as Href);
+  }, [hasMedia]);
 
   // Cleared when the editor closes.
   useEffect(() => () => clearEditorHandoff(), []);
@@ -85,6 +54,8 @@ export default function CreateFlowEditorRoute() {
     else router.replace('/create-flow/gallery?mode=post' as Href);
   };
 
+  if (!hasMedia) return null;
+
   return (
     <>
       <Stack.Screen options={{ headerShown: false }} />
@@ -92,24 +63,18 @@ export default function CreateFlowEditorRoute() {
       <Modal visible animationType="slide" presentationStyle="fullScreen" statusBarTranslucent
         onRequestClose={() => (backHandler.current ?? close)()}>
         <GestureHandlerRootView style={styles.root}>
-          {restoring ? (
-            <View style={styles.loading} accessibilityLabel="Restoring draft">
-              <ActivityIndicator color="#FFFFFF" />
-            </View>
-          ) : (
-            <TikTokStyleEditor
-              assets={assets}
-              draft={handoff.draft}
-              initialSpeed={speed}
-              storyMode={handoff.storyMode === true}
-              postMode={handoff.type === 'post' && handoff.storyMode !== true}
-              initialAudience={handoff.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE'}
-              initialAudio={handoff.audio ?? null}
-              onClose={close}
-              backHandler={backHandler}
-              onPosted={() => router.replace('/home' as Href)}
-            />
-          )}
+          <TikTokStyleEditor
+            assets={assets}
+            draft={handoff.draft}
+            initialSpeed={speed}
+            storyMode={handoff.storyMode === true}
+            postMode={handoff.type === 'post' && handoff.storyMode !== true}
+            initialAudience={handoff.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE'}
+            initialAudio={handoff.audio ?? null}
+            onClose={close}
+            backHandler={backHandler}
+            onPosted={() => router.replace('/home' as Href)}
+          />
         </GestureHandlerRootView>
       </Modal>
     </>
@@ -118,5 +83,4 @@ export default function CreateFlowEditorRoute() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000000' },
 });

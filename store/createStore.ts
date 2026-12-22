@@ -9,6 +9,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { ensureLaunchCleanup } from '@/lib/launchCleanup';
 
 export type CreateKind = 'post' | 'reel' | 'story';
 export type MediaKind = 'image' | 'video';
@@ -408,6 +409,8 @@ const DRAFTS_KEY = 'instaclone.create.drafts.v1';
 
 async function loadDrafts() {
   try {
+    // An app update clears transient drafts before any store reads them.
+    await ensureLaunchCleanup();
     const raw = await AsyncStorage.getItem(DRAFTS_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw) as CreateDraft[];

@@ -14,6 +14,7 @@ import { cacheMediaUri, freshSection, readBackgroundContent } from '@/lib/backgr
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { ensureLaunchCleanup } from '@/lib/launchCleanup';
 import {
   DEFAULT_STORY_SETTINGS,
   findStoryIn,
@@ -551,6 +552,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     if (get().status !== 'idle') return;
     let data: Partial<Persisted> = {};
     try {
+      // An app update clears saved story drafts before hydration.
+      await ensureLaunchCleanup();
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) data = JSON.parse(raw) as Partial<Persisted>;
     } catch {

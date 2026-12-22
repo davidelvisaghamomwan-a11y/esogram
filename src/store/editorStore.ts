@@ -9,6 +9,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { ensureLaunchCleanup } from '@/lib/launchCleanup';
 import { getAudiusStreamUrl, getTrendingAudiusTracks } from '@/lib/audius';
 import {
   CAPTION_TRANSLATIONS,
@@ -1036,6 +1037,8 @@ const DRAFTS_KEY = 'esogram.editor.drafts.v1';
 
 async function loadEditorDrafts(): Promise<void> {
   try {
+    // An app update clears transient drafts before any store reads them.
+    await ensureLaunchCleanup();
     const raw = await AsyncStorage.getItem(DRAFTS_KEY);
     if (!raw) return;
     const parsed: unknown = JSON.parse(raw);

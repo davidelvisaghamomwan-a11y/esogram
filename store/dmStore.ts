@@ -17,6 +17,7 @@ import { auth } from '@/lib/firebase';
  * `message:read`, `typing`) do the same work through `lib/dm/realtime.ts`.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ensureLaunchCleanup } from '@/lib/launchCleanup';
 import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 import { saveThreadPrefs, sendVoiceNote } from '@/lib/chatApi';
@@ -1262,6 +1263,8 @@ let hydrated = false;
 
 async function hydrate() {
   try {
+    // An app update clears saved DM drafts before they are read back.
+    await ensureLaunchCleanup();
     const [raw, rawDrafts] = await Promise.all([
       AsyncStorage.getItem(STORAGE_KEY),
       AsyncStorage.getItem(DM_DRAFTS_KEY),
