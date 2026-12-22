@@ -90,6 +90,11 @@ export const SEARCH_PLACES: { id: string; name: string; city: string }[] = [
   { id: 'algarve', name: 'Algarve', city: 'Portugal' },
   { id: 'madeira', name: 'Madeira', city: 'Portugal' },
   { id: 'evora', name: 'Évora', city: 'Portugal' },
+  { id: 'paris', name: 'Paris', city: 'France' },
+  { id: 'napoli', name: 'Naples', city: 'Italy' },
+  { id: 'rome', name: 'Rome', city: 'Italy' },
+  { id: 'milan', name: 'Milan', city: 'Italy' },
+  { id: 'new-york', name: 'New York', city: 'USA' },
 ];
 
 /** Tags that appear in captions often enough to count as trending. */

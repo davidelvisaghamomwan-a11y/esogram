@@ -4152,6 +4152,7 @@ async function discoverLocation(request, env, params) {
   try { locationId = decodeURIComponent(String(params.id ?? '')); } catch { throw new HttpError(400, 'invalid_location', 'Invalid location'); }
   if (!locationId || locationId.length > 200) throw new HttpError(400, 'invalid_location', 'Invalid location');
   const rows = await all(env, `${POST_SELECT} AND ${DISCOVER_VISIBILITY}
+    AND COALESCE((SELECT is_private FROM users WHERE id=p.user_id),0)=0
     AND p.location_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT 30`,
     ...postSelectParams(viewer?.id), ...discoverViewerArgs(viewer), locationId);
   return json({ posts: await mapPosts(request, env, rows, viewer?.id ?? null) });
@@ -11845,7 +11846,7 @@ function locationPayload(request, row) {
 }
 
 const LOCATION_POST_VISIBLE = `p.location_id = l.id AND p.deleted_at IS NULL AND COALESCE(p.moderation_status,'approved') IN ('approved','sensitive')
-  AND (COALESCE(pu.is_private,0)=0 OR pu.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=pu.id))
+  AND COALESCE(pu.is_private,0)=0
   AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=pu.id) OR (b.blocker_id=? AND b.blocker_id=pu.id))
   AND (p.user_id=? OR COALESCE(p.audience,'EVERYONE')='EVERYONE'
     OR (p.audience IN ('FRIENDS','FOLLOWERS_ONLY') AND EXISTS(
@@ -11859,8 +11860,8 @@ const LOCATION_POST_VISIBLE = `p.location_id = l.id AND p.deleted_at IS NULL AND
 const LOCATION_SELECT = `SELECT l.*, (SELECT COUNT(*) FROM posts p JOIN users pu ON pu.id=p.user_id WHERE ${LOCATION_POST_VISIBLE}) AS posts_count,
   (SELECT p.image_key FROM posts p JOIN users pu ON pu.id=p.user_id WHERE ${LOCATION_POST_VISIBLE} AND COALESCE(p.moderation_status,'approved')='approved' ORDER BY p.created_at DESC LIMIT 1) AS thumbnail_key
   FROM locations l`;
-// Two uses of LOCATION_POST_VISIBLE, nine binds each.
-const locationParams = (user) => Array(18).fill(user?.id ?? '');
+// Two uses of LOCATION_POST_VISIBLE, seven binds each.
+const locationParams = (user) => Array(14).fill(user?.id ?? '');
 
 async function searchLocations(request, env) {
   const user = await requireUser(request, env);
@@ -11930,7 +11931,7 @@ async function locationPosts(request, env, params) {
   const sort = new URL(request.url).searchParams.get('sort') === 'top' ? 'like_count DESC, p.created_at DESC, p.id DESC' : 'p.created_at DESC, p.id DESC';
   const rows = await all(
     env,
-    `${POST_SELECT} AND p.location_id = ? AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=p.user_id) OR (b.blocked_id=? AND b.blocker_id=p.user_id)) ORDER BY ${sort} LIMIT 60`,
+    `${POST_SELECT} AND p.location_id = ? AND COALESCE((SELECT is_private FROM users WHERE id=p.user_id),0)=0 AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=p.user_id) OR (b.blocked_id=? AND b.blocker_id=p.user_id)) ORDER BY ${sort} LIMIT 60`,
     ...postSelectParams(viewer?.id),
     params.id,
     viewer?.id ?? '', viewer?.id ?? ''

@@ -150,7 +150,17 @@ export function EditorPostComposer({ backHandler, caption, onCaption, choices, a
           <Pressable accessibilityRole="button" accessibilityLabel="Mention someone" disabled={busy} style={styles.smallTool}
             onPress={() => show('mention')}><Text style={styles.symbol}>@</Text></Pressable>
         </View>
-        <ComposerRow icon="location-outline" label={location?.name ?? 'Location'} disabled={busy} onPress={() => show('location')} />
+        <View style={styles.locationRow}>
+          <View style={styles.grow}>
+            <ComposerRow icon="location-outline" label={location?.name ?? 'Add location'} disabled={busy} onPress={() => show('location')} />
+          </View>
+          {location ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Remove location" disabled={busy}
+              onPress={() => selectPlace(null)} style={styles.locationClear}>
+              <Ionicons name="close-circle" size={22} color="#6b6b6b" />
+            </Pressable>
+          ) : null}
+        </View>
         {nearby.length ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.tools}>
             {nearby.slice(0, 6).map((place) => (
@@ -306,6 +316,8 @@ const styles = StyleSheet.create({
   smallTool: { backgroundColor: '#f3f3f3', minHeight: 40, minWidth: 40, borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
   symbol: { fontSize: 22, fontWeight: '700', color: '#171717' },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, gap: 9, minHeight: 52, justifyContent: 'space-between' },
+  locationRow: { flexDirection: 'row', alignItems: 'center' },
+  locationClear: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   label: { fontSize: 16, fontWeight: '600', color: '#171717' },
   grow: { flex: 1 },
   chip: { alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 9, backgroundColor: '#f2f2f2', borderRadius: 8 },

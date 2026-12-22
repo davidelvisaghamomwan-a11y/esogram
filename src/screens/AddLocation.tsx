@@ -20,6 +20,7 @@
  * the row shows "Naples, Italy". Back without Done cancels and saves nothing.
  */
 import { Ionicons } from '@expo/vector-icons';
+import * as DeviceLocation from 'expo-location';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -36,6 +37,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { useLayout } from '@/lib/layout';
 import type { Location as Place } from '@/lib/mockLocations';
+import { nearbyLocations } from '@/lib/locationApi';
 import { useCreateStore, type CreateLocation } from '@/store/createStore';
 import { useLocationStore } from '@/store/locationStore';
 import { fonts2026 } from '../theme/fonts2026';
@@ -107,6 +109,9 @@ export default function AddLocation() {
   });
   const [query, setQuery] = useState('');
   const [remote, setRemote] = useState<Place[]>([]);
+  const [nearby, setNearby] = useState<Place[]>([]);
+  const [nearbyBusy, setNearbyBusy] = useState(false);
+  const [nearbyMessage, setNearbyMessage] = useState('');
   const requestId = useRef(0);
 
   // Live remote search while typing (300 ms debounce).
@@ -129,8 +134,38 @@ export default function AddLocation() {
     return () => clearTimeout(timer);
   }, [query, searchRemote]);
 
+  const loadNearby = useCallback(async () => {
+    if (nearbyBusy) return;
+    setNearbyBusy(true);
+    setNearbyMessage('');
+    try {
+      const permission = await DeviceLocation.requestForegroundPermissionsAsync();
+      if (!permission.granted) {
+        setNearbyMessage('Location access is off. You can still search by place or city.');
+        return;
+      }
+      const { coords } = await DeviceLocation.getCurrentPositionAsync({ accuracy: DeviceLocation.Accuracy.Low });
+      const response = await nearbyLocations(coords.latitude, coords.longitude);
+      if (response.ok) {
+        setNearby(response.data);
+        if (!response.data.length) setNearbyMessage('No nearby places found. Try searching by name.');
+      } else setNearbyMessage('Nearby places could not load. Search by name.');
+    } catch {
+      setNearbyMessage('Nearby places could not load. Search by name.');
+    } finally {
+      setNearbyBusy(false);
+    }
+  }, [nearbyBusy]);
+
   const baseList = useMemo<Place[]>(() => {
-    if (!query.trim()) return DESIGN_LOCATIONS;
+    if (!query.trim()) {
+      const seen = new Set<string>();
+      return [...nearby, ...DESIGN_LOCATIONS].filter((place) => {
+        if (seen.has(place.id)) return false;
+        seen.add(place.id);
+        return true;
+      });
+    }
     const known = [...DESIGN_LOCATIONS, ...Object.values(storeLocations), ...remote];
     const seen = new Set<string>();
     const rows: Place[] = [];
@@ -140,7 +175,7 @@ export default function AddLocation() {
       rows.push(place);
     }
     return rows;
-  }, [query, remote, storeLocations]);
+  }, [query, remote, storeLocations, nearby]);
 
   const onPick = useCallback((place: Place) => {
     setSelected((current) => (current && current.id === place.id ? null : place));
@@ -223,6 +258,18 @@ export default function AddLocation() {
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         showsVerticalScrollIndicator={false}>
+        {!query.trim() ? (
+          <View style={{ marginBottom: 8 }}>
+            <Pressable accessibilityRole="button" disabled={nearbyBusy} onPress={() => void loadNearby()}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48 }}>
+              <Ionicons name="navigate-outline" size={22} color={BLUE} />
+              <Text style={{ color: BLUE, fontSize: 16, fontFamily: fonts2026.sans }}>
+                {nearbyBusy ? 'Finding nearby places…' : 'Find places near me'}
+              </Text>
+            </Pressable>
+            {nearbyMessage ? <Text style={{ color: MUTED, fontSize: 13 }}>{nearbyMessage}</Text> : null}
+          </View>
+        ) : null}
         {baseList.length === 0 ? (
           <Text style={styles.emptyText}>No locations found for “{query.trim()}”.</Text>
         ) : (

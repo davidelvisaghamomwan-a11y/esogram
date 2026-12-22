@@ -166,7 +166,8 @@ export default function ReelEditCaption() {
       ? { name: location.name, id: location.id }
       : null;
     const locationChanged =
-      (nextLocation?.name ?? null) !== (originalLocation.current?.name ?? null);
+      (nextLocation?.name ?? null) !== (originalLocation.current?.name ?? null) ||
+      (nextLocation?.id ?? null) !== (originalLocation.current?.id ?? null);
     const tagsChanged =
       JSON.stringify(pins.map((pin) => [pin.username, pin.x, pin.y, pin.time ?? 0])) !== originalTags.current;
     try {
@@ -204,6 +205,7 @@ export default function ReelEditCaption() {
         tagPins: pins,
         tagged: pins.map((pin) => pin.username),
         location: nextLocation?.name ?? '',
+        locationId: nextLocation?.id,
       });
       void useExploreStore.getState().refresh();
       goReels();
@@ -330,6 +332,13 @@ export default function ReelEditCaption() {
               <Ionicons name="location-outline" size={25} color={ICON_LOCATION} />
               <Text style={styles.rowLabel} numberOfLines={1}>Add location</Text>
               {locationValue ? <Text style={styles.rowValue} numberOfLines={1}>{locationValue}</Text> : null}
+              {location ? (
+                <Pressable onPress={() => { useCreateStore.getState().setLocation(null); }} hitSlop={10}
+                  accessibilityRole="button" accessibilityLabel="Remove location"
+                  style={{ minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="close-circle" size={20} color={MUTED} />
+                </Pressable>
+              ) : null}
               <Ionicons name="chevron-forward" size={20} color={MUTED} />
             </Pressable>
           </View>

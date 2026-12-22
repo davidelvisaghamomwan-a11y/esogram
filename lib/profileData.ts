@@ -91,6 +91,7 @@ export type ProfileReel = {
   createdAt?: string;
   tagged?: string[];
   location?: string;
+  locationId?: string;
   shares?: number;
   /** False hides the Download action on this reel. */
   allowDownloads?: boolean;

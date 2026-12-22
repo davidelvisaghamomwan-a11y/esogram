@@ -18,11 +18,15 @@ function firstPicture(post: Pick<FeedPost, 'media'>): string {
   return '';
 }
 
-export function openPostEditor(post: Pick<FeedPost, 'id' | 'caption' | 'media'>) {
+export function openPostEditor(
+  post: Pick<FeedPost, 'id' | 'caption' | 'media' | 'location' | 'locationId'>
+) {
   const query = [
     `postId=${encodeURIComponent(post.id)}`,
     `caption=${encodeURIComponent(post.caption ?? '')}`,
     `thumb=${encodeURIComponent(firstPicture(post))}`,
+    `location=${encodeURIComponent(post.location ?? '')}`,
+    `locationId=${encodeURIComponent(post.locationId ?? '')}`,
   ].join('&');
   go(`/create/reel/caption?${query}`);
 }

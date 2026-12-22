@@ -106,9 +106,14 @@ export default function CreateCaptionScreen() {
     caption?: string;
     /** The post's first picture, so the editor shows what it edits. */
     thumb?: string;
+    /** The current place of that post, so the editor can change or remove it. */
+    location?: string;
+    locationId?: string;
   }>();
   const editPostId = typeof params.postId === 'string' ? params.postId : '';
-  // Edit mode: no picker, no draft, no new post. Only the caption changes.
+  const editLocation = typeof params.location === 'string' ? params.location : '';
+  const editLocationId = typeof params.locationId === 'string' ? params.locationId : '';
+  // Edit mode: no picker, no draft, no new post. Only the caption and location change.
   const editing = Boolean(editPostId);
   const effectId = typeof params.effectId === 'string' ? params.effectId : undefined;
   const audioId = typeof params.audioId === 'string' ? params.audioId : undefined;
@@ -125,13 +130,11 @@ export default function CreateCaptionScreen() {
   const caption = useCreateStore((state) => state.caption);
   const tags = useCreateStore((state) => state.tags);
   const location = useCreateStore((state) => state.location);
-  const addLocationByDefault = useLocationStore((state) => state.addByDefault);
-  const recentLocationIds = useLocationStore((state) => state.recentIds);
-  const knownLocations = useLocationStore((state) => state.locations);
-  const suggestedLocation =
-    addLocationByDefault && !location && recentLocationIds[0]
-      ? knownLocations[recentLocationIds[0]]
-      : null;
+  const setSelectedLocation = useLocationStore((state) => state.setSelectedLocation);
+  const clearLocation = () => {
+    useCreateStore.getState().setLocation(null);
+    setSelectedLocation(null);
+  };
   const music = useCreateStore((state) => state.music);
   const videoVolume = useCreateStore((state) => state.videoVolume);
   const musicVolume = useCreateStore((state) => state.musicVolume);
@@ -386,7 +389,23 @@ export default function CreateCaptionScreen() {
   useEffect(() => {
     if (!editing) return;
     setCaption(typeof params.caption === 'string' ? params.caption : '');
-    // The link carries the text; it does not change while the page is open.
+    const store = useCreateStore.getState();
+    if (editLocation) {
+      const [namePart, ...restParts] = editLocation.split(',');
+      const name = namePart.trim() || editLocation;
+      const country = restParts.join(',').trim();
+      store.setLocation({
+        id: editLocationId || editLocation.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+        name,
+        subtitle: country,
+        address: editLocation,
+        city: name,
+        country,
+      });
+    } else {
+      store.setLocation(null);
+    }
+    // The link carries the text and place; they do not change while the page is open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing, editPostId]);
 
@@ -395,15 +414,38 @@ export default function CreateCaptionScreen() {
     if (!editPostId || saving || invalidCaption) return;
     setSaving(true);
     const text = caption;
+    const nextLocation = location ? { name: location.name, id: location.id } : null;
+    const locationName = location
+      ? [location.name, location.country].filter(Boolean).join(', ')
+      : undefined;
+    const locationChanged =
+      (nextLocation?.name ?? null) !== (editLocation ? editLocation.split(',')[0].trim() : null) ||
+      (nextLocation?.id ?? null) !== (editLocationId || null);
     try {
-      await updatePostCaption(editPostId, text);
-      // Keep every page that shows this post or reel in step with the new words.
-      useFeedStore.getState().updateCaption(editPostId, text);
-      useReelsStore.getState().updateReelCaption(editPostId, text);
-      useProfileStore.getState().updatePostCaption(editPostId, text);
-      useProfileStore.getState().updateReelCaption(editPostId, text);
+      await updatePostCaption(editPostId, text, {
+        ...(locationChanged ? { locationId: nextLocation ? nextLocation.id : null } : {}),
+      });
+      // Keep every page that shows this post or reel in step with the new words and place.
+      const patch = {
+        caption: text,
+        ...(locationChanged
+          ? { location: locationName, locationId: nextLocation?.id }
+          : {}),
+      };
+      useFeedStore.getState().updatePostEdits(editPostId, patch);
+      useReelsStore.getState().updateReelEdits(editPostId, patch);
+      useProfileStore.getState().updatePostEdits(editPostId, {
+        caption: text,
+        ...(locationChanged
+          ? { locationName: locationName ?? '', locationId: nextLocation?.id ?? '' }
+          : {}),
+      });
+      useProfileStore.getState().updateReelEdits(editPostId, {
+        caption: text,
+        ...(locationChanged ? { location: locationName ?? '', locationId: nextLocation?.id } : {}),
+      });
       void useExploreStore.getState().refresh();
-      show('Your caption was saved');
+      show('Your location was saved');
       goReplace(`/post/${editPostId}`);
     } catch {
       show('Could not save the caption. Try again.');
@@ -433,7 +475,7 @@ export default function CreateCaptionScreen() {
           const profileUsers = useProfileStore.getState().users;
           const result = await publishVideoReel({
             media: media[0], cover: reelCover, caption, music, audioId, audioName,
-            videoVolume, musicVolume,
+            videoVolume, musicVolume, locationId: location?.id,
             taggedUsers: tags.map((tag) => ({
               username: tag.username,
               ...(profileUsers[tag.username]?.id ? { user_id: profileUsers[tag.username].id } : {}),
@@ -629,6 +671,7 @@ export default function CreateCaptionScreen() {
           })),
           caption,
           tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
+          locationId: location?.id,
           videoVolume,
           musicVolume,
           audience: AUDIENCE_VALUE[audience],
@@ -858,7 +901,7 @@ export default function CreateCaptionScreen() {
 
           <View style={styles.reelRows}>
             <ReelRow icon="link-outline" title="Tag people" value={tags.length ? tags.map((tag) => `@${tag.username}`).join(', ') : undefined} onPress={() => go('/create/tag-people?reel=1')} />
-            <ReelRow icon="person-outline" title="Add location" value={location?.name} onPress={() => go('/create/add-location')} />
+            <ReelRow icon="person-outline" title="Add location" value={location?.name} onClear={location ? clearLocation : undefined} onPress={() => go('/create/add-location')} />
             <ReelRow icon="musical-notes-outline" title="Add music" value={music?.title} onPress={() => go('/create/add-music')} />
             <ReelRow icon="globe-outline" title="Audience" value={audience} onPress={() => setAudienceSheet(true)} last />
           </View>
@@ -1078,6 +1121,19 @@ export default function CreateCaptionScreen() {
           </View>
         ) : null}
 
+        {/* Edit keeps the location row so a place can be added, changed or removed. */}
+        {editing ? (
+          <View style={[styles.rows, { borderTopColor: theme.border }]}>
+            <CaptionRow
+              icon="location-outline"
+              title="Add location"
+              value={location ? [location.name, location.country].filter(Boolean).join(', ') : undefined}
+              onClear={location ? clearLocation : undefined}
+              onPress={() => go('/create/add-location')}
+            />
+          </View>
+        ) : null}
+
         {/* Sub-links belong to a new post, not to a caption edit. */}
         {editing ? null : (
         <>
@@ -1091,13 +1147,8 @@ export default function CreateCaptionScreen() {
           <CaptionRow
             icon="location-outline"
             title="Add location"
-            value={
-              location
-                ? location.name
-                : suggestedLocation
-                  ? `Suggested: ${suggestedLocation.name}`
-                  : undefined
-            }
+            value={location ? [location.name, location.country].filter(Boolean).join(', ') : undefined}
+            onClear={location ? clearLocation : undefined}
             onPress={() => go('/create/add-location')}
           />
           <CaptionRow
@@ -1259,12 +1310,14 @@ function ReelRow({
   title,
   value,
   onPress,
+  onClear,
   last,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   title: string;
   value?: string;
   onPress: () => void;
+  onClear?: () => void;
   last?: boolean;
 }) {
   return (
@@ -1278,9 +1331,15 @@ function ReelRow({
         {title}
       </Text>
       {value ? (
-        <Text style={styles.reelRowValue} numberOfLines={1}>
+        <Text style={[styles.reelRowValue, onClear ? { flexShrink: 1 } : null]} numberOfLines={1}>
           {value}
         </Text>
+      ) : null}
+      {value && onClear ? (
+        <Pressable onPress={onClear} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Remove ${title}`}
+          style={{ minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="close-circle" size={20} color={REEL.muted} />
+        </Pressable>
       ) : null}
       <Ionicons name="chevron-forward" size={18} color={REEL.muted} />
     </Pressable>
@@ -1293,11 +1352,13 @@ function CaptionRow({
   title,
   value,
   onPress,
+  onClear,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   title: string;
   value?: string;
   onPress: () => void;
+  onClear?: () => void;
 }) {
   const theme = useTheme();
   return (
@@ -1313,9 +1374,15 @@ function CaptionRow({
         {title}
       </Text>
       {value ? (
-        <Text style={[styles.capValue, { color: theme.textMuted }]} numberOfLines={1}>
+        <Text style={[styles.capValue, { color: theme.textMuted }, onClear ? { flexShrink: 1 } : null]} numberOfLines={1}>
           {value}
         </Text>
+      ) : null}
+      {value && onClear ? (
+        <Pressable onPress={onClear} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Remove ${title}`}
+          style={{ minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="close-circle" size={20} color={theme.textMuted} />
+        </Pressable>
       ) : null}
       <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
     </Pressable>

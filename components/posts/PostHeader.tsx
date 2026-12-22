@@ -160,6 +160,24 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
               <Text style={[styles.sponsored, { color: mutedColor }]}>Sponsored</Text>
             ) : null}
           </Pressable>
+          {post.location ? (
+            <Pressable
+              onPress={onOpenLocation}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${post.location}`}>
+              <Text
+                style={[
+                  styles.secondary,
+                  overlay ? styles.textOverlay : null,
+                  { color: mutedColor },
+                ]}
+                numberOfLines={1}
+                ellipsizeMode="tail">
+                {post.location}
+              </Text>
+            </Pressable>
+          ) : null}
           {audioLine ? (
             <Pressable
               onPress={openAudio}
@@ -172,25 +190,9 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
                   overlay ? styles.textOverlay : null,
                   { color: secondaryColor },
                 ]}
-                numberOfLines={1}>
+                numberOfLines={1}
+                ellipsizeMode="tail">
                 {audioLine}
-              </Text>
-            </Pressable>
-          ) : null}
-          {post.location ? (
-            <Pressable
-              onPress={onOpenLocation}
-              hitSlop={12}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${post.location}`}>
-              <Text
-                style={[
-                  styles.secondary,
-                  overlay ? styles.textOverlay : null,
-                  { color: secondaryColor },
-                ]}
-                numberOfLines={1}>
-                {post.location}
               </Text>
             </Pressable>
           ) : null}
@@ -315,6 +317,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 14,
     marginTop: 1,
+    maxWidth: '100%',
   },
   // 48 x 48 keeps the three dots easy to hit.
   moreButton: {

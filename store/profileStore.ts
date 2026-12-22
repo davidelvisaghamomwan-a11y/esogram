@@ -112,10 +112,14 @@ export type ProfileState = {
   ) => string;
   /** Keeps the device copy in step after a caption edit. */
   updatePostCaption: (postId: string, caption: string) => void;
+  updatePostEdits: (
+    postId: string,
+    patch: Partial<Pick<ProfilePost, 'caption' | 'locationName' | 'locationId'>>
+  ) => void;
   updateReelCaption: (reelId: string, caption: string) => void;
   updateReelEdits: (
     reelId: string,
-    patch: Partial<Pick<ProfileReel, 'caption' | 'tagPins' | 'tagged' | 'location'>>
+    patch: Partial<Pick<ProfileReel, 'caption' | 'tagPins' | 'tagged' | 'location' | 'locationId'>>
   ) => void;
   addLink: (title: string, url: string) => void;
   updateLink: (id: string, patch: Partial<ProfileLink>) => void;
@@ -497,6 +501,11 @@ export const useProfileStore = create<ProfileState>()(
               ? { ...post, caption, hashtags: (caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)) }
               : post
           ),
+        })),
+
+      updatePostEdits: (postId, patch) =>
+        set((state) => ({
+          posts: state.posts.map((post) => (post.id === postId ? { ...post, ...patch } : post)),
         })),
 
       updateReelCaption: (reelId, caption) =>

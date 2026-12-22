@@ -52,6 +52,7 @@ import { useLayout } from '@/lib/layout';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useCreateStore } from '@/store/createStore';
+import { useLocationStore } from '@/store/locationStore';
 import { useFeedStore } from '@/store/feedStore';
 import { useExploreStore } from '@/store/exploreStore';
 import { fonts2026 } from '../theme/fonts2026';
@@ -77,6 +78,8 @@ export default function PostCaption() {
   const setCaption = useCreateStore((state) => state.setCaption);
   const tags = useCreateStore((state) => state.tags);
   const location = useCreateStore((state) => state.location);
+  const setLocation = useCreateStore((state) => state.setLocation);
+  const setSelectedLocation = useLocationStore((state) => state.setSelectedLocation);
   const music = useCreateStore((state) => state.music);
   const reminder = useCreateStore((state) => state.reminder);
   const shareTo = useCreateStore((state) => state.shareTo);
@@ -150,6 +153,10 @@ export default function PostCaption() {
     router.push(path as never);
   };
 
+  const clearLocation = () => {
+    setLocation(null);
+    setSelectedLocation(null);
+  };
   const locationValue = location
     ? [location.name, location.country].filter(Boolean).join(', ')
     : undefined;
@@ -233,6 +240,7 @@ export default function PostCaption() {
               icon="location-outline"
               label="Add location"
               value={locationValue}
+              onClear={location ? clearLocation : undefined}
               onPress={() => open('/create/add-location')}
             />
             <Row
@@ -306,12 +314,14 @@ function Row({
   label,
   value,
   onPress,
+  onClear,
   last,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   value?: string;
   onPress: () => void;
+  onClear?: () => void;
   last?: boolean;
 }) {
   return (
@@ -325,9 +335,19 @@ function Row({
         {label}
       </Text>
       {value ? (
-        <Text style={styles.rowValue} numberOfLines={1}>
+        <Text style={[styles.rowValue, onClear ? { flexShrink: 1 } : null]} numberOfLines={1}>
           {value}
         </Text>
+      ) : null}
+      {value && onClear ? (
+        <Pressable
+          onPress={onClear}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel={`Remove ${label}`}
+          style={{ minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="close-circle" size={20} color={MUTED} />
+        </Pressable>
       ) : null}
       <Ionicons name="chevron-forward" size={20} color={MUTED} />
     </Pressable>
