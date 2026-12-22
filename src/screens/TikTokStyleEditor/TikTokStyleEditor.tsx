@@ -88,6 +88,13 @@ import { EditorSlidePreview, EditorWhiteSheet } from './editorSheets';
 import { EditorPostComposer } from './postComposer';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { FILTER_PRESETS, FILTER_SECTIONS, FILTER_TABS, filterLook, type FilterTab } from '@/src/data/editorPresets';
+import {
+  centeredTabScrollX,
+  filterTabAtOffset,
+  filterTabScrollTarget,
+  FILTER_RAIL_FALLBACK_ANCHOR,
+  type FilterRailSection,
+} from '@/lib/filterRail';
 import { lookFilterStyle } from '@/src/utils/filters';
 import EffectOverlay from '@/src/components/reel/EffectOverlay';
 import { REEL_EFFECTS, findReelEffect, type ReelEffectItem } from '@/lib/reelEffects';
@@ -1133,27 +1140,84 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const layer = filterLayer(filter, filterIntensity);
   const previewLook = filterLookStyle(filter, filterIntensity);
   const filterRowRef = useRef<ScrollView>(null);
-  const filterSectionX = useRef<Partial<Record<FilterTab | 'Trending', number>>>({});
+  const filterTabRowRef = useRef<ScrollView>(null);
+  const filterSections = useRef<Partial<Record<FilterTab | 'Trending', FilterRailSection>>>({});
+  const filterAnchor = useRef(FILTER_RAIL_FALLBACK_ANCHOR);
+  const filterTabRef = useRef<FilterTab | 'Trending'>('Trending');
   const filterTabLock = useRef(false);
   const filterTabLockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const filterTabViewport = useRef(0);
+  const filterTabContent = useRef(0);
+  const filterRowViewport = useRef(0);
+  const filterRowContent = useRef(0);
+  const [filterTabBoxes, setFilterTabBoxes] = useState<Record<string, { x: number; width: number }>>({});
+  const filterUnderlineX = useRef(new Animated.Value(0)).current;
+  const [filterCell, setFilterCell] = useState<string | null>(null);
+  const railSections = (): FilterRailSection[] => FILTER_SECTIONS
+    .map((section) => filterSections.current[section.tab])
+    .filter((section): section is FilterRailSection => Boolean(section));
+  const filterRowOffset = useRef(0);
+  const filterRowMax = () => Math.max(0, filterRowContent.current - filterRowViewport.current);
+  const releaseFilterTabLock = () => {
+    if (filterTabLockTimer.current) { clearTimeout(filterTabLockTimer.current); filterTabLockTimer.current = null; }
+    if (!filterTabLock.current) return;
+    filterTabLock.current = false;
+    const sections = railSections();
+    if (!sections.length) return;
+    const next = filterTabAtOffset(filterRowOffset.current, filterAnchor.current, sections, filterTabRef.current, undefined, filterRowMax()) as FilterTab | 'Trending';
+    if (next !== filterTabRef.current) {
+      filterTabRef.current = next;
+      setFilterTab(next);
+    }
+  };
   const pickFilterTab = (tab: FilterTab | 'Trending') => {
+    filterTabRef.current = tab;
     setFilterTab(tab);
     filterTabLock.current = true;
     if (filterTabLockTimer.current) clearTimeout(filterTabLockTimer.current);
-    filterTabLockTimer.current = setTimeout(() => { filterTabLock.current = false; }, 450);
-    const x = tab === 'Trending' ? 0 : Math.max(0, filterSectionX.current[tab] ?? 0);
+    filterTabLockTimer.current = setTimeout(() => { filterTabLockTimer.current = null; releaseFilterTabLock(); }, 900);
+    const x = Math.min(filterRowMax(), filterTabScrollTarget(tab, filterAnchor.current, railSections()));
     filterRowRef.current?.scrollTo({ x, animated: true });
+    track('filter_tab_tapped', { tab: tab });
   };
+  // Scroll listener: the active tab follows the first category at the divider
+  // line. A small dead band stops the tab flicking at a boundary.
   const onFilterRowScroll = (event: { nativeEvent: { contentOffset: { x: number } } }) => {
+    const offsetX = event.nativeEvent.contentOffset.x;
+    filterRowOffset.current = offsetX;
     if (filterTabLock.current) return;
-    const x = event.nativeEvent.contentOffset.x;
-    let next: FilterTab | 'Trending' = 'Trending';
-    for (const section of FILTER_SECTIONS) {
-      const start = filterSectionX.current[section.tab];
-      if (start !== undefined && x + 24 >= start) next = section.tab;
+    const sections = railSections();
+    if (!sections.length) return;
+    const next = filterTabAtOffset(offsetX, filterAnchor.current, sections, filterTabRef.current, undefined, filterRowMax()) as FilterTab | 'Trending';
+    if (next !== filterTabRef.current) {
+      filterTabRef.current = next;
+      setFilterTab(next);
+      track('filter_category_auto', { tab: next });
     }
-    if (next !== filterTab) setFilterTab(next);
   };
+  // Keep the active tab fully visible and slide the underline to it.
+  useEffect(() => {
+    const box = filterTabBoxes[filterTab];
+    if (!box) return;
+    if (filterTabViewport.current > 0) {
+      const x = centeredTabScrollX(box, filterTabViewport.current, filterTabContent.current);
+      filterTabRowRef.current?.scrollTo({ x, animated: true });
+    }
+    Animated.timing(filterUnderlineX, {
+      toValue: box.x + box.width / 2 - 13,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [filterTab, filterTabBoxes, filterUnderlineX]);
+  // A filter changed from outside the row (template, draft) clears the tapped cell.
+  const filterCellName = filterCell ? filterCell.slice(filterCell.indexOf(':') + 1) : null;
+  useEffect(() => {
+    if (filterCell && filterCellName !== filter) setFilterCell(null);
+  }, [filter, filterCell, filterCellName]);
+  useEffect(() => () => {
+    if (filterTabLockTimer.current) clearTimeout(filterTabLockTimer.current);
+  }, []);
   // The chosen reel effect, or null for None. Drawn over the picture or video and baked into the export.
   const activeEffect = effectId === 'normal' ? null : findReelEffect(effectId);
 
@@ -4048,7 +4112,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       {/* TikTok-style filters panel: solid black, tabs with underline, live rounded-square thumbnails. */}
       {panel === 'filters' && step === 'edit' && !drawing ? (
         <View style={[styles.tiktokFilterPanel, { height: Math.max(150, Math.round(screenHeight * 0.22)) }]}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tiktokFilterTabs}>
+          <ScrollView
+            ref={filterTabRowRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            onLayout={(event) => { filterTabViewport.current = event.nativeEvent.layout.width; }}
+            onContentSizeChange={(width) => { filterTabContent.current = width; }}
+            contentContainerStyle={styles.tiktokFilterTabs}>
             {(['Trending', ...FILTER_TABS] as const).map((tab) => {
               const active = filterTab === tab;
               return (
@@ -4057,44 +4127,62 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   accessibilityRole="tab"
                   accessibilityState={{ selected: active }}
                   onPress={() => pickFilterTab(tab)}
+                  onLayout={(event) => {
+                    const { x, width } = event.nativeEvent.layout;
+                    setFilterTabBoxes((previous) => previous[tab]?.x === x && previous[tab]?.width === width
+                      ? previous : { ...previous, [tab]: { x, width } });
+                  }}
                   disabled={busy}
                   style={styles.tiktokFilterTab}>
                   <Text style={[styles.tiktokFilterTabText, active && styles.tiktokFilterTabTextActive]}>{tab}</Text>
-                  {active ? <View style={styles.tiktokFilterUnderline} /> : null}
                 </Pressable>
               );
             })}
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.tiktokFilterUnderline, { transform: [{ translateX: filterUnderlineX }] }]} />
           </ScrollView>
           <ScrollView
             ref={filterRowRef}
             horizontal
             showsHorizontalScrollIndicator={false}
+            onLayout={(event) => { filterRowViewport.current = event.nativeEvent.layout.width; }}
+            onContentSizeChange={(width) => { filterRowContent.current = width; }}
             onScroll={onFilterRowScroll}
+            onMomentumScrollEnd={releaseFilterTabLock}
             scrollEventThrottle={16}
             contentContainerStyle={styles.tiktokFilterRow}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="No filter"
               accessibilityState={{ selected: filter === 'Normal' }}
-              onPress={() => setFilter('Normal')}
+              onPress={() => { setFilterCell(null); setFilter('Normal'); }}
               disabled={busy}
               style={styles.tiktokFilterCell}>
               <View style={[styles.tiktokFilterNoneThumb, filter === 'Normal' && styles.tiktokFilterThumbSelected]}>
                 <Ionicons name="ban-outline" size={42} color={SOLID_WHITE} />
               </View>
             </Pressable>
-            <View style={styles.tiktokFilterDivider} />
+            <View
+              style={styles.tiktokFilterDivider}
+              onLayout={(event) => {
+                const { x, width } = event.nativeEvent.layout;
+                filterAnchor.current = x + width;
+              }}
+            />
             {FILTER_SECTIONS.map((section, sectionIndex) => (
               <View
                 key={section.tab}
                 style={styles.tiktokFilterGroup}
                 onLayout={(event) => {
-                  filterSectionX.current[section.tab] = Math.max(0, event.nativeEvent.layout.x - 12);
+                  const { x, width } = event.nativeEvent.layout;
+                  filterSections.current[section.tab] = { tab: section.tab, start: x, end: x + width };
                 }}>
                 {section.names.map((name) => {
                   const preset = FILTER_PRESETS.find((item) => item.name === name);
                   if (!preset) return null;
-                  const selected = filter === preset.name;
+                  const cellKey = `${section.tab}:${preset.name}`;
+                  const selected = filter === preset.name && (!filterCell || filterCell === cellKey);
                   const thumbUri = clip.type === 'photo' ? clip.uri : thumbnails[clip.uri];
                   return (
                     <Pressable
@@ -4102,7 +4190,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       accessibilityRole="button"
                       accessibilityLabel={`Filter ${preset.label}`}
                       accessibilityState={{ selected }}
-                      onPress={() => setFilter(preset.name)}
+                      onPress={() => { setFilterCell(cellKey); setFilter(preset.name); }}
                       disabled={busy}
                       style={styles.tiktokFilterCell}>
                       <View style={[styles.tiktokFilterThumb, selected && styles.tiktokFilterThumbSelected]}>
@@ -4725,7 +4813,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     tiktokFilterTab: { minHeight: 40, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 2 },
     tiktokFilterTabText: { color: 'rgba(255,255,255,0.62)', fontSize: 15, fontWeight: '500' },
     tiktokFilterTabTextActive: { color: '#FFFFFF', fontWeight: '800' },
-    tiktokFilterUnderline: { position: 'absolute', bottom: 2, width: 26, height: 3, borderRadius: 2, backgroundColor: '#FFFFFF' },
+    tiktokFilterUnderline: { position: 'absolute', left: 0, bottom: 2, width: 26, height: 3, borderRadius: 2, backgroundColor: '#FFFFFF' },
     tiktokFilterRow: { alignItems: 'flex-start', gap: 8, paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8 },
     tiktokFilterGroup: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
     tiktokFilterCell: { width: 64, alignItems: 'center', gap: 5 },
