@@ -22,6 +22,7 @@ import {
   SettingsSearchField,
 } from '@/components/settings/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
+import { updateRankingLocale } from '@/lib/rankingApi';
 
 export default function LanguageScreen() {
   const { language, setLanguage } = useLanguage();
@@ -47,6 +48,7 @@ export default function LanguageScreen() {
     const match = LANGUAGES.find((candidate) => candidate.code === item.code);
     if (match) setLanguage(match);
     updateSetting('language', item.code);
+    void updateRankingLocale({ language: item.code });
     show(`App language: ${item.label}. Translation loads in the background when available.`);
   };
 

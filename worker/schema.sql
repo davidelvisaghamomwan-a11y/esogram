@@ -1225,6 +1225,11 @@ CREATE TABLE IF NOT EXISTS ranking_blocked_creators (
 CREATE TABLE IF NOT EXISTS ranking_preferences (
   user_id TEXT PRIMARY KEY, reset_at TEXT, updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ranking_onboarding (
+  user_id TEXT PRIMARY KEY, interests_json TEXT NOT NULL DEFAULT '[]',
+  country TEXT, city TEXT, language TEXT, skipped INTEGER NOT NULL DEFAULT 0,
+  onboarding_done_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS content_rank_stats (
   post_id TEXT PRIMARY KEY, impressions INTEGER NOT NULL DEFAULT 0,
   completions INTEGER NOT NULL DEFAULT 0, quick_skips INTEGER NOT NULL DEFAULT 0,

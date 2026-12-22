@@ -201,6 +201,14 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         keywords: 'suggested content discover people interest topics reset ranking preferences dismiss contacts location feed profile',
       },
       {
+        key: 'interests',
+        title: 'Interests',
+        subtitle: 'Edit topics for Feed, Reels and Explore',
+        icon: 'pricetags-outline',
+        path: '/settings/interests',
+        keywords: 'interests topics fashion dance comedy music travel sports edit onboarding reset suggested',
+      },
+      {
         key: 'close-friends',
         title: 'Close friends',
         subtitle: 'Share stories with a smaller list',

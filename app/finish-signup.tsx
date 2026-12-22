@@ -129,7 +129,7 @@ export default function FinishSignupScreen() {
 
       await fetchSessionUser().catch(() => null);
       show('Profile created');
-      router.replace('/home');
+      router.replace('/onboarding' as never);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'username_taken') {
         const check = await checkUsernameAvailability(handle).catch(() => null);

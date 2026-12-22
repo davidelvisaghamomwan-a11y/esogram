@@ -81,7 +81,7 @@ jobs:
       - name: Test Worker startup and support notifications
         run: node --test scripts/domain-worker.test.mjs scripts/worker-schema-startup.test.mjs scripts/support-mail.test.mjs
       - name: Test ranking algorithm
-        run: node --test scripts/ranking-algorithm.test.mjs
+        run: node --test scripts/ranking-algorithm.test.mjs scripts/ranking-cold-start.test.mjs
       - name: Test production SEO endpoint verification
         run: node --test scripts/check-seo-deployment.test.mjs
       - name: Test Firebase auth proxy

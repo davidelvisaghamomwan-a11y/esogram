@@ -76,3 +76,61 @@ export async function resetRankingInterests(): Promise<void> {
 export async function removeRankingInterest(topic: string): Promise<void> {
   await apiRequest(`/api/ranking/interests/${encodeURIComponent(topic)}`, { method: 'DELETE' });
 }
+
+export type OnboardingCreator = {
+  id: string;
+  username: string;
+  name?: string;
+  avatarUrl?: string;
+  isVerified?: boolean;
+  reasonOverride?: string;
+  reason?: string;
+};
+
+export type OnboardingState = {
+  categories: string[];
+  selected: string[];
+  locale: { country: string; city: string; language: string };
+  profile: {
+    interests: string[];
+    country: string;
+    city: string;
+    language: string;
+    skipped: boolean;
+    learned: boolean;
+    coldStart: boolean;
+    signalCount: number;
+  } | null;
+  creators: OnboardingCreator[];
+};
+
+export async function fetchOnboarding(interests?: string[]): Promise<OnboardingState> {
+  const query = interests && interests.length
+    ? `?interests=${encodeURIComponent(interests.join(','))}`
+    : '';
+  const raw = await apiRequest<Partial<OnboardingState>>(`/api/ranking/onboarding${query}`);
+  return {
+    categories: Array.isArray(raw.categories) ? raw.categories.map(String) : [],
+    selected: Array.isArray(raw.selected) ? raw.selected.map(String) : [],
+    locale: raw.locale ?? { country: '', city: '', language: '' },
+    profile: raw.profile ?? null,
+    creators: Array.isArray(raw.creators) ? raw.creators : [],
+  };
+}
+
+export async function saveOnboardingPreferences(input: {
+  interests?: string[];
+  skipped?: boolean;
+  country?: string;
+  city?: string;
+  language?: string;
+}): Promise<{ ok: boolean; skipped: boolean; interests: string[] }> {
+  return apiRequest('/api/ranking/onboarding', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateRankingLocale(input: { language?: string; country?: string; city?: string }): Promise<void> {
+  await apiRequest('/api/ranking/locale', { method: 'POST', body: JSON.stringify(input) }).catch(() => {});
+}

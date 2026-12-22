@@ -8,7 +8,7 @@ import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckou
 import { hasReusableEdits, parseReusableEditorTemplate } from '../../lib/media/reusableEditorTemplate.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
-import { ensureRankingSchema, recordRankingSignal, getRankingProfile, resetRankingPreferences, removeRankingTopic, rankHomeRows, rankReels, rankExploreRows, rankSuggestedPeople, scoreCandidate, topicsFromPost, isCarouselPost } from './ranking.js';
+import { ensureRankingSchema, recordRankingSignal, getRankingProfile, resetRankingPreferences, removeRankingTopic, rankHomeRows, rankReels, rankExploreRows, rankSuggestedPeople, scoreCandidate, topicsFromPost, isCarouselPost, saveOnboarding, saveLocale, rankColdStartHome, rankColdStartReels, rankColdStartExplore, INTEREST_CATEGORIES, normalizeInterests, rowMatchesLocation, detectLanguage } from './ranking.js';
 
 /**
  * Esogram API — Cloudflare Worker over D1 (rows) and R2 (media).
@@ -622,7 +622,9 @@ async function rankedHomeRows(env, viewer, cursorValue, limit) {
     ...postSelectParams(viewer.id), viewer.id, viewer.id, viewer.id, viewer.id, viewer.id, viewer.id, candidateLimit
   );
   const enriched = await addRankingSignals(env, viewer.id, rows);
-  const ranked = rankHomeRows(enriched, profile, { limit, offset, candidateLimit, hasMoreCandidates: rows.length >= candidateLimit });
+  const ranked = profile.coldStart
+    ? rankColdStartHome(enriched, profile, { limit, offset })
+    : rankHomeRows(enriched, profile, { limit, offset, candidateLimit, hasMoreCandidates: rows.length >= candidateLimit });
   return {
     rows: ranked.rows,
     next: ranked.next ? btoa(JSON.stringify({ v: 2, offset: ranked.next.offset })) : null,
@@ -671,6 +673,117 @@ async function rankingExplain(request, env, params) {
   if (!row) throw new HttpError(404, 'not_found', 'No such post');
   const [enriched] = await addRankingSignals(env, user.id, [row]);
   return json({ postId: row.id, ranking: scoreCandidate(enriched, profile) });
+}
+
+/** Country/city only, never exact GPS. Cloudflare gives the coarse region. */
+function onboardingLocale(request, profile, url) {
+  const cf = request.cf ?? {};
+  const headerLanguage = String(request.headers.get('accept-language') ?? '').split(',')[0]?.split('-')[0]?.toLowerCase() ?? '';
+  const country = String(url.searchParams.get('country') ?? profile.onboarding?.country ?? cf.country ?? '').trim().toUpperCase().slice(0, 56);
+  const city = String(url.searchParams.get('city') ?? profile.onboarding?.city ?? cf.city ?? '').replace(/[<>]/g, '').trim().slice(0, 60);
+  const language = String(url.searchParams.get('language') ?? profile.onboarding?.language ?? profile.language ?? headerLanguage ?? '').trim().toLowerCase().slice(0, 12);
+  return { country, city, language };
+}
+
+async function onboardingState(request, env) {
+  const user = await requireUser(request, env);
+  const url = new URL(request.url);
+  const profile = await getRankingProfile(env, user.id);
+  const previewInterests = url.searchParams.get('interests');
+  const selected = previewInterests !== null ? normalizeInterests(previewInterests.split(',')) : (profile.onboarding?.interests ?? []);
+  const locale = onboardingLocale(request, profile, url);
+  if (!locale.city || !locale.country) {
+    // Coarse profile location only (city/country text), never exact GPS.
+    const me = await one(env, 'SELECT location FROM users WHERE id = ?', user.id).catch(() => null);
+    const profileLocation = String(me?.location ?? '').replace(/[<>]/g, '').trim().slice(0, 60);
+    if (profileLocation) {
+      if (!locale.city) locale.city = profileLocation;
+      if (!locale.country) locale.country = profileLocation; // matching checks names/codes against post location
+    }
+  }
+  const rows = await all(env,
+    `SELECT u.id, u.username, u.display_name, u.bio, u.avatar_key, u.is_private, u.is_verified,
+            (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) AS follower_count,
+            EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = u.id AND f.following_id = ?) AS follows_you
+       FROM users u
+      WHERE u.id <> ? AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = u.id AND f.following_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = u.id) OR (b.blocker_id = u.id AND b.blocked_id = ?))
+        AND NOT EXISTS (SELECT 1 FROM suggested_dismissals d WHERE d.user_id = ? AND d.dismissed_id = u.id)
+      ORDER BY follows_you DESC, follower_count DESC, u.created_at DESC LIMIT 60`,
+    user.id, user.id, user.id, user.id, user.id, user.id, user.id);
+  const ids = rows.map((row) => row.id);
+  let postRows = [];
+  if (ids.length) {
+    const marks = ids.map(() => '?').join(',');
+    postRows = await all(env,
+      `SELECT p.user_id, p.caption, p.tags, (SELECT name FROM locations WHERE id = p.location_id) AS location_name,
+              (SELECT country FROM locations WHERE id = p.location_id) AS country
+         FROM posts p WHERE p.user_id IN (${marks}) AND p.deleted_at IS NULL AND COALESCE(p.moderation_status,'approved')='approved'
+         ORDER BY p.created_at DESC LIMIT 600`, ...ids).catch(() => []);
+  }
+  const byUser = new Map();
+  for (const post of postRows) {
+    const entry = byUser.get(post.user_id) ?? { topics: new Set(), text: '', locations: [] };
+    for (const topic of topicsFromPost(post)) entry.topics.add(topic);
+    entry.text = `${entry.text} ${post.caption ?? ''}`.slice(0, 600);
+    if (post.location_name) entry.locations.push({ location_name: post.location_name, country: post.country ?? '' });
+    byUser.set(post.user_id, entry);
+  }
+  const picks = new Set(selected);
+  const creators = rows.map((row) => {
+    const entry = byUser.get(row.id) ?? { topics: new Set(), text: '', locations: [] };
+    const topicList = [...entry.topics];
+    const text = `${entry.text} ${topicList.join(' ')}`.toLowerCase();
+    const interestHits = [...picks].filter((pick) => topicList.includes(pick) || text.includes(pick));
+    const localHit = entry.locations.some((loc) => rowMatchesLocation(loc, { onboarding: locale })) || (locale.language && detectLanguage(entry.text) === locale.language);
+    const score = interestHits.length * 2 + (localHit ? 1.4 : 0) + (Number(row.follows_you) ? 1 : 0) + Math.min(1.2, Math.log1p(Number(row.follower_count ?? 0)) / 6);
+    const reason = interestHits.length ? `Matches ${interestHits.map((item) => `#${item}`).join(', ')}` : localHit ? 'Popular in your area and language' : 'Popular on Esogram';
+    return { row, score, reason, interestHits, localHit };
+  }).sort((a, b) => b.score - a.score || Number(b.row.follows_you) - Number(a.row.follows_you) || Number(b.row.follower_count) - Number(a.row.follower_count));
+  return json({
+    categories: INTEREST_CATEGORIES,
+    selected,
+    locale,
+    profile: profile.onboarding,
+    creators: creators.slice(0, 18).map((item) => ({ ...suggestedRow(request, item.row), reason: item.interestHits.length ? 'interests' : item.localHit ? 'local' : 'popular', reasonOverride: item.reason, ranking: { score: Number(item.score.toFixed(3)), interestHits: item.interestHits, local: item.localHit } })),
+  });
+}
+
+async function saveOnboardingState(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const profile = await getRankingProfile(env, user.id);
+  const locale = onboardingLocale(request, profile, new URL(request.url));
+  if (!locale.city || !locale.country) {
+    const me = await one(env, 'SELECT location FROM users WHERE id = ?', user.id).catch(() => null);
+    const profileLocation = String(me?.location ?? '').replace(/[<>]/g, '').trim().slice(0, 60);
+    if (profileLocation) {
+      if (!locale.city) locale.city = profileLocation;
+      if (!locale.country) locale.country = profileLocation;
+    }
+  }
+  try {
+    const saved = await saveOnboarding(env, user.id, {
+      interests: body.interests,
+      skipped: Boolean(body.skipped),
+      country: body.country ?? locale.country,
+      city: body.city ?? locale.city,
+      language: body.language ?? locale.language,
+    });
+    return json({ ...saved, categories: INTEREST_CATEGORIES });
+  } catch (error) {
+    if (error?.message === 'min_interests') throw new HttpError(400, 'min_interests', 'Pick at least 3 interests, or choose Skip');
+    throw error;
+  }
+}
+
+async function rankingLocale(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const saved = await saveLocale(env, user.id, { language: body.language, country: body.country, city: body.city });
+  return json(saved);
 }
 
 /**
@@ -4088,7 +4201,7 @@ async function explore(request, env) {
   if (!viewer) return json(await mapPosts(request, env, rows.slice(0, limit), null));
   const profile = await getRankingProfile(env, viewer.id);
   const enriched = await addRankingSignals(env, viewer.id, rows);
-  const ranked = rankExploreRows(enriched, profile, { limit });
+  const ranked = profile.coldStart ? rankColdStartExplore(enriched, profile, { limit }) : rankExploreRows(enriched, profile, { limit });
   const mapped = await mapPosts(request, env, ranked, viewer.id);
   return json(mapped.map((post) => ({ ...post, ranking: ranked.find((row) => row.id === post.id)?.ranking })));
 }
@@ -4189,7 +4302,7 @@ async function discoverExplore(request, env) {
   if (!viewer) return json({ posts: await mapPosts(request, env, rows.slice(0, 30), null) });
   const profile = await getRankingProfile(env, viewer.id);
   const enriched = await addRankingSignals(env, viewer.id, rows);
-  const ranked = rankExploreRows(enriched, profile, { limit: 30 });
+  const ranked = profile.coldStart ? rankColdStartExplore(enriched, profile, { limit: 30 }) : rankExploreRows(enriched, profile, { limit: 30 });
   const mapped = await mapPosts(request, env, ranked, viewer.id);
   return json({ posts: mapped.map((post) => ({ ...post, ranking: ranked.find((row) => row.id === post.id)?.ranking })) });
 }
@@ -7783,6 +7896,9 @@ async function saveSetting(request, env, params) {
     JSON.stringify(body.value ?? null),
     now()
   );
+  if (key === 'language' && typeof body.value === 'string') {
+    await saveLocale(env, user.id, { language: body.value }).catch(() => {});
+  }
   return json({ saved: true, key });
 }
 
@@ -9870,7 +9986,9 @@ async function listReels(request, env) {
       ...postSelectParams(viewerId), viewer.id, viewer.id
     );
     const enriched = await addRankingSignals(env, viewer.id, candidates);
-    const ranked = rankReels(enriched, profile, { limit, offset: (page - 1) * limit, page });
+    const ranked = profile.coldStart
+      ? rankColdStartReels(enriched, profile, { limit, offset: (page - 1) * limit, page })
+      : rankReels(enriched, profile, { limit, offset: (page - 1) * limit, page });
     rows = ranked.rows;
     rankingById = new Map(rows.map((row) => [row.id, row.ranking]));
     nextCursor = ranked.next ? String(page + 1) : null;
@@ -13188,6 +13306,9 @@ const ROUTES = [
   ['POST', /^\/api\/ranking\/reset$/, rankingReset],
   ['DELETE', /^\/api\/ranking\/interests\/(?<topic>[^/]+)$/, rankingRemoveTopic],
   ['GET', /^\/api\/ranking\/explain\/(?<id>[^/]+)$/, rankingExplain],
+  ['GET', /^\/api\/ranking\/onboarding$/, onboardingState],
+  ['POST', /^\/api\/ranking\/onboarding$/, saveOnboardingState],
+  ['POST', /^\/api\/ranking\/locale$/, rankingLocale],
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],
   ['GET', /^\/api\/stories\/privacy-capabilities$/, async (_request, env) => {

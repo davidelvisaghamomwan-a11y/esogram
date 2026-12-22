@@ -18,7 +18,7 @@ export default function VerifyEmailScreen() {
     setError('');
     try {
       if (await refreshEmailVerified()) {
-        router.replace('/home');
+        router.replace('/onboarding' as never);
       } else {
         setMessage('Your email is not verified yet. Open the latest Esogram confirmation email, then try again.');
       }

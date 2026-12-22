@@ -11,6 +11,15 @@
  *   minus seen, Not interested topics/creators, spam/repost/low quality.
  */
 
+export const INTEREST_CATEGORIES = [
+  'fashion', 'dance', 'comedy', 'music', 'food', 'travel', 'sports', 'football',
+  'beauty', 'art', 'tech', 'gaming', 'fitness', 'movies', 'cars', 'pets',
+  'news', 'education', 'business', 'photography',
+];
+
+export const COLD_START_SIGNAL_LIMIT = 50;
+export const COLD_START_HOURS = 24;
+
 export const RANK_WEIGHTS = {
   interest: 0.30,
   watch: 0.25,
@@ -40,6 +49,10 @@ export const RANKING_TABLES = [
     PRIMARY KEY (user_id, creator_id))`,
   `CREATE TABLE IF NOT EXISTS ranking_preferences (
     user_id TEXT PRIMARY KEY, reset_at TEXT, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS ranking_onboarding (
+    user_id TEXT PRIMARY KEY, interests_json TEXT NOT NULL DEFAULT '[]',
+    country TEXT, city TEXT, language TEXT, skipped INTEGER NOT NULL DEFAULT 0,
+    onboarding_done_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS content_rank_stats (
     post_id TEXT PRIMARY KEY, impressions INTEGER NOT NULL DEFAULT 0,
     completions INTEGER NOT NULL DEFAULT 0, quick_skips INTEGER NOT NULL DEFAULT 0,
@@ -81,6 +94,44 @@ const STOP_WORDS = new Set([
   'about', 'into', 'out', 'more', 'very', 'too', 'than', 'then', 'they', 'them', 'she', 'his', 'her', 'him',
   'video', 'reel', 'reels', 'instagram', 'follow', 'like', 'comment', 'share', 'subscribe', 'daily', 'new',
 ]);
+
+export function normalizeInterests(list) {
+  const allowed = new Set(INTEREST_CATEGORIES);
+  const result = [];
+  for (const item of Array.isArray(list) ? list : []) {
+    const topic = cleanTopic(item);
+    if (allowed.has(topic) && !result.includes(topic)) result.push(topic);
+  }
+  return result.slice(0, 12);
+}
+
+function cleanLocaleText(value, max) {
+  return String(value ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/** Simple caption language guess; the client may also send its app language. */
+export function detectLanguage(text) {
+  const value = String(text ?? '').toLowerCase();
+  if (/[\u0400-\u04ff]/.test(value)) return 'ru';
+  if (/[\u0600-\u06ff]/.test(value)) return 'ar';
+  const words = new Set(value.split(/[^a-z\u00c0-\u024f]+/).filter(Boolean));
+  const hints = {
+    it: ['che', 'sono', 'molto', 'della', 'questo', 'bella', 'grazie', 'dove', 'perche', 'milano', 'roma'],
+    es: ['que', 'con', 'para', 'esta', 'muy', 'pero', 'hola', 'gracias', 'como', 'porque'],
+    fr: ['les', 'des', 'une', 'avec', 'pour', 'dans', 'tres', 'bonjour', 'merci', 'comment'],
+    pt: ['que', 'com', 'para', 'uma', 'nao', 'muito', 'voce', 'obrigado', 'como', 'porque'],
+    de: ['und', 'der', 'die', 'das', 'mit', 'fur', 'nicht', 'sehr', 'hallo', 'danke'],
+    en: ['the', 'and', 'with', 'this', 'that', 'from', 'your', 'love', 'best', 'new', 'how', 'what'],
+  };
+  let best = '';
+  let bestCount = 0;
+  for (const [language, list] of Object.entries(hints)) {
+    let count = 0;
+    for (const word of list) if (words.has(word)) count += 1;
+    if (count > bestCount) { best = language; bestCount = count; }
+  }
+  return bestCount > 0 ? best : '';
+}
 
 export function cleanTopic(value) {
   return String(value ?? '').toLowerCase().replace(/^#+/, '').replace(/[^a-z0-9_]/g, '').slice(0, 40);
@@ -279,18 +330,49 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
 
 export async function getRankingProfile(env, userId) {
   await ensureRankingSchema(env);
-  const [topicRows, creatorRows, blockedTopicRows, blockedCreatorRows, pref] = await Promise.all([
+  const [topicRows, creatorRows, blockedTopicRows, blockedCreatorRows, pref, onboarding, languageSetting, signalCount] = await Promise.all([
     env.DB.prepare('SELECT topic, score, updated_at FROM ranking_topics WHERE user_id = ? ORDER BY score DESC').bind(userId).all(),
     env.DB.prepare('SELECT creator_id, score, updated_at FROM ranking_creators WHERE user_id = ? ORDER BY score DESC').bind(userId).all(),
     env.DB.prepare('SELECT topic, created_at FROM ranking_blocked_topics WHERE user_id = ? ORDER BY created_at DESC').bind(userId).all(),
     env.DB.prepare('SELECT creator_id, created_at FROM ranking_blocked_creators WHERE user_id = ? ORDER BY created_at DESC').bind(userId).all(),
     safeFirst(env, 'SELECT reset_at FROM ranking_preferences WHERE user_id = ?', userId),
+    safeFirst(env, 'SELECT * FROM ranking_onboarding WHERE user_id = ?', userId),
+    safeFirst(env, "SELECT value FROM user_settings WHERE user_id = ? AND key = 'language'", userId),
+    safeFirst(env, 'SELECT COUNT(*) AS total FROM ranking_signals WHERE user_id = ?', userId),
   ]);
-  const topics = (topicRows.results ?? []).filter((row) => Number(row.score) > 0.05).map((row) => ({ topic: row.topic, score: Number(Number(row.score).toFixed(3)) }));
+  let savedLanguage = '';
+  try { savedLanguage = JSON.parse(String(languageSetting?.value ?? '')); } catch { savedLanguage = String(languageSetting?.value ?? '').replace(/"/g, ''); }
+  let interests = [];
+  try { interests = normalizeInterests(JSON.parse(String(onboarding?.interests_json ?? '[]'))); } catch { interests = []; }
+  const signalTotal = Number(signalCount?.total ?? 0);
+  const doneAt = onboarding?.onboarding_done_at ?? null;
+  const ageHours = doneAt ? Math.max(0, (Date.now() - new Date(doneAt).getTime()) / 3600000) : null;
+  const onboardingProfile = onboarding ? {
+    interests,
+    country: onboarding.country ?? '',
+    city: onboarding.city ?? '',
+    language: onboarding.language || savedLanguage || '',
+    skipped: Boolean(Number(onboarding.skipped ?? 0)),
+    doneAt,
+    learned: Boolean(doneAt),
+    signalCount: signalTotal,
+    ageHours,
+    coldStart: Boolean(doneAt) && signalTotal < COLD_START_SIGNAL_LIMIT && (ageHours ?? 0) < COLD_START_HOURS,
+  } : null;
+  const topicsMap = new Map();
+  for (const row of topicRows.results ?? []) topicsMap.set(row.topic, Number(row.score ?? 0));
   const blockedTopics = (blockedTopicRows.results ?? []).map((row) => row.topic);
   const blockedSet = new Set(blockedTopics);
-  const topicScores = {};
-  for (const row of topicRows.results ?? []) topicScores[row.topic] = Number(row.score ?? 0);
+  // Onboarding picks seed full-algorithm topics too, but never override a
+  // stronger learned score or a Not interested block.
+  for (const topic of interests) {
+    if (!blockedSet.has(topic)) topicsMap.set(topic, Math.max(Number(topicsMap.get(topic) ?? 0), 2));
+  }
+  const topics = [...topicsMap.entries()]
+    .filter(([, score]) => score > 0.05)
+    .map(([topic, score]) => ({ topic, score: Number(score.toFixed(3)) }))
+    .sort((a, b) => b.score - a.score || a.topic.localeCompare(b.topic));
+  const topicScores = Object.fromEntries(topicsMap);
   const creatorScores = {};
   for (const row of creatorRows.results ?? []) creatorScores[row.creator_id] = Number(row.score ?? 0);
   return {
@@ -301,8 +383,53 @@ export async function getRankingProfile(env, userId) {
     creatorScores,
     blockedTopicSet: blockedSet,
     blockedCreatorSet: new Set((blockedCreatorRows.results ?? []).map((row) => row.creator_id)),
+    onboarding: onboardingProfile,
+    language: onboardingProfile?.language || savedLanguage || '',
+    coldStart: Boolean(onboardingProfile?.coldStart),
+    interestPicks: interests,
     resetAt: pref?.reset_at ?? null,
   };
+}
+
+export async function saveOnboarding(env, userId, input = {}, timestamp = new Date().toISOString()) {
+  await ensureRankingSchema(env);
+  const skipped = Boolean(input.skipped);
+  const interests = skipped ? [] : normalizeInterests(input.interests);
+  if (!skipped && interests.length < 3) throw new Error('min_interests');
+  const existing = await safeFirst(env, 'SELECT * FROM ranking_onboarding WHERE user_id = ?', userId);
+  const country = cleanLocaleText(input.country ?? existing?.country, 56).toUpperCase();
+  const city = cleanLocaleText(input.city ?? existing?.city, 60);
+  const language = cleanLocaleText(input.language ?? existing?.language, 12).toLowerCase();
+  // Keep the original onboarding time when the user edits interests later.
+  const doneAt = existing?.onboarding_done_at ?? timestamp;
+  await env.DB.prepare(
+    `INSERT INTO ranking_onboarding (user_id, interests_json, country, city, language, skipped, onboarding_done_at, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(user_id) DO UPDATE SET interests_json=excluded.interests_json, country=excluded.country, city=excluded.city,
+       language=excluded.language, skipped=excluded.skipped, onboarding_done_at=excluded.onboarding_done_at, updated_at=excluded.updated_at`
+  ).bind(userId, JSON.stringify(interests), country || null, city || null, language || null, skipped ? 1 : 0, doneAt, existing?.created_at ?? timestamp, timestamp).run();
+  if (!skipped && interests.length) {
+    const statements = interests.map((topic) => env.DB.prepare(
+      `INSERT INTO ranking_topics (user_id, topic, score, updated_at) VALUES (?,?,?,?)
+       ON CONFLICT(user_id, topic) DO UPDATE SET score = MAX(score, 2), updated_at = excluded.updated_at`
+    ).bind(userId, topic, 2, timestamp));
+    await env.DB.batch(statements);
+  }
+  return { ok: true, skipped, interests, country, city, language, onboarding_done_at: doneAt };
+}
+
+export async function saveLocale(env, userId, input = {}, timestamp = new Date().toISOString()) {
+  await ensureRankingSchema(env);
+  const existing = await safeFirst(env, 'SELECT * FROM ranking_onboarding WHERE user_id = ?', userId);
+  const country = cleanLocaleText(input.country ?? existing?.country, 56).toUpperCase();
+  const city = cleanLocaleText(input.city ?? existing?.city, 60);
+  const language = cleanLocaleText(input.language ?? existing?.language, 12).toLowerCase();
+  await env.DB.prepare(
+    `INSERT INTO ranking_onboarding (user_id, interests_json, country, city, language, skipped, onboarding_done_at, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(user_id) DO UPDATE SET country=excluded.country, city=excluded.city, language=excluded.language, updated_at=excluded.updated_at`
+  ).bind(userId, existing?.interests_json ?? '[]', country || null, city || null, language || null, existing?.skipped ?? 0, existing?.onboarding_done_at ?? null, existing?.created_at ?? timestamp, timestamp).run();
+  return { ok: true, country, city, language };
 }
 
 export async function resetRankingPreferences(env, userId) {
@@ -326,12 +453,20 @@ export async function removeRankingTopic(env, userId, rawTopic) {
   await ensureRankingSchema(env);
   const topic = cleanTopic(rawTopic);
   if (!topic) return { ok: false };
-  await env.DB.batch([
+  const onboarding = await safeFirst(env, 'SELECT interests_json FROM ranking_onboarding WHERE user_id = ?', userId);
+  let interests = [];
+  try { interests = normalizeInterests(JSON.parse(String(onboarding?.interests_json ?? '[]'))); } catch { interests = []; }
+  const nextInterests = interests.filter((item) => item !== topic);
+  const statements = [
     env.DB.prepare('DELETE FROM ranking_topics WHERE user_id = ? AND topic = ?').bind(userId, topic),
     env.DB.prepare('DELETE FROM ranking_blocked_topics WHERE user_id = ? AND topic = ?').bind(userId, topic),
     env.DB.prepare("DELETE FROM ranking_signals WHERE user_id = ? AND instr(topics_json, ?) > 0").bind(userId, `"${topic}"`),
-  ]);
-  return { ok: true, removed: topic };
+  ];
+  if (onboarding && nextInterests.length !== interests.length) {
+    statements.push(env.DB.prepare('UPDATE ranking_onboarding SET interests_json = ?, updated_at = ? WHERE user_id = ?').bind(JSON.stringify(nextInterests), new Date().toISOString(), userId));
+  }
+  await env.DB.batch(statements);
+  return { ok: true, removed: topic, interests: nextInterests };
 }
 
 function clamp01(value) {
@@ -404,7 +539,9 @@ export function scoreCandidate(post, profile = {}, context = {}) {
   }
   const normalizedAffinity = 1 - Math.exp(-affinity / 4.5);
   const newTopicTest = matched === 0 && topics.length > 0 ? (context.exploreNewTopicBoost ?? 0.06) : 0;
-  const interest = clamp01(blockedTopicHits.length ? 0 : normalizedAffinity + newTopicTest);
+  const postLanguage = String(post.language ?? detectLanguage(post.caption ?? '')).toLowerCase();
+  const languageMatch = Boolean(profile.language && postLanguage && String(profile.language).toLowerCase().startsWith(postLanguage.split('-')[0]));
+  const interest = clamp01(blockedTopicHits.length ? 0 : normalizedAffinity + newTopicTest + (languageMatch ? 0.12 : 0));
 
   // 2) Predicted watch/finish. Use global completion data when it exists; a
   // new reel with no data gets a small-creator exploration boost.
@@ -485,6 +622,7 @@ export function scoreCandidate(post, profile = {}, context = {}) {
       matchedTopics: topics.filter((topic) => (topicScores[topic] ?? 0) > 0),
       blockedTopicHits,
       blockedCreator,
+      languageMatch,
       isSuggested: !post.is_following && !post.is_own,
       reasons: {
         interest: matched > 0 ? `Matches ${matched} engaged topic${matched === 1 ? '' : 's'}` : 'New topic test',
@@ -665,6 +803,284 @@ export function rankExploreRows(rows, profile = {}, options = {}) {
       breakdown: item.breakdown,
       explorePath: item.explorePath,
       label: item.explorePath === 'new-topic' ? 'New topic' : 'Interest',
+    },
+  }));
+}
+
+const COUNTRY_NAMES = {
+  ng: ['nigeria', 'naija'], it: ['italy', 'italia'], us: ['united states', 'usa', 'america'], gb: ['united kingdom', 'uk', 'england', 'britain'],
+  fr: ['france'], de: ['germany', 'deutschland'], es: ['spain', 'espana'], pt: ['portugal'], br: ['brazil', 'brasil'],
+  ca: ['canada'], au: ['australia'], in: ['india'], jp: ['japan'], kr: ['south korea', 'korea'], cn: ['china'],
+  za: ['south africa'], gh: ['ghana'], ke: ['kenya'], eg: ['egypt'], mx: ['mexico'], ar: ['argentina'], nl: ['netherlands'],
+  se: ['sweden'], ch: ['switzerland'], ae: ['united arab emirates', 'uae'], sa: ['saudi arabia'], tr: ['turkey'],
+};
+
+export function rowLanguage(row) {
+  return String(row.language || detectLanguage(`${row.caption ?? ''} ${row.tags ?? ''}`) || '').toLowerCase().split('-')[0];
+}
+
+export function rowMatchesLocation(row, profile = {}) {
+  const onboarding = profile.onboarding ?? {};
+  const country = String(onboarding.country ?? '').toLowerCase().trim();
+  const city = String(onboarding.city ?? '').toLowerCase().trim();
+  if (!country && !city) return false;
+  const haystack = `${row.location_name ?? ''} ${row.city ?? ''} ${row.country ?? ''}`.toLowerCase();
+  const countryNames = COUNTRY_NAMES[country] ?? [country];
+  const countryHit = Boolean(country) && (countryNames.some((name) => name && haystack.includes(name)) || String(row.country ?? '').toLowerCase() === country);
+  const cityHit = Boolean(city) && haystack.includes(city);
+  return countryHit || cityHit;
+}
+
+export function rowMatchesInterests(row, profile = {}) {
+  const onboarding = profile.onboarding ?? {};
+  const picks = onboarding.interests ?? profile.interestPicks ?? [];
+  if (!picks.length) return [];
+  const topics = row.topics ?? topicsFromPost(row);
+  const text = `${row.caption ?? ''} ${row.tags ?? ''} ${row.audio_title ?? ''}`.toLowerCase();
+  return picks.filter((pick) => topics.includes(pick) || text.includes(String(pick).toLowerCase()));
+}
+
+function rowMatchesLanguage(row, profile = {}) {
+  const wanted = String(profile.language ?? profile.onboarding?.language ?? '').toLowerCase().split('-')[0];
+  const language = rowLanguage(row);
+  return Boolean(wanted && language && wanted === language);
+}
+
+function prepareColdRows(rows, profile, options = {}) {
+  return rows.map((row, index) => {
+    const post = {
+      ...row,
+      topics: row.topics ?? topicsFromPost(row),
+      is_following: Boolean(row.is_following),
+      is_own: Boolean(row.is_own),
+    };
+    const result = scoreCandidate(post, profile, { now: options.now });
+    const interestMatches = rowMatchesInterests(post, profile);
+    const local = rowMatchesLocation(post, profile);
+    const language = rowMatchesLanguage(post, profile);
+    const picks = new Set(profile.onboarding?.interests ?? profile.interestPicks ?? []);
+    // New-topic discovery means content outside all chosen interests, not a
+    // chosen-interest post that happens to carry an extra caption word.
+    const freshTopic = picks.size > 0 && !post.topics.some((topic) => picks.has(topic));
+    const viral = clamp01(
+      result.score + clamp01(Number(post.view_count ?? 0) / 5000) * 0.05 + clamp01(Number(post.like_count ?? 0) / 1000) * 0.05
+    );
+    return { row, post, index, result, interestMatches, local, language, freshTopic, viral };
+  }).filter((item) => !item.result.breakdown.blockedCreator && !item.result.breakdown.blockedTopicHits.length);
+}
+
+function pickDifferentCreator(pool, used, lastCreator, selector = (item) => item.score) {
+  let best = null;
+  for (const item of pool) {
+    if (used.has(item.row.id)) continue;
+    if (lastCreator && item.row.user_id === lastCreator) continue;
+    if (!best || selector(item) > selector(best)) best = item;
+  }
+  if (best) return best;
+  for (const item of pool) {
+    if (!used.has(item.row.id)) {
+      if (!best || selector(item) > selector(best)) best = item;
+    }
+  }
+  return best;
+}
+
+/**
+ * First feed for a new account. Mix: 40% interest trending, 30% country/
+ * language popular, 20% global viral quality, 10% new topic discovery.
+ * Always returns a full non-chronological feed and never repeats a creator in
+ * two consecutive rows.
+ */
+export function rankColdStartHome(rows, profile = {}, options = {}) {
+  const limit = options.limit ?? 10;
+  const offset = options.offset ?? 0;
+  const scored = prepareColdRows(rows, profile, options);
+  const interest = scored.filter((item) => item.interestMatches.length > 0).sort((a, b) => b.interestMatches.length - b.interestMatches.length || b.result.score - a.result.score || a.index - b.index);
+  const local = scored.filter((item) => (item.local || item.language) && item.interestMatches.length === 0).sort((a, b) => (Number(b.local) - Number(a.local)) || b.result.score - a.result.score || a.index - b.index);
+  const viral = [...scored].sort((a, b) => b.viral - a.viral || a.index - b.index);
+  const fresh = scored.filter((item) => item.freshTopic).sort((a, b) => b.result.score - a.result.score || a.index - b.index);
+  const buckets = { interest, local, viral, fresh };
+  const pattern = ['interest', 'interest', 'local', 'interest', 'viral', 'local', 'interest', 'viral', 'local', 'fresh'];
+  const used = new Set();
+  const ordered = [];
+  let lastCreator = null;
+  let slot = 0;
+  let pickCursor = 0;
+  const picks = profile.onboarding?.interests ?? profile.interestPicks ?? [];
+  while (ordered.length < scored.length) {
+    const bucket = pattern[slot % pattern.length];
+    let item = null;
+    if (bucket === 'interest' && picks.length) {
+      for (let attempt = 0; attempt < picks.length && !item; attempt += 1) {
+        const topic = picks[pickCursor % picks.length];
+        const pool = scored.filter((candidate) => !used.has(candidate.row.id) && candidate.interestMatches.includes(topic));
+        item = pickDifferentCreator(pool, used, lastCreator, (candidate) => candidate.result.score + candidate.viral * 0.1);
+        pickCursor += 1;
+      }
+    }
+    if (!item) {
+      const selector = bucket === 'local'
+        ? (candidate) => Number(candidate.local) * 2 + Number(candidate.language) + candidate.result.score * 0.2
+        : (candidate) => candidate.result.score + candidate.viral * 0.1;
+      item = pickDifferentCreator(buckets[bucket], used, lastCreator, selector);
+    }
+    if (!item) item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+    if (item && lastCreator && item.row.user_id === lastCreator) {
+      const alternative = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+      if (alternative) item = alternative;
+    }
+    if (!item) break;
+    used.add(item.row.id);
+    ordered.push({ ...item, coldBucket: bucket });
+    lastCreator = item.row.user_id;
+    slot += 1;
+  }
+  const page = ordered.slice(offset, offset + limit);
+  return {
+    rows: page.map((item) => ({
+      ...item.row,
+      feed_source: 'suggested',
+      ranking: {
+        coldStart: true,
+        bucket: item.coldBucket,
+        score: item.result.score,
+        breakdown: item.result.breakdown,
+        reasons: { coldStartBucket: item.coldBucket },
+      },
+    })),
+    next: offset + limit < ordered.length ? { offset: offset + limit } : null,
+    debug: ordered.map((item) => ({ id: item.row.id, creator: item.row.username ?? item.row.user_id, bucket: item.coldBucket, score: item.result.score })),
+  };
+}
+
+/**
+ * First Reels session. Reels 1-10 vary chosen interests, local/language trends
+ * and global trends. From reel 11 the score uses freshly recorded watch, skip,
+ * save and like signals from this same session.
+ */
+export function rankColdStartReels(rows, profile = {}, options = {}) {
+  const offset = options.offset ?? 0;
+  const limit = options.limit ?? 5;
+  const scored = prepareColdRows(rows, profile, options);
+  const picks = profile.onboarding?.interests ?? profile.interestPicks ?? [];
+  const used = new Set();
+  const firstTen = [];
+  let lastCreator = null;
+  let pickCursor = 0;
+  const pattern = ['interest', 'local', 'interest', 'viral', 'interest', 'local', 'fresh', 'interest', 'local', 'viral'];
+  for (let slot = 0; slot < 10; slot += 1) {
+    const bucket = pattern[slot];
+    let item = null;
+    if (bucket === 'interest') {
+      if (picks.length) {
+        for (let attempt = 0; attempt < picks.length && !item; attempt += 1) {
+          const topic = picks[pickCursor % picks.length];
+          const pool = scored.filter((candidate) => !used.has(candidate.row.id) && candidate.interestMatches.includes(topic));
+          item = pickDifferentCreator(pool, used, lastCreator, (candidate) => candidate.result.score);
+          pickCursor += 1;
+        }
+      }
+      if (!item) item = pickDifferentCreator(scored.filter((candidate) => candidate.interestMatches.length > 0), used, lastCreator, (candidate) => candidate.result.score);
+    } else if (bucket === 'local') {
+      item = pickDifferentCreator(
+        scored.filter((candidate) => candidate.local && !used.has(candidate.row.id)),
+        used,
+        lastCreator,
+        (candidate) => candidate.result.score
+      );
+      if (!item) item = pickDifferentCreator(scored.filter((candidate) => candidate.language), used, lastCreator, (candidate) => candidate.result.score);
+    } else if (bucket === 'fresh') {
+      item = pickDifferentCreator(scored.filter((candidate) => candidate.freshTopic), used, lastCreator, (candidate) => candidate.result.score);
+    } else {
+      item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+    }
+    if (!item) item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+    if (item && lastCreator && item.row.user_id === lastCreator) {
+      const alternative = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+      if (alternative) item = alternative;
+    }
+    if (!item) break;
+    used.add(item.row.id);
+    firstTen.push({ ...item, coldBucket: bucket });
+    lastCreator = item.row.user_id;
+  }
+
+  if (offset < 10) {
+    const page = firstTen.slice(offset, offset + limit);
+    return {
+      rows: page.map((item) => ({
+        ...item.row,
+        ranking: { coldStart: true, sessionAdapted: false, bucket: item.coldBucket, score: item.result.score, breakdown: item.result.breakdown },
+      })),
+      next: offset + limit < firstTen.length ? { page: (options.page ?? 1) + 1 } : null,
+      debug: firstTen.map((item) => ({ id: item.row.id, bucket: item.coldBucket, score: item.result.score })),
+    };
+  }
+
+  // Reel 11 onward: apply the live profile, updated by this session's signals.
+  const remaining = scored.filter((item) => !used.has(item.row.id)).map((item) => {
+    const live = scoreCandidate(item.post, profile, { now: options.now, smallCreatorBoost: 0.12, exploreNewTopicBoost: 0.08 });
+    const sessionLift = item.interestMatches.reduce((sum, topic) => sum + Math.max(0, Number(profile.topicScores?.[topic] ?? 0)), 0);
+    return { ...item, live, liveScore: Number((live.score + Math.min(0.2, sessionLift * 0.015)).toFixed(4)) };
+  }).sort((a, b) => b.liveScore - a.liveScore || a.index - b.index);
+  const start = Math.max(0, offset - 10);
+  const page = remaining.slice(start, start + limit);
+  return {
+    rows: page.map((item) => ({
+      ...item.row,
+      ranking: {
+        coldStart: true,
+        sessionAdapted: true,
+        bucket: 'adapted',
+        score: item.liveScore,
+        breakdown: item.live.breakdown,
+        matchedTopics: item.live.breakdown.matchedTopics,
+      },
+    })),
+    next: offset + limit < 10 + remaining.length ? { page: (options.page ?? 1) + 1 } : null,
+    debug: remaining.map((item) => ({ id: item.row.id, score: item.liveScore, matched: item.live.breakdown.matchedTopics })),
+  };
+}
+
+/** Explore for a new account: interest tiles first, then trending in the user's country/language. */
+export function rankColdStartExplore(rows, profile = {}, options = {}) {
+  const limit = options.limit ?? 30;
+  const scored = prepareColdRows(rows, profile, options);
+  const interest = scored.filter((item) => item.interestMatches.length > 0).sort((a, b) => b.interestMatches.length - b.interestMatches.length || b.result.score - a.result.score || a.index - b.index);
+  const local = scored.filter((item) => (item.local || item.language) && item.interestMatches.length === 0).sort((a, b) => (Number(b.local) - Number(a.local)) || b.result.score - a.result.score || a.index - b.index);
+  const trending = [...scored].sort((a, b) => b.viral - a.viral || a.index - b.index);
+  const buckets = { interest, local, trending };
+  const labels = { interest: 'Interest', local: 'Trending in your area', trending: 'Trending' };
+  const pattern = ['interest', 'interest', 'local', 'interest', 'trending', 'interest', 'local', 'interest', 'trending', 'local'];
+  const used = new Set();
+  const result = [];
+  let slot = 0;
+  let lastCreator = null;
+  while (result.length < Math.min(limit, scored.length)) {
+    const bucket = pattern[slot % pattern.length];
+    const selector = bucket === 'local'
+      ? (candidate) => Number(candidate.local) * 2 + Number(candidate.language) + candidate.result.score * 0.2
+      : (candidate) => candidate.result.score + candidate.viral * 0.1;
+    let item = pickDifferentCreator(buckets[bucket], used, lastCreator, selector);
+    if (!item) item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+    if (item && lastCreator && item.row.user_id === lastCreator) {
+      const alternative = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+      if (alternative) item = alternative;
+    }
+    if (!item) break;
+    used.add(item.row.id);
+    result.push({ ...item, coldBucket: bucket });
+    lastCreator = item.row.user_id;
+    slot += 1;
+  }
+  return result.map((item) => ({
+    ...item.row,
+    ranking: {
+      coldStart: true,
+      bucket: item.coldBucket,
+      score: item.result.score,
+      breakdown: item.result.breakdown,
+      label: labels[item.coldBucket],
     },
   }));
 }

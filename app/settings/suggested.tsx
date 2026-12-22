@@ -156,6 +156,12 @@ export default function SuggestedSettingsScreen() {
           />
         ) : null}
         <SettingsRow
+          title="Edit interests"
+          subtitle="Pick topics for Feed, Reels and Explore"
+          icon="pricetags-outline"
+          onPress={() => go('/settings/interests')}
+        />
+        <SettingsRow
           title="Reset suggested content"
           subtitle="Delete interest history and blocked topics"
           icon="refresh-outline"
