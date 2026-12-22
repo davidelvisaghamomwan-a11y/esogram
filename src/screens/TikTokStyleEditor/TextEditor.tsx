@@ -19,7 +19,6 @@ import {
   SMALL_SLIDER_EDGE_MARGIN,
   SMALL_SLIDER_THUMB,
   SMALL_SLIDER_TOUCH,
-  SMALL_SLIDER_TRACK,
   verticalSliderDragValue,
   verticalSliderThumbTop,
 } from '@/lib/sliderGeometry';
@@ -70,6 +69,40 @@ function Rainbow({ size }: { size: number }) {
   </View>;
 }
 
+const SLIDER_TRACK_TOP_WIDTH = 24;
+const SLIDER_TRACK_BOTTOM_WIDTH = 6;
+const SLIDER_TRACK_SEGMENTS = 28;
+
+/** Thick grey tapered track, wide at the top and narrow at the bottom. */
+function TaperedTrack({ height }: { height: number }) {
+  if (height <= 0) return null;
+  const segmentHeight = height / SLIDER_TRACK_SEGMENTS;
+  return (
+    <View pointerEvents="none" style={[styles.taperTrack, { height, top: SMALL_SLIDER_THUMB / 2 }]}>
+      {Array.from({ length: SLIDER_TRACK_SEGMENTS }, (_, index) => {
+        const share = SLIDER_TRACK_SEGMENTS > 1 ? index / (SLIDER_TRACK_SEGMENTS - 1) : 0;
+        const width = SLIDER_TRACK_TOP_WIDTH + (SLIDER_TRACK_BOTTOM_WIDTH - SLIDER_TRACK_TOP_WIDTH) * share;
+        const first = index === 0;
+        const last = index === SLIDER_TRACK_SEGMENTS - 1;
+        return (
+          <View
+            key={index}
+            style={[styles.taperSegment, {
+              top: index * segmentHeight,
+              height: segmentHeight + 0.6,
+              width,
+              left: (SMALL_SLIDER_TOUCH - width) / 2,
+              borderTopLeftRadius: first ? width / 2 : 0,
+              borderTopRightRadius: first ? width / 2 : 0,
+              borderBottomLeftRadius: last ? width / 2 : 0,
+              borderBottomRightRadius: last ? width / 2 : 0,
+            }]} />
+        );
+      })}
+    </View>
+  );
+}
+
 function TextSizeSlider({ value, onChange, top, left, height }: {
   value: number;
   onChange: (value: number) => void;
@@ -110,7 +143,7 @@ function TextSizeSlider({ value, onChange, top, left, height }: {
       }}>
       <GestureDetector gesture={gesture}>
         <View style={styles.sizeTouchArea}>
-          <View pointerEvents="none" style={[styles.track, { top: SMALL_SLIDER_THUMB / 2, height: travel }]} />
+          <TaperedTrack height={travel} />
           <View pointerEvents="none" style={[styles.thumb, { top: thumbY }]} />
         </View>
       </GestureDetector>
@@ -179,6 +212,11 @@ export function TextEditor({
     keepTyping();
     fontScroll.current?.scrollTo({ x: Math.max(0, (fontPositions.current[currentFont] ?? 0) - 12), animated: true });
   };
+  const toggleColor = () => {
+    onPanelChange(panel === 'color' ? 'font' : 'color');
+    keepTyping();
+  };
+  const availableFonts = EDITOR_TEXT_FONTS.flatMap((font) => ('asset' in font ? [font] : []));
   const nextEffect = () => {
     const index = TEXT_EFFECTS.indexOf(item.appearance ?? 'plain');
     onUpdate({ appearance: TEXT_EFFECTS[(index + 1) % TEXT_EFFECTS.length] });
@@ -217,7 +255,7 @@ export function TextEditor({
             <Text style={[styles.serif, fontStyle('Vintage')]}>A</Text>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Choose text color" accessibilityState={{ selected: panel === 'color' }}
-            onPress={() => { onPanelChange('color'); keepTyping(); }} style={styles.toolbarButton}>
+            onPress={toggleColor} style={styles.toolbarButton}>
             <Rainbow size={24} />
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={`Text background ${backgroundMode}`} onPress={cycleBackground} style={styles.toolbarButton}>
@@ -281,26 +319,30 @@ export function TextEditor({
         {sliderHeight >= SMALL_SLIDER_THUMB ? <TextSizeSlider value={value} onChange={setSize} top={sliderTop} left={sliderLeft} height={sliderHeight} /> : null}
       </View>
 
-      {/* Both style rows stay directly above the keyboard, tappable while typing. */}
-      <View pointerEvents="box-none" style={[styles.rows, { bottom: bottomInset }]}>
-        <View style={styles.styleRow} testID="text-color-row">
-          <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={[styles.row, styles.colorSpacing]} showsHorizontalScrollIndicator={false}>
-            {EDITOR_TEXT_COLORS.map(({ name, hex: color }) => {
-              const selected = item.color.toUpperCase() === color;
-              return <Pressable key={color} accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ selected }}
-                onPress={() => { onUpdate({ color }); keepTyping(); }} style={[styles.swatchTouch, selected && styles.swatchSelected]}>
-                <View style={[styles.swatch, { backgroundColor: color }]} />
-              </Pressable>;
-            })}
-          </ScrollView>
-        </View>
+      {/* Font row is always shown. Colour circles appear above it only after the rainbow button is tapped. */}
+      <View pointerEvents="box-none" style={[styles.rows, {
+        bottom: bottomInset,
+        height: panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT,
+      }]}>
+        {panel === 'color' ? (
+          <View style={styles.styleRow} testID="text-color-row">
+            <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={[styles.row, styles.colorSpacing]} showsHorizontalScrollIndicator={false}>
+              {EDITOR_TEXT_COLORS.map(({ name, hex: color }) => {
+                const selected = item.color.toUpperCase() === color;
+                return <Pressable key={color} accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ selected }}
+                  onPress={() => { onUpdate({ color }); keepTyping(); }} style={[styles.swatchTouch, selected && styles.swatchSelected]}>
+                  <View style={[styles.swatch, { backgroundColor: color }]} />
+                </Pressable>;
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
         <View style={styles.styleRow} testID="text-font-row">
           <ScrollView ref={fontScroll} horizontal keyboardShouldPersistTaps="always" contentContainerStyle={styles.row} showsHorizontalScrollIndicator={false}>
-            {EDITOR_TEXT_FONTS.map((font) => {
-              const available = 'asset' in font;
+            {availableFonts.map((font) => {
               const selected = currentFont === font.id;
-              return <Pressable key={font.id} accessibilityRole="button" accessibilityLabel={font.name} accessibilityState={{ selected, disabled: !available }}
-                disabled={!available} onPress={() => { if ('asset' in font) { onUpdate({ font: font.id }); keepTyping(); } }}
+              return <Pressable key={font.id} accessibilityRole="button" accessibilityLabel={font.name} accessibilityState={{ selected, disabled: false }}
+                onPress={() => { onPanelChange('font'); onUpdate({ font: font.id }); keepTyping(); }}
                 onLayout={({ nativeEvent: { layout } }) => {
                   fontPositions.current[font.id] = layout.x;
                   if (selected && layout.x + layout.width > width) {
@@ -308,7 +350,7 @@ export function TextEditor({
                   }
                 }}
                 style={[styles.fontChip, selected && styles.selectedChip]}>
-                <Text style={[styles.fontLabel, available ? fontStyle(font.id) : styles.unverified]}>{font.name}</Text>
+                <Text style={[styles.fontLabel, fontStyle(font.id)]}>{font.name}</Text>
               </Pressable>;
             })}
           </ScrollView>
@@ -333,18 +375,19 @@ const styles = StyleSheet.create({
   done: { minHeight: 44, paddingLeft: 8, alignItems: 'center', justifyContent: 'center' },
   doneLabel: { color: '#FFFFFF', fontWeight: '700', fontSize: 17 },
   stage: { position: 'absolute', left: 0, right: 0, justifyContent: 'center', alignItems: 'center' },
-  dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.30)' },
+  dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.22)' },
   frameBox: { position: 'absolute' },
   inputAnchor: { position: 'absolute', alignItems: 'center' },
   input: { color: '#FFFFFF', minWidth: 48, minHeight: 34, padding: 0, textAlign: 'center', includeFontPadding: false,
     ...(Platform.OS === 'web' ? ({ caretColor: CARET } as TextStyle) : {}) },
   sizeSlider: { position: 'absolute', width: SMALL_SLIDER_TOUCH },
   sizeTouchArea: { flex: 1 },
-  track: { position: 'absolute', left: (SMALL_SLIDER_TOUCH - SMALL_SLIDER_TRACK) / 2, width: SMALL_SLIDER_TRACK,
-    borderRadius: SMALL_SLIDER_TRACK / 2, backgroundColor: '#FFFFFF' },
+  taperTrack: { position: 'absolute', left: 0, width: SMALL_SLIDER_TOUCH },
+  taperSegment: { position: 'absolute', backgroundColor: 'rgba(255,255,255,0.42)' },
   thumb: { position: 'absolute', left: (SMALL_SLIDER_TOUCH - SMALL_SLIDER_THUMB) / 2, width: SMALL_SLIDER_THUMB,
-    height: SMALL_SLIDER_THUMB, borderRadius: SMALL_SLIDER_THUMB / 2, backgroundColor: '#FFFFFF' },
-  rows: { position: 'absolute', left: 0, right: 0, height: TEXT_EDITOR_ROW_HEIGHT * 2 },
+    height: SMALL_SLIDER_THUMB, borderRadius: SMALL_SLIDER_THUMB / 2, backgroundColor: '#FFFFFF',
+    shadowColor: '#000000', shadowOpacity: 0.3, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 4 },
+  rows: { position: 'absolute', left: 0, right: 0 },
   styleRow: { height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: 'transparent' },
   row: { alignItems: 'center', gap: 10, paddingHorizontal: 12 },
   fontChip: { minWidth: 86, height: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, borderWidth: 1, borderRadius: 8,

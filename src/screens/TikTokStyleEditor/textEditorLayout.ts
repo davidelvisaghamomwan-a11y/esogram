@@ -19,11 +19,14 @@ export function computeTextEditorLayout(input: {
   insetTop: number;
   insetBottom: number;
   platform: 'ios' | 'android' | 'web';
+  /** Font row alone by default; font + colour rows when the colour panel is open. */
+  rowsHeight?: number;
 }): TextEditorLayout {
   const { screenHeight, keyboardLift, keyboardHeight, insetTop, insetBottom, platform } = input;
+  const rowsHeight = input.rowsHeight && input.rowsHeight > 0 ? input.rowsHeight : TEXT_EDITOR_ROWS_HEIGHT;
   const top = insetTop + TEXT_EDITOR_TOOLBAR_HEIGHT;
   const bottomInset = keyboardHeight > 0 ? (platform === 'ios' ? insetBottom : 0) : insetBottom;
-  const bottom = bottomInset + TEXT_EDITOR_ROWS_HEIGHT;
+  const bottom = bottomInset + rowsHeight;
   const visibleHeight = Math.max(0, screenHeight - keyboardLift);
   const stageHeight = Math.max(0, visibleHeight - top - bottom);
   return { visibleHeight, top, bottomInset, bottom, stageHeight };

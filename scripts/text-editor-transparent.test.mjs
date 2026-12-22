@@ -22,7 +22,7 @@ const {
 test('text editor overlay is transparent with only a light dim over the media', () => {
   assert.match(textEditor, /root: \{ \.\.\.StyleSheet\.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' \}/, 'overlay root is transparent');
   assert.doesNotMatch(textEditor, /root: \{[^}]*backgroundColor: '#000000'/, 'no black page behind the editor');
-  assert.match(textEditor, /dim: \{ \.\.\.StyleSheet\.absoluteFillObject, backgroundColor: 'rgba\(0,0,0,0\.30\)' \}/, 'media is dimmed slightly, never hidden');
+  assert.match(textEditor, /dim: \{ \.\.\.StyleSheet\.absoluteFillObject, backgroundColor: 'rgba\(0,0,0,0\.22\)' \}/, 'media is dimmed slightly, never hidden');
   assert.match(textEditor, /pointerEvents="none" style=\{styles\.dim\} \/>[\s\S]*?<View style=\{\[styles\.topBar/, 'dim sits under the tools');
   assert.match(textEditor, /styleRow: \{[^}]*backgroundColor: 'transparent' \}/, 'font and colour rows show the picture behind them');
   assert.doesNotMatch(textEditor, /styleRow: \{[^}]*backgroundColor: '#1D1D1D'/, 'no opaque dark row');
@@ -76,19 +76,23 @@ test('media frame resizes to the text editing stage and moves up above the keybo
   assert.match(editor, /textEditing && \{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textStageHeight, marginTop: textTop \}/, 'photo stage sits between toolbar and style rows');
   assert.match(editor, /placeMediaFrame\(\{[\s\S]*?stageTop: textTop,[\s\S]*?stageHeight: textStageHeight/, 'editable frame geometry follows the visible media');
   assert.match(editor, /frame=\{editingMediaFrame\}/, 'editable text is placed on the visible media frame');
+  assert.match(editor, /const stillUri = clip\.type === 'photo' \? clip\.uri : thumbnails\[clip\.uri\];/, 'text editing keeps the real picture or video frame visible under the transparent editor');
+  assert.match(editor, /<Image source=\{\{ uri: stillUri \}\} style=\{StyleSheet\.absoluteFill\} contentFit="cover" cachePolicy="memory-disk" \/>/, 'the still fills the resized media frame above the keyboard');
+  assert.match(editor, /rowsHeight: textPanel === 'color' \? TEXT_EDITOR_ROWS_HEIGHT : TEXT_EDITOR_ROW_HEIGHT,/, 'the stage grows when only the font row is shown');
 });
 
-test('font row and colour row stay visible and tappable above the keyboard', () => {
+test('font row shows by default and colour circles appear only after tapping the rainbow icon', () => {
   assert.match(textEditor, /testID="text-font-row"/, 'font row stays mounted');
-  assert.match(textEditor, /testID="text-color-row"/, 'colour row stays mounted');
-  assert.doesNotMatch(textEditor, /panel === 'font' \? <View style=\{\[styles\.styleRow/, 'rows are not mutually exclusive');
-  assert.match(textEditor, /rows: \{ position: 'absolute', left: 0, right: 0, height: TEXT_EDITOR_ROW_HEIGHT \* 2 \}/, 'rows stack directly above the keyboard');
-  assert.match(textEditor, /style=\{\[styles\.rows, \{ bottom: bottomInset \}\]\}/, 'rows use the keyboard-aware bottom inset');
-  assert.match(textEditor, /styleRow: \{ height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: 'transparent' \}/, 'both rows are full height');
-  const rowBlock = textEditor.slice(textEditor.indexOf('styles.rows'), textEditor.indexOf('const styles'));
-  assert.equal((rowBlock.match(/keyboardShouldPersistTaps="always"/g) ?? []).length >= 2, true, 'both rows keep the keyboard open while swiping');
-  assert.match(textEditor, /onUpdate\(\{ font: font\.id \}\); keepTyping\(\);/, 'font taps keep typing');
-  assert.match(textEditor, /onPress=\{\(\) => \{ onUpdate\(\{ color \}\); keepTyping\(\); \}\}/, 'colour taps keep typing');
+  assert.match(textEditor, /\{panel === 'color' \? \(\s*<View style=\{styles\.styleRow\} testID="text-color-row">/, 'colour row is hidden by default and only appears in the colour panel');
+  assert.match(textEditor, /const toggleColor = \(\) => \{\s*onPanelChange\(panel === 'color' \? 'font' : 'color'\);\s*keepTyping\(\);\s*\};/, 'the rainbow button toggles colours open and closed');
+  assert.match(textEditor, /onPress=\{toggleColor\}/, 'rainbow toolbar button uses the toggle');
+  assert.match(textEditor, /const openFont = \(\) => \{\s*onPanelChange\('font'\);/, 'the A font button hides colours');
+  assert.match(textEditor, /onPress=\{\(\) => \{ onPanelChange\('font'\); onUpdate\(\{ font: font\.id \}\); keepTyping\(\); \}\}/, 'tapping a font hides colours and keeps typing');
+  assert.match(textEditor, /const availableFonts = EDITOR_TEXT_FONTS\.flatMap\(\(font\) => \('asset' in font \? \[font\] : \[\]\)\);/, 'only real fonts Classic, Elegance, Neon, Retro and others are shown');
+  assert.ok(!textEditor.includes('TODO-VERIFY'), 'placeholder fonts are not rendered');
+  assert.match(textEditor, /height: panel === 'color' \? TEXT_EDITOR_ROW_HEIGHT \* 2 : TEXT_EDITOR_ROW_HEIGHT,/, 'colour row adds one row height; default uses only the font row');
+  assert.match(textEditor, /onPress=\{\(\) => \{ onUpdate\(\{ color \}\); keepTyping\(\); \}\}/, 'colour taps apply and keep typing');
+  assert.match(editor, /setTextPanel\('font'\);/, 'closing or starting an edit always resets the colour row hidden');
 });
 
 test('typed text stays on the picture and the cursor stays inside the visible frame', () => {
@@ -103,14 +107,18 @@ test('typed text stays on the picture and the cursor stays inside the visible fr
   assert.match(textEditor, /sliderHeight = Math\.max\(0, frameHeight - SMALL_SLIDER_EDGE_MARGIN \* 2\)/, 'slider fits inside the picture height');
 });
 
-test('size slider uses a small 22dp circle, thin 3dp white line and a 48dp touch area', () => {
+test('size slider uses the TikTok thick tapered grey track, small white circle and 48dp touch area', () => {
   assert.equal(SMALL_SLIDER_THUMB, 22, 'visible circle diameter is 22dp');
-  assert.equal(SMALL_SLIDER_TRACK, 3, 'track line is 3dp');
   assert.equal(SMALL_SLIDER_TOUCH, 48, 'invisible touch area is 48dp');
   assert.equal(SMALL_SLIDER_EDGE_MARGIN, 6, 'slider keeps a margin from the picture edge');
-  assert.doesNotMatch(textEditor, /THUMB_SIZE = 44|width: 28, height: 14|borderLeftWidth: 14/, 'old 44dp thumb and thick cone track are removed');
-  assert.match(textEditor, /thumb: \{ position: 'absolute', left: \(SMALL_SLIDER_TOUCH - SMALL_SLIDER_THUMB\) \/ 2, width: SMALL_SLIDER_THUMB,/, 'thumb is the shared 22dp circle');
-  assert.match(textEditor, /track: \{ position: 'absolute', left: \(SMALL_SLIDER_TOUCH - SMALL_SLIDER_TRACK\) \/ 2, width: SMALL_SLIDER_TRACK,[\s\S]*?borderRadius: SMALL_SLIDER_TRACK \/ 2, backgroundColor: '#FFFFFF'/, 'track is a thin rounded white line');
+  assert.match(textEditor, /const SLIDER_TRACK_TOP_WIDTH = 24;/, 'track is wide at the top');
+  assert.match(textEditor, /const SLIDER_TRACK_BOTTOM_WIDTH = 6;/, 'track narrows to a teardrop bottom');
+  assert.match(textEditor, /function TaperedTrack\(\{ height \}: \{ height: number \}\)/, 'the tapered track is drawn with the text slider');
+  assert.match(textEditor, /const width = SLIDER_TRACK_TOP_WIDTH \+ \(SLIDER_TRACK_BOTTOM_WIDTH - SLIDER_TRACK_TOP_WIDTH\) \* share;/, 'track segments taper from wide top to narrow bottom');
+  assert.match(textEditor, /taperSegment: \{ position: 'absolute', backgroundColor: 'rgba\(255,255,255,0\.42\)' \}/, 'track is thick translucent grey');
+  assert.doesNotMatch(textEditor, /backgroundColor: '#FFFFFF' \}[\s\S]{0,80}track/, 'thin white line track is gone');
+  assert.match(textEditor, /<TaperedTrack height=\{travel\} \/>/, 'slider draws the new TikTok track');
+  assert.match(textEditor, /thumb: \{ position: 'absolute', left: \(SMALL_SLIDER_TOUCH - SMALL_SLIDER_THUMB\) \/ 2, width: SMALL_SLIDER_THUMB,/, 'thumb is the shared 22dp white circle');
 
   const frame = { x: 20, y: 220, width: 320, height: 420 };
   const sliderLeft = frame.x + frame.width - SMALL_SLIDER_TOUCH - SMALL_SLIDER_EDGE_MARGIN;

@@ -109,7 +109,7 @@ import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
 import { TextEditor, type TextEditorPanel } from './TextEditor';
-import { EDITOR_TEXT_FONT_ASSETS } from './textEditorConfig';
+import { EDITOR_TEXT_FONT_ASSETS, TEXT_EDITOR_ROW_HEIGHT, TEXT_EDITOR_ROWS_HEIGHT } from './textEditorConfig';
 import { computeTextEditorLayout, fitMediaFrame, placeMediaFrame } from './textEditorLayout';
 
 // Corner radii; sizes and colours come from lib/layout.ts and lib/theme.tsx.
@@ -897,6 +897,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     insetTop,
     insetBottom,
     platform: Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web',
+    rowsHeight: textPanel === 'color' ? TEXT_EDITOR_ROWS_HEIGHT : TEXT_EDITOR_ROW_HEIGHT,
   });
   const { top: textTop, bottomInset: textBottomInset, bottom: textBottom, stageHeight: textStageHeight } = textLayout;
   useEffect(() => {
@@ -4831,6 +4832,25 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
 
+      {/* Keep the actual chosen picture or video frame visible under the transparent text editor,
+          even while the keyboard resizes the stage. */}
+      {textEditing && clip ? (() => {
+        const stillUri = clip.type === 'photo' ? clip.uri : thumbnails[clip.uri];
+        if (!stillUri) return null;
+        return (
+          <View
+            pointerEvents="none"
+            style={[styles.textEditStill, {
+              left: editingMediaFrame.x,
+              top: editingMediaFrame.y,
+              width: editingMediaFrame.width,
+              height: editingMediaFrame.height,
+            }]}>
+            <Image source={{ uri: stillUri }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
+          </View>
+        );
+      })() : null}
+
       {textEditing && selectedText ? (
         <TextEditor
           key={selectedText.id}
@@ -5210,6 +5230,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     photoStage: { flex: 1, alignItems: 'center', justifyContent: 'center', width: '100%', backgroundColor: SOLID_BLACK },
     mediaStatus: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', zIndex: 2, gap: 10 },
     mediaStatusText: { color: SOLID_WHITE, fontSize: 14, fontWeight: '600', textAlign: 'center', paddingHorizontal: 24 },
+    textEditStill: { position: 'absolute', zIndex: 10, overflow: 'hidden', backgroundColor: '#000000' },
     photoPage: { alignItems: 'center', justifyContent: 'center' },
     carouselDots: { position: 'absolute', bottom: 10, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 6 },
     carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.55)' },
