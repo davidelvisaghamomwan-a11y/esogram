@@ -79,7 +79,7 @@ def gallery_dl_records(username, limit):
     if not USERNAME_RE.fullmatch(username):
         raise ValueError("Invalid Instagram username.")
     url = f"https://www.instagram.com/{username}/"
-    command = ["gallery-dl", "--dump-json", "--range", f"1-{limit}", url]
+    command = ["gallery-dl", "--dump-json", "--post-range", f"1-{limit}", url]
     config = os.environ.get("GALLERY_DL_CONFIG", "").strip()
     if config:
         command[1:1] = ["--config", config]
