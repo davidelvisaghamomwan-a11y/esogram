@@ -99,17 +99,6 @@ jobs:
           test -n "$CLOUDFLARE_STREAM_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_STREAM_API_TOKEN repository secret"; exit 1; }
       - name: Install Wrangler
         run: npm install --global wrangler@4
-      - name: Deploy gallery-dl Container Worker
-        working-directory: services/gallery-dl
-        shell: bash
-        run: |
-          # Derive a stable, service-specific bearer secret from the existing
-          # deployment token. The Cloudflare API token itself never enters the
-          # container or the app runtime.
-          gallery_token="$(printf 'esogram-gallery-dl:v1' | openssl dgst -sha256 -hmac "$CLOUDFLARE_API_TOKEN" | awk '{print $NF}')"
-          echo "::add-mask::$gallery_token"
-          wrangler deploy --config wrangler.toml
-          printf '%s' "$gallery_token" | wrangler secret put GALLERY_DL_TOKEN --config wrangler.toml
       - name: Set Audius API key on the Worker
         working-directory: worker
         shell: bash
@@ -124,14 +113,6 @@ jobs:
       - name: Deploy Worker
         working-directory: worker
         run: wrangler deploy --config wrangler.toml
-      - name: Configure gallery-dl fallback secrets on Esogram Worker
-        working-directory: worker
-        shell: bash
-        run: |
-          gallery_token="$(printf 'esogram-gallery-dl:v1' | openssl dgst -sha256 -hmac "$CLOUDFLARE_API_TOKEN" | awk '{print $NF}')"
-          echo "::add-mask::$gallery_token"
-          printf '%s' "$gallery_token" | wrangler secret put GALLERY_DL_TOKEN --config wrangler.toml
-          printf '%s' 'https://esogram-gallery-dl.davidelvisaghamomwan.workers.dev' | wrangler secret put GALLERY_DL_URL --config wrangler.toml
       - name: Verify live Worker and Audius configuration
         shell: bash
         run: |
