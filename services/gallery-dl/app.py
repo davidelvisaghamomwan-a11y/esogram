@@ -70,7 +70,7 @@ def normalize_records(records):
     return output
 
 
-def extract(username, limit):
+def gallery_dl_records(username, limit):
     if not USERNAME_RE.fullmatch(username):
         raise ValueError("Invalid Instagram username.")
     url = f"https://www.instagram.com/{username}/"
@@ -94,10 +94,35 @@ def extract(username, limit):
             records.append(json.loads(line))
         except json.JSONDecodeError:
             continue
-    items = normalize_records(records)
-    if not items and result.returncode != 0:
+    if not records and result.returncode != 0:
         raise RuntimeError((result.stderr or "gallery-dl returned no media.")[-800:])
-    return items
+    return records
+
+
+def extract(username, limit):
+    return normalize_records(gallery_dl_records(username, limit))
+
+
+def profile_from_records(username, records):
+    def owner_value(*keys):
+        for row in records:
+            if isinstance(row, dict):
+                value = first_value(row, *keys)
+                if value not in (None, ""):
+                    return value
+        return None
+
+    return {
+        "username": username,
+        "full_name": owner_value("owner_fullname", "owner_full_name", "full_name", "fullName") or username,
+        "biography": owner_value("owner_biography", "biography", "bio") or "",
+        "profile_pic_url": owner_value("owner_profile_picture", "profile_pic_url", "profile_picture"),
+        "external_url": owner_value("owner_external_url", "external_url", "externalUrl"),
+        "followers": owner_value("owner_followers", "followers", "followers_count"),
+        "following": owner_value("owner_following", "following", "following_count"),
+        "is_verified": bool(owner_value("owner_verified", "is_verified", "verified") or False),
+        "is_private": False,
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -119,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(404, {"error": "not_found"})
 
     def do_POST(self):
-        if self.path != "/extract":
+        if self.path not in ("/extract", "/profile"):
             self.send_json(404, {"error": "not_found"})
             return
         expected = os.environ.get("GALLERY_DL_TOKEN", "")
@@ -135,8 +160,12 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             username = str(body.get("username", "")).strip().lstrip("@")
             limit = max(1, min(200, int(body.get("limit", 100))))
-            items = extract(username, limit)
-            self.send_json(200, {"items": items, "count": len(items), "provider": "gallery-dl"})
+            records = gallery_dl_records(username, limit)
+            items = normalize_records(records)
+            if self.path == "/profile":
+                self.send_json(200, {"profile": profile_from_records(username, records), "posts": items, "provider": "gallery-dl"})
+            else:
+                self.send_json(200, {"items": items, "count": len(items), "provider": "gallery-dl"})
         except subprocess.TimeoutExpired:
             self.send_json(504, {"error": "extract_timeout"})
         except (ValueError, TypeError, json.JSONDecodeError) as error:
