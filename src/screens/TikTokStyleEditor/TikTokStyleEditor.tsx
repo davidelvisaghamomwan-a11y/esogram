@@ -1147,7 +1147,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const photoBottomAllowance = step === 'post' || textEditing ? 0 : storyFooterHeight || 150;
   const photoStageHeight = textEditing
     ? textStageHeight
-    : Math.max(160, screenHeight - keyboardLift - (56 + insetTop) - (photoBottomAllowance + (step === 'post' ? insetBottom : 0)));
+    : Math.max(160, screenHeight - (soundOpen ? 0 : keyboardLift) - (56 + insetTop) - (photoBottomAllowance + (step === 'post' ? insetBottom : 0)));
   const photoRatioForClip = useCallback(
     (item: EditorClip) => {
       const ratio = photoRatios[item.id] ?? 'original';
@@ -1179,31 +1179,24 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const musicSheetHeight = soundView === 'volume'
     ? Math.min(screenHeight, Math.max(Math.round(screenHeight * 0.40), 230 + insetBottom))
     : Math.round(screenHeight * 0.55);
-  const musicPreviewHeight = Math.max(0, screenHeight - musicSheetHeight);
-  // The picker sheet can be dragged up or down. The preview stays above it and
-  // scales with the available height instead of being hidden or clipped.
+  // The picker sheet can be dragged over the unchanged media preview.
   const minMusicSheetHeight = Math.round(screenHeight * 0.42);
   const maxMusicSheetHeight = Math.round(screenHeight * 0.82);
   const [musicSheetDragHeight, setMusicSheetDragHeight] = useState<number | null>(null);
   const activeMusicSheetHeight = soundOpen && soundView === 'list' && musicSheetDragHeight !== null
     ? Math.min(maxMusicSheetHeight, Math.max(minMusicSheetHeight, musicSheetDragHeight))
     : musicSheetHeight;
-  const activeMusicPreviewHeight = Math.max(0, screenHeight - activeMusicSheetHeight);
   // The editor controls and dock hide under the music sheet.
   const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;
-  const videoStageInset = storyFooterVisible ? storyFooterHeight : 0;
+  const videoStageInset = storyFooterVisible || soundOpen ? storyFooterHeight : 0;
   const videoStageHeight = textEditing
     ? textStageHeight
-    : Math.max(1, screenHeight - keyboardLift - (56 + insetTop) - videoStageInset);
+    : Math.max(1, screenHeight - (soundOpen ? 0 : keyboardLift) - (56 + insetTop) - videoStageInset);
   const fittedVideoFrame = fitMediaFrame({ containerWidth: screenWidth, containerHeight: videoStageHeight, ratio: videoRatioValue });
   const videoFrameWidth = fittedVideoFrame.width;
   const videoFrameHeight = fittedVideoFrame.height;
-  const previewFrameWidth = soundOpen ? screenWidth : videoFrameWidth;
-  const previewFrameHeight = soundOpen ? activeMusicPreviewHeight : videoFrameHeight;
-  const previewPhotoFitted = fitMediaFrame({ containerWidth: screenWidth, containerHeight: activeMusicPreviewHeight, ratio: photoActiveRatio });
-  const previewPhotoFrame = soundOpen
-    ? { width: previewPhotoFitted.width, height: previewPhotoFitted.height, ratio: photoActiveRatio }
-    : { width: previewFrameWidth, height: previewFrameHeight, ratio: previewFrameWidth / Math.max(1, previewFrameHeight) };
+  const previewFrameWidth = videoFrameWidth;
+  const previewFrameHeight = videoFrameHeight;
   // The visible media rectangle during text editing. The editable text sits on
   // this rectangle at the same x/y share as the saved overlay.
   const editingMediaFrame = clip?.type === 'photo'
@@ -2606,7 +2599,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // trigger a second fetch that changes row order.
   useEffect(() => {
     if (!soundOpen || soundView !== 'list') return;
-    if (soundTab === 'favorites' || soundTab === 'recent') {
+    if (!searchOpen && (soundTab === 'favorites' || soundTab === 'recent')) {
       setSoundRows([]);
       setSoundLoading(false);
       setSoundError(null);
@@ -3631,17 +3624,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   return (
     <View style={styles.screen}>
-    <View style={[styles.root, keyboardLift > 0 && !textEditing && { marginBottom: keyboardLift }]}>
+    <View style={[styles.root, keyboardLift > 0 && !textEditing && !soundOpen && { marginBottom: keyboardLift }]}>
       {/* The video preview: a solid stage holds a framed, cropped video and the overlays at the chosen size. */}
       {clip.type === 'video' ? (
         <View
           style={[
             styles.videoStage,
-            soundOpen
-              ? { top: 0, left: 0, right: 0, height: activeMusicPreviewHeight, justifyContent: 'center', backgroundColor: '#000000', zIndex: 1 }
-              : textEditing
-                ? { top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center' }
-                : { top: 56 + insetTop, bottom: videoStageInset },
+            textEditing
+              ? { top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center' }
+              : { top: 56 + insetTop, bottom: videoStageInset },
           ]}
           pointerEvents="box-none">
           <View style={[styles.videoFrame, { width: previewFrameWidth, height: previewFrameHeight }]}>
@@ -3768,6 +3759,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           <EditorIcon label="Settings" icon="settings-outline" onPress={() => { closeCanvasSheet(); setSettingsOpen(true); }} disabled={busy} />
         </View>
       ) : null}
+      {soundOpen ? <View pointerEvents="none" style={{ height: 56 + insetTop }} /> : null}
       {postPreview ? <View style={styles.topBar}>
         <EditorIcon label="Close post preview" icon="chevron-back" onPress={requestClose} />
         <Text style={styles.filterName}>Preview</Text>
@@ -3780,7 +3772,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           style={[
             styles.photoStage,
             textEditing && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight },
-            soundOpen && { position: 'absolute', top: 0, left: 0, right: 0, height: activeMusicPreviewHeight, flexGrow: 0, flexShrink: 0, zIndex: 1 },
           ]}
           pointerEvents="box-none">
           <ScrollView
@@ -3795,12 +3786,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             scrollEventThrottle={16}
             onMomentumScrollEnd={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
             onScrollEndDrag={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
-            style={[{ width: screenWidth }, soundOpen && {
-              flexGrow: 0, flexShrink: 0, flexBasis: previewFrameHeight, height: previewFrameHeight,
-            }]}>
+            style={{ width: screenWidth }}>
             {clips.map((item, index) => {
-              if (item.type !== 'photo') return <View key={item.id} style={[styles.photoPage, { width: screenWidth, height: soundOpen ? previewFrameHeight : photoStageHeight }]} />;
-              const frame = soundOpen ? previewPhotoFrame : photoFrameForClip(item);
+              if (item.type !== 'photo') return <View key={item.id} style={[styles.photoPage, { width: screenWidth, height: photoStageHeight }]} />;
+              const frame = photoFrameForClip(item);
               const span = photoSlideSpan(clips, index, speed);
               const active = index === currentClip;
               const transform = photoTransforms[item.id] ?? DEFAULT_PHOTO_TRANSFORM;
@@ -3881,7 +3870,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 </View>
               );
               return (
-                <View key={`${item.id}-${index}`} style={[styles.photoPage, { width: screenWidth, height: soundOpen ? previewFrameHeight : photoStageHeight }]}>
+                <View key={`${item.id}-${index}`} style={[styles.photoPage, { width: screenWidth, height: photoStageHeight }]}>
 
                   {active ? <GestureDetector gesture={photoZoomGesture}>{pageFrame}</GestureDetector> : pageFrame}
                 </View>
@@ -4611,7 +4600,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       ) : null}
 
       {soundOpen ? (
-        <View pointerEvents="box-none" style={styles.musicScrim}>
+        <View pointerEvents="box-none" style={[styles.musicScrim, searchOpen && { bottom: keyboardLift }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close music sheet"
+            style={[StyleSheet.absoluteFill, { bottom: activeMusicSheetHeight }]}
+            onPress={() => { Keyboard.dismiss(); commitSounds(); }}
+          />
           <Animated.View
             style={[
               soundView === 'volume' ? styles.volumeSheet : styles.musicSheet,
@@ -4620,6 +4615,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             {soundView === 'list' ? (
               <>
                 <View {...musicSheetPan.panHandlers}>
+                  {!searchOpen ? <>
                   <View style={styles.musicHandle} />
                   <View style={styles.musicHeaderRow}>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.musicTabsScroll} contentContainerStyle={styles.musicTabRow}>
@@ -4645,31 +4641,41 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     </ScrollView>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={searchOpen ? 'Close search' : 'Search music'}
+                      accessibilityLabel="Search music"
                       onPress={() => {
                         setSearchOpen((value) => !value);
                         setSoundQuery('');
                         setSoundLoading(true);
                       }}
                       style={styles.musicSearchButton}>
-                      <Ionicons name={searchOpen ? 'close' : 'search'} size={25} color={SOLID_BLACK} />
+                      <Ionicons name="search" size={25} color={SOLID_BLACK} />
                     </Pressable>
                   </View>
-                  {searchOpen ? (
-                    <View style={styles.musicSearchBar}>
-                      <Ionicons name="search" size={18} color={SHEET_MUTED} />
-                      <TextInput
-                        value={soundQuery}
-                        onChangeText={setSoundQuery}
-                        placeholder="Search music and artists"
-                        placeholderTextColor={SHEET_MUTED}
-                        autoFocus
-                        autoCorrect={false}
-                        returnKeyType="search"
-                        style={styles.musicSearchInput}
-                      />
+                  </> : (
+                    <View style={styles.musicSearchRow}>
+                      <View style={[styles.musicSearchBar, { flex: 1 }]}>
+                        <Ionicons name="search" size={18} color={SHEET_MUTED} />
+                        <TextInput
+                          value={soundQuery}
+                          onChangeText={setSoundQuery}
+                          placeholder="Search music and artists"
+                          placeholderTextColor={SHEET_MUTED}
+                          autoFocus
+                          autoCorrect={false}
+                          returnKeyType="search"
+                          style={styles.musicSearchInput}
+                        />
+                      </View>
+                      <Pressable accessibilityRole="button" onPress={() => {
+                        Keyboard.dismiss();
+                        setSearchOpen(false);
+                        setSoundQuery('');
+                        setSoundLoading(true);
+                      }} style={styles.musicSearchCancel}>
+                        <Text style={styles.volumeDoneLabel}>Cancel</Text>
+                      </Pressable>
                     </View>
-                  ) : null}
+                  )}
                 </View>
                 {soundError ? <Text style={styles.musicError}>{soundError}</Text> : null}
                 <ScrollView
@@ -4762,7 +4768,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     );
                   })}
                 </ScrollView>
-                <View style={styles.musicFooter}>
+                {!searchOpen ? <View style={styles.musicFooter}>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={addedSoundMuted ? 'Unmute added sound' : 'Mute added sound'}
@@ -4784,7 +4790,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     <Ionicons name="volume-high-outline" size={26} color={SOLID_BLACK} />
                     <Text style={styles.musicFooterLabel}>Volume</Text>
                   </Pressable>
-                </View>
+                </View> : null}
               </>
             ) : (
               <>
@@ -4859,6 +4865,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         />
       ) : null}
 
+      {soundOpen ? <View pointerEvents="none" style={{ height: storyFooterHeight, marginTop: 'auto' }} /> : null}
       {storyFooterVisible && !dragging ? (
         <EditorDock clips={clips} thumbnails={thumbnails} current={currentClip} expanded={trayExpanded} busy={busy}
           disabled={!mediaReady} avatar={avatar} bottom={insetBottom} onLayout={setStoryFooterHeight}
@@ -5257,7 +5264,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     filterName: { ...GLASS_LABEL, ...GLASS_LABEL, fontSize: 13 },
     // Transparent layout wrapper only. Elevation stays on the bottom sheet so a
     // full-screen elevated view can never cover the picture or video surface.
-    musicScrim: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end' },
+    musicScrim: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end', zIndex: 60 },
     musicSheet: { backgroundColor: SOLID_WHITE, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8, overflow: 'hidden' },
     volumeSheet: { backgroundColor: SOLID_WHITE, borderTopLeftRadius: 12, borderTopRightRadius: 12, paddingBottom: inset.bottom, overflow: 'hidden' },
     musicHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#C7C7CC', marginBottom: 6 },
@@ -5269,7 +5276,9 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     musicTabLabelActive: { color: SOLID_BLACK, fontWeight: '800' },
     musicTabUnderline: { position: 'absolute', bottom: 4, height: 3, width: 32, borderRadius: 2, backgroundColor: SOLID_BLACK },
     musicSearchButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    musicSearchBar: { backgroundColor: '#F2F2F2', flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 12, minHeight: 44, borderRadius: 12 },
+    musicSearchRow: { flexDirection: 'row', alignItems: 'center', paddingRight: 16, paddingTop: 10 },
+    musicSearchCancel: { minHeight: TOUCH, justifyContent: 'center' },
+    musicSearchBar: { backgroundColor: '#F2F2F2', flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, paddingHorizontal: 12, minHeight: 44, borderRadius: 12 },
     musicSearchInput: { flex: 1, minHeight: 44, fontSize: 15, color: SOLID_BLACK },
     musicError: { color: '#D92D20', fontSize: 13, paddingHorizontal: 16, paddingTop: 8 },
     musicLoader: { marginTop: 24 },
