@@ -234,6 +234,25 @@ export type Strings = {
     suggestions: string;
     trending: string;
   };
+  soundPicker: {
+    hot: string;
+    forYou: string;
+    favorites: string;
+    recent: string;
+    sound: string;
+    volume: string;
+    original: string;
+    done: string;
+    cancel: string;
+    searchPlaceholder: string;
+    post: string;
+    posts: string;
+    noSounds: string;
+    noSaved: string;
+    noRecent: string;
+    noMusic: string;
+    searchPrompt: string;
+  };
 };
 
 export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
@@ -437,6 +456,25 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       suggestions: 'Suggested for you',
       trending: 'Trending tags',
     },
+    soundPicker: {
+      hot: 'Hot',
+      forYou: 'For You',
+      favorites: 'Favorites',
+      recent: 'Recent',
+      sound: 'Sound',
+      volume: 'Volume',
+      original: 'Original',
+      done: 'Done',
+      cancel: 'Cancel',
+      searchPlaceholder: 'Search music and artists',
+      post: 'post',
+      posts: 'posts',
+      noSounds: 'No sounds found.',
+      noSaved: 'No saved music yet.',
+      noRecent: 'No recent music yet.',
+      noMusic: 'No music found.',
+      searchPrompt: 'Type a song or artist to search.',
+    },
   },
   'Español': {
     login: {
@@ -637,6 +675,25 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       noResults: 'No se encontraron resultados.',
       suggestions: 'Sugerencias para ti',
       trending: 'Etiquetas populares',
+    },
+    soundPicker: {
+      hot: 'Populares',
+      forYou: 'Para ti',
+      favorites: 'Favoritos',
+      recent: 'Recientes',
+      sound: 'Sonido',
+      volume: 'Volumen',
+      original: 'Original',
+      done: 'Listo',
+      cancel: 'Cancelar',
+      searchPlaceholder: 'Busca música y artistas',
+      post: 'publicación',
+      posts: 'publicaciones',
+      noSounds: 'No se encontraron sonidos.',
+      noSaved: 'Aún no hay música guardada.',
+      noRecent: 'Aún no hay música reciente.',
+      noMusic: 'No se encontró música.',
+      searchPrompt: 'Escribe una canción o artista para buscar.',
     },
   },
   'Français': {
@@ -839,6 +896,25 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       suggestions: 'Suggéré pour toi',
       trending: 'Tags populaires',
     },
+    soundPicker: {
+      hot: 'Populaires',
+      forYou: 'Pour toi',
+      favorites: 'Favoris',
+      recent: 'Récents',
+      sound: 'Son',
+      volume: 'Volume',
+      original: 'Original',
+      done: 'Terminé',
+      cancel: 'Annuler',
+      searchPlaceholder: 'Rechercher de la musique et des artistes',
+      post: 'publication',
+      posts: 'publications',
+      noSounds: 'Aucun son trouvé.',
+      noSaved: 'Aucune musique enregistrée.',
+      noRecent: 'Aucune musique récente.',
+      noMusic: 'Aucune musique trouvée.',
+      searchPrompt: 'Écris une chanson ou un artiste à rechercher.',
+    },
   },
   'Deutsch': {
     login: {
@@ -1039,6 +1115,25 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       noResults: 'Keine Ergebnisse gefunden.',
       suggestions: 'Für dich vorgeschlagen',
       trending: 'Beliebte Tags',
+    },
+    soundPicker: {
+      hot: 'Beliebt',
+      forYou: 'Für dich',
+      favorites: 'Favoriten',
+      recent: 'Aktuell',
+      sound: 'Ton',
+      volume: 'Lautstärke',
+      original: 'Original',
+      done: 'Fertig',
+      cancel: 'Abbrechen',
+      searchPlaceholder: 'Musik und Künstler suchen',
+      post: 'Beitrag',
+      posts: 'Beiträge',
+      noSounds: 'Keine Sounds gefunden.',
+      noSaved: 'Noch keine gespeicherte Musik.',
+      noRecent: 'Noch keine aktuelle Musik.',
+      noMusic: 'Keine Musik gefunden.',
+      searchPrompt: 'Tippe einen Song oder Künstler ein, um zu suchen.',
     },
   },
 };

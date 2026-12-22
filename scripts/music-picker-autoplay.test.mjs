@@ -82,7 +82,7 @@ test('audio state comes from the native player and errors are visible with retry
   assert.match(editor, /progressUpdateIntervalMillis: 50/, 'progress updates for the preview bar');
   assert.match(editor, /const active = music\?\.id === track\.id;\n\s*const playingNow = active && previewStatus === 'playing';/);
   assert.match(editor, /playing=\{playingNow\}/, 'waveform animates only while playing');
-  assert.match(editor, /musicProgressRow:/, 'row shows playback progress');
+  assert.ok(!editor.includes('musicProgressRow'), 'rows do not show the extra progress bar');
   assert.match(editor, /loadingNow \? \(/, 'selected row shows a buffering spinner');
   assert.match(editor, /accessibilityLabel=\{`Retry \$\{track\.title\}`\}/, 'failed row offers retry');
 });
@@ -99,7 +99,7 @@ test('picker open, close, Done and posting keep the right song', () => {
   assert.match(close, /setPickerPlaying\(false\);[\s\S]*?setSoundOpen\(false\);/, 'preview stops when the sheet closes');
   const commit = slice(editor, 'const commitSounds = useCallback', '/** Select a track in the picker');
   assert.match(commit, /committedMusicRef\.current = music;/, 'Done keeps the selected song');
-  assert.match(editor, /accessibilityLabel=\{`Use \$\{track\.title\}`\}[\s\S]*?onPress=\{commitSounds\}/, 'red check commits the song');
+  assert.ok(!editor.includes('accessibilityLabel={`Use ${track.title}`}'), 'active row has no extra check button');
   assert.match(editor, /onPress=\{commitSounds\} style=\{styles\.volumeDone\}/, 'Volume Done commits the song');
   assert.match(editor, /void stopVoicePlayback\(\);/, 'opening the picker stops voiceover preview');
   assert.match(editor, /useAudioPreviewStore\.getState\(\)\.stop\(\);/, 'only one music preview can run in the editor');

@@ -30,27 +30,32 @@ assert.match(editor, /musicHandle: \{ alignSelf: 'center', width: 40, height: 4,
 assert.match(editor, /const musicSheetPan = useMemo\([\s\S]*?PanResponder\.create\([\s\S]*?closeSounds\(\)/, 'dragging down closes the sheet');
 
 /* Tabs use black active text, a black underline and a black search icon. */
-assert.match(editor, /musicTabLabel: \{ color: '#8A8A8A', fontSize: 17, fontWeight: '500' \}/, 'inactive tabs are grey');
-assert.match(editor, /musicTabLabelActive: \{ color: SOLID_BLACK, fontWeight: '800' \}/, 'active tab is bold black');
+assert.match(editor, /import \{ useLanguage \} from '@\/lib\/i18n';/, 'the sheet reads the shared language table');
+assert.match(editor, /const \{ t \} = useLanguage\(\);/, 'the editor uses the current language');
+assert.match(editor, /t\.soundPicker\[tab\.labelKey\]/, 'tab labels come from i18n');
+assert.match(editor, /musicTabLabel: \{ color: '#8A8A8A', fontSize: 16, fontFamily: fonts2026\.sansMedium, fontWeight: 'normal' \}/, 'inactive tabs are grey Medium');
+assert.match(editor, /musicTabLabelActive: \{ color: SOLID_BLACK, fontFamily: fonts2026\.sansBold \}/, 'active tab is bold black');
 assert.match(editor, /musicTabUnderline: \{[^}]*backgroundColor: SOLID_BLACK \}/, 'underline is black');
 assert.ok(!editor.includes("musicTabUnderline: { position: 'absolute', bottom: 4, height: 3, width: '100%', borderRadius: 2, backgroundColor: '#428BFF' }"), 'blue underline is gone');
 assert.match(editor, /<Ionicons name="search" size=\{25\} color=\{SOLID_BLACK\} \/>/, 'search icon is black');
 const searchHeader = slice(editor, '<View {...musicSheetPan.panHandlers}>', '{soundError ?');
 assert.match(searchHeader, /\{!searchOpen \? <>[\s\S]*?SOUND_TABS\.map[\s\S]*?<\/\> : \([\s\S]*?styles\.musicSearchRow/, 'tabs are absent while searching');
 assert.match(searchHeader, /value=\{soundQuery\}[\s\S]*?onChangeText=\{setSoundQuery\}/, 'search keeps its existing query');
-assert.match(searchHeader, /setSearchOpen\(false\);[\s\S]*?>Cancel<\/Text>/, 'Cancel exits search');
+assert.match(searchHeader, /setSearchOpen\(false\);[\s\S]*?\{t\.soundPicker\.cancel\}<\/Text>/, 'Cancel exits search');
+assert.match(searchHeader, /placeholder=\{t\.soundPicker\.searchPlaceholder\}/, 'search placeholder is localized');
 assert.match(editor, /\{!searchOpen \? <View style=\{styles\.musicFooter\}>/, 'the Sound and Volume controls are hidden in search');
 
 /* Rows: real artwork with light fallback, title, post count, duration, bookmark, divider. */
 assert.match(editor, /function MusicArtwork\(/, 'rows use the artwork component');
 assert.match(editor, /musicArtworkFallback: \{[^}]*backgroundColor: '#FFE8EE'/, 'fallback artwork is light, not dark');
 assert.ok(!/musicArtwork: \{[^}]*backgroundColor: '#263247'/.test(editor), 'no dark song artwork fallback remains');
-assert.match(editor, /musicTitle: \{ color: SOLID_BLACK, flexShrink: 1, fontSize: 16, fontWeight: '600' \}/, 'title is black semibold');
-assert.match(editor, /musicTitleActive: \{ color: EDITOR_PINK \}/, 'active title is red/pink');
-assert.match(editor, /musicMeta: \{ color: SHEET_MUTED, fontSize: 13 \}/, 'subtitle is grey');
-assert.match(editor, /meta=\{`\$\{track\.artist\} • \$\{posts\} \$\{posts === 1 \? 'post' : 'posts'\} • \$\{formatTrackTime\(track\.durationSec\)\}`\}/, 'subtitle shows artist, posts and duration');
+assert.match(editor, /musicTitle: \{ color: SOLID_BLACK, flexShrink: 1, fontSize: 16, fontFamily: fonts2026\.sansSemiBold, fontWeight: 'normal' \}/, 'title is black TikTok Sans SemiBold');
+assert.match(editor, /musicTitleActive: \{ color: EDITOR_PINK, fontFamily: fonts2026\.sansBold \}/, 'active title is bold red/pink');
+assert.match(editor, /musicMeta: \{ color: SHEET_MUTED, fontSize: 13, fontFamily: fonts2026\.sansMedium, fontWeight: 'normal', fontVariant: \['tabular-nums'\] \}/, 'subtitle is grey TikTok Sans Medium with tabular numbers');
+assert.match(editor, /meta=\{`\$\{track\.artist\} \\u00B7 \$\{posts\} \$\{posts === 1 \? t\.soundPicker\.post : t\.soundPicker\.posts\} \\u00B7 \$\{formatTrackTime\(track\.durationSec\)\}`\}/, 'subtitle shows artist, localized posts and duration');
 assert.match(editor, /name=\{favourite \? 'bookmark' : 'bookmark-outline'\} size=\{24\} color=\{SOLID_BLACK\}/, 'bookmark is black and fills when saved');
 assert.match(editor, /musicRow: \{[^}]*borderBottomWidth: StyleSheet\.hairlineWidth/, 'rows have a hairline divider');
+assert.match(editor, /musicRow: \{[^}]*paddingVertical: 6, minHeight: 64,/, 'rows use compact TikTok density');
 assert.match(editor, /musicList: \{ flex: 1 \}/, 'list scrolls inside the sheet');
 
 /* Playing or chosen row: red title, equalizer bars and red artwork border. */
@@ -59,23 +64,42 @@ assert.match(editor, /playing=\{playingNow\}/, 'equalizer bars follow the real p
 assert.match(editor, /const playingNow = active && previewStatus === 'playing';/, 'bars animate only after the native sound starts');
 assert.match(editor, /musicArtworkPlaying: \{ borderWidth: 2\.5, borderColor: EDITOR_PINK \}/, 'active artwork has a red/pink border');
 assert.match(editor, /onPress=\{\(\) => applySound\(track\)\}/, 'one tap selects and previews');
-assert.match(editor, /accessibilityLabel=\{`Use \$\{track\.title\}`\}[\s\S]*?onPress=\{commitSounds\}/, 'check button commits the previewing song');
+assert.ok(!editor.includes('musicCheckButton'), 'the extra red check badge is gone');
+assert.ok(!editor.includes('musicProgressRow'), 'the extra pink progress bar is gone');
+assert.ok(!editor.includes('musicProgressFill'), 'no progress fill remains');
+assert.ok(!editor.includes('checkmark-circle'), 'active rows use the equalizer only');
 
 /* Fixed white footer: black Sound and Volume icons/labels, list pads under it. */
-const footer = slice(editor, '<View style={styles.musicFooter}>', 'accessibilityLabel="Volume"');
+const footer = slice(editor, '<View style={styles.musicFooter}>', '</View> : null}');
 assert.equal((footer.match(/<Pressable/g) || []).length, 2, 'footer has only Sound and Volume');
 assert.match(footer, /accessibilityLabel=\{addedSoundMuted \? 'Unmute added sound' : 'Mute added sound'\}[\s\S]*?onPress=\{toggleMusicMuted\}/, 'Sound controls added sound only');
 assert.match(footer, /name=\{addedSoundMuted \? 'music-off' : 'music-note'\}[\s\S]*?size=\{27\}[\s\S]*?color=\{SOLID_BLACK\}/, 'Sound icon is black');
-assert.match(footer, /<Text style=\{styles\.musicFooterLabel\}>Sound<\/Text>/, 'left footer label is Sound');
+assert.match(footer, /<Text style=\{styles\.musicFooterLabel\}>\{t\.soundPicker\.sound\}<\/Text>/, 'left footer label is localized Sound');
 assert.ok(!footer.includes('Sound on') && !footer.includes('Sound off'), 'red Sound on/off text is removed');
 assert.match(editor, /<Ionicons name="volume-high-outline" size=\{26\} color=\{SOLID_BLACK\} \/>/, 'Volume icon is black');
-assert.match(editor, /<Text style=\{styles\.musicFooterLabel\}>Volume<\/Text>/, 'right footer label is Volume');
+assert.match(footer, /<Text style=\{styles\.musicFooterLabel\}>\{t\.soundPicker\.volume\}<\/Text>/, 'right footer label is localized Volume');
 assert.match(editor, /musicFooter: \{ flexShrink: 0,[^}]*backgroundColor: SOLID_WHITE/, 'footer is fixed at the bottom on white');
+assert.match(editor, /musicFooterLabel: \{ color: SOLID_BLACK, fontSize: 14, fontFamily: fonts2026\.sansSemiBold, fontWeight: 'normal' \}/, 'footer labels use TikTok Sans SemiBold');
 assert.match(editor, /musicListContent: \{ paddingBottom: 8 \}/, 'last row scrolls clear of the footer');
+
+/* Every sheet text style binds to a bundled TikTok Sans face. */
+const sheet = slice(editor, '{soundOpen ? (', '{textEditing && selectedText ?');
+const sheetStyles = slice(editor, 'musicTabLabel:', 'volumeZero:');
+const usedStyles = new Set();
+for (const match of sheet.matchAll(/<Text[^>]*style=\{\s*(?:\[\s*)?styles\.(\w+)/g)) usedStyles.add(match[1]);
+for (const match of sheet.matchAll(/<TextInput[\s\S]*?style=\{\s*styles\.(\w+)/g)) usedStyles.add(match[1]);
+for (const name of ['musicTitle', 'musicMeta', 'musicRowError']) usedStyles.add(name);
+assert.ok(usedStyles.size >= 8, 'audit finds the sheet text styles');
+for (const name of usedStyles) {
+  const definition = sheetStyles.match(new RegExp(`${name}: \\{[^}]*\\}`));
+  assert.ok(definition, `${name} style exists`);
+  assert.match(definition[0], /fontFamily: fonts2026\.(sansMedium|sansSemiBold|sansBold|mono)/, `${name} binds a bundled font face`);
+}
+assert.match(read('lib/i18n.tsx'), /soundPicker: \{[\s\S]*?hot: 'Hot',[\s\S]*?forYou: 'For You',[\s\S]*?favorites: 'Favorites',[\s\S]*?recent: 'Recent',/, 'sheet tab names are in the shared i18n table');
 
 /* Editor controls hide while the sheet is open. */
 assert.match(editor, /const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;/, 'dock and timeline hide while the sheet is open');
-assert.match(editor, /\{!drawing && !textEditing && step === 'edit' && !soundOpen \? \(/, 'top bar hides while the sheet is open');
+assert.match(editor, /\{!drawing && !textEditing && step === 'edit' && !soundOpen && panel !== 'stickers' \? \(/, 'top bar hides while the sheet is open');
 assert.match(editor, /\{step === 'edit' && !drawing && !textEditing && !soundOpen \? \(/, 'side tools hide while the sheet is open');
 
 /* Search, Favorites, Recent and Hot use live data; Hot ranks by real use count. */

@@ -108,6 +108,8 @@ import { REEL_EFFECTS, findReelEffect, type ReelEffectItem } from '@/lib/reelEff
 import { editorChromeColors as chrome, useTheme, type ThemeColors } from '@/lib/theme';
 import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import { useLanguage } from '@/lib/i18n';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
 import { TextEditor, type TextEditorPanel } from './TextEditor';
@@ -188,11 +190,11 @@ const PHOTO_EXPORT_WIDTH = 1080;
 /** A voiceover is at most a minute, and never longer than the video. */
 const VOICE_MAX_SECONDS = 60;
 type SoundTab = 'hot' | 'forYou' | 'favorites' | 'recent';
-const SOUND_TABS: { id: SoundTab; label: string }[] = [
-  { id: 'hot', label: 'Hot' },
-  { id: 'forYou', label: 'For You' },
-  { id: 'favorites', label: 'Favorites' },
-  { id: 'recent', label: 'Recent' },
+const SOUND_TABS: { id: SoundTab; labelKey: 'hot' | 'forYou' | 'favorites' | 'recent' }[] = [
+  { id: 'hot', labelKey: 'hot' },
+  { id: 'forYou', labelKey: 'forYou' },
+  { id: 'favorites', labelKey: 'favorites' },
+  { id: 'recent', labelKey: 'recent' },
 ];
 
 /** Three bars that bounce in the playing colour while a song previews in the sound list. */
@@ -226,13 +228,12 @@ const playingStyles = StyleSheet.create({
   bar: { width: 3, height: 16, borderRadius: 2 },
 });
 
-/** Show the audition state without dimming the track title or artist. */
+/** Show the TikTok active state: an equalizer beside the title, without extra controls. */
 function TrackTexts({
   active,
   playing,
   title,
   meta,
-  progress,
   error,
   styles,
 }: {
@@ -240,7 +241,6 @@ function TrackTexts({
   playing?: boolean;
   title: string;
   meta: string;
-  progress?: { value: number; label: string } | null;
   error?: string | null;
   styles: EditorStyles;
 }) {
@@ -257,13 +257,6 @@ function TrackTexts({
       </Text>
       {error ? (
         <Text style={styles.musicRowError} numberOfLines={2}>{error}</Text>
-      ) : progress ? (
-        <View style={styles.musicProgressRow}>
-          <View style={styles.musicProgressTrack}>
-            <View style={[styles.musicProgressFill, { width: `${Math.round(progress.value * 100)}%` as never }]} />
-          </View>
-          <Text style={styles.musicProgressTime}>{progress.label}</Text>
-        </View>
       ) : null}
     </>
   );
@@ -632,6 +625,7 @@ function delay(ms: number) {
 
 export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted, backHandler }: TikTokStyleEditorProps) {
   const colors = useTheme();
+  const { t } = useLanguage();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
   // Android draws edge to edge and Modal windows ignore resize, so the window
   // does not move for the keyboard. Lift the editor by the keyboard height, so
@@ -4727,7 +4721,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                               setSoundLoading(true);
                             }}
                             style={styles.musicTab}>
-                            <Text style={[styles.musicTabLabel, active && styles.musicTabLabelActive]}>{tab.label}</Text>
+                            <Text style={[styles.musicTabLabel, active && styles.musicTabLabelActive]}>{t.soundPicker[tab.labelKey]}</Text>
                             {active ? <View style={styles.musicTabUnderline} /> : null}
                           </Pressable>
                         );
@@ -4752,7 +4746,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                         <TextInput
                           value={soundQuery}
                           onChangeText={setSoundQuery}
-                          placeholder="Search music and artists"
+                          placeholder={t.soundPicker.searchPlaceholder}
                           placeholderTextColor={SHEET_MUTED}
                           autoFocus
                           autoCorrect={false}
@@ -4766,7 +4760,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                         setSoundQuery('');
                         setSoundLoading(true);
                       }} style={styles.musicSearchCancel}>
-                        <Text style={styles.volumeDoneLabel}>Cancel</Text>
+                        <Text style={styles.volumeDoneLabel}>{t.soundPicker.cancel}</Text>
                       </Pressable>
                     </View>
                   )}
@@ -4782,13 +4776,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     <Text style={styles.musicEmpty}>
                       {searchOpen
                         ? soundQuery.trim()
-                          ? 'No sounds found.'
-                          : 'Type a song or artist to search.'
+                          ? t.soundPicker.noSounds
+                          : t.soundPicker.searchPrompt
                         : soundTab === 'favorites'
-                          ? 'No saved music yet.'
+                          ? t.soundPicker.noSaved
                           : soundTab === 'recent'
-                            ? 'No recent music yet.'
-                            : 'No music found.'}
+                            ? t.soundPicker.noRecent
+                            : t.soundPicker.noMusic}
                     </Text>
                   ) : null}
                   {visibleRows.map((track) => {
@@ -4797,10 +4791,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     const playingNow = active && previewStatus === 'playing';
                     const loadingNow = active && previewStatus === 'loading';
                     const errorNow = active && previewStatus === 'error';
-                    const progressValue = active && previewDurationMs > 0
-                      ? Math.min(1, Math.max(0, previewPositionMs / previewDurationMs))
-                      : 0;
-                    const progressLabel = `${formatTrackTime(previewPositionMs / 1000)} / ${formatTrackTime((previewDurationMs || track.durationSec * 1000) / 1000)}`;
                     const posts = track.postsCount ?? 0;
                     return (
                       <View key={`${searchOpen ? 'search' : soundTab}-${track.id}`} style={[styles.musicRow, active && styles.musicRowChosen]}>
@@ -4821,8 +4811,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                             active={active}
                             playing={playingNow}
                             title={track.title}
-                            meta={`${track.artist} • ${posts} ${posts === 1 ? 'post' : 'posts'} • ${formatTrackTime(track.durationSec)}`}
-                            progress={active && previewStatus !== 'idle' ? { value: progressValue, label: progressLabel } : null}
+                            meta={`${track.artist} \u00B7 ${posts} ${posts === 1 ? t.soundPicker.post : t.soundPicker.posts} \u00B7 ${formatTrackTime(track.durationSec)}`}
                             error={errorNow ? previewError : null}
                             styles={styles}
                           />
@@ -4839,16 +4828,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                             onPress={() => applySound(track, { restart: true })}
                             style={styles.musicRetryButton}>
                             <Text style={styles.musicRetryText}>Retry</Text>
-                          </Pressable>
-                        ) : null}
-                        {active && !errorNow ? (
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`Use ${track.title}`}
-                            accessibilityState={{ selected: true, disabled: false }}
-                            onPress={commitSounds}
-                            style={styles.musicCheckButton}>
-                            <Ionicons name="checkmark-circle" size={25} color={EDITOR_PINK} />
                           </Pressable>
                         ) : null}
                         <Pressable
@@ -4874,15 +4853,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       size={27}
                       color={SOLID_BLACK}
                     />
-                    <Text style={styles.musicFooterLabel}>Sound</Text>
+                    <Text style={styles.musicFooterLabel}>{t.soundPicker.sound}</Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Volume"
+                    accessibilityLabel={t.soundPicker.volume}
                     onPress={() => setSoundView('volume')}
                     style={styles.musicFooterButton}>
                     <Ionicons name="volume-high-outline" size={26} color={SOLID_BLACK} />
-                    <Text style={styles.musicFooterLabel}>Volume</Text>
+                    <Text style={styles.musicFooterLabel}>{t.soundPicker.volume}</Text>
                   </Pressable>
                 </View> : null}
               </>
@@ -4890,18 +4869,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               <>
                 <View style={styles.volumeHeader}>
                   <Pressable accessibilityRole="button" onPress={commitSounds} style={styles.volumeDone}>
-                    <Text style={styles.volumeDoneLabel}>Done</Text>
+                    <Text style={styles.volumeDoneLabel}>{t.soundPicker.done}</Text>
                   </Pressable>
                 </View>
                 <View style={styles.volumePage}>
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelLeft}>
                       <Ionicons name="mic-outline" size={22} color={originalPreviewLevel > 0 ? SOLID_BLACK : '#808080'} />
-                      <Text style={[styles.volumeLabel, originalPreviewLevel <= 0 && styles.volumeZero]}>Original</Text>
+                      <Text style={[styles.volumeLabel, originalPreviewLevel <= 0 && styles.volumeZero]}>{t.soundPicker.original}</Text>
                     </View>
                     <CustomSlider
                       pill
-                      label="Original"
+                      label={t.soundPicker.original}
                       disabled={!originalAudioAvailable}
                       value={originalPreviewLevel * 100}
                       min={0}
@@ -4915,11 +4894,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelLeft}>
                       <Ionicons name="musical-notes" size={22} color={effectiveMusicVolume > 0 ? SOLID_BLACK : '#808080'} />
-                      <Text style={[styles.volumeLabel, effectiveMusicVolume <= 0 && styles.volumeZero]}>Sound</Text>
+                      <Text style={[styles.volumeLabel, effectiveMusicVolume <= 0 && styles.volumeZero]}>{t.soundPicker.sound}</Text>
                     </View>
                     <CustomSlider
                       pill
-                      label="Sound"
+                      label={t.soundPicker.sound}
                       value={effectiveMusicVolume * 100}
                       min={0}
                       max={100}
@@ -5394,50 +5373,45 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     musicTabsScroll: { flex: 1 },
     musicTabRow: { paddingHorizontal: 16, alignItems: 'center', gap: 22 },
     musicTab: { minHeight: TOUCH, paddingHorizontal: 2, justifyContent: 'center', alignItems: 'center' },
-    musicTabLabel: { color: '#8A8A8A', fontSize: 17, fontWeight: '500' },
-    musicTabLabelActive: { color: SOLID_BLACK, fontWeight: '800' },
-    musicTabUnderline: { position: 'absolute', bottom: 4, height: 3, width: 32, borderRadius: 2, backgroundColor: SOLID_BLACK },
+    musicTabLabel: { color: '#8A8A8A', fontSize: 16, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
+    musicTabLabelActive: { color: SOLID_BLACK, fontFamily: fonts2026.sansBold },
+    musicTabUnderline: { position: 'absolute', bottom: 4, height: 3, width: 24, borderRadius: 2, backgroundColor: SOLID_BLACK },
     musicSearchButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
     musicSearchRow: { flexDirection: 'row', alignItems: 'center', paddingRight: 16, paddingTop: 10 },
     musicSearchCancel: { minHeight: TOUCH, justifyContent: 'center' },
     musicSearchBar: { backgroundColor: '#F2F2F2', flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, paddingHorizontal: 12, minHeight: 44, borderRadius: 12 },
-    musicSearchInput: { flex: 1, minHeight: 44, fontSize: 15, color: SOLID_BLACK },
-    musicError: { color: '#D92D20', fontSize: 13, paddingHorizontal: 16, paddingTop: 8 },
+    musicSearchInput: { flex: 1, minHeight: 44, fontSize: 15, color: SOLID_BLACK, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
+    musicError: { color: '#D92D20', fontSize: 13, paddingHorizontal: 16, paddingTop: 8, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
     musicLoader: { marginTop: 24 },
     musicList: { flex: 1 },
     musicListContent: { paddingBottom: 8 },
-    musicEmpty: { color: SHEET_MUTED, fontSize: 14, textAlign: 'center', padding: 24 },
-    musicRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8, minHeight: 72, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#EAEAEA', backgroundColor: SOLID_WHITE },
+    musicEmpty: { color: SHEET_MUTED, fontSize: 14, textAlign: 'center', padding: 24, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
+    musicRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 6, minHeight: 64, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#EAEAEA', backgroundColor: SOLID_WHITE },
     musicRowChosen: { backgroundColor: SOLID_WHITE },
-    musicArtworkButton: { width: 52, height: 52, borderRadius: 8, overflow: 'hidden' },
-    musicArtwork: { width: 52, height: 52, borderRadius: 8, backgroundColor: '#FFE8EE', borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+    musicArtworkButton: { width: 48, height: 48, borderRadius: 8, overflow: 'hidden' },
+    musicArtwork: { width: 48, height: 48, borderRadius: 8, backgroundColor: '#FFE8EE', borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
     musicArtworkFallback: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFE8EE' },
     musicArtworkPlaying: { borderWidth: 2.5, borderColor: EDITOR_PINK },
-    musicInfo: { flex: 1, minHeight: TOUCH, justifyContent: 'center', gap: 3 },
+    musicInfo: { flex: 1, minHeight: TOUCH, justifyContent: 'center', gap: 2 },
     musicTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    musicTitle: { color: SOLID_BLACK, flexShrink: 1, fontSize: 16, fontWeight: '600' },
-    musicTitleActive: { color: EDITOR_PINK },
-    musicMeta: { color: SHEET_MUTED, fontSize: 13 },
-    musicRowError: { color: '#D92D20', fontSize: 12, marginTop: 3 },
-    musicProgressRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
-    musicProgressTrack: { flex: 1, height: 3, borderRadius: 2, backgroundColor: '#F1F1F1', overflow: 'hidden' },
-    musicProgressFill: { height: 3, borderRadius: 2, backgroundColor: EDITOR_PINK },
-    musicProgressTime: { color: SHEET_MUTED, fontSize: 11 },
+    musicTitle: { color: SOLID_BLACK, flexShrink: 1, fontSize: 16, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
+    musicTitleActive: { color: EDITOR_PINK, fontFamily: fonts2026.sansBold },
+    musicMeta: { color: SHEET_MUTED, fontSize: 13, fontFamily: fonts2026.sansMedium, fontWeight: 'normal', fontVariant: ['tabular-nums'] },
+    musicRowError: { color: '#D92D20', fontSize: 12, marginTop: 3, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
     musicStatusButton: { width: 36, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
     musicRetryButton: { minHeight: 36, minWidth: 56, paddingHorizontal: 10, borderRadius: 18, backgroundColor: '#FFE8EE', alignItems: 'center', justifyContent: 'center' },
-    musicRetryText: { color: EDITOR_PINK, fontSize: 12, fontWeight: '700' },
+    musicRetryText: { color: EDITOR_PINK, fontSize: 12, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
     musicSaveButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    musicCheckButton: { width: 36, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
     musicFooter: { flexShrink: 0, flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E5E5', backgroundColor: SOLID_WHITE, paddingBottom: inset.bottom },
     musicFooterButton: { flex: 1, minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 4 },
-    musicFooterLabel: { color: SOLID_BLACK, fontSize: 14, fontWeight: '600' },
+    musicFooterLabel: { color: SOLID_BLACK, fontSize: 14, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
     volumeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 16, height: 48 },
     volumeDone: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'flex-end', justifyContent: 'center' },
-    volumeDoneLabel: { color: SOLID_BLACK, fontSize: 16, fontWeight: '700' },
+    volumeDoneLabel: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
     volumePage: { paddingHorizontal: 16, paddingTop: 8, gap: 22 },
     volumeRow: { gap: 10 },
     volumeLabelLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    volumeLabel: { color: SOLID_BLACK, fontSize: 16, fontWeight: '600' },
+    volumeLabel: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
     volumeZero: { color: '#808080' },
     soundList: { flexShrink: 1 },
     soundListContent: { gap: 8 },
