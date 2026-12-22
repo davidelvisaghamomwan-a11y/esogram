@@ -39,8 +39,25 @@ export type SharedEditorDraft = {
   cover?: { kind: 'frame' | 'picture'; uri: string; text: string; color: string };
 };
 
+/** Small JSON state only; inline bitmaps make Android state bundles and drafts huge. */
+export const SHARED_DRAFT_MAX_CHARS = 512_000;
+
 function key(owner: string) {
   return `esogram.shared-editor-draft.v1.${encodeURIComponent(owner)}`;
+}
+
+function inlineBitmap(uri: string | undefined): boolean {
+  return typeof uri === 'string' && /^data:image\//i.test(uri);
+}
+
+/** Reject inline pictures and oversized payloads before writing the draft. */
+export function assertSmallDraftPayload(payload: string, mediaUris: Array<string | undefined>): void {
+  if (mediaUris.some(inlineBitmap)) {
+    throw new Error('Draft media must be a file, not an inline bitmap.');
+  }
+  if (payload.length > SHARED_DRAFT_MAX_CHARS) {
+    throw new Error('Draft state is too large to save safely.');
+  }
 }
 
 /** Keep source files in app storage; cache URIs can disappear after a restart. */
@@ -49,7 +66,9 @@ export async function saveSharedEditorDraft(owner: string, draft: SharedEditorDr
   const clips = await Promise.all(draft.clips.map(async (clip) => ({ ...clip, uri: await copyDraftMedia(clip.uri, clip.type) })));
   const voiceover = draft.voiceover && { ...draft.voiceover, uri: await copyDraftMedia(draft.voiceover.uri, 'video') };
   const cover = draft.cover && { ...draft.cover, uri: await copyDraftMedia(draft.cover.uri, 'photo') };
-  await AsyncStorage.setItem(key(owner), JSON.stringify({ ...draft, clips, voiceover, cover }));
+  const payload = JSON.stringify({ ...draft, clips, voiceover, cover });
+  assertSmallDraftPayload(payload, [...clips.map((clip) => clip.uri), voiceover?.uri, cover?.uri]);
+  await AsyncStorage.setItem(key(owner), payload);
 }
 
 export async function loadSharedEditorDraft(owner: string): Promise<SharedEditorDraft | null> {

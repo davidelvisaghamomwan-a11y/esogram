@@ -80,6 +80,7 @@ import {
 import type { EditorClip, FilterName, MediaAsset, StickerOverlay, TextOverlay } from '@/src/types/create';
 import MediaGalleryPicker from '@/src/components/MediaGalleryPicker';
 import { saveSharedEditorDraft, type SharedEditorDraft } from './editorDraft';
+import { clipResumePosition, shouldReleaseEditorMedia } from '@/lib/editorResume';
 import { EditorDock, EditorIcon, EDITOR_PINK } from './editorChrome';
 import { storyAudienceForPost } from './storyAudience';
 import { EditorStickerPicker } from './stickerPicker';
@@ -682,7 +683,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [playing, setPlaying] = useState(true);
   const playingRef = useRef(playing);
   useEffect(() => { playingRef.current = playing; }, [playing]);
+  const [appActive, setAppActive] = useState(() => !shouldReleaseEditorMedia(AppState.currentState));
+  const appActiveRef = useRef(appActive);
   const wasPlayingBeforeBackground = useRef(false);
+  const resumeWasPlayingRef = useRef(false);
+  const resumePositionRef = useRef<number | null>(null);
+  const latestDraftRef = useRef<SharedEditorDraft | null>(null);
   const [dragging, setDragging] = useState(false);
   const [trashHover, setTrashHover] = useState(false);
   const [overlayGesture, setOverlayGesture] = useState(false);
@@ -2504,39 +2510,74 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   useEffect(() => () => void stopVoicePlayback(), [stopVoicePlayback]);
 
-  // Background: pause the preview video and music so nothing decodes behind
-  // another app. Return: resume only what was playing, once, after a short
-  // delay; the editor state, photos and filter thumbnails are never reloaded.
+  // Background: release the video player, drop decoded bitmaps and save the
+  // small JSON draft so Android can reclaim memory without killing the state.
+  // Return: mount a fresh player and restore the frame and play state lazily.
   useEffect(() => {
     if (Platform.OS === 'web') return;
     let resumeTimer: ReturnType<typeof setTimeout> | null = null;
     const subscription = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
+        appActiveRef.current = true;
+        setAppActive(true);
         track('editor_foreground', { resume: wasPlayingBeforeBackground.current });
-        if (wasPlayingBeforeBackground.current) {
+        const state = useEditorStore.getState();
+        const activeClip = state.clips[state.currentClip];
+        const shouldResume = wasPlayingBeforeBackground.current;
+        if (activeClip?.type === 'video') {
+          // The fresh player's onLoad seeks to resumePositionRef and starts only
+          // when the user was watching; never call play on a released player.
+          wasPlayingBeforeBackground.current = false;
+          return;
+        }
+        if (shouldResume) {
           if (resumeTimer) clearTimeout(resumeTimer);
           resumeTimer = setTimeout(() => {
             resumeTimer = null;
             if (AppState.currentState !== 'active') return;
-            void videoRef.current?.playAsync().catch(() => {});
+            setPlaying(true);
             if (musicLiveRef.current) void musicSound.current?.playAsync().catch(() => {});
           }, 300);
         }
         wasPlayingBeforeBackground.current = false;
+        resumeWasPlayingRef.current = false;
+        resumePositionRef.current = null;
         return;
       }
       if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
-      wasPlayingBeforeBackground.current = playingRef.current;
+      // Inactive precedes background on iOS; capture the user's pause state once.
+      if (!appActiveRef.current) return;
+      appActiveRef.current = false;
+      setAppActive(false);
+      const shouldResume = playingRef.current;
+      wasPlayingBeforeBackground.current = shouldResume;
+      resumeWasPlayingRef.current = shouldResume;
+      const state = useEditorStore.getState();
+      const activeClip = state.clips[state.currentClip];
+      resumePositionRef.current = activeClip?.type === 'video'
+        ? clipResumePosition({
+            clipStart: activeClip.start,
+            clipEnd: activeClip.end,
+            timelineStart: timelineStartOf(state.clips, state.currentClip, state.speed),
+            playhead: state.playhead,
+            clipSpeed: effectiveClipSpeed(activeClip, state.speed),
+          })
+        : null;
+      setPlaying(false);
       void videoRef.current?.pauseAsync().catch(() => {});
       void musicSound.current?.pauseAsync().catch(() => {});
       void stopVoicePlayback();
+      const draft = latestDraftRef.current;
+      const owner = useProfileStore.getState().me;
+      if (draft && owner && !busy) void saveSharedEditorDraft(owner, draft).catch(() => {});
+      void Image.clearMemoryCache().catch(() => {});
       track('editor_background');
     });
     return () => {
       subscription.remove();
       if (resumeTimer) clearTimeout(resumeTimer);
     };
-  }, [stopVoicePlayback]);
+  }, [busy, stopVoicePlayback]);
 
   const togglePlayVoice = useCallback(async () => {
     if (voicePlaying) {
@@ -3301,6 +3342,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     </>
   );
 
+  latestDraftRef.current = {
+    clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel,
+    videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
+    transition: transitionId, strokes, captions,
+    voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, keepsOriginal: keepOriginalSound } : undefined,
+    cover: cover ? { ...cover, text: coverText, color: coverColor } : undefined,
+  };
+
   return (
     <View style={styles.screen}>
     <View style={[styles.root, keyboardLift > 0 && { marginBottom: keyboardLift }]}>
@@ -3323,27 +3372,42 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 accessibilityLabel={canvasSheetOpen ? 'Close editor sheet' : playing ? 'Pause video' : 'Play video'}
                 onPress={onCanvasPress}
                 style={[StyleSheet.absoluteFill, previewLook]}>
-                <Video
-                  ref={videoRef}
-                  source={{ uri: clip.uri }}
-                  style={[
-                    StyleSheet.absoluteFill,
-                    {
-                      transform: [
-                        { translateX: videoTransform.x * previewFrameWidth },
-                        { translateY: videoTransform.y * previewFrameHeight },
-                        { scale: videoTransform.scale },
-                      ],
-                    },
-                  ]}
-                  resizeMode={ResizeMode.COVER}
-                  shouldPlay={playing && (step === 'edit' || postPreview)}
-                  rate={activeClipSpeed}
-                  volume={originalPreviewLevel}
-                  onLoad={() => { syncWebVideoSettings(); markMedia(mediaKey, true); }}
-                  onError={() => markMedia(mediaKey, false)}
-                  onPlaybackStatusUpdate={onPlaybackStatus}
-                />
+                {appActive ? (
+                  <Video
+                    ref={videoRef}
+                    source={{ uri: clip.uri }}
+                    style={[
+                      StyleSheet.absoluteFill,
+                      {
+                        transform: [
+                          { translateX: videoTransform.x * previewFrameWidth },
+                          { translateY: videoTransform.y * previewFrameHeight },
+                          { scale: videoTransform.scale },
+                        ],
+                      },
+                    ]}
+                    resizeMode={ResizeMode.COVER}
+                    shouldPlay={playing && (step === 'edit' || postPreview)}
+                    rate={activeClipSpeed}
+                    volume={originalPreviewLevel}
+                    onLoad={() => {
+                      syncWebVideoSettings();
+                      markMedia(mediaKey, true);
+                      const at = resumePositionRef.current;
+                      const shouldResume = resumeWasPlayingRef.current;
+                      resumePositionRef.current = null;
+                      resumeWasPlayingRef.current = false;
+                      if (at !== null) {
+                        void videoRef.current?.setStatusAsync({ positionMillis: Math.round(at * 1000), shouldPlay: shouldResume }).catch(() => {});
+                      }
+                      if (shouldResume) setPlaying(true);
+                    }}
+                    onError={() => markMedia(mediaKey, false)}
+                    onPlaybackStatusUpdate={onPlaybackStatus}
+                  />
+                ) : (
+                  <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000000' }]} pointerEvents="none" />
+                )}
               </Pressable>
             </GestureDetector>
             {overlayLayers(previewFrameWidth, previewFrameHeight)}

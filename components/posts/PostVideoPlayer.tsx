@@ -122,8 +122,9 @@ export function PostVideoPlayer({
   // Don't let off-screen cards compete with the video the user is opening.
   // Keep a card's player once it has appeared so scrolling back can resume it.
   const [hasBeenVisible, setHasBeenVisible] = useState(active);
+  const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
   const shouldLoadAudio = active || hasBeenVisible;
-  const shouldLoad = shouldLoadAudio || prepare;
+  const shouldLoad = (shouldLoadAudio || prepare) && appActive;
   useEffect(() => {
     if (active) setHasBeenVisible(true);
   }, [active]);
@@ -239,6 +240,11 @@ export function PostVideoPlayer({
   // on that released object crashes Android when a feed card scrolls away.
   useEffect(() => {
     setAudioReady(false);
+    if (!appActive) {
+      audioSelection.current = null;
+      try { audioPlayer.replace(null); } catch { /* Player already released. */ }
+      return;
+    }
     if (!shouldLoadAudio || !audio?.id || audio.id.startsWith('audio-original-') || audio.musicMuted || audio.musicVolume === 0) return;
     const url = getTrackStreamUrl(audio.id);
     if (!url) return;
@@ -248,7 +254,7 @@ export function PostVideoPlayer({
     } catch {
       // A missing soundtrack must never stop the video.
     }
-  }, [audio?.id, audio?.musicMuted, audio?.musicVolume, audioPlayer, shouldLoadAudio]);
+  }, [appActive, audio?.id, audio?.musicMuted, audio?.musicVolume, audioPlayer, shouldLoadAudio]);
 
   useEffect(() => {
     if (!audio?.id) return;
@@ -285,9 +291,12 @@ export function PostVideoPlayer({
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'background' || state === 'inactive') {
+        setAppActive(false);
+        setHasBeenVisible(false);
         try { player.pause(); audioPlayer.pause(); } catch { /* Player already released. */ }
         return;
       }
+      if (state === 'active') setAppActive(true);
       if (state !== 'active' || !active || failed || (!autoplay && !startedByUser)) return;
       try {
         if (!player.playing) player.play();

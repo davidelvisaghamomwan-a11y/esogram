@@ -138,10 +138,9 @@ export function openCreatePostEditor(assets: MediaAsset[], options: { replace?: 
   return true;
 }
 
-/** A saved shared-editor project resumes on the same route as new media. */
-export function resumeSharedEditorDraft(draft: SharedEditorDraft, options: { replace?: boolean } = {}): boolean {
-  if (!guardRestrictedAction('post')) return false;
-  editorHandoff = {
+/** Build the editor handoff from a saved draft without navigating. */
+export function handoffFromSharedDraft(draft: SharedEditorDraft): EditorHandoff {
+  return {
     draft,
     assets: draft.clips.map((clip) => ({
       id: clip.id, uri: clip.uri, type: clip.type, duration: clip.sourceDuration,
@@ -152,6 +151,12 @@ export function resumeSharedEditorDraft(draft: SharedEditorDraft, options: { rep
     speed: draft.speed,
     audience: draft.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
   };
+}
+
+/** A saved shared-editor project resumes on the same route as new media. */
+export function resumeSharedEditorDraft(draft: SharedEditorDraft, options: { replace?: boolean } = {}): boolean {
+  if (!guardRestrictedAction('post')) return false;
+  editorHandoff = handoffFromSharedDraft(draft);
   if (options.replace) router.replace('/create-flow/editor' as Href);
   else router.push('/create-flow/editor' as Href);
   return true;

@@ -63,6 +63,7 @@ export function ReelVideo({
   const [revealed, setRevealed] = useState(false);
   const allowed = !reel.sensitive || revealed;
   const playingActive = active && allowed;
+  const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
   // A cached file belongs to its original URL, even if this row is reused.
   const [cachedVideo, setCachedVideo] = useState<{ url: string; local: string } | null>(() => {
     if (Platform.OS === 'web' || typeof reel.video !== 'string') return null;
@@ -74,14 +75,14 @@ export function ReelVideo({
   const autoRetryUrl = useRef<string | null>(null);
   const cachedUri = cachedVideo && cachedVideo.url === reel.video ? cachedVideo.local : null;
   const source = useMemo(() => {
-    if (!allowed || !prepare) return null;
+    if (!allowed || !prepare || !appActive) return null;
     if (cachedUri) return { uri: cachedUri } as VideoSource;
     if (reel.cachedVideo && backgroundRejected !== reel.cachedVideo) return { uri: reel.cachedVideo } as VideoSource;
     if (Platform.OS !== 'web' && typeof reel.video === 'string' && API_BASE_URL && reel.video.startsWith(`${API_BASE_URL}/media/`)) {
       return { uri: reel.video, headers: getMediaAuthHeaders() };
     }
     return (toImageSource(reel.video) ?? null) as VideoSource;
-  }, [allowed, backgroundRejected, cachedUri, prepare, reel.cachedVideo, reel.video]);
+  }, [allowed, appActive, backgroundRejected, cachedUri, prepare, reel.cachedVideo, reel.video]);
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = true;
     instance.muted = muted;
@@ -202,6 +203,11 @@ export function ReelVideo({
 
   useEffect(() => {
     try {
+      if (!appActive) {
+        audioPlayer.replace(null);
+        loadedMusic.current = null;
+        return;
+      }
       const next = nextReelAudioSource(musicUrl, playingActive, loadedMusic.current);
       if (next === undefined) return;
       audioPlayer.replace(next ? { uri: next } : null);
@@ -209,7 +215,7 @@ export function ReelVideo({
     } catch {
       // A missing soundtrack must never stop the reel video.
     }
-  }, [audioPlayer, musicUrl, playingActive]);
+  }, [appActive, audioPlayer, musicUrl, playingActive]);
 
   useEffect(() => {
     const level = reel.audio.musicMuted ? 0 : clampVolume(reel.audio.musicVolume);
@@ -242,9 +248,11 @@ export function ReelVideo({
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
       if (next !== 'active') {
+        setAppActive(false);
         try { player.pause(); if (musicUrl) audioPlayer.pause(); } catch { /* Player released. */ }
         return;
       }
+      setAppActive(true);
       if (playingActive) {
         try {
           if (!player.playing) player.play();
@@ -256,7 +264,7 @@ export function ReelVideo({
   }, [audioPlayer, musicUrl, playingActive, player]);
 
   useEffect(() => {
-    if (!playingActive) {
+    if (!playingActive || !appActive) {
       player.pause();
       return;
     }
@@ -265,10 +273,10 @@ export function ReelVideo({
     // the still frame; the screen then turns the sound off, which is allowed.
     if (Platform.OS !== 'web') return;
     const timer = setTimeout(() => {
-      if (!player.playing && playingActive) onAutoplayBlocked?.();
+      if (!player.playing && playingActive && appActive) onAutoplayBlocked?.();
     }, 700);
     return () => clearTimeout(timer);
-  }, [playingActive, muted, player, onAutoplayBlocked]);
+  }, [appActive, playingActive, muted, player, onAutoplayBlocked]);
 
   // Progress bar. The player has no event for "time changed", so poll while the
   // reel is on screen; 0.2 s is smooth for a 2-pixel line. The parent passes a
@@ -296,8 +304,8 @@ export function ReelVideo({
   // The first `play()` can arrive before the source is ready, so once the
   // player reports ready the visible reel starts itself.
   useEffect(() => {
-    if (status === 'readyToPlay' && playingActive) player.play();
-  }, [status, playingActive, player]);
+    if (status === 'readyToPlay' && playingActive && appActive) player.play();
+  }, [appActive, status, playingActive, player]);
 
   // The reel changed or the screen was left: start again from the top.
   useEffect(() => {

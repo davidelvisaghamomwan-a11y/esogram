@@ -7,6 +7,7 @@ import { ActivityIndicator, Animated, AppState, Image, Platform, Pressable, Styl
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as NativeSplash from "expo-splash-screen";
+import { Image as ExpoImage } from 'expo-image';
 import { useFonts } from "expo-font";
 import { fonts2026Assets } from "@/src/theme/fonts2026";
 import { LanguageProvider } from "@/lib/i18n";
@@ -549,6 +550,9 @@ function RootNavigator() {
       if (state === 'background') {
         markResumeBackground();
         cancelBackgroundSync();
+        // Drop decoded pictures while another app is open. They reload from the
+        // disk/network cache when the screen draws again.
+        void ExpoImage.clearMemoryCache().catch(() => {});
         return;
       }
       if (state !== 'active') return;

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
-import { Image, Platform, Pressable as RNPressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
+import { AppState, Image, Platform, Pressable as RNPressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import type { Story } from '@/lib/storyData';
@@ -48,20 +48,28 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
 }
 
 function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, surfaceType, source }: Props & { source: VideoSource }) {
-  const player = useVideoPlayer(source, (instance) => {
+  // Release the native player while another app is open; return loads lazily.
+  const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
+    return () => subscription.remove();
+  }, []);
+  const playerSource = appActive ? source : null;
+  const player = useVideoPlayer(playerSource, (instance) => {
     instance.loop = story.kind === 'boomerang' || loop;
     instance.muted = muted;
     instance.volume = Math.max(0, Math.min(1, volume));
   });
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
-    source ? 'loading' : 'error'
+    playerSource ? 'loading' : 'error'
   );
   const poster = story.image;
   const first = useRef(true);
 
   useEffect(() => {
-    setStatus(source ? 'loading' : 'error');
-  }, [source]);
+    setStatus(playerSource ? 'loading' : 'error');
+  }, [playerSource]);
 
   useEffect(() => {
     try {
