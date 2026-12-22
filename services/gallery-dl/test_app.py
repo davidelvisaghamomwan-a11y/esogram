@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import patch
 
-from app import normalize_records
+from app import normalize_records, extract_with_fallback
 
 
 class NormalizeGalleryDlTests(unittest.TestCase):
@@ -45,6 +46,25 @@ class NormalizeGalleryDlTests(unittest.TestCase):
         ])
         self.assertEqual(posts, [])
 
+
+
+    @patch("app.instaloader_records")
+    @patch("app.gallery_dl_records", side_effect=RuntimeError("gallery blocked"))
+    def test_falls_back_to_instaloader_when_gallery_dl_fails(self, _gallery, instaloader):
+        instaloader.return_value = [{
+            "post_shortcode": "LAST123",
+            "post_url": "https://www.instagram.com/p/LAST123/",
+            "_files": [{"display_url": "https://cdn.example/fallback.jpg"}],
+        }]
+        items, provider = extract_with_fallback("public_profile", 10)
+        self.assertEqual(provider, "instaloader")
+        self.assertEqual(items[0]["shortCode"], "LAST123")
+
+    @patch("app.instaloader_records", side_effect=RuntimeError("Instagram blocked"))
+    @patch("app.gallery_dl_records", side_effect=RuntimeError("gallery blocked"))
+    def test_reports_both_provider_failures(self, _gallery, _instaloader):
+        with self.assertRaisesRegex(RuntimeError, "All extraction providers failed"):
+            extract_with_fallback("public_profile", 10)
 
 if __name__ == "__main__":
     unittest.main()
