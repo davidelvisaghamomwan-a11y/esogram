@@ -18,6 +18,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
+import { PickerBrightnessSlider } from '@/components/PickerBrightnessSlider';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
 import { useIsFocused } from '@react-navigation/native';
@@ -598,6 +599,10 @@ export default function PostPicker() {
         </TouchableOpacity>
       </View>
 
+      <View style={styles.brightnessBar}>
+        <PickerBrightnessSlider color={TEXT} />
+      </View>
+
       {/* Big photo box */}
       <View style={styles.previewWrap}>
         <View
@@ -742,6 +747,10 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: WHITE,
+  },
+  brightnessBar: {
+    alignItems: 'center',
+    paddingBottom: 4,
   },
   topBar: {
     height: TOP_BAR,
