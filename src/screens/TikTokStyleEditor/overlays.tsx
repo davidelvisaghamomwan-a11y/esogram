@@ -274,7 +274,7 @@ export function TextOverlayNode({
 
   return (
     <RNAnimated.View style={[styles.textAnimated, playAnimation ? animatedStyle : null]}>
-      <Text style={[textOverlayStyle(item, frameWidth, frameHeight), selected ? styles.selected : null]}>
+      <Text style={textOverlayStyle(item, frameWidth, frameHeight)}>
         {playAnimation && item.animation === 'Typewriter' ? shown : fullText}
       </Text>
     </RNAnimated.View>
@@ -321,7 +321,7 @@ export function StickerOverlayNode({
 
   if (item.kind === 'GIF' && gifUri) {
     return (
-      <View style={[styles.sticker, selected ? styles.selected : null]}>
+      <View style={styles.sticker}>
         <Image
           source={{ uri: gifUri }}
           style={{ width: 96 * size, height: 72 * size, borderRadius: 10 * size }}
@@ -333,7 +333,7 @@ export function StickerOverlayNode({
 
   if (item.kind === 'Emoji') {
     return (
-      <View style={[styles.sticker, { paddingHorizontal: 6 * size, paddingVertical: 2 * size }, selected ? styles.selected : null]}>
+      <View style={[styles.sticker, { paddingHorizontal: 6 * size, paddingVertical: 2 * size }]}>
         <Text style={{ fontSize: EMOJI_BASE_SIZE * size }}>{emoji || '😀'}</Text>
       </View>
     );
@@ -342,7 +342,7 @@ export function StickerOverlayNode({
   const glyph = emoji || look.glyph;
   const label = (item.label ?? '').trim() || item.kind;
   return (
-    <View style={[styles.sticker, selected ? styles.selected : null]}>
+    <View style={styles.sticker}>
       <View
         style={{
           flexDirection: 'row',
@@ -704,5 +704,4 @@ const styles = StyleSheet.create({
   placement: { position: 'absolute', alignItems: 'center', maxWidth: '86%' },
   textAnimated: { alignItems: 'center' },
   sticker: { alignItems: 'center', justifyContent: 'center' },
-  selected: { borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 8 },
 });

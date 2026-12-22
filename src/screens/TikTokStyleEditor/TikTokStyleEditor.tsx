@@ -641,6 +641,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const updateText = useEditorStore((state) => state.updateText);
   const removeText = useEditorStore((state) => state.removeText);
   const addSticker = useEditorStore((state) => state.addSticker);
+  const updateSticker = useEditorStore((state) => state.updateSticker);
   const duplicateClip = useEditorStore((state) => state.duplicateClip);
   const setStickerSpan = useEditorStore((state) => state.setStickerSpan);
   const removeSticker = useEditorStore((state) => state.removeSticker);
@@ -721,6 +722,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
+  const [replaceStickerId, setReplaceStickerId] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [favoriteStickers, setFavoriteStickers] = useState<string[]>([]);
   const [step, setStep] = useState<'edit' | 'post'>('edit');
@@ -1531,8 +1533,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setEditingTextId(item.id);
   }, [editorFontsReady, setOverlayTransform]);
 
-  const onAddSticker = useCallback(
+  // One picker serves adding and replacing. A new sticker lands centre picture as a free layer;
+  // there is no sticker mode, box, Remove or Done step.
+  const onPickSticker = useCallback(
     (emoji: string, label: string) => {
+      if (replaceStickerId) {
+        // Replace keeps the exact position, size and rotation of the old sticker.
+        updateSticker(replaceStickerId, { kind: 'Emoji', label, emoji });
+        setReplaceStickerId(null);
+        setPanel(null);
+        setSelection(null);
+        return;
+      }
       const id = addSticker('Emoji', label, emoji);
       // Both photos and videos keep stickers on the selected slide.
       if (clip.type === 'video') {
@@ -1540,10 +1552,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         setStickerSpan(id, start, start + clipSeconds);
       }
       setPanel(null);
-      setSelection({ kind: 'sticker', id });
+      setSelection(null);
     },
-    [addSticker, clip.type, clips, currentClip, setStickerSpan, speed, clipSeconds]
+    [addSticker, clip.type, clips, currentClip, replaceStickerId, setStickerSpan, speed, clipSeconds, updateSticker]
   );
+
+  const closeStickerPicker = useCallback(() => {
+    setReplaceStickerId(null);
+    setPanel(null);
+  }, []);
 
   // Deletes one text or sticker, with haptic feedback and an Undo toast.
   const deleteOverlay = useCallback(
@@ -1584,12 +1601,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     }
     lightHaptic();
   }, [deletedOverlay, restoreOverlay]);
-
-  const removeSelected = useCallback(() => {
-    if (!selection) return;
-    if (editingTextId === selection.id) setEditingTextId(null);
-    deleteOverlay(selection.kind, selection.id);
-  }, [deleteOverlay, editingTextId, selection]);
 
   // Draws one video overlay off-screen, captures it as a transparent PNG and returns it with its timing.
   const captureOverlay = useCallback(
@@ -3059,7 +3070,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     else if (shareOpen) { Keyboard.dismiss(); setShareOpen(false); }
     else if (templatesOpen) setTemplatesOpen(false);
     else if (textEditing) closeTextStyles();
-    else if (panel) setPanel(null);
+    else if (panel) { setPanel(null); setReplaceStickerId(null); }
     else if (moreOpen) setMoreOpen(false);
     else if (videoSizeOpen) setVideoSizeOpen(false);
     else if (videoTool) setVideoTool(null);
@@ -3496,7 +3507,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           <EditorIcon label="Share" icon="arrow-redo-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setShareOpen(true); }} />
           <EditorIcon label="Templates" icon="albums-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
           <EditorIcon label="Add text" glyph="Aa" disabled={busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
-          <EditorIcon label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={busy} onPress={() => openPanel('stickers')} />
+          <EditorIcon label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={busy} onPress={() => { setReplaceStickerId(null); openPanel('stickers'); }} />
           <EditorIcon label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={busy} onPress={() => openPanel('filters')} />
           <EditorIcon label="Crop" icon="crop-outline" disabled={busy} onPress={() => {
             closeCanvasSheet();
@@ -4036,8 +4047,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
       {panel === 'stickers' && step === 'edit' && !drawing ? (
         <View style={[styles.stickerSheetPosition, { bottom: storyFooterVisible ? storyFooterHeight : 0 }]}>
-          <EditorStickerPicker backdrop={<GlassBackdrop inline />} favorites={favoriteStickers} onPick={onAddSticker}
-            onClose={() => setPanel(null)}
+          <EditorStickerPicker backdrop={<GlassBackdrop inline />} favorites={favoriteStickers} onPick={onPickSticker}
+            onClose={closeStickerPicker}
             onFavorite={(emoji) => setFavoriteStickers((previous) => previous.includes(emoji) ?
               previous.filter((value) => value !== emoji) : [...previous, emoji])} />
         </View>
@@ -4432,12 +4443,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             }
             void postStory(storyAudience);
           }} onNext={goNext}>
-          {selection?.kind === 'sticker' ? (
-            <View style={styles.trimRow}>
-              <ToolButton label="Remove sticker" disabled={busy} onPress={removeSelected} />
-              <ToolButton label="Done" disabled={busy} onPress={() => setSelection(null)} />
-            </View>
-          ) : null}
           {editorFontError ? <Text accessibilityRole="alert" style={styles.editorError}>Could not load text fonts. Reopen the editor to try again.</Text> : null}
           {mediaState.status === 'error' ? <Text accessibilityRole="alert" style={styles.editorError}>Could not load this media. Go back and choose it again.</Text> : null}
           {error ? <Text accessibilityRole="alert" style={styles.editorError}>{error}</Text> : null}
@@ -4497,18 +4502,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           <View style={styles.overlayMenu}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Edit overlay"
+              accessibilityLabel={longPressOverlay.kind === 'text' ? 'Edit overlay' : 'Replace sticker'}
               onPress={() => {
                 const target = longPressOverlay;
                 setLongPressOverlay(null);
                 if (target.kind === 'text') {
                   const text = texts.find((item) => item.id === target.id);
                   if (text) startTextEdit(text);
+                } else {
+                  // Replace opens the sticker picker; the next pick swaps the sticker in place.
+                  setReplaceStickerId(target.id);
+                  openPanel('stickers');
                 }
               }}
               style={styles.overlayMenuButton}>
-              <Ionicons name="pencil-outline" size={20} color="#111111" />
-              <Text style={styles.overlayMenuEdit}>Edit</Text>
+              <Ionicons name={longPressOverlay.kind === 'text' ? 'pencil-outline' : 'swap-horizontal'} size={20} color="#111111" />
+              <Text style={styles.overlayMenuEdit}>{longPressOverlay.kind === 'text' ? 'Edit' : 'Replace'}</Text>
             </Pressable>
             <View style={styles.overlayMenuDivider} />
             <Pressable

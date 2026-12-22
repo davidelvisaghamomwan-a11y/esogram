@@ -188,6 +188,7 @@ export type EditorState = {
   setTextAnimation: (id: string, animation: OverlayAnimation) => void;
   removeText: (id: string) => void;
   addSticker: (kind: StickerKind, label: string, emoji: string) => string;
+  updateSticker: (id: string, patch: Partial<StickerOverlay>) => void;
   moveSticker: (id: string, x: number, y: number) => void;
   setStickerSpan: (id: string, start: number, end: number) => void;
   setStickerAnimation: (id: string, animation: OverlayAnimation) => void;
@@ -671,15 +672,19 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     const slide = photoSlideSpan(state.clips, state.currentClip, state.speed);
     const start = slide ? slide.start : Math.min(state.playhead, Math.max(0, total - 0.5));
     const end = slide ? slide.end : clamp(start + 3, start + 0.5, Math.max(total, start + 0.5));
-    const step = state.stickers.length % 4;
     set({
       stickers: [
         ...state.stickers,
-        { id, kind, label, emoji, x: 0.5, y: clamp(0.35 + step * 0.1, 0, 1), z: topOverlayZ(state.texts, state.stickers) + 1, start, end, animation: 'None' },
+        { id, kind, label, emoji, x: 0.5, y: 0.5, z: topOverlayZ(state.texts, state.stickers) + 1, start, end, animation: 'None' },
       ],
     });
     return id;
   },
+
+  updateSticker: (id, patch) =>
+    set((state) => ({
+      stickers: state.stickers.map((item) => (item.id === id ? { ...item, ...patch, id: item.id } : item)),
+    })),
 
   moveSticker: (id, x, y) =>
     set((state) => ({

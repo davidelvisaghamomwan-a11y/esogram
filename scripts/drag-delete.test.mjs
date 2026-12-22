@@ -53,7 +53,7 @@ test('a tap without drag opens the Edit/Delete popup, not the delete circle', ()
   const live = editor.slice(editor.indexOf('const overlayLayers ='), editor.indexOf('return (\n    <View style={styles.screen}>'));
   assert.match(live, /onSelect=\{\(\) => \{\n\s*\/\/ A tap without a drag opens the Edit\/Delete popup; no delete circle\./, 'tap opens popup');
   assert.match(live, /setLongPressOverlay\(\{ kind, id: item\.id \}\);\n\s*\}\}/, 'popup shows for the tapped item');
-  assert.match(editor, /accessibilityLabel="Edit overlay"[\s\S]*?accessibilityLabel="Delete overlay"/, 'popup has Edit and Delete');
+  assert.match(editor, /accessibilityLabel=\{longPressOverlay\.kind === 'text' \? 'Edit overlay' : 'Replace sticker'\}[\s\S]*?accessibilityLabel="Delete overlay"/, 'popup has Edit/Replace and Delete');
   assert.match(editor, /if \(target\.kind === 'text'\) \{[\s\S]*?startTextEdit\(text\);/, 'Edit on text returns the transparent text overlay');
   assert.match(editor, /deleteOverlay\(target\.kind, target\.id\);/, 'Delete in the popup removes the item');
 });
