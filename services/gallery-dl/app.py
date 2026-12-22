@@ -70,6 +70,10 @@ def normalize_records(records):
 
     output = []
     for post in grouped.values():
+        # A permalink/metadata record without a direct media file is not an
+        # importable post. Do not emit empty posts that the importer counts.
+        if not post["images"] and not post["videoUrl"]:
+            continue
         if post["videoUrl"]:
             post["type"] = "Video"
             post["productType"] = "clips" if "/reel/" in str(post["url"]) or "/reels/" in str(post["url"]) else "video"
