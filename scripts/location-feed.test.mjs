@@ -26,7 +26,7 @@ test('caption flows never auto-add a location and allow X removal', () => {
   assert.match(post, /setLocation\(null\)/);
   const composer = read('src/screens/TikTokStyleEditor/postComposer.tsx');
   assert.match(composer, /accessibilityLabel="Remove location"/);
-  assert.match(composer, /label=\{location\?\.name \?\? 'Add location'\}/);
+  assert.match(composer, /label=\{location \? `Location · \$\{location\.name\}` : 'Location'\}/);
   const editReel = read('src/screens/ReelEditCaption.tsx');
   assert.match(editReel, /accessibilityLabel="Remove location"/);
 });

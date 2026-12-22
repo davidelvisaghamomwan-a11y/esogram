@@ -7,6 +7,8 @@ import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/
 import type { CaptionItem, DrawStroke, MusicChoice } from './editorData';
 import type { PostPrivacySettings } from '@/lib/postPrivacy';
 
+import type { PostDetails } from './postDraftState';
+
 type PhotoRatio = 'original' | 'freeform' | '1:1' | '3:4' | '4:5' | '9:16';
 export type SharedEditorDraft = {
   clips: EditorClip[];
@@ -20,6 +22,7 @@ export type SharedEditorDraft = {
   audience: PostAudience;
   privacy?: Partial<PostPrivacySettings>;
   caption: string;
+  postDetails?: PostDetails;
   publishKey?: string;
   postLocation?: Location | null;
   music: MusicChoice | null;

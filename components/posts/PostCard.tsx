@@ -1,7 +1,7 @@
 import { findLocationByName } from '@/lib/mockLocations';
 import { useEffect, useMemo, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useRouter } from 'expo-router';
 import { Avatar } from '@/components/Avatar';
@@ -515,6 +515,12 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         onOpenProfile={openProfile}
         onReport={openReport}
       />
+
+      {post.linkUrl && /^https?:\/\//i.test(post.linkUrl) ? (
+        <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(post.linkUrl!).catch(() => Alert.alert('Could not open link'))}>
+          <Text numberOfLines={1} style={{ color: theme.accent }}>{post.linkUrl}</Text>
+        </Pressable>
+      ) : null}
 
       {post.hasEditorTemplate && post.audio?.id ? <UseEditorTemplate postId={post.id} audioId={post.audio.id} color={theme.accent} /> : null}
 

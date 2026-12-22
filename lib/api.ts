@@ -1323,6 +1323,8 @@ export type NewPostInput = {
    * The other photos of a multi-photo post, in order. The Worker keeps them in
    * `post_media`, so one upload becomes one album post and not many posts.
    */
+  title?: string;
+  linkUrl?: string | null;
   carousel?: Array<{
     imageKey: string;
     mediaType: 'image' | 'video';
@@ -1425,6 +1427,8 @@ export async function createPost(
         ],
         image: input.mediaUrl,
         caption: input.caption,
+        title: input.title,
+        linkUrl: input.linkUrl,
         tags: input.tags,
         createdAt: new Date().toISOString(),
         likes: 0,
@@ -1458,6 +1462,8 @@ export async function createPost(
       media_metadata: input.mediaMetadata ?? null,
       media_type: input.mediaType,
       caption: input.caption,
+      title: input.title,
+      link_url: input.linkUrl,
       tags: input.tags,
       tagged_users: input.taggedUsers ?? [],
       location_id: input.locationId ?? null,

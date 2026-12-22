@@ -109,6 +109,8 @@ export type FeedPost = {
   /** Every photo and video in order. One item is a single post, more is a carousel. */
   media: PostMediaItem[];
   caption: string;
+  title?: string;
+  linkUrl?: string | null;
   hasEditorTemplate?: boolean;
   tags: string[];
   mentions?: string[];
@@ -256,6 +258,8 @@ export type PostRow = {
   } | null;
   media_type?: string;
   caption: string | null;
+  title?: string | null;
+  link_url?: string | null;
   has_editor_template?: boolean;
   tags: string | null;
   created_at: string;
@@ -410,6 +414,8 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     subscriberPreviewSeconds: Math.max(0, Number(row.subscriber_preview_seconds ?? 0) || 0),
     allowDownloads: row.allow_downloads === undefined || row.allow_downloads === null ? true : Boolean(row.allow_downloads),
     caption: row.caption ?? '',
+    title: row.title ?? undefined,
+    linkUrl: row.link_url ?? null,
     hasEditorTemplate: row.has_editor_template === true,
     tags: splitTags(row.tags),
     taggedUsers: Array.isArray(row.tagged_users) ? row.tagged_users.map((tag) => tag.username) : undefined,

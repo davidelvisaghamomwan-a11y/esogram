@@ -39,6 +39,10 @@ export type PublishPostInput = {
   /** A photo or video, or several in carousel order. */
   media: CreateMedia | CreateMedia[];
   caption: string;
+  title?: string;
+  linkUrl?: string | null;
+  highQualityUpload?: boolean;
+  coverUri?: string;
   tags: CreateTag[];
   location: CreateLocation | null;
   music: CreateMusic | null;
@@ -124,7 +128,7 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
     for (let index = 0; index < prepared.length; index += 1) {
       const picked = prepared[index];
       const base = 10 + index * step;
-      const result = await optimizeMedia(picked, mediaList[index].editedExport ? 'original' : DEFAULT_QUALITY, {
+      const result = await optimizeMedia(picked, mediaList[index].editedExport || input.highQualityUpload ? 'original' : DEFAULT_QUALITY, {
         signal,
         onProgress: (stage, value) =>
           report(
@@ -166,14 +170,17 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
     report(92, 'Publishing post');
     const uploadedCover = uploadedFiles[0];
     const slides = uploadedFiles.slice(1);
+    const customCover = input.coverUri
+      ? await uploadMedia(await preparePostMedia({ uri: input.coverUri, type: 'image', width: 0, height: 0, mimeType: 'image/png', fileName: 'cover.png' }), { signal })
+      : null;
     const { moderation, row } = await createPost({
       imageKey: uploadedCover.key,
       mediaUrl: uploadedCover.url,
       mediaType: uploadedCover.mediaType,
-      posterKey: uploadedCover.posterKey,
-      posterUrl: uploadedCover.posterUrl,
-      thumbKey: uploadedCover.thumbKey,
-      thumbUrl: uploadedCover.thumbUrl,
+      posterKey: customCover?.key ?? uploadedCover.posterKey,
+      posterUrl: customCover?.url ?? uploadedCover.posterUrl,
+      thumbKey: customCover?.key ?? uploadedCover.thumbKey,
+      thumbUrl: customCover?.url ?? uploadedCover.thumbUrl,
       previewKey: uploadedCover.previewKey,
       previewUrl: uploadedCover.previewUrl,
       mediaMetadata: uploadedCover.metadata,
@@ -185,6 +192,8 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
         previewKey: slide.previewKey,
       })),
       caption,
+      title: input.title,
+      linkUrl: input.linkUrl,
       tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
       taggedUsers: tags.map((tag) => ({ username: tag.username, x: tag.x, y: tag.y })),
       locationId: location?.id ?? undefined,
