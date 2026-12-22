@@ -7074,9 +7074,12 @@ async function supportReport(request, env) {
 
   // Firebase verification and Esogram's separate email-code verification
   // are independent. Never accept a recipient supplied by the form.
+  // An explicitly unverified sign-in token gets no receipt, even when the row
+  // was marked verified by an earlier verified sign-in.
   const requesterEmail = claims.email_verified === true && claims.email
     ? String(claims.email).trim()
-    : Number(user.email_verified) === 1 ? String(user.email ?? '').trim() : '';
+    : claims.email_verified === false ? ''
+      : Number(user.email_verified) === 1 ? String(user.email ?? '').trim() : '';
   const validRequesterEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(requesterEmail) &&
     requesterEmail.length <= 254 ? requesterEmail : '';
   const username = String(user.username ?? user.id).slice(0, 80);
