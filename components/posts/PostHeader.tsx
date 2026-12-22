@@ -198,9 +198,6 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
           ) : null}
         </View>
       </View>
-      {post.source === 'suggested' ? (
-        <Text style={{ color: mutedColor, fontSize: 12 }}>Suggested for you</Text>
-      ) : null}
       {post.source === 'followedHashtag' ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Post from a hashtag you follow" onPress={() => Alert.alert('Following hashtag', 'This post is from a hashtag you follow.')}>
           <Text style={{ color: mutedColor, fontSize: 12 }}>Following</Text>
