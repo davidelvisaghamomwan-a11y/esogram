@@ -37,14 +37,27 @@ test('editor stream URL uses the stable Worker stream and never an expired previ
   assert.equal(mod.exports.editorMusicStreamUrl(null), null);
 });
 
-test('every list change auto-selects and previews the first row', () => {
-  const auto = slice(editor, '// Every list the sheet shows previews its first row', 'const voiceCap');
+test('each open, tab or search context auto-selects row 0 exactly once', () => {
+  const auto = slice(editor, '// Each open, tab or search context previews row 0 exactly once', 'const voiceCap');
+  assert.ok(auto.includes("const pickerAutoKey = `${soundOpen ? 1 : 0}|${soundView}|${soundTab}|${searchOpen ? 1 : 0}|${searchOpen ? soundQuery.trim().toLowerCase() : ''}`;"), 'context key covers open, tab, view and search');
+  assert.match(auto, /if \(autoPreviewKeyRef\.current === pickerAutoKey\) return;/, 'row refreshes and re-renders cannot retrigger auto-select');
   assert.match(auto, /const first = visibleRows\[0\];/, 'first visible row is the automatic choice');
-  assert.match(auto, /if \(!first\) \{[\s\S]*?setPickerPlaying\(false\);[\s\S]*?setPreviewStatus\('idle'\);/, 'empty results clear selection and pause');
-  assert.match(auto, /applySound\(first, \{ restart: true \}\);/, 'first row selected and previewed from the start');
-  assert.match(auto, /\}, \[searchOpen, soundOpen, soundQuery, soundTab, soundView, visibleRows\]\);/, 'open, tab, filter and search changes retrigger it');
+  assert.match(auto, /if \(!first\) \{[\s\S]*?if \(soundLoading\) return;[\s\S]*?setPickerPlaying\(false\);[\s\S]*?setPreviewStatus\('idle'\);/, 'loading waits; empty results clear selection and pause');
+  assert.match(auto, /autoPreviewKeyRef\.current = pickerAutoKey;\s*applySound\(first, \{ restart: true \}\);/, 'first row selected and previewed from the start once per context');
+  assert.match(auto, /\}, \[pickerAutoKey, soundLoading, soundOpen, soundView, visibleRows\]\);/, 'row arrival triggers the first-row pick, guarded by the context key');
   const fetch = slice(editor, 'if (!soundOpen || soundView !== \'list\') return;', 'const visibleRows');
   assert.match(fetch, /setSoundRows\(\[\]\);/, 'stale rows are cleared when the list reloads');
+  assert.match(fetch, /recentTracksRef\.current, \.\.\.favoriteTracksRef\.current/, 'artist snapshot is read from refs');
+  assert.match(fetch, /\}, \[searchOpen, soundOpen, soundQuery, soundTab, soundView\]\);/, 'remembering a song cannot refetch or reorder the open list');
+});
+
+test('the first preview loops the same song and never advances on its own', () => {
+  const load = slice(editor, 'const musicSource = editorMusicStreamUrl(music);', '// Start, pause and restart the loaded song');
+  assert.match(load, /isLooping: loopSound/, 'native player loops the chosen track');
+  assert.match(load, /if \(status\.didJustFinish \|\| \(passedEnd && status\.isPlaying\)\) \{[\s\S]*?setPositionAsync\(startMs\)[\s\S]*?sound\.playAsync\(\)/, 'preview end restarts the same sound at its start');
+  assert.ok(!load.includes('applySound(') && !load.includes('setMusic('), 'the end callback never selects another row');
+  const autoMusic = slice(editor, '// Automatic first song for a new edit', '// Keep the saved music clip matched');
+  assert.match(autoMusic, /if \(!active \|\| !chosen \|\| soundOpenRef\.current\) return;/, 'late auto-music cannot replace the open picker first row');
 });
 
 test('tapping the same track toggles pause/resume; another track replaces it', () => {

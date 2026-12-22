@@ -837,7 +837,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // The trim slider edits this draft; a throttled preview seeks the chosen song.
   // Bumped when the video preview loops, so the chosen music restarts at its start.
   const [playbackCycle, setPlaybackCycle] = useState(0);
-  const musicDragY = useRef(new Animated.Value(0)).current;
   /** The chosen song preview, in the editor and on the Volume page. */
   const musicSound = useRef<Audio.Sound | null>(null);
   const musicSoundToken = useRef(0);
@@ -1044,9 +1043,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const syncWebVideoSettings = useCallback(() => {
     if (Platform.OS === 'web') {
       // Expo AV's web view does not apply the rate or volume props to the HTML video.
-      void videoRef.current?.setStatusAsync({ rate: activeClipSpeed, volume: originalPreviewLevel }).catch(() => {});
+      // While the sound sheet is open the video stays silent so only the song is heard.
+      void videoRef.current?.setStatusAsync({ rate: activeClipSpeed, volume: soundOpen ? 0 : originalPreviewLevel }).catch(() => {});
     }
-  }, [activeClipSpeed, originalPreviewLevel]);
+  }, [activeClipSpeed, originalPreviewLevel, soundOpen]);
   useEffect(syncWebVideoSettings, [syncWebVideoSettings]);
   const addedSoundMuted = musicMuted || musicVolume <= 0;
   const effectiveMusicVolume = addedSoundMuted ? 0 : musicVolume;
@@ -1184,6 +1184,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     ? Math.min(screenHeight, Math.max(Math.round(screenHeight * 0.40), 230 + insetBottom))
     : Math.round(screenHeight * 0.55);
   const musicPreviewHeight = Math.max(0, screenHeight - musicSheetHeight);
+  // The picker sheet can be dragged up or down. The preview stays above it and
+  // scales with the available height instead of being hidden or clipped.
+  const minMusicSheetHeight = Math.round(screenHeight * 0.42);
+  const maxMusicSheetHeight = Math.round(screenHeight * 0.82);
+  const [musicSheetDragHeight, setMusicSheetDragHeight] = useState<number | null>(null);
+  const activeMusicSheetHeight = soundOpen && soundView === 'list' && musicSheetDragHeight !== null
+    ? Math.min(maxMusicSheetHeight, Math.max(minMusicSheetHeight, musicSheetDragHeight))
+    : musicSheetHeight;
+  const activeMusicPreviewHeight = Math.max(0, screenHeight - activeMusicSheetHeight);
   // The editor controls and dock hide under the music sheet.
   const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;
   const videoStageInset = storyFooterVisible ? storyFooterHeight : 0;
@@ -1194,8 +1203,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const videoFrameWidth = fittedVideoFrame.width;
   const videoFrameHeight = fittedVideoFrame.height;
   const previewFrameWidth = soundOpen ? screenWidth : videoFrameWidth;
-  const previewFrameHeight = soundOpen ? musicPreviewHeight : videoFrameHeight;
-  const previewPhotoFrame = { width: previewFrameWidth, height: previewFrameHeight, ratio: previewFrameWidth / Math.max(1, previewFrameHeight) };
+  const previewFrameHeight = soundOpen ? activeMusicPreviewHeight : videoFrameHeight;
+  const previewPhotoFitted = fitMediaFrame({ containerWidth: screenWidth, containerHeight: activeMusicPreviewHeight, ratio: photoActiveRatio });
+  const previewPhotoFrame = soundOpen
+    ? { width: previewPhotoFitted.width, height: previewPhotoFitted.height, ratio: photoActiveRatio }
+    : { width: previewFrameWidth, height: previewFrameHeight, ratio: previewFrameWidth / Math.max(1, previewFrameHeight) };
   // The visible media rectangle during text editing. The editable text sits on
   // this rectangle at the same x/y share as the saved overlay.
   const editingMediaFrame = placeMediaFrame({
@@ -2308,8 +2320,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setPreviewStatus('idle');
     setPreviewError(null);
     setPreviewPositionMs(0);
-    musicDragY.setValue(0);
-  }, [musicDragY]);
+    setMusicSheetDragHeight(null);
+  }, []);
 
   // The check button / Done keeps the previewed song for the edit and posting.
   const commitSounds = useCallback(() => {
@@ -2322,8 +2334,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setPreviewStatus('idle');
     setPreviewError(null);
     setPreviewPositionMs(0);
-    musicDragY.setValue(0);
-  }, [music, musicDragY]);
+    setMusicSheetDragHeight(null);
+  }, [music]);
 
   /** Select a track in the picker or attach it as the edit's sound. */
   const applySound = useCallback((track: AudioTrack, options?: { restart?: boolean }) => {
@@ -2466,7 +2478,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           }
         }
       }
-      if (!active || !chosen) return;
+      // The picker owns selection while it is open; an auto pick must never
+      // replace the first row the user is previewing.
+      if (!active || !chosen || soundOpenRef.current) return;
       const rule: AutoMusicRule = chosen.rule;
       track('editor_auto_music', { rule, trackId: chosen.track.id, reason: describeAutoMusicPick(chosen) });
       applySound(chosen.track);
@@ -2501,8 +2515,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setPreviewStatus('idle');
     setPreviewError(null);
     setPreviewPositionMs(0);
-    musicDragY.setValue(0);
-  }, [musicDragY, stopMusicSound]);
+    setMusicSheetDragHeight(null);
+  }, [stopMusicSound]);
 
   const toggleMusicMuted = useCallback(() => {
     lightHaptic();
@@ -2517,31 +2531,46 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setMusicMuted(level <= 0);
   }, []);
 
-  // Drag the music sheet down by its handle or header to close it.
+  // Drag the sheet up or down. Its height changes live, so the preview above
+  // scales with the sheet and never disappears. Pulling it below the compact
+  // height closes the picker.
+  const sheetHeightRef = useRef(activeMusicSheetHeight);
+  sheetHeightRef.current = activeMusicSheetHeight;
+  const sheetDragStartHeight = useRef(activeMusicSheetHeight);
   const musicSheetPan = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_event, gesture) =>
-          gesture.dy > 10 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+          Math.abs(gesture.dy) > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
         onMoveShouldSetPanResponderCapture: (_event, gesture) =>
-          gesture.dy > 10 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+          Math.abs(gesture.dy) > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onPanResponderGrant: () => {
+          sheetDragStartHeight.current = sheetHeightRef.current;
+        },
         onPanResponderMove: (_event, gesture) => {
-          if (gesture.dy > 0) musicDragY.setValue(gesture.dy);
+          const next = clampNumber(
+            sheetDragStartHeight.current - gesture.dy,
+            minMusicSheetHeight,
+            maxMusicSheetHeight
+          );
+          setMusicSheetDragHeight(next);
         },
         onPanResponderRelease: (_event, gesture) => {
-          if (gesture.dy > 70) {
-            musicDragY.setValue(0);
+          const dragged = sheetDragStartHeight.current - gesture.dy;
+          const compact = clampNumber(dragged, minMusicSheetHeight, maxMusicSheetHeight);
+          if (gesture.dy > 90 && compact <= minMusicSheetHeight + 12) {
+            setMusicSheetDragHeight(null);
             closeSounds();
-          } else {
-            Animated.spring(musicDragY, { toValue: 0, useNativeDriver: true }).start();
+            return;
           }
+          setMusicSheetDragHeight(compact);
         },
         onPanResponderTerminate: () => {
-          Animated.spring(musicDragY, { toValue: 0, useNativeDriver: true }).start();
+          setMusicSheetDragHeight(clampNumber(sheetHeightRef.current, minMusicSheetHeight, maxMusicSheetHeight));
         },
       }),
-    [closeSounds, musicDragY]
+    [closeSounds, maxMusicSheetHeight, minMusicSheetHeight]
   );
 
   const favoriteTracks = useMemo(
@@ -2559,9 +2588,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         .filter((track): track is AudioTrack => Boolean(track)),
     [libraryTracks, recentIds, recentTracksMap, savedTracks]
   );
+  // Remembering the previewed song updates recent/saved lists. Those updates
+  // must never refetch or reorder the open picker, because a new row 0 would
+  // auto-replace the song the user is listening to.
+  const recentTracksRef = useRef(recentTracks);
+  recentTracksRef.current = recentTracks;
+  const favoriteTracksRef = useRef(favoriteTracks);
+  favoriteTracksRef.current = favoriteTracks;
 
   // Hot is worldwide trending. For You mixes picks related to recent and saved
-  // artists with trending tracks. Search runs live for the typed words.
+  // artists with trending tracks. Search runs live for the typed words. The
+  // artist snapshot is read from refs so remembering the first row cannot
+  // trigger a second fetch that changes row order.
   useEffect(() => {
     if (!soundOpen || soundView !== 'list') return;
     if (soundTab === 'favorites' || soundTab === 'recent') {
@@ -2587,7 +2625,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         const trending = await fetchGlobalTracks();
         if (soundTab === 'hot') return trending;
         const artists = Array.from(
-          new Set([...recentTracks, ...favoriteTracks].map((track) => track.artist).filter(Boolean))
+          new Set([...recentTracksRef.current, ...favoriteTracksRef.current].map((track) => track.artist).filter(Boolean))
         ).slice(0, 2);
         if (!artists.length) return trending;
         const related = await Promise.all(
@@ -2617,7 +2655,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       active = false;
       clearTimeout(timer);
     };
-  }, [favoriteTracks, recentTracks, searchOpen, soundOpen, soundQuery, soundTab, soundView]);
+  }, [searchOpen, soundOpen, soundQuery, soundTab, soundView]);
 
   const visibleRows = useMemo(() => {
     if (searchOpen) return soundQuery.trim() ? soundRows : [];
@@ -2627,24 +2665,33 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     return soundRows;
   }, [favoriteTracks, recentTracks, searchOpen, soundQuery, soundRows, soundTab]);
 
-  // Every list the sheet shows previews its first row immediately. A new tab,
-  // search result, filter or fresh open starts again from that first row. An
-  // empty list selects nothing, so the Done check is not available.
+  // Each open, tab or search context previews row 0 exactly once. Later row
+  // refreshes (recent/saved updates, re-renders) never re-run this block, so
+  // the selected song only changes when the user taps another row.
+  const pickerAutoKey = `${soundOpen ? 1 : 0}|${soundView}|${soundTab}|${searchOpen ? 1 : 0}|${searchOpen ? soundQuery.trim().toLowerCase() : ''}`;
+  const autoPreviewKeyRef = useRef('');
   useEffect(() => {
-    if (!soundOpen || soundView !== 'list') return;
+    if (!soundOpen || soundView !== 'list') {
+      autoPreviewKeyRef.current = '';
+      return;
+    }
+    if (autoPreviewKeyRef.current === pickerAutoKey) return;
     const first = visibleRows[0];
     if (!first) {
+      if (soundLoading) return;
+      autoPreviewKeyRef.current = pickerAutoKey;
       setPickerPlaying(false);
       setPreviewStatus('idle');
       setPreviewError(null);
       void musicSound.current?.pauseAsync().catch(() => {});
       return;
     }
+    autoPreviewKeyRef.current = pickerAutoKey;
     applySound(first, { restart: true });
-    // Only a list change triggers the automatic first-row preview; tapping a
-    // later row must not pull the selection back to row one.
+    // applySound changes identity as playback state changes; the key guard above
+    // is what makes this effect run once per open/tab/search context.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchOpen, soundOpen, soundQuery, soundTab, soundView, visibleRows]);
+  }, [pickerAutoKey, soundLoading, soundOpen, soundView, visibleRows]);
 
   const voiceCap = Math.max(1, Math.min(VOICE_MAX_SECONDS, totalSeconds));
 
@@ -3282,13 +3329,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setSearchOpen(false);
     setSoundQuery('');
     setSoundRows([]);
-    setSoundLoading(false);
+    setSoundLoading(true);
     setSoundError(null);
     setPreviewError(null);
     setPreviewStatus('idle');
     setPreviewPositionMs(0);
     setPreviewDurationMs(0);
     setPickerPlaying(false);
+    setMusicSheetDragHeight(null);
     setSoundOpen(true);
     // Keep the visual preview alive behind the sheet, even when the timeline
     // was paused before the pill was tapped.
@@ -3586,7 +3634,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           style={[
             styles.videoStage,
             soundOpen
-              ? { top: 0, bottom: musicSheetHeight, justifyContent: 'flex-start', backgroundColor: '#000000' }
+              ? { top: 0, left: 0, right: 0, height: activeMusicPreviewHeight, justifyContent: 'center', backgroundColor: '#000000', zIndex: 1 }
               : textEditing
                 ? { top: textTop, bottom: textBottom, justifyContent: 'center' }
                 : { top: 56 + insetTop, bottom: videoStageInset },
@@ -3616,7 +3664,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     resizeMode={ResizeMode.COVER}
                     shouldPlay={playing && (step === 'edit' || postPreview)}
                     rate={activeClipSpeed}
-                    volume={originalPreviewLevel}
+                    volume={soundOpen ? 0 : originalPreviewLevel}
                     onLoad={() => {
                       syncWebVideoSettings();
                       markMedia(mediaKey, true);
@@ -3728,7 +3776,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           style={[
             styles.photoStage,
             textEditing && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textStageHeight, marginTop: textTop },
-            soundOpen && { flexGrow: 0, flexShrink: 0, flexBasis: musicPreviewHeight, height: musicPreviewHeight },
+            soundOpen && { position: 'absolute', top: 0, left: 0, right: 0, height: activeMusicPreviewHeight, flexGrow: 0, flexShrink: 0, zIndex: 1 },
           ]}
           pointerEvents="box-none">
           <ScrollView
@@ -4563,7 +4611,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           <Animated.View
             style={[
               soundView === 'volume' ? styles.volumeSheet : styles.musicSheet,
-              { height: musicSheetHeight, transform: [{ translateY: musicDragY }] },
+              { height: activeMusicSheetHeight, zIndex: 60, elevation: 60 },
             ]}>
             {soundView === 'list' ? (
               <>
@@ -4582,6 +4630,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                               setSearchOpen(false);
                               setSoundQuery('');
                               setSoundTab(tab.id);
+                              setSoundLoading(true);
                             }}
                             style={styles.musicTab}>
                             <Text style={[styles.musicTabLabel, active && styles.musicTabLabelActive]}>{tab.label}</Text>
@@ -4596,6 +4645,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       onPress={() => {
                         setSearchOpen((value) => !value);
                         setSoundQuery('');
+                        setSoundLoading(true);
                       }}
                       style={styles.musicSearchButton}>
                       <Ionicons name={searchOpen ? 'close' : 'search'} size={25} color={SOLID_BLACK} />
@@ -5203,7 +5253,9 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     filterThumb: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, overflow: 'hidden', backgroundColor: '#263247', borderWidth: 3, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     filterThumbSelected: { borderColor: '#428BFF', borderWidth: 4, transform: [{ scale: 1.06 }] },
     filterName: { ...GLASS_LABEL, ...GLASS_LABEL, fontSize: 13 },
-    musicScrim: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end', zIndex: 60, elevation: 60 },
+    // Transparent layout wrapper only. Elevation stays on the bottom sheet so a
+    // full-screen elevated view can never cover the picture or video surface.
+    musicScrim: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end' },
     musicSheet: { backgroundColor: SOLID_WHITE, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8, overflow: 'hidden' },
     volumeSheet: { backgroundColor: SOLID_WHITE, borderTopLeftRadius: 12, borderTopRightRadius: 12, paddingBottom: inset.bottom, overflow: 'hidden' },
     musicHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#C7C7CC', marginBottom: 6 },
