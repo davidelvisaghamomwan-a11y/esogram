@@ -2112,7 +2112,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         try {
           const items = await apifyPosts(env, username, INITIAL_LIMIT);
           if (items?.length) {
-            apifyKey = `ai-character-import/${jobId}/media-resolver.json`;
+            apifyKey = `ai-character-import/${jobId}/apify.json`;
             await env.FILES.put(apifyKey, JSON.stringify(items), { httpMetadata: { contentType: 'application/json' } });
           }
         } catch (error) {
