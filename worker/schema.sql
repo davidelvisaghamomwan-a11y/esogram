@@ -474,6 +474,26 @@ CREATE TABLE IF NOT EXISTS support_reports (
 );
 CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC);
 
+-- In-app crash and freeze diagnostics uploaded from the phone.
+CREATE TABLE IF NOT EXISTS app_diagnostics (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  app_version TEXT,
+  platform TEXT,
+  os_version TEXT,
+  device_model TEXT,
+  device_name TEXT,
+  screen TEXT,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  memory_level TEXT,
+  stack TEXT,
+  log_json TEXT NOT NULL DEFAULT '{}',
+  user_agent TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_app_diagnostics_received ON app_diagnostics (received_at DESC);
+
 -- Delivery audit for automatic support notifications sent through Resend.
 CREATE TABLE IF NOT EXISTS support_email_notifications (
   report_id TEXT PRIMARY KEY,

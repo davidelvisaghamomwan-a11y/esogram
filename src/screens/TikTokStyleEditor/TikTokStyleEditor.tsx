@@ -10,7 +10,8 @@
  * with its filter, text and stickers and captured as one image.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
-import { ActivityIndicator, Animated, Easing, Keyboard, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent, type ImageStyle } from 'react-native';
+import { ActivityIndicator, Animated, AppState, Easing, Keyboard, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent, type ImageStyle } from 'react-native';
+import { track } from '@/lib/diagnostics';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { STORY_TEXT_LIMIT, captionIssue, characterCount, limitTextEdit, mentionsIn } from '@/lib/textLimits';
 import { lightHaptic } from '@/lib/haptics';
@@ -752,6 +753,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [photoTransforms, setPhotoTransforms] = useState<Record<string, PhotoTransform>>({});
   const [photoPinching, setPhotoPinching] = useState(false);
   const [playing, setPlaying] = useState(true);
+  const playingRef = useRef(playing);
+  useEffect(() => { playingRef.current = playing; }, [playing]);
+  const wasPlayingBeforeBackground = useRef(false);
   const [dragging, setDragging] = useState(false);
   const [trashHover, setTrashHover] = useState(false);
   const [overlayGesture, setOverlayGesture] = useState(false);
@@ -2174,9 +2178,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     void musicSound.current?.setVolumeAsync(effectiveMusicVolume).catch(() => {});
   }, [effectiveMusicVolume]);
 
-  useEffect(() => () => {
+  useEffect(() => {
+    track('editor_opened');
     const player = videoRef.current;
-    if (player) void player.pauseAsync().catch(() => {});
+    return () => {
+      if (player) void player.pauseAsync().catch(() => {});
+    };
   }, []);
 
   const closeSounds = useCallback(() => {
@@ -2427,6 +2434,40 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   useEffect(() => () => void stopVoicePlayback(), [stopVoicePlayback]);
 
+  // Background: pause the preview video and music so nothing decodes behind
+  // another app. Return: resume only what was playing, once, after a short
+  // delay; the editor state, photos and filter thumbnails are never reloaded.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        track('editor_foreground', { resume: wasPlayingBeforeBackground.current });
+        if (wasPlayingBeforeBackground.current) {
+          if (resumeTimer) clearTimeout(resumeTimer);
+          resumeTimer = setTimeout(() => {
+            resumeTimer = null;
+            if (AppState.currentState !== 'active') return;
+            void videoRef.current?.playAsync().catch(() => {});
+            if (musicLiveRef.current) void musicSound.current?.playAsync().catch(() => {});
+          }, 300);
+        }
+        wasPlayingBeforeBackground.current = false;
+        return;
+      }
+      if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
+      wasPlayingBeforeBackground.current = playingRef.current;
+      void videoRef.current?.pauseAsync().catch(() => {});
+      void musicSound.current?.pauseAsync().catch(() => {});
+      void stopVoicePlayback();
+      track('editor_background');
+    });
+    return () => {
+      subscription.remove();
+      if (resumeTimer) clearTimeout(resumeTimer);
+    };
+  }, [stopVoicePlayback]);
+
   const togglePlayVoice = useCallback(async () => {
     if (voicePlaying) {
       await stopVoicePlayback();
@@ -2591,6 +2632,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // Download the edited photo(s) or video with all edits and the chosen music.
   const downloadEdited = useCallback(async (options: { watermark?: boolean; threadId?: string } = {}) => {
     if (!picked.length || busy) return;
+    track('save_tapped', { action: 'download', watermark: Boolean(options.watermark), send: Boolean(options.threadId) });
     setError(null);
     setNotice(null);
     const controller = new AbortController();

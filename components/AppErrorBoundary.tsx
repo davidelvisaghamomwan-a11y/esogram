@@ -11,6 +11,7 @@
 import { Component, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { recordCrash } from '@/lib/diagnostics';
 
 type Colors = {
   background: string;
@@ -55,6 +56,8 @@ class Boundary extends Component<Props, State> {
     // Reachable in a device log (adb logcat / Xcode) as "ESOGRAM CRASH".
     const detail = error instanceof Error ? `${error.message}\n${error.stack ?? ''}` : String(error);
     console.error('ESOGRAM CRASH', detail);
+    // Save on the phone and upload on next open; the Report ID is shown in Help.
+    try { recordCrash(error, 'error_boundary'); } catch { /* Never block the fallback screen. */ }
   }
 
   render() {

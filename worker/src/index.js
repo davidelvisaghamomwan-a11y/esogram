@@ -165,6 +165,8 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_account_data_requests_user ON account_data_requests (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS support_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, topic TEXT NOT NULL, message TEXT NOT NULL, has_screenshot INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS app_diagnostics (id TEXT PRIMARY KEY, kind TEXT NOT NULL, created_at TEXT NOT NULL, received_at TEXT NOT NULL, app_version TEXT, platform TEXT, os_version TEXT, device_model TEXT, device_name TEXT, screen TEXT, duration_ms INTEGER NOT NULL DEFAULT 0, memory_level TEXT, stack TEXT, log_json TEXT NOT NULL DEFAULT '{}', user_agent TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_app_diagnostics_received ON app_diagnostics (received_at DESC)`,
   `CREATE TABLE IF NOT EXISTS support_email_notifications (report_id TEXT PRIMARY KEY, support_status TEXT NOT NULL DEFAULT 'pending', support_email_id TEXT, requester_status TEXT NOT NULL DEFAULT 'pending', requester_email_id TEXT, last_error TEXT, updated_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_support_email_ids ON support_email_notifications (support_email_id, requester_email_id)`,
   `CREATE TABLE IF NOT EXISTS resend_webhook_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, email_id TEXT, recipient TEXT, payload_json TEXT NOT NULL, received_at TEXT NOT NULL)`,
@@ -7049,6 +7051,62 @@ async function sendResendSupportEmail(env, { to, subject, text, html, idempotenc
   throw new Error(lastError);
 }
 
+async function diagnosticsUpload(request, env) {
+  const length = Number(request.headers.get('content-length') ?? 0);
+  if (length > 300000) throw new HttpError(413, 'too_large', 'Diagnostics report is too large');
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== 'object') throw new HttpError(400, 'invalid_json', 'Send a diagnostics report');
+  const rawId = typeof body.report_id === 'string' ? body.report_id.trim() : '';
+  const id = /^[A-Za-z0-9_-]{4,64}$/.test(rawId) ? rawId : `DG-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+  const kind = ['freeze', 'crash', 'manual'].includes(body.kind) ? body.kind : 'manual';
+  const clip = (value, max) => typeof value === 'string' ? value.slice(0, max) : '';
+  const createdAt = clip(body.created_at, 40) || now();
+  const receivedAt = now();
+  const stack = clip(body.stack, 20000);
+  const logJson = JSON.stringify({
+    message: clip(body.message, 2000),
+    stack,
+    threads: clip(body.threads, 30000),
+    breadcrumbs: Array.isArray(body.breadcrumbs) ? body.breadcrumbs.slice(-50) : [],
+  });
+  if (logJson.length > 250000) throw new HttpError(413, 'too_large', 'Diagnostics report is too large');
+  await run(
+    env,
+    `INSERT INTO app_diagnostics (id, kind, created_at, received_at, app_version, platform, os_version, device_model, device_name, screen, duration_ms, memory_level, stack, log_json, user_agent)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, received_at=excluded.received_at, stack=excluded.stack, log_json=excluded.log_json`,
+    id, kind, createdAt, receivedAt, clip(body.app_version, 80), clip(body.platform, 20),
+    clip(body.android_version, 60), clip(body.device_model, 120), clip(body.device_name, 120),
+    clip(body.screen, 200), Math.max(0, Math.min(3600000, Number(body.duration_ms) || 0)),
+    clip(body.memory_level, 80), stack, logJson, clip(request.headers.get('user-agent') ?? '', 300)
+  );
+  return json({ ok: true, report_id: id, reportId: id });
+}
+
+async function requireStaffCaller(request, env) {
+  const claims = await requireClaims(request, env);
+  const user = await userForClaims(claims, env);
+  if (!user) throw new HttpError(401, 'unauthorized', 'Sign in first');
+  if (!(await isStaffAccount(env, user.email))) throw new HttpError(403, 'staff_required', 'Only Esogram staff can read diagnostics');
+  return user;
+}
+
+async function diagnosticsList(request, env) {
+  await requireStaffCaller(request, env);
+  const rows = await all(env, `SELECT id, kind, created_at, received_at, app_version, platform, os_version, device_model, screen, duration_ms, memory_level, stack
+    FROM app_diagnostics ORDER BY received_at DESC LIMIT 30`);
+  return json({ reports: rows });
+}
+
+async function diagnosticsRead(request, env, params) {
+  await requireStaffCaller(request, env);
+  const row = await one(env, 'SELECT * FROM app_diagnostics WHERE id = ?', params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No diagnostics report with that ID');
+  let log = {};
+  try { log = JSON.parse(row.log_json); } catch { /* Keep the raw columns. */ }
+  return json({ report: { ...row, log_json: undefined, ...log } });
+}
+
 async function supportReport(request, env) {
   const claims = await requireClaims(request, env);
   const user = await userForClaims(claims, env);
@@ -12769,6 +12827,9 @@ const ROUTES = [
   ['POST', /^\/api\/settings\/data-download$/, requestAccountDataDownload],
   ['POST', /^\/api\/webhooks\/resend$/, resendWebhook],
   ['POST', /^\/api\/settings\/report$/, supportReport],
+  ['POST', /^\/api\/diagnostics$/, diagnosticsUpload],
+  ['GET', /^\/api\/diagnostics$/, diagnosticsList],
+  ['GET', /^\/api\/diagnostics\/(?<id>[A-Za-z0-9_-]{4,64})$/, diagnosticsRead],
   ['POST', /^\/api\/ai\/caption$/, (r, e) => aiGenerate(r, e, 'CAPTION')],
   ['POST', /^\/api\/ai\/hashtags$/, (r, e) => aiGenerate(r, e, 'HASHTAGS')],
   ['POST', /^\/api\/ai\/reel-edit$/, (r, e) => aiGenerate(r, e, 'REEL_EDIT')],

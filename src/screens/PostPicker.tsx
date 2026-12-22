@@ -384,15 +384,35 @@ export default function PostPicker() {
     };
   }, [album, focused, reloadKey]);
 
+  // Do not reload the whole gallery on every return: keep the loaded rows and
+  // only refresh in the background when the app was away for a while.
   useEffect(() => {
     if (!focused || Platform.OS === 'web') return;
+    let backgroundedAt = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') setReloadKey((key) => key + 1);
+      if (state !== 'active') {
+        if (!backgroundedAt) backgroundedAt = Date.now();
+        if (timer) { clearTimeout(timer); timer = null; }
+        return;
+      }
+      const away = backgroundedAt ? Date.now() - backgroundedAt : 0;
+      backgroundedAt = 0;
+      if (away < 30000) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (AppState.currentState === 'active') setReloadKey((key) => key + 1);
+      }, 450);
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+      if (timer) clearTimeout(timer);
+    };
   }, [focused]);
 
   const loadMorePhotos = useCallback(async () => {
+    if (AppState.currentState !== 'active') return;
     if (Platform.OS === 'web' || !hasMore || !endCursor || loadingMore || galleryLoading) return;
     const ticket = galleryRequestRef.current;
     setLoadingMore(true);

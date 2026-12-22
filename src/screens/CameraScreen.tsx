@@ -25,12 +25,14 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Linking,
   Platform,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { track } from '@/lib/diagnostics';
 import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { lightHaptic } from '@/lib/haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -116,6 +118,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [galleryUri, setGalleryUri] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  const [appActive, setAppActive] = useState(true);
 
   const cameraRef = useRef<CameraView>(null);
   const startedAt = useRef(0);
@@ -143,12 +146,49 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   useEffect(() => {
     mountedRef.current = true;
     const camera = cameraRef.current;
+    track('camera_opened');
     return () => {
       mountedRef.current = false;
       if (holdTimer.current) clearTimeout(holdTimer.current);
       if (recordTimer.current) clearInterval(recordTimer.current);
       if (countdownTimer.current) clearInterval(countdownTimer.current);
       if (recordingRef.current) camera?.stopRecording();
+    };
+  }, []);
+
+  // Background: stop timers, hold-to-record and the camera preview so the
+  // hardware is released. Return: reopen the camera once, asynchronously, with
+  // no reload of the screen.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        if (resumeTimer) clearTimeout(resumeTimer);
+        resumeTimer = setTimeout(() => {
+          resumeTimer = null;
+          if (AppState.currentState === 'active' && mountedRef.current) setAppActive(true);
+        }, 200);
+        return;
+      }
+      if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
+      setAppActive(false);
+      if (holdTimer.current) { clearTimeout(holdTimer.current); holdTimer.current = null; }
+      if (countdownTimer.current) { clearInterval(countdownTimer.current); countdownTimer.current = null; }
+      if (recordTimer.current) { clearInterval(recordTimer.current); recordTimer.current = null; }
+      holdRef.current = false;
+      setCountdown(null);
+      if (recordingRef.current) {
+        recordingRef.current = false;
+        busyRef.current = false;
+        try { cameraRef.current?.stopRecording(); } catch { /* Camera already closing. */ }
+        setRecording(false);
+      }
+      track('camera_background');
+    });
+    return () => {
+      subscription.remove();
+      if (resumeTimer) clearTimeout(resumeTimer);
     };
   }, []);
 
@@ -509,6 +549,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     <View style={styles.root}>
           <CameraView
             ref={cameraRef}
+            active={appActive}
             style={StyleSheet.absoluteFill}
             facing={facing}
             flash={isVideo ? (flash === 'on' ? 'on' : 'off') : flash}

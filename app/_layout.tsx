@@ -51,6 +51,8 @@ import { InterstitialHost } from "@/components/ads/InterstitialHost";
 import { DailyCheckInPrompt } from "@/components/earn/DailyCheckInPrompt";
 import { initializeMobileAds } from "@/lib/ads/mobileAds";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
+import { DiagnosticsToast } from "@/components/DiagnosticsToast";
+import { initDiagnostics, setDiagnosticScreen, track } from "@/lib/diagnostics";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { auth } from "@/lib/firebase";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -584,6 +586,9 @@ function RootNavigator() {
    * device. The white cover hides the old screen until the replace finishes.
    */
   const pathname = usePathname();
+  useEffect(() => {
+    setDiagnosticScreen(pathname);
+  }, [pathname]);
   const suspendedInfo = useSuspendedStore((state) => state.suspendedInfo);
   const suspendedStatus = useSuspendedStore((state) => state.status);
   const suspendedPreview = useSuspendedStore((state) => state.preview);
@@ -803,6 +808,9 @@ export default function RootLayout() {
   useEffect(() => {
     void useAdStore.getState().hydrate();
     void initializeMobileAds();
+    // Start the crash/freeze logger and upload any report saved on this phone.
+    track('root_layout_mounted');
+    void initDiagnostics();
   }, []);
   return (
     // Swipe-to-delete on a recent search needs one root for the gesture tree.
@@ -822,6 +830,8 @@ export default function RootLayout() {
             <InterstitialHost />
             {/* The same banner on every screen: `flash` from any store. */}
             <NotificationToast />
+            {/* "Freeze report sent, Report ID …" after a freeze or crash. */}
+            <DiagnosticsToast />
             {/* Music preview keeps playing when its screen closes. */}
             <AudioPreviewPlayer />
             {/* The daily check-in asks once a day, from one place. */}

@@ -502,7 +502,9 @@ const Home = () => {
     void useSuggestedStore.getState().refreshSuggested(true).catch(() => {});
     void useReelsStore.getState().refresh().catch(() => {});
   }, [loadAiFirstPage, loadFirstPage, scrollHomeToTop]);
-  refreshHomeOnResume.current = () => refreshHomeSections(true);
+  // Resume refreshes only the feed page; AI, suggested and reels refresh wait
+  // for their own screens so the return from background stays light.
+  refreshHomeOnResume.current = () => refreshHomeSections(false);
 
   // Tabs keep Home mounted while users open the post composer. Refresh
   // whenever Home regains focus so newly published D1 posts appear immediately.
@@ -543,14 +545,19 @@ const Home = () => {
   // or more refreshes Home; a shorter pause keeps the current feed and scroll.
   useEffect(() => {
     let previous = AppState.currentState ?? 'active';
+    let lastSwitchAt = 0;
     const subscription = AppState.addEventListener('change', (state) => {
+      const now = Date.now();
+      // Android can send the same state twice on one resume; handle it once.
+      if (state === previous && now - lastSwitchAt < 400) return;
+      lastSwitchAt = now;
       if (state === 'background' && previous !== 'background') {
-        backgroundedAt.current = Date.now();
+        backgroundedAt.current = now;
         if (resumeRefreshTimer.current) { clearTimeout(resumeRefreshTimer.current); resumeRefreshTimer.current = null; }
       } else if (state === 'active' && previous !== 'active') {
         const since = backgroundedAt.current;
         backgroundedAt.current = null;
-        if (shouldRefreshHomeAfterBackground(since, Date.now())) {
+        if (shouldRefreshHomeAfterBackground(since, now)) {
           if (homeFocused.current && feedViewReadyRef.current) {
             // Paint the existing feed and scroll position first; refresh after.
             if (resumeRefreshTimer.current) clearTimeout(resumeRefreshTimer.current);

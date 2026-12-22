@@ -297,12 +297,31 @@ export function MediaPickerScreen({ kind }: Props) {
       if (status.granted) void loadLibrary();
     }).catch(() => {});
   }, [getPermission, loadLibrary]);
+  // Keep the loaded gallery on a quick return. Reload only after a long pause,
+  // once, on a short timer, and never while the app is not active.
   useEffect(() => {
     if (!focused || Platform.OS === 'web') return;
+    let backgroundedAt = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refreshAccess();
+      if (state !== 'active') {
+        if (!backgroundedAt) backgroundedAt = Date.now();
+        if (timer) { clearTimeout(timer); timer = null; }
+        return;
+      }
+      const away = backgroundedAt ? Date.now() - backgroundedAt : 0;
+      backgroundedAt = 0;
+      if (away < 30000) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (AppState.currentState === 'active') refreshAccess();
+      }, 450);
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+      if (timer) clearTimeout(timer);
+    };
   }, [focused, refreshAccess]);
   const limitedAccess = permission?.accessPrivileges === 'limited'
     ? <LimitedGalleryAccess onChange={refreshAccess} color={tokens.text} /> : null;
