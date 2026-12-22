@@ -27,8 +27,6 @@
  * toggle and the carousel counter.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
-import { PickerBrightnessSlider } from '@/components/PickerBrightnessSlider';
 import * as MediaLibrary from 'expo-media-library';
 import { useIsFocused } from '@react-navigation/native';
 import { LimitedGalleryAccess } from '@/src/components/LimitedGalleryAccess';
@@ -111,7 +109,6 @@ function toAsset(asset: MediaLibrary.Asset): PickerAsset {
 }
 
 export function MediaPickerScreen({ kind }: Props) {
-  useCreateFlowBrightness();
   const focused = useIsFocused();
   const config = PICKER_CONFIG[kind];
   const theme = useTheme();
@@ -1004,10 +1001,6 @@ export function MediaPickerScreen({ kind }: Props) {
       <View style={[styles.column, { width: contentWidth }]}>
       {header}
 
-      <View style={styles.brightnessRow}>
-        <PickerBrightnessSlider color={theme.text} />
-      </View>
-
       {tab === 'camera' ? (
         <>
           {limitedAccess}
@@ -1310,7 +1303,6 @@ export function MediaPickerScreen({ kind }: Props) {
 }
 
 const styles = StyleSheet.create({
-  brightnessRow: { alignItems: 'center', paddingBottom: 4 },
   postSources: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
   sourceIcon: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   screen: { flex: 1, alignItems: 'center' },

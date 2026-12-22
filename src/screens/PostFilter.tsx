@@ -25,7 +25,6 @@
  * edits.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useCreateFlowBrightness } from '@/lib/createFlowBrightness';
 import { Image } from 'expo-image';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
@@ -139,7 +138,6 @@ function RangeSlider({
 /* -------------------------------------------------------------------------- */
 
 export default function PostFilter() {
-  useCreateFlowBrightness();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const initialDraft = peekPostDraft();

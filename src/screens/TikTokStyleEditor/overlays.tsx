@@ -295,7 +295,7 @@ const STICKER_LOOKS: Record<StickerKind, { glyph: string; card: boolean }> = {
 
 function stickerUrl(item: StickerOverlay): string | null {
   if (item.kind !== 'GIF') return null;
-  const found = [item.label, item.emoji].find((value) => /^https?:\/\//i.test((value ?? '').trim()));
+  const found = [item.label, item.emoji].find((value) => /^(https?:\/\/|file:\/\/|content:\/\/|data:image\/)/i.test((value ?? '').trim()));
   return found ? found.trim() : null;
 }
 

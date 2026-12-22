@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   Easing,
@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
   type TextStyle,
 } from 'react-native';
@@ -15,13 +16,6 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import type { TextBackground, TextOverlay } from '@/src/types/create';
-import {
-  SMALL_SLIDER_EDGE_MARGIN,
-  SMALL_SLIDER_THUMB,
-  SMALL_SLIDER_TOUCH,
-  verticalSliderDragValue,
-  verticalSliderThumbTop,
-} from '@/lib/sliderGeometry';
 import { fontStyle, textBackgroundMode, textOverlayStyle } from './overlays';
 import {
   clampTextSize,
@@ -38,9 +32,18 @@ const TEXT_EFFECTS = ['plain', 'glow', 'outline'] as const;
 const RAINBOW = ['#FE2C55', '#FF8A00', '#FFD60A', '#2ECC71', '#25F4EE', '#0095F6', '#7B61FF', '#E84393'] as const;
 const CARET = '#FE2C55';
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
+const TEXT_SLIDER_THUMB = 32;
+const TEXT_SLIDER_TOUCH = 56;
+const TEXT_SLIDER_EDGE_MARGIN = 8;
+const TEXT_SLIDER_TOP_GAP = 16;
+const TEXT_SLIDER_TOP_WIDTH = 28;
+const TEXT_SLIDER_BOTTOM_WIDTH = 7;
+const TEXT_SLIDER_SLICES = 80;
+const TRASH_CIRCLE_SIZE = 64;
+const TRASH_HIT_RADIUS = 56;
 
 export type TextEditorPanel = 'font' | 'color';
-type TextStylePatch = Partial<Pick<TextOverlay, 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'scale' | 'rotation' | 'appearance'>>;
+type TextStylePatch = Partial<Pick<TextOverlay, 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'scale' | 'rotation' | 'appearance' | 'x' | 'y'>>;
 export type TextEditorFrame = { x: number; y: number; width: number; height: number };
 
 type Props = {
@@ -56,10 +59,39 @@ type Props = {
   onUpdate: (patch: TextStylePatch) => void;
   onDone: () => void;
   onCancel: () => void;
+  /** Removes the text permanently after it is dropped on the trash circle. */
+  onDelete: () => void;
+  /** The chosen photo, drawn directly inside the transparent overlay so it stays visible. */
+  mediaBackdrop?: ReactNode;
 };
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(min, value), Math.max(min, max));
+}
+
+function textSliderThumbTop(trackHeight: number, value: number) {
+  const travel = Math.max(0, trackHeight - TEXT_SLIDER_THUMB);
+  const ratio = clamp((value - TEXT_SIZE_MIN) / (TEXT_SIZE_MAX - TEXT_SIZE_MIN), 0, 1);
+  return travel * (1 - ratio);
+}
+
+function textSliderDragValue(input: {
+  startValue: number;
+  startY: number;
+  currentY: number;
+  trackHeight: number;
+  min: number;
+  max: number;
+  step?: number;
+}) {
+  const { startValue, startY, currentY, trackHeight, min, max } = input;
+  const range = max - min;
+  if (range <= 0 || trackHeight <= TEXT_SLIDER_THUMB) return startValue;
+  const travel = trackHeight - TEXT_SLIDER_THUMB;
+  const raw = startValue + ((startY - currentY) / travel) * range;
+  const step = input.step && input.step > 0 ? input.step : 1;
+  const snapped = Math.round(clamp(raw, min, max) / step) * step;
+  return clamp(snapped, min, max);
 }
 
 function Rainbow({ size }: { size: number }) {
@@ -68,29 +100,25 @@ function Rainbow({ size }: { size: number }) {
   </View>;
 }
 
-const SLIDER_TRACK_TOP_WIDTH = 24;
-const SLIDER_TRACK_BOTTOM_WIDTH = 6;
-const SLIDER_TRACK_SEGMENTS = 28;
-
-/** Thick grey tapered track, wide at the top and narrow at the bottom. */
+/** One smooth translucent tapered track, wide at the top and narrow at the bottom. */
 function TaperedTrack({ height }: { height: number }) {
   if (height <= 0) return null;
-  const segmentHeight = height / SLIDER_TRACK_SEGMENTS;
+  const sliceHeight = height / TEXT_SLIDER_SLICES;
   return (
-    <View pointerEvents="none" style={[styles.taperTrack, { height, top: SMALL_SLIDER_THUMB / 2 }]}>
-      {Array.from({ length: SLIDER_TRACK_SEGMENTS }, (_, index) => {
-        const share = SLIDER_TRACK_SEGMENTS > 1 ? index / (SLIDER_TRACK_SEGMENTS - 1) : 0;
-        const width = SLIDER_TRACK_TOP_WIDTH + (SLIDER_TRACK_BOTTOM_WIDTH - SLIDER_TRACK_TOP_WIDTH) * share;
+    <View pointerEvents="none" style={[styles.taperTrack, { height, top: TEXT_SLIDER_THUMB / 2 }]}>
+      {Array.from({ length: TEXT_SLIDER_SLICES }, (_, index) => {
+        const share = TEXT_SLIDER_SLICES > 1 ? index / (TEXT_SLIDER_SLICES - 1) : 0;
+        const width = TEXT_SLIDER_TOP_WIDTH + (TEXT_SLIDER_BOTTOM_WIDTH - TEXT_SLIDER_TOP_WIDTH) * share;
         const first = index === 0;
-        const last = index === SLIDER_TRACK_SEGMENTS - 1;
+        const last = index === TEXT_SLIDER_SLICES - 1;
         return (
           <View
             key={index}
-            style={[styles.taperSegment, {
-              top: index * segmentHeight,
-              height: segmentHeight + 0.6,
+            style={[styles.taperSlice, {
+              top: index * sliceHeight,
+              height: sliceHeight + 0.8,
               width,
-              left: (SMALL_SLIDER_TOUCH - width) / 2,
+              left: (TEXT_SLIDER_TOUCH - width) / 2,
               borderTopLeftRadius: first ? width / 2 : 0,
               borderTopRightRadius: first ? width / 2 : 0,
               borderBottomLeftRadius: last ? width / 2 : 0,
@@ -120,7 +148,7 @@ function TextSizeSlider({ value, onChange, top, left, height }: {
       })
       .onUpdate(({ y }) => {
         const current = latest.current;
-        current.onChange(verticalSliderDragValue({
+        current.onChange(textSliderDragValue({
           startValue: drag.current.startValue,
           startY: drag.current.startY,
           currentY: y,
@@ -130,8 +158,8 @@ function TextSizeSlider({ value, onChange, top, left, height }: {
           step: 0.5,
         }));
       }), []);
-  const travel = Math.max(0, height - SMALL_SLIDER_THUMB);
-  const thumbY = verticalSliderThumbTop(height, value, TEXT_SIZE_MIN, TEXT_SIZE_MAX);
+  const travel = Math.max(0, height - TEXT_SLIDER_THUMB);
+  const thumbY = textSliderThumbTop(height, value);
   return (
     <View style={[styles.sizeSlider, { top, left, height }]} accessibilityRole="adjustable" accessibilityLabel="Text size"
       aria-valuemin={TEXT_SIZE_MIN} aria-valuemax={TEXT_SIZE_MAX} aria-valuenow={Math.round(value)}
@@ -152,30 +180,26 @@ function TextSizeSlider({ value, onChange, top, left, height }: {
 
 export function TextEditor({
   item, width, topInset, bottomInset, frame, panel, onPanelChange,
-  onChangeText, onUpdate, onDone,
+  onChangeText, onUpdate, onDone, onDelete, mediaBackdrop,
 }: Props) {
+  const { height: screenHeight } = useWindowDimensions();
   const inputRef = useRef<TextInput>(null);
   const fontScroll = useRef<ScrollView>(null);
   const fontPositions = useRef<Record<string, number>>({});
   const motion = useRef(new Animated.Value(1)).current;
+  const dragX = useRef(new Animated.Value(0)).current;
+  const dragY = useRef(new Animated.Value(0)).current;
+  const dropScale = useRef(new Animated.Value(1)).current;
+  const dragStart = useRef({ x: 0, y: 0 });
+  const overTrashRef = useRef(false);
+  const [draggingText, setDraggingText] = useState(false);
+  const [overTrash, setOverTrash] = useState(false);
   const [inputHeight, setInputHeight] = useState(0);
   const currentFont = item.font === 'Comic' ? 'Comic Sans' : item.font;
   const backgroundMode = textBackgroundMode(item);
   const value = clampTextSize(TEXT_SIZE_BASE * (item.scale ?? 1));
   const latest = useRef({ value, rotation: item.rotation ?? 0, onUpdate });
   latest.current = { value, rotation: item.rotation ?? 0, onUpdate };
-  const transformGesture = useMemo(() => {
-    let startSize = TEXT_SIZE_BASE;
-    let startRotation = 0;
-    return Gesture.Simultaneous(
-      Gesture.Pinch().runOnJS(true)
-        .onStart(() => { startSize = latest.current.value; })
-        .onUpdate((event) => latest.current.onUpdate({ scale: clampTextSize(startSize * event.scale) / TEXT_SIZE_BASE })),
-      Gesture.Rotation().runOnJS(true)
-        .onStart(() => { startRotation = latest.current.rotation; })
-        .onUpdate((event) => latest.current.onUpdate({ rotation: startRotation + event.rotation })),
-    );
-  }, []);
   const setSize = (next: number) => {
     if (value !== next) onUpdate({ scale: next / TEXT_SIZE_BASE });
   };
@@ -230,25 +254,117 @@ export function TextEditor({
   // saved position is close to an edge or the text grows while typing.
   const anchorX = clamp(item.x * frameWidth, inputWidth / 2 + 4, frameWidth - inputWidth / 2 - 4);
   const anchorY = clamp(item.y * frameHeight, measuredHeight / 2 + 4, frameHeight - measuredHeight / 2 - 4);
-  const sliderLeft = frame.x + frameWidth - SMALL_SLIDER_TOUCH - SMALL_SLIDER_EDGE_MARGIN;
-  // TikTok keeps the size slider short: the upper part of the picture's right side.
-  const sliderTop = frame.y + SMALL_SLIDER_EDGE_MARGIN;
-  const sliderAvailable = Math.max(0, frameHeight - SMALL_SLIDER_EDGE_MARGIN * 2);
-  const sliderHeight = Math.min(sliderAvailable, Math.max(160, frameHeight * 0.42));
+  const sliderLeft = frame.x + frameWidth - TEXT_SLIDER_TOUCH - TEXT_SLIDER_EDGE_MARGIN;
+  // The TikTok size slider sits on the upper right side of the picture.
+  const sliderTop = frame.y + TEXT_SLIDER_TOP_GAP;
+  const sliderAvailable = Math.max(0, frameHeight - TEXT_SLIDER_TOP_GAP * 2);
+  const sliderHeight = Math.min(sliderAvailable, Math.max(200, frameHeight * 0.52));
+  const activeRowHeight = panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT;
+  const trashTop = Math.max(frame.y + 12, screenHeight - bottomInset - activeRowHeight - TRASH_CIRCLE_SIZE - 18);
+  const trashCenterX = width / 2;
+  const trashCenterY = trashTop + TRASH_CIRCLE_SIZE / 2;
+  const dragState = useRef({
+    anchorX, anchorY, frameWidth, frameHeight, inputWidth, measuredHeight,
+    trashCenterX, trashCenterY, onUpdate, onDelete,
+  });
+  dragState.current = {
+    anchorX, anchorY, frameWidth, frameHeight, inputWidth, measuredHeight,
+    trashCenterX, trashCenterY, onUpdate, onDelete,
+  };
+  const transformGesture = useMemo(() => {
+    let startSize = TEXT_SIZE_BASE;
+    let startRotation = 0;
+    return Gesture.Simultaneous(
+      Gesture.Pinch().runOnJS(true)
+        .onStart(() => { startSize = latest.current.value; })
+        .onUpdate((event) => latest.current.onUpdate({ scale: clampTextSize(startSize * event.scale) / TEXT_SIZE_BASE })),
+      Gesture.Rotation().runOnJS(true)
+        .onStart(() => { startRotation = latest.current.rotation; })
+        .onUpdate((event) => latest.current.onUpdate({ rotation: startRotation + event.rotation })),
+      Gesture.Pan()
+        .minDistance(4)
+        .maxPointers(1)
+        .runOnJS(true)
+        .shouldCancelWhenOutside(false)
+        .onStart(() => {
+          const current = dragState.current;
+          dragStart.current = { x: current.anchorX, y: current.anchorY };
+          dragX.setValue(0);
+          dragY.setValue(0);
+          dropScale.setValue(1);
+          overTrashRef.current = false;
+          setOverTrash(false);
+          setDraggingText(true);
+        })
+        .onUpdate((event) => {
+          dragX.setValue(event.translationX);
+          dragY.setValue(event.translationY);
+          const current = dragState.current;
+          const over = Math.hypot(event.absoluteX - current.trashCenterX, event.absoluteY - current.trashCenterY) <= TRASH_HIT_RADIUS;
+          if (over !== overTrashRef.current) {
+            overTrashRef.current = over;
+            setOverTrash(over);
+            Animated.spring(dropScale, { toValue: over ? 0.5 : 1, useNativeDriver: true, speed: 24, bounciness: 0 }).start();
+          }
+        })
+        .onEnd((event, success) => {
+          if (!success) return;
+          const current = dragState.current;
+          const over = Math.hypot(event.absoluteX - current.trashCenterX, event.absoluteY - current.trashCenterY) <= TRASH_HIT_RADIUS;
+          if (over) {
+            current.onDelete();
+            return;
+          }
+          const minX = current.inputWidth / 2 + 4;
+          const maxX = Math.max(minX, current.frameWidth - current.inputWidth / 2 - 4);
+          const minY = current.measuredHeight / 2 + 4;
+          const maxY = Math.max(minY, current.frameHeight - current.measuredHeight / 2 - 4);
+          const nextX = clamp(dragStart.current.x + event.translationX, minX, maxX);
+          const nextY = clamp(dragStart.current.y + event.translationY, minY, maxY);
+          current.onUpdate({ x: nextX / current.frameWidth, y: nextY / current.frameHeight });
+          setDraggingText(false);
+          overTrashRef.current = false;
+          setOverTrash(false);
+          dropScale.setValue(1);
+          requestAnimationFrame(() => {
+            dragX.setValue(0);
+            dragY.setValue(0);
+          });
+        })
+        .onFinalize((_event, success) => {
+          if (success) return;
+          setDraggingText(false);
+          overTrashRef.current = false;
+          setOverTrash(false);
+          dropScale.setValue(1);
+          dragX.setValue(0);
+          dragY.setValue(0);
+        }),
+    );
+  }, [dragX, dragY, dropScale]);
   const bounce = item.animation === 'Bounce' ? motion.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) : 0;
   const animatedStyle = {
     opacity: item.animation === 'Fade' ? motion : item.animation === 'Glow' ? motion.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] }) : 1,
     transform: [
       { translateX: '-50%' as const },
       { translateY: '-50%' as const },
+      { translateX: dragX },
+      { translateY: dragY },
       { translateY: bounce },
+      { scale: dropScale },
       { rotate: `${item.rotation ?? 0}rad` },
     ],
   };
 
   return (
     <View pointerEvents="box-none" style={styles.root}>
-      {/* Full transparent overlay: the picture or video stays fully visible and sharp. */}
+      {/* 100% transparent editor sheet: media sits directly under the controls, with only a light TikTok dim. */}
+      {mediaBackdrop ? (
+        <View pointerEvents="none" style={[styles.mediaBackdrop, { left: frame.x, top: frame.y, width: frameWidth, height: frameHeight }]}>
+          {mediaBackdrop}
+        </View>
+      ) : null}
+      <View pointerEvents="none" style={styles.dim} />
       <View style={[styles.topBar, { height: top, paddingTop: topInset }]}>
         <View style={styles.toolbarIcons}>
           <Pressable accessibilityRole="button" accessibilityLabel="Choose font" onPress={openFont} style={styles.toolbarButton}>
@@ -256,7 +372,7 @@ export function TextEditor({
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Choose text color" accessibilityState={{ selected: panel === 'color' }}
             onPress={toggleColor} style={styles.toolbarButton}>
-            <Rainbow size={24} />
+            <Rainbow size={26} />
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={`Text background ${backgroundMode}`} onPress={cycleBackground} style={styles.toolbarButton}>
             <View style={[styles.background, backgroundMode === 'solid' && styles.backgroundOn]}>
@@ -316,8 +432,18 @@ export function TextEditor({
             </Animated.View>
           </GestureDetector>
         </View>
-        {sliderHeight >= SMALL_SLIDER_THUMB ? <TextSizeSlider value={value} onChange={setSize} top={sliderTop} left={sliderLeft} height={sliderHeight} /> : null}
+        {sliderHeight >= TEXT_SLIDER_THUMB ? <TextSizeSlider value={value} onChange={setSize} top={sliderTop} left={sliderLeft} height={sliderHeight} /> : null}
       </View>
+
+      {draggingText ? (
+        <View pointerEvents="none" testID="text-editor-trash"
+          style={[styles.trashCircle, {
+            left: trashCenterX - TRASH_CIRCLE_SIZE / 2,
+            top: trashTop,
+          }, overTrash && styles.trashCircleHot]}>
+          <Ionicons name="trash-outline" size={28} color="#FFFFFF" />
+        </View>
+      ) : null}
 
       {/* Font row is always shown. Colour circles appear above it only after the rainbow button is tapped. */}
       <View pointerEvents="box-none" style={[styles.rows, {
@@ -370,22 +496,29 @@ const styles = StyleSheet.create({
   background: { width: 22, height: 22, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
   backgroundOn: { backgroundColor: '#FFFFFF' },
   backgroundGlyph: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', includeFontPadding: false },
-  rainbow: { overflow: 'hidden', borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: '#FE2C55' },
+  rainbow: { overflow: 'hidden', borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: '#FE2C55',
+    shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 3 },
   sparkle: { position: 'absolute', top: 7, right: 4 },
   done: { minHeight: 44, paddingLeft: 8, alignItems: 'center', justifyContent: 'center' },
   doneLabel: { color: '#FFFFFF', fontWeight: '700', fontSize: 17 },
+  mediaBackdrop: { position: 'absolute', overflow: 'hidden', backgroundColor: 'transparent' },
+  dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.16)' },
   stage: { ...StyleSheet.absoluteFillObject },
   frameBox: { position: 'absolute' },
   inputAnchor: { position: 'absolute', alignItems: 'center' },
   input: { color: '#FFFFFF', minWidth: 48, minHeight: 34, padding: 0, textAlign: 'center', includeFontPadding: false,
     ...(Platform.OS === 'web' ? ({ caretColor: CARET } as TextStyle) : {}) },
-  sizeSlider: { position: 'absolute', width: SMALL_SLIDER_TOUCH },
+  sizeSlider: { position: 'absolute', width: TEXT_SLIDER_TOUCH },
   sizeTouchArea: { flex: 1 },
-  taperTrack: { position: 'absolute', left: 0, width: SMALL_SLIDER_TOUCH },
-  taperSegment: { position: 'absolute', backgroundColor: 'rgba(255,255,255,0.42)' },
-  thumb: { position: 'absolute', left: (SMALL_SLIDER_TOUCH - SMALL_SLIDER_THUMB) / 2, width: SMALL_SLIDER_THUMB,
-    height: SMALL_SLIDER_THUMB, borderRadius: SMALL_SLIDER_THUMB / 2, backgroundColor: '#FFFFFF',
-    shadowColor: '#000000', shadowOpacity: 0.3, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 4 },
+  taperTrack: { position: 'absolute', left: 0, width: TEXT_SLIDER_TOUCH, opacity: 0.42 },
+  taperSlice: { position: 'absolute', backgroundColor: '#FFFFFF' },
+  thumb: { position: 'absolute', left: (TEXT_SLIDER_TOUCH - TEXT_SLIDER_THUMB) / 2, width: TEXT_SLIDER_THUMB,
+    height: TEXT_SLIDER_THUMB, borderRadius: TEXT_SLIDER_THUMB / 2, backgroundColor: '#FFFFFF',
+    shadowColor: '#000000', shadowOpacity: 0.38, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 5 },
+  trashCircle: { position: 'absolute', width: TRASH_CIRCLE_SIZE, height: TRASH_CIRCLE_SIZE, borderRadius: TRASH_CIRCLE_SIZE / 2,
+    backgroundColor: 'rgba(58,58,60,0.92)', alignItems: 'center', justifyContent: 'center', zIndex: 30,
+    shadowColor: '#000000', shadowOpacity: 0.3, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 8 },
+  trashCircleHot: { backgroundColor: '#FF2D55', transform: [{ scale: 1.12 }] },
   rows: { position: 'absolute', left: 0, right: 0 },
   styleRow: { height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: 'transparent' },
   row: { alignItems: 'center', gap: 10, paddingHorizontal: 12 },

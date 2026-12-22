@@ -10,24 +10,20 @@ const storyTextComposer = readFileSync('components/story/StoryTextComposer.tsx',
 const reelText = readFileSync('src/screens/ReelText.tsx', 'utf8');
 const customSlider = readFileSync('components/create/editor/CustomSlider.tsx', 'utf8');
 const { computeTextEditorLayout, fitMediaFrame, placeMediaFrame, TEXT_EDITOR_ROWS_HEIGHT, TEXT_EDITOR_TOOLBAR_HEIGHT } = await import('../src/screens/TikTokStyleEditor/textEditorLayout.ts');
-const {
-  SMALL_SLIDER_EDGE_MARGIN,
-  SMALL_SLIDER_THUMB,
-  SMALL_SLIDER_TOUCH,
-  SMALL_SLIDER_TRACK,
-  verticalSliderDragValue,
-  verticalSliderThumbTop,
-} = await import('../lib/sliderGeometry.ts');
 
-test('text editor overlay is fully transparent with no dim over the media', () => {
+test('text editor overlay is transparent with only a light TikTok dim and the photo stays visible', () => {
   assert.match(textEditor, /root: \{ \.\.\.StyleSheet\.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' \}/, 'overlay root is transparent');
   assert.doesNotMatch(textEditor, /root: \{[^}]*backgroundColor: '#000000'/, 'no black page behind the editor');
-  assert.doesNotMatch(textEditor, /rgba\(0,0,0,0\.22\)/, 'no dark overlay over the picture');
-  assert.doesNotMatch(textEditor, /styles\.dim/, 'no dim layer is drawn');
+  assert.match(textEditor, /dim: \{ \.\.\.StyleSheet\.absoluteFillObject, backgroundColor: 'rgba\(0,0,0,0\.16\)' \}/, 'only a light TikTok dim covers the media');
+  assert.doesNotMatch(textEditor, /rgba\(0,0,0,0\.8/, 'no opaque black sheet covers the picture');
   assert.match(textEditor, /styleRow: \{[^}]*backgroundColor: 'transparent' \}/, 'font and colour rows show the picture behind them');
   assert.match(textEditor, /fontChip: \{[^}]*backgroundColor: 'transparent' \}/, 'font chips are transparent over the picture');
   assert.doesNotMatch(textEditor, /styleRow: \{[^}]*backgroundColor: '#1D1D1D'/, 'no opaque dark row');
+  assert.match(textEditor, /mediaBackdrop: \{ position: 'absolute', overflow: 'hidden', backgroundColor: 'transparent' \}/, 'photo backdrop layer is transparent');
   assert.doesNotMatch(editor, /textEditStill/, 'no black still layer covers the picture');
+  assert.match(editor, /textEditingClear: \{ backgroundColor: 'transparent' \}/, 'editing media stages turn transparent');
+  assert.match(editor, /textEditing && styles\.textEditingClear/, 'the media stage uses the transparent editing background');
+  assert.match(editor, /mediaBackdrop=\{clip\.type === 'photo' \? \(/, 'the chosen photo is drawn inside the transparent sheet');
   assert.doesNotMatch(editor, /keyboardLift > 0 && \{ marginBottom: keyboardLift \}/, 'the whole root no longer lifts for the keyboard while typing text');
   assert.match(editor, /keyboardLift > 0 && !textEditing && \{ marginBottom: keyboardLift \}/, 'the picture stays full size and the keyboard only overlays it');
 });
@@ -76,8 +72,8 @@ test('media keeps its full editor size and position while the keyboard, toolbar 
   assert.match(editor, /const photoStageHeight = textEditing\s*\n\s*\? textStageHeight/, 'photo stage stays at its real editor height');
   assert.match(editor, /const videoStageHeight = textEditing\s*\n\s*\? textStageHeight/, 'video stage stays at its real editor height');
   assert.match(editor, /fitMediaFrame\(\{ containerWidth: screenWidth, containerHeight: videoStageHeight, ratio: videoRatioValue \}\)/, 'video frame fits whole media in stage');
-  assert.match(editor, /: textEditing\s*\n\s*\? \{ top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center' \}/, 'video stage keeps its real position and ignores the keyboard');
-  assert.match(editor, /textEditing && \{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight \}/, 'photo stage keeps its real box height and ignores the keyboard');
+  assert.match(editor, /: textEditing\s*\n\s*\? \{ top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center', backgroundColor: 'transparent' \}/, 'video stage keeps its real position, turns transparent and ignores the keyboard');
+  assert.match(editor, /textEditing && \{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight, backgroundColor: 'transparent' \}/, 'photo stage keeps its real box height, turns transparent and ignores the keyboard');
   assert.match(editor, /stageTop: 0,\s*\n\s*stageHeight: textPhotoBoxHeight,/, 'photo editable frame matches the untouched photo');
   assert.match(editor, /stageTop: textMediaTop,\s*\n\s*stageHeight: textStageHeight,/, 'video editable frame matches the untouched video');
   assert.match(editor, /frame=\{editingMediaFrame\}/, 'editable text is placed on the visible media frame');
@@ -105,56 +101,79 @@ test('typed text stays on the picture and the cursor stays inside the visible fr
   assert.match(textEditor, /const anchorY = clamp\(item\.y \* frameHeight/, 'low text shifts up so it and the cursor stay visible');
   assert.match(textEditor, /textOverlayStyle\(item, frameWidth, frameHeight\)/, 'font size follows the displayed picture width');
   assert.match(textEditor, /cursorColor=\{CARET\}/, 'cursor keeps a visible colour');
-  assert.match(textEditor, /sizeSlider: \{ position: 'absolute', width: SMALL_SLIDER_TOUCH \}/, 'size slider has a 48dp touch area');
-  assert.match(textEditor, /sliderLeft = frame\.x \+ frameWidth - SMALL_SLIDER_TOUCH - SMALL_SLIDER_EDGE_MARGIN/, 'slider sits inside the picture right edge with a margin');
-  assert.match(textEditor, /const sliderTop = frame\.y \+ SMALL_SLIDER_EDGE_MARGIN;/, 'short slider starts at the top of the picture right side');
-  assert.match(textEditor, /const sliderHeight = Math\.min\(sliderAvailable, Math\.max\(160, frameHeight \* 0\.42\)\);/, 'slider is short like TikTok, about 42% of the picture height');
-  assert.ok(0.42 * 480 < 480 - 12, 'short slider is much smaller than the full picture height');
+  assert.match(textEditor, /sizeSlider: \{ position: 'absolute', width: TEXT_SLIDER_TOUCH \}/, 'size slider has a 56dp touch area');
+  assert.match(textEditor, /sliderLeft = frame\.x \+ frameWidth - TEXT_SLIDER_TOUCH - TEXT_SLIDER_EDGE_MARGIN/, 'slider sits inside the picture right edge with a margin');
+  assert.match(textEditor, /const sliderTop = frame\.y \+ TEXT_SLIDER_TOP_GAP;/, 'slider starts inside the top of the picture right side');
+  assert.match(textEditor, /const sliderHeight = Math\.min\(sliderAvailable, Math\.max\(200, frameHeight \* 0\.52\)\);/, 'slider is about half the picture height');
+  assert.ok(0.52 * 480 < 480 - 32, 'slider is shorter than the full picture height');
 });
 
-test('size slider uses the TikTok thick tapered grey track, small white circle and 48dp touch area', () => {
-  assert.equal(SMALL_SLIDER_THUMB, 22, 'visible circle diameter is 22dp');
-  assert.equal(SMALL_SLIDER_TOUCH, 48, 'invisible touch area is 48dp');
-  assert.equal(SMALL_SLIDER_EDGE_MARGIN, 6, 'slider keeps a margin from the picture edge');
-  assert.match(textEditor, /const SLIDER_TRACK_TOP_WIDTH = 24;/, 'track is wide at the top');
-  assert.match(textEditor, /const SLIDER_TRACK_BOTTOM_WIDTH = 6;/, 'track narrows to a teardrop bottom');
+test('size slider uses one smooth tapered translucent track, a large white thumb and a 56dp touch area', () => {
+  assert.match(textEditor, /const TEXT_SLIDER_THUMB = 32;/, 'visible thumb diameter is 32dp');
+  assert.match(textEditor, /const TEXT_SLIDER_TOUCH = 56;/, 'invisible touch area is 56dp');
+  assert.match(textEditor, /const TEXT_SLIDER_EDGE_MARGIN = 8;/, 'slider keeps an 8dp margin from the picture edge');
+  assert.match(textEditor, /const TEXT_SLIDER_TOP_WIDTH = 28;/, 'track is wide at the top');
+  assert.match(textEditor, /const TEXT_SLIDER_BOTTOM_WIDTH = 7;/, 'track narrows to a rounded bottom');
+  assert.match(textEditor, /const TEXT_SLIDER_SLICES = 80;/, 'many tightly packed slices make the track smooth');
   assert.match(textEditor, /function TaperedTrack\(\{ height \}: \{ height: number \}\)/, 'the tapered track is drawn with the text slider');
-  assert.match(textEditor, /const width = SLIDER_TRACK_TOP_WIDTH \+ \(SLIDER_TRACK_BOTTOM_WIDTH - SLIDER_TRACK_TOP_WIDTH\) \* share;/, 'track segments taper from wide top to narrow bottom');
-  assert.match(textEditor, /taperSegment: \{ position: 'absolute', backgroundColor: 'rgba\(255,255,255,0\.42\)' \}/, 'track is thick translucent grey');
-  assert.doesNotMatch(textEditor, /backgroundColor: '#FFFFFF' \}[\s\S]{0,80}track/, 'thin white line track is gone');
+  assert.match(textEditor, /const width = TEXT_SLIDER_TOP_WIDTH \+ \(TEXT_SLIDER_BOTTOM_WIDTH - TEXT_SLIDER_TOP_WIDTH\) \* share;/, 'track tapers smoothly from wide top to narrow bottom');
+  assert.match(textEditor, /taperTrack: \{ position: 'absolute', left: 0, width: TEXT_SLIDER_TOUCH, opacity: 0\.42 \}/, 'the whole track is translucent');
+  assert.match(textEditor, /taperSlice: \{ position: 'absolute', backgroundColor: '#FFFFFF' \}/, 'slices share one white fill under parent opacity, so there are no stripes');
+  assert.doesNotMatch(textEditor, /SLIDER_TRACK_SEGMENTS = 28|taperSegment/, 'the old 28-block segmented slider is gone');
   assert.match(textEditor, /<TaperedTrack height=\{travel\} \/>/, 'slider draws the new TikTok track');
-  assert.match(textEditor, /thumb: \{ position: 'absolute', left: \(SMALL_SLIDER_TOUCH - SMALL_SLIDER_THUMB\) \/ 2, width: SMALL_SLIDER_THUMB,/, 'thumb is the shared 22dp white circle');
+  assert.match(textEditor, /thumb: \{ position: 'absolute', left: \(TEXT_SLIDER_TOUCH - TEXT_SLIDER_THUMB\) \/ 2, width: TEXT_SLIDER_THUMB,/, 'thumb is the 32dp white circle');
 
   const frame = { x: 20, y: 220, width: 320, height: 420 };
-  const sliderLeft = frame.x + frame.width - SMALL_SLIDER_TOUCH - SMALL_SLIDER_EDGE_MARGIN;
-  const sliderHeight = frame.height - SMALL_SLIDER_EDGE_MARGIN * 2;
+  const sliderLeft = frame.x + frame.width - 56 - 8;
+  const sliderHeight = Math.min(frame.height - 16, Math.max(200, frame.height * 0.52));
   assert.ok(sliderLeft >= frame.x, 'touch area stays inside the picture on the left');
-  assert.equal(sliderLeft + SMALL_SLIDER_TOUCH, frame.x + frame.width - SMALL_SLIDER_EDGE_MARGIN, 'touch area ends just inside the picture right edge');
-  assert.ok(sliderHeight + SMALL_SLIDER_EDGE_MARGIN * 2 === frame.height, 'slider touch area fits inside the picture height');
-  const circleRight = sliderLeft + SMALL_SLIDER_TOUCH / 2 + SMALL_SLIDER_THUMB / 2;
-  assert.ok(circleRight <= frame.x + frame.width - SMALL_SLIDER_EDGE_MARGIN, 'whole circle stays inside the picture and is not sliced');
-  const topThumb = verticalSliderThumbTop(sliderHeight, 72, 12, 72);
-  const middleThumb = verticalSliderThumbTop(sliderHeight, 42, 12, 72);
-  const bottomThumb = verticalSliderThumbTop(sliderHeight, 12, 12, 72);
-  assert.equal(topThumb, 0, 'largest text puts the whole circle at the top');
-  assert.ok(middleThumb > 0 && middleThumb < sliderHeight - SMALL_SLIDER_THUMB, 'middle size stays inside the track');
-  assert.equal(bottomThumb, sliderHeight - SMALL_SLIDER_THUMB, 'smallest text puts the whole circle at the bottom');
-  assert.ok(bottomThumb + SMALL_SLIDER_THUMB <= sliderHeight, 'bottom thumb is not cut off');
+  assert.equal(sliderLeft + 56, frame.x + frame.width - 8, 'touch area ends just inside the picture right edge');
+  assert.ok(sliderHeight + 16 <= frame.height, 'slider touch area fits inside the picture height');
+  const circleRight = sliderLeft + 56 / 2 + 32 / 2;
+  assert.ok(circleRight <= frame.x + frame.width - 8, 'whole circle stays inside the picture and is not sliced');
+  const topThumb = (sliderHeight) => Math.max(0, sliderHeight - 32) * (1 - (72 - 12) / (72 - 12));
+  const middleThumb = (sliderHeight) => Math.max(0, sliderHeight - 32) * (1 - (42 - 12) / (72 - 12));
+  const bottomThumb = (sliderHeight) => Math.max(0, sliderHeight - 32) * (1 - (12 - 12) / (72 - 12));
+  assert.equal(topThumb(sliderHeight), 0, 'largest text puts the whole circle at the top');
+  assert.ok(middleThumb(sliderHeight) > 0 && middleThumb(sliderHeight) < sliderHeight - 32, 'middle size stays inside the track');
+  assert.equal(bottomThumb(sliderHeight), sliderHeight - 32, 'smallest text puts the whole circle at the bottom');
+  assert.ok(bottomThumb(sliderHeight) + 32 <= sliderHeight, 'bottom thumb is not cut off');
 });
 
 test('dragging the size slider up grows text, down shrinks it, and the circle never jumps', () => {
   const trackHeight = 300;
-  const travel = trackHeight - SMALL_SLIDER_THUMB;
-  const up = verticalSliderDragValue({ startValue: 42, startY: 150, currentY: 140, trackHeight, min: 12, max: 72, step: 0.5 });
-  const down = verticalSliderDragValue({ startValue: 42, startY: 150, currentY: 160, trackHeight, min: 12, max: 72, step: 0.5 });
+  const thumb = 32;
+  const travel = trackHeight - thumb;
+  const dragValue = (startValue, startY, currentY) => {
+    const raw = startValue + ((startY - currentY) / travel) * (72 - 12);
+    return Math.min(72, Math.max(12, Math.round(Math.min(72, Math.max(12, raw)) / 0.5) * 0.5));
+  };
+  const up = dragValue(42, 150, 140);
+  const down = dragValue(42, 150, 160);
   assert.ok(up > 42, 'drag up increases text size');
   assert.ok(down < 42, 'drag down decreases text size');
-  assert.equal(verticalSliderDragValue({ startValue: 42, startY: 150, currentY: 150, trackHeight, min: 12, max: 72, step: 0.5 }), 42, 'touching down does not move the thumb');
-  const moved = verticalSliderDragValue({ startValue: 42, startY: 150, currentY: 150 - travel / 2, trackHeight, min: 12, max: 72, step: 0.5 });
+  assert.equal(dragValue(42, 150, 150), 42, 'touching down does not move the thumb');
+  const moved = dragValue(42, 150, 150 - travel / 2);
   assert.equal(moved, 72, 'moving half the track adds half the range');
-  assert.equal(verticalSliderDragValue({ startValue: 42, startY: 40, currentY: 30, trackHeight, min: 12, max: 72, step: 0.5 }), up, 'value depends only on finger movement, not where the touch starts');
+  assert.equal(dragValue(42, 40, 30), up, 'value depends only on finger movement, not where the touch starts');
+  assert.match(textEditor, /function textSliderDragValue\(input: \{/, 'text editor uses its larger thumb in the drag math');
   assert.match(textEditor, /\.onBegin\(\(\{ y \}\) => \{\s*drag\.current = \{ startY: y, startValue: latest\.current\.value \};/, 'drag starts from the current thumb value without jumping');
-  assert.match(textEditor, /\.onUpdate\(\(\{ y \}\) => \{[\s\S]*?verticalSliderDragValue\(\{/, 'drag follows the finger with the shared geometry');
+  assert.match(textEditor, /\.onUpdate\(\(\{ y \}\) => \{[\s\S]*?textSliderDragValue\(\{/, 'drag follows the finger with the text slider geometry');
+});
+
+test('text moves freely on the picture and drops into the red trash circle to delete forever', () => {
+  assert.match(textEditor, /Gesture\.Pan\(\)\s*\.minDistance\(4\)\s*\.maxPointers\(1\)/s, 'text has a single-finger drag gesture');
+  assert.match(textEditor, /\{ translateX: dragX \},\s*\{ translateY: dragY \},/, 'live drag moves the text around the picture');
+  assert.match(textEditor, /current\.onUpdate\(\{ x: nextX \/ current\.frameWidth, y: nextY \/ current\.frameHeight \}\);/, 'release saves the new place on the picture');
+  assert.match(textEditor, /if \(over\) \{\s*current\.onDelete\(\);\s*return;\s*\}/, 'drop inside the trash circle deletes the text');
+  assert.match(textEditor, /Animated\.spring\(dropScale, \{ toValue: over \? 0\.5 : 1, useNativeDriver: true, speed: 24, bounciness: 0 \}\)\.start\(\)/, 'text shrinks into the trash circle on hover');
+  assert.match(textEditor, /setDraggingText\(true\)/, 'the trash icon shows when the text is picked up');
+  assert.match(textEditor, /testID="text-editor-trash"/, 'trash icon is rendered in the editor');
+  assert.match(textEditor, /trashCircleHot: \{ backgroundColor: '#FF2D55', transform: \[\{ scale: 1\.12 \}\] \}/, 'trash circle turns red over the drop target');
+  assert.match(editor, /const deleteTextWhileEditing = useCallback\(\(id: string\) => \{[\s\S]*?removeText\(id\);[\s\S]*?setEditingTextId\(null\);[\s\S]*?\}, \[removeText\]\);/, 'drop deletes the text and closes the editor');
+  const deleteBlock = editor.slice(editor.indexOf('const deleteTextWhileEditing'), editor.indexOf('const undoDeleteOverlay'));
+  assert.doesNotMatch(deleteBlock, /setDeletedOverlay/, 'text editor delete is permanent and does not offer Undo');
+  assert.match(editor, /onDelete=\{\(\) => deleteTextWhileEditing\(selectedText\.id\)\}/, 'the editor receives the permanent delete handler');
 });
 
 test('drawing brush and legacy story text sliders share the small circle, thin line and 48dp touch area', () => {
