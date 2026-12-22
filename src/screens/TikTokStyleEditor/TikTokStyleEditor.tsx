@@ -1593,6 +1593,20 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setEditingTextId(id);
   }, [addText, editorFontsReady, playhead]);
 
+  const startTextEdit = useCallback((item: TextOverlay) => {
+    if (!editorFontsReady) return;
+    setTextPanel('font');
+    setPanel(null);
+    setLongPressOverlay(null);
+    textEditStart.current = { id: item.id, isNew: false, snapshot: { ...item } };
+    setSelection({ kind: 'text', id: item.id });
+    // Edit in the centre of the picture, like TikTok; Done keeps it there.
+    if (item.x !== 0.5 || item.y !== 0.5 || (item.rotation ?? 0) !== 0) {
+      setOverlayTransform('text', item.id, { x: 0.5, y: 0.5, rotation: 0 });
+    }
+    setEditingTextId(item.id);
+  }, [editorFontsReady, setOverlayTransform]);
+
   const onAddSticker = useCallback(
     (emoji: string, label: string) => {
       const id = addSticker('Emoji', label, emoji);
@@ -3222,28 +3236,17 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             disabled={busy || postPreview}
             unit={{ width: frameWidth, height: frameHeight }}
             onSelect={() => {
+              // A tap without a drag opens the Edit/Delete popup; no delete circle.
               setSelection({ kind, id: item.id });
               bringOverlayToFront(kind, item.id);
-              if (kind === 'text' && !canvasSheetOpen) {
-                setTextPanel('font');
-                textEditStart.current = { id: item.id, isNew: false, snapshot: { ...item } };
-                // Edit in the centre of the picture, like TikTok; Done keeps it there.
-                if (item.x !== 0.5 || item.y !== 0.5 || (item.rotation ?? 0) !== 0) {
-                  setOverlayTransform('text', item.id, { x: 0.5, y: 0.5, rotation: 0 });
-                }
-                setEditingTextId(item.id);
-              }
+              setLongPressOverlay({ kind, id: item.id });
             }}
             onCommit={(next) => setOverlayTransform(kind, item.id, next)}
             onActivate={() => {
               setSelection({ kind, id: item.id });
               bringOverlayToFront(kind, item.id);
             }}
-            onDelete={kind === 'sticker' ? () => deleteOverlay(kind, item.id) : undefined}
-            onDeletePress={kind === 'sticker' ? () => {
-              if (editingTextId === item.id) setEditingTextId(null);
-              deleteOverlay(kind, item.id);
-            } : undefined}
+            onDelete={() => deleteOverlay(kind, item.id)}
             onLongPress={() => {
               setSelection({ kind, id: item.id });
               setLongPressOverlay({ kind, id: item.id });
@@ -4510,6 +4513,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           <View style={styles.overlayMenu}>
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel="Edit overlay"
+              onPress={() => {
+                const target = longPressOverlay;
+                setLongPressOverlay(null);
+                if (target.kind === 'text') {
+                  const text = texts.find((item) => item.id === target.id);
+                  if (text) startTextEdit(text);
+                }
+              }}
+              style={styles.overlayMenuButton}>
+              <Ionicons name="pencil-outline" size={20} color="#111111" />
+              <Text style={styles.overlayMenuEdit}>Edit</Text>
+            </Pressable>
+            <View style={styles.overlayMenuDivider} />
+            <Pressable
+              accessibilityRole="button"
               accessibilityLabel="Delete overlay"
               onPress={() => {
                 const target = longPressOverlay;
@@ -4518,26 +4537,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 deleteOverlay(target.kind, target.id);
               }}
               style={styles.overlayMenuButton}>
+              <Ionicons name="trash-outline" size={20} color="#FF2D55" />
               <Text style={styles.overlayMenuDelete}>Delete</Text>
-            </Pressable>
-            <View style={styles.overlayMenuDivider} />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Cancel"
-              onPress={() => setLongPressOverlay(null)}
-              style={styles.overlayMenuButton}>
-              <Text style={styles.overlayMenuCancel}>Cancel</Text>
             </Pressable>
           </View>
         </View>
       ) : null}
 
-      {/* Trash target, bottom centre, while an overlay is dragged. */}
-      {dragging && selection?.kind === 'sticker' ? (
+      {/* Drag-to-delete: bottom tools dim, then one circle on top of everything. */}
+      {dragging ? <View pointerEvents="none" style={styles.trashScrim} /> : null}
+      {dragging ? (
         <View pointerEvents="none" style={[styles.trashZone, { height: TRASH_ZONE_HEIGHT }]}>
-          <View style={[styles.trashTarget, trashHover && styles.trashTargetActive]}>
-            <Ionicons name="trash-outline" size={22} color={SOLID_WHITE} />
-            <Text style={styles.trashLabel}>{trashHover ? 'Release to delete' : 'Drop to delete'}</Text>
+          <View style={[styles.trashCircle, trashHover && styles.trashCircleActive]}>
+            <Ionicons name="trash-outline" size={28} color={trashHover ? '#FF2D55' : SOLID_WHITE} />
           </View>
         </View>
       ) : null}
@@ -4979,14 +4991,14 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     photoCaptureLayer: { position: 'absolute', left: 0, top: 0 },
     overlayMenuBackdrop: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: inset.bottom + 150, zIndex: 80, elevation: 80 },
     overlayMenu: { minWidth: 190, borderRadius: 16, backgroundColor: '#FFFFFF', paddingVertical: 4, elevation: 16, shadowColor: '#000000', shadowOpacity: 0.3, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
-    overlayMenuButton: { minHeight: 50, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 },
+    overlayMenuButton: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 12, paddingHorizontal: 24 },
+    overlayMenuEdit: { color: '#111111', fontSize: 17, fontWeight: '600' },
     overlayMenuDelete: { color: '#FF2D55', fontSize: 17, fontWeight: '800' },
-    overlayMenuCancel: { color: '#111111', fontSize: 17, fontWeight: '600' },
     overlayMenuDivider: { height: StyleSheet.hairlineWidth, backgroundColor: '#E5E5E5', marginHorizontal: 16 },
-    trashZone: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: inset.bottom + 24 },
-    trashTarget: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 56, paddingHorizontal: 20, borderRadius: radius.pill, backgroundColor: 'rgba(17,24,39,0.9)', borderWidth: 2, borderColor: SOLID_WHITE, elevation: 8 },
-    trashTargetActive: { backgroundColor: colors.danger, borderColor: SOLID_WHITE, transform: [{ scale: 1.18 }] },
-    trashLabel: { color: SOLID_WHITE, fontSize: 14, fontWeight: '700' },
+    trashScrim: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 230, backgroundColor: 'rgba(0,0,0,0.55)', zIndex: 70, elevation: 70 },
+    trashZone: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: inset.bottom + 24, zIndex: 101, elevation: 101 },
+    trashCircle: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#3A3A3C', alignItems: 'center', justifyContent: 'center' },
+    trashCircleActive: { backgroundColor: '#FFFFFF', transform: [{ scale: 1.18 }] },
     undoToastWrap: { position: 'absolute', left: 16, right: 16, bottom: inset.bottom + 132, alignItems: 'center', zIndex: 40, elevation: 40 },
     undoToast: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingLeft: 16, paddingRight: 6, borderRadius: radius.pill, backgroundColor: colors.text, elevation: 12, shadowColor: '#000000', shadowOpacity: 0.25, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } },
     undoToastLabel: { color: colors.background, fontSize: 14, fontWeight: '600' },

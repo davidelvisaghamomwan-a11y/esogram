@@ -70,9 +70,8 @@ assert.match(overlays, /scale: clampOverlayScale\(\(current\.scale \?\? 1\) \* p
 assert.match(overlays, /rotation: \(current\.rotation \?\? 0\) \+ twistDelta,/, 'twist commits added rotation');
 assert.match(overlays, /x: current\.x \+ tx \/ unitWidth,/, 'x commits as a share of the frame width');
 assert.match(overlays, /y: current\.y \+ ty \/ unitHeight,/, 'y commits as a share of the frame height');
-assert.match(overlays, /accessibilityLabel="Delete selected overlay"/, 'selected overlays show a small delete button');
-assert.match(overlays, /onPress=\{\(\) => propsRef\.current\.onDeletePress\?\.\(\)\}/, 'the small delete button removes the selected overlay');
-assert.match(overlays, /const showDeleteX =[\s\S]*?props\.selected && !disabled && !draggingNow/, 'the delete button shows only on a selected, idle overlay');
+assert.ok(!overlays.includes('Delete selected overlay'), 'no delete icon sits on an overlay in the normal editor');
+assert.ok(!editor.includes('onDeletePress='), 'the editor does not draw a small delete X on overlays');
 
 /* One editor for story, reel and photo posts: same shared overlay layer in preview and exports. */
 assert.match(editor, /const CAPTURE_WIDTH = 1080;/, 'video overlay layers are drawn at export width for sharp text');
@@ -100,7 +99,7 @@ assert.match(liveLayers, /overlayDrawOrder\(visibleTexts, visibleStickers\)/, 'l
 assert.match(liveLayers, /<TextOverlayNode item=\{row\.item\} selected=\{isSelected\} frameWidth=\{frameWidth\} \/>/);
 assert.match(liveLayers, /<StickerOverlayNode item=\{row\.item\} selected=\{isSelected\} frameWidth=\{frameWidth\} \/>/);
 assert.ok(!liveLayers.includes('pauseVideo'), 'moving or resizing an overlay never pauses the video');
-for (const prop of ['onSelect', 'onActivate', 'onCommit', 'onDelete', 'onDeletePress', 'onDragChange', 'onTrashHoverChange', 'onGestureChange']) {
+for (const prop of ['onSelect', 'onActivate', 'onCommit', 'onDelete', 'onDragChange', 'onTrashHoverChange', 'onGestureChange']) {
   assert.ok(liveLayers.includes(`${prop}=`), `overlay is wired to ${prop}`);
 }
 assert.match(liveLayers, /setOverlayTransform\(row\.kind, item\.id, next\);[\s\S]*?bringOverlayToFront\(row\.kind, item\.id\);/, 'a finished drag raises the overlay without reordering during the gesture');
@@ -122,10 +121,10 @@ const undo = block(editor, 'const undoDeleteOverlay = useCallback', 'const remov
 assert.match(undo, /restoreOverlay\(deletedOverlay\.kind, deletedOverlay\.item, deletedOverlay\.index\);/, 'Undo puts the overlay back');
 assert.match(undo, /setSelection\(\{ kind: deletedOverlay\.kind, id: deletedOverlay\.item\.id \}\);/, 'Undo selects the restored overlay');
 
-const trash = block(editor, '{/* Trash target, bottom centre', '/** A glass bottom sheet');
-assert.match(trash, /trashHover && styles\.trashTargetActive/, 'the trash target turns active on hover');
-assert.match(trash, /trashHover \? 'Release to delete' : 'Drop to delete'/, 'the trash label changes on hover');
-assert.match(editor, /trashTargetActive: \{[^}]*backgroundColor: colors\.danger[^}]*transform: \[\{ scale: 1\.18 \}\]/, 'the hovered trash target turns red and grows');
+const trash = block(editor, '{/* Drag-to-delete:', '/** A glass bottom sheet');
+assert.match(trash, /trashHover && styles\.trashCircleActive/, 'the delete circle turns active on hover');
+assert.match(trash, /trashHover \? '#FF2D55' : SOLID_WHITE/, 'the trash icon turns red over the circle');
+assert.match(editor, /trashCircleActive: \{[^}]*backgroundColor: '#FFFFFF'[^}]*transform: \[\{ scale: 1\.18 \}\]/, 'the hovered circle turns white and grows');
 assert.match(editor, /\{deletedOverlay && !dragging[\s\S]*?undoDeleteOverlay[\s\S]*?>Undo<\/Text>/, 'an Undo toast appears after delete');
 
 assert.match(editor, /scrollEnabled=\{!photoPinching && !dragging && !overlayGesture && !drawing && !busy && clips\.length > 1\}/, 'photo paging is locked during overlay drag, resize and rotate');

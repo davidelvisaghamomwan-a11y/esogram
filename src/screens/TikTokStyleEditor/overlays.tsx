@@ -33,8 +33,10 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
+import { lightHaptic } from '@/lib/haptics';
 import type { StickerKind, StickerOverlay, TextFont, TextOverlay, TextBackground } from '@/src/types/create';
 import { editorFontStyle, TEXT_SIZE_BASE } from './textEditorConfig';
 
@@ -51,7 +53,6 @@ export const MAX_OVERLAY_SCALE = 4;
 
 const TEXT_BASE_SIZE = TEXT_SIZE_BASE;
 const EMOJI_BASE_SIZE = 48;
-const DELETE_BUTTON_SIZE = 28;
 
 /** A multiplier from the 360 px design frame to the current frame. */
 export function overlayUnit(frameWidth?: number): number {
@@ -378,10 +379,8 @@ export type DraggableOverlayProps = Transform & {
   onActivate?: () => void;
   /** Called once when a drag, pinch or twist ends, with the new committed transform. */
   onCommit: (next: Required<Transform>) => void;
-  /** Called when the overlay is dropped on the trash zone. */
+  /** Called when the overlay is dropped on the trash circle. */
   onDelete?: () => void;
-  /** Called when the small X button on a selected overlay is pressed. */
-  onDeletePress?: () => void;
   /** Called on a long press, so the editor can offer Delete. */
   onLongPress?: () => void;
   onDragChange: (dragging: boolean) => void;
@@ -413,6 +412,9 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
 
   const [layout, setLayout] = useState({ width: 0, height: 0 });
   const [draggingNow, setDraggingNow] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const hoveredRef = useRef(false);
+  const hoverAnim = useSharedValue(0);
 
   const dx = useSharedValue(0);
   const dy = useSharedValue(0);
@@ -454,12 +456,21 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
   }, []);
 
   const setTrashHoverJS = useCallback((over: boolean) => {
+    if (over !== hoveredRef.current) {
+      hoveredRef.current = over;
+      setHovered(over);
+      if (over) lightHaptic();
+    }
     propsRef.current.onTrashHoverChange?.(over);
   }, []);
 
+  useEffect(() => {
+    hoverAnim.value = withTiming(hovered ? 1 : 0, { duration: 140 });
+  }, [hovered, hoverAnim]);
+
   // Runs on the JS thread once the last gesture of a touch has finished.
   const finish = useCallback(
-    (tx: number, ty: number, pinchFactor: number, twistDelta: number, fx: number, fy: number) => {
+    (tx: number, ty: number, pinchFactor: number, twistDelta: number, fx: number, fy: number, cancelled: boolean) => {
       const current = propsRef.current;
       dx.value = 0;
       dy.value = 0;
@@ -467,8 +478,14 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
       twist.value = 0;
       hover.value = false;
       setDraggingNow(false);
+      if (hoveredRef.current) {
+        hoveredRef.current = false;
+        setHovered(false);
+      }
       current.onDragChange(false);
       current.onTrashHoverChange?.(false);
+      // A cancelled drag puts the item back where it started.
+      if (cancelled) return;
 
       const moved = Math.abs(tx) > 0.01 || Math.abs(ty) > 0.01;
       if (moved && current.onDelete && isOverTrash(fx, fy, window.width, window.height)) {
@@ -499,14 +516,14 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
       }
       gestureCount.value += 1;
     };
-    const endGesture = () => {
+    const endGesture = (success: boolean) => {
       'worklet';
       const previous = gestureCount.value;
       gestureCount.value = previous > 0 ? previous - 1 : 0;
       if (previous === 1) {
         if (gestureActiveShared) gestureActiveShared.value = false;
         runOnJS(setGestureActiveJS)(false);
-        runOnJS(finish)(dx.value, dy.value, pinch.value, twist.value, dropX.value, dropY.value);
+        runOnJS(finish)(dx.value, dy.value, pinch.value, twist.value, dropX.value, dropY.value, !success);
       }
     };
 
@@ -542,8 +559,8 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
           runOnJS(setTrashHoverJS)(over);
         }
       })
-      .onFinalize(() => {
-        endGesture();
+      .onFinalize((_event, success) => {
+        endGesture(success);
       });
 
     const pinchGesture = Gesture.Pinch()
@@ -560,8 +577,8 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
         const maxFactor = MAX_OVERLAY_SCALE / baseScale;
         pinch.value = Math.min(maxFactor, Math.max(minFactor, event.scale));
       })
-      .onFinalize(() => {
-        endGesture();
+      .onFinalize((_event, success) => {
+        endGesture(success);
       });
 
     const rotation = Gesture.Rotation()
@@ -576,8 +593,8 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
       .onUpdate((event) => {
         twist.value = event.rotation;
       })
-      .onFinalize(() => {
-        endGesture();
+      .onFinalize((_event, success) => {
+        endGesture(success);
       });
 
     const tap = Gesture.Tap()
@@ -621,6 +638,7 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
     dropX,
     dropY,
     hover,
+    hoverAnim,
     gestureCount,
     panStarted,
     multiTouch,
@@ -646,23 +664,11 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
       { translateY: '-50%' },
       { translateX: dx.value },
       { translateY: dy.value },
-      { scale: pinch.value },
+      // Over the delete circle the item shrinks toward its centre (under the finger).
+      { scale: pinch.value * (1 - 0.55 * hoverAnim.value) },
       { rotate: `${baseRotation + twist.value}rad` },
     ],
   }));
-
-  const anchorLeft = props.x * frameWidth;
-  const anchorTop = props.y * frameHeight;
-  const deleteLeft = Math.min(
-    frameWidth - DELETE_BUTTON_SIZE - 2,
-    Math.max(2, anchorLeft + layout.width / 2 - DELETE_BUTTON_SIZE / 2)
-  );
-  const deleteTop = Math.min(
-    frameHeight - DELETE_BUTTON_SIZE - 2,
-    Math.max(2, anchorTop - layout.height / 2 - DELETE_BUTTON_SIZE / 2)
-  );
-  const showDeleteX =
-    props.selected && !disabled && !draggingNow && layout.width > 0 && Boolean(props.onDeletePress);
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
@@ -690,16 +696,6 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
           {props.children}
         </Animated.View>
       </GestureDetector>
-      {showDeleteX ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Delete selected overlay"
-          hitSlop={12}
-          onPress={() => propsRef.current.onDeletePress?.()}
-          style={[styles.deleteButton, { left: deleteLeft, top: deleteTop }]}>
-          <Text style={styles.deleteGlyph}>×</Text>
-        </Pressable>
-      ) : null}
     </View>
   );
 }
@@ -709,22 +705,4 @@ const styles = StyleSheet.create({
   textAnimated: { alignItems: 'center' },
   sticker: { alignItems: 'center', justifyContent: 'center' },
   selected: { borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 8 },
-  deleteButton: {
-    position: 'absolute',
-    width: DELETE_BUTTON_SIZE,
-    height: DELETE_BUTTON_SIZE,
-    borderRadius: DELETE_BUTTON_SIZE / 2,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.25)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 10,
-    elevation: 10,
-    shadowColor: '#000000',
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
-  },
-  deleteGlyph: { color: '#111111', fontSize: 20, fontWeight: '900', lineHeight: 22, marginTop: -1 },
 });
