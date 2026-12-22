@@ -15,6 +15,15 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import type { EditorClip } from '@/src/types/create';
+import {
+  dragPicture,
+  editorTransformToPicture,
+  fitPicture,
+  pinchPicture,
+  pictureToEditorTransform,
+  togglePictureZoom,
+  type CropPicture,
+} from './cropGestures';
 
 const MIN_FRAME = 80;
 /** Invisible grab area (dp) around each corner bracket and edge tick. */
@@ -56,6 +65,15 @@ function touchDistance(touches: readonly NativeTouchEvent[]): number {
   const dx = touches[0].pageX - touches[1].pageX;
   const dy = touches[0].pageY - touches[1].pageY;
   return Math.hypot(dx, dy);
+}
+
+/** Midpoint between two fingers, relative to the crop stage view. */
+function touchMidpoint(touches: readonly NativeTouchEvent[]): { x: number; y: number } {
+  if (touches.length < 2) return { x: 0, y: 0 };
+  return {
+    x: (touches[0].locationX + touches[1].locationX) / 2,
+    y: (touches[0].locationY + touches[1].locationY) / 2,
+  };
 }
 
 /** Ratio icon drawn with views: Original, Freeform, 3:4, 9:16, 1:1. */
@@ -185,16 +203,10 @@ export function EditorPhotoCrop({
     const startFrame = computeFrame(ratio, imageRect, transform.aspect);
     setFrame(startFrame);
     frameRef.current = startFrame;
-    // Saved values use the editor's cover-fit frame model. Convert the zoom
-    // back to this stage so the frame shows the same source area as saved.
-    const imageScale = Math.max(imageRect.w / sourceW, imageRect.h / sourceH);
-    const frameScale = Math.max(startFrame.w / sourceW, startFrame.h / sourceH);
-    const startScale = clamp((transform.scale ?? 1) * frameScale / Math.max(0.0001, imageScale), 0.2, 12);
-    const dxC = startFrame.x + startFrame.w / 2 - (imageRect.x + imageRect.w / 2);
-    const dyC = startFrame.y + startFrame.h / 2 - (imageRect.y + imageRect.h / 2);
-    const startTx = dxC + (transform.x ?? 0) * startFrame.w;
-    const startTy = dyC + (transform.y ?? 0) * startFrame.h;
-    setTransformNow({ tx: startTx, ty: startTy, scale: startScale });
+    // Saved values use the editor's cover-fit frame model, the same model as
+    // this page, so the saved picture position and zoom reopen exactly.
+    const start = editorTransformToPicture(imageRect, startFrame, transform);
+    setTransformNow({ tx: start.tx, ty: start.ty, scale: start.scale });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageRect.w, imageRect.h]);
 
@@ -214,8 +226,46 @@ export function EditorPhotoCrop({
     setFrame(next);
   }, [imageRect]);
 
-  /* Picture gestures: free drag (visible outside frame), pinch zoom; spring back on release. */
-  const gestureRef = useRef({ mode: 'none' as 'none' | 'pan' | 'pinch', startTx: 0, startTy: 0, startScale: 1, startDistance: 0 });
+  /* Picture gestures: drag with one finger, pinch with two; spring back on release. */
+  const gestureRef = useRef({
+    mode: 'none' as 'none' | 'pan' | 'pinch',
+    start: { tx: 0, ty: 0, scale: 1 } as CropPicture,
+    startDistance: 0,
+    startMid: { x: 0, y: 0 },
+    baseDx: 0,
+    baseDy: 0,
+    moved: false,
+  });
+  const lastTapRef = useRef(0);
+
+  const animatePicture = useCallback((target: CropPicture) => {
+    if (Math.abs(target.tx - current.current.tx) > 0.1 || Math.abs(target.ty - current.current.ty) > 0.1 || Math.abs(target.scale - current.current.scale) > 0.005) {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    current.current = target;
+    Animated.parallel([
+      Animated.spring(tx, { toValue: target.tx, useNativeDriver: true, damping: 18, stiffness: 220 }),
+      Animated.spring(ty, { toValue: target.ty, useNativeDriver: true, damping: 18, stiffness: 220 }),
+      Animated.spring(sc, { toValue: target.scale, useNativeDriver: true, damping: 18, stiffness: 220 }),
+    ]).start();
+  }, [sc, tx, ty]);
+
+  const resetPicture = useCallback(() => {
+    const img = imageRectRef.current;
+    const f = frameRef.current;
+    if (!img.w || !img.h || !f.w || !f.h) return;
+    haptic();
+    animatePicture(fitPicture(img, f));
+  }, [animatePicture]);
+
+  const toggleDoubleTap = useCallback(() => {
+    const img = imageRectRef.current;
+    const f = frameRef.current;
+    if (!img.w || !img.h || !f.w || !f.h) return;
+    haptic();
+    animatePicture(togglePictureZoom(img, f, current.current));
+  }, [animatePicture]);
+
   const picturePan = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
@@ -223,37 +273,101 @@ export function EditorPhotoCrop({
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (event) => {
         const touches = event.nativeEvent.touches;
+        const start = { ...current.current };
         if (touches.length >= 2) {
-          gestureRef.current = { mode: 'pinch', startTx: current.current.tx, startTy: current.current.ty, startScale: current.current.scale, startDistance: touchDistance(touches) };
+          gestureRef.current = {
+            mode: 'pinch',
+            start,
+            startDistance: touchDistance(touches),
+            startMid: touchMidpoint(touches),
+            baseDx: 0,
+            baseDy: 0,
+            moved: false,
+          };
         } else {
-          gestureRef.current = { mode: 'pan', startTx: current.current.tx, startTy: current.current.ty, startScale: current.current.scale, startDistance: 0 };
+          gestureRef.current = {
+            mode: 'pan',
+            start,
+            startDistance: 0,
+            startMid: { x: 0, y: 0 },
+            baseDx: 0,
+            baseDy: 0,
+            moved: false,
+          };
         }
       },
       onPanResponderMove: (event, gesture) => {
         const touches = event.nativeEvent.touches;
+        const img = imageRectRef.current;
+        const f = frameRef.current;
+        if (!img.w || !img.h || !f.w || !f.h) return;
         if (touches.length >= 2) {
-          if (gestureRef.current.mode !== 'pinch' || !gestureRef.current.startDistance) {
-            gestureRef.current = { mode: 'pinch', startTx: current.current.tx, startTy: current.current.ty, startScale: current.current.scale, startDistance: touchDistance(touches) };
+          if (gestureRef.current.mode !== 'pinch' || gestureRef.current.startDistance <= 0) {
+            gestureRef.current = {
+              mode: 'pinch',
+              start: { ...current.current },
+              startDistance: touchDistance(touches),
+              startMid: touchMidpoint(touches),
+              baseDx: gesture.dx,
+              baseDy: gesture.dy,
+              moved: true,
+            };
             return;
           }
-          const distance = touchDistance(touches);
-          const next = clamp(gestureRef.current.startScale * (distance / gestureRef.current.startDistance), 0.6, 6);
-          current.current = { ...current.current, scale: next };
-          sc.setValue(next);
+          // Pinch centre stays under the two fingers; the picture never shrinks
+          // below cover, so no gap opens inside the frame.
+          const next = pinchPicture({
+            img,
+            frame: f,
+            start: gestureRef.current.start,
+            startMid: gestureRef.current.startMid,
+            currentMid: touchMidpoint(touches),
+            startDistance: gestureRef.current.startDistance,
+            distance: touchDistance(touches),
+          });
+          current.current = next;
+          tx.setValue(next.tx);
+          ty.setValue(next.ty);
+          sc.setValue(next.scale);
+          gestureRef.current.moved = true;
           return;
         }
         if (gestureRef.current.mode !== 'pan') {
-          gestureRef.current = { mode: 'pan', startTx: current.current.tx, startTy: current.current.ty, startScale: current.current.scale, startDistance: 0 };
+          gestureRef.current = {
+            mode: 'pan',
+            start: { ...current.current },
+            startDistance: 0,
+            startMid: { x: 0, y: 0 },
+            baseDx: gesture.dx,
+            baseDy: gesture.dy,
+            moved: true,
+          };
           return;
         }
-        const nextTx = gestureRef.current.startTx + gesture.dx;
-        const nextTy = gestureRef.current.startTy + gesture.dy;
-        current.current = { ...current.current, tx: nextTx, ty: nextTy };
-        tx.setValue(nextTx);
-        ty.setValue(nextTy);
+        const dx = gesture.dx - gestureRef.current.baseDx;
+        const dy = gesture.dy - gestureRef.current.baseDy;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) gestureRef.current.moved = true;
+        // Small elastic overscroll past the edge; release springs back.
+        const next = dragPicture({ img, frame: f, start: gestureRef.current.start, dx, dy });
+        current.current = next;
+        tx.setValue(next.tx);
+        ty.setValue(next.ty);
       },
-      onPanResponderRelease: () => {
+      onPanResponderRelease: (_event, gesture) => {
+        const mode = gestureRef.current.mode;
+        const moved = gestureRef.current.moved;
         gestureRef.current.mode = 'none';
+        if (mode === 'pan' && !moved && Math.abs(gesture.dx) < 6 && Math.abs(gesture.dy) < 6) {
+          const now = Date.now();
+          if (now - lastTapRef.current < 300) {
+            lastTapRef.current = 0;
+            toggleDoubleTap();
+          } else {
+            lastTapRef.current = now;
+            springToFill(true, false);
+          }
+          return;
+        }
         springToFill(true, true);
       },
       onPanResponderTerminate: () => {
@@ -266,38 +380,6 @@ export function EditorPhotoCrop({
   /* The rect at finger-down. Every move is computed from this rect plus the
    * total finger travel, so the grabbed point never jumps and grab offset stays. */
   const gestureStart = useRef<Rect>({ x: 0, y: 0, w: 0, h: 0 });
-
-  /* Drag inside the frame: move the whole frame, size stays the same, picture stays still. */
-  const frameMovePan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: () => {
-        gestureStart.current = frameRef.current;
-      },
-      onPanResponderMove: (_event, gesture) => {
-        const img = imageRectRef.current;
-        const old = gestureStart.current;
-        if (!img.w || !img.h || !old.w || !old.h || stateRef.current.ratio === 'original') return;
-        const next = {
-          x: clamp(old.x + gesture.dx, img.x, img.x + img.w - old.w),
-          y: clamp(old.y + gesture.dy, img.y, img.y + img.h - old.h),
-          w: old.w,
-          h: old.h,
-        };
-        frameRef.current = next;
-        setFrame(next);
-      },
-      onPanResponderRelease: () => {
-        // Picture may settle to stay covering the frame; the frame does not move.
-        springToFill(false, false);
-      },
-      onPanResponderTerminate: () => {
-        springToFill(false, false);
-      },
-    })
-  ).current;
 
   /* Frame resize handles. Ratio modes keep the ratio; Freeform edges move alone. */
   const makeHandlePan = (hx: 'left' | 'right' | 'center', hy: 'top' | 'bottom' | 'center') =>
@@ -327,6 +409,8 @@ export function EditorPhotoCrop({
           const next = { x: left, y: topY, w: right - left, h: bottomY - topY };
           frameRef.current = next;
           setFrame(next);
+          // Keep the picture covering the resized frame while the handle moves.
+          springToFill(false, false);
           return;
         }
         // Fixed ratio: the opposite corner or edge stays anchored.
@@ -376,6 +460,8 @@ export function EditorPhotoCrop({
         };
         frameRef.current = next;
         setFrame(next);
+        // Keep the picture covering the resized frame while the handle moves.
+        springToFill(false, false);
       },
       onPanResponderRelease: () => {
         springToFill(true, true);
@@ -472,20 +558,13 @@ export function EditorPhotoCrop({
     const img = imageRectRef.current;
     const f = frameRef.current;
     if (!img.w || !img.h || !f.w || !f.h) { onClose(); return; }
-    // The editor centres the picture in the frame, so the saved offset is the
-    // picture shift relative to the frame centre, not the stage origin.
-    const dxC = f.x + f.w / 2 - (img.x + img.w / 2);
-    const dyC = f.y + f.h / 2 - (img.y + img.h / 2);
-    // The crop page draws the whole picture (scaled to the contain rect) under
-    // the frame, while the editor covers the frame with the picture. Convert
-    // the zoom so both show the same source pixels inside the frame.
-    const imageScale = Math.max(img.w / sourceW, img.h / sourceH);
-    const frameScale = Math.max(f.w / sourceW, f.h / sourceH);
-    const scale = current.current.scale * imageScale / Math.max(0.0001, frameScale);
+    // Both the crop page and the editor show the picture cover-fit in the
+    // frame, so the zoom and the offset relative to the frame centre are kept.
+    const saved = pictureToEditorTransform(img, f, current.current);
     const baseTransform: PhotoCropTransform = {
-      scale: Number.isFinite(scale) && scale > 0 ? scale : 1,
-      x: (current.current.tx - dxC) / f.w,
-      y: (current.current.ty - dyC) / f.h,
+      scale: saved.scale,
+      x: saved.x,
+      y: saved.y,
       rotation,
       flipX,
       angle,
@@ -551,6 +630,7 @@ export function EditorPhotoCrop({
             <>
               <View
                 pointerEvents="box-none"
+                accessibilityLabel="Move or zoom picture"
                 style={{ position: 'absolute', left: 0, top: 0, width: stage.width, height: stage.height }}
                 {...picturePan.panHandlers}>
                 <Animated.View
@@ -584,7 +664,6 @@ export function EditorPhotoCrop({
                 <View pointerEvents="none" style={[styles.tick, styles.tickRight]} />
                 {editableFrame ? (
                   <>
-                    <View {...frameMovePan.panHandlers} style={StyleSheet.absoluteFill} accessibilityLabel="Move crop frame" />
                     <View {...handlePans.tl.panHandlers} style={[styles.touch, { left: -handleTouch / 2, top: -handleTouch / 2, width: handleTouch, height: handleTouch }]} accessibilityLabel="Top left frame handle" />
                     <View {...handlePans.tr.panHandlers} style={[styles.touch, { right: -handleTouch / 2, top: -handleTouch / 2, width: handleTouch, height: handleTouch }]} accessibilityLabel="Top right frame handle" />
                     <View {...handlePans.bl.panHandlers} style={[styles.touch, { left: -handleTouch / 2, bottom: -handleTouch / 2, width: handleTouch, height: handleTouch }]} accessibilityLabel="Bottom left frame handle" />
@@ -645,6 +724,9 @@ export function EditorPhotoCrop({
         <View style={styles.bottomBar}>
           <Pressable accessibilityRole="button" accessibilityLabel="Cancel crop" onPress={onClose} style={styles.bottomButton}>
             <Text style={styles.bottomText}>Cancel</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Reset picture" onPress={resetPicture} style={styles.bottomButton}>
+            <Text style={styles.bottomText}>Reset</Text>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Save crop" onPress={save} style={styles.bottomButton}>
             <Text style={styles.bottomText}>Save</Text>

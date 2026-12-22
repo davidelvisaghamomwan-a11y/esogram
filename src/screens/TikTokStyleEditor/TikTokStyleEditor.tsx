@@ -1181,6 +1181,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     drawing,
   };
   const pinchStart = useRef(DEFAULT_PHOTO_TRANSFORM);
+  const pinchStartFocal = useRef({ x: 0, y: 0 });
   const panStart = useRef(DEFAULT_PHOTO_TRANSFORM);
   const photoZoomGesture = useMemo(() => {
     const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -1193,20 +1194,27 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     };
     const pinch = Gesture.Pinch()
       .runOnJS(true)
-      .onBegin(() => {
+      .onBegin((event) => {
         pinchStart.current = { ...photoGestureMeta.current.transform };
+        pinchStartFocal.current = { x: event.focalX ?? photoGestureMeta.current.width / 2, y: event.focalY ?? photoGestureMeta.current.height / 2 };
       })
       .onUpdate((event) => {
         const meta = photoGestureMeta.current;
         if (meta.busy || meta.drawing || overlayGestureActive.value) return;
         const base = pinchStart.current;
         const scale = clamp(base.scale * event.scale, 1, 6);
+        const ratio = scale / Math.max(0.0001, base.scale);
         const max = (scale - 1) / 2;
+        // Keep the picture point under the pinch centre, so zoom does not jump.
+        const fx = (event.focalX ?? meta.width / 2) - meta.width / 2;
+        const fy = (event.focalY ?? meta.height / 2) - meta.height / 2;
+        const sx = pinchStartFocal.current.x - meta.width / 2;
+        const sy = pinchStartFocal.current.y - meta.height / 2;
         applyTransform({
           ...base,
           scale,
-          x: clamp(base.x, -max, max),
-          y: clamp(base.y, -max, max),
+          x: clamp((fx - ratio * (sx - base.x * meta.width)) / Math.max(1, meta.width), -max, max),
+          y: clamp((fy - ratio * (sy - base.y * meta.height)) / Math.max(1, meta.height), -max, max),
         });
       });
     const pan = Gesture.Pan()
@@ -1251,6 +1259,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     video: clip?.type === 'video',
   };
   const videoPinchStart = useRef(DEFAULT_PHOTO_TRANSFORM);
+  const videoPinchFocal = useRef({ x: 0, y: 0 });
   const videoPanStart = useRef(DEFAULT_PHOTO_TRANSFORM);
   const videoZoomGesture = useMemo(() => {
     const applyTransform = (next: PhotoTransform) => {
@@ -1261,16 +1270,27 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     };
     const pinch = Gesture.Pinch()
       .runOnJS(true)
-      .onBegin(() => {
+      .onBegin((event) => {
         videoPinchStart.current = { ...videoGestureMeta.current.transform };
+        videoPinchFocal.current = { x: event.focalX ?? videoGestureMeta.current.width / 2, y: event.focalY ?? videoGestureMeta.current.height / 2 };
       })
       .onUpdate((event) => {
         const meta = videoGestureMeta.current;
         if (!meta.video || !meta.editStep || meta.busy || meta.drawing || overlayGestureActive.value) return;
         const base = videoPinchStart.current;
         const scale = clampNumber(base.scale * event.scale, 1, 6);
+        const ratio = scale / Math.max(0.0001, base.scale);
         const max = (scale - 1) / 2;
-        applyTransform({ scale, x: clampNumber(base.x, -max, max), y: clampNumber(base.y, -max, max) });
+        // Keep the video point under the pinch centre, so zoom does not jump.
+        const fx = (event.focalX ?? meta.width / 2) - meta.width / 2;
+        const fy = (event.focalY ?? meta.height / 2) - meta.height / 2;
+        const sx = videoPinchFocal.current.x - meta.width / 2;
+        const sy = videoPinchFocal.current.y - meta.height / 2;
+        applyTransform({
+          scale,
+          x: clampNumber((fx - ratio * (sx - base.x * meta.width)) / Math.max(1, meta.width), -max, max),
+          y: clampNumber((fy - ratio * (sy - base.y * meta.height)) / Math.max(1, meta.height), -max, max),
+        });
       });
     const pan = Gesture.Pan()
       .runOnJS(true)
