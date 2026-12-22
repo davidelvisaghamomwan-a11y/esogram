@@ -523,6 +523,31 @@ async function apifyPosts(env, username, resultsLimit = 200) {
   if (!Array.isArray(items)) throw new Error('Apify returned no posts.');
   return items;
 }
+/**
+ * gallery-dl runs in a separate Python container, never inside the Worker.
+ * Its small authenticated adapter returns Apify-compatible post records so
+ * the existing R2 importer and deduplication path remain unchanged.
+ */
+async function galleryDlPosts(env, username, resultsLimit = 200) {
+  const service = String(env.GALLERY_DL_URL ?? '').trim();
+  const token = String(env.GALLERY_DL_TOKEN ?? '').trim();
+  if (!service || !token) return null;
+  const endpoint = new URL('/extract', service);
+  if (endpoint.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(endpoint.hostname)) {
+    throw new Error('gallery-dl service URL must use HTTPS.');
+  }
+  const response = await fetch(endpoint.toString(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ username, limit: Math.max(1, Math.min(200, Number(resultsLimit) || 200)) }),
+    signal: AbortSignal.timeout(160000),
+  });
+  if (!response.ok) throw new Error(`gallery-dl service returned ${response.status}.`);
+  const payload = await response.json().catch(() => null);
+  const items = Array.isArray(payload) ? payload : payload?.items;
+  if (!Array.isArray(items)) throw new Error('gallery-dl service returned an invalid media list.');
+  return items;
+}
 function imageTypeFromBytes(bytes) {
   const at = (offset, values) => values.every((value, index) => bytes[offset + index] === value);
   if (at(0, [255, 216, 255])) return 'image/jpeg';
@@ -833,17 +858,23 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
     }
     const apifyByShortcode = new Map();
     let apifyFailed = false;
-    if (fresh.length && String(env.APIFY_TOKEN ?? '').trim()) {
-      try {
-        const items = await apifyPosts(env, username, 30);
-        if (Array.isArray(items)) {
-          for (const item of items) {
-            const key = String(item?.shortCode ?? item?.shortcode ?? '');
-            if (key) apifyByShortcode.set(key, item);
-          }
+    if (fresh.length) {
+      let items = null;
+      if (String(env.APIFY_TOKEN ?? '').trim()) {
+        try { items = await apifyPosts(env, username, 30); }
+        catch { apifyFailed = true; }
+      }
+      if ((!Array.isArray(items) || !items.length) && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
+        try {
+          const fallback = await galleryDlPosts(env, username, 30);
+          if (Array.isArray(fallback) && fallback.length) items = fallback;
+        } catch { apifyFailed = true; }
+      }
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          const key = String(item?.shortCode ?? item?.shortcode ?? '');
+          if (key) apifyByShortcode.set(key, item);
         }
-      } catch {
-        apifyFailed = true;
       }
     }
     const markSeen = (shortcode, status) => socialTryRun(env,
@@ -2046,16 +2077,29 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       await mirrorUser(env, character);
       const jobId = id();
       let apifyKey = null;
+      let galleryDlUsed = false;
       let resolverError = null;
       if (String(env.APIFY_TOKEN ?? '').trim()) {
         try {
           const items = await apifyPosts(env, username, INITIAL_LIMIT);
           if (items?.length) {
-            apifyKey = `ai-character-import/${jobId}/apify.json`;
+            apifyKey = `ai-character-import/${jobId}/media-resolver.json`;
             await env.FILES.put(apifyKey, JSON.stringify(items), { httpMetadata: { contentType: 'application/json' } });
           }
         } catch (error) {
-          resolverError = `Apify media lookup failed: ${String(error?.message ?? error).slice(0, 180)}`;
+          resolverError = `Apify media lookup failed: ${String(error?.message ?? error).slice(0, 140)}`;
+        }
+      }
+      if (!apifyKey && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
+        try {
+          const items = await galleryDlPosts(env, username, INITIAL_LIMIT);
+          if (items?.length) {
+            apifyKey = `ai-character-import/${jobId}/gallery-dl.json`;
+            await env.FILES.put(apifyKey, JSON.stringify(items), { httpMetadata: { contentType: 'application/json' } });
+            galleryDlUsed = true;
+          }
+        } catch (error) {
+          resolverError = [resolverError, `gallery-dl fallback failed: ${String(error?.message ?? error).slice(0, 140)}`].filter(Boolean).join(' | ');
         }
       }
       const timestamp = now();
@@ -2081,7 +2125,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       await syncAiCharacterHighlights(env, { ...character, active: Number(character.active ?? 1), instagram_username: username }, now(), HttpError).catch(() => {});
       const job = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', jobId);
       return json({ job: importJobState(job), character: characterUrl(request, character), profile: summary,
-        resolver: { serpApi: true, apify: Boolean(apifyKey) } }, 201);
+        resolver: { serpApi: true, apify: Boolean(apifyKey) && !galleryDlUsed, galleryDl: galleryDlUsed } }, 201);
     })],
     ['GET', /^\/api\/admin\/ai-characters\/import-instagram\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
       const job = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', params.id);
