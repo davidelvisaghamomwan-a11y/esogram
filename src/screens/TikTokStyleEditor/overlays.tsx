@@ -469,13 +469,22 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
   }, [hovered, hoverAnim]);
 
   // Runs on the JS thread once the last gesture of a touch has finished.
+  const resetLive = useCallback(() => {
+    dx.value = 0;
+    dy.value = 0;
+    pinch.value = 1;
+    twist.value = 0;
+  }, [dx, dy, pinch, twist]);
+
+  // When the committed x/y/scale/rotation arrive from the store, the live
+  // offset is already zero, so the overlay never jumps back to its old place.
+  useEffect(() => {
+    resetLive();
+  }, [props.x, props.y, props.scale, props.rotation, resetLive]);
+
   const finish = useCallback(
     (tx: number, ty: number, pinchFactor: number, twistDelta: number, fx: number, fy: number, cancelled: boolean) => {
       const current = propsRef.current;
-      dx.value = 0;
-      dy.value = 0;
-      pinch.value = 1;
-      twist.value = 0;
       hover.value = false;
       setDraggingNow(false);
       if (hoveredRef.current) {
@@ -485,16 +494,17 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
       current.onDragChange(false);
       current.onTrashHoverChange?.(false);
       // A cancelled drag puts the item back where it started.
-      if (cancelled) return;
+      if (cancelled) { resetLive(); return; }
 
       const moved = Math.abs(tx) > 0.01 || Math.abs(ty) > 0.01;
       if (moved && current.onDelete && isOverTrash(fx, fy, window.width, window.height)) {
         current.onDelete();
+        resetLive();
         return;
       }
       const changedScale = Math.abs(pinchFactor - 1) > 0.001;
       const changedRotation = Math.abs(twistDelta) > 0.0001;
-      if (!moved && !changedScale && !changedRotation) return;
+      if (!moved && !changedScale && !changedRotation) { resetLive(); return; }
       const unitWidth = Math.max(1, current.unit?.width ?? window.width);
       const unitHeight = Math.max(1, current.unit?.height ?? window.height);
       current.onCommit({
@@ -503,8 +513,11 @@ export function DraggableOverlay(props: DraggableOverlayProps) {
         scale: clampOverlayScale((current.scale ?? 1) * pinchFactor),
         rotation: (current.rotation ?? 0) + twistDelta,
       });
+      // Keep the live offset until the committed position renders, then clear it
+      // so the text stays exactly where the finger left it.
+      requestAnimationFrame(resetLive);
     },
-    [window.width, window.height, dx, dy, pinch, twist, hover]
+    [window.width, window.height, hover, resetLive]
   );
 
   const gesture = useMemo(() => {

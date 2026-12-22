@@ -46,7 +46,6 @@ export type TextEditorFrame = { x: number; y: number; width: number; height: num
 type Props = {
   item: TextOverlay;
   width: number;
-  stageHeight: number;
   topInset: number;
   bottomInset: number;
   /** The visible media rectangle inside the stage, in root coordinates. */
@@ -152,7 +151,7 @@ function TextSizeSlider({ value, onChange, top, left, height }: {
 }
 
 export function TextEditor({
-  item, width, stageHeight, topInset, bottomInset, frame, panel, onPanelChange,
+  item, width, topInset, bottomInset, frame, panel, onPanelChange,
   onChangeText, onUpdate, onDone,
 }: Props) {
   const inputRef = useRef<TextInput>(null);
@@ -232,8 +231,10 @@ export function TextEditor({
   const anchorX = clamp(item.x * frameWidth, inputWidth / 2 + 4, frameWidth - inputWidth / 2 - 4);
   const anchorY = clamp(item.y * frameHeight, measuredHeight / 2 + 4, frameHeight - measuredHeight / 2 - 4);
   const sliderLeft = frame.x + frameWidth - SMALL_SLIDER_TOUCH - SMALL_SLIDER_EDGE_MARGIN;
-  const sliderTop = Math.max(0, frame.y - top) + SMALL_SLIDER_EDGE_MARGIN;
-  const sliderHeight = Math.max(0, frameHeight - SMALL_SLIDER_EDGE_MARGIN * 2);
+  // TikTok keeps the size slider short: the upper part of the picture's right side.
+  const sliderTop = frame.y + SMALL_SLIDER_EDGE_MARGIN;
+  const sliderAvailable = Math.max(0, frameHeight - SMALL_SLIDER_EDGE_MARGIN * 2);
+  const sliderHeight = Math.min(sliderAvailable, Math.max(160, frameHeight * 0.42));
   const bounce = item.animation === 'Bounce' ? motion.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) : 0;
   const animatedStyle = {
     opacity: item.animation === 'Fade' ? motion : item.animation === 'Glow' ? motion.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] }) : 1,
@@ -247,8 +248,7 @@ export function TextEditor({
 
   return (
     <View pointerEvents="box-none" style={styles.root}>
-      {/* Transparent overlay: only a light dim sits over the picture/video. No black page. */}
-      <View pointerEvents="none" style={styles.dim} />
+      {/* Full transparent overlay: the picture or video stays fully visible and sharp. */}
       <View style={[styles.topBar, { height: top, paddingTop: topInset }]}>
         <View style={styles.toolbarIcons}>
           <Pressable accessibilityRole="button" accessibilityLabel="Choose font" onPress={openFont} style={styles.toolbarButton}>
@@ -276,12 +276,12 @@ export function TextEditor({
         </Pressable>
       </View>
 
-      <View pointerEvents="box-none" style={[styles.stage, { top, height: stageHeight }]}>
+      <View pointerEvents="box-none" style={styles.stage}>
         <View
           pointerEvents="box-none"
           style={[styles.frameBox, {
             left: frame.x,
-            top: Math.max(0, frame.y - top),
+            top: frame.y,
             width: frameWidth,
             height: frameHeight,
           }]}>
@@ -374,8 +374,7 @@ const styles = StyleSheet.create({
   sparkle: { position: 'absolute', top: 7, right: 4 },
   done: { minHeight: 44, paddingLeft: 8, alignItems: 'center', justifyContent: 'center' },
   doneLabel: { color: '#FFFFFF', fontWeight: '700', fontSize: 17 },
-  stage: { position: 'absolute', left: 0, right: 0, justifyContent: 'center', alignItems: 'center' },
-  dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.22)' },
+  stage: { ...StyleSheet.absoluteFillObject },
   frameBox: { position: 'absolute' },
   inputAnchor: { position: 'absolute', alignItems: 'center' },
   input: { color: '#FFFFFF', minWidth: 48, minHeight: 34, padding: 0, textAlign: 'center', includeFontPadding: false,
@@ -391,7 +390,7 @@ const styles = StyleSheet.create({
   styleRow: { height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: 'transparent' },
   row: { alignItems: 'center', gap: 10, paddingHorizontal: 12 },
   fontChip: { minWidth: 86, height: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, borderWidth: 1, borderRadius: 8,
-    borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(0,0,0,0.25)' },
+    borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'transparent' },
   selectedChip: { borderWidth: 2.5, borderColor: '#FFFFFF' },
   fontLabel: { color: '#FFFFFF', fontSize: 15 },
   unverified: { color: '#A7A7A7', fontSize: 11 },

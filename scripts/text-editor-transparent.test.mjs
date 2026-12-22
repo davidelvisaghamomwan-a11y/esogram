@@ -19,13 +19,17 @@ const {
   verticalSliderThumbTop,
 } = await import('../lib/sliderGeometry.ts');
 
-test('text editor overlay is transparent with only a light dim over the media', () => {
+test('text editor overlay is fully transparent with no dim over the media', () => {
   assert.match(textEditor, /root: \{ \.\.\.StyleSheet\.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' \}/, 'overlay root is transparent');
   assert.doesNotMatch(textEditor, /root: \{[^}]*backgroundColor: '#000000'/, 'no black page behind the editor');
-  assert.match(textEditor, /dim: \{ \.\.\.StyleSheet\.absoluteFillObject, backgroundColor: 'rgba\(0,0,0,0\.22\)' \}/, 'media is dimmed slightly, never hidden');
-  assert.match(textEditor, /pointerEvents="none" style=\{styles\.dim\} \/>[\s\S]*?<View style=\{\[styles\.topBar/, 'dim sits under the tools');
+  assert.doesNotMatch(textEditor, /rgba\(0,0,0,0\.22\)/, 'no dark overlay over the picture');
+  assert.doesNotMatch(textEditor, /styles\.dim/, 'no dim layer is drawn');
   assert.match(textEditor, /styleRow: \{[^}]*backgroundColor: 'transparent' \}/, 'font and colour rows show the picture behind them');
+  assert.match(textEditor, /fontChip: \{[^}]*backgroundColor: 'transparent' \}/, 'font chips are transparent over the picture');
   assert.doesNotMatch(textEditor, /styleRow: \{[^}]*backgroundColor: '#1D1D1D'/, 'no opaque dark row');
+  assert.doesNotMatch(editor, /textEditStill/, 'no black still layer covers the picture');
+  assert.doesNotMatch(editor, /keyboardLift > 0 && \{ marginBottom: keyboardLift \}/, 'the whole root no longer lifts for the keyboard while typing text');
+  assert.match(editor, /keyboardLift > 0 && !textEditing && \{ marginBottom: keyboardLift \}/, 'the picture stays full size and the keyboard only overlays it');
 });
 
 test('small phone and tall keyboard keep the whole picture between toolbar and both rows', () => {
@@ -65,20 +69,19 @@ test('keyboard height uses the real keyboard top edge on Android', () => {
   assert.match(keyboardHook, /Math\.max\(height,/, 'suggestion bar and system bar stay covered');
 });
 
-test('media frame resizes to the text editing stage and moves up above the keyboard', () => {
+test('media keeps its full editor size and position while the keyboard, toolbar and fonts overlay it', () => {
   assert.match(textLayout, /export function computeTextEditorLayout/, 'layout calculation is shared and testable');
   assert.match(textLayout, /export function fitMediaFrame/, 'media fits the stage without cropping');
-  assert.match(editor, /computeTextEditorLayout\(\{/, 'editor uses the shared text layout');
-  assert.match(editor, /const photoStageHeight = textEditing\s*\n\s*\? Math\.max\(1, textStageHeight\)/, 'photo stage shrinks to the typing area');
-  assert.match(editor, /const videoStageHeight = textEditing\s*\n\s*\? Math\.max\(1, textStageHeight\)/, 'video stage shrinks to the typing area');
+  assert.match(editor, /const textMediaReserve = storyFooterHeight \|\| 150;/, 'the picture keeps the same footer space it had before text editing');
+  assert.match(editor, /const photoStageHeight = textEditing\s*\n\s*\? textStageHeight/, 'photo stage stays at its real editor height');
+  assert.match(editor, /const videoStageHeight = textEditing\s*\n\s*\? textStageHeight/, 'video stage stays at its real editor height');
   assert.match(editor, /fitMediaFrame\(\{ containerWidth: screenWidth, containerHeight: videoStageHeight, ratio: videoRatioValue \}\)/, 'video frame fits whole media in stage');
-  assert.match(editor, /: textEditing\s*\n\s*\? \{ top: textTop, bottom: textBottom, justifyContent: 'center' \}/, 'video stage sits between toolbar and style rows');
-  assert.match(editor, /textEditing && \{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textStageHeight, marginTop: textTop \}/, 'photo stage sits between toolbar and style rows');
-  assert.match(editor, /placeMediaFrame\(\{[\s\S]*?stageTop: textTop,[\s\S]*?stageHeight: textStageHeight/, 'editable frame geometry follows the visible media');
+  assert.match(editor, /: textEditing\s*\n\s*\? \{ top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center' \}/, 'video stage keeps its real position and ignores the keyboard');
+  assert.match(editor, /textEditing && \{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight \}/, 'photo stage keeps its real box height and ignores the keyboard');
+  assert.match(editor, /stageTop: 0,\s*\n\s*stageHeight: textPhotoBoxHeight,/, 'photo editable frame matches the untouched photo');
+  assert.match(editor, /stageTop: textMediaTop,\s*\n\s*stageHeight: textStageHeight,/, 'video editable frame matches the untouched video');
   assert.match(editor, /frame=\{editingMediaFrame\}/, 'editable text is placed on the visible media frame');
-  assert.match(editor, /const stillUri = clip\.type === 'photo' \? clip\.uri : thumbnails\[clip\.uri\];/, 'text editing keeps the real picture or video frame visible under the transparent editor');
-  assert.match(editor, /<Image source=\{\{ uri: stillUri \}\} style=\{StyleSheet\.absoluteFill\} contentFit="cover" cachePolicy="memory-disk" \/>/, 'the still fills the resized media frame above the keyboard');
-  assert.match(editor, /rowsHeight: textPanel === 'color' \? TEXT_EDITOR_ROWS_HEIGHT : TEXT_EDITOR_ROW_HEIGHT,/, 'the stage grows when only the font row is shown');
+  assert.match(textEditor, /top: frame\.y,/, 'the editable frame uses root coordinates so text sits on the exact picture');
 });
 
 test('font row shows by default and colour circles appear only after tapping the rainbow icon', () => {
@@ -104,7 +107,9 @@ test('typed text stays on the picture and the cursor stays inside the visible fr
   assert.match(textEditor, /cursorColor=\{CARET\}/, 'cursor keeps a visible colour');
   assert.match(textEditor, /sizeSlider: \{ position: 'absolute', width: SMALL_SLIDER_TOUCH \}/, 'size slider has a 48dp touch area');
   assert.match(textEditor, /sliderLeft = frame\.x \+ frameWidth - SMALL_SLIDER_TOUCH - SMALL_SLIDER_EDGE_MARGIN/, 'slider sits inside the picture right edge with a margin');
-  assert.match(textEditor, /sliderHeight = Math\.max\(0, frameHeight - SMALL_SLIDER_EDGE_MARGIN \* 2\)/, 'slider fits inside the picture height');
+  assert.match(textEditor, /const sliderTop = frame\.y \+ SMALL_SLIDER_EDGE_MARGIN;/, 'short slider starts at the top of the picture right side');
+  assert.match(textEditor, /const sliderHeight = Math\.min\(sliderAvailable, Math\.max\(160, frameHeight \* 0\.42\)\);/, 'slider is short like TikTok, about 42% of the picture height');
+  assert.ok(0.42 * 480 < 480 - 12, 'short slider is much smaller than the full picture height');
 });
 
 test('size slider uses the TikTok thick tapered grey track, small white circle and 48dp touch area', () => {
@@ -161,6 +166,23 @@ test('drawing brush and legacy story text sliders share the small circle, thin l
   assert.match(storyTextComposer, /sliderThumb: \{ position: 'absolute', left: \(SMALL_SLIDER_TOUCH - SMALL_SLIDER_THUMB\) \/ 2, width: SMALL_SLIDER_THUMB,/, 'story text slider uses the shared 22dp circle');
   assert.match(storyTextComposer, /verticalSliderDragValue\(\{/, 'story text slider follows finger movement without a jump');
   assert.doesNotMatch(storyTextComposer, /width: 16, height: 16|marginTop: -8/, 'old story slider thumb is removed');
+});
+
+test('moving text stays where the finger releases it, without bouncing back', () => {
+  const overlays = readFileSync('src/screens/TikTokStyleEditor/overlays.tsx', 'utf8');
+  assert.match(overlays, /const resetLive = useCallback\(\(\) => \{[\s\S]*?dx\.value = 0;[\s\S]*?dy\.value = 0;/, 'live offset can be cleared after commit');
+  assert.match(overlays, /useEffect\(\(\) => \{\s*resetLive\(\);\s*\}, \[props\.x, props\.y, props\.scale, props\.rotation, resetLive\]\);/, 'live offset clears only when the committed x/y/scale/rotation arrive');
+  assert.match(overlays, /current\.onCommit\(\{[\s\S]*?requestAnimationFrame\(resetLive\);/, 'the dragged text stays at the new place after release');
+  assert.doesNotMatch(overlays, /const current = propsRef\.current;\n\s*dx\.value = 0;/, 'drag end no longer snaps back to the old place before commit');
+  assert.match(editor, /onCommit=\{\(next\) => setOverlayTransform\(kind, item\.id, next\)\}/, 'release saves the new x/y to the store');
+  assert.match(editor, /onDragChange=\{setDragging\}/, 'dragging state tracks the overlay gesture');
+});
+
+test('during text drag only the trash icon shows and drop on it deletes the text', () => {
+  assert.match(editor, /\{storyFooterVisible && !dragging \? \(/, 'Your Story and Next buttons hide while dragging text');
+  assert.doesNotMatch(editor, /styles\.trashScrim/, 'no dim scrim shows during drag');
+  assert.match(editor, /\{dragging \? \(\s*\n\s*<View pointerEvents="none" style=\{\[styles\.trashZone/, 'only the trash circle shows at the bottom during drag');
+  assert.match(editor, /onDelete=\{\(\) => deleteOverlay\(kind, item\.id\)\}/, 'dropping text on the trash icon deletes it');
 });
 
 test('typing updates live and Done preserves the exact position, size and rotation', () => {

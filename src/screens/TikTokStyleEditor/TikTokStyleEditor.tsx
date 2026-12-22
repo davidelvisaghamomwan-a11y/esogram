@@ -109,8 +109,8 @@ import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
 import { TextEditor, type TextEditorPanel } from './TextEditor';
-import { EDITOR_TEXT_FONT_ASSETS, TEXT_EDITOR_ROW_HEIGHT, TEXT_EDITOR_ROWS_HEIGHT } from './textEditorConfig';
-import { computeTextEditorLayout, fitMediaFrame, placeMediaFrame } from './textEditorLayout';
+import { EDITOR_TEXT_FONT_ASSETS } from './textEditorConfig';
+import { fitMediaFrame, placeMediaFrame } from './textEditorLayout';
 
 // Corner radii; sizes and colours come from lib/layout.ts and lib/theme.tsx.
 const radius = { md: 16, pill: 999 } as const;
@@ -890,16 +890,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // The overlay sits inside the root, and the root ends at the keyboard top when typing.
   // The picture/video fits the exact space between the top toolbar and the two
   // style rows, so the whole media stays visible above the keys.
-  const textLayout = computeTextEditorLayout({
-    screenHeight,
-    keyboardLift,
-    keyboardHeight,
-    insetTop,
-    insetBottom,
-    platform: Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web',
-    rowsHeight: textPanel === 'color' ? TEXT_EDITOR_ROWS_HEIGHT : TEXT_EDITOR_ROW_HEIGHT,
-  });
-  const { top: textTop, bottomInset: textBottomInset, bottom: textBottom, stageHeight: textStageHeight } = textLayout;
   useEffect(() => {
     if (Platform.OS === 'android') UIManager.setLayoutAnimationEnabledExperimental?.(true);
   }, []);
@@ -1148,10 +1138,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const activeEffect = effectId === 'normal' ? null : findReelEffect(effectId);
 
   // Photo canvas: the whole photo by default, or the chosen shape (1:1, 4:5 or 9:16).
-  // While typing, it fits exactly between the top toolbar and the two style rows.
+  // During text editing the picture keeps its exact editor size and position: the
+  // keyboard, toolbar and font row sit over it and never resize or move it.
+  const textMediaReserve = storyFooterHeight || 150;
+  const textMediaTop = 56 + insetTop;
+  const textPhotoBoxHeight = Math.max(1, screenHeight - textMediaReserve);
+  const textStageHeight = Math.max(160, screenHeight - textMediaTop - textMediaReserve);
   const photoBottomAllowance = step === 'post' || textEditing ? 0 : storyFooterHeight || 150;
   const photoStageHeight = textEditing
-    ? Math.max(1, textStageHeight)
+    ? textStageHeight
     : Math.max(160, screenHeight - keyboardLift - (56 + insetTop) - (photoBottomAllowance + (step === 'post' ? insetBottom : 0)));
   const photoRatioForClip = useCallback(
     (item: EditorClip) => {
@@ -1198,7 +1193,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;
   const videoStageInset = storyFooterVisible ? storyFooterHeight : 0;
   const videoStageHeight = textEditing
-    ? Math.max(1, textStageHeight)
+    ? textStageHeight
     : Math.max(1, screenHeight - keyboardLift - (56 + insetTop) - videoStageInset);
   const fittedVideoFrame = fitMediaFrame({ containerWidth: screenWidth, containerHeight: videoStageHeight, ratio: videoRatioValue });
   const videoFrameWidth = fittedVideoFrame.width;
@@ -1211,13 +1206,21 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     : { width: previewFrameWidth, height: previewFrameHeight, ratio: previewFrameWidth / Math.max(1, previewFrameHeight) };
   // The visible media rectangle during text editing. The editable text sits on
   // this rectangle at the same x/y share as the saved overlay.
-  const editingMediaFrame = placeMediaFrame({
-    screenWidth,
-    stageTop: textTop,
-    stageHeight: textStageHeight,
-    width: clip?.type === 'photo' ? photoFrameWidth : previewFrameWidth,
-    height: clip?.type === 'photo' ? photoFrameHeight : previewFrameHeight,
-  });
+  const editingMediaFrame = clip?.type === 'photo'
+    ? placeMediaFrame({
+        screenWidth,
+        stageTop: 0,
+        stageHeight: textPhotoBoxHeight,
+        width: photoFrameWidth,
+        height: photoFrameHeight,
+      })
+    : placeMediaFrame({
+        screenWidth,
+        stageTop: textMediaTop,
+        stageHeight: textStageHeight,
+        width: previewFrameWidth,
+        height: previewFrameHeight,
+      });
   const videoCaptureWidth = CAPTURE_WIDTH;
   const videoCaptureHeight = Math.max(1, Math.round(CAPTURE_WIDTH / videoRatioValue));
   const drawWidth = clip?.type === 'photo' ? photoFrameWidth : videoFrameWidth;
@@ -3628,7 +3631,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   return (
     <View style={styles.screen}>
-    <View style={[styles.root, keyboardLift > 0 && { marginBottom: keyboardLift }]}>
+    <View style={[styles.root, keyboardLift > 0 && !textEditing && { marginBottom: keyboardLift }]}>
       {/* The video preview: a solid stage holds a framed, cropped video and the overlays at the chosen size. */}
       {clip.type === 'video' ? (
         <View
@@ -3637,7 +3640,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             soundOpen
               ? { top: 0, left: 0, right: 0, height: activeMusicPreviewHeight, justifyContent: 'center', backgroundColor: '#000000', zIndex: 1 }
               : textEditing
-                ? { top: textTop, bottom: textBottom, justifyContent: 'center' }
+                ? { top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center' }
                 : { top: 56 + insetTop, bottom: videoStageInset },
           ]}
           pointerEvents="box-none">
@@ -3776,7 +3779,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <View
           style={[
             styles.photoStage,
-            textEditing && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textStageHeight, marginTop: textTop },
+            textEditing && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight },
             soundOpen && { position: 'absolute', top: 0, left: 0, right: 0, height: activeMusicPreviewHeight, flexGrow: 0, flexShrink: 0, zIndex: 1 },
           ]}
           pointerEvents="box-none">
@@ -4832,33 +4835,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
 
-      {/* Keep the actual chosen picture or video frame visible under the transparent text editor,
-          even while the keyboard resizes the stage. */}
-      {textEditing && clip ? (() => {
-        const stillUri = clip.type === 'photo' ? clip.uri : thumbnails[clip.uri];
-        if (!stillUri) return null;
-        return (
-          <View
-            pointerEvents="none"
-            style={[styles.textEditStill, {
-              left: editingMediaFrame.x,
-              top: editingMediaFrame.y,
-              width: editingMediaFrame.width,
-              height: editingMediaFrame.height,
-            }]}>
-            <Image source={{ uri: stillUri }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
-          </View>
-        );
-      })() : null}
-
       {textEditing && selectedText ? (
         <TextEditor
           key={selectedText.id}
           item={selectedText}
           width={screenWidth}
-          stageHeight={textStageHeight}
           topInset={insetTop}
-          bottomInset={textBottomInset}
+          bottomInset={keyboardHeight > 0 ? keyboardHeight : insetBottom}
           frame={editingMediaFrame}
           panel={textPanel}
           onPanelChange={setTextPanel}
@@ -4876,7 +4859,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         />
       ) : null}
 
-      {storyFooterVisible ? (
+      {storyFooterVisible && !dragging ? (
         <EditorDock clips={clips} thumbnails={thumbnails} current={currentClip} expanded={trayExpanded} busy={busy}
           disabled={!mediaReady} avatar={avatar} bottom={insetBottom} onLayout={setStoryFooterHeight}
           onToggle={() => setTrayExpanded((value) => !value)} onAdd={() => setGalleryOpen(true)}
@@ -4985,8 +4968,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
 
-      {/* Drag-to-delete: bottom tools dim, then one circle on top of everything. */}
-      {dragging ? <View pointerEvents="none" style={styles.trashScrim} /> : null}
+      {/* Drag-to-delete: the Post and Next buttons hide, and only the trash circle shows. */}
       {dragging ? (
         <View pointerEvents="none" style={[styles.trashZone, { height: TRASH_ZONE_HEIGHT }]}>
           <View style={[styles.trashCircle, trashHover && styles.trashCircleActive]}>
@@ -5230,7 +5212,6 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     photoStage: { flex: 1, alignItems: 'center', justifyContent: 'center', width: '100%', backgroundColor: SOLID_BLACK },
     mediaStatus: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', zIndex: 2, gap: 10 },
     mediaStatusText: { color: SOLID_WHITE, fontSize: 14, fontWeight: '600', textAlign: 'center', paddingHorizontal: 24 },
-    textEditStill: { position: 'absolute', zIndex: 10, overflow: 'hidden', backgroundColor: '#000000' },
     photoPage: { alignItems: 'center', justifyContent: 'center' },
     carouselDots: { position: 'absolute', bottom: 10, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 6 },
     carouselDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.55)' },
@@ -5452,7 +5433,6 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     overlayMenuEdit: { color: '#111111', fontSize: 17, fontWeight: '600' },
     overlayMenuDelete: { color: '#FF2D55', fontSize: 17, fontWeight: '800' },
     overlayMenuDivider: { height: StyleSheet.hairlineWidth, backgroundColor: '#E5E5E5', marginHorizontal: 16 },
-    trashScrim: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 230, backgroundColor: 'rgba(0,0,0,0.55)', zIndex: 70, elevation: 70 },
     trashZone: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: inset.bottom + 24, zIndex: 101, elevation: 101 },
     trashCircle: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#3A3A3C', alignItems: 'center', justifyContent: 'center' },
     trashCircleActive: { backgroundColor: '#FFFFFF', transform: [{ scale: 1.18 }] },
