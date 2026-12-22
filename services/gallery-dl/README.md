@@ -36,7 +36,7 @@ cookie files.
 
 ## API
 
-`POST /extract` with `Authorization: Bearer <GALLERY_DL_TOKEN>`:
+`POST /profile` is used when SerpApi is unavailable and returns a profile summary plus\nmedia posts. `POST /extract` is used as the Apify media fallback. Both require\n`Authorization: Bearer <GALLERY_DL_TOKEN>`:
 
 ```json
 {"username":"public_profile","limit":100}
