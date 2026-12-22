@@ -20,6 +20,14 @@ Set these environment variables on the host:
 
 - `GALLERY_DL_TOKEN`: a long random secret shared with the Esogram Worker.
 - `PORT`: `8080` (the default).
+- `GALLERY_DL_COOKIES` (optional): authorized Instagram session cookies for a
+  public profile you own or have permission to import. Use a cookie header
+  string (`sessionid=...; csrftoken=...`) or a JSON object/array. This is sent
+  only to Instagram, never logged, and must not be committed.
+- `GALLERY_DL_CONFIG` (optional): path to a gallery-dl config file, when the
+  host provides one.
+- `GALLERY_DL_TIMEOUT_SECONDS`: extraction timeout, default `150`.
+- `GALLERY_DL_PROFILE_TIMEOUT_SECONDS`: profile metadata timeout, default `20`.
 
 The host must expose the service over HTTPS. Do not expose it without the bearer
 token. The service URL should be the origin only, for example
@@ -33,6 +41,13 @@ Workers & Pages → `esogram-api` → Settings → Variables and Secrets):
 
 Never put this token in Expo environment variables, the mobile app, or Git.
 
+## Deployment branch
+
+The Render service `esogram-instagram-extractor` deploys from
+`feature/gallery-dl-instagram-fallback`. Keep that branch fast-forwarded to
+`main` after extractor changes, or change Render to deploy `main`, so Render
+never runs old extractor code.
+
 ## Local development
 
 From this directory:
@@ -45,7 +60,9 @@ docker run --rm -p 8080:8080 \
 python -m unittest -v
 ```
 
-Check `GET /healthz` to confirm the service is running.
+Check `GET /healthz` to confirm the service is running. It reports the service
+version, enabled providers, and booleans for cookies/config without exposing
+any secret value.
 
 ## Optional Instagram session
 
@@ -58,6 +75,7 @@ cookie files.
 ## API
 
 Both endpoints require `Authorization: Bearer <GALLERY_DL_TOKEN>`.
+`GET /healthz` is public and returns no secret values.
 
 - `POST /profile` is used when SerpApi is unavailable and returns a profile summary
   plus media posts.

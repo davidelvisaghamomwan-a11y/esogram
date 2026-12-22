@@ -59,7 +59,7 @@ export default function AiCharactersScreen() {
   const [instagramOwnershipConfirmed, setInstagramOwnershipConfirmed] = useState(false);
   const [connectUrls, setConnectUrls] = useState<Record<string, string>>({});
   const [importJob, setImportJob] = useState<InstagramImportJob | null>(null);
-  const [importResolver, setImportResolver] = useState<{ serpApi: boolean; apify: boolean; galleryDl: boolean } | null>(null);
+  const [importResolver, setImportResolver] = useState<{ serpApi: boolean; apify: boolean; galleryDl: boolean; instaloader?: boolean } | null>(null);
   const [importedCharacterId, setImportedCharacterId] = useState('');
   const [brief, setBrief] = useState('');
   const [draft, setDraft] = useState('');
@@ -243,7 +243,7 @@ export default function AiCharactersScreen() {
       throw new Error(`Import stopped at page ${job.page}. ${job.resolverError ?? job.lastError ?? 'Try the import again.'}`);
     }
     setNotice(`Imported @${profile.username}: profile picture ${job.avatarImported ? 'saved' : 'not available'}, ${job.photos} photos, ${job.carousels} carousels, ${job.videos} videos and ${job.reels} Reels. ${job.skipped} unavailable, ${job.failed} failed.`);
-    if (!started.resolver.apify && !started.resolver.galleryDl) {
+    if (!started.resolver.apify && !started.resolver.galleryDl && !started.resolver.instaloader) {
       setNotice(`Imported @${profile.username}: profile picture ${job.avatarImported ? 'saved' : 'not available'}, ${job.photos} photos, ${job.carousels} carousels, ${job.videos} videos and ${job.reels} Reels. ${job.skipped} unavailable, ${job.failed} failed. Full carousel slides and video files need APIFY_TOKEN or the optional gallery-dl service; only provider-returned media was imported.`);
     }
     goTab('posts');

@@ -492,8 +492,8 @@ async function galleryDlProfilePage(env, username, HttpError = InstagramImportEr
     const response = await fetch(endpoint.toString(), {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ username, limit: 100 }),
-      signal: AbortSignal.timeout(160000),
+      body: JSON.stringify({ username, limit: INITIAL_LIMIT }),
+      signal: AbortSignal.timeout(220000),
     });
     if (!response.ok) throw new Error(`gallery-dl profile service returned ${response.status}.`);
     const payload = await response.json().catch(() => null);
@@ -674,7 +674,7 @@ function normalizeInstagramPost(serp, apify, position) {
     ...children.map((child) => child?.videoUrl ?? child?.video_url)].filter(Boolean);
   const isReel = productType === 'clips' || productType === 'reel' || /\/reels?\//i.test(String(apify?.url ?? ''));
   const isVideo = Boolean(serp?.is_video || type === 'video' || videoUrls.length || isReel);
-  const isCarousel = !isVideo && (productType === 'carousel_container' || productType === 'sidecar' || type === 'sidecar' || children.length > 0 || images.length > 1);
+  const isCarousel = !isVideo && (productType === 'carousel_container' || productType === 'sidecar' || type === 'sidecar' || children.length > 1 || images.length > 1);
   const publishedAt = sourceDate(apify?.timestamp, serp?.taken_at, serp?.timestamp);
   const imageOrder = isCarousel ? images : displayCandidates;
   const seconds = Number(apify?.videoDuration ?? serp?.video_duration);
@@ -749,14 +749,15 @@ async function importInstagramPost(env, character, post, timestamp, options = {}
     const slides = [...new Set(post.images)].slice(0, 10);
     if (slides.length < 2) return unavailability('carousel', 'carousel_slides_unavailable');
     try {
-      const keys = [];
-      for (const [index, imageUrl] of slides.entries()) {
+      // Download all slides in parallel, then keep their carousel order.
+      const keys = await Promise.all(slides.map(async (imageUrl, index) => {
         const media = await downloadMedia([imageUrl], 'image');
         if (!media) throw new Error('slide download failed');
         const key = `ai-character/imported/${character.id}/instagram/${shortcode}/${index}-${crypto.randomUUID()}`;
         await env.FILES.put(key, media.bytes, { httpMetadata: { contentType: media.type } });
-        stored.push(key); keys.push(key);
-      }
+        stored.push(key);
+        return key;
+      }));
       const postId = await insert(keys, false, null);
       if (!postId) {
         await cleanup();
@@ -772,13 +773,15 @@ async function importInstagramPost(env, character, post, timestamp, options = {}
     const kind = post.isReel ? 'reel' : 'video';
     if (!post.videoUrl) return unavailability(kind, 'video_file_unavailable');
     try {
-      const video = await downloadMedia([post.videoUrl], 'video');
+      const [video, poster] = await Promise.all([
+        downloadMedia([post.videoUrl], 'video'),
+        downloadMedia(post.images, 'image'),
+      ]);
       if (!video) throw new Error('video download failed');
       const videoKey = `ai-character/imported/${character.id}/instagram/${shortcode}/${crypto.randomUUID()}.mp4`;
       await env.FILES.put(videoKey, video.bytes, { httpMetadata: { contentType: video.type } });
       stored.push(videoKey);
       let posterKey = null;
-      const poster = await downloadMedia(post.images, 'image');
       if (poster) {
         posterKey = `ai-character/imported/${character.id}/instagram/${shortcode}/${crypto.randomUUID()}-poster`;
         await env.FILES.put(posterKey, poster.bytes, { httpMetadata: { contentType: poster.type } });
@@ -857,7 +860,12 @@ async function instagramWindow(env, username, first, boundary, maxPages, HttpErr
     if (boundary || rows.size >= INITIAL_LIMIT || !page.next || !page.posts.length ||
         tokens.has(page.next) || pages >= maxPages) break;
     tokens.add(page.next);
-    page = await serpApiPage(env, username, page.next, HttpError);
+    try {
+      page = await serpApiPage(env, username, page.next, HttpError);
+    } catch {
+      // Keep the pages already fetched instead of failing the whole import.
+      break;
+    }
   } while (true);
   const date = (raw) => sourceDate(raw.taken_at, raw.timestamp) || '';
   const posts = [...rows.values()].sort((a,b) => date(b).localeCompare(date(a)))

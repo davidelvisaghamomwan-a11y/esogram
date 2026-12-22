@@ -1844,6 +1844,8 @@ async function health(_request, env) {
       firebase_project: Boolean(env.FIREBASE_PROJECT_ID),
       audius_api_key: Boolean(env.AUDIUS_API_KEY),
       serpapi: Boolean(env.SERPAPI_API_KEY),
+      apify: Boolean(env.APIFY_TOKEN),
+      gallery_dl: Boolean(String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()),
       stream_api_token: Boolean(env.CLOUDFLARE_STREAM_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID),
       fcm_service_account: Boolean(env.FCM_SERVICE_ACCOUNT_JSON),
       // AI safety scan: media is scanned only when both flags below are true.

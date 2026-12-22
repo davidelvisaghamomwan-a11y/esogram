@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from app import normalize_records, extract_with_fallback
+from app import normalize_records, extract_with_fallback, parse_gallery_dl_output, cookie_values, gallery_dl_records
 
 
 class NormalizeGalleryDlTests(unittest.TestCase):
@@ -47,6 +47,68 @@ class NormalizeGalleryDlTests(unittest.TestCase):
         self.assertEqual(posts, [])
 
 
+
+    def test_parses_pretty_gallery_dl_message_array(self):
+        import json
+        output = json.dumps([
+            [2, "", {"post_shortcode": "CAR1", "post_id": "9", "description": "two slides"}],
+            [3, "https://cdn.example/one.jpg", {
+                "post_shortcode": "CAR1", "post_id": "9", "post_url": "https://www.instagram.com/p/CAR1/",
+                "description": "two slides", "display_url": "https://cdn.example/one.jpg", "video_url": None, "extension": "jpg",
+            }],
+            [3, "https://cdn.example/two.jpg", {
+                "post_shortcode": "CAR1", "post_id": "9", "post_url": "https://www.instagram.com/p/CAR1/",
+                "description": "two slides", "display_url": "https://cdn.example/two.jpg", "video_url": None, "extension": "jpg",
+            }],
+        ], indent=2)
+        records, queued = parse_gallery_dl_output(output)
+        self.assertFalse(queued)
+        self.assertEqual(len(records), 2)
+        posts = normalize_records(records)
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]["productType"], "carousel_container")
+        self.assertEqual(posts[0]["images"], ["https://cdn.example/one.jpg", "https://cdn.example/two.jpg"])
+
+    def test_parses_json_lines_output_too(self):
+        import json
+        output = "\n".join([
+            json.dumps([3, "https://cdn.example/a.jpg", {"post_shortcode": "LINE1", "display_url": "https://cdn.example/a.jpg"}]),
+            json.dumps([3, "https://cdn.example/b.jpg", {"post_shortcode": "LINE1", "display_url": "https://cdn.example/b.jpg"}]),
+        ])
+        records, _ = parse_gallery_dl_output(output)
+        posts = normalize_records(records)
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(len(posts[0]["images"]), 2)
+
+    def test_detects_instagram_login_wall_queue(self):
+        output = '[[6, "https://www.instagram.com/nasa/posts/", {"category": "instagram", "subcategory": "user"}]]'
+        records, queued = parse_gallery_dl_output(output)
+        self.assertEqual(records, [])
+        self.assertTrue(queued)
+
+    def test_video_keeps_poster_image(self):
+        posts = normalize_records([{
+            "post_shortcode": "REEL5", "post_url": "https://www.instagram.com/reel/REEL5/",
+            "display_url": "https://cdn.example/poster.jpg", "video_url": "https://cdn.example/video.mp4",
+        }])
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]["videoUrl"], "https://cdn.example/video.mp4")
+        self.assertEqual(posts[0]["displayUrl"], "https://cdn.example/poster.jpg")
+        self.assertEqual(posts[0]["productType"], "clips")
+
+    def test_cookie_env_accepts_header_and_json(self):
+        with patch.dict("os.environ", {"GALLERY_DL_COOKIES": "sessionid=abc; csrftoken=xyz"}, clear=False):
+            self.assertEqual(cookie_values(), {"sessionid": "abc", "csrftoken": "xyz"})
+        with patch.dict("os.environ", {"GALLERY_DL_COOKIES": '[{"name":"sessionid","value":"abc"}]'}, clear=False):
+            self.assertEqual(cookie_values(), {"sessionid": "abc"})
+
+    @patch("app.subprocess.run")
+    def test_login_wall_raises_clear_error(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stderr = ""
+        run.return_value.stdout = '[[6, "https://www.instagram.com/nasa/posts/", {"category": "instagram"}]]'
+        with self.assertRaisesRegex(RuntimeError, "login wall"):
+            gallery_dl_records("nasa", 3)
 
     @patch("app.instaloader_records")
     @patch("app.gallery_dl_records", side_effect=RuntimeError("gallery blocked"))
