@@ -1,0 +1,35 @@
+name: Test gallery-dl fallback service
+
+on:
+  pull_request:
+    paths:
+      - 'services/gallery-dl/**'
+      - '.github/workflows/gallery-dl-test.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'services/gallery-dl/**'
+      - '.github/workflows/gallery-dl-test.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check Python syntax
+        working-directory: services/gallery-dl
+        run: python -m py_compile app.py test_app.py
+      - name: Test media normalization
+        working-directory: services/gallery-dl
+        run: python -m unittest -v
+      - name: Build container image
+        working-directory: services/gallery-dl
+        run: docker build -t esogram-gallery-dl:test .
