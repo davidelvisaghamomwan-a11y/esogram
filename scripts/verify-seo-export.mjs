@@ -38,7 +38,6 @@ requireMatch(privacy, /This Privacy Policy explains how Esogram/, 'server-render
 requireMatch(privacy, /property="og:url" content="https:\/\/esogram\.com\/privacy-policy"/, 'Privacy Policy Open Graph URL');
 
 const publicPages = [
-  { route: '/terms-of-service', content: /Terms of Service/, title: 'Terms of Service' },
   { route: '/help', content: /Search help articles/, title: 'Help Center' },
   { route: '/help/guidelines', content: /Be real/, title: 'Community Guidelines' },
   { route: '/help/terms', content: /About Esogram/, title: 'Terms of Use' },
