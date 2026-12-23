@@ -5144,6 +5144,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               </View>
               <View style={styles.trimTrackWrap}>
                 <View style={styles.trimTrack} onLayout={(event) => { trimBarWidth.current = Math.max(1, event.nativeEvent.layout.width); }}>
+                  {thumbnails[clip.uri] ? (
+                    <Image source={{ uri: thumbnails[clip.uri] }} contentFit="cover" cachePolicy="memory-disk"
+                      style={StyleSheet.absoluteFill} pointerEvents="none" />
+                  ) : null}
                   <View
                     pointerEvents="none"
                     style={[
@@ -6567,8 +6571,8 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     sizeOptionLabel: { ...GLASS_LABEL, fontSize: 13, },
     sizeOptionLabelSelected: { color: SOLID_WHITE },
     trimTrackWrap: { paddingHorizontal: 18, paddingVertical: 4 },
-    trimTrack: { height: 44, borderRadius: 10, backgroundColor: CHIP_GREY, justifyContent: 'center', position: 'relative' },
-    trimRange: { position: 'absolute', top: 0, bottom: 0, borderRadius: 8, backgroundColor: SOLID_BLACK },
+    trimTrack: { height: 58, borderRadius: 10, backgroundColor: '#1A1A1A', justifyContent: 'center', position: 'relative', overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)' },
+    trimRange: { position: 'absolute', top: 0, bottom: 0, borderRadius: 7, backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 2, borderColor: EDITOR_PINK },
     trimHandle: { position: 'absolute', top: -4, width: 28, height: 52, marginLeft: -14, borderRadius: 10, borderWidth: 2, borderColor: SOLID_BLACK, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     trimHandleGrip: { width: 4, height: 22, borderRadius: 2, backgroundColor: SOLID_BLACK },
     iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
