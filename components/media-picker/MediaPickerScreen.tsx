@@ -77,7 +77,7 @@ import { useStoryStore } from '@/store/storyStore';
 import { go, goBack } from '@/utils/navigation';
 import { clearReelDraft, updateReelDraft } from '@/src/navigation/reelDraft';
 import { editorHrefFor } from '@/utils/mediaPickerDeepLink';
-import { openCreatePostEditor, openCreateStoryFlow } from '@/src/navigation/createFlow';
+import { openCreatePostEditor, openCreateStoryFlow, openPickerCaptureEditor } from '@/src/navigation/createFlow';
 import type { MediaAsset } from '@/src/types/create';
 
 type Props = { kind: PickerKind };
@@ -148,7 +148,6 @@ export function MediaPickerScreen({ kind }: Props) {
   const configure = useMediaPickerStore((state) => state.configure);
   const updateEdit = useMediaPickerStore((state) => state.updateEdit);
   const replaceUri = useMediaPickerStore((state) => state.replaceUri);
-  const addCaptured = useMediaPickerStore((state) => state.addCaptured);
   const length = useMediaPickerStore((state) => state.length);
   const setLength = useMediaPickerStore((state) => state.setLength);
 
@@ -997,25 +996,10 @@ export function MediaPickerScreen({ kind }: Props) {
             onOpenGallery={() => setTab('gallery')}
             onClose={() => setTab('gallery')}
             onCaptured={(asset) => {
-              if (kind === 'reel' && asset.type === 'image') {
+              if (openPickerCaptureEditor(asset, { storyMode: kind === 'story' })) {
                 setTab('gallery');
-                openSelectedPhotos([asset]);
-                return;
+                setError(null);
               }
-              if (kind === 'post' && asset.type === 'video') {
-                setTab('gallery');
-                sendVideoToReel(asset);
-                return;
-              }
-              if (kind === 'story' && !multiSelect) {
-                setTab('gallery');
-                onSelect(asset);
-                return;
-              }
-              if (isPost && !multiSelect) setSelected([asset]);
-              else addCaptured(asset);
-              setTab('gallery');
-              setError(null);
             }}
           />
         </>

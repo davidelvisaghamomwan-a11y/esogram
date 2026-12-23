@@ -5,8 +5,7 @@
  * component the Camera tab uses, so flash, flip, timer, beauty, portrait, dual
  * and tap/hold behave the same in both places.
  *
- * After "Use", the shot is added to the picker selection and the app returns to
- * the picker for the current mode (Story by default), with the preview updated.
+ * After "Use", the shot opens the shared editor in the current mode.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, Text, View } from 'react-native';
@@ -17,13 +16,13 @@ import { PICKER_CONFIG } from '@/lib/mediaPickerData';
 import { PICKER_TOKENS } from '@/lib/mediaPickerTheme';
 import { MOCK_MEDIA } from '@/lib/mockMedia';
 import { useMediaPickerStore } from '@/store/mediaPickerStore';
+import { openPickerCaptureEditor } from '@/src/navigation/createFlow';
 import { go, goBack } from '@/utils/navigation';
 import { pickerPathForKind } from '@/utils/mediaPickerDeepLink';
 
 export default function CreateCameraScreen() {
   const insets = useSafeAreaInsets();
   const kind = useMediaPickerStore((state) => state.kind);
-  const addCaptured = useMediaPickerStore((state) => state.addCaptured);
   const selected = useMediaPickerStore((state) => state.selected);
   const tokens = PICKER_TOKENS[kind];
   const config = PICKER_CONFIG[kind];
@@ -53,9 +52,7 @@ export default function CreateCameraScreen() {
         onOpenGallery={() => go(pickerPathForKind(kind))}
         onClose={() => goBack('/home')}
         onCaptured={(asset) => {
-          addCaptured(asset);
-          // Back to the picker with the new shot selected and previewed.
-          go(pickerPathForKind(kind));
+          openPickerCaptureEditor(asset, { storyMode: kind === 'story', replace: true });
         }}
       />
       <View style={{ height: insets.bottom }} />

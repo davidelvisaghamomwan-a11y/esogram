@@ -8,12 +8,13 @@ const js = ts.transpileModule(read('src/navigation/createFlow.ts'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
 }).outputText;
 const calls = [];
+let postingAllowed = true;
 const mod = { exports: {} };
 new Function('require', 'module', 'exports', js)((id) => {
   if (id === 'expo-router') return { router: {
     push: (route) => calls.push(['push', route]), replace: (route) => calls.push(['replace', route]),
   } };
-  if (id === '@/lib/restrictedActions') return { guardRestrictedAction: () => true };
+  if (id === '@/lib/restrictedActions') return { guardRestrictedAction: () => postingAllowed };
   throw Error(`Unexpected import ${id}`);
 }, mod, mod.exports);
 const nav = mod.exports;
@@ -60,6 +61,32 @@ test('mixed selections and video-first Posts retain their order and Post mode', 
   assert.equal(nav.peekEditorHandoff().type, 'post');
   nav.createRouterNavigation().navigate('Editor', { assets: mixed, type: 'post' });
   assert.deepEqual(nav.peekEditorHandoff().assets, mixed);
+});
+
+test('accepting a camera shot opens the editor with the original capture facts', () => {
+  nav.clearEditorHandoff();
+  calls.length = 0;
+  const still = { ...photo('camera'), type: 'image', fileName: 'shot.jpg' };
+  assert.equal(nav.openPickerCaptureEditor(still, { storyMode: true, replace: true }), true);
+  assert.deepEqual(calls.pop(), ['replace', '/create-flow/editor']);
+  assert.equal(nav.peekEditorHandoff().storyMode, true);
+  assert.equal(nav.peekEditorHandoff().assets[0].type, 'photo');
+  assert.equal(nav.peekEditorHandoff().assets[0].filename, 'shot.jpg');
+
+  assert.equal(nav.openPickerCaptureEditor(video, { storyMode: false }), true);
+  assert.deepEqual(calls.pop(), ['push', '/create-flow/editor']);
+  assert.equal(nav.peekEditorHandoff().type, 'reel');
+  assert.equal(nav.peekEditorHandoff().assets[0].uri, video.uri);
+  assert.equal(nav.peekEditorHandoff().assets[0].duration, video.duration);
+
+  postingAllowed = false;
+  try {
+    assert.equal(nav.openPickerCaptureEditor(still, { storyMode: true }), false);
+    assert.deepEqual(calls, []);
+    assert.equal(nav.peekEditorHandoff().assets[0].uri, video.uri);
+  } finally {
+    postingAllowed = true;
+  }
 });
 
 test('both photo pickers call the common handoff and the old Reel component is removed', () => {

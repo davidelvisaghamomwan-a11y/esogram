@@ -12,6 +12,7 @@
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { router, type Href } from 'expo-router';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import type { PickerAsset } from '@/lib/mediaPickerData';
 import type { SharedEditorDraft } from '@/src/screens/TikTokStyleEditor/editorDraft';
 import type { EditorTemplateChoice } from '@/src/screens/TikTokStyleEditor/templateApi';
 import type { RootStackParamList } from './types';
@@ -135,6 +136,27 @@ export function openCreatePostEditor(assets: MediaAsset[], options: { replace?: 
   };
   if (options.replace) router.replace('/create-flow/editor' as Href);
   else router.push('/create-flow/editor' as Href);
+  return true;
+}
+
+/** Send a shot accepted in the picker camera to the shared editor. */
+export function openPickerCaptureEditor(
+  capture: PickerAsset,
+  options: { storyMode: boolean; replace?: boolean },
+): boolean {
+  if (!capture.uri || !guardRestrictedAction('post')) return false;
+  const asset: MediaAsset = {
+    id: capture.id,
+    uri: capture.uri,
+    type: capture.type === 'video' ? 'video' : 'photo',
+    width: capture.width,
+    height: capture.height,
+    duration: capture.type === 'video' ? capture.duration ?? 0 : 0,
+    filename: capture.fileName,
+    creationTime: capture.creationTime,
+    thumbnail: capture.thumbnail,
+  };
+  routeTo('Editor', { assets: [asset], storyMode: options.storyMode }, options.replace === true);
   return true;
 }
 
