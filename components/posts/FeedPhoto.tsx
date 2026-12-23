@@ -7,8 +7,9 @@
  *   filled at once while the full picture downloads.
  * - A grey shimmer sits behind the photo until the first frame is ready, then
  *   the photo fades in (`transition`).
- * - A failed file shows a grey placeholder and Retry. Retry remounts the image,
- *   which asks the cache again.
+ * - A failed file retries itself twice with a short delay, then shows a grey
+ *   placeholder and Retry. Retry remounts the image, which asks the cache again.
+ * - A new source clears the old error, so a refreshed feed can recover.
  * - COVER fit, so a 1:1 or 4:5 box is never letterboxed.
  */
 import { Image } from 'expo-image';
@@ -23,6 +24,16 @@ function sourceOf(media: MediaSource) {
   // Keep the Firebase bearer header attached to protected Worker/R2 media.
   // Dropping it here made private-account photos fail with HTTP 404.
   return toImageSource(media);
+}
+
+/** Automatic retries before the error placeholder is shown. */
+const MAX_AUTO_RETRIES = 2;
+
+/** Stable key for a source, so object sources do not reset on each render. */
+function sourceKeyOf(media: MediaSource): string {
+  if (typeof media === 'string') return media;
+  if (media && typeof media === 'object') return String(media.uri ?? '');
+  return String(media ?? '');
 }
 
 export function FeedPhoto({
@@ -44,6 +55,44 @@ export function FeedPhoto({
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
   const pulse = useRef(new Animated.Value(0.55)).current;
+  const autoRetries = useRef(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sourceKey = sourceKeyOf(source);
+
+  // A new URL starts clean: drop any old error and pending auto retry.
+  useEffect(() => {
+    if (retryTimer.current) {
+      clearTimeout(retryTimer.current);
+      retryTimer.current = null;
+    }
+    autoRetries.current = 0;
+    setStatus('loading');
+    setAttempt(0);
+  }, [sourceKey]);
+
+  useEffect(
+    () => () => {
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+    },
+    []
+  );
+
+  const handleError = () => {
+    // A slow or cancelled request should not stick the card in the error
+    // state. Try again twice before asking the viewer to tap Retry.
+    if (autoRetries.current < MAX_AUTO_RETRIES) {
+      autoRetries.current += 1;
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+      const delay = 600 * autoRetries.current;
+      retryTimer.current = setTimeout(() => {
+        retryTimer.current = null;
+        setStatus('loading');
+        setAttempt((value) => value + 1);
+      }, delay);
+      return;
+    }
+    setStatus('error');
+  };
 
   // A slow shimmer while the file downloads.
   useEffect(() => {
@@ -76,10 +125,15 @@ export function FeedPhoto({
         accessible
         accessibilityLabel={altText || accessibilityLabel || 'Photo'}
         onLoad={() => {
+          if (retryTimer.current) {
+            clearTimeout(retryTimer.current);
+            retryTimer.current = null;
+          }
+          autoRetries.current = 0;
           setStatus('ready');
           onLoad?.();
         }}
-        onError={() => setStatus('error')}
+        onError={handleError}
       />
 
       {status === 'error' ? (
@@ -88,6 +142,7 @@ export function FeedPhoto({
           <Text style={styles.errorText}>This photo could not load.</Text>
           <Pressable
             onPress={() => {
+              autoRetries.current = 0;
               setStatus('loading');
               setAttempt((value) => value + 1);
             }}
