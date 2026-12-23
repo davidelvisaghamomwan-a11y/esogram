@@ -242,7 +242,14 @@ export const HELP_ARTICLES: HelpArticle[] = [
     title: 'Your account is deleted or deactivated',
     topic: 'Account',
     keywords: 'deleted deletion deactivated inactive archive cancel restore 30 days',
-    body: 'A deleted account stays in a 30-day window. Log in before the date shown to cancel deletion. You can download your archive while the window is open. After 30 days the account is removed permanently and the username is free for other people. A deactivated account hides the profile until you log in again. The same page opens in the app and at esogram.com/account/deleted.',
+    body: 'A deleted account stays in a 30-day window. Log in before the date shown to cancel deletion. You can download your archive while the window is open. After 30 days the account is removed permanently and the username is free for other people. A deactivated account hides the profile until you log in again. Full deletion steps (in-app and by email) are at esogram.com/help/delete-account. The same status page opens in the app and at esogram.com/account/deleted.',
+  },
+  {
+    id: 'delete-account',
+    title: 'Delete your Esogram account',
+    topic: 'Account',
+    keywords: 'delete account permanent email request 30 days download data deactivate',
+    body: 'You can permanently delete your account from Settings → Delete Account, or by emailing esogramsupport@gmail.com from the address on the account. After you confirm, the account is hidden for 30 days so you can cancel by logging in. On day 30 the profile, photos, videos, comments, likes and followers are removed. Download your data before the window ends. If you only need a break, deactivate instead. Full page: esogram.com/help/delete-account.',
   },
   {
     id: 'download-your-data',
@@ -286,6 +293,14 @@ export const HELP_LINKS: HelpLink[] = [
     icon: 'help-circle-outline',
     path: '/help',
     keywords: 'help center articles support',
+  },
+  {
+    key: 'delete-account',
+    title: 'Delete your account',
+    subtitle: 'Permanent deletion steps, 30-day window, email request',
+    icon: 'trash-outline',
+    path: '/help/delete-account',
+    keywords: 'delete account permanent email request 30 days download data',
   },
   {
     key: 'problem',
