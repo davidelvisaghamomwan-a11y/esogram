@@ -13575,6 +13575,9 @@ async function deleteFirebaseIdentity(env, firebaseUid) {
   if (!serviceAccount?.client_email || !serviceAccount?.private_key || !serviceAccount?.project_id) {
     throw new Error('Firebase service-account JSON is missing required fields');
   }
+  if (env.FIREBASE_PROJECT_ID && serviceAccount.project_id !== env.FIREBASE_PROJECT_ID) {
+    throw new Error('Firebase service-account project does not match FIREBASE_PROJECT_ID');
+  }
   const accessToken = await firebaseAdminAccessToken(serviceAccount);
   const response = await fetch(
     `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(serviceAccount.project_id)}/accounts:delete`,
