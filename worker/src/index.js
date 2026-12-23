@@ -7174,8 +7174,11 @@ async function purgeAccount(env, userId) {
   await collect('SELECT avatar_key FROM users WHERE id = ?');
   await collect("SELECT front_key, back_key, evidence_key FROM account_appeals WHERE user_id = ?");
   const keys = [...new Set(mediaKeys)];
-  if (keys.length) {
-    await env.FILES.delete(keys).catch((error) => console.error('account media delete failed', error));
+  // R2 accepts bounded delete batches. Do not swallow failures: the scheduled
+  // deletion worker must retry instead of removing the D1 identity while media
+  // remains in storage.
+  for (let offset = 0; offset < keys.length; offset += 1000) {
+    await env.FILES.delete(keys.slice(offset, offset + 1000));
   }
 
   const ownedPosts = 'SELECT id FROM posts WHERE user_id = ?';
@@ -13510,9 +13513,119 @@ const ROUTES = [
   ['HEAD', /^\/media\/(?<key>.+)$/, serveMedia],
 ];
 
+/**
+ * Delete a Firebase Authentication identity after the 30-day recovery window.
+ * FIREBASE_SERVICE_ACCOUNT_JSON is a Worker secret containing the Firebase
+ * project's service-account JSON (never commit this value to the repository).
+ */
+function base64UrlJson(value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
+}
+
+async function firebaseAdminAccessToken(serviceAccount) {
+  const pem = String(serviceAccount.private_key ?? '').replace(/\\\\n/g, '\\n');
+  const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, '');
+  const binary = atob(body);
+  const keyBytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  const key = await crypto.subtle.importKey(
+    'pkcs8', keyBytes,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false, ['sign']
+  );
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const unsigned = base64UrlJson({ alg: 'RS256', typ: 'JWT' }) + '.' +
+    base64UrlJson({
+      iss: serviceAccount.client_email,
+      scope: 'https://www.googleapis.com/auth/identitytoolkit',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: issuedAt,
+      exp: issuedAt + 3600,
+    });
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned)
+  ));
+  let binarySignature = '';
+  for (const byte of signature) binarySignature += String.fromCharCode(byte);
+  const assertion = unsigned + '.' + btoa(binarySignature)
+    .replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+  });
+  if (!response.ok) throw new Error('Firebase service-account token exchange failed');
+  const result = await response.json();
+  if (!result.access_token) throw new Error('Firebase service-account token missing');
+  return result.access_token;
+}
+
+async function deleteFirebaseIdentity(env, firebaseUid) {
+  let serviceAccount;
+  try {
+    serviceAccount = JSON.parse(String(env.FIREBASE_SERVICE_ACCOUNT_JSON ?? ''));
+  } catch {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is missing or invalid');
+  }
+  if (!serviceAccount?.client_email || !serviceAccount?.private_key || !serviceAccount?.project_id) {
+    throw new Error('Firebase service-account JSON is missing required fields');
+  }
+  const accessToken = await firebaseAdminAccessToken(serviceAccount);
+  const response = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(serviceAccount.project_id)}/accounts:delete`,
+    {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ localId: firebaseUid }),
+    }
+  );
+  if (response.ok) return;
+  const detail = await response.text().catch(() => '');
+  // A retry after Firebase succeeded but D1/R2 cleanup failed is idempotent.
+  if (response.status === 400 && /USER_NOT_FOUND|user not found/i.test(detail)) return;
+  throw new Error(`Firebase identity deletion failed (HTTP ${response.status})`);
+}
+
+async function purgeExpiredAccountRequests(env) {
+  const cutoff = new Date(Date.now() - DELETION_WINDOW_DAYS * DAY_MS).toISOString();
+  const due = await all(env,
+    `SELECT id, COALESCE(firebase_uid, id) AS firebase_uid
+       FROM users
+      WHERE deletion_requested_at IS NOT NULL
+        AND deletion_requested_at <= ?
+      ORDER BY deletion_requested_at ASC
+      LIMIT 25`,
+    cutoff
+  );
+  for (const account of due) {
+    try {
+      // Remove the login identity first; D1/R2 cleanup is retried safely if
+      // any later storage operation fails.
+      await deleteFirebaseIdentity(env, account.firebase_uid);
+      await purgeAccount(env, account.id);
+    } catch (error) {
+      console.error('scheduled account deletion failed', {
+        userId: account.id,
+        error: String(error?.message ?? error).slice(0, 240),
+      });
+    }
+  }
+}
+
 export default {
   async scheduled(_event, env) {
     await ensureSchema(env);
+    // Finish account deletions only after the full 30-day recovery window.
+    // Per-account failures are logged and retried on the next five-minute tick.
+    await purgeExpiredAccountRequests(env);
     // Clean pre-2026 AI highlights once per tick before the jobs that may sync.
     await purgePreCutoffAiHighlights(env).catch(() => {});
     const results = await Promise.allSettled([
