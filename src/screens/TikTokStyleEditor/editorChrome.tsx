@@ -26,7 +26,7 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, ra
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }}
       onPress={onPress} disabled={disabled} hitSlop={rail ? { top: 10, bottom: 10, left: 10, right: 10 } : undefined}
       style={[styles.icon, rail && styles.tool, railTitle && styles.labeledTool, disabled && styles.disabled]}>
-      {icon ? <Ionicons name={icon} size={railTitle ? 22 : rail ? 30 : 27} color={rail ? chrome.text : selected ? EDITOR_PINK : chrome.text} style={styles.shadow} /> : (
+      {icon ? <Ionicons name={icon} size={railTitle ? 25 : rail ? 30 : 27} color={rail ? chrome.text : selected ? EDITOR_PINK : chrome.text} style={styles.shadow} /> : (
         <Text style={[styles.glyph, styles.shadow]}>{glyph}</Text>
       )}
       {railTitle ? <Text numberOfLines={1} style={[styles.railTitle, styles.shadow]}>{railTitle}</Text> : null}
@@ -111,20 +111,20 @@ const styles = StyleSheet.create({
   icon: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   tool: { backgroundColor: 'transparent' },
   labeledTool: { width: '100%', paddingHorizontal: 2, gap: 1 },
-  railTitle: { color: chrome.text, fontSize: 10, fontWeight: '700', textAlign: 'center' },
+  railTitle: { color: '#FFFFFF', fontSize: 10, fontWeight: '700', textAlign: 'center', includeFontPadding: false },
   glyph: { color: chrome.text, fontFamily: fonts2026.sansSemiBold, fontSize: 22, fontWeight: '600', letterSpacing: -0.5 },
   shadow: { textShadowColor: chrome.iconShadow, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
   disabled: { opacity: 0.5 },
-  dock: { marginTop: 'auto', backgroundColor: chrome.dock, borderTopWidth: StyleSheet.hairlineWidth, borderColor: chrome.hairline, paddingHorizontal: 14, gap: 6 },
+  dock: { marginTop: 'auto', backgroundColor: '#050505', borderTopWidth: 0, paddingHorizontal: 14, paddingTop: 6, gap: 8 },
   toggle: { alignItems: 'center' },
   slides: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 8, paddingHorizontal: 6 },
-  thumb: { width: TOUCH_TARGET, height: TOUCH_TARGET, borderRadius: 10, backgroundColor: chrome.control, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: 2, borderColor: 'transparent' },
+  thumb: { width: 60, height: 60, borderRadius: 8, backgroundColor: '#202020', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: 2, borderColor: 'transparent' },
   thumbSelected: { borderColor: '#FFFFFF' },
-  actions: { flexDirection: 'row', gap: 8, paddingTop: 7 },
-  publish: { flex: 1, borderRadius: 32, minHeight: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 },
+  actions: { flexDirection: 'row', gap: 10, paddingTop: 6 },
+  publish: { flex: 1, borderRadius: 14, minHeight: 56, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8 },
   story: { backgroundColor: '#FFFFFF' },
   next: { backgroundColor: chrome.primary },
   avatar: { width: 28, height: 28, borderWidth: 2, borderColor: '#27C8ED', borderRadius: 15 },
-  buttonText: { color: chrome.text, fontFamily: fonts2026.sansSemiBold, fontSize: 15, fontWeight: '600' },
+  buttonText: { color: chrome.text, fontFamily: fonts2026.sansSemiBold, fontSize: 16, fontWeight: '700' },
   storyText: { color: chrome.actionText },
 });
