@@ -32,8 +32,8 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, ra
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }}
       onPress={onPress} disabled={disabled}
-      style={[styles.icon, rail && !bare && styles.tool, hitSize ? { width: hitSize, height: hitSize } : null, style, disabled && styles.disabled]}>
-      {icon ? <Ionicons name={icon} size={iconSize ?? (rail ? 24 : 27)} color={selected ? EDITOR_PINK : '#FFFFFF'} style={[styles.shadow, smallShadow && styles.shadowSmall]} /> : (
+      style={[styles.icon, hitSize ? { width: hitSize, height: hitSize } : null, style, disabled && styles.disabled]}>
+      {icon ? <Ionicons name={icon} size={iconSize ?? (rail ? 24 : 27)} color={rail ? '#FFFFFF' : selected ? EDITOR_PINK : '#FFFFFF'} style={[styles.shadow, smallShadow && styles.shadowSmall]} /> : (
         <Text style={[styles.glyph, styles.shadow]}>{glyph}</Text>
       )}
     </Pressable>
@@ -100,7 +100,7 @@ export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet
         <Pressable accessibilityRole="button" accessibilityLabel="Your Story" onPress={onStory} disabled={locked}
           accessibilityState={{ disabled: locked }} style={[styles.publish, styles.story, locked && styles.disabled]}>
           {avatar ? <Image source={{ uri: avatar }} style={styles.avatar} contentFit="cover" /> : (
-            <Ionicons name="person-circle-outline" size={27} color="#171717" />
+            <Ionicons name="person-circle-outline" size={27} color="#000000" />
           )}
           <Text style={[styles.buttonText, styles.storyText]}>Your Story</Text>
         </Pressable>
@@ -128,8 +128,8 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 8, paddingTop: 7 },
   publish: { flex: 1, borderRadius: 32, minHeight: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 },
   story: { backgroundColor: '#FFFFFF' },
-  next: { backgroundColor: chrome.primary },
+  next: { backgroundColor: '#FE2C55' },
   avatar: { width: 28, height: 28, borderWidth: 2, borderColor: '#27C8ED', borderRadius: 15 },
   buttonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
-  storyText: { color: '#171717' },
+  storyText: { color: '#000000' },
 });

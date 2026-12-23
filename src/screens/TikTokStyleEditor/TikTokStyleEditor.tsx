@@ -67,7 +67,7 @@ import {
 import type { PostAudience } from '@/lib/api';
 import { DEFAULT_POST_PRIVACY, loadRememberedPrivacy, normalizePostPrivacy, rememberPrivacy, type PostPrivacySettings } from '@/lib/postPrivacy';
 import { fitTemplateClips, parseReusableEditorTemplate } from '@/lib/media/reusableEditorTemplate';
-import { fetchEditorTemplates, makeEditorTemplate, type EditorTemplateChoice } from './templateApi';
+import { fetchEditorTemplates, makeEditorTemplate, type EditorTemplateChoice, type TemplateMusic } from './templateApi';
 import type { Location } from '@/lib/mockLocations';
 import { useCreateStore, type CreateAudience, type CreateMedia, type CreateSettings } from '@/store/createStore';
 import {
@@ -395,6 +395,24 @@ type IoniconName = ComponentProps<typeof Ionicons>['name'];
 function clampNumber(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
+
+/** Pill label: song and artist, or "Original sound - creator" for an original audio. */
+function soundPillLabel(music: MusicChoice | null): string {
+  if (!music) return 'Add music';
+  if (music.isOriginal) return `Original sound${music.artist ? ` - ${music.artist}` : ''}`;
+  return music.artist ? `${music.title} - ${music.artist}` : music.title;
+}
+
+/** Built-in music for the local starter templates, picked from the real Esogram catalogue. */
+const STARTER_TEMPLATE_MUSIC_SLOT: Record<string, number> = {
+  slow: 0,
+  flash: 1,
+  vintage: 2,
+  'warm-fade': 3,
+  'neon-pop': 4,
+  'cyber-dusk': 5,
+  'cool-blue': 6,
+};
 type Layer = { color: string; opacity: number } | null;
 /** The cover: a frame of the video, or a picture from the gallery. */
 type CoverChoice = { kind: 'frame' | 'picture'; uri: string } | null;
@@ -915,16 +933,43 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   );
   const [chosenMusicLevel, setMusicVolume] = useState<number | null>(null);
   const [originalLevel, setVideoVolume] = useState(0.5);
-  const templateAudioId = music?.id;
+  const templateLookupAudioRef = useRef<string | null>(null);
+  const templateMusicInputRef = useRef<TemplateMusic | null>(null);
+  templateMusicInputRef.current = music
+    ? {
+        id: music.id,
+        title: music.title,
+        artist: music.artist,
+        isOriginal: music.isOriginal === true,
+        previewUrl: music.previewUrl,
+        trackDuration: music.trackDuration,
+      }
+    : null;
   useEffect(() => {
-    if (!templatesOpen || !templateAudioId) return;
+    if (!templatesOpen) {
+      templateLookupAudioRef.current = null;
+      return;
+    }
+    // Load the templates for the sound that was selected when the sheet opened.
+    // Switching template music while the sheet is open must not reload the list.
+    if (templateLookupAudioRef.current) return;
+    const audioMusic = templateMusicInputRef.current;
+    if (!audioMusic) return;
+    templateLookupAudioRef.current = audioMusic.id;
     let active = true;
     setTemplateError(false);
-    void fetchEditorTemplates(templateAudioId).then((list) => {
-      if (active) setAudioTemplates({ audioId: templateAudioId, list });
+    void fetchEditorTemplates(audioMusic.id).then((list) => {
+      if (!active) return;
+      // Public templates returned for this sound all carry that sound as their own music.
+      setAudioTemplates({ audioId: audioMusic.id, list: list.map((item) => (item.music === undefined ? { ...item, music: audioMusic } : item)) });
     }).catch(() => { if (active) setTemplateError(true); });
     return () => { active = false; };
-  }, [templatesOpen, templateAudioId]);
+  }, [templatesOpen]);
+  useEffect(() => {
+    if (!templatesOpen) return;
+    const store = useMusicStore.getState();
+    if (store.status === 'idle') void store.hydrate();
+  }, [templatesOpen]);
   // The top-bar sound icon mutes the music preview; tapping the song name opens the sound list.
   const [musicMuted, setMusicMuted] = useState(false);
   // The trim slider edits this draft; a throttled preview seeks the chosen song.
@@ -3903,14 +3948,43 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setPhotoTransforms(transforms);
     setVideoSize(structure?.videoRatio ?? baseline.videoSize);
     setVideoTransform(structure?.videoCrop ?? baseline.videoTransform);
-    setMusic((current) => {
-      if (!current) return current;
-      if (!structure) return baseline.music?.id === current.id ? { ...current, startTime: baseline.music.startTime, duration: baseline.music.duration } : current;
-      if (current.loopToFit) return { ...current, startTime: 0, duration: length };
-      const maxStart = Math.max(0, (current.trackDuration ?? length) - length);
-      const startTime = current.isOriginal ? current.startTime : Math.min(structure.musicStart, maxStart);
-      return { ...current, startTime, duration: Math.min(length, current.trackDuration ?? length) };
-    });
+    // Every template owns its music. Undefined on an old template means its
+    // own sound came from the current audio page; null means no music at all.
+    const choiceMusic = choice ? (choice.music === undefined ? baseline.music : choice.music) : baseline.music;
+    let nextMusic: MusicChoice | null = null;
+    if (!choice) {
+      // No template: restore the exact music the user had before templates.
+      nextMusic = baseline.music;
+      setNotice(null);
+    } else if (choiceMusic) {
+      nextMusic = {
+        id: choiceMusic.id,
+        title: choiceMusic.title,
+        artist: choiceMusic.artist,
+        isOriginal: choiceMusic.isOriginal,
+        previewUrl: choiceMusic.previewUrl,
+        startTime: 0,
+        duration: Math.max(0.1, length),
+        loopToFit: true,
+        trackDuration: choiceMusic.trackDuration ?? Math.max(0.1, length),
+      };
+      setNotice(null);
+    } else {
+      // No music in Esogram for this template: never leave the old song playing.
+      setNotice('This template has no music in Esogram.');
+    }
+    committedMusicRef.current = nextMusic;
+    if (nextMusic) {
+      setMusicMuted(false);
+      if (musicLevel <= 0) setMusicVolume(defaultMusicLevel);
+    }
+    setMusic(nextMusic);
+    if (nextMusic && !soundOpenRef.current) {
+      // Play the template music (or restored music) in the preview immediately.
+      setPlaying(true);
+      if (clip?.type === 'video') void videoRef.current?.playAsync().catch(() => {});
+      setPlaybackCycle((value) => value + 1);
+    }
   };
 
   useEffect(() => {
@@ -3942,8 +4016,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     );
   }
 
-  const matchingTemplates = audioTemplates?.audioId === music?.id
-    ? audioTemplates?.list.filter((item) => item.structure.slots[0]?.kind === clip.type) ?? [] : [];
+  const matchingTemplates = audioTemplates && templateLookupAudioRef.current === audioTemplates.audioId
+    ? audioTemplates.list.filter((item) => item.structure.slots[0]?.kind === clip.type) ?? [] : [];
   const starterPresets: { id: string; name: string; speed?: number; transition?: string; filter?: FilterName }[] = [
     ...(clip.type === 'video' ? [{ id: 'slow', name: 'Slow Motion', speed: 0.5 }] : []),
     ...(clip.type === 'video' && clips.length > 1 ? [{ id: 'flash', name: 'Flash Transition', transition: 'flash' }] : []),
@@ -3955,6 +4029,21 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       { id: 'cool-blue', name: 'Cool Blue', filter: 'Oslo' },
     ] satisfies { id: string; name: string; filter: FilterName }[] : []),
   ];
+  const starterMusicTracks = libraryTracks.length
+    ? libraryTracks
+    : [...Object.values(recentTracksMap), ...Object.values(savedTracks)];
+  const starterTemplateMusic = (id: string): TemplateMusic | null => {
+    const slot = STARTER_TEMPLATE_MUSIC_SLOT[id];
+    if (slot === undefined || starterMusicTracks.length === 0) return null;
+    const track = starterMusicTracks[slot % starterMusicTracks.length];
+    return {
+      id: track.id,
+      title: track.title,
+      artist: track.artist || 'Esogram',
+      previewUrl: track.previewUrl,
+      trackDuration: track.durationSec,
+    };
+  };
   const starters: TemplatePreset[] = starterPresets.flatMap((item) => {
     const structure = parseReusableEditorTemplate({
       version: 1, speed: item.speed, transition: item.transition,
@@ -3962,7 +4051,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         kind: entry.type, filter: item.filter, intensity: 80,
       })),
     });
-    return structure ? [{ id: item.id, name: item.name, artwork_url: null, structure, photoLook: clip.type === 'photo' }] : [];
+    return structure ? [{
+      id: item.id, name: item.name, artwork_url: null, structure,
+      photoLook: clip.type === 'photo', music: starterTemplateMusic(item.id),
+    }] : [];
   });
   const templateChoices = matchingTemplates.length && clip.type !== 'photo' ? matchingTemplates : [
     ...starters.filter((item) => !matchingTemplates.some((shared) => shared.id === item.id)), ...matchingTemplates,
@@ -4187,7 +4279,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     <Ionicons name="musical-note" size={17} color="#FFFFFF" />
                   </View>
                   <Text style={styles.soundPillTitle} numberOfLines={1} ellipsizeMode="tail">
-                    {music ? music.title : 'Add music'}
+                    {soundPillLabel(music)}
                   </Text>
                 </Pressable>
                 {music ? (
@@ -5934,11 +6026,11 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     shareSentLabel: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
     whiteMeta: { color: '#616161', fontSize: 13 },
     whiteGroup: { backgroundColor: '#F6F6F6', borderRadius: 12 },
-    templateSheet: { backgroundColor: chrome.sheet, borderTopWidth: StyleSheet.hairlineWidth, borderColor: chrome.hairline,
-      borderTopLeftRadius: 24, borderTopRightRadius: 24, flexShrink: 1, paddingTop: 7, paddingBottom: 13, gap: 4, overflow: 'hidden' },
-    // Top music pill: dark rounded pill, note + white bold name + divider + X, all centred on one line.
+    templateSheet: { backgroundColor: '#161616', borderTopWidth: StyleSheet.hairlineWidth, borderColor: '#1F1F1F',
+      borderTopLeftRadius: 24, borderTopRightRadius: 24, flexShrink: 1, paddingTop: 0, paddingBottom: 13, gap: 4, overflow: 'hidden' },
+    // Top music pill: black 35% rounded pill, note + white bold name + divider + X, all centred on one line.
     soundPillWrap: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', marginHorizontal: 10 },
-    soundPill: { maxWidth: '100%', height: TOUCH, borderRadius: 24, backgroundColor: chrome.control, flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
+    soundPill: { maxWidth: '100%', height: TOUCH, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.35)', flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
     soundPillMain: { flexDirection: 'row', alignItems: 'center', height: TOUCH, flexShrink: 1, minWidth: 0 },
     soundPillNote: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
     soundPillTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', lineHeight: 20, paddingRight: 10, flexShrink: 1, minWidth: 0, includeFontPadding: false },
