@@ -4,6 +4,10 @@
  * A plan is non-destructive: it never trims or replaces the source file. The
  * preview loops through the active segment, and the publish pipeline receives
  * the plan with the post metadata.
+ *
+ * UI is TikTok-inspired: users browse generated "edits" (presets) as cards,
+ * then apply one. Cuts remain client-side deterministic until a server AI
+ * pipeline is wired.
  */
 
 export type AutoCutPresetId = "original" | "beat_15s" | "fast_punch" | "slow_cinematic";
@@ -24,15 +28,51 @@ export interface AutoCutPlan {
 
 export const AUTOCUT_MAX_BUDGET_MS = 30_000;
 
-export const AUTOCUT_PRESETS: ReadonlyArray<{
+export type AutoCutPresetMeta = {
   id: AutoCutPresetId;
   labelKey: string;
+  /** Short TikTok-style card subtitle */
+  blurb: string;
   defaultDurationMs: number;
-}> = [
-  { id: "beat_15s", labelKey: "editor.autocut.beat15s", defaultDurationMs: 15_000 },
-  { id: "fast_punch", labelKey: "editor.autocut.fastPunch", defaultDurationMs: 15_000 },
-  { id: "slow_cinematic", labelKey: "editor.autocut.slowCinematic", defaultDurationMs: 30_000 },
-  { id: "original", labelKey: "editor.autocut.original", defaultDurationMs: 30_000 },
+  /** Accent for the result card */
+  accent: string;
+  /** Ionicons name used on the card */
+  icon: "musical-notes" | "flash" | "film" | "infinite";
+};
+
+export const AUTOCUT_PRESETS: ReadonlyArray<AutoCutPresetMeta> = [
+  {
+    id: "beat_15s",
+    labelKey: "editor.autocut.beat15s",
+    blurb: "Tight 15s cuts locked to a beat feel",
+    defaultDurationMs: 15_000,
+    accent: "#FE2C55",
+    icon: "musical-notes",
+  },
+  {
+    id: "fast_punch",
+    labelKey: "editor.autocut.fastPunch",
+    blurb: "Snappy punch-zoom cuts · high energy",
+    defaultDurationMs: 15_000,
+    accent: "#25F4EE",
+    icon: "flash",
+  },
+  {
+    id: "slow_cinematic",
+    labelKey: "editor.autocut.slowCinematic",
+    blurb: "Longer holds · cinematic pacing",
+    defaultDurationMs: 30_000,
+    accent: "#A855F7",
+    icon: "film",
+  },
+  {
+    id: "original",
+    labelKey: "editor.autocut.original",
+    blurb: "Keep full clip · no automatic cuts",
+    defaultDurationMs: 30_000,
+    accent: "#FFFFFF",
+    icon: "infinite",
+  },
 ];
 
 export function buildAutoCutPlan(
@@ -65,7 +105,7 @@ export function buildAutoCutPlan(
       startMs: cursor,
       endMs,
       playbackRate: presetId === "fast_punch" ? 1.15 : presetId === "slow_cinematic" ? 0.9 : 1,
-      transition: presetId === "fast_punch" ? "punch_zoom" : "cut",
+      transition: presetId === "fast_punch" ? "punch_zoom" : presetId === "slow_cinematic" ? "crossfade" : "cut",
     });
     cursor = endMs;
     index += 1;
@@ -82,4 +122,12 @@ export function autoCutSegmentAt(plan: AutoCutPlan, positionMs: number): AutoCut
     plan.segments.find((segment) => clamped >= segment.startMs && clamped < segment.endMs) ??
     plan.segments[plan.segments.length - 1]
   );
+}
+
+/** Human-readable duration for card badges (e.g. "0:15"). */
+export function formatAutoCutDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${s.toString().padStart(2, "0")}`;
 }
