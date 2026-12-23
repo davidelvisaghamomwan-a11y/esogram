@@ -52,7 +52,6 @@ import { InterstitialHost } from "@/components/ads/InterstitialHost";
 import { DailyCheckInPrompt } from "@/components/earn/DailyCheckInPrompt";
 import { initializeMobileAds } from "@/lib/ads/mobileAds";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
-import { DiagnosticsToast } from "@/components/DiagnosticsToast";
 import { initDiagnostics, installGlobalErrorHandler, setDiagnosticScreen, track, trackResumeFrame, trackResumeStarted } from "@/lib/diagnostics";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { auth } from "@/lib/firebase";
@@ -872,8 +871,6 @@ export default function RootLayout() {
             <InterstitialHost />
             {/* The same banner on every screen: `flash` from any store. */}
             <NotificationToast />
-            {/* "Freeze report sent, Report ID …" after a freeze or crash. */}
-            <DiagnosticsToast />
             {/* Music preview keeps playing when its screen closes. */}
             <AudioPreviewPlayer />
             {/* The daily check-in asks once a day, from one place. */}
