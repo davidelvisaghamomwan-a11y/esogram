@@ -4,16 +4,19 @@ import { loadSession } from '@/lib/session';
  * One reel's video.
  *
  * - Fills the full-screen frame with no bars (`cover`), like Reels/TikTok.
- * - Only the reel on screen plays; every other mounted reel pauses and buffers
- *   its source, which is the preload for the next swipe.
+ * - Uses a pooled expo-video player supplied by ReelFeed. The player starts on
+ *   the cached/local 360p copy and switches to 720p when that file is ready.
+ * - Only the reel on screen plays. A poster covers the frame until the first
+ *   frame is ready, and the loading ring appears only when the phone is offline.
  * - A tap toggles sound while playback continues, with brief speaker feedback.
  * - A double tap likes the reel and plays the big centred heart.
  * - A photo reel (no video file) shows its poster instead of a player.
  */
 import { useEvent } from 'expo';
 import { router } from 'expo-router';
-import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
+import { useVideoPlayer, VideoView, type VideoPlayer, type VideoSource } from 'expo-video';
 import { Image as ExpoImage } from 'expo-image';
+import { useNetInfo } from '@react-native-community/netinfo';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Platform, Pressable as RNPressable, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
@@ -24,14 +27,20 @@ import { API_BASE_URL } from '@/lib/config';
 import { getMediaAuthHeaders } from '@/lib/media-auth';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import type { Reel } from '@/lib/reels';
-import { getCachedVideoUri, getCachedVideoUriSync } from '@/lib/videoCache';
-import { nextReelAudioSource } from '@/lib/media/reelPlayback';
+import { cacheVideo, cancelCacheVideo, getCachedVideoUriSync } from '@/lib/videoCache';
+import { getReelPlayerSourceUri, setReelPlayerSourceUri } from '@/lib/media/reelPlayerPool';
+import {
+  hasDistinctHighReel,
+  nextReelAudioSource,
+  reelQualityUrl,
+} from '@/lib/media/reelPlayback';
+import { reelRecoverySource } from '@/lib/media/reelPlayerSources';
 
 type Props = {
   reel: Reel;
   /** The reel is the one on screen. */
   active: boolean;
-  /** Buffer an adjacent reel only after the current reel starts. */
+  /** Kept for callers that still pass the old neighbour hint. */
   prepare?: boolean;
   muted: boolean;
   /** A sheet is open over the player: the sound drops, the video plays on. */
@@ -45,9 +54,71 @@ type Props = {
   onStarted?: () => void;
   /** Web only: the browser refused a sound-on autoplay. */
   onAutoplayBlocked?: () => void;
+  /** Pooled player from ReelFeed. Null until the pool assigns this page. */
+  player?: VideoPlayer | null;
 };
 
-export function ReelVideo({
+export function ReelVideo(props: Props) {
+  const { reel, onDoubleTapLike, onLongPress } = props;
+  const [revealed, setRevealed] = useState(false);
+  const [burst, setBurst] = useState(0);
+  const allowed = !reel.sensitive || revealed;
+
+  if (!allowed) {
+    return (
+      <Pressable style={styles.sensitive} onPress={() => setRevealed(true)} accessibilityRole="button" accessibilityLabel="Sensitive content. Tap to view">
+        <Text style={styles.sensitiveText}>Sensitive content</Text>
+        <Text style={styles.sensitiveText}>Tap to view</Text>
+      </Pressable>
+    );
+  }
+
+  if (!reel.video) {
+    return (
+      <View style={StyleSheet.absoluteFill}>
+        <ExpoImage
+          source={toImageSource(reel.poster)}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={120}
+          accessibilityLabel={`Reel by ${reel.username}`}
+        />
+        <RNPressable
+          onPress={() => {
+            setBurst((value) => value + 1);
+            onDoubleTapLike();
+          }}
+          onLongPress={onLongPress}
+          delayLongPress={450}
+          style={StyleSheet.absoluteFill}
+          accessibilityRole="button"
+          accessibilityLabel="Like reel"
+        />
+        <LikeAnimation trigger={burst} />
+      </View>
+    );
+  }
+
+  if (!props.player) {
+    return (
+      <View style={StyleSheet.absoluteFill} pointerEvents="none">
+        <ExpoImage
+          source={toImageSource(reel.poster)}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={0}
+          accessibilityLabel={`Reel by ${reel.username}`}
+        />
+      </View>
+    );
+  }
+
+  return <ReelVideoPlayer {...props} player={props.player} burst={burst} onBurst={() => setBurst((value) => value + 1)} />;
+}
+
+function ReelVideoPlayer({
   reel,
   active,
   prepare = true,
@@ -60,63 +131,40 @@ export function ReelVideo({
   onProgress,
   onStarted,
   onAutoplayBlocked,
-}: Props) {
-  const [revealed, setRevealed] = useState(false);
-  const allowed = !reel.sensitive || revealed;
+  player,
+  burst,
+  onBurst,
+}: Props & { player: VideoPlayer; burst: number; onBurst: () => void }) {
+  const allowed = true;
   const playingActive = active && allowed;
   const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
-  // A cached file belongs to its original URL, even if this row is reused.
-  const [cachedVideo, setCachedVideo] = useState<{ url: string; local: string } | null>(() => {
-    if (Platform.OS === 'web' || typeof reel.video !== 'string') return null;
-    const local = getCachedVideoUriSync(reel.video);
-    return local ? { url: reel.video, local } : null;
-  });
-  const rejectedCache = useRef<string | null>(null);
-  const [backgroundRejected, setBackgroundRejected] = useState<string | null>(null);
-  const autoRetryUrl = useRef<string | null>(null);
-  const cachedUri = cachedVideo && cachedVideo.url === reel.video ? cachedVideo.local : null;
+  const netInfo = useNetInfo();
+  const offline = netInfo.isConnected === false || netInfo.isInternetReachable === false;
   const source = useMemo(() => {
     if (!allowed || !prepare || !appActive) return null;
-    if (cachedUri) return { uri: cachedUri } as VideoSource;
-    if (reel.cachedVideo && backgroundRejected !== reel.cachedVideo) return { uri: reel.cachedVideo } as VideoSource;
-    if (Platform.OS !== 'web' && typeof reel.video === 'string' && API_BASE_URL && reel.video.startsWith(`${API_BASE_URL}/media/`)) {
-      return { uri: reel.video, headers: getMediaAuthHeaders() };
-    }
-    return (toImageSource(reel.video) ?? null) as VideoSource;
-  }, [allowed, appActive, backgroundRejected, cachedUri, prepare, reel.cachedVideo, reel.video]);
-  const player = useVideoPlayer(source, (instance) => {
-    instance.loop = true;
-    instance.muted = muted;
-    // Start after a small buffer instead of the platform default. A reel plays
-    // one or two seconds after the tap instead of waiting on a large buffer.
-    if (Platform.OS !== 'web') {
-      try {
-        instance.bufferOptions = { preferredForwardBufferDuration: 10, minBufferForPlayback: 0.4 };
-      } catch {
-        // An older native module keeps its own buffer defaults.
-      }
-    }
-  });
-  // The disk map loads as the app starts. If this reel mounts before the lookup
-  // finishes, switch to the local file as long as the network copy has not
-  // started playing yet. That removes the wait for a reel opened from a grid.
+    return reelRecoverySource(reel);
+  }, [allowed, appActive, prepare, reel]);
+  const [shownFirstFrame, setShownFirstFrame] = useState(false);
   useEffect(() => {
-    if (!allowed || !prepare || cachedUri || Platform.OS === 'web' || typeof reel.video !== 'string' || rejectedCache.current === reel.video) return;
-    if (!/^https?:\/\//i.test(reel.video)) return;
-    let alive = true;
-    void getCachedVideoUri(reel.video).then((local) => {
-      if (!alive || !local) return;
-      try {
-        if (player.playing || player.currentTime > 0.05) return;
-        setCachedVideo({ url: reel.video as string, local });
-      } catch {
-        // The player was released during a route change.
-      }
-    });
+    setShownFirstFrame(false);
+    upgradedHighUrl.current = null;
+    upgrading.current = false;
+    autoRetryUrl.current = null;
+  }, [player, reel.id]);
+  const autoRetryUrl = useRef<string | null>(null);
+  const upgradedHighUrl = useRef<string | null>(null);
+  const upgrading = useRef(false);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const mounted = useRef(true);
+  const playingActiveRef = useRef(playingActive);
+  playingActiveRef.current = playingActive;
+  useEffect(() => {
+    mounted.current = true;
     return () => {
-      alive = false;
+      mounted.current = false;
     };
-  }, [allowed, cachedUri, player, prepare, reel.video]);
+  }, []);
 
   // Added music plays next to the video, with the mix saved from the editor.
   // Original-audio reels carry their sound in the video file itself.
@@ -126,13 +174,10 @@ export function ReelVideo({
     instance.loop = true;
   });
   const loadedMusic = useRef<string | null>(null);
-  const [burst, setBurst] = useState(0);
   const pendingTap = useRef<ReturnType<typeof setTimeout> | null>(null);
   const speakerFade = useRef(new Animated.Value(0)).current;
   const speakerAnimation = useRef<Animated.CompositeAnimation | null>(null);
 
-  // useEvent retains its last value when the source creates a new player.
-  // Read the current player so an old cache error cannot poison its fallback.
   useEvent(player, 'playingChange', { isPlaying: player.playing });
   useEvent(player, 'statusChange', { status: player.status });
   const isPlaying = player.playing;
@@ -142,47 +187,81 @@ export function ReelVideo({
   useEffect(() => {
     if (isPlaying && playingActive) startedCallback.current?.();
   }, [isPlaying, playingActive]);
-  // A file can be evicted or become unreadable after it was cached. Retry the
-  // remote source instead of trapping the viewer on the stale local file.
   useEffect(() => {
-    if (status !== 'error') return;
-    if (!cachedUri && reel.cachedVideo && backgroundRejected !== reel.cachedVideo) {
-      setBackgroundRejected(reel.cachedVideo);
+    if (status === 'readyToPlay') setShownFirstFrame(true);
+  }, [status]);
+
+  // Start on 360p. Once that is playing, fetch the 720p copy and swap it in
+  // from the local file at the same position. The old frame stays visible, so
+  // the upgrade does not pause or show a loading ring.
+  const highUrl = reelQualityUrl(reel, 'high');
+  useEffect(() => {
+    if (!playingActive || !appActive || status !== 'readyToPlay' || upgrading.current) return;
+    if (!hasDistinctHighReel(reel) || typeof highUrl !== 'string') return;
+    if (upgradedHighUrl.current === highUrl) return;
+    const cachedHigh = getCachedVideoUriSync(highUrl);
+    const currentUri = getReelPlayerSourceUri(reel.id);
+    if (currentUri && (currentUri === highUrl || (cachedHigh && currentUri === cachedHigh))) {
+      upgradedHighUrl.current = highUrl;
       return;
     }
-    if (!cachedUri || typeof reel.video !== 'string') return;
-    rejectedCache.current = reel.video;
-    setCachedVideo(null);
-  }, [backgroundRejected, cachedUri, reel.cachedVideo, reel.video, status]);
+    upgradedHighUrl.current = highUrl;
+    let alive = true;
+    let replaced = false;
+    void (async () => {
+      const local = await cacheVideo(highUrl);
+      if (!alive || !local) return;
+      try {
+        if (player.status === 'error') return;
+        const at = Math.max(0, Number(player.currentTime) || 0);
+        upgrading.current = true;
+        await player.replaceAsync({ uri: local } as VideoSource);
+        if (!mounted.current) return;
+        replaced = true;
+        setReelPlayerSourceUri(reel.id, local);
+        try {
+          player.currentTime = at;
+        } catch {
+          // A source that is not ready yet starts at zero by itself.
+        }
+        player.muted = mutedRef.current;
+        if (playingActiveRef.current) player.play();
+      } catch {
+        // Keep playing the 360p copy if the 720p swap fails.
+      } finally {
+        upgrading.current = false;
+      }
+    })();
+    return () => {
+      alive = false;
+      if (!replaced) {
+        upgradedHighUrl.current = null;
+        cancelCacheVideo(highUrl);
+      }
+    };
+  }, [appActive, highUrl, player, playingActive, reel, status]);
 
   // Recover once from a transient/expired-auth failure without making the
-  // viewer tap Retry. Cached copies are handled above first; the retry always
-  // uses a fresh Firebase token for protected Worker media.
+  // viewer tap Retry. The retry always uses a fresh Firebase token for
+  // protected Worker media.
   useEffect(() => {
     if (status === 'readyToPlay') {
       autoRetryUrl.current = null;
       return;
     }
-    if (
-      status !== 'error' ||
-      !playingActive ||
-      cachedUri ||
-      (reel.cachedVideo && backgroundRejected !== reel.cachedVideo) ||
-      typeof reel.video !== 'string' ||
-      autoRetryUrl.current === reel.video
-    ) return;
-
-    const url = reel.video;
-    autoRetryUrl.current = url;
+    if (status !== 'error' || !playingActive || autoRetryUrl.current === reel.id) return;
+    autoRetryUrl.current = reel.id;
     let alive = true;
     void (async () => {
       try {
-        let next = (toImageSource(url) ?? null) as VideoSource;
-        if (Platform.OS !== 'web' && isWorkerVideo(url, API_BASE_URL)) {
+        const lowUrl = reelQualityUrl(reel, 'low');
+        let next = reelRecoverySource(reel) ?? source;
+        if (Platform.OS !== 'web' && typeof lowUrl === 'string' && isWorkerVideo(lowUrl, API_BASE_URL)) {
           const token = await loadSession(true);
           if (!token) throw new Error('A fresh media session is required.');
-          next = { uri: url, headers: { Authorization: `Bearer ${token}` } };
+          next = { uri: lowUrl, headers: { Authorization: `Bearer ${token}` }, useCaching: true } as VideoSource;
         }
+        if (!next) throw new Error('No video source');
         await player.replaceAsync(next);
         if (alive && playingActive) player.play();
       } catch {
@@ -190,17 +269,17 @@ export function ReelVideo({
       }
     })();
     return () => { alive = false; };
-  }, [backgroundRejected, cachedUri, playingActive, player, reel.cachedVideo, reel.video, status]);
+  }, [player, playingActive, reel, source, status]);
   const { status: audioStatus } = useEvent(audioPlayer, 'statusChange', {
     status: audioPlayer.status,
   });
 
   useEffect(() => {
     const level = clampVolume(reel.audio.videoVolume);
-    player.muted = muted || level <= 0;
+    player.muted = !playingActive || muted || level <= 0;
     // The gift sheet drops the sound to a quarter while the reel plays on.
     player.volume = (ducked ? 0.25 : 1) * level;
-  }, [ducked, muted, player, reel.audio.videoVolume]);
+  }, [ducked, muted, playingActive, player, reel.audio.videoVolume]);
 
   useEffect(() => {
     try {
@@ -266,10 +345,18 @@ export function ReelVideo({
 
   useEffect(() => {
     if (!playingActive || !appActive) {
-      player.pause();
+      try {
+        player.pause();
+      } catch {
+        // The player was released during a route change.
+      }
       return;
     }
-    player.play();
+    try {
+      player.play();
+    } catch {
+      // The source is still being attached by the pool.
+    }
     // Chrome and Safari block an autoplay that carries sound. The player keeps
     // the still frame; the screen then turns the sound off, which is allowed.
     if (Platform.OS !== 'web') return;
@@ -305,7 +392,13 @@ export function ReelVideo({
   // The first `play()` can arrive before the source is ready, so once the
   // player reports ready the visible reel starts itself.
   useEffect(() => {
-    if (status === 'readyToPlay' && playingActive && appActive) player.play();
+    if (status === 'readyToPlay' && playingActive && appActive) {
+      try {
+        player.play();
+      } catch {
+        // The player was released during a route change.
+      }
+    }
   }, [appActive, status, playingActive, player]);
 
   // The reel changed or the screen was left: start again from the top.
@@ -337,11 +430,13 @@ export function ReelVideo({
   const retry = async () => {
     if (reel.video == null) return;
     try {
-      let next = (toImageSource(reel.video) ?? null) as VideoSource;
-      if (Platform.OS !== 'web' && typeof reel.video === 'string' && isWorkerVideo(reel.video, API_BASE_URL)) {
+      const lowUrl = reelQualityUrl(reel, 'low');
+      let next = reelRecoverySource(reel) ?? source;
+      if (Platform.OS !== 'web' && typeof lowUrl === 'string' && isWorkerVideo(lowUrl, API_BASE_URL)) {
         const token = await loadSession(true);
-        next = { uri: reel.video, headers: token ? { Authorization: `Bearer ${token}` } : getMediaAuthHeaders() };
+        next = { uri: lowUrl, headers: token ? { Authorization: `Bearer ${token}` } : getMediaAuthHeaders(), useCaching: true } as VideoSource;
       }
+      if (!next) return;
       await player.replaceAsync(next);
       if (playingActive) player.play();
     } catch {
@@ -356,7 +451,7 @@ export function ReelVideo({
       clearTimeout(pendingTap.current);
       pendingTap.current = null;
       onDoubleTapLike();
-      setBurst((value) => value + 1);
+      onBurst();
       return;
     }
     pendingTap.current = setTimeout(() => {
@@ -371,39 +466,6 @@ export function ReelVideo({
       speakerAnimation.current.start();
     }, 250);
   };
-
-  if (!allowed) {
-    return (
-      <Pressable style={styles.sensitive} onPress={() => setRevealed(true)} accessibilityRole="button" accessibilityLabel="Sensitive content. Tap to view">
-        <Text style={styles.sensitiveText}>Sensitive content</Text>
-        <Text style={styles.sensitiveText}>Tap to view</Text>
-      </Pressable>
-    );
-  }
-
-  if (!reel.video) {
-    return (
-      <View style={StyleSheet.absoluteFill}>
-        <ExpoImage
-          source={toImageSource(reel.poster)}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          cachePolicy="memory-disk"
-          transition={120}
-          accessibilityLabel={`Reel by ${reel.username}`}
-        />
-        <RNPressable
-          onPress={() => onDoubleTapLike()}
-          onLongPress={onLongPress}
-          delayLongPress={450}
-          style={StyleSheet.absoluteFill}
-          accessibilityRole="button"
-          accessibilityLabel="Like reel"
-        />
-        <LikeAnimation trigger={burst} />
-      </View>
-    );
-  }
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -423,22 +485,23 @@ export function ReelVideo({
             contentFit="cover"
             nativeControls={false}
             allowsFullscreen={false}
-            // The player keeps buffering the next reel while offscreen.
+            // The player keeps buffering preloaded neighbours while offscreen.
             allowsPictureInPicture={false}
           />
         </View>
       </RNPressable>
 
       {/* The poster covers the player until the first video frame is ready, so a
-          reel never starts on a black screen. It takes no touch. */}
-      {status !== 'readyToPlay' ? (
+          reel never starts on a black screen. Once a frame has shown, the poster
+          stays away during the silent 360p -> 720p swap. It takes no touch. */}
+      {!shownFirstFrame ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <ExpoImage
             source={toImageSource(reel.poster)}
             style={StyleSheet.absoluteFill}
             contentFit="cover"
             cachePolicy="memory-disk"
-            transition={120}
+            transition={0}
           />
         </View>
       ) : null}
@@ -456,7 +519,9 @@ export function ReelVideo({
         />
       ))}
 
-      {status === 'loading' && active ? (
+      {/* No loading ring for a normal network or a preloaded reel. It appears
+          only when the phone has no connection at all and the frame is missing. */}
+      {offline && status === 'loading' && active && !shownFirstFrame ? (
         <View style={styles.spinner} pointerEvents="none">
           <View style={styles.spinnerDot} />
         </View>

@@ -76,6 +76,8 @@ export type Reel = {
   sensitive?: boolean;
   /** Bundled asset or a URL. Absent means a photo reel: the poster still shows. */
   video?: number | string;
+  /** 360p fast-start copy used for instant first frame; absent on old reels. */
+  lowVideo?: number | string;
   cachedVideo?: string;
   poster: MediaSource;
   caption: string;
@@ -363,6 +365,7 @@ type ReelRow = {
   avatar_url?: string | null;
   is_verified?: number | boolean | null;
   video_url?: string | null;
+  low_url?: string | null;
   poster_url?: string | null;
   caption?: string | null;
   editor_data?: unknown;
@@ -466,6 +469,7 @@ export function mapReelRow(row: ReelRow): Reel {
     isVerified: Boolean(row.is_verified),
     sensitive: Boolean(row.sensitive),
     video: row.video_url ?? undefined,
+    lowVideo: row.low_url ?? undefined,
     poster: reelPoster(row.poster_url ?? '', row.video_url ?? undefined),
     caption,
     hasEditorTemplate: row.has_editor_template === true,
@@ -519,6 +523,7 @@ export function reelFromPostRow(row: PostRow): Reel {
     avatar_url: mediaUrl(row.avatar_key),
     is_verified: row.is_verified,
     video_url: row.image_url || mediaUrl(row.image_key),
+    low_url: row.low_url || mediaUrl(row.low_key),
     poster_url: row.poster_url || mediaUrl(row.poster_key),
     caption: row.caption,
     has_editor_template: row.has_editor_template,
@@ -556,7 +561,7 @@ export function reelFromFeedPost(post: FeedPost): Reel | null {
   if (!video) return null;
   return mapReelRow({
     id: post.id, username: post.author.username, avatar_url: uri(post.author.avatar),
-    is_verified: post.author.isVerified, video_url: video, poster_url: uri(media.thumbnail),
+    is_verified: post.author.isVerified, video_url: video, low_url: uri(media.lowUrl), poster_url: uri(media.thumbnail),
     caption: post.caption, audio_id: post.audio?.id, audio_name: post.audio?.name,
     audio_artist: post.audio?.artist, location_id: post.locationId ?? null, location_name: post.location ?? null,
     audio_video_volume: post.audio?.videoVolume,

@@ -19,6 +19,7 @@ import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { createPosterFrame, type PickedMedia } from '@/lib/uploads';
 import {
   QUALITY_PRESETS,
+  fitWithin,
   planImage,
   planVideo,
   sizeReport,
@@ -470,6 +471,59 @@ export async function makeLowQualityVideo(
       durationMs: media.durationMs,
     };
   } catch (error) {
+    cancellationId = null;
+    if (options.signal?.aborted) throw new Error('cancelled');
+    return null;
+  }
+}
+
+/**
+ * One vertical reel quality (360p or 720p). The native encoder creates H.264 +
+ * AAC MP4 with the source frame rate; on Android react-native-compressor moves
+ * the moov atom in front of mdat (faststart) for every output. The longest side
+ * is set for 9:16 reels: 640 for 360p, 1280 for 720p.
+ */
+export async function makeReelVariantVideo(
+  media: PickedMedia,
+  quality: 360 | 720,
+  options: OptimizeOptions = {}
+): Promise<PickedMedia | null> {
+  if (media.kind !== 'video') return null;
+  const compressor = requireCompressor();
+  if (!compressor) return null;
+  if (options.signal?.aborted) throw new Error('cancelled');
+  const maxDimension = quality === 360 ? 640 : 1280;
+  const bitrate = quality === 360 ? 850_000 : 2_400_000;
+  try {
+    const uri = await compressor.Video.compress(
+      media.uri,
+      {
+        compressionMethod: 'manual',
+        maxSize: maxDimension,
+        bitrate,
+        minimumFileSizeForCompress: 0,
+        preserveMetadata: false,
+        getCancellationId: (id) => {
+          cancellationId = id;
+        },
+      },
+      (progress) => options.onProgress?.('compressing', progress)
+    );
+    cancellationId = null;
+    if (!uri || uri === media.uri) return null;
+    if (options.signal?.aborted) throw new Error('cancelled');
+    const target = fitWithin(media.width, media.height, maxDimension);
+    return {
+      uri,
+      kind: 'video',
+      fileName: replaceExtension(media.fileName.replace(/\.[^.]+$/, ''), `${quality}p.mp4`),
+      mimeType: 'video/mp4',
+      width: target.width,
+      height: target.height,
+      fileSize: await localFileSize(uri),
+      durationMs: media.durationMs,
+    };
+  } catch {
     cancellationId = null;
     if (options.signal?.aborted) throw new Error('cancelled');
     return null;

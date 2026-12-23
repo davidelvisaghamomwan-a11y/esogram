@@ -6323,7 +6323,7 @@ async function serveMedia(request, env, params) {
     'cache-control',
     kind === 'avatar' ? 'public, max-age=86400'
       : kind === 'ai-character' ? 'public, max-age=31536000, immutable'
-        : kind === 'post' || kind === 'ai-scheduled' ? 'private, max-age=3600'
+        : kind === 'post' || kind === 'ai-scheduled' ? 'private, max-age=31536000, immutable'
           : 'private, no-store'
   );
   // HEAD asks for the headers only: a player probes the size before it streams.
@@ -10087,7 +10087,7 @@ async function aiHostChat(request, env) {
 /* Reels: video posts in the same `posts` table                              */
 /* -------------------------------------------------------------------------- */
 
-const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audience, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.audio_track_id, p.editor_data, p.hide_from_feed, u.is_ai,
+const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.low_key, p.poster_key, p.caption, p.audience, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.audio_track_id, p.editor_data, p.hide_from_feed, u.is_ai,
          p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.music_muted,
          p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
@@ -10120,6 +10120,7 @@ function mapReel(request, row, taggedUsers = [], commentPreview = null) {
     avatar_url: mediaUrl(request, row.avatar_key),
     is_verified: Number(row.is_verified ?? 0),
     video_url: mediaUrl(request, row.image_key),
+    low_url: mediaUrl(request, row.low_key),
     poster_url: mediaUrl(request, row.poster_key ?? row.image_key),
     caption: row.caption ?? '',
     media_type: row.media_type ?? 'video',

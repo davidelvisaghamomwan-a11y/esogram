@@ -1,5 +1,5 @@
 import { createPost, type PostAudience } from '@/lib/api';
-import { optimizeMedia, makeLowQualityVideo, DEFAULT_QUALITY } from '@/lib/media';
+import { optimizeMedia, makeLowQualityVideo, makeReelVariantVideo, DEFAULT_QUALITY } from '@/lib/media';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import AudioMixer from '@esogram/audio-mixer';
@@ -133,19 +133,35 @@ export async function publishVideoReel(input: {
     };
   }
 
-  input.onProgress(40, 'Uploading video');
-  const video = await uploadMedia(uploadInput, {
+  // Reel streaming copies: 720p is the main file and 360p is the instant-start
+  // file. The big original never goes to the player. The native encoder also
+  // writes a streamable MP4 (moov atom first on Android).
+  input.onProgress(40, 'Preparing video qualities');
+  let highQuality = uploadInput;
+  let lowQuality: typeof uploadInput | null = null;
+  try {
+    const hd = await makeReelVariantVideo(uploadInput, 720, { signal: input.signal });
+    if (hd) highQuality = hd;
+  } catch (error) {
+    if (input.signal.aborted) throw error;
+  }
+  try {
+    lowQuality = (await makeReelVariantVideo(uploadInput, 360, { signal: input.signal })) ?? (await makeLowQualityVideo(uploadInput, { signal: input.signal }));
+  } catch (error) {
+    if (input.signal.aborted) throw error;
+  }
+  if (input.signal.aborted) throw new Error('cancelled');
+  input.onProgress(44, 'Uploading video');
+  const video = await uploadMedia(highQuality, {
     signal: input.signal,
-    onProgress: (value) => input.onProgress(Math.round(40 + value * 48), 'Uploading video'),
+    onProgress: (value) => input.onProgress(Math.round(44 + value * 44), 'Uploading video'),
   });
-  // A smaller H.264 copy is encoded and uploaded beside the poster in the
-  // background of this publish. A failure only drops the second quality.
+  // The 360p copy uploads beside the poster. A failure only drops the second quality.
   input.onProgress(88, 'Preparing video qualities');
   const lowTask = (async (): Promise<string | null> => {
     try {
-      const low = await makeLowQualityVideo(uploadInput, { signal: input.signal });
-      if (!low) return null;
-      return (await uploadMedia(low, { signal: input.signal })).key;
+      if (!lowQuality) return null;
+      return (await uploadMedia(lowQuality, { signal: input.signal })).key;
     } catch {
       return null;
     }

@@ -1999,7 +1999,7 @@ Stored columns on `ai_character_posts` and `ai_character_scheduled_posts`: `post
 
 `GET /api/ai/character-posts` (and `postUrl`) now also returns `thumbnail_url`, `thumb_url`, `thumb_urls`, `preview_url`, `preview_urls`, `low_url`, `qualities` (video: `[{ quality: 'high', url, mime_type: 'video/mp4' }, { quality: 'low', url, mime_type: 'video/mp4' }]`) and `media_metadata`. `thumbnail_url` always falls back to the poster (or the image itself) so every video has a thumbnail. Existing fields (`media_url`, `media_urls`, `poster_url`) keep their old shapes.
 
-Client pipeline: `lib/media/aiPublish.ts` (WebP photos, H.264 video, `makeLowQualityVideo` in `lib/media/optimize.ts`), durable background queue in `store/aiUploadStore.ts` + `lib/aiUploadQueue.ts` (job saved to AsyncStorage at once, upload runs in the background with progress, retry/cancel/resume; studio shows progress rows and never locks while uploading). Normal reels (`lib/media/publishReel.ts`) also send `low_key`.
+Client pipeline: `lib/media/aiPublish.ts` (WebP photos, H.264 video, `makeLowQualityVideo` in `lib/media/optimize.ts`), durable background queue in `store/aiUploadStore.ts` + `lib/aiUploadQueue.ts` (job saved to AsyncStorage at once, upload runs in the background with progress, retry/cancel/resume; studio shows progress rows and never locks while uploading). Normal reels (`lib/media/publishReel.ts`) encode and upload a 720p main file (`image_key`) and a 360p fast-start copy (`low_key`); the original large file is not played. The Android/iOS native encoder writes streamable MP4 (moov atom first / optimize for network use), and `GET /api/reels` returns both `video_url` and `low_url`.
 
 ### Profile cache and pagination
 
