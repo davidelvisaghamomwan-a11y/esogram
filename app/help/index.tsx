@@ -74,6 +74,12 @@ export default function HelpCenterScreen() {
           onPress={() => go('/help/report-problem')}
         />
         <SettingsRow
+          title="Delete Account"
+          subtitle="How to request deletion and what happens to your data"
+          icon="trash-outline"
+          onPress={() => go('/delete-account')}
+        />
+        <SettingsRow
           title="Privacy Policy"
           icon="document-text-outline"
           onPress={() => go('/privacy-policy')}
