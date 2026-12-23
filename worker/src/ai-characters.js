@@ -567,7 +567,7 @@ async function serpApiPage(env, username, pageToken, HttpError = InstagramImport
   // retrying it burns another search without improving the fallback result.
   const serpFailureMessage = String(serpFailure?.message ?? serpFailure).toLowerCase();
   const serpApiRetryIsWorthwhile = !(
-    /\\b(?:401|402|403|429)\\b/.test(serpFailureMessage) ||
+    /(?:401|402|403|429)/.test(serpFailureMessage) ||
     /quota|credit|limit|out of searches|run out of/.test(serpFailureMessage)
   );
   if (env.SERPAPI_API_KEY && serpApiRetryIsWorthwhile) {
