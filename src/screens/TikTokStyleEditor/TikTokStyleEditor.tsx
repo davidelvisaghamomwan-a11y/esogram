@@ -4928,17 +4928,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             scrollEnabled showsVerticalScrollIndicator={false} nestedScrollEnabled>
           {clip.type === 'video' ? (
             <>
-              <EditorIcon rail railTitle="Share" label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setError(null); setNotice(null); setShareOpen(true); }} />
-              <EditorIcon rail railTitle={t.editor.rotate.label} label={t.editor.rotate.label} icon="refresh-outline" disabled={templatesOpen || busy} onPress={rotateVideo} />
-              <EditorIcon rail railTitle="Crop" label="Crop" icon="crop-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setVideoSizeOpen(true); }} />
-              <EditorIcon rail label="Edit clips" railTitle="Edit" icon="cut-outline" selected={videoTool === 'trim'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); pauseVideo(); resumePositionRef.current = sourceAtTimeline(clips, playhead, speed).source; resumeWasPlayingRef.current = false; setMultiTrackOpen(true); }} />
               <EditorIcon rail railTitle="Text" label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail railTitle="Stickers" label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setDrawerTab('stickers'); setReplaceStickerId(null); setPanel('stickers'); }} />
-              <EditorIcon rail railTitle="Filters" label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
               <EditorIcon rail railTitle="Effects" label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
-              <EditorIcon rail railTitle="Templates" label="Templates" icon="albums-outline" selected={templatesOpen} disabled={busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
-              <EditorIcon rail railTitle="Voiceover" label="Voiceover" icon="mic-outline" selected={voiceOpen} disabled={templatesOpen || busy} onPress={openVoiceover} />
+              <EditorIcon rail railTitle="Filters" label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
               <EditorIcon rail railTitle="Captions" label="Captions" glyph="CC" selected={captionsOpen} disabled={templatesOpen || busy} onPress={openCaptions} />
+              <EditorIcon rail railTitle="Voice" label="Voiceover" icon="mic-outline" selected={voiceOpen} disabled={templatesOpen || busy} onPress={openVoiceover} />
+              <EditorIcon rail railTitle="Enhance" label="Enhance video" icon="sunny-outline" selected={timelineAdjustOpen} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); pauseVideo(); setMultiTrackOpen(true); setTimelineAdjustOpen(true); }} />
+              <EditorIcon rail railTitle="Trim" label="Trim video" icon="cut-outline" selected={videoTool === 'trim'} disabled={templatesOpen || busy} onPress={() => openVideoTool('trim')} />
+              <EditorIcon rail railTitle="Volume" label="Volume" icon="volume-high-outline" disabled={templatesOpen || busy} onPress={() => { showSoundPicker(); setSoundView('volume'); }} />
+              <EditorIcon rail railTitle="More" label="More editing tools" icon="ellipsis-horizontal" selected={moreOpen} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setMoreOpen(true); }} />
             </>
           ) : (
             <>
@@ -5033,6 +5032,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       {moreOpen && step === 'edit' && !drawing ? (
         <SwipeSheet inline styles={styles} bottomInset={storyFooterVisible ? storyFooterHeight : 0} onClose={() => setMoreOpen(false)} closeLabel="Close more tools">
           <View style={styles.gridRow}>
+            <GridTool styles={styles} label="Share" icon="arrow-redo-outline" disabled={busy} onPress={() => { setMoreOpen(false); closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setError(null); setNotice(null); setShareOpen(true); }} />
+            <GridTool styles={styles} label="Rotate" icon="refresh-outline" disabled={busy} onPress={() => { setMoreOpen(false); rotateVideo(); }} />
+            <GridTool styles={styles} label="Crop" icon="crop-outline" disabled={busy} onPress={() => { setMoreOpen(false); closeCanvasSheet(); setVideoSizeOpen(true); }} />
+            <GridTool styles={styles} label="Templates" icon="albums-outline" disabled={busy} onPress={() => { setMoreOpen(false); closeCanvasSheet(); setTemplatesOpen(true); }} />
             <GridTool styles={styles} label="Draw" icon="pencil-outline" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
             <GridTool styles={styles} label="Cover" icon="image-outline" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCoverOpen(true); }} />
             <GridTool styles={styles} label="Voiceover" icon="ellipse" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); pauseVideo(); voiceSnapshot.current = { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume }; setVoiceOpen(true); }} />
