@@ -1,4 +1,5 @@
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { ReactNode } from 'react';
 import { Stack, useRouter } from 'expo-router';
 
 const INK = '#171923';
@@ -6,7 +7,7 @@ const MUTED = '#626879';
 const PURPLE = '#6657D9';
 const LINE = '#E7E8EF';
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>{title}</Text>
