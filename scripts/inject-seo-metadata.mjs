@@ -22,6 +22,12 @@ const pages = [
     description: 'Read the Esogram Privacy Policy to learn how account information, content, messages, device data and advertising choices are handled.',
   },
   {
+    route: '/delete-account',
+    candidates: ['delete-account.html', join('delete-account', 'index.html')],
+    title: 'Delete Your Esogram Account and Data',
+    description: 'Request deletion of your Esogram account and associated personal data, even if you cannot sign in to the app.',
+  },
+  {
     route: '/help',
     candidates: ['help.html', join('help', 'index.html')],
     title: 'Help Center — Esogram',
