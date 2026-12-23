@@ -1136,6 +1136,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const setFilter = (name: FilterName) => {
     if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name, intensity: filterIntensity } }));
   };
+  const setFilterIntensity = (value: number) => {
+    const intensity = Math.max(0, Math.min(100, Math.round(value)));
+    if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name: filter, intensity } }));
+  };
   useEffect(() => {
     let live = true;
     const pending = clips.filter((item) => item.type === 'video' && !thumbnails[item.uri]);
@@ -1235,6 +1239,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [filterTabBoxes, setFilterTabBoxes] = useState<Record<string, { x: number; width: number }>>({});
   const filterUnderlineX = useRef(new Animated.Value(0)).current;
   const [filterCell, setFilterCell] = useState<string | null>(null);
+  const [filterIntensityOpen, setFilterIntensityOpen] = useState(false);
   const railSections = (): FilterRailSection[] => FILTER_SECTIONS
     .map((section) => filterSections.current[section.tab])
     .filter((section): section is FilterRailSection => Boolean(section));
@@ -1300,6 +1305,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   useEffect(() => () => {
     if (filterTabLockTimer.current) clearTimeout(filterTabLockTimer.current);
   }, []);
+  useEffect(() => {
+    if (panel !== 'filters') setFilterIntensityOpen(false);
+  }, [panel]);
   // The chosen reel effect, or null for None. Drawn over the picture or video and baked into the export.
   const activeEffect = effectId === 'normal' ? null : findReelEffect(effectId);
 
@@ -4152,6 +4160,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const shareNeedle = shareQuery.trim().toLowerCase();
   const shareVisibleFriends = (shareFriends ?? []).filter((friend) =>
     !shareNeedle || friend.name.toLowerCase().includes(shareNeedle) || friend.username.toLowerCase().includes(shareNeedle));
+  const filterSheetHeight = Math.max(230, Math.round(screenHeight * 0.32)) + (filterIntensityOpen ? 68 : 0);
 
   return (
     <View style={styles.screen}>
@@ -4272,7 +4281,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
 
-      {!drawing && !textEditing && step === 'edit' && !soundOpen && panel !== 'stickers' ? (
+      {!drawing && !textEditing && step === 'edit' && !soundOpen && panel !== 'stickers' && panel !== 'filters' ? (
         <View style={[styles.topBar, settingsOpen && styles.hiddenChrome]} pointerEvents="box-none">
           <EditorIcon label="Back" icon="chevron-back" onPress={requestClose} disabled={busy} />
             <View style={styles.soundPillWrap} pointerEvents="box-none">
@@ -4437,7 +4446,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
 
-      {step === 'edit' && !drawing && !textEditing && !soundOpen ? (
+      {step === 'edit' && !drawing && !textEditing && !soundOpen && panel !== 'filters' ? (
         <Animated.View pointerEvents={templatesOpen ? 'none' : 'box-none'}
           aria-hidden={templatesOpen} accessibilityElementsHidden={templatesOpen} importantForAccessibility={templatesOpen ? 'no-hide-descendants' : 'auto'}
           style={[styles.rightTools, { top: 64 + insetTop, opacity: railOpacity }, settingsOpen && styles.hiddenChrome]}>
@@ -4450,7 +4459,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               <EditorIcon rail label="Add text" glyph="Aa" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail label="Stickers" mciIcon="sticker-emoji" iconSize={24} hitSize={44} smallShadow selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setReplaceStickerId(null); setPanel('stickers'); }} />
               <View style={styles.railTriad}>
-                <EditorIcon rail label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
+                <EditorIcon rail label="Filters" icon="color-filter-outline" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
                 <EditorIcon rail label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
                 <EditorIcon rail label="Templates" icon="albums-outline" selected={templatesOpen} disabled={busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
               </View>
@@ -4463,7 +4472,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               <EditorIcon rail label="Templates" icon="albums-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
               <EditorIcon rail label="Add text" glyph="Aa" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail label="Stickers" mciIcon="sticker-emoji" iconSize={24} hitSize={44} smallShadow selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { setReplaceStickerId(null); openPanel('stickers'); }} />
-              <EditorIcon rail label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
+              <EditorIcon rail label="Filters" icon="color-filter-outline" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
               <EditorIcon rail label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
               <EditorIcon rail label="Crop" icon="crop-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setPhotoCropOpen(true); }} />
             </>
@@ -5111,62 +5120,65 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
 
-      {/* TikTok-style filters panel: solid black, tabs with underline, live rounded-square thumbnails. */}
+      {/* Shared editor filter sheet: dark rounded sheet with tabs and live media thumbnails. */}
       {panel === 'filters' && step === 'edit' && !drawing ? (
-        <View style={[styles.tiktokFilterPanel, { height: Math.max(150, Math.round(screenHeight * 0.22)) }]}>
-          <ScrollView
-            ref={filterTabRowRef}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            onLayout={(event) => { filterTabViewport.current = event.nativeEvent.layout.width; }}
-            onContentSizeChange={(width) => { filterTabContent.current = width; }}
-            contentContainerStyle={styles.tiktokFilterTabs}>
-            {(['Trending', ...FILTER_TABS] as const).map((tab) => {
-              const active = filterTab === tab;
-              return (
-                <Pressable
-                  key={tab}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => pickFilterTab(tab)}
-                  onLayout={(event) => {
-                    const { x, width } = event.nativeEvent.layout;
-                    setFilterTabBoxes((previous) => previous[tab]?.x === x && previous[tab]?.width === width
-                      ? previous : { ...previous, [tab]: { x, width } });
-                  }}
-                  disabled={busy}
-                  style={styles.tiktokFilterTab}>
-                  <Text style={[styles.tiktokFilterTabText, active && styles.tiktokFilterTabTextActive]}>{tab}</Text>
-                </Pressable>
-              );
-            })}
-            <Animated.View
-              pointerEvents="none"
-              style={[styles.tiktokFilterUnderline, { transform: [{ translateX: filterUnderlineX }] }]} />
-          </ScrollView>
+        <View style={[styles.tiktokFilterPanel, { height: filterSheetHeight }]}>
+          <View style={styles.filterTopRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="No filter"
+              accessibilityState={{ selected: filter === 'Normal' }}
+              onPress={() => { setFilterCell(null); setFilterIntensityOpen(false); setFilter('Normal'); }}
+              disabled={busy}
+              style={styles.filterNoneButton}>
+              <Ionicons name="ban-outline" size={28} color="#8A8A8A" />
+            </Pressable>
+            <View style={styles.filterTopDivider} />
+            <ScrollView
+              ref={filterTabRowRef}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.filterTabScroll}
+              onLayout={(event) => { filterTabViewport.current = event.nativeEvent.layout.width; }}
+              onContentSizeChange={(width) => { filterTabContent.current = width; }}
+              contentContainerStyle={styles.tiktokFilterTabs}>
+              {(['Trending', ...FILTER_TABS] as const).map((tab) => {
+                const active = filterTab === tab;
+                return (
+                  <Pressable
+                    key={tab}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => pickFilterTab(tab)}
+                    onLayout={(event) => {
+                      const { x, width } = event.nativeEvent.layout;
+                      setFilterTabBoxes((previous) => previous[tab]?.x === x && previous[tab]?.width === width
+                        ? previous : { ...previous, [tab]: { x, width } });
+                    }}
+                    disabled={busy}
+                    style={styles.tiktokFilterTab}>
+                    <Text style={[styles.tiktokFilterTabText, active && styles.tiktokFilterTabTextActive]}>{tab}</Text>
+                  </Pressable>
+                );
+              })}
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.tiktokFilterUnderline, { transform: [{ translateX: filterUnderlineX }] }]} />
+            </ScrollView>
+          </View>
           <ScrollView
             ref={filterRowRef}
             horizontal
             showsHorizontalScrollIndicator={false}
+            style={styles.filterThumbScroll}
             onLayout={(event) => { filterRowViewport.current = event.nativeEvent.layout.width; }}
             onContentSizeChange={(width) => { filterRowContent.current = width; }}
             onScroll={onFilterRowScroll}
             onMomentumScrollEnd={releaseFilterTabLock}
             scrollEventThrottle={16}
             contentContainerStyle={styles.tiktokFilterRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="No filter"
-              accessibilityState={{ selected: filter === 'Normal' }}
-              onPress={() => { setFilterCell(null); setFilter('Normal'); }}
-              disabled={busy}
-              style={styles.tiktokFilterCell}>
-              <View style={[styles.tiktokFilterNoneThumb, filter === 'Normal' && styles.tiktokFilterThumbSelected]}>
-                <Ionicons name="ban-outline" size={42} color={SOLID_WHITE} />
-              </View>
-            </Pressable>
             <View
-              style={styles.tiktokFilterDivider}
+              style={styles.filterAnchorProbe}
               onLayout={(event) => {
                 const { x, width } = event.nativeEvent.layout;
                 filterAnchor.current = x + width;
@@ -5192,12 +5204,21 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       accessibilityRole="button"
                       accessibilityLabel={`Filter ${preset.label}`}
                       accessibilityState={{ selected }}
-                      onPress={() => { setFilterCell(cellKey); setFilter(preset.name); }}
+                      onPress={() => {
+                        if (selected) {
+                          setFilterCell(cellKey);
+                          setFilterIntensityOpen((open) => !open);
+                          return;
+                        }
+                        setFilterCell(cellKey);
+                        setFilter(preset.name);
+                        setFilterIntensityOpen(false);
+                      }}
                       disabled={busy}
                       style={styles.tiktokFilterCell}>
                       <View style={[styles.tiktokFilterThumb, selected && styles.tiktokFilterThumbSelected]}>
                         {preset.name === 'Fisheye' && thumbUri ? (
-                          <FisheyeView uri={thumbUri} width={64} height={64} style={styles.fisheyeThumb} />
+                          <FisheyeView uri={thumbUri} width={86} height={108} style={styles.fisheyeThumb} />
                         ) : thumbUri ? (
                           <>
                             <View style={[StyleSheet.absoluteFill, filterLookStyle(preset.name, 100)]}>
@@ -5223,6 +5244,25 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               </View>
             ))}
           </ScrollView>
+          {filterIntensityOpen && filter !== 'Normal' ? (
+            <View style={styles.filterIntensityRow}>
+              <Text style={styles.filterIntensityLabel}>Intensity</Text>
+              <View style={styles.filterIntensitySlider}>
+                <CustomSlider
+                  value={filterIntensity}
+                  min={0}
+                  max={100}
+                  label="Filter intensity"
+                  trackColor="#3A3A3C"
+                  fillColor="#FFFFFF"
+                  thumbColor="#FFFFFF"
+                  onChange={setFilterIntensity}
+                  onChangeEnd={setFilterIntensity}
+                />
+              </View>
+              <Text style={styles.filterIntensityValue}>{Math.round(filterIntensity)}</Text>
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -5549,7 +5589,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           <Text style={styles.captionProgressText}>{t.editor.captions.generating}</Text>
         </View>
       ) : null}
-      {storyFooterVisible && !dragging && panel !== 'stickers' ? (
+      {storyFooterVisible && !dragging && panel !== 'stickers' && panel !== 'filters' ? (
         <EditorDock clips={clips} thumbnails={thumbnails} current={currentClip}
           expanded={clip.type === 'video' ? videoTool === 'trim' : trayExpanded} busy={busy}
           trayToggle={clip.type === 'photo' || videoTool === 'trim'}
@@ -6004,22 +6044,35 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     swatchSelected: { borderWidth: 3, borderColor: colors.accent },
     stickerSheetPosition: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 60, elevation: 60 },
     filtersSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 12, overflow: 'hidden', borderTopLeftRadius: 24, borderTopRightRadius: 24 },
-    tiktokFilterPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: '#000000', overflow: 'hidden', zIndex: 50, elevation: 50 },
-    tiktokFilterTabs: { alignItems: 'center', gap: 24, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 },
-    tiktokFilterTab: { minHeight: 40, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 2 },
-    tiktokFilterTabText: { color: 'rgba(255,255,255,0.62)', fontSize: 15, fontWeight: '500' },
+    tiktokFilterPanel: {
+      position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: '#1A1A1A',
+      borderTopLeftRadius: 20, borderTopRightRadius: 20, overflow: 'hidden', zIndex: 50, elevation: 50,
+    },
+    filterTopRow: { height: 62, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 0, paddingTop: 6 },
+    filterNoneButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+    filterTopDivider: { width: 1, height: 28, backgroundColor: 'rgba(255,255,255,0.2)', marginLeft: 8, marginRight: 8 },
+    filterTabScroll: { flex: 1 },
+    tiktokFilterTabs: { alignItems: 'center', gap: 36, paddingHorizontal: 8, paddingRight: 24, paddingTop: 10, paddingBottom: 4 },
+    tiktokFilterTab: { minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 0 },
+    tiktokFilterTabText: { color: '#8A8A8A', fontSize: 19, fontWeight: '500' },
     tiktokFilterTabTextActive: { color: '#FFFFFF', fontWeight: '800' },
     tiktokFilterUnderline: { position: 'absolute', left: 0, bottom: 2, width: 26, height: 3, borderRadius: 2, backgroundColor: '#FFFFFF' },
-    tiktokFilterRow: { alignItems: 'flex-start', gap: 8, paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8 },
-    tiktokFilterGroup: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-    tiktokFilterCell: { width: 64, alignItems: 'center', gap: 5 },
-    tiktokFilterThumb: { width: 64, height: 64, borderRadius: 10, overflow: 'hidden', backgroundColor: '#1A1A1A', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
-    tiktokFilterNoneThumb: { width: 64, height: 64, borderRadius: 10, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
-    tiktokFilterThumbSelected: { borderWidth: 3, borderColor: '#FFFFFF' },
-    tiktokFilterDivider: { width: StyleSheet.hairlineWidth, height: 64, backgroundColor: 'rgba(255,255,255,0.35)', marginHorizontal: 2 },
-    tiktokFilterName: { color: '#FFFFFF', fontSize: 12, fontWeight: '400', textAlign: 'center' },
+    filterThumbScroll: { flexGrow: 0 },
+    tiktokFilterRow: { alignItems: 'flex-start', gap: 18, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
+    tiktokFilterGroup: { flexDirection: 'row', alignItems: 'flex-start', gap: 18 },
+    tiktokFilterCell: { width: 86, alignItems: 'center', gap: 8 },
+    tiktokFilterThumb: { width: 86, height: 108, borderRadius: 14, overflow: 'hidden', backgroundColor: '#2A2A2A', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
+    tiktokFilterNoneThumb: { width: 86, height: 108, borderRadius: 14, backgroundColor: '#2A2A2A', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
+    tiktokFilterThumbSelected: { borderWidth: 2, borderColor: '#FFFFFF' },
+    tiktokFilterDivider: { width: 1, height: 108, backgroundColor: 'rgba(255,255,255,0.18)' },
+    tiktokFilterName: { color: '#FFFFFF', fontSize: 16, fontWeight: '400', textAlign: 'center' },
     tiktokFilterNameSelected: { fontWeight: '800' },
-    fisheyeThumb: { position: 'absolute', left: 0, top: 0, width: 64, height: 64 },
+    fisheyeThumb: { position: 'absolute', left: 0, top: 0, width: 86, height: 108 },
+    filterAnchorProbe: { width: 0, height: 0 },
+    filterIntensityRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingBottom: 8 },
+    filterIntensityLabel: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
+    filterIntensitySlider: { flex: 1 },
+    filterIntensityValue: { color: '#FFFFFF', fontSize: 14, fontWeight: '700', minWidth: 30, textAlign: 'right' },
     filterHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     effectGlyph: { textShadowColor: SOLID_BLACK, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
     filterTile: { width: TOUCH * 1.5, alignItems: 'center', gap: 8, paddingVertical: 4 },
