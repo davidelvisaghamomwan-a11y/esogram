@@ -5037,6 +5037,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <GridTool styles={styles} label="Crop" icon="crop-outline" disabled={busy} onPress={() => { setMoreOpen(false); closeCanvasSheet(); setVideoSizeOpen(true); }} />
             <GridTool styles={styles} label="Templates" icon="albums-outline" disabled={busy} onPress={() => { setMoreOpen(false); closeCanvasSheet(); setTemplatesOpen(true); }} />
             <GridTool styles={styles} label="Settings" icon="settings-outline" disabled={busy} onPress={() => { setMoreOpen(false); closeCanvasSheet(); setSettingsOpen(true); }} />
+            <GridTool styles={styles} label="Auto Cut" icon="sparkles" disabled={busy} onPress={() => { setMoreOpen(false); openAutoCut(); }} />
             <GridTool styles={styles} label="Draw" icon="pencil-outline" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
             <GridTool styles={styles} label="Cover" icon="image-outline" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCoverOpen(true); }} />
             <GridTool styles={styles} label="Voiceover" icon="ellipse" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); pauseVideo(); voiceSnapshot.current = { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume }; setVoiceOpen(true); }} />
@@ -6068,14 +6069,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             }
             void postStory(storyAudience);
           }} onNext={goNext}>
-          {clip.type === 'video' && !busy ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={t.editor.autocut.pill}
-              accessibilityState={{ selected: Boolean(autoCutPlan) }}
-              onPress={openAutoCut} style={[styles.autoCutPill, autoCutPlan && styles.autoCutPillActive]}>
-              <Ionicons name="sparkles" size={16} color="#FFFFFF" />
-              <Text style={styles.autoCutPillLabel}>{t.editor.autocut.pill}</Text>
-            </Pressable>
-          ) : null}
           {editorFontError ? <Text accessibilityRole="alert" style={styles.editorError}>Could not load text fonts. Reopen the editor to try again.</Text> : null}
           {mediaState.status === 'error' ? <Text accessibilityRole="alert" style={styles.editorError}>Could not load this media. Go back and choose it again.</Text> : null}
           {error ? <Text accessibilityRole="alert" style={styles.editorError}>{error}</Text> : null}
@@ -6590,7 +6583,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     rightTools: { position: 'absolute', right: 12, width: TOUCH, alignItems: 'flex-end' },
     rightToolsScroll: { width: TOUCH, flexGrow: 0 },
     videoRightTools: { width: TOUCH + 18 },
-    rightToolsContent: { gap: 6 },
+    rightToolsContent: { gap: 2 },
     autoCutPill: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: GLASS_CONTROL, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
     autoCutPillActive: { backgroundColor: EDITOR_PINK, borderColor: EDITOR_PINK },
     autoCutPillLabel: { color: SOLID_WHITE, fontSize: 14, fontWeight: '700' },
