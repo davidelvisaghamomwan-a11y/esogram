@@ -19,7 +19,7 @@ assert.match(editor, /const videoStageInset = storyFooterVisible \|\| soundOpen 
 assert.match(editor, /soundOpen \? <View pointerEvents="none" style=\{\{ height: 56 \+ insetTop \}\} \/> : null/, 'the hidden header keeps its layout space');
 assert.match(editor, /soundOpen \? <View pointerEvents="none" style=\{\{ height: storyFooterHeight, marginTop: 'auto' \}\} \/> : null/, 'the hidden dock keeps its layout space');
 assert.match(editor, /accessibilityLabel="Close music sheet"[\s\S]*?onPress=\{\(\) => \{ Keyboard\.dismiss\(\); commitSounds\(\); \}\}/, 'tapping the visible media keeps the selected sound');
-assert.match(editor, /volume=\{soundOpen \? 0 : originalPreviewLevel\}/, 'video is muted while the song sheet previews music');
+assert.match(editor, /volume=\{soundOpen \? 0 : duckedOriginalLevel\}/, 'video is muted while the song sheet previews music');
 assert.match(editor, /musicScrim: \{ \.\.\.StyleSheet\.absoluteFillObject, justifyContent: 'flex-end', zIndex: 60 \}/, 'the transparent sheet wrapper sits above the preview');
 assert.match(editor, /musicSheet: \{ backgroundColor: SOLID_WHITE, borderTopLeftRadius: 24, borderTopRightRadius: 24,/, 'sheet is white with rounded top corners');
 assert.match(editor, /musicHandle: \{ width: 40, height: 4, borderRadius: 2, backgroundColor: '#C7C7CC'/, 'small grey drag handle');
@@ -97,7 +97,7 @@ assert.match(editor, /\{!drawing && !textEditing && step === 'edit' && !soundOpe
 assert.match(editor, /\{step === 'edit' && !drawing && !textEditing && !soundOpen(?: && !filterPickerVisible)? \? \(/, 'side tools hide while the sheet is open');
 
 /* Search, Favorites, Recent and Hot use live data; Hot ranks by real use count. */
-assert.match(editor, /if \(searchOpen\) return fetchGlobalTracks\(query\);/, 'search fetches the typed query live');
+assert.match(editor, /if \(searchOpen\) return fetchGlobalTracks\(query, 0, undefined, controller\.signal\);/, 'search fetches the typed query live');
 assert.match(editor, /if \(!searchOpen && \(soundTab === 'favorites' \|\| soundTab === 'recent'\)\)/, 'search also runs from Favorites and Recent');
 assert.match(editor, /if \(soundTab === 'favorites'\) return favoriteTracks;/, 'Favorites shows bookmarked tracks');
 assert.match(editor, /if \(soundTab === 'recent'\) return recentTracks;/, 'Recent shows used tracks');

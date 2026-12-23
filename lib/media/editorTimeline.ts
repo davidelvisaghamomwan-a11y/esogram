@@ -35,6 +35,10 @@ type Timeline = {
   videoSize?: VideoSize;
   /** Video zoom and position inside the frame. */
   videoTransform?: VideoTransform | null;
+  /** Output timeline times (ms) where a punch-zoom transition peaks. */
+  punchZoomCentersMs?: number[];
+  /** Full width of each punch-zoom window in ms. */
+  punchZoomDurationMs?: number;
 };
 export type TimelineOverlay = {
   uri: string;
@@ -86,6 +90,12 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     videoScale: scale,
     videoOffsetX: scale > 1 ? clampOffset(timeline.videoTransform?.x) : 0,
     videoOffsetY: scale > 1 ? clampOffset(timeline.videoTransform?.y) : 0,
+    ...(timeline.punchZoomCentersMs && timeline.punchZoomCentersMs.length > 0
+      ? {
+          punchZoomCentersMs: timeline.punchZoomCentersMs.filter((value) => Number.isFinite(value) && value >= 0),
+          punchZoomDurationMs: Math.max(0, Math.min(2000, timeline.punchZoomDurationMs ?? 0)),
+        }
+      : {}),
     overlays: overlays.flatMap((layer) => {
       const startMs = Math.round(Math.max(0, layer.start) * 1000);
       const endMs = Math.min(durationMs, Math.round(layer.end * 1000));

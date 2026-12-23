@@ -32,7 +32,6 @@ import {
   TEXT_SIZE_MIN,
 } from './textEditorConfig';
 
-const TEXT_EFFECTS = ['plain', 'glow', 'outline'] as const;
 const RAINBOW = ['#FE2C55', '#FF8A00', '#FFD60A', '#2ECC71', '#25F4EE', '#0095F6', '#7B61FF', '#E84393'] as const;
 const CARET = '#FE2C55';
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
@@ -100,7 +99,7 @@ function textSliderDragValue(input: {
   const raw = startValue + ((startY - currentY) / travel) * range;
   const step = input.step && input.step > 0 ? input.step : 1;
   const snapped = Math.round(clamp(raw, min, max) / step) * step;
-  return clamp(snapped, min, max);
+  return clampTextSize(clamp(snapped, min, max));
 }
 
 function Rainbow({ size }: { size: number }) {
@@ -117,7 +116,7 @@ function Rainbow({ size }: { size: number }) {
   </View>;
 }
 
-/** One smooth translucent tapered track, wide at the top and narrow at the bottom. */
+/** One smooth translucent tapered track: rounded cap, straight tapering body and rounded tip. */
 function TaperedTrack({ height }: { height: number }) {
   if (height <= 0) return null;
   const cap = TEXT_SLIDER_TOP_WIDTH / 2;
@@ -224,8 +223,30 @@ export function TextEditor({
   const value = clampTextSize(TEXT_SIZE_BASE * (item.scale ?? 1));
   const latest = useRef({ value, rotation: item.rotation ?? 0, onUpdate });
   latest.current = { value, rotation: item.rotation ?? 0, onUpdate };
+  // Coalesce slider drag updates to one store write per frame so the preview does not stutter.
+  const pendingSize = useRef<number | null>(null);
+  const sizeFrame = useRef<number | null>(null);
+  const flushSize = () => {
+    if (sizeFrame.current !== null) cancelAnimationFrame(sizeFrame.current);
+    sizeFrame.current = null;
+    const pending = pendingSize.current;
+    pendingSize.current = null;
+    if (pending !== null && pending !== latest.current.value) latest.current.onUpdate({ scale: pending / TEXT_SIZE_BASE });
+  };
+  useEffect(() => () => {
+    if (sizeFrame.current !== null) cancelAnimationFrame(sizeFrame.current);
+  }, []);
+  const finishEditing = () => { flushSize(); onDone(); };
   const setSize = (next: number) => {
-    if (value !== next) onUpdate({ scale: next / TEXT_SIZE_BASE });
+    const clamped = clampTextSize(next);
+    pendingSize.current = clamped;
+    if (sizeFrame.current !== null) return;
+    sizeFrame.current = requestAnimationFrame(() => {
+      sizeFrame.current = null;
+      const pending = pendingSize.current;
+      pendingSize.current = null;
+      if (pending !== null && pending !== latest.current.value) latest.current.onUpdate({ scale: pending / TEXT_SIZE_BASE });
+    });
   };
 
   useEffect(() => {
@@ -279,11 +300,6 @@ export function TextEditor({
     keepTyping();
   };
   const availableFonts = EDITOR_TEXT_FONTS.flatMap((font) => ('asset' in font ? [font] : []));
-  const nextEffect = () => {
-    const index = TEXT_EFFECTS.indexOf(item.appearance ?? 'plain');
-    onUpdate({ appearance: TEXT_EFFECTS[(index + 1) % TEXT_EFFECTS.length] });
-    keepTyping();
-  };
   const top = topInset + TEXT_EDITOR_TOOLBAR_HEIGHT;
   const frameWidth = Math.max(1, frame.width);
   const frameHeight = Math.max(1, frame.height);
@@ -405,6 +421,7 @@ export function TextEditor({
       </Pressable>
       <View pointerEvents="none" style={styles.dim} />
       <View style={[styles.topBar, { height: top, paddingTop: topInset }]}>
+        <View style={styles.topBarSide} />
         <View style={styles.toolbarIcons}>
           <Pressable accessibilityRole="button" accessibilityLabel="Choose font" onPress={openFont} style={styles.toolbarButton}>
             <Text style={[styles.serif, fontStyle('Vintage')]}>A</Text>
@@ -421,12 +438,8 @@ export function TextEditor({
           <Pressable accessibilityRole="button" accessibilityLabel={`Change text alignment, ${item.align ?? 'center'}`} onPress={cycleAlign} style={styles.toolbarButton}>
             <MaterialCommunityIcons name={item.align === 'left' ? 'format-align-left' : item.align === 'right' ? 'format-align-right' : 'format-align-center'} size={25} color="#FFFFFF" />
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Text effects, ${item.appearance ?? 'plain'}`} onPress={nextEffect} style={styles.toolbarButton}>
-            <MaterialCommunityIcons name="format-text-variant-outline" size={23} color="#FFFFFF" />
-            <Ionicons name="sparkles" style={styles.sparkle} size={13} color="#FFFFFF" />
-          </Pressable>
         </View>
-        <Pressable accessibilityRole="button" onPress={onDone} style={styles.done}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={finishEditing} style={styles.done}>
           <Text style={styles.doneLabel}>Done</Text>
         </Pressable>
       </View>
@@ -459,7 +472,7 @@ export function TextEditor({
                 onFocus={showSheet}
                 onPressIn={showSheet}
                 onBlur={() => setEditorSheetState((state) => (state === 'editing' ? 'styles' : state))}
-                onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') onDone(); }}
+                onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') finishEditing(); }}
                 selectionColor={CARET}
                 cursorColor={CARET}
                 autoCapitalize="sentences"
@@ -542,9 +555,10 @@ export function TextEditor({
 const styles = StyleSheet.create({
   root: { ...StyleSheet.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' },
   topBar: { position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, backgroundColor: '#000000',
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 14, paddingBottom: 20 },
-  toolbarIcons: { flexDirection: 'row', alignItems: 'center', marginRight: 29 },
-  toolbarButton: { alignItems: 'center', justifyContent: 'center', width: 40, height: 44 },
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingBottom: 20 },
+  topBarSide: { width: 60 },
+  toolbarIcons: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  toolbarButton: { alignItems: 'center', justifyContent: 'center', width: 44, height: 44 },
   serif: { color: '#FFFFFF', fontSize: 26 },
   background: { width: 22, height: 22, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
   backgroundOn: { backgroundColor: '#FFFFFF' },
@@ -552,8 +566,7 @@ const styles = StyleSheet.create({
   rainbow: { overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#FFFFFF',
     backgroundColor: '#FE2C55' },
   rainbowCore: { backgroundColor: '#FFFFFF' },
-  sparkle: { position: 'absolute', top: 7, right: 4 },
-  done: { minHeight: 44, paddingLeft: 8, alignItems: 'center', justifyContent: 'center' },
+  done: { width: 60, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
   doneLabel: { color: '#FFFFFF', fontWeight: '700', fontSize: 17 },
   mediaBackdrop: { position: 'absolute', overflow: 'hidden', backgroundColor: 'transparent' },
   dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.16)' },

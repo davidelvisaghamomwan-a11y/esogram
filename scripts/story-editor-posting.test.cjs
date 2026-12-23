@@ -93,6 +93,7 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
       useCallback: (fn) => fn, setError: (error) => { if (error) calls.errors.push(error); },
       setNotice: () => {}, setProgress: () => {}, setCapture: () => {}, setPhotoNode: () => {},
       picked: [clip], useEditorStore: { getState: () => state }, mentionsIn: () => [],
+      autoCutPlan: null, editorDraft: null, draftPublishMetadata: (value) => value,
       clearCheckpoint: () => {}, mountedRef: { current: true }, appActiveRef: { current: true },
       abortRef: { current: null }, DEFAULT_QUALITY: 'original', PHOTO_EXPORT_WIDTH: 1080,
       photoSlideSpan: () => ({ start: 0, end: 5 }), photoFrameForClip: () => ({ ratio: 1 }),

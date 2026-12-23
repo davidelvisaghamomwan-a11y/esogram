@@ -96,6 +96,7 @@ export type StickerKind =
   | 'Poll'
   | 'Location'
   | 'Mention'
+  | 'Link'
   | 'Hashtag'
   | 'Music'
   | 'Timer'
@@ -228,6 +229,8 @@ export type EditorDraft = {
   captionsLanguage: string;
   captionsSecondLanguage: string | null;
   exportSettings: ExportSettings;
+  /** Non-destructive AutoCut plan chosen in the video editor. */
+  autoCutPlan?: import('@/lib/media/autoCut').AutoCutPlan | null;
 };
 
 /** The payload the editor sends out with Export. */
@@ -255,5 +258,6 @@ export type EditorResultData = {
   captionsStyle: CaptionStyle;
   clips: { uri: string; start: number; end: number }[];
   exportSettings: ExportSettings;
+  autoCutPlan?: import('@/lib/media/autoCut').AutoCutPlan | null;
   type: CreateType;
 };

@@ -266,6 +266,58 @@ export type Strings = {
     noMusic: string;
     searchPrompt: string;
   };
+  editor: {
+    autocut: {
+      title: string;
+      pill: string;
+      beat15s: string;
+      fastPunch: string;
+      slowCinematic: string;
+      original: string;
+      reset: string;
+      apply: string;
+      hint: string;
+    };
+    volume: {
+      addedSound: string;
+      originalSound: string;
+      voiceover: string;
+      ducking: string;
+    };
+    soundTrim: {
+      trim: string;
+      title: string;
+      use: string;
+      windowHint: string;
+    };
+    attach: {
+      title: string;
+      stickers: string;
+      mention: string;
+      poll: string;
+      link: string;
+      mentionHint: string;
+      mentionEmpty: string;
+      pollQuestion: string;
+      pollOptionA: string;
+      pollOptionB: string;
+      addPoll: string;
+      linkUrl: string;
+      linkLabel: string;
+      addLink: string;
+      add: string;
+    };
+    rotate: {
+      label: string;
+      toast: string;
+    };
+    captions: {
+      generate: string;
+      generating: string;
+      error: string;
+      empty: string;
+    };
+  };
 };
 
 export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
@@ -488,6 +540,58 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       noMusic: 'No music found.',
       searchPrompt: 'Type a song or artist to search.',
     },
+    editor: {
+      autocut: {
+        title: 'AutoCut',
+        pill: 'AutoCut',
+        beat15s: 'Beat 15s',
+        fastPunch: 'Fast punch',
+        slowCinematic: 'Slow cinematic',
+        original: 'Original',
+        reset: 'Reset to Original',
+        apply: 'Apply',
+        hint: 'Choose a cut preset. Overlays, text and sound stay as they are.',
+      },
+      volume: {
+        addedSound: 'Added sound',
+        originalSound: 'Original sound',
+        voiceover: 'Voiceover',
+        ducking: 'Duck audio under voiceover',
+      },
+      soundTrim: {
+        trim: 'Trim',
+        title: 'Sound start',
+        use: 'Use',
+        windowHint: 'Choose where the song starts (0:00–0:30).',
+      },
+      attach: {
+        title: 'Add to video',
+        stickers: 'Stickers',
+        mention: 'Mention',
+        poll: 'Poll',
+        link: 'Link',
+        mentionHint: 'Search people',
+        mentionEmpty: 'No people found.',
+        pollQuestion: 'Ask a question',
+        pollOptionA: 'Option 1',
+        pollOptionB: 'Option 2',
+        addPoll: 'Add poll',
+        linkUrl: 'Web link',
+        linkLabel: 'Link text',
+        addLink: 'Add link',
+        add: 'Add',
+      },
+      rotate: {
+        label: 'Rotate',
+        toast: 'Rotated',
+      },
+      captions: {
+        generate: 'Auto captions',
+        generating: 'Generating captions...',
+        error: 'Captions could not be generated. Type them below.',
+        empty: 'No captions yet.',
+      },
+    },
   },
   'Español': {
     login: {
@@ -707,6 +811,58 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       noRecent: 'Aún no hay música reciente.',
       noMusic: 'No se encontró música.',
       searchPrompt: 'Escribe una canción o artista para buscar.',
+    },
+    editor: {
+      autocut: {
+        title: 'AutoCut',
+        pill: 'AutoCut',
+        beat15s: 'Beat 15s',
+        fastPunch: 'Golpe rápido',
+        slowCinematic: 'Cine lento',
+        original: 'Original',
+        reset: 'Restablecer a original',
+        apply: 'Aplicar',
+        hint: 'Elige un ajuste de corte. Las capas, el texto y el sonido se mantienen.',
+      },
+      volume: {
+        addedSound: 'Sonido añadido',
+        originalSound: 'Sonido original',
+        voiceover: 'Voz en off',
+        ducking: 'Bajar audio bajo la voz',
+      },
+      soundTrim: {
+        trim: 'Recortar',
+        title: 'Inicio del sonido',
+        use: 'Usar',
+        windowHint: 'Elige dónde empieza la canción (0:00–0:30).',
+      },
+      attach: {
+        title: 'Añadir al video',
+        stickers: 'Stickers',
+        mention: 'Mención',
+        poll: 'Encuesta',
+        link: 'Enlace',
+        mentionHint: 'Buscar personas',
+        mentionEmpty: 'No se encontraron personas.',
+        pollQuestion: 'Haz una pregunta',
+        pollOptionA: 'Opción 1',
+        pollOptionB: 'Opción 2',
+        addPoll: 'Añadir encuesta',
+        linkUrl: 'Enlace web',
+        linkLabel: 'Texto del enlace',
+        addLink: 'Añadir enlace',
+        add: 'Añadir',
+      },
+      rotate: {
+        label: 'Girar',
+        toast: 'Girado',
+      },
+      captions: {
+        generate: 'Subtítulos automáticos',
+        generating: 'Generando subtítulos...',
+        error: 'No se pudieron generar los subtítulos. Escríbelos abajo.',
+        empty: 'Aún no hay subtítulos.',
+      },
     },
   },
   'Français': {
@@ -928,6 +1084,58 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       noMusic: 'Aucune musique trouvée.',
       searchPrompt: 'Écris une chanson ou un artiste à rechercher.',
     },
+    editor: {
+      autocut: {
+        title: 'AutoCut',
+        pill: 'AutoCut',
+        beat15s: 'Beat 15s',
+        fastPunch: 'Punch rapide',
+        slowCinematic: 'Cinéma lent',
+        original: 'Original',
+        reset: 'Revenir à l’original',
+        apply: 'Appliquer',
+        hint: 'Choisis un préréglage de coupe. Les calques, le texte et le son restent.',
+      },
+      volume: {
+        addedSound: 'Son ajouté',
+        originalSound: 'Son original',
+        voiceover: 'Voix off',
+        ducking: 'Baisser le son sous la voix',
+      },
+      soundTrim: {
+        trim: 'Rogner',
+        title: 'Début du son',
+        use: 'Utiliser',
+        windowHint: 'Choisis où la chanson commence (0:00–0:30).',
+      },
+      attach: {
+        title: 'Ajouter à la vidéo',
+        stickers: 'Stickers',
+        mention: 'Mention',
+        poll: 'Sondage',
+        link: 'Lien',
+        mentionHint: 'Chercher des personnes',
+        mentionEmpty: 'Aucune personne trouvée.',
+        pollQuestion: 'Poser une question',
+        pollOptionA: 'Option 1',
+        pollOptionB: 'Option 2',
+        addPoll: 'Ajouter le sondage',
+        linkUrl: 'Lien web',
+        linkLabel: 'Texte du lien',
+        addLink: 'Ajouter le lien',
+        add: 'Ajouter',
+      },
+      rotate: {
+        label: 'Pivoter',
+        toast: 'Pivoté',
+      },
+      captions: {
+        generate: 'Sous-titres auto',
+        generating: 'Génération des sous-titres...',
+        error: 'Impossible de générer les sous-titres. Écris-les ci-dessous.',
+        empty: 'Aucun sous-titre pour le moment.',
+      },
+    },
   },
   'Deutsch': {
     login: {
@@ -1147,6 +1355,58 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       noRecent: 'Noch keine aktuelle Musik.',
       noMusic: 'Keine Musik gefunden.',
       searchPrompt: 'Tippe einen Song oder Künstler ein, um zu suchen.',
+    },
+    editor: {
+      autocut: {
+        title: 'AutoCut',
+        pill: 'AutoCut',
+        beat15s: 'Beat 15s',
+        fastPunch: 'Schneller Punch',
+        slowCinematic: 'Langsam filmisch',
+        original: 'Original',
+        reset: 'Auf Original zurücksetzen',
+        apply: 'Anwenden',
+        hint: 'Wähle eine Schnittvorlage. Overlays, Text und Ton bleiben erhalten.',
+      },
+      volume: {
+        addedSound: 'Hinzugefügter Ton',
+        originalSound: 'Originalton',
+        voiceover: 'Voiceover',
+        ducking: 'Ton unter Voiceover absenken',
+      },
+      soundTrim: {
+        trim: 'Trimmen',
+        title: 'Start des Tons',
+        use: 'Verwenden',
+        windowHint: 'Wähle, wo der Song startet (0:00–0:30).',
+      },
+      attach: {
+        title: 'Zum Video hinzufügen',
+        stickers: 'Sticker',
+        mention: 'Erwähnung',
+        poll: 'Umfrage',
+        link: 'Link',
+        mentionHint: 'Personen suchen',
+        mentionEmpty: 'Keine Personen gefunden.',
+        pollQuestion: 'Stelle eine Frage',
+        pollOptionA: 'Option 1',
+        pollOptionB: 'Option 2',
+        addPoll: 'Umfrage hinzufügen',
+        linkUrl: 'Weblink',
+        linkLabel: 'Linktext',
+        addLink: 'Link hinzufügen',
+        add: 'Hinzufügen',
+      },
+      rotate: {
+        label: 'Drehen',
+        toast: 'Gedreht',
+      },
+      captions: {
+        generate: 'Auto-Untertitel',
+        generating: 'Untertitel werden erstellt...',
+        error: 'Untertitel konnten nicht erstellt werden. Schreibe sie unten.',
+        empty: 'Noch keine Untertitel.',
+      },
     },
   },
 };

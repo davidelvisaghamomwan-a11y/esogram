@@ -17,6 +17,7 @@ import {
   RESTYLE_PRESETS,
   type RestylePresetDef,
 } from '../data/editorPresets';
+import type { AutoCutPlan } from '@/lib/media/autoCut';
 import type {
   AudioTrack,
   CaptionStyle,
@@ -158,6 +159,7 @@ export type EditorState = {
   captionsProgress: number;
   firstDraft: { status: 'idle' | 'working' | 'ready'; progress: number };
   exportSettings: ExportSettings;
+  autoCutPlan: AutoCutPlan | null;
   drafts: EditorDraft[];
   /** Start of the active clip in source seconds. */
   trimStart: number;
@@ -224,6 +226,7 @@ export type EditorState = {
   generateCaptions: () => void;
   clearCaptions: () => void;
   startFirstDraft: () => boolean;
+  setAutoCutPlan: (plan: AutoCutPlan | null) => void;
   setExportResolution: (resolution: ExportResolution) => void;
   setExportFrameRate: (frameRate: ExportFrameRate) => void;
   saveDraft: () => string;
@@ -273,6 +276,7 @@ const INITIAL = {
   speed: 1,
   playhead: 0,
   isPlaying: false,
+  autoCutPlan: null as AutoCutPlan | null,
 };
 
 /** Highest draw-order value across texts and stickers, including older items without z. */
@@ -373,6 +377,7 @@ function draftFromState(state: EditorState): EditorDraft {
     captionsLanguage: state.captionsLanguage,
     captionsSecondLanguage: state.captionsSecondLanguage,
     exportSettings: state.exportSettings,
+    autoCutPlan: state.autoCutPlan,
   };
 }
 
@@ -929,6 +934,8 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     return true;
   },
 
+  setAutoCutPlan: (autoCutPlan) => set({ autoCutPlan }),
+
   setExportResolution: (resolution) =>
     set((state) => ({ exportSettings: { ...state.exportSettings, resolution } })),
   setExportFrameRate: (frameRate) =>
@@ -976,6 +983,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       captionsLanguage: draft.captionsLanguage,
       captionsSecondLanguage: draft.captionsSecondLanguage,
       exportSettings: draft.exportSettings,
+      autoCutPlan: draft.autoCutPlan ?? null,
       playhead: 0,
       isPlaying: false,
       captionsGenerating: false,
@@ -1025,6 +1033,7 @@ export function buildEditorResult(state: EditorState): EditorResultData | null {
     captionsStyle: state.captionsStyle,
     clips: state.clips.map((clip) => ({ uri: clip.uri, start: clip.start, end: clip.end })),
     exportSettings: state.exportSettings,
+    autoCutPlan: state.autoCutPlan,
     type: state.createType,
   };
 }

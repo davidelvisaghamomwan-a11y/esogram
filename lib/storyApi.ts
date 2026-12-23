@@ -8,6 +8,7 @@
  */
 import { ApiError, apiRequest } from '@/lib/api';
 import type { Story } from '@/lib/storyData';
+import type { AutoCutPlan } from '@/lib/media/autoCut';
 
 async function send(path: string, init?: RequestInit): Promise<boolean> {
   try {
@@ -155,6 +156,10 @@ export type StoryPayload = {
   caption?: string | null;
   /** The R2 public address, when the photo went up through `/api/upload-url`. */
   media_url?: string;
+  /** Non-destructive AutoCut plan chosen in the video editor. */
+  auto_cut_plan?: AutoCutPlan | null;
+  /** Unified editor draft snapshot for stories. */
+  editor_draft?: Record<string, unknown> | null;
   /** One question per story; the Worker also writes `story_questions`. */
   question?: {
     questionId: string;

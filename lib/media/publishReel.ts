@@ -5,6 +5,7 @@ import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import AudioMixer from '@esogram/audio-mixer';
 import { uploadMedia, validateMedia } from '@/lib/uploads';
 import type { CreateMedia, CreateMusic } from '@/store/createStore';
+import type { AutoCutPlan } from '@/lib/media/autoCut';
 
 /** Upload a video and publish its server-owned post before reporting success. */
 export async function publishVideoReel(input: {
@@ -45,6 +46,10 @@ export async function publishVideoReel(input: {
   allowDownloads?: boolean;
   /** Editor settings saved with the reel (filter, drawing, cover text). */
   editorData?: Record<string, unknown> | null;
+  /** Non-destructive AutoCut plan chosen in the editor. */
+  autoCutPlan?: AutoCutPlan | null;
+  /** Unified editor draft snapshot (media, timeline, audio, captions, overlays, effects, privacy). */
+  editorDraft?: Record<string, unknown> | null;
   publishKey?: string;
   /** A recorded voiceover: its file, level and length. Mixed over the video's sound. */
   voiceover?: { uri: string; volume: number; durationMs: number } | null;
@@ -182,7 +187,13 @@ export async function publishVideoReel(input: {
     hideFromFeed: input.hideFromFeed,
     allowDownloads: input.allowDownloads,
     postKind: 'reel',
-    editorData: input.editorData ?? null,
+    editorData: input.autoCutPlan || input.editorDraft
+      ? {
+          ...(input.editorData ?? {}),
+          ...(input.autoCutPlan ? { auto_cut_plan: input.autoCutPlan } : {}),
+          ...(input.editorDraft ? { editor_draft: input.editorDraft } : {}),
+        }
+      : input.editorData ?? null,
     publishKey: input.publishKey,
     // The uploaded file already has both gains applied. Keep the track credit,
     // but tell feed and Reels players not to stream its soundtrack a second time.

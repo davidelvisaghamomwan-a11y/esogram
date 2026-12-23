@@ -27,7 +27,7 @@ function apiFixture() {
   };
   class GoogleAuthProvider { static credential(idToken) { return { idToken }; } }
   const api = load('lib/api.ts', {
-    '@/lib/profileGrid': {}, './feed': {}, '@/store/staffStore': {},
+    '@/lib/profileGrid': {}, './feed': {}, '@/store/staffStore': {}, './abortable': load('lib/abortable.ts', {}),
     'firebase/auth': { GoogleAuthProvider, async signInWithCredential(_auth, credential) { state.credentialCalls++; assert.equal(credential.idToken, 'native-token'); return { user }; } },
     './firebase': { auth }, './googlePopup': { openGooglePopup: popup },
     './session': { loadSession: async () => 'synthetic-token' },

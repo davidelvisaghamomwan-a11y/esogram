@@ -74,7 +74,7 @@ test('media keeps its full editor size and position while the keyboard, toolbar 
   assert.match(editor, /const textMediaReserve = storyFooterHeight \|\| 150;/, 'the picture keeps the same footer space it had before text editing');
   assert.match(editor, /const photoStageHeight = (?:filterPickerVisible \? filterStageHeight : )?textEditing\s*\n\s*\? textStageHeight/, 'photo stage stays at its real editor height');
   assert.match(editor, /const videoStageHeight = (?:filterPickerVisible \? filterStageHeight : )?textEditing\s*\n\s*\? textStageHeight/, 'video stage stays at its real editor height');
-  assert.match(editor, /fitMediaFrame\(\{ containerWidth: screenWidth, containerHeight: videoStageHeight, ratio: videoRatioValue \}\)/, 'video frame fits whole media in stage');
+  assert.match(editor, /fitMediaFrame\(\{ containerWidth: textEditing \? textScreenWidth : screenWidth, containerHeight: videoStageHeight, ratio: isLandscapeVideo && sourceAspect \? sourceAspect : videoRatioValue \}\)/, 'video frame fits whole media in stage');
   assert.match(editor, /textEditing\s*\n\s*\? \{ top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center', backgroundColor: 'transparent' \}/, 'video stage keeps its real position, turns transparent and ignores the keyboard');
   assert.match(editor, /textEditing && \{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight, backgroundColor: 'transparent' \}/, 'photo stage keeps its real box height, turns transparent and ignores the keyboard');
   assert.match(editor, /stageTop: 0,\s*\n\s*stageHeight: textPhotoBoxHeight,/, 'photo editable frame matches the untouched photo');
@@ -186,12 +186,12 @@ test('moving text stays where the finger releases it, without bouncing back', ()
   assert.match(overlays, /useEffect\(\(\) => \{\s*resetLive\(\);\s*\}, \[props\.x, props\.y, props\.scale, props\.rotation, resetLive\]\);/, 'live offset clears only when the committed x/y/scale/rotation arrive');
   assert.match(overlays, /current\.onCommit\(\{[\s\S]*?requestAnimationFrame\(resetLive\);/, 'the dragged text stays at the new place after release');
   assert.doesNotMatch(overlays, /const current = propsRef\.current;\n\s*dx\.value = 0;/, 'drag end no longer snaps back to the old place before commit');
-  assert.match(editor, /onCommit=\{\(next\) => setOverlayTransform\(kind, item\.id, next\)\}/, 'release saves the new x/y to the store');
+  assert.match(editor, /onCommit=\{\(next\) => \{\s*setOverlayTransform\(kind, item\.id, next\);/, 'release saves the new x/y to the store');
   assert.match(editor, /onDragChange=\{setDragging\}/, 'dragging state tracks the overlay gesture');
 });
 
 test('during text drag only the trash icon shows and drop on it deletes the text', () => {
-  assert.match(editor, /\{storyFooterVisible && !dragging \? \(/, 'Your Story and Next buttons hide while dragging text');
+  assert.match(editor, /\{storyFooterVisible && !dragging && panel !== \'stickers\' && !filterPickerVisible \? \(/, 'Your Story and Next buttons hide while dragging text');
   assert.doesNotMatch(editor, /styles\.trashScrim/, 'no dim scrim shows during drag');
   assert.match(editor, /\{dragging \? \(\s*\n\s*<View pointerEvents="none" style=\{\[styles\.trashZone/, 'only the trash circle shows at the bottom during drag');
   assert.match(editor, /onDelete=\{\(\) => deleteOverlay\(kind, item\.id\)\}/, 'dropping text on the trash icon deletes it');
@@ -203,7 +203,8 @@ test('typing updates live and Done preserves the exact position, size and rotati
   assert.match(block, /onUpdate=\{\(patch\) => \{[\s\S]*?updateText\(selectedText\.id, patch\)/, 'font, colour, background, align and size update live');
   assert.match(textEditor, /onChangeText=\{onChangeText\}/, 'input emits each change at once');
   assert.match(textEditor, /onUpdate\(\{ font: font\.id \}\)/, 'font chips update live');
-  assert.match(textEditor, /onUpdate\(\{ scale: next \/ TEXT_SIZE_BASE \}\)/, 'size slider updates live');
+  assert.match(textEditor, /latest\.current\.onUpdate\(\{ scale: pending \/ TEXT_SIZE_BASE \}\)/, 'size slider updates live');
+  assert.match(textEditor, /const finishEditing = \(\) => \{ flushSize\(\); onDone\(\); \};/, 'Done flushes the last size change');
   assert.match(editor, /textEditStart\.current = \{ id: item\.id, isNew: false, snapshot: \{ \.\.\.item \} \};/, 'editing starts from a snapshot');
   assert.doesNotMatch(editor, /setOverlayTransform\('text', item\.id, \{ x: 0\.5, y: 0\.5, rotation: 0 \}\)/, 'opening edit does not move or rotate the text');
   assert.match(editor, /function closeTextStyles\(\) \{[\s\S]*?textEditStart\.current = null;[\s\S]*?animateCanvasLayout\(\);[\s\S]*?setEditingTextId\(null\);/, 'Done keeps the current position and animates the canvas back');

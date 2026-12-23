@@ -59,6 +59,10 @@ export type TimelineExportOptions = {
   /** Video offset inside the frame, as a share of the frame size. */
   videoOffsetX?: number;
   videoOffsetY?: number;
+  /** Output timeline times (ms) where a punch-zoom transition peaks. */
+  punchZoomCentersMs?: number[];
+  /** Full width of each punch-zoom window in ms. */
+  punchZoomDurationMs?: number;
 };
 
 type NativeAudioMixer = {

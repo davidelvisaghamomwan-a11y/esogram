@@ -3,6 +3,7 @@ import { copyDraftMedia } from '@/lib/media/copyDraftMedia';
 import type { PostAudience } from '@/lib/api';
 import type { Location } from '@/lib/mockLocations';
 import type { VideoSize, VideoTransform } from '@/lib/media/editorTimeline';
+import type { AutoCutPlan } from '@/lib/media/autoCut';
 import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/types/create';
 import type { CaptionItem, DrawStroke, MusicChoice } from './editorData';
 import type { PostPrivacySettings } from '@/lib/postPrivacy';
@@ -51,6 +52,10 @@ export type SharedEditorDraft = {
   captions: CaptionItem[];
   voiceover?: { uri: string; seconds: number; volume: number; keepsOriginal: boolean };
   cover?: { kind: 'frame' | 'picture'; uri: string; text: string; color: string };
+  autoCutPlan?: AutoCutPlan | null;
+  rotationDeg?: 0 | 90 | 180 | 270;
+  duckingEnabled?: boolean;
+  coverTimeMs?: number;
 };
 
 /** Small JSON state only; inline bitmaps make Android state bundles and drafts huge. */

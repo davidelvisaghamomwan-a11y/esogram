@@ -329,6 +329,7 @@ const CATEGORY_LABELS: Record<StickerKind, string> = {
   Timer: '00:00',
   Question: 'Ask me a question',
   Emoji: 'Sticker',
+  Link: 'Add link',
 };
 
 function buildStickerCatalog(): StickerCatalogItem[] {

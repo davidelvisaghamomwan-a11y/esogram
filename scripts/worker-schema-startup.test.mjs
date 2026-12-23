@@ -4,8 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import * as ai from '../worker/src/ai-characters.js';
 
 import { ensurePostAudio } from '../worker/src/post-audio.js';
-globalThis.__schemaTestAi = { ...ai, ensurePostAudio };
-const stub = `const { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, ensurePostAudio } = globalThis.__schemaTestAi;
+import { AUTO_MUSIC_SCHEMA } from '../worker/src/auto-music.js';
+globalThis.__schemaTestAi = { ...ai, ensurePostAudio, AUTO_MUSIC_SCHEMA };
+const stub = `const { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, ensurePostAudio, AUTO_MUSIC_SCHEMA } = globalThis.__schemaTestAi;
 const ensureRankingSchema=async()=>{}, recordRankingSignal=async()=>{}, getRankingProfile=async()=>({topics:[],blockedTopics:[],blockedCreators:[],topicScores:{},creatorScores:{},blockedTopicSet:new Set(),blockedCreatorSet:new Set(),onboarding:null,coldStart:false}), resetRankingPreferences=async()=>({}), removeRankingTopic=async()=>({}), rankHomeRows=()=>({rows:[],next:null,debug:[]}), rankReels=()=>({rows:[],next:null,debug:[]}), rankExploreRows=()=>[], rankSuggestedPeople=()=>[], scoreCandidate=()=>({score:0,breakdown:{}}), topicsFromPost=()=>[], isCarouselPost=()=>false, saveOnboarding=async()=>({}), saveLocale=async()=>({}), rankColdStartHome=()=>({rows:[],next:null,debug:[]}), rankColdStartReels=()=>({rows:[],next:null,debug:[]}), rankColdStartExplore=()=>[], INTEREST_CATEGORIES=[], normalizeInterests=()=>[], rowMatchesLocation=()=>false, detectLanguage=()=>'';
 const createCoinCheckout=()=>{}, createAdvertiserCheckout=()=>{}, createSubscriptionCheckout=()=>{}, createSubscriptionPortal=()=>{}, getSubscriptionStatus=()=>{}, subscriptionReturn=()=>{}, handleStripeWebhook=()=>{}, checkoutReturn=()=>{}, checkoutCancel=()=>{}, createCreatorPayoutOnboarding=()=>{}, creatorPayoutStatus=()=>{}, creatorPayoutReturn=()=>{}, scanMediaWithSightengine=()=>{}, classifySightengineResult=()=>{};\n`;
 async function moduleFor(code, name) {
@@ -60,6 +61,8 @@ const fresh = database();
 const current = await moduleFor(updated, 'fresh');
 await current.ensureSchema(fresh);
 assert.deepEqual(schema(fresh.db), schema(baseline.db), 'fresh databases retain the original tables, columns and indexes');
+assert.ok(fresh.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='auto_music_cache'").get());
+assert.ok(fresh.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='auto_music_dismissals'").get());
 fresh.db.exec("INSERT INTO users (id, username, created_at) VALUES ('u', 'person', '2026-01-01')");
 fresh.calls.alterAdds = 0;
 fresh.setFailPragma(true);
