@@ -4451,21 +4451,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           aria-hidden={templatesOpen} accessibilityElementsHidden={templatesOpen} importantForAccessibility={templatesOpen ? 'no-hide-descendants' : 'auto'}
           style={[styles.rightTools, { top: 64 + insetTop, opacity: railOpacity }, settingsOpen && styles.hiddenChrome]}>
           {clip.type === 'video' ? (
-            <>
-              <EditorIcon rail bare label="Share" icon="arrow-redo-outline" iconSize={26} hitSize={44} smallShadow
-                style={styles.shareIconGap} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareOpen(true); }} />
-              <EditorIcon rail label={t.editor.rotate.label} icon="refresh-outline" disabled={templatesOpen || busy} onPress={rotateVideo} />
-              <EditorIcon rail label="Clip" icon="cut-outline" selected={videoTool === 'trim'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); openVideoTool('trim'); }} />
+            <View style={styles.videoRail}>
+              <EditorIcon rail bare label="Share" icon="arrow-redo-outline" iconSize={26} hitSize={44} smallShadow disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareOpen(true); }} />
+              <EditorIcon rail label="Templates" icon="albums-outline" iconSize={24} hitSize={44} smallShadow selected={templatesOpen} disabled={busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
+              <EditorIcon rail label="Edit" icon="cut-outline" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); pauseVideo(); setSelection(null); setTimelineOpen(true); }} />
               <EditorIcon rail label="Add text" glyph="Aa" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail label="Stickers" mciIcon="sticker-emoji" iconSize={24} hitSize={44} smallShadow selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setReplaceStickerId(null); setPanel('stickers'); }} />
-              <View style={styles.railTriad}>
-                <EditorIcon rail label="Filters" icon="color-filter-outline" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
-                <EditorIcon rail label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
-                <EditorIcon rail label="Templates" icon="albums-outline" selected={templatesOpen} disabled={busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
-              </View>
-              <EditorIcon rail label="Voiceover" icon="mic-outline" selected={voiceOpen} disabled={templatesOpen || busy} onPress={openVoiceover} />
-              <EditorIcon rail label="Captions" glyph="CC" selected={captionsOpen} disabled={templatesOpen || busy} onPress={openCaptions} />
-            </>
+              <EditorIcon rail label="Filters" icon="color-filter-outline" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
+            </View>
           ) : (
             <>
               <EditorIcon rail label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareOpen(true); }} />
@@ -4589,8 +4582,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           <View style={styles.gridRow}>
             <GridTool styles={styles} label="Draw" icon="pencil-outline" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
             <GridTool styles={styles} label="Cover" icon="image-outline" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCoverOpen(true); }} />
-            <GridTool styles={styles} label="Voiceover" icon="ellipse" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); pauseVideo(); voiceSnapshot.current = { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume }; setVoiceOpen(true); }} />
-            <GridTool styles={styles} label="Captions" glyph="CC" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
             {clip.type === 'video' ? (
               <>
                 <GridTool styles={styles} label={`Speed ${speed}x`} icon="timer-outline" disabled={busy} onPress={() => openVideoTool('speed')} />
@@ -4862,157 +4853,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           onDraft={() => void saveDraftAndClose()} onPost={() => void post()} progress={progress} error={error} />
       ) : null}
 
-      {/* Captions screen: a list of timed captions to add, edit or delete, and the editor for one caption. */}
-      {captionsOpen && step === 'edit' && !drawing ? (
-        <View style={[styles.textScreen, { bottom: storyFooterVisible ? storyFooterHeight : 0 }]}>
-          <GlassBackdrop inline />
-          <View style={styles.textScreenTop}>
-            <Text style={styles.sectionLabel}>Captions</Text>
-            <ToolButton label="Done" onPress={closeCaptions} />
-          </View>
-          {editingItem ? (
-            <ScrollView contentContainerStyle={styles.captionEditor}>
-              <TextInput
-                value={editingItem.text}
-                onChangeText={(text) => updateCaption(editingItem.id, { text })}
-                placeholder="Caption text"
-                placeholderTextColor={colors.textMuted}
-                maxLength={80}
-                multiline
-                style={styles.caption}
-              />
-              <View style={styles.trimRow}>
-                <Text style={styles.sectionLabel}>Start {editingItem.start.toFixed(1)}s</Text>
-                <ToolButton label="−" disabled={editingItem.start <= 0} onPress={() => updateCaption(editingItem.id, { start: tenth(Math.max(0, editingItem.start - 0.5)) })} />
-                <ToolButton label="+" disabled={editingItem.start + 0.5 > editingItem.end - 0.5} onPress={() => updateCaption(editingItem.id, { start: tenth(editingItem.start + 0.5) })} />
-              </View>
-              <View style={styles.trimRow}>
-                <Text style={styles.sectionLabel}>End {editingItem.end.toFixed(1)}s</Text>
-                <ToolButton label="−" disabled={editingItem.end - 0.5 < editingItem.start + 0.5} onPress={() => updateCaption(editingItem.id, { end: tenth(editingItem.end - 0.5) })} />
-                <ToolButton label="+" disabled={editingItem.end >= totalSeconds} onPress={() => updateCaption(editingItem.id, { end: tenth(Math.min(totalSeconds, editingItem.end + 0.5)) })} />
-              </View>
-              <Text style={styles.sectionLabel}>Text colour</Text>
-              <View style={styles.swatchRow}>
-                {TEXT_COLORS.map((color) => (
-                  <Pressable
-                    key={color}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Caption text colour ${color}`}
-                    accessibilityState={{ selected: editingItem.color === color }}
-                    onPress={() => updateCaption(editingItem.id, { color })}
-                    style={[styles.swatch, { backgroundColor: color }, editingItem.color === color && styles.swatchSelected]}
-                  />
-                ))}
-              </View>
-              <Text style={styles.sectionLabel}>Background</Text>
-              <View style={styles.swatchRow}>
-                {CAPTION_BACKGROUNDS.map((background) => (
-                  <Pressable
-                    key={background}
-                    accessibilityRole="button"
-                    accessibilityLabel={background === 'transparent' ? 'No background' : `Caption background ${background}`}
-                    accessibilityState={{ selected: editingItem.background === background }}
-                    onPress={() => updateCaption(editingItem.id, { background })}
-                    style={[styles.swatch, { backgroundColor: background === 'transparent' ? colors.overlayFill : background }, editingItem.background === background && styles.swatchSelected]}
-                  />
-                ))}
-              </View>
-              <View style={styles.audienceRow}>
-                {(['S', 'M', 'L'] as const).map((size) => (
-                  <Pressable key={size} accessibilityRole="button" accessibilityState={{ selected: editingItem.size === size }} onPress={() => updateCaption(editingItem.id, { size })} style={[styles.chip, editingItem.size === size && styles.chipSelected]}>
-                    <Text style={[styles.chipLabel, editingItem.size === size && styles.chipLabelSelected]}>{size === 'S' ? 'Small' : size === 'M' ? 'Medium' : 'Large'}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              <View style={styles.audienceRow}>
-                {(['top', 'middle', 'bottom'] as const).map((position) => (
-                  <Pressable key={position} accessibilityRole="button" accessibilityState={{ selected: editingItem.position === position }} onPress={() => updateCaption(editingItem.id, { position })} style={[styles.chip, editingItem.position === position && styles.chipSelected]}>
-                    <Text style={[styles.chipLabel, editingItem.position === position && styles.chipLabelSelected]}>{position[0].toUpperCase() + position.slice(1)}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              <View style={styles.trimRow}>
-                <ToolButton label="Delete" onPress={() => deleteCaption(editingItem.id)} />
-                <ToolButton label="Done" onPress={finishCaption} />
-              </View>
-            </ScrollView>
-          ) : (
-            <ScrollView contentContainerStyle={styles.captionEditor}>
-              <View style={styles.trimRow}>
-                <ToolButton label="Add caption" disabled={busy} onPress={addCaption} />
-                <ToolButton label={t.editor.captions.generate} disabled={busy || captionStatus === 'generating'} selected={captionStatus === 'generating'} onPress={generateAutoCaptions} />
-              </View>
-              {captionError ? <Text style={styles.error}>{captionError}</Text> : null}
-              {captions.length === 0 ? <Text style={styles.hint}>{t.editor.captions.empty}</Text> : null}
-              {captions.map((item) => (
-                <View key={item.id} style={styles.soundRow}>
-                  <View style={styles.soundText}>
-                    <Text style={styles.chipLabel} numberOfLines={1}>{item.text.trim() || 'Empty caption'}</Text>
-                    <Text style={styles.hint}>{item.start.toFixed(1)}s – {item.end.toFixed(1)}s</Text>
-                  </View>
-                  <ToolButton label="Edit" onPress={() => setEditingCaption(item.id)} />
-                  <ToolButton label="Delete" onPress={() => deleteCaption(item.id)} />
-                </View>
-              ))}
-            </ScrollView>
-          )}
-        </View>
-      ) : null}
-
-      {/* Voiceover screen: record, play back, delete or re-record, and the voiceover volume. */}
-      {voiceOpen && step === 'edit' && !drawing ? (
-        <View style={[styles.textScreen, { bottom: storyFooterVisible ? storyFooterHeight : 0 }]}>
-          <GlassBackdrop inline />
-          <View style={styles.textScreenTop}>
-            <ToolButton label="Cancel" onPress={() => void cancelVoice()} />
-            <ToolButton label={t.soundPicker.done} accessibilityLabel={t.soundPicker.done} onPress={() => void closeVoice()} />
-          </View>
-          {clips[0]?.type === 'photo' ? <Text style={styles.hint}>Voiceover is added to videos only.</Text> : null}
-          <View style={styles.voiceCenter}>
-            <Text style={styles.voiceTimer}>
-              {formatVoiceTime(voiceRecording ? voiceSeconds : voiceDurationSec)} / {formatVoiceTime(voiceCap)}
-            </Text>
-            <View style={styles.voiceProgressTrack}>
-              <View style={[styles.voiceProgressFill, { width: `${Math.min(100, ((voiceRecording ? voiceSeconds : voiceDurationSec) / voiceCap) * 100)}%` }]} />
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={voiceRecording ? 'Stop recording' : voiceUri ? 'Record again' : 'Start recording'}
-              onPressIn={onVoicePressIn}
-              onPressOut={() => void onVoicePressOut()}
-              disabled={busy}
-              style={[styles.recordButton, voiceRecording && styles.recordButtonActive]}>
-              <Text style={styles.recordLabel}>{voiceRecording ? '■' : '●'}</Text>
-            </Pressable>
-            <Text style={styles.hint}>
-              {voiceRecording ? 'Release or tap to stop' : voiceUri ? 'Tap or long press to record again' : 'Tap or long press to record'}
-            </Text>
-            <Pressable
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: keepOriginalSound }}
-              accessibilityLabel="Keep original sound"
-              onPress={() => setKeepOriginalSound((value) => !value)}
-              style={styles.keepRow}>
-              <View style={[styles.checkBox, keepOriginalSound && styles.checkBoxOn]}>
-                <Text style={styles.checkMark}>{keepOriginalSound ? '✓' : ''}</Text>
-              </View>
-              <Text style={styles.sectionLabel}>Keep original sound</Text>
-            </Pressable>
-          </View>
-          {voiceUri && !voiceRecording ? (
-            <View style={styles.trimRow}>
-              <ToolButton label={voicePlaying ? 'Pause' : 'Play'} onPress={() => void togglePlayVoice()} />
-              <ToolButton label="Delete" onPress={deleteVoice} />
-            </View>
-          ) : null}
-          <View style={styles.sliderRow}>
-            <Text style={styles.sectionLabel}>Voiceover volume {Math.round(voiceVolume * 100)}</Text>
-            <CustomSlider value={voiceVolume * 100} min={0} max={100} onChangeEnd={(value) => setVoiceVolume(Math.round(value) / 100)} trackColor={colors.border} fillColor={colors.accent} thumbColor={colors.accent} />
-          </View>
-          {voiceError ? <Text style={styles.error}>{voiceError}</Text> : null}
-        </View>
-      ) : null}
-
+      {/* Main-editor Captions and Voiceover screens are removed. Phase 3 timeline keeps Captions. */}
       {/* Cover screen: a frame of the video or an uploaded picture, with text on it. */}
       {coverOpen && !drawing ? (
         <View style={[styles.textScreen, { bottom: storyFooterVisible ? storyFooterHeight : 0 }]}>
@@ -6203,6 +6044,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     postLabel: { color: colors.text, fontSize: 15, fontWeight: '700' },
     postBusy: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
     rightTools: { position: 'absolute', right: 12, gap: 6, alignItems: 'flex-end' },
+    videoRail: { gap: 2, alignItems: 'flex-end' },
     railDivider: { width: 22, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.55)', marginVertical: 2 },
     railTriad: { gap: 2, alignItems: 'flex-end' },
     autoCutPill: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: GLASS_CONTROL, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
