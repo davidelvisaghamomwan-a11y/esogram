@@ -31,6 +31,15 @@ for (const host of ['esogram.com.evil.example', 'esogram.app.evil.example', 'evi
 }
 assert.equal(deep.parseDeepLink('esogram://post/123')?.path, '/post/123');
 assert.equal(deep.parseDeepLink('https://esogram.com/'), null, 'the root uses normal session restoration');
+for (const host of ['esogram.com', 'esogram.app']) {
+  assert.equal(deep.parseDeepLink(`https://${host}/help/terms`)?.path, '/help/terms', 'Terms of Use keeps its route');
+  assert.equal(deep.parseDeepLink(`https://${host}/help/guidelines`)?.path, '/help/guidelines', 'Community Guidelines keeps its route');
+  assert.equal(deep.parseDeepLink(`https://${host}/help`)?.path, '/help', 'Help Center keeps its route');
+  assert.equal(deep.parseDeepLink(`https://${host}/help/article/reset-password`)?.path, '/help/article/reset-password', 'Help article keeps its route');
+  assert.equal(deep.parseDeepLink(`https://${host}/help/diagnostics`)?.path, '/help/diagnostics', 'Help diagnostics keeps its route');
+  assert.equal(deep.parseDeepLink(`https://${host}/help/report-problem`)?.path, '/help/report-problem', 'Report a Problem keeps its route');
+}
+assert.equal(deep.parseDeepLink('esogram://help/terms')?.path, '/help/terms', 'native Help terms link keeps its route');
 assert.equal(deep.generateProfileLink('alice'), 'https://esogram.com/profile/alice');
 assert.equal(live.shareLiveLink('123'), 'https://esogram.com/live/123');
 assert.equal(privacy.shareProfileUrl('alice'), 'https://esogram.com/profile/alice');

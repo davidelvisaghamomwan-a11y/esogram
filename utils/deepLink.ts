@@ -305,15 +305,42 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *
    *   /help/report-problem     app/help/report-problem.tsx
    *   /help/report             same form (short link)
+   *   /help/terms              app/help/terms.tsx
+   *   /help/guidelines         app/help/guidelines.tsx
+   *   /help/diagnostics        app/help/diagnostics.tsx
+   *   /help/article/:id        app/help/article/[id].tsx
+   *   /help                    app/help/index.tsx
    *   /report/:type/:id        app/report/[type]/[id].tsx
    *
    *   esogram://report/post/123
    *   esogram://report/user/maya.films
    *   https://esogram.app/help/report-problem
+   *
+   * Each public Help URL keeps its own screen. Do not send the legal pages
+   * to the Help settings list.
    */
   if (parts[0] === 'help') {
     if (parts[1] === 'report-problem' || parts[1] === 'report') {
       return { route: 'help/report-problem', path: withQuery('/help/report-problem'), params };
+    }
+    if (parts[1] === 'terms' && !parts[2]) {
+      return { route: 'help/terms', path: withQuery('/help/terms'), params };
+    }
+    if (parts[1] === 'guidelines' && !parts[2]) {
+      return { route: 'help/guidelines', path: withQuery('/help/guidelines'), params };
+    }
+    if (parts[1] === 'diagnostics' && !parts[2]) {
+      return { route: 'help/diagnostics', path: withQuery('/help/diagnostics'), params };
+    }
+    if (parts[1] === 'article' && parts[2] && !parts[3]) {
+      return {
+        route: 'help/article',
+        path: withQuery(`/help/article/${encodeURIComponent(parts[2])}`),
+        params: { ...params, id: parts[2] },
+      };
+    }
+    if (!parts[1]) {
+      return { route: 'help', path: withQuery('/help'), params };
     }
     return { route: 'help', path: withQuery('/settings/help'), params };
   }
