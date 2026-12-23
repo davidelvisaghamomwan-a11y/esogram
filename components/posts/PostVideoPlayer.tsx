@@ -42,7 +42,8 @@ import {
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Icon } from '@/components/Icon';
 import { MuteButton } from './MuteButton';
-import { toImageSource, type MediaSource, type MentionHotspot, type PostAudio } from '@/lib/feed';
+import { toImageSource, type MediaSource, type MentionHotspot, type PostAudio, type StickerHotspot } from '@/lib/feed';
+import { PostStickerHotspots } from './PostStickerHotspots';
 import { useTheme } from '@/lib/theme';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
@@ -79,6 +80,8 @@ type Props = {
   taggedUsers?: string[];
   /** @mention text positions in the posted video; tap opens the profile. */
   mentionHotspots?: MentionHotspot[];
+  /** Location, Mention, Hashtag and Poll stickers saved by the editor. */
+  stickerHotspots?: StickerHotspot[];
 };
 
 export function PostVideoPlayer({
@@ -96,6 +99,7 @@ export function PostVideoPlayer({
   openReelOnTap = false,
   taggedUsers = [],
   mentionHotspots = [],
+  stickerHotspots = [],
 }: Props) {
   const theme = useTheme();
   const profileViewer = useProfileViewer();
@@ -529,6 +533,8 @@ export function PostVideoPlayer({
           />
         );
       })}
+
+      {postId ? <PostStickerHotspots postId={postId} stickers={stickerHotspots} width={width} height={height} /> : null}
 
       {failed ? (
         <View style={styles.centered}>

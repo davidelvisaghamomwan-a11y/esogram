@@ -109,6 +109,48 @@ export type MentionHotspot = {
   y: number;
 };
 
+export type StickerHotspot = {
+  id: string;
+  kind: 'Location' | 'Mention' | 'Hashtag' | 'Poll';
+  label: string;
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  meta?: import('../src/types/create').StickerMeta;
+};
+
+/** Reads tappable Location, Mention, Hashtag and Poll stickers from editor data. */
+export function stickerHotspotsFromEditorData(data: unknown): StickerHotspot[] {
+  const stickers = (data as { stickers?: unknown } | null | undefined)?.stickers;
+  if (!Array.isArray(stickers)) return [];
+  const spots: StickerHotspot[] = [];
+  for (const raw of stickers) {
+    if (!raw || typeof raw !== 'object') continue;
+    const layer = raw as { id?: unknown; kind?: unknown; label?: unknown; x?: unknown; y?: unknown; scale?: unknown; rotation?: unknown; meta?: unknown };
+    if (!['Location', 'Mention', 'Hashtag', 'Poll'].includes(String(layer.kind))) continue;
+    const id = String(layer.id ?? '');
+    if (!id) continue;
+    const meta = layer.meta && typeof layer.meta === 'object' ? layer.meta as import('../src/types/create').StickerMeta : undefined;
+    if (layer.kind === 'Poll' && (!meta?.options || meta.options.length !== 2)) continue;
+    const rawX = Number(layer.x);
+    const rawY = Number(layer.y);
+    const rawScale = Number(layer.scale);
+    const rawRotation = Number(layer.rotation);
+    spots.push({
+      id,
+      kind: layer.kind as StickerHotspot['kind'],
+      label: typeof layer.label === 'string' ? layer.label : '',
+      x: Number.isFinite(rawX) ? Math.max(0, Math.min(1, rawX)) : 0.5,
+      y: Number.isFinite(rawY) ? Math.max(0, Math.min(1, rawY)) : 0.5,
+      scale: Number.isFinite(rawScale) ? Math.max(0.3, Math.min(4, rawScale)) : 1,
+      rotation: Number.isFinite(rawRotation) ? rawRotation : 0,
+      meta,
+    });
+  }
+  return spots;
+}
+
 /** Reads @mentions out of a post's editor text layers for tap targets on the video. */
 export function mentionHotspotsFromEditorData(data: unknown): MentionHotspot[] {
   const texts = (data as { texts?: unknown } | null | undefined)?.texts;
@@ -148,6 +190,8 @@ export type FeedPost = {
   mentions?: string[];
   /** Tappable @mention positions from editor text overlays, in 0..1 frame shares. */
   mentionHotspots?: MentionHotspot[];
+  /** Tappable special stickers saved by the editor (Location, Mention, Hashtag, Poll). */
+  stickerHotspots?: StickerHotspot[];
   collaborators?: string[];
   taggedUsers?: string[];
   createdAt: string;
@@ -228,7 +272,7 @@ export type FeedPage = {
 /* -------------------------------------------------------------------------- */
 
 export type PostRow = {
-  editor_data?: { music?: { loopToFit?: boolean } | null; texts?: unknown[] } | null;
+  editor_data?: { music?: { loopToFit?: boolean } | null; texts?: unknown[]; stickers?: unknown[] } | null;
   location_id?: string | null;
   location_name?: string | null;
   source?: 'followingUser' | 'followedHashtag' | 'suggested' | 'own';
@@ -453,6 +497,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     hasEditorTemplate: row.has_editor_template === true,
     tags: splitTags(row.tags),
     mentionHotspots: mentionHotspotsFromEditorData(row.editor_data),
+    stickerHotspots: stickerHotspotsFromEditorData(row.editor_data),
     taggedUsers: Array.isArray(row.tagged_users) ? row.tagged_users.map((tag) => tag.username) : undefined,
     createdAt: row.created_at,
     likes: Number(row.like_count ?? 0),

@@ -7,7 +7,7 @@ const editor = readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx
 const overlays = readFileSync('src/screens/TikTokStyleEditor/overlays.tsx', 'utf8');
 
 test('sticker sheet is dark and full height without old header, text tabs or share dock', () => {
-  assert.match(picker, /backgroundColor: '#111112'/, 'dark sheet background');
+  assert.match(picker, /backgroundColor: '#161616'/, 'dark sheet background');
   assert.match(picker, /overlay: \{ \.\.\.StyleSheet\.absoluteFillObject/, 'sheet overlay covers the screen');
   assert.ok(!picker.includes('styles.title'), 'Stickers title is gone');
   assert.ok(!picker.includes('>Done<'), 'Done button is gone');
@@ -32,7 +32,7 @@ test('top icon row and pills keep the TikTok order and use the existing icon lib
 });
 
 test('grid has 4 columns, real time/date, Upload and real sources', () => {
-  assert.match(picker, /tileSize = Math\.floor\(\(screenWidth - 20 - 18\) \/ 4\)/, 'four column tile size');
+  assert.match(picker, /tileSize = Math\.floor\(\(screenWidth - 24 - 54\) \/ 4\)/, 'four column tile size');
   assert.match(picker, /String\(date\.getHours\(\)\)/, 'live current hour');
   assert.match(picker, /String\(date\.getDate\(\)\)/, 'live current date');
   assert.ok(!picker.includes('10:07') && !picker.includes('Dec 15'), 'no hardcoded time or date');

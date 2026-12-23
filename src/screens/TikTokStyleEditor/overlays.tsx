@@ -342,6 +342,44 @@ export function StickerOverlayNode({
 
   const glyph = emoji || look.glyph;
   const label = (item.label ?? '').trim() || item.kind;
+
+  if (item.kind === 'Poll' && item.meta?.options?.length === 2) {
+    const [first, second] = item.meta.options;
+    return (
+      <View style={styles.sticker}>
+        <View
+          style={{
+            width: 240 * size,
+            paddingHorizontal: 12 * size,
+            paddingVertical: 10 * size,
+            borderRadius: 14 * size,
+            backgroundColor: 'rgba(17,24,39,0.9)',
+            gap: 7 * size,
+          }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 15 * size, fontWeight: '800', textAlign: 'center' }}>
+            {item.meta.question || label}
+          </Text>
+          {[first, second].map((option, index) => (
+            <View
+              key={`${option}-${index}`}
+              style={{
+                minHeight: 34 * size,
+                borderRadius: 9 * size,
+                paddingHorizontal: 10 * size,
+                justifyContent: 'center',
+                alignItems: 'center',
+                backgroundColor: index === 0 ? '#FF2856' : 'rgba(255,255,255,0.16)',
+              }}>
+              <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 14 * size, fontWeight: '700' }}>
+                {option}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.sticker}>
       <View

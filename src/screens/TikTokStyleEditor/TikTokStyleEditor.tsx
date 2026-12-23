@@ -81,7 +81,7 @@ import {
   timelineDuration,
   timelineStartOf,
 } from '@/src/store/editorStore';
-import type { EditorClip, FilterName, MediaAsset, StickerKind, StickerOverlay, TextOverlay } from '@/src/types/create';
+import type { EditorClip, FilterName, MediaAsset, StickerOverlay, TextOverlay } from '@/src/types/create';
 import { AUTOCUT_PRESETS, buildAutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
 import { buildEditorDraft, draftPublishMetadata } from './unifiedDraft';
 import { transcribeCaptions } from './captionStub';
@@ -90,7 +90,7 @@ import { saveSharedEditorDraft, type SharedEditorDraft } from './editorDraft';
 import { clipResumePosition, shouldReleaseEditorMedia } from '@/lib/editorResume';
 import { EditorDock, EditorIcon, EDITOR_PINK } from './editorChrome';
 import { storyAudienceForPost } from './storyAudience';
-import { EditorStickerPicker } from './stickerPicker';
+import { EditorStickerPicker, type SpecialStickerPick } from './stickerPicker';
 import TimelineEditor from './TimelineEditor';
 import { EditorPhotoCrop, type PhotoRatio } from './photoCrop';
 import { TemplateSelector, type EditorSheetMode, type TemplatePreset } from './templateSelector';
@@ -324,7 +324,6 @@ type DeletedOverlay =
   | { kind: 'text'; item: TextOverlay; index: number }
   | { kind: 'sticker'; item: StickerOverlay; index: number };
 type Panel = 'stickers' | 'filters' | 'effects' | null;
-type AttachTab = 'stickers' | 'mention' | 'poll' | 'link';
 type EditorRotation = 0 | 90 | 180 | 270;
 type CaptionStatus = 'idle' | 'generating' | 'ready' | 'error';
 
@@ -747,13 +746,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [rotationDeg, setRotationDeg] = useState<EditorRotation>(draft?.rotationDeg ?? 0);
   const [coverTimeMs, setCoverTimeMs] = useState(draft?.coverTimeMs ?? 0);
   const [duckingEnabled, setDuckingEnabled] = useState(draft?.duckingEnabled ?? true);
-  const [drawerTab, setDrawerTab] = useState<AttachTab>('stickers');
-  const [mentionQuery, setMentionQuery] = useState('');
-  const [pollQuestion, setPollQuestion] = useState('');
-  const [pollOptionA, setPollOptionA] = useState('');
-  const [pollOptionB, setPollOptionB] = useState('');
-  const [linkUrl, setLinkUrl] = useState('');
-  const [linkLabel, setLinkLabel] = useState('');
   const [trimOffset, setTrimOffset] = useState(0);
   const [captionStatus, setCaptionStatus] = useState<CaptionStatus>('idle');
   const [captionError, setCaptionError] = useState<string | null>(null);
@@ -1733,17 +1725,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setAutoCutOpen(true);
   }, [autoCutPlan?.presetId]);
 
-  // Adds an interactive pin (mention, poll or link) as a free canvas layer.
-  const addAttachmentSticker = useCallback((kind: StickerKind, label: string, emoji: string) => {
-    const id = addSticker(kind, label, emoji);
-    if (clip?.type === 'video') {
-      const start = timelineStartOf(clips, currentClip, speed);
-      setStickerSpan(id, start, start + clipSeconds);
-    }
-    setPanel(null);
-    setSelection(null);
-  }, [addSticker, clip?.type, clipSeconds, clips, currentClip, setStickerSpan, speed]);
-
   // Auto-CC stub: shows the progress pill, then adds editable timed cues.
   const generateAutoCaptions = useCallback(() => {
     if (captionStatus === 'generating') return;
@@ -1953,6 +1934,28 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const id = addSticker('Emoji', label, emoji);
       if (isImageStickerValue(emoji)) updateSticker(id, { kind: 'GIF' });
       // Both photos and videos keep stickers on the selected slide.
+      if (clip.type === 'video') {
+        const start = timelineStartOf(clips, currentClip, speed);
+        setStickerSpan(id, start, start + clipSeconds);
+      }
+      setPanel(null);
+      setSelection(null);
+    },
+    [addSticker, clip.type, clips, currentClip, replaceStickerId, setStickerSpan, speed, clipSeconds, updateSticker]
+  );
+
+  // Special stickers from the shared sheet keep their structured data for the posted video.
+  const onPickSpecialSticker = useCallback(
+    (pick: SpecialStickerPick) => {
+      if (replaceStickerId) {
+        updateSticker(replaceStickerId, { kind: pick.kind, label: pick.label, emoji: pick.emoji, meta: pick.meta });
+        setReplaceStickerId(null);
+        setPanel(null);
+        setSelection(null);
+        return;
+      }
+      const id = addSticker(pick.kind, pick.label, pick.emoji);
+      if (pick.meta) updateSticker(id, { meta: pick.meta });
       if (clip.type === 'video') {
         const start = timelineStartOf(clips, currentClip, speed);
         setStickerSpan(id, start, start + clipSeconds);
@@ -4445,7 +4448,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               <EditorIcon rail label={t.editor.rotate.label} icon="refresh-outline" disabled={templatesOpen || busy} onPress={rotateVideo} />
               <EditorIcon rail label="Clip" icon="cut-outline" selected={videoTool === 'trim'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); openVideoTool('trim'); }} />
               <EditorIcon rail label="Add text" glyph="Aa" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
-              <EditorIcon rail label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setDrawerTab('stickers'); setReplaceStickerId(null); setPanel('stickers'); }} />
+              <EditorIcon rail label="Stickers" mciIcon="sticker-emoji" iconSize={24} hitSize={44} smallShadow selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setReplaceStickerId(null); setPanel('stickers'); }} />
               <View style={styles.railTriad}>
                 <EditorIcon rail label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
                 <EditorIcon rail label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
@@ -4459,7 +4462,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               <EditorIcon rail label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareOpen(true); }} />
               <EditorIcon rail label="Templates" icon="albums-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
               <EditorIcon rail label="Add text" glyph="Aa" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
-              <EditorIcon rail label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { setReplaceStickerId(null); openPanel('stickers'); }} />
+              <EditorIcon rail label="Stickers" mciIcon="sticker-emoji" iconSize={24} hitSize={44} smallShadow selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { setReplaceStickerId(null); openPanel('stickers'); }} />
               <EditorIcon rail label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
               <EditorIcon rail label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
               <EditorIcon rail label="Crop" icon="crop-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setPhotoCropOpen(true); }} />
@@ -5059,91 +5062,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
       {panel === 'stickers' && step === 'edit' && !drawing ? (
         <View style={styles.stickerSheetPosition}>
-          {drawerTab === 'stickers' ? (
-            <EditorStickerPicker favorites={favoriteStickers} onPick={onPickSticker}
-              onClose={closeStickerPicker}
-              onFavorite={(emoji) => setFavoriteStickers((previous) => previous.includes(emoji) ?
-                previous.filter((value) => value !== emoji) : [...previous, emoji])} />
-          ) : (
-            <View style={[styles.attachSheet, { paddingBottom: insetBottom + 16 }]}>
-              <View style={styles.sheetHeader}>
-                <Text style={styles.attachTitle}>
-                  {drawerTab === 'mention' ? t.editor.attach.mention : drawerTab === 'poll' ? t.editor.attach.poll : t.editor.attach.link}
-                </Text>
-                <Pressable accessibilityRole="button" accessibilityLabel={t.soundPicker.done} onPress={closeStickerPicker} style={styles.attachDone}>
-                  <Text style={styles.attachDoneLabel}>{t.soundPicker.done}</Text>
-                </Pressable>
-              </View>
-              {drawerTab === 'mention' ? (
-                <>
-                  <TextInput
-                    value={mentionQuery}
-                    onChangeText={setMentionQuery}
-                    placeholder={t.editor.attach.mentionHint}
-                    placeholderTextColor={SHEET_MUTED}
-                    autoCorrect={false}
-                    style={styles.attachInput}
-                  />
-                  <ScrollView style={{ maxHeight: Math.round(screenHeight * 0.4) }} keyboardShouldPersistTaps="handled">
-                    {Object.values(profileUsers)
-                      .map((user) => user.username)
-                      .filter((name) => name.toLowerCase().includes(mentionQuery.trim().replace(/^@/, '').toLowerCase()))
-                      .slice(0, 30)
-                      .map((name) => (
-                        <Pressable key={name} accessibilityRole="button" accessibilityLabel={`Mention ${name}`}
-                          onPress={() => { addAttachmentSticker('Mention', `@${name}`, '@'); setMentionQuery(''); }}
-                          style={styles.attachRow}>
-                          <Text style={styles.attachRowLabel}>@{name}</Text>
-                          <Ionicons name="add-circle-outline" size={22} color="#171717" />
-                        </Pressable>
-                      ))}
-                    {Object.values(profileUsers).length === 0 ? <Text style={styles.attachHint}>{t.editor.attach.mentionEmpty}</Text> : null}
-                  </ScrollView>
-                </>
-              ) : null}
-              {drawerTab === 'poll' ? (
-                <>
-                  <TextInput value={pollQuestion} onChangeText={setPollQuestion} placeholder={t.editor.attach.pollQuestion} placeholderTextColor={SHEET_MUTED} style={styles.attachInput} />
-                  <TextInput value={pollOptionA} onChangeText={setPollOptionA} placeholder={t.editor.attach.pollOptionA} placeholderTextColor={SHEET_MUTED} style={styles.attachInput} />
-                  <TextInput value={pollOptionB} onChangeText={setPollOptionB} placeholder={t.editor.attach.pollOptionB} placeholderTextColor={SHEET_MUTED} style={styles.attachInput} />
-                  <ToolButton label={t.editor.attach.addPoll} disabled={busy || !pollQuestion.trim()} onPress={() => {
-                    const optionA = pollOptionA.trim() || t.editor.attach.pollOptionA;
-                    const optionB = pollOptionB.trim() || t.editor.attach.pollOptionB;
-                    addAttachmentSticker('Poll', `${pollQuestion.trim()} · ${optionA} / ${optionB}`, '📊');
-                    setPollQuestion('');
-                    setPollOptionA('');
-                    setPollOptionB('');
-                  }} />
-                </>
-              ) : null}
-              {drawerTab === 'link' ? (
-                <>
-                  <TextInput value={linkUrl} onChangeText={setLinkUrl} placeholder={t.editor.attach.linkUrl} placeholderTextColor={SHEET_MUTED} autoCapitalize="none" keyboardType="url" style={styles.attachInput} />
-                  <TextInput value={linkLabel} onChangeText={setLinkLabel} placeholder={t.editor.attach.linkLabel} placeholderTextColor={SHEET_MUTED} style={styles.attachInput} />
-                  <ToolButton label={t.editor.attach.addLink} disabled={busy || !/^https?:\/\//i.test(linkUrl.trim())} onPress={() => {
-                    addAttachmentSticker('Link', linkLabel.trim() || linkUrl.trim(), '🔗');
-                    setLinkUrl('');
-                    setLinkLabel('');
-                  }} />
-                </>
-              ) : null}
-            </View>
-          )}
-          <View style={[styles.attachTabs, { top: insetTop + 8 }]}>
-            {(['stickers', 'mention', 'poll', 'link'] as const).map((tab) => {
-              const active = drawerTab === tab;
-              return (
-                <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected: active }}
-                  accessibilityLabel={tab === 'stickers' ? t.editor.attach.stickers : tab === 'mention' ? t.editor.attach.mention : tab === 'poll' ? t.editor.attach.poll : t.editor.attach.link}
-                  onPress={() => setDrawerTab(tab)}
-                  style={[styles.attachTab, active && styles.attachTabActive]}>
-                  <Text style={[styles.attachTabLabel, active && styles.attachTabLabelActive]}>
-                    {tab === 'stickers' ? t.editor.attach.stickers : tab === 'mention' ? t.editor.attach.mention : tab === 'poll' ? t.editor.attach.poll : t.editor.attach.link}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <EditorStickerPicker
+            favorites={favoriteStickers}
+            onPick={onPickSticker}
+            onPickSpecial={onPickSpecialSticker}
+            mentionUsers={Object.values(profileUsers).map((user) => user.username)}
+            onClose={closeStickerPicker}
+            onFavorite={(emoji) => setFavoriteStickers((previous) => previous.includes(emoji) ?
+              previous.filter((value) => value !== emoji) : [...previous, emoji])}
+          />
         </View>
       ) : null}
 

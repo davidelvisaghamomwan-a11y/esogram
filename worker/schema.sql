@@ -273,6 +273,15 @@ CREATE TABLE IF NOT EXISTS story_reply_ai (
   completed_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS post_poll_votes (
+  post_id TEXT NOT NULL,
+  sticker_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  option_index INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (post_id, sticker_id, user_id)
+);
+
 CREATE TABLE IF NOT EXISTS story_poll_votes (
   story_id TEXT NOT NULL,
   user_id TEXT NOT NULL,

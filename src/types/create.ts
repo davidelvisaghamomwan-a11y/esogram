@@ -100,11 +100,24 @@ export type StickerKind =
   | 'Question'
   | 'Emoji';
 
+/** Extra data for interactive stickers: place, handle, hashtag or poll choices. */
+export type StickerMeta = {
+  username?: string;
+  place?: string;
+  locationId?: string;
+  tag?: string;
+  question?: string;
+  options?: [string, string];
+  liveTime?: boolean;
+};
+
 export type StickerOverlay = {
   id: string;
   kind: StickerKind;
   label: string;
   emoji: string;
+  /** Structured data for special stickers so the posted video can open or vote on them. */
+  meta?: StickerMeta;
   x: number;
   y: number;
   /** Size multiplier from pinch. Optional so drafts saved earlier still load. Default 1. */

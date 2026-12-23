@@ -114,6 +114,7 @@ export function PostCarousel({
                   postId={postId}
                   taggedUsers={post.taggedUsers}
                   mentionHotspots={post.mentionHotspots}
+                  stickerHotspots={post.stickerHotspots}
                   openReelOnTap={post.author.isAi}
                 />
               ) : (

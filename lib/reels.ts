@@ -19,7 +19,7 @@
  */
 import { ApiError, apiRequest, mediaUrl } from './api';
 import { isApiConfigured } from './config';
-import { mentionHotspotsFromEditorData, type FeedPost, type MediaSource, type MentionHotspot, type PostRow } from './feed';
+import { mentionHotspotsFromEditorData, stickerHotspotsFromEditorData, type FeedPost, type MediaSource, type MentionHotspot, type PostRow, type StickerHotspot } from './feed';
 import { postPrivacyLabels } from './postPrivacy';
 import type { ProfileReel } from './profileData';
 
@@ -85,6 +85,7 @@ export type Reel = {
   tags: string[];
   mentions: string[];
   mentionHotspots?: MentionHotspot[];
+  stickerHotspots?: StickerHotspot[];
   tagged: string[];
   location?: string;
   locationId?: string;
@@ -476,6 +477,7 @@ export function mapReelRow(row: ReelRow): Reel {
     tags: (caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)),
     mentions: (caption.match(/@[\w.]+/g) ?? []).map((mention) => mention.slice(1)),
     mentionHotspots: mentionHotspotsFromEditorData(row.editor_data),
+    stickerHotspots: stickerHotspotsFromEditorData(row.editor_data),
     tagged: tagPins.map((pin) => pin.username),
     location: row.location_name ?? undefined,
     locationId: row.location_id ?? undefined,

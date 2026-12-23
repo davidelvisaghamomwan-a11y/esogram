@@ -154,6 +154,7 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
           postId={post.id}
           taggedUsers={post.taggedUsers}
           mentionHotspots={post.mentionHotspots}
+          stickerHotspots={post.stickerHotspots}
           openReelOnTap={post.author.isAi}
         />
       ) : (

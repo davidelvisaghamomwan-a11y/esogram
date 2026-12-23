@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import type { ComponentProps, ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
@@ -11,9 +11,11 @@ type Icon = ComponentProps<typeof Ionicons>['name'];
 
 export const EDITOR_PINK = '#FF2856';
 
-export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, rail, bare, iconSize, hitSize, smallShadow, style }: {
+export function EditorIcon({ label, icon, mciIcon, glyph, onPress, disabled, selected, rail, bare, iconSize, hitSize, smallShadow, style }: {
   label: string;
   icon?: Icon;
+  /** MaterialCommunityIcons glyph for tools such as the sticker icon. */
+  mciIcon?: ComponentProps<typeof MaterialCommunityIcons>['name'];
   glyph?: string;
   onPress: () => void;
   disabled?: boolean;
@@ -33,7 +35,9 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, ra
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }}
       onPress={onPress} disabled={disabled}
       style={[styles.icon, hitSize ? { width: hitSize, height: hitSize } : null, style, disabled && styles.disabled]}>
-      {icon ? <Ionicons name={icon} size={iconSize ?? (rail ? 24 : 27)} color={rail ? '#FFFFFF' : selected ? EDITOR_PINK : '#FFFFFF'} style={[styles.shadow, smallShadow && styles.shadowSmall]} /> : (
+      {mciIcon ? (
+        <MaterialCommunityIcons name={mciIcon} size={iconSize ?? (rail ? 24 : 27)} color="#FFFFFF" style={[styles.shadow, smallShadow && styles.shadowSmall]} />
+      ) : icon ? <Ionicons name={icon} size={iconSize ?? (rail ? 24 : 27)} color={rail ? '#FFFFFF' : selected ? EDITOR_PINK : '#FFFFFF'} style={[styles.shadow, smallShadow && styles.shadowSmall]} /> : (
         <Text style={[styles.glyph, { fontSize: iconSize ?? 26 }, styles.shadow, smallShadow && styles.shadowSmall]}>{glyph}</Text>
       )}
     </Pressable>

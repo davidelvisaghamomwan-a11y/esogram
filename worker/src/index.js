@@ -145,6 +145,7 @@ const SCHEMA = [
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_story_reactions_one ON story_reactions (story_id, user_id, emoji)`,
   `CREATE TABLE IF NOT EXISTS story_reply_ai (message_id TEXT PRIMARY KEY, story_id TEXT NOT NULL, character_id TEXT NOT NULL, reply_message_id TEXT, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, completed_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS story_poll_votes (story_id TEXT NOT NULL, user_id TEXT NOT NULL, option_index INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (story_id, user_id))`,
+  `CREATE TABLE IF NOT EXISTS post_poll_votes (post_id TEXT NOT NULL, sticker_id TEXT NOT NULL, user_id TEXT NOT NULL, option_index INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, sticker_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS story_question_answers (id TEXT PRIMARY KEY, story_id TEXT NOT NULL, user_id TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS story_highlights (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, cover_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS story_highlight_items (highlight_id TEXT NOT NULL, story_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (highlight_id, story_id))`,
@@ -445,6 +446,7 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE posts ADD COLUMN music_muted INTEGER NOT NULL DEFAULT 0');
   // Phase 2 editor data saved with the post: drawing, filter, cover text and later edits.
   await addColumn('ALTER TABLE posts ADD COLUMN editor_data TEXT');
+  await run(env, 'CREATE TABLE IF NOT EXISTS post_poll_votes (post_id TEXT NOT NULL, sticker_id TEXT NOT NULL, user_id TEXT NOT NULL, option_index INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, sticker_id, user_id))').catch(() => {});
   // Server-side profile classification: 'photo' (photos and mixed carousels)
   // or 'reel' (videos and anything posted as a Reel). Grid and Reels never mix.
   await addColumn("ALTER TABLE posts ADD COLUMN post_kind TEXT NOT NULL DEFAULT ''");
@@ -3456,6 +3458,64 @@ async function likePost(request, env, params) {
   }
   const row = await one(env, 'SELECT COUNT(*) AS total FROM likes WHERE post_id = ?', params.id);
   return json({ liked: Boolean(body.liked), like_count: Number(row?.total ?? 0) });
+}
+
+/** Finds a Poll sticker saved in editor_data and checks it has two answers. */
+function postPollSticker(row, stickerId) {
+  const data = parseEditorData(row?.editor_data);
+  const stickers = Array.isArray(data?.stickers) ? data.stickers : [];
+  const sticker = stickers.find((item) => item && item.id === stickerId && item.kind === 'Poll');
+  const options = Array.isArray(sticker?.meta?.options) ? sticker.meta.options : [];
+  if (!sticker || options.length !== 2) throw new HttpError(404, 'poll_unavailable', 'This poll is no longer available');
+  return { question: String(sticker.meta?.question || sticker.label || ''), options: options.map(String) };
+}
+
+async function postPollPayload(env, postId, stickerId, userId) {
+  const rows = await all(
+    env,
+    'SELECT option_index, COUNT(*) AS total FROM post_poll_votes WHERE post_id = ? AND sticker_id = ? GROUP BY option_index',
+    postId,
+    stickerId
+  );
+  const mine = userId
+    ? await one(env, 'SELECT option_index FROM post_poll_votes WHERE post_id = ? AND sticker_id = ? AND user_id = ?', postId, stickerId, userId)
+    : null;
+  return {
+    votes: rows.map((row) => ({ option: Number(row.option_index), total: Number(row.total) })),
+    my_option: mine ? Number(mine.option_index) : null,
+  };
+}
+
+/** GET /api/posts/:id/polls/:stickerId — tallies for one Poll sticker. */
+async function getPostPoll(request, env, params) {
+  const viewer = await currentUser(request, env);
+  await assertCanViewPost(env, params.id, viewer?.id ?? null);
+  const row = await one(env, 'SELECT editor_data FROM posts WHERE id = ?', params.id);
+  postPollSticker(row, params.stickerId);
+  return json(await postPollPayload(env, params.id, params.stickerId, viewer?.id ?? null));
+}
+
+/** POST /api/posts/:id/polls/:stickerId — one vote per viewer; a new vote replaces it. */
+async function votePostPoll(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const option = Number(body.option_index ?? body.optionIndex ?? body.option);
+  if (!Number.isInteger(option) || option < 0 || option > 1) {
+    throw new HttpError(400, 'invalid_option', 'Choose one of the two answers');
+  }
+  await assertCanViewPost(env, params.id, user.id);
+  const row = await one(env, 'SELECT editor_data FROM posts WHERE id = ?', params.id);
+  postPollSticker(row, params.stickerId);
+  await run(
+    env,
+    'INSERT INTO post_poll_votes (post_id, sticker_id, user_id, option_index, created_at) VALUES (?,?,?,?,?) ON CONFLICT(post_id, sticker_id, user_id) DO UPDATE SET option_index = excluded.option_index, created_at = excluded.created_at',
+    params.id,
+    params.stickerId,
+    user.id,
+    option,
+    now()
+  );
+  return json(await postPollPayload(env, params.id, params.stickerId, user.id));
 }
 
 /** POST or DELETE /api/comments/:id/like — likes on a comment notify only its author. */
@@ -13494,6 +13554,8 @@ const ROUTES = [
   ['GET', /^\/api\/saved$/, listSavedPosts],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)$/, getPost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
+  ['GET', /^\/api\/posts\/(?<id>[^/]+)\/polls\/(?<stickerId>[^/]+)$/, getPostPoll],
+  ['POST', /^\/api\/posts\/(?<id>[^/]+)\/polls\/(?<stickerId>[^/]+)$/, votePostPoll],
   ['POST', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['DELETE', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],

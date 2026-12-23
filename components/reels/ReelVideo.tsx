@@ -27,6 +27,7 @@ import { API_BASE_URL } from '@/lib/config';
 import { getMediaAuthHeaders } from '@/lib/media-auth';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import type { Reel } from '@/lib/reels';
+import { PostStickerHotspots } from '@/components/posts/PostStickerHotspots';
 import { cacheVideo, cancelCacheVideo, getCachedVideoUriSync } from '@/lib/videoCache';
 import { getReelPlayerSourceUri, setReelPlayerSourceUri } from '@/lib/media/reelPlayerPool';
 import {
@@ -518,6 +519,8 @@ function ReelVideoPlayer({
           }]}
         />
       ))}
+
+      <PostStickerHotspots postId={reel.id} stickers={reel.stickerHotspots} />
 
       {/* No loading ring for a normal network or a preloaded reel. It appears
           only when the phone has no connection at all and the frame is missing. */}
