@@ -74,8 +74,8 @@ const sections = [
   {
     title: '10. Account and content deletion',
     paragraphs: [
-      'You can use the account deletion controls in Esogram where available, or contact esogramsupportapp@gmail.com from the email address associated with your account and ask for account deletion. We may need to verify your identity before acting on a request.',
-      'Deleting an account removes or de-identifies associated personal information from active systems, subject to the retention exceptions described above. Content already copied, shared, or captured by other users may not be removable from their devices or accounts.',
+      'You can request deletion of your Esogram account and associated personal data at https://esogram.com/delete-account, including if you cannot sign in to the app. You may also delete your account in the app under Settings → Account → Delete account. We verify account ownership before processing an external request. The in-app flow includes a 30-day period in which a pending deletion can be cancelled by signing back in.',
+      'After a verified request is processed, account information and associated personal data are removed or de-identified from active systems, subject to the retention exceptions described above. Some information may remain in protected backups for a limited period or be retained where required for legal compliance, security, fraud prevention, or dispute resolution. Content already copied, shared, or captured by other users may not be removable from their devices or accounts.',
     ],
   },
   {
