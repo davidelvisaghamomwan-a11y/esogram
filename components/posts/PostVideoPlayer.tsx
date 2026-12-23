@@ -42,7 +42,7 @@ import {
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Icon } from '@/components/Icon';
 import { MuteButton } from './MuteButton';
-import { toImageSource, type MediaSource, type PostAudio } from '@/lib/feed';
+import { toImageSource, type MediaSource, type MentionHotspot, type PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
@@ -77,6 +77,8 @@ type Props = {
   openReelOnTap?: boolean;
   /** People tagged in the post; shown as chips on a single tap. */
   taggedUsers?: string[];
+  /** @mention text positions in the posted video; tap opens the profile. */
+  mentionHotspots?: MentionHotspot[];
 };
 
 export function PostVideoPlayer({
@@ -93,6 +95,7 @@ export function PostVideoPlayer({
   postId,
   openReelOnTap = false,
   taggedUsers = [],
+  mentionHotspots = [],
 }: Props) {
   const theme = useTheme();
   const profileViewer = useProfileViewer();
@@ -508,6 +511,25 @@ export function PostVideoPlayer({
         style={[StyleSheet.absoluteFill, { width, height }]}
       />
 
+      {mentionHotspots.map((spot, index) => {
+        const hotspotWidth = Math.min(260, width * 0.7);
+        const hotspotHeight = 52;
+        return (
+          <Pressable
+            key={`mention-${spot.username}-${index}`}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${spot.username} profile`}
+            onPress={() => { if (!profileViewer.active) router.push(`/profile/${spot.username}` as never); }}
+            style={[styles.mentionHotspot, {
+              width: hotspotWidth,
+              height: hotspotHeight,
+              left: spot.x * width - hotspotWidth / 2,
+              top: spot.y * height - hotspotHeight / 2,
+            }]}
+          />
+        );
+      })}
+
       {failed ? (
         <View style={styles.centered}>
           <Text style={styles.errorText}>This video could not play.</Text>
@@ -679,6 +701,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.6)',
   },
   tagText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
+  mentionHotspot: { position: 'absolute', backgroundColor: 'transparent' },
   progressTouch: {
     position: 'absolute',
     left: 0,

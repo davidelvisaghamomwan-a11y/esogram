@@ -4095,10 +4095,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             disabled={busy || postPreview}
             unit={{ width: frameWidth, height: frameHeight }}
             onSelect={() => {
-              // A tap without a drag opens the Edit/Delete popup; no delete circle.
               setSelection({ kind, id: item.id });
               bringOverlayToFront(kind, item.id);
-              setLongPressOverlay({ kind, id: item.id });
+              // Tap text: reopen the same editor with its text, font, colour and size.
+              if (kind === 'text') startTextEdit(item);
+              else setLongPressOverlay({ kind, id: item.id });
             }}
             onCommit={(next) => {
               setOverlayTransform(kind, item.id, next);
@@ -4443,7 +4444,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 style={styles.shareIconGap} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareOpen(true); }} />
               <EditorIcon rail label={t.editor.rotate.label} icon="refresh-outline" disabled={templatesOpen || busy} onPress={rotateVideo} />
               <EditorIcon rail label="Clip" icon="cut-outline" selected={videoTool === 'trim'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); openVideoTool('trim'); }} />
-              <EditorIcon rail label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
+              <EditorIcon rail label="Add text" glyph="Aa" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setDrawerTab('stickers'); setReplaceStickerId(null); setPanel('stickers'); }} />
               <View style={styles.railTriad}>
                 <EditorIcon rail label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
@@ -4457,7 +4458,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <>
               <EditorIcon rail label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareOpen(true); }} />
               <EditorIcon rail label="Templates" icon="albums-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
-              <EditorIcon rail label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
+              <EditorIcon rail label="Add text" glyph="Aa" iconSize={24} hitSize={44} smallShadow disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { setReplaceStickerId(null); openPanel('stickers'); }} />
               <EditorIcon rail label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
               <EditorIcon rail label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />

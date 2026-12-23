@@ -34,7 +34,7 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, ra
       onPress={onPress} disabled={disabled}
       style={[styles.icon, hitSize ? { width: hitSize, height: hitSize } : null, style, disabled && styles.disabled]}>
       {icon ? <Ionicons name={icon} size={iconSize ?? (rail ? 24 : 27)} color={rail ? '#FFFFFF' : selected ? EDITOR_PINK : '#FFFFFF'} style={[styles.shadow, smallShadow && styles.shadowSmall]} /> : (
-        <Text style={[styles.glyph, styles.shadow]}>{glyph}</Text>
+        <Text style={[styles.glyph, { fontSize: iconSize ?? 26 }, styles.shadow, smallShadow && styles.shadowSmall]}>{glyph}</Text>
       )}
     </Pressable>
   );

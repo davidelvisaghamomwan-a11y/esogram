@@ -113,6 +113,7 @@ export function PostCarousel({
                   onDoubleTapLike={onDoubleTapLike}
                   postId={postId}
                   taggedUsers={post.taggedUsers}
+                  mentionHotspots={post.mentionHotspots}
                   openReelOnTap={post.author.isAi}
                 />
               ) : (

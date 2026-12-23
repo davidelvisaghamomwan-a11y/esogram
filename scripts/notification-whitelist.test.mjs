@@ -337,4 +337,29 @@ test('Rigid notification whitelist: matrix, no self/duplicate notifications, pus
     assert.equal(settingsUi.includes(removed), false, `${removed} toggle is removed`);
   }
   assert.ok(settingsUi.includes('title="Direct messages"'), 'DM toggle stays unchanged');
+
+  // 18. Phase 5: a real @mention in an editor text overlay notifies the user once.
+  const textPost = await (await call('createPost', 'b', {
+    body: {
+      image_key: 'post/b/text.jpg',
+      caption: 'No caption mention',
+      editor_data: { texts: [{ id: 't1', text: 'Hi @alice and @missing', x: 0.5, y: 0.5 }] },
+    },
+  })).json();
+  await flush();
+  const mentionRows = rowsFor('a').filter((row) => row.type === 'mention_post');
+  assert.equal(mentionRows.length, 1, 'editor text mention creates one mention_post notification');
+  assert.equal(mentionRows[0].post_id, textPost.id, 'mention notification points at the posted video');
+  const mentionPush = deliveriesOf('mention_post');
+  assert.equal(mentionPush.length, 1, 'editor text mention sends one push');
+  assert.equal(mentionPush[0].data.screen, 'post');
+  assert.equal(deepLinks.routeForPushData(mentionPush[0].data), `/post/${textPost.id}`);
+  const mentionModel = notificationData.notificationFromRow({
+    id: 'm1', type: 'mention_post', post_id: textPost.id,
+    actor: { username: 'bob', avatar_url: 'https://media.test/bob.jpg' }, created_at: '2026-01-02',
+  });
+  assert.equal(mentionModel.kind, 'mention_post');
+  assert.equal(deepLinks.routeForNotification(mentionModel), `/post/${textPost.id}`);
+  const mentionListed = await (await call('notifications', 'a')).json();
+  assert.ok(mentionListed.some((row) => row.type === 'mention_post' && row.post_id === textPost.id), 'mention row is listed in Activity');
 });

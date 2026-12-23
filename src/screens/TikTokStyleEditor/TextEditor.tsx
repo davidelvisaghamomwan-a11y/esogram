@@ -14,8 +14,13 @@ import {
   type TextStyle,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { fetchSearchSuggestions, isApiConfigured, searchAll, type SearchUser } from '@/lib/api';
+import { toImageSource } from '@/lib/feed';
+import { useProfileStore } from '@/store/profileStore';
+import { applyMention, findActiveMention } from '@/utils/parseMentions';
 import type { TextBackground, TextOverlay } from '@/src/types/create';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
@@ -32,17 +37,19 @@ import {
 } from './textEditorConfig';
 
 const RAINBOW = ['#FE2C55', '#FF8A00', '#FFD60A', '#2ECC71', '#25F4EE', '#0095F6', '#7B61FF', '#E84393'] as const;
-const CARET = '#FE2C55';
+const CARET = '#FFFFFF';
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
-const TEXT_SLIDER_THUMB = 32;
+const TEXT_SLIDER_THUMB = 30;
 const TEXT_SLIDER_TOUCH = 56;
-const TEXT_SLIDER_EDGE_MARGIN = 4;
+const TEXT_SLIDER_EDGE_MARGIN = 8;
 const TEXT_SLIDER_TOP_GAP = 16;
 const TEXT_SLIDER_TOP_WIDTH = 28;
 const TEXT_SLIDER_BOTTOM_WIDTH = 7;
 /** Horizontal centre of the right-aligned white thumb inside the touch area. */
 const TEXT_SLIDER_CENTER = TEXT_SLIDER_TOUCH - TEXT_SLIDER_THUMB / 2;
-const TEXT_SLIDER_TRACK_COLOR = 'rgba(255,255,255,0.42)';
+const TEXT_SLIDER_TRACK_COLOR = '#FFFFFF';
+const MENTION_BAR_HEIGHT = 38;
+const SUGGESTION_ROW_HEIGHT = 112;
 const TRASH_CIRCLE_SIZE = 64;
 const TRASH_HIT_RADIUS = 56;
 
@@ -230,6 +237,9 @@ export function TextEditor({
   const [draggingText, setDraggingText] = useState(false);
   const [overTrash, setOverTrash] = useState(false);
   const [inputHeight, setInputHeight] = useState(0);
+  const me = useProfileStore((state) => state.me);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionUsers, setMentionUsers] = useState<SearchUser[]>([]);
   const currentFont = item.font === 'Comic' ? 'Comic Sans' : item.font;
   const backgroundMode = textBackgroundMode(item);
   const value = clampTextSize(TEXT_SIZE_BASE * (item.scale ?? 1));
@@ -258,6 +268,26 @@ export function TextEditor({
     return () => clearTimeout(timer);
   }, []);
 
+  // Real Esogram users only: search the Worker when the API is configured,
+  // and filter the result by name or username as the person types after @.
+  useEffect(() => {
+    if (mentionQuery === null) { setMentionUsers([]); return; }
+    if (!isApiConfigured) { setMentionUsers([]); return; }
+    let active = true;
+    const timer = setTimeout(() => {
+      const query = mentionQuery.trim();
+      void (query ? searchAll(query) : fetchSearchSuggestions()).then((data) => {
+        if (!active) return;
+        const needle = query.toLowerCase();
+        setMentionUsers(data.users.filter((user) =>
+          user.username.toLowerCase() !== me.toLowerCase() &&
+          (!needle || user.username.toLowerCase().includes(needle) || user.displayName.toLowerCase().includes(needle))
+        ).slice(0, 20));
+      }).catch(() => { if (active) setMentionUsers([]); });
+    }, 200);
+    return () => { active = false; clearTimeout(timer); };
+  }, [mentionQuery, me]);
+
   useEffect(() => {
     motion.setValue(1);
     if (!['Fade', 'Bounce', 'Glow'].includes(item.animation)) return;
@@ -275,26 +305,60 @@ export function TextEditor({
   };
   // A tap on empty photo area collapses the style strip and blurs the input.
   const hideSheet = () => {
+    setMentionQuery(null);
     setEditorSheetState('closed');
     inputRef.current?.blur();
     Keyboard.dismiss();
   };
+  const finishEditing = () => {
+    setMentionQuery(null);
+    onDone();
+  };
   const cycleBackground = () => {
-    const next: TextBackground = backgroundMode === 'none' ? 'solid' : backgroundMode === 'solid' ? 'outline' : 'none';
+    const next: TextBackground = backgroundMode === 'solid' ? 'none' : 'solid';
     onUpdate({ background: next !== 'none', backgroundStyle: next });
+    setMentionQuery(null);
     keepTyping();
   };
   const cycleAlign = () => {
-    onUpdate({ align: item.align === 'left' ? 'center' : item.align === 'right' ? 'left' : 'right' });
+    onUpdate({ align: item.align === 'left' ? 'right' : item.align === 'right' ? 'center' : 'left' });
+    setMentionQuery(null);
     keepTyping();
   };
   const openFont = () => {
+    setMentionQuery(null);
     onPanelChange('font');
     keepTyping();
     fontScroll.current?.scrollTo({ x: Math.max(0, (fontPositions.current[currentFont] ?? 0) - 12), animated: true });
   };
   const toggleColor = () => {
+    setMentionQuery(null);
     onPanelChange(panel === 'color' ? 'font' : 'color');
+    keepTyping();
+  };
+  const syncMention = (next: string) => {
+    const active = findActiveMention(next, next.length);
+    setMentionQuery(active ? active.query : null);
+  };
+  const handleTextChange = (next: string) => {
+    onChangeText(next);
+    syncMention(next);
+  };
+  const openMentions = () => {
+    let next = item.text;
+    if (next && !/\s$/.test(next)) next += ' ';
+    next += '@';
+    onChangeText(next);
+    setMentionQuery('');
+    keepTyping();
+  };
+  const insertMention = (username: string) => {
+    const active = findActiveMention(item.text, item.text.length);
+    const next = active
+      ? applyMention(item.text, active.startIndex, active.endIndex, username)
+      : `${item.text}${item.text && !/\s$/.test(item.text) ? ' ' : ''}@${username} `;
+    onChangeText(next);
+    setMentionQuery(null);
     keepTyping();
   };
   const availableFonts = EDITOR_TEXT_FONTS.flatMap((font) => ('asset' in font ? [font] : []));
@@ -311,8 +375,9 @@ export function TextEditor({
   // The TikTok size slider sits on the upper right side of the picture.
   const sliderTop = frame.y + TEXT_SLIDER_TOP_GAP;
   const sliderAvailable = Math.max(0, frameHeight - TEXT_SLIDER_TOP_GAP * 2);
-  const sliderHeight = Math.min(sliderAvailable, Math.max(200, frameHeight * 0.52));
-  const activeRowHeight = panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT;
+  const sliderHeight = Math.min(sliderAvailable, 210);
+  const styleRowsHeight = panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT;
+  const activeRowHeight = mentionQuery !== null ? SUGGESTION_ROW_HEIGHT : styleRowsHeight + MENTION_BAR_HEIGHT;
   const trashTop = Math.max(frame.y + 12, screenHeight - styleBarBottom - activeRowHeight - TRASH_CIRCLE_SIZE - 18);
   const trashCenterX = width / 2;
   const trashCenterY = trashTop + TRASH_CIRCLE_SIZE / 2;
@@ -440,10 +505,10 @@ export function TextEditor({
             </View>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={`Change text alignment, ${item.align ?? 'center'}`} onPress={cycleAlign} style={styles.toolbarButton}>
-            <MaterialCommunityIcons name={item.align === 'left' ? 'format-align-left' : item.align === 'right' ? 'format-align-right' : 'format-align-center'} size={25} color="#FFFFFF" />
+            <MaterialCommunityIcons name={item.align === 'left' ? 'format-align-left' : item.align === 'right' ? 'format-align-right' : 'format-align-center'} size={26} color="#FFFFFF" />
           </Pressable>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={onDone} style={styles.done}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={finishEditing} style={styles.done}>
           <Text style={styles.doneLabel}>Done</Text>
         </Pressable>
       </View>
@@ -472,10 +537,10 @@ export function TextEditor({
                 ref={inputRef}
                 multiline
                 value={item.text}
-                onChangeText={onChangeText}
+                onChangeText={handleTextChange}
                 onFocus={() => setEditorSheetState('editing')}
                 onBlur={() => setEditorSheetState((state) => (state === 'editing' ? 'styles' : state))}
-                onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') onDone(); }}
+                onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') finishEditing(); }}
                 selectionColor={CARET}
                 cursorColor={CARET}
                 autoCapitalize="sentences"
@@ -509,8 +574,26 @@ export function TextEditor({
         onStartShouldSetResponder={() => true}
         style={[styles.rows, {
           bottom: styleBarBottom,
-          height: panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT,
+          height: activeRowHeight,
         }]}>
+        {mentionQuery !== null ? (
+          <View style={styles.mentionRow} testID="text-mention-row">
+            <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={styles.mentionRowContent} showsHorizontalScrollIndicator={false}>
+              {mentionUsers.map((user) => {
+                const photo = toImageSource(user.avatar);
+                return (
+                  <Pressable key={user.id || user.username} accessibilityRole="button" accessibilityLabel={`Mention ${user.username}`}
+                    onPress={() => insertMention(user.username)} style={styles.mentionUser}>
+                    {photo ? <Image source={photo} style={styles.mentionAvatar} contentFit="cover" /> :
+                      <View style={[styles.mentionAvatar, styles.mentionFallback]}><Text style={styles.mentionFallbackText}>{user.username.slice(0, 1).toUpperCase()}</Text></View>}
+                    <Text numberOfLines={2} style={styles.mentionName}>{user.displayName || user.username}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : (
+          <>
         {panel === 'color' ? (
           <View style={styles.styleRow} testID="text-color-row">
             <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={[styles.row, styles.colorSpacing]} showsHorizontalScrollIndicator={false}>
@@ -542,6 +625,12 @@ export function TextEditor({
             })}
           </ScrollView>
         </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Mention someone" onPress={openMentions} style={styles.mentionBar}>
+              <Ionicons name="at" size={18} color="#FFFFFF" />
+              <Text style={styles.mentionBarText}>Mention</Text>
+            </Pressable>
+          </>
+        )}
       </View>
       ) : null}
     </View>
@@ -551,15 +640,15 @@ export function TextEditor({
 const styles = StyleSheet.create({
   root: { ...StyleSheet.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' },
   canvasBackdrop: { ...StyleSheet.absoluteFillObject, zIndex: 1, backgroundColor: 'transparent' },
-  topBar: { position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, backgroundColor: '#000000',
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingBottom: 20 },
+  topBar: { position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, backgroundColor: 'transparent',
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingBottom: 12 },
   topBarSide: { width: 60 },
-  toolbarIcons: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  toolbarIcons: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
   toolbarButton: { alignItems: 'center', justifyContent: 'center', width: 44, height: 44 },
   serif: { color: '#FFFFFF', fontSize: 26 },
-  background: { width: 22, height: 22, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
+  background: { width: 26, height: 26, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
   backgroundOn: { backgroundColor: '#FFFFFF' },
-  backgroundGlyph: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', includeFontPadding: false },
+  backgroundGlyph: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', includeFontPadding: false },
   rainbow: { overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#FFFFFF',
     backgroundColor: '#FE2C55' },
   rainbowCore: { backgroundColor: '#FFFFFF' },
@@ -586,11 +675,22 @@ const styles = StyleSheet.create({
   trashCircleHot: { backgroundColor: '#FF2D55', transform: [{ scale: 1.12 }] },
   rows: { position: 'absolute', zIndex: 4, left: 0, right: 0 },
   styleRow: { height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: 'transparent' },
-  row: { alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingRight: 24 },
-  fontChip: { minWidth: 0, height: 38, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 15, borderWidth: 1, borderRadius: 10,
-    borderColor: 'rgba(255,255,255,0.26)', backgroundColor: 'rgba(24,24,24,0.52)' },
-  selectedChip: { borderWidth: 1.5, borderColor: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.4)' },
+  row: { alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingRight: 24 },
+  fontChip: { minWidth: 110, height: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 8, borderWidth: 2, borderRadius: 10,
+    borderColor: 'transparent', backgroundColor: 'rgba(0,0,0,0.35)' },
+  selectedChip: { borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.35)' },
   fontLabel: { color: '#FFFFFF', fontSize: 15 },
+  mentionBar: { height: MENTION_BAR_HEIGHT, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    backgroundColor: 'rgba(0,0,0,0.45)' },
+  mentionBarText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+  mentionRow: { height: SUGGESTION_ROW_HEIGHT, backgroundColor: 'transparent' },
+  mentionRowContent: { alignItems: 'flex-start', gap: 12, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 8 },
+  mentionUser: { width: 82, alignItems: 'center' },
+  mentionAvatar: { width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(255,255,255,0.2)' },
+  mentionFallback: { alignItems: 'center', justifyContent: 'center' },
+  mentionFallbackText: { color: '#FFFFFF', fontSize: 24, fontWeight: '700' },
+  mentionName: { marginTop: 6, color: '#FFFFFF', fontSize: 14, lineHeight: 16, textAlign: 'center',
+    textShadowColor: 'rgba(0,0,0,0.85)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 },
   colorSpacing: { gap: 4 },
   swatchTouch: { width: 38, height: 38, borderRadius: 19, borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
   swatchSelected: { borderColor: '#FFFFFF', transform: [{ scale: 1.12 }] },

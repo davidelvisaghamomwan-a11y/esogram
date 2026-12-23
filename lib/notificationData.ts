@@ -197,6 +197,7 @@ const SERVER_KIND: Record<string, NotificationKind> = {
   message: 'dm',
   message_request_accepted: 'dm',
   dm: 'dm',
+  mention_post: 'mention_post',
 };
 
 /** Only these kinds can show in the list, a badge or an in-app toast. */
@@ -210,6 +211,7 @@ export const ALLOWED_NOTIFICATION_KINDS: NotificationKind[] = [
   'dm',
   'story_like',
   'story_reply',
+  'mention_post',
 ];
 
 export function isAllowedNotificationKind(kind: NotificationKind | string): boolean {
@@ -226,6 +228,7 @@ const SERVER_TEXT: Partial<Record<NotificationKind, string>> = {
   story_like: 'liked your story',
   story_reply: 'replied to your story',
   dm: 'sent you a message',
+  mention_post: 'mentioned you in a post',
 };
 
 /** A Worker row as the Activity list and the badge read it; null when the row is outside the whitelist. */

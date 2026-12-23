@@ -86,7 +86,7 @@ export {
   TEXT_EDITOR_ROW_HEIGHT,
   TEXT_EDITOR_ROWS_HEIGHT,
 } from './textEditorLayout';
-export const TEXT_SIZE_BASE = 22;
+export const TEXT_SIZE_BASE = 32;
 export const TEXT_SIZE_MIN = 12;
 /** Upper bound for overlay text so a dragged or saved size never looks oversized. */
 export const TEXT_SIZE_MAX = 56;

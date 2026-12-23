@@ -25,6 +25,7 @@
 
 import { API_BASE_URL as API_BASE, MEDIA_CDN_URL, isApiConfigured as isFeedApiConfigured } from './config';
 import { postPrivacyLabels } from './postPrivacy';
+import { mentionsIn } from './textLimits';
 import { loadSession } from './session';
 import { getMediaAuthHeaders, setMediaAuthToken } from './media-auth';
 
@@ -102,6 +103,37 @@ export type PostAudio = {
 /** An author can carry the blue check; plain feed users do not. */
 export type FeedAuthor = FeedUser & { isVerified?: boolean };
 
+export type MentionHotspot = {
+  username: string;
+  x: number;
+  y: number;
+};
+
+/** Reads @mentions out of a post's editor text layers for tap targets on the video. */
+export function mentionHotspotsFromEditorData(data: unknown): MentionHotspot[] {
+  const texts = (data as { texts?: unknown } | null | undefined)?.texts;
+  if (!Array.isArray(texts)) return [];
+  const spots: MentionHotspot[] = [];
+  const seen = new Set<string>();
+  for (const layer of texts) {
+    const text = typeof (layer as { text?: unknown })?.text === 'string' ? (layer as { text: string }).text : '';
+    const names = mentionsIn(text);
+    if (!names.length) continue;
+    const rawX = Number((layer as { x?: unknown }).x);
+    const rawY = Number((layer as { y?: unknown }).y);
+    const x = Number.isFinite(rawX) ? Math.max(0.1, Math.min(0.9, rawX)) : 0.5;
+    const y = Number.isFinite(rawY) ? Math.max(0.08, Math.min(0.92, rawY)) : 0.5;
+    names.forEach((username, index) => {
+      const key = `${username}@${x.toFixed(2)},${y.toFixed(2)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const spread = names.length > 1 ? (index - (names.length - 1) / 2) * 0.22 : 0;
+      spots.push({ username, x: Math.max(0.08, Math.min(0.92, x + spread)), y });
+    });
+  }
+  return spots;
+}
+
 export type FeedPost = {
   id: string;
   source?: 'followingUser' | 'followedHashtag' | 'suggested' | 'own';
@@ -114,6 +146,8 @@ export type FeedPost = {
   hasEditorTemplate?: boolean;
   tags: string[];
   mentions?: string[];
+  /** Tappable @mention positions from editor text overlays, in 0..1 frame shares. */
+  mentionHotspots?: MentionHotspot[];
   collaborators?: string[];
   taggedUsers?: string[];
   createdAt: string;
@@ -194,7 +228,7 @@ export type FeedPage = {
 /* -------------------------------------------------------------------------- */
 
 export type PostRow = {
-  editor_data?: { music?: { loopToFit?: boolean } | null } | null;
+  editor_data?: { music?: { loopToFit?: boolean } | null; texts?: unknown[] } | null;
   location_id?: string | null;
   location_name?: string | null;
   source?: 'followingUser' | 'followedHashtag' | 'suggested' | 'own';
@@ -418,6 +452,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     linkUrl: row.link_url ?? null,
     hasEditorTemplate: row.has_editor_template === true,
     tags: splitTags(row.tags),
+    mentionHotspots: mentionHotspotsFromEditorData(row.editor_data),
     taggedUsers: Array.isArray(row.tagged_users) ? row.tagged_users.map((tag) => tag.username) : undefined,
     createdAt: row.created_at,
     likes: Number(row.like_count ?? 0),

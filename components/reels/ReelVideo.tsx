@@ -11,6 +11,7 @@ import { loadSession } from '@/lib/session';
  * - A photo reel (no video file) shows its poster instead of a player.
  */
 import { useEvent } from 'expo';
+import { router } from 'expo-router';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { Image as ExpoImage } from 'expo-image';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -442,6 +443,19 @@ export function ReelVideo({
         </View>
       ) : null}
 
+      {(reel.mentionHotspots ?? []).map((spot, index) => (
+        <RNPressable
+          key={`mention-${spot.username}-${index}`}
+          onPress={() => router.push(`/profile/${spot.username}` as never)}
+          accessibilityRole="button"
+          accessibilityLabel={`Open ${spot.username} profile`}
+          style={[styles.mentionHotspot, {
+            left: `${spot.x * 100}%`,
+            top: `${spot.y * 100}%`,
+          }]}
+        />
+      ))}
+
       {status === 'loading' && active ? (
         <View style={styles.spinner} pointerEvents="none">
           <View style={styles.spinnerDot} />
@@ -509,4 +523,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   retryText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  mentionHotspot: { position: 'absolute', width: 200, height: 52, marginLeft: -100, marginTop: -26, backgroundColor: 'transparent' },
 });

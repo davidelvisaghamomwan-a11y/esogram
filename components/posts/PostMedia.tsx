@@ -153,6 +153,7 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
           onDoubleTapLike={onDoubleTapLike}
           postId={post.id}
           taggedUsers={post.taggedUsers}
+          mentionHotspots={post.mentionHotspots}
           openReelOnTap={post.author.isAi}
         />
       ) : (

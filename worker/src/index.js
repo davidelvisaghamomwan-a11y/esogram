@@ -407,7 +407,7 @@ async function initializeSchema(env) {
     try {
       await run(env, `DELETE FROM notifications WHERE lower(type) NOT IN
         ('like','like_reel','reel_like','comment','comment_reply','comment_like','follow',
-         'message','message_request_accepted','story_like','story_reply')`);
+         'message','message_request_accepted','story_like','story_reply','mention_post')`);
       // Existing comment rows get their comment id back by the nearest comment
       // from the same actor on the same post. New rows store it directly.
       await run(env, `UPDATE notifications SET comment_id = (
@@ -1907,7 +1907,7 @@ async function sendFcmPush(env, userId, tokens, body, data) {
  * service; native FCM tokens go straight to Firebase. A missing Firebase
  * secret turns off only the FCM half, so an Expo token still arrives.
  */
-const NOTIFICATION_WHITELIST = new Set(['like', 'comment', 'comment_reply', 'comment_like', 'follow', 'like_reel', 'reel_like']);
+const NOTIFICATION_WHITELIST = new Set(['like', 'comment', 'comment_reply', 'comment_like', 'follow', 'like_reel', 'reel_like', 'mention_post']);
 const DM_NOTIFICATION_TYPES = new Set(['message', 'message_request_accepted', 'story_like', 'story_reply']);
 const ALLOWED_NOTIFICATION_TYPES = new Set([...NOTIFICATION_WHITELIST, ...DM_NOTIFICATION_TYPES]);
 
@@ -1967,6 +1967,7 @@ async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
               ? handle + ' replied to your comment'
               : type === 'comment_like'
                 ? handle + ' liked your comment'
+                : type === 'mention_post' ? handle + ' mentioned you in a post'
                 : type === 'follow' ? handle + ' started following you'
                 : type === 'message_request_accepted' ? handle + ' accepted your message request'
                 : handle + ' sent you an update';
@@ -4168,6 +4169,16 @@ async function createPost(request, env) {
   // notification or a push under the rigid whitelist. The mention permission
   // check still runs so a blocked mention cannot be saved in a caption.
   if (moderationStatus !== 'blocked') await captionMentionTargets(env, user, caption);
+  // Phase 5: a real @mention placed in an editor text overlay notifies the
+  // mentioned Esogram user once the post is live. Caption mentions keep their
+  // existing no-notification rule above.
+  const overlayData = parseEditorData(editorDataJson);
+  const overlayMentions = Array.isArray(overlayData?.texts)
+    ? overlayData.texts.map((layer) => (typeof layer?.text === 'string' ? layer.text : '')).join(' ')
+    : '';
+  const overlayMentionTargets = moderationStatus !== 'blocked' && overlayMentions
+    ? await captionMentionTargets(env, user, overlayMentions)
+    : [];
   const tagStatements = tagRows.map((tag) => env.DB.prepare('INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at,tag_time,tag_track) VALUES (?,?,?,?,?,?,?,?,?,?)')
     .bind(tag.id,id,tag.target.id,user.id,tag.x,tag.y,tag.status,timestamp,tag.time,JSON.stringify(tag.track)));
   // The grid must never see a cover without its slides or tags.
@@ -4185,6 +4196,9 @@ async function createPost(request, env) {
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
   // A blocked post is not published. A sensitive one is published and covered.
   if (moderationStatus === 'blocked') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
+  for (const target of overlayMentionTargets) {
+    await notify(request, env, target.id, user.id, 'mention_post', id);
+  }
   const payload = await postPayload(request, env, id, user.id);
   if (moderationStatus === 'sensitive') {
     return json({ ...payload, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 201);
@@ -5718,7 +5732,7 @@ async function notifications(request, env) {
        FROM notifications n JOIN users u ON u.id = n.actor_id LEFT JOIN posts p ON p.id=n.post_id
       WHERE n.user_id = ? AND lower(n.type) IN
         ('like','like_reel','reel_like','comment','comment_reply','comment_like','follow',
-         'message','message_request_accepted','story_like','story_reply')
+         'message','message_request_accepted','story_like','story_reply','mention_post')
       ORDER BY n.created_at DESC LIMIT 50`,
     user.id
   );
@@ -10134,6 +10148,7 @@ function mapReel(request, row, taggedUsers = [], commentPreview = null) {
     liked_by_me: Boolean(row.liked_by_me),
     saved_by_me: Boolean(row.saved_by_me),
     tagged_users: taggedUsers,
+    editor_data: parseEditorData(row.editor_data),
     comment_preview: commentPreview,
   };
 }
