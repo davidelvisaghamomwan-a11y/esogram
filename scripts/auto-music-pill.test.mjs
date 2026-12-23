@@ -65,19 +65,19 @@ test('pill look: dark rounded pill, white note, white bold one-line title, divid
   assert.match(pill, /style=\{styles\.soundPill\}/);
   assert.match(pill, /name="musical-note" size=\{17\} color="#FFFFFF"/, 'white music note on the left');
   assert.match(pill, /<Text style=\{styles\.soundPillTitle\} numberOfLines=\{1\} ellipsizeMode="tail">/, 'one line, truncated with dots');
-  assert.match(pill, /music \? music\.title : 'Add music'/, 'pill name updates with the song and shows Add music when empty');
+  assert.match(pill, /\{soundPillLabel\(music, originalSound\)\}/, 'pill shows the selected song name or the original video sound name');
   assert.match(pill, /styles\.soundPillDivider/, 'thin divider before X');
   assert.match(pill, /accessibilityLabel="Remove music" onPress=\{removeSound\}/, 'X removes the music');
   assert.match(pill, /onPress=\{showSoundPicker\}/, 'tapping the pill opens the music picker');
   assert.ok(!pill.includes('EDITOR_PINK') && !pill.includes('colors.danger'), 'no pink or red song name');
   assert.ok(!pill.includes('ScrollingTitle') && !editor.includes('ScrollingTitle'), 'no moving marquee title');
   assert.match(editor, /soundPillWrap: \{ flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', marginHorizontal: 10 \}/, 'pill sits between back and gear without overlap');
-  assert.match(editor, /soundPill: \{ maxWidth: '100%', height: 44, borderRadius: 22, backgroundColor: '#222224', flexDirection: 'row', alignItems: 'center'/, 'dark rounded pill with one vertical centre line');
-  assert.match(editor, /soundPillMain: \{ flexDirection: 'row', alignItems: 'center', height: 44, flexShrink: 1, minWidth: 0 \}/, 'long names shrink instead of pushing X out');
+  assert.match(editor, /soundPill: \{ maxWidth: '100%', height: TOUCH, borderRadius: 24, backgroundColor: 'rgba\(0,0,0,0\.35\)', flexDirection: 'row', alignItems: 'center'/, 'dark rounded pill with one vertical centre line');
+  assert.match(editor, /soundPillMain: \{ flexDirection: 'row', alignItems: 'center', height: TOUCH, flexShrink: 1, minWidth: 0 \}/, 'long names shrink instead of pushing X out');
   assert.match(editor, /soundPillNote: \{ width: 36, height: 44, alignItems: 'center', justifyContent: 'center' \}/, 'note icon is vertically centred');
   assert.match(editor, /soundPillTitle: \{ color: '#FFFFFF', fontSize: 15, fontWeight: '700', lineHeight: 20, paddingRight: 10, flexShrink: 1, minWidth: 0, includeFontPadding: false \}/, 'white bold title centred on one line');
   assert.match(editor, /soundPillDivider: \{ width: StyleSheet\.hairlineWidth, height: 20,[^}]*alignSelf: 'center' \}/, 'divider is vertically centred');
-  assert.match(editor, /soundPillRemove: \{ width: 38, height: 44, alignItems: 'center', justifyContent: 'center' \}/, 'X is vertically centred');
+  assert.match(editor, /soundPillRemove: \{ width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' \}/, 'X is vertically centred');
 });
 
 test('controls: tap pill pauses and opens picker; previews play; X removes to silence; Add music opens picker', () => {
@@ -100,7 +100,7 @@ test('draft reopen keeps the song and post story/reel attach the chosen or autom
   assert.match(editor, /if \(draft\) \{[\s\S]*?setMusic\(draft\.music\);/, 'draft keeps its saved song');
   assert.match(editor, /if \(draft \|\| initialAudio \|\| music\) return;/, 'draft does not trigger automatic music');
   assert.match(editor, /saveSharedEditorDraft\(owner, \{[\s\S]*?texts, stickers, music, musicMuted, musicLevel,/, 'draft saves the music choice');
-  const postCall = editor.slice(editor.indexOf('await publishSinglePhotoPost({'), editor.indexOf('setProgress(null);\n        onPosted();'));
+  const postCall = editor.slice(editor.indexOf('await publishSinglePhotoPost({'), editor.indexOf('await finishPost('));
   assert.match(postCall, /id: music\.id,\n\s*title: music\.title,\n\s*artist: music\.artist,/, 'photo posts attach the song id, title and artist');
   assert.match(postCall, /startTime: 0, duration: PHOTO_MUSIC_MAX_SECONDS, loopToFit: true/, 'photo posts attach the start point and loop');
   assert.match(editor, /music: usingOriginalAudio \? null : music,/, 'reel posts attach the chosen track');

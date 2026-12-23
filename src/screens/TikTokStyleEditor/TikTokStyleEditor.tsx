@@ -38,6 +38,7 @@ import { publishSinglePhotoPost } from '@/lib/media/publishPost';
 import { buildEditorData, type CaptionItem, type DrawStroke, type MusicChoice } from './editorData';
 import { fetchGlobalTracks, formatTrackTime, MUSIC_UNAVAILABLE, type AudioTrack } from '@/lib/globalMusic';
 import { editorMusicStreamUrl } from '@/lib/audioPlayback';
+import { chooseAutoCutMusic, musicMixLevels, originalSoundName, soundPillLabel, type MusicOwner } from '@/lib/editorMusicRule';
 import { choosePreferenceTrack, chooseTrendingTrack, describeAutoMusicPick, musicCategoryForRegion, type AutoMusicRule } from '@/lib/autoMusic';
 import { useMusicStore } from '@/store/musicStore';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
@@ -393,13 +394,6 @@ type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
 function clampNumber(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
-}
-
-/** Pill label: song and artist, or "Original sound - creator" for an original audio. */
-function soundPillLabel(music: MusicChoice | null): string {
-  if (!music) return 'Add music';
-  if (music.isOriginal) return `Original sound${music.artist ? ` - ${music.artist}` : ''}`;
-  return music.artist ? `${music.title} - ${music.artist}` : music.title;
 }
 
 /** Built-in music for the local starter templates, picked from the real Esogram catalogue. */
@@ -924,7 +918,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       : null
   );
   const [chosenMusicLevel, setMusicVolume] = useState<number | null>(null);
-  const [originalLevel, setVideoVolume] = useState(0.5);
+  const [originalLevel, setVideoVolume] = useState(1);
   const templateLookupAudioRef = useRef<string | null>(null);
   const templateMusicInputRef = useRef<TemplateMusic | null>(null);
   templateMusicInputRef.current = music
@@ -962,6 +956,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     const store = useMusicStore.getState();
     if (store.status === 'idle') void store.hydrate();
   }, [templatesOpen]);
+  // Load the real music catalogue once so templates and AutoCut can pick their music.
+  useEffect(() => {
+    const store = useMusicStore.getState();
+    if (store.status === 'idle') void store.hydrate();
+  }, []);
   // The top-bar sound icon mutes the music preview; tapping the song name opens the sound list.
   const [musicMuted, setMusicMuted] = useState(false);
   // The trim slider edits this draft; a throttled preview seeks the chosen song.
@@ -977,6 +976,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [previewDurationMs, setPreviewDurationMs] = useState(0);
   const [musicLoadAttempt, setMusicLoadAttempt] = useState(0);
   const committedMusicRef = useRef<MusicChoice | null>(null);
+  const musicOwnerRef = useRef<MusicOwner>(initialAudio ? 'initial' : 'original');
+  const committedMusicOwnerRef = useRef<MusicOwner>(initialAudio ? 'initial' : 'original');
   const soundOpenRef = useRef(false);
   soundOpenRef.current = soundOpen;
   const lastPreviewProgressAt = useRef(0);
@@ -1062,6 +1063,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setPhotoRatios(draft.photoRatios);
       setSlideFilters(draft.slideFilters);
       setMusic(draft.music);
+      musicOwnerRef.current = draft.music ? 'manual' : 'original';
+      committedMusicOwnerRef.current = draft.music ? 'manual' : 'original';
+      committedMusicRef.current = draft.music;
       setMusicVolume(draft.musicLevel);
       setMusicMuted(draft.musicMuted || draft.musicLevel <= 0);
       setVideoVolume(draft.videoVolume);
@@ -1112,10 +1116,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const hasOriginalAudio = (item: typeof clip) =>
     item?.type === 'video' && !item.initialMuted && audioTracks[item.uri] !== false;
   const originalAudioAvailable = hasOriginalAudio(clip);
-  const videoVolume = clips.some(hasOriginalAudio) ? originalLevel : 0;
+  const originalVideoAvailable = clips.some(hasOriginalAudio);
   const defaultMusicLevel = originalAudioAvailable ? 0.5 : 0.4;
   const musicLevel = chosenMusicLevel ?? defaultMusicLevel;
   const musicVolume = musicMuted ? 0 : musicLevel;
+  const { addedMusicActive } = musicMixLevels({ music, musicMuted, musicVolume, originalLevel, originalAvailable: originalVideoAvailable });
+  const videoVolume = originalVideoAvailable && !addedMusicActive ? originalLevel : 0;
+  const originalSound = clip?.type === 'video'
+    ? originalSoundName(clip.uri, picked.find((item) => item.uri === clip.uri)?.filename ?? picked[0]?.filename)
+    : null;
   // The editor buttons stay disabled until the active photo or video is ready.
   const mediaKey = clip ? `${clip.id}|${clip.uri}` : '';
   const [mediaState, setMediaState] = useState<{ key: string; status: 'loading' | 'ready' | 'error' }>(() => ({ key: mediaKey, status: 'loading' }));
@@ -1167,7 +1176,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     startMs: Math.round(musicWindow.startTime * 1000),
     durationMs: Math.max(1, Math.round(musicWindow.duration * 1000)),
   };
-  const originalPreviewLevel = originalAudioAvailable ? originalLevel : 0;
+  const originalPreviewLevel = originalAudioAvailable && !addedMusicActive ? originalLevel : 0;
   // Ducking lowers the original sound while a voiceover records or plays.
   const duckedOriginalLevel = originalPreviewLevel * (duckingEnabled && (voiceRecording || voicePlaying) ? 0.3 : 1);
   const activeClipSpeed = clip ? effectiveClipSpeed(clip, speed) : speed;
@@ -1711,24 +1720,60 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   const applyAutoCut = useCallback((preset: AutoCutPresetId) => {
     const sourceMs = Math.max(1_000, Math.round((clip?.sourceDuration ?? 0) * 1000));
-    setAutoCutPlan(buildAutoCutPlan(preset, sourceMs, 30_000));
+    const plan = buildAutoCutPlan(preset, sourceMs, 30_000);
+    setAutoCutPlan(plan);
     setAutoCutPreset(preset);
     setAutoCutOpen(false);
-    // Playback stays looping; restart from the first segment so the cut starts at once.
     if (clip?.type === 'video') {
+      const rate = plan.segments[0]?.playbackRate ?? 1;
+      const duration = Math.max(0.1, plan.maxDurationMs / 1000 / rate);
+      const library = useMusicStore.getState();
+      const nextMusic = chooseAutoCutMusic(preset, library.tracks, library.recentTracks, library.savedTracks, duration);
+      if (nextMusic && preset !== 'original') {
+        musicOwnerRef.current = 'autocut';
+        committedMusicOwnerRef.current = 'autocut';
+        committedMusicRef.current = nextMusic;
+        setMusicMuted(false);
+        if (musicLevel <= 0) setMusicVolume(defaultMusicLevel);
+        setMusic(nextMusic);
+      } else if (preset !== 'original' || musicOwnerRef.current === 'autocut') {
+        // No AutoCut or no catalogue music: return to the original video sound.
+        musicOwnerRef.current = 'original';
+        committedMusicOwnerRef.current = 'original';
+        committedMusicRef.current = null;
+        setPickerPlaying(false);
+        setMusicMuted(false);
+        setMusicVolume(null);
+        setMusic(null);
+        if (preset !== 'original') setNotice('AutoCut music is unavailable. Try again when music is loaded.');
+      }
+      setPlaybackCycle((value) => value + 1);
+      // Playback stays looping; restart from the first segment so the cut starts at once.
       setPlaying(true);
       void videoRef.current?.playAsync().catch(() => {});
     }
-  }, [clip?.sourceDuration, clip?.type, setAutoCutPlan]);
+  }, [clip?.sourceDuration, clip?.type, defaultMusicLevel, musicLevel, setAutoCutPlan]);
 
   const resetAutoCut = useCallback(() => {
     setAutoCutPlan(null);
     setAutoCutPreset('original');
     setAutoCutOpen(false);
+    if (musicOwnerRef.current === 'autocut') {
+      musicOwnerRef.current = 'original';
+      committedMusicOwnerRef.current = 'original';
+      committedMusicRef.current = null;
+      setPickerPlaying(false);
+      setMusicMuted(false);
+      setMusicVolume(null);
+      setMusic(null);
+      setPlaybackCycle((value) => value + 1);
+    }
   }, [setAutoCutPlan]);
 
   const openAutoCut = useCallback(() => {
     closeCanvasSheet();
+    const store = useMusicStore.getState();
+    if (store.status === 'idle') void store.hydrate();
     setAutoCutPreset(autoCutPlan?.presetId ?? 'original');
     setAutoCutOpen(true);
   }, [autoCutPlan?.presetId]);
@@ -2743,6 +2788,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // was attached to the edit before the sheet opened.
   const closeSounds = useCallback(() => {
     const restored = committedMusicRef.current;
+    musicOwnerRef.current = committedMusicOwnerRef.current;
     setMusic((current) => (current === restored ? current : restored));
     setPickerPlaying(false);
     setSoundOpen(false);
@@ -2758,6 +2804,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // The check button / Done keeps the previewed song for the edit and posting.
   const commitSounds = useCallback(() => {
     committedMusicRef.current = music;
+    const owner: MusicOwner = music ? 'manual' : 'original';
+    musicOwnerRef.current = owner;
+    committedMusicOwnerRef.current = owner;
     setPickerPlaying(false);
     setSoundOpen(false);
     setSoundView('list');
@@ -2837,6 +2886,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setPreviewPositionMs(0);
       setPreviewDurationMs(0);
       setPreviewStatus('loading');
+      musicOwnerRef.current = 'manual';
       setMusic({
         id: track.id,
         title: track.title,
@@ -2851,12 +2901,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       return;
     }
     if (music?.id === track.id && music.loopToFit) {
+      musicOwnerRef.current = 'manual';
       const sound = musicSound.current;
       void sound?.setPositionAsync(0).then(() => {
         if (musicSound.current === sound && musicLiveRef.current) return sound.playAsync();
       }).catch(() => {});
       return;
     }
+    musicOwnerRef.current = 'manual';
     setMusic({
       id: track.id,
       title: track.title,
@@ -2876,6 +2928,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (autoMusicStarted.current) return;
     autoMusicStarted.current = true;
     if (draft || initialAudio || music) return;
+    // A video starts with its own original sound. Only photo-only edits need a track.
+    if (picked.some((item) => item.type === 'video')) return;
     let active = true;
     void (async () => {
       const startedAt = Date.now();
@@ -2935,6 +2989,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   const removeSound = useCallback(() => {
     committedMusicRef.current = null;
+    committedMusicOwnerRef.current = 'original';
+    musicOwnerRef.current = 'original';
     void stopMusicSound();
     setPickerPlaying(false);
     setMusic(null);
@@ -3766,6 +3822,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     // Keep the song that was attached to the edit. The picker previews the
     // first row and only attaches it when the red check / Done is pressed.
     committedMusicRef.current = music;
+    committedMusicOwnerRef.current = musicOwnerRef.current;
     useAudioPreviewStore.getState().stop();
     void stopVoicePlayback();
     if (addedSoundMuted) {
@@ -3959,13 +4016,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setPhotoTransforms(transforms);
     setVideoSize(structure?.videoRatio ?? baseline.videoSize);
     setVideoTransform(structure?.videoCrop ?? baseline.videoTransform);
-    // Every template owns its music. Undefined on an old template means its
-    // own sound came from the current audio page; null means no music at all.
-    const choiceMusic = choice ? (choice.music === undefined ? baseline.music : choice.music) : baseline.music;
+    // A template owns its music. No template (or a template with no music)
+    // returns to the original video sound. Added songs never stay behind.
+    const choiceMusic = choice ? (choice.music === undefined ? baseline.music : choice.music) : null;
     let nextMusic: MusicChoice | null = null;
+    let nextOwner: MusicOwner = 'original';
     if (!choice) {
-      // No template: restore the exact music the user had before templates.
-      nextMusic = baseline.music;
+      nextMusic = null;
       setNotice(null);
     } else if (choiceMusic) {
       nextMusic = {
@@ -3979,19 +4036,24 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         loopToFit: true,
         trackDuration: choiceMusic.trackDuration ?? Math.max(0.1, length),
       };
+      nextOwner = 'template';
       setNotice(null);
     } else {
-      // No music in Esogram for this template: never leave the old song playing.
+      nextMusic = null;
       setNotice('This template has no music in Esogram.');
     }
     committedMusicRef.current = nextMusic;
+    committedMusicOwnerRef.current = nextOwner;
+    musicOwnerRef.current = nextOwner;
+    setMusicMuted(false);
     if (nextMusic) {
-      setMusicMuted(false);
       if (musicLevel <= 0) setMusicVolume(defaultMusicLevel);
+    } else {
+      setMusicVolume(null);
     }
     setMusic(nextMusic);
-    if (nextMusic && !soundOpenRef.current) {
-      // Play the template music (or restored music) in the preview immediately.
+    if (!soundOpenRef.current) {
+      // Restart preview so template music starts at once, or the original sound returns.
       setPlaying(true);
       if (clip?.type === 'video') void videoRef.current?.playAsync().catch(() => {});
       setPlaybackCycle((value) => value + 1);
@@ -4286,16 +4348,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           <EditorIcon label="Back" icon="chevron-back" onPress={requestClose} disabled={busy} />
             <View style={styles.soundPillWrap} pointerEvents="box-none">
               <View style={styles.soundPill}>
-                <Pressable accessibilityRole="button" accessibilityLabel={music ? `Change music, ${music.title}` : 'Add music'}
+                <Pressable accessibilityRole="button" accessibilityLabel={music ? `Change music, ${music.title}` : 'Change original sound'}
                   disabled={busy} onPress={showSoundPicker} style={styles.soundPillMain}>
                   <View style={styles.soundPillNote}>
                     <Ionicons name="musical-note" size={17} color="#FFFFFF" />
                   </View>
                   <Text style={styles.soundPillTitle} numberOfLines={1} ellipsizeMode="tail">
-                    {soundPillLabel(music)}
+                    {soundPillLabel(music, originalSound)}
                   </Text>
                 </Pressable>
-                {music ? (
+                {music || clip.type === 'video' ? (
                   <>
                     <View style={styles.soundPillDivider} />
                     <Pressable accessibilityRole="button" accessibilityLabel="Remove music" onPress={removeSound}
