@@ -38,6 +38,7 @@ requireMatch(privacy, /This Privacy Policy explains how Esogram/, 'server-render
 requireMatch(privacy, /property="og:url" content="https:\/\/esogram\.com\/privacy-policy"/, 'Privacy Policy Open Graph URL');
 
 const publicPages = [
+  { route: '/delete-account', content: /Delete your account and data/, title: 'Delete your Esogram account' },
   { route: '/terms-of-service', content: /Terms of Service/, title: 'Terms of Service' },
   { route: '/help', content: /Search help articles/, title: 'Help Center' },
   { route: '/help/guidelines', content: /Be real/, title: 'Community Guidelines' },
@@ -62,7 +63,7 @@ const publicUrls = [...new Set(['https://esogram.com/', 'https://esogram.com/abo
 for (const url of publicUrls) {
   if (!sitemap.includes('<loc>' + url + '</loc>')) fail('sitemap missing ' + url);
 }
-console.log('SEO export verification passed: homepage, About, Privacy Policy, Help Center, Guidelines, Terms of Service and account status pages, canonical URLs, social metadata, JSON-LD, robots.txt and sitemap.xml.');
+console.log('SEO export verification passed: homepage, About, Privacy Policy, public account deletion, Help Center, Guidelines, Terms of Service and account status pages, canonical URLs, social metadata, JSON-LD, robots.txt and sitemap.xml.');
 
 if (!/^\s*<\?xml version="1\.0" encoding="UTF-8"\?>/i.test(sitemap)) fail('sitemap XML declaration');
 if (!/<urlset\s+xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">[\s\S]*<\/urlset>\s*$/.test(sitemap)) fail('sitemap XML root or namespace');
