@@ -6,6 +6,7 @@ const urls = {
   '/': 'https://esogram.com/',
   '/about': 'https://esogram.com/about',
   '/privacy-policy': 'https://esogram.com/privacy-policy',
+  '/delete-account': 'https://esogram.com/delete-account',
   '/help': 'https://esogram.com/help',
   '/help/guidelines': 'https://esogram.com/help/guidelines',
   '/help/terms': 'https://esogram.com/help/terms',
@@ -33,7 +34,7 @@ function makeFetch(overrides = {}) {
 
 test('accepts all public SEO endpoints', async () => {
   const result = await verifySeoDeployment('https://esogram.com', { fetchImpl: makeFetch() });
-  assert.deepEqual(result, { host: 'https://esogram.com', pages: 11, sitemap: true, robots: true });
+  assert.deepEqual(result, { host: 'https://esogram.com', pages: 12, sitemap: true, robots: true });
 });
 
 test('rejects a missing sitemap', async () => {
