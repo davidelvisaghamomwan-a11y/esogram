@@ -13526,7 +13526,7 @@ function base64UrlJson(value) {
 }
 
 async function firebaseAdminAccessToken(serviceAccount) {
-  const pem = String(serviceAccount.private_key ?? '').replace(/\\\\n/g, '\\n');
+  const pem = String(serviceAccount.private_key ?? '').split('\\\\n').join('\\n');
   const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, '');
   const binary = atob(body);
   const keyBytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
