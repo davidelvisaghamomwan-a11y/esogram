@@ -44,7 +44,7 @@ class Boundary extends Component<Props, State> {
     // Reachable in a device log (adb logcat / Xcode) as "ESOGRAM CRASH".
     const detail = error instanceof Error ? `${error.message}\n${error.stack ?? ''}` : String(error);
     console.error('ESOGRAM CRASH', detail);
-    // Save on the phone and upload on next open; the Report ID is shown in Help.
+    // Save on the phone and upload on next open, with nothing shown on screen.
     try { recordCrash(error, 'error_boundary'); } catch { /* Never block the fallback screen. */ }
   }
 
