@@ -95,7 +95,7 @@ export const DELETE_REASONS: DeletedReasonOption[] = [
   {
     value: 'privacy',
     label: 'Privacy',
-    hint: 'I do not want my data on Instagram.',
+    hint: 'I do not want my data on Esogram.',
   },
   {
     value: 'time',
@@ -114,7 +114,7 @@ export const DELETE_REASONS: DeletedReasonOption[] = [
   },
 ];
 
-export const DELETED_HELP_URL = 'https://esogram.com/account/deleted';
+export const DELETED_HELP_URL = 'https://esogram.com/help/delete-account';
 export const DELETED_DATA_HELP_URL = 'https://esogram.com/help/article/download-your-data';
 export const DELETED_LOGIN_URL = '/login';
 
