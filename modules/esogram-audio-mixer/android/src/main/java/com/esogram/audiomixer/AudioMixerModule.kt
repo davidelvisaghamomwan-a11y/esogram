@@ -4,16 +4,27 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Coroutine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class AudioMixerModule : Module() {
+  private val reelPrefetch = ReelHeadPrefetch()
+
   private val context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
   override fun definition() = ModuleDefinition {
     Name("EsogramAudioMixer")
+
+    Function("reserveReelHeadPrefetch") { reelPrefetch.reserve() }
+    Function("cancelReelHeadPrefetch") { id: String -> reelPrefetch.cancel(id) }
+    AsyncFunction("cacheReelHead") Coroutine { id: String, url: String, headBytes: Int, headers: Map<String, String> ->
+      withContext(Dispatchers.IO) { reelPrefetch.cache(id, url, headBytes, headers) }
+    }
 
     AsyncFunction("hasAudioTrack") { videoUri: String ->
       val extractor = MediaExtractor()

@@ -1,3 +1,4 @@
+import { initReelVideoCache } from '@/lib/videoCache';
 import NetInfo from '@react-native-community/netinfo';
 import * as Linking from "expo-linking";
 import { router, Stack, usePathname, type Href } from "expo-router";
@@ -65,6 +66,8 @@ import { ensureLaunchCleanup } from "@/lib/launchCleanup";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
+const reelVideoCacheReady = initReelVideoCache();
+
 if (Platform.OS !== 'web') NativeSplash.preventAutoHideAsync().catch(() => {});
 // Capture early resume/startup JS errors synchronously, before hydration awaits.
 if (Platform.OS !== 'web') installGlobalErrorHandler();
@@ -837,6 +840,12 @@ const InputAny = TextInput as unknown as { defaultProps?: Record<string, unknown
 InputAny.defaultProps = { ...(InputAny.defaultProps ?? {}), allowFontScaling: false };
 
 export default function RootLayout() {
+  const [videoCacheReady, setVideoCacheReady] = useState(Platform.OS === 'web');
+  useEffect(() => {
+    let mounted = true;
+    void reelVideoCacheReady.then(() => { if (mounted) setVideoCacheReady(true); });
+    return () => { mounted = false; };
+  }, []);
   // The ad store and the AdMob SDK start once, beside the other stores.
   useEffect(() => {
     void useAdStore.getState().hydrate();
@@ -856,7 +865,7 @@ export default function RootLayout() {
             <BottomSheetModalProvider>
               {/* A screen that throws shows a message instead of closing the app. */}
               <AppErrorBoundary>
-                <RootNavigator />
+                {videoCacheReady ? <RootNavigator /> : <SplashScreen />}
               </AppErrorBoundary>
             </BottomSheetModalProvider>
             {/* One host for every interstitial, so no screen draws its own. */}

@@ -69,6 +69,9 @@ export type TimelineExportOptions = {
 };
 
 type NativeAudioMixer = {
+  reserveReelHeadPrefetch?(): string;
+  cancelReelHeadPrefetch?(id: string): void;
+  cacheReelHead?(id: string, url: string, headBytes: number, headers: Record<string, string>): Promise<void>;
   hasAudioTrack?(videoUri: string): Promise<boolean>;
   mix(videoUri: string, musicUri: string, options: AudioMixOptions): Promise<AudioMixResult>;
   exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult>;
@@ -84,6 +87,26 @@ type NativeAudioMixer = {
  * throws a clear error below.
  */
 const NativeMixer = requireOptionalNativeModule<NativeAudioMixer>('EsogramAudioMixer');
+
+/** Android only: warm expo-video's own cache without creating a player. */
+export async function prefetchNativeReelHead(
+  url: string, bytes: number, headers: Record<string, string>, signal: AbortSignal,
+): Promise<boolean> {
+  if (Platform.OS !== 'android' || !NativeMixer?.reserveReelHeadPrefetch ||
+      !NativeMixer.cacheReelHead || !NativeMixer.cancelReelHeadPrefetch) return false;
+  if (signal.aborted) return true;
+  const id = NativeMixer.reserveReelHeadPrefetch();
+  const cancel = () => NativeMixer.cancelReelHeadPrefetch?.(id);
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    if (signal.aborted) cancel();
+    else await NativeMixer.cacheReelHead(id, url, bytes, headers);
+    return true;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    cancel();
+  }
+}
 
 /** null means the platform could not inspect the clip. */
 export async function probeVideoAudio(uri: string): Promise<boolean | null> {

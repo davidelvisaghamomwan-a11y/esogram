@@ -2016,7 +2016,15 @@ Stored columns on `ai_character_posts` and `ai_character_scheduled_posts`: `post
 
 `GET /api/ai/character-posts` (and `postUrl`) now also returns `thumbnail_url`, `thumb_url`, `thumb_urls`, `preview_url`, `preview_urls`, `low_url`, `qualities` (video: `[{ quality: 'high', url, mime_type: 'video/mp4' }, { quality: 'low', url, mime_type: 'video/mp4' }]`) and `media_metadata`. `thumbnail_url` always falls back to the poster (or the image itself) so every video has a thumbnail. Existing fields (`media_url`, `media_urls`, `poster_url`) keep their old shapes.
 
-Client pipeline: `lib/media/aiPublish.ts` (WebP photos, H.264 video, `makeLowQualityVideo` in `lib/media/optimize.ts`), durable background queue in `store/aiUploadStore.ts` + `lib/aiUploadQueue.ts` (job saved to AsyncStorage at once, upload runs in the background with progress, retry/cancel/resume; studio shows progress rows and never locks while uploading). Normal reels (`lib/media/publishReel.ts`) also send `low_key`.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:15fde96577d440c3218b42ab7c481ff75a4d7dff5f9add5bdf97f1e0435573ce -->
+
+Client pipeline: `lib/media/aiPublish.ts` (WebP photos, H.264 video, `makeLowQualityVideo` in `lib/media/optimize.ts`), durable background queue in `store/aiUploadStore.ts` + `lib/aiUploadQueue.ts` (job saved to AsyncStorage at once, upload runs in the background with progress, retry/cancel/resume; studio shows progress rows and never locks while uploading). Normal reels (`lib/media/publishReel.ts`) encode and upload a 720p main file (`image_key`) and a 360p fast-start copy (`low_key`); the original large file is not played. The Android/iOS native encoder writes streamable MP4 (moov atom first / optimize for network use), and `GET /api/reels` returns both `video_url` and `low_url`.
+
+Reels clients may request the first 640 KiB of `low_url` with a single byte range. The media endpoint continues to return `Accept-Ranges: bytes` and `206 Partial Content` with `Content-Range` for satisfiable ranges; ordinary GETs return the complete file. These warmups do not create another player or register a complete video file. Supported Android builds write the spans into Expo Video’s existing Media3 cache. Legacy reels without `low_url` still play `video_url`; the Worker serves uploaded files without transcoding.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Profile cache and pagination
 

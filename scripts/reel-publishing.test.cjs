@@ -16,10 +16,15 @@ const transpile = (path, mocks) => {
 let calls = [];
 let failUpload = false;
 let generatedPoster = null;
+let produceVariants = false;
 const picked = { uri: 'local-video', kind: 'video', fileName: 'video.mp4', mimeType: 'video/mp4', width: 720, height: 1280, fileSize: 1024, durationMs: 5000 };
 const mocks = {
   '@/lib/api': { createPost: async (input) => { calls.push(['create', input]); return { row: { id: 'server-id' }, mocked: false }; } },
-  '@/lib/media': { DEFAULT_QUALITY: 'balanced', optimizeMedia: async (media) => { calls.push(['optimize', media.uri]); return { media, poster: generatedPoster, metadata: { kind: 'video' } }; } },
+  '@/lib/media': { DEFAULT_QUALITY: 'balanced', makeReelVariantVideo: async (media, quality) => {
+    if (!produceVariants) return null;
+    calls.push(['variant', media.uri, quality]);
+    return { ...media, uri: `variant-${quality}`, fileName: `variant-${quality}.mp4` };
+  }, makeLowQualityVideo: async () => null, optimizeMedia: async (media) => { calls.push(['optimize', media.uri]); return { media, poster: generatedPoster, metadata: { kind: 'video' } }; } },
   '@/lib/media/postPhoto': { preparePostMedia: async () => picked },
   '@/lib/media/mixTimelineSoundEffects': { mixTimelineSoundEffects: async (options) => { calls.push(['effects-mix', options]); return { uri: 'effects-video', durationMs: options.durationMs }; } },
   '@/lib/media/mixVideoAudio': { mixVideoAudio: async (uri, trackId, options) => { calls.push(['mix', uri, trackId, options]); return { uri: 'mixed-video', durationMs: options.videoDurationMs }; } },
@@ -57,6 +62,17 @@ const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1
   assert.equal(renderedUri, 'effects-video');
   assert.equal(calls.at(-1)[1].videoVolume, 1);
   assert.equal(calls.at(-1)[1].musicVolume, 0);
+
+  calls = []; produceVariants = true;
+  await publishVideoReel({ ...base, soundCues, voiceover: { uri: 'voice', durationMs: 2500, volume: 0.8 } });
+  assert.deepEqual(calls.filter(([type]) => type === 'variant'), [
+    ['variant', 'effects-video', 720], ['variant', 'effects-video', 360],
+  ]);
+  assert.deepEqual(calls.filter(([type]) => type === 'upload').map(([, uri]) => uri),
+    ['variant-720', 'variant-360', 'chosen-cover']);
+  assert.equal(calls.at(-1)[1].imageKey, 'post/user/variant-720.mp4');
+  assert.equal(calls.at(-1)[1].lowKey, 'post/user/variant-360.mp4');
+  produceVariants = false;
 
   calls = []; failUpload = true;
   await assert.rejects(() => publishVideoReel(base), /network error/);

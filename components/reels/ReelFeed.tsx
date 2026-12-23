@@ -15,7 +15,8 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useIsFocused } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNetInfo } from '@react-native-community/netinfo';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -27,6 +28,7 @@ import {
   Text,
   View,
   useWindowDimensions,
+  AppState,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
@@ -52,8 +54,10 @@ import { normalizePostPrivacy, postPrivacyLabels, type PostPrivacySettings } fro
 import { updatePostPrivacy, type PostAudience } from '@/lib/api';
 import { PostPrivacySheet } from '@/components/posts/PostPrivacySheet';
 import { orderReels } from '@/lib/exploreViewer';
-import { cacheVideo, hydrateVideoCache } from '@/lib/videoCache';
-import { shouldPrepareReel, watchedReelCacheUrl } from '@/lib/media/reelPlayback';
+import { cacheVideo, cancelAllVideoDownloads, hydrateVideoCache } from '@/lib/videoCache';
+import { REEL_PLAYER_POOL_SIZE, watchedReelCacheUrl } from '@/lib/media/reelPlayback';
+import { reelPlayerSource } from '@/lib/media/reelPlayerSources';
+import { activateReel, primeOnDragStart, getReelPlayer, stopReelPlayerPool, syncReelPlayerPool, type ReelPoolEntry } from '@/lib/media/reelPlayerPool';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { partialProfileFromAuthor, profileRoute } from '@/lib/profileQueries';
 import { ensureReelProfile } from '@/lib/reelPeople';
@@ -70,6 +74,7 @@ import { ReelSheet, ReelSheetRow } from './ReelSheet';
 import { ReelScrim } from './ReelScrim';
 import { ReelShareSheet } from './ReelShareSheet';
 import { ReelToast } from './ReelToast';
+import { createReelPrefetchQueue } from '@/lib/media/reelPrefetchQueue';
 import { ReelVideo } from './ReelVideo';
 
 type Sheet = 'comments' | 'share' | 'options' | 'privacy' | 'tags' | null;
@@ -185,6 +190,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   // False while another screen sits on top of the player, so the video stops.
   const focused = useIsFocused();
+  const { type: connectionType, isConnected, isInternetReachable } = useNetInfo();
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active' || AppState.currentState === null);
+  const [prefetch] = useState(createReelPrefetchQueue);
 
   const me = useProfileStore((state) => state.me);
   const followingMap = useProfileStore((state) => state.following);
@@ -291,6 +299,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const [speedOpen, setSpeedOpen] = useState(false);
   const [scrolling, setScrolling] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
+  // Bumped when the player pool assigns new reels or the disk map hydrates.
+  const [poolVersion, setPoolVersion] = useState(0);
+  const [cacheVersion, setCacheVersion] = useState(0);
   const [sponsoredAds,setSponsoredAds]=useState<DeliveredAd[]>([]);
   const opened = useRef(false);
   const scrollOffsetRef = useRef(0);
@@ -370,6 +381,95 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const currentReel = currentPage?.kind === 'reel' ? currentPage.reel : undefined;
   const commentTarget = commentReel ?? currentReel;
 
+  // The player window: current reel, next 3 and previous 2. Neighbours join
+  // only after the current reel has really started, so they never slow its
+  // first frame. The range queue warms further ahead without adding players.
+  const poolEntries = useMemo<ReelPoolEntry[]>(() => {
+    if (pages.length === 0) return [];
+    const entries: ReelPoolEntry[] = [];
+    const seen = new Set<string>();
+    const add = (page: FeedPage | undefined): boolean => {
+      if (!page || page.kind !== 'reel') return false;
+      const reel = page.reel;
+      if (seen.has(reel.id) || reel.sensitive || !reel.video) return false;
+      const source = reelPlayerSource(reel);
+      if (!source) return false;
+      seen.add(reel.id);
+      entries.push({ key: reel.id, source });
+      return true;
+    };
+    const index = Math.min(pageIndexForView, Math.max(0, pages.length - 1));
+    const visible = pages[index];
+    const isReelPage = visible?.kind === 'reel' && !visible.reel.sensitive && Boolean(visible.reel.video);
+    if (isReelPage) add(visible);
+    if (isReelPage && startedId === null) return entries;
+    let ahead = 0;
+    for (let cursor = index + 1; cursor < pages.length && ahead < 3 && entries.length < REEL_PLAYER_POOL_SIZE; cursor += 1) {
+      if (add(pages[cursor])) ahead += 1;
+    }
+    if (!isReelPage) {
+      // On an ad page, preload the next three reels instead of the ad.
+      for (let cursor = index; cursor < pages.length && ahead < 3 && entries.length < REEL_PLAYER_POOL_SIZE; cursor += 1) {
+        if (pages[cursor]?.kind === 'reel' && add(pages[cursor])) ahead += 1;
+      }
+    }
+    let behind = 0;
+    for (let cursor = index - 1; cursor >= 0 && behind < 2 && entries.length < REEL_PLAYER_POOL_SIZE; cursor -= 1) {
+      if (add(pages[cursor])) behind += 1;
+    }
+    return entries;
+  }, [cacheVersion, pageIndexForView, pages, startedId]);
+
+  const poolSignature = useMemo(
+    () => poolEntries.map((entry) => `${entry.key}:${JSON.stringify(entry.source)}`).join('|'),
+    [poolEntries]
+  );
+
+  useEffect(() => {
+    if (focused && appActive) syncReelPlayerPool(poolEntries);
+    else stopReelPlayerPool();
+    setPoolVersion((value) => value + 1);
+  }, [appActive, focused, poolSignature]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activeReelKey = focused && appActive && sheet === null ? currentReel?.id ?? null : null;
+  useLayoutEffect(() => {
+    activateReel(activeReelKey);
+    if (!activeReelKey) prefetch.setPausedForPlayback(true);
+  }, [activeReelKey, prefetch]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') {
+        prefetch.setPausedForPlayback(true);
+        stopReelPlayerPool();
+        cancelAllVideoDownloads();
+      }
+      setAppActive(state === 'active');
+    });
+    return () => subscription.remove();
+  }, [prefetch]);
+
+  useEffect(() => () => {
+    stopReelPlayerPool();
+    prefetch.update([]);
+    prefetch.setPausedForPlayback(true);
+    cancelAllVideoDownloads();
+  }, [prefetch]);
+
+  useEffect(() => {
+    const horizon = connectionType === 'wifi' ? 14 : 8;
+    const urls = !activeReelKey || dataSaver || isConnected === false || isInternetReachable === false ? [] :
+      pages.slice(pageIndexForView + 1).filter((page) => page.kind === 'reel').slice(0, horizon).flatMap((page) =>
+        page.kind === 'reel' && !page.reel.sensitive && typeof page.reel.lowVideo === 'string' ? [page.reel.lowVideo] : []);
+    prefetch.update(urls);
+  }, [activeReelKey, connectionType, dataSaver, isConnected, isInternetReachable, pageIndexForView, pages, prefetch]);
+
+  useEffect(() => {
+    if (startedId === null) return;
+    // Refresh pool sources now that background downloads may have completed.
+    setCacheVersion((value) => value + 1);
+  }, [startedId]);
+
   const safeBottom = Math.max(insets.bottom, 8);
   const tabBarHeight = showTabBar ? safeBottom + 54 : 0;
   const controlsBottom = (showTabBar ? tabBarHeight : safeBottom) + 12;
@@ -378,7 +478,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     if (status === 'idle') void load();
     if (!profileMode) fetchDeliveredAds('REELS').then((result)=>setSponsoredAds(result.ads??[])).catch(()=>{});
     // Load the url -> file map once, so cached reels start from disk.
-    void hydrateVideoCache();
+    void hydrateVideoCache().then(() => setCacheVersion((value) => value + 1));
   }, [status, load, profileMode]);
 
   // Closing the Reel returns to the feed with the mute choice made here, so
@@ -400,7 +500,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   // The still frames of the first reels load before a swipe, so the next reel
   // never shows a black frame while its video starts.
   useEffect(() => {
-    list.slice(0, 5).forEach((reel) => {
+    list.slice(0, 12).forEach((reel) => {
       const uri = typeof reel.poster === 'string' ? reel.poster : undefined;
       if (uri) void ExpoImage.prefetch(uri).catch(() => {});
     });
@@ -449,6 +549,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
    */
   const scrollSettled = useRef(false);
   const dragging = useRef(false);
+  const dragStartOffset = useRef(0);
+  const primed = useRef(false);
   useEffect(() => {
     // The first scroll event can arrive before `initialScrollIndex` has moved
     // the list, and it reports row 0. Let the first layout settle first.
@@ -469,7 +571,10 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     if (!scrollSettled.current || pageHeight <= 0) return;
     const raw = Math.round(offset / pageHeight);
     const index = Math.max(0, Math.min(pages.length - 1, raw));
+    const settled = pages[index];
     if (index !== pageIndex) {
+      prefetch.setPausedForPlayback(true);
+      activateReel(focused && appActive && sheet === null && settled?.kind === 'reel' ? settled.reel.id : null);
       setPageIndex(index);
       const page = pages[index];
       if (page?.kind === 'reel') setCurrentIndex(page.reelIndex);
@@ -483,12 +588,21 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     // A mouse wheel, trackpad or keyboard scroll on web sends scroll events
     // but no drag or momentum end events. Settle the page once the scrolling
     // stops, so the visible reel becomes the one that plays.
-    if (dragging.current) return;
+    if (dragging.current) {
+      const delta = scrollOffsetRef.current - dragStartOffset.current;
+      if (!primed.current && pageHeight > 0 && Math.abs(delta) >= pageHeight * 0.12) {
+        primed.current = true;
+        primeOnDragStart(pages.map((page) => page.kind === 'reel' ? page.reel.id : null), delta > 0 ? 1 : -1);
+      }
+      return;
+    }
     clearSettleTimer();
     settleTimerRef.current = setTimeout(() => settleToOffset(scrollOffsetRef.current), 100);
   };
   const onScrollBeginDrag = () => {
     dragging.current = true;
+    dragStartOffset.current = scrollOffsetRef.current;
+    primed.current = false;
     scrollSettled.current = true;
     clearSettleTimer();
     setScrolling(true);
@@ -742,6 +856,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       <FlatList
         ref={listRef}
         data={pages}
+        extraData={poolVersion}
         keyExtractor={(item) => item.key}
         initialScrollIndex={startPage}
         // Native paging snaps to one full viewport per swipe (also on fast
@@ -804,8 +919,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
             <View style={{ height: pageHeight, width: frameWidth, alignSelf: 'center', backgroundColor: '#000000' }}>
               <ReelVideo
                 reel={item}
-                active={active && sheet === null && focused}
-                prepare={shouldPrepareReel(index - pageIndexForView, currentReel?.id, startedId, dataSaver)}
+                player={getReelPlayer(item.id)}
+                active={active && activeReelKey === item.id}
+                onBufferingChange={active ? prefetch.setPausedForPlayback : undefined}
                 muted={muted}
                 ducked={active && giftOpen}
                 rate={speed}
