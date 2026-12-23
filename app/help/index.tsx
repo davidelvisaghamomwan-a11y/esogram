@@ -56,6 +56,12 @@ export default function HelpCenterScreen() {
       <SectionHeader title="More help" />
       <SettingsGroup>
         <SettingsRow
+          title="Delete your account"
+          subtitle="Permanent deletion steps, 30-day window, email request"
+          icon="trash-outline"
+          onPress={() => go('/help/delete-account')}
+        />
+        <SettingsRow
           title="Safety Center"
           subtitle="Blocked, hidden words, who can reach you"
           icon="shield-checkmark-outline"
