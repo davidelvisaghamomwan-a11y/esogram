@@ -35,6 +35,19 @@ export const LANGUAGES = [
 export type Language = (typeof LANGUAGES)[number];
 export type LanguageKey = Language['short'];
 
+/** Local labels for the editor's filter picker. Preset names remain stable identifiers. */
+export function filterPickerStrings(code: string) {
+  const labels = {
+    en: { tabs: ['Trending', 'Portrait', 'Landscape', 'Food', 'Life', 'Retro', 'Limit', 'B&W'], none: 'No filter', filter: 'Filter' },
+    es: { tabs: ['Tendencias', 'Retrato', 'Paisaje', 'Comida', 'Vida', 'Retro', 'Límite', 'B y N'], none: 'Sin filtro', filter: 'Filtro' },
+    fr: { tabs: ['Tendances', 'Portrait', 'Paysage', 'Cuisine', 'Vie', 'Rétro', 'Limite', 'N et B'], none: 'Sans filtre', filter: 'Filtre' },
+    de: { tabs: ['Trends', 'Porträt', 'Landschaft', 'Essen', 'Leben', 'Retro', 'Limit', 'S&W'], none: 'Kein Filter', filter: 'Filter' },
+    pt: { tabs: ['Em alta', 'Retrato', 'Paisagem', 'Comida', 'Vida', 'Retrô', 'Limite', 'P&B'], none: 'Sem filtro', filter: 'Filtro' },
+    ar: { tabs: ['الرائج', 'صور شخصية', 'مناظر طبيعية', 'طعام', 'الحياة', 'قديم', 'الحد', 'أبيض وأسود'], none: 'بدون فلتر', filter: 'فلتر' },
+  } as const;
+  return labels[code as keyof typeof labels] ?? labels.en;
+}
+
 export type Strings = {
   login: {
     menuTitle: string;

@@ -41,12 +41,12 @@ export function toAppTrack(track: AudiusTrack): AudioTrack {
 }
 
 /** Trending global tracks, or search results when a query is given. */
-export async function fetchGlobalTracks(query = '', offset = 0, genre = ''): Promise<AudioTrack[]> {
+export async function fetchGlobalTracks(query = '', offset = 0, genre = '', signal?: AbortSignal): Promise<AudioTrack[]> {
   if (!isApiConfigured) throw new Error(MUSIC_UNAVAILABLE);
   const value = query.trim();
   const rows = value
-    ? await searchAudiusTracks(value, offset)
-    : await getTrendingAudiusTracks(genre, offset);
+    ? await searchAudiusTracks(value, offset, signal)
+    : await getTrendingAudiusTracks(genre, offset, signal);
   return rows.map(toAppTrack);
 }
 

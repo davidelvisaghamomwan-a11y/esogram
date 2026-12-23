@@ -19,7 +19,8 @@ import { generateCreateLink } from '@/utils/deepLink';
 import { go, goBack } from '@/utils/navigation';
 
 import { resumeSharedEditorDraft } from '@/src/navigation/createFlow';
-import { loadSharedEditorDraft } from '@/src/screens/TikTokStyleEditor/editorDraft';
+import { auth } from '@/lib/firebase';
+import { readEditorCheckpoint, loadSharedEditorDraft } from '@/src/screens/TikTokStyleEditor/editorDraft';
 import { useProfileStore } from '@/store/profileStore';
 
 export default function DraftsScreen() {
@@ -56,7 +57,10 @@ export default function DraftsScreen() {
       <CreateHeader title="Drafts" onBack={() => goBack('/profile')} />
 
       <ListRow title="Resume editor draft" icon="create-outline" onPress={() => {
-        void loadSharedEditorDraft(useProfileStore.getState().me).then((draft) => {
+        const uid = auth?.currentUser?.uid;
+        void (async () => (uid ? await readEditorCheckpoint(uid) : null)
+          ?? await loadSharedEditorDraft(useProfileStore.getState().me))().then((draft) => {
+          if (auth?.currentUser?.uid !== uid) return;
           if (draft) resumeSharedEditorDraft(draft);
           else Alert.alert('No editor draft', 'Save a draft when leaving the editor.');
         });

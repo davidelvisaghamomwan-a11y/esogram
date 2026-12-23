@@ -63,7 +63,7 @@ const createStory = new Function(
 
 const editor = fs.readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
 const start = editor.indexOf('  const postStory = useCallback(');
-const end = editor.indexOf('\n  const showSoundPicker =', start);
+const end = editor.indexOf('\n  const exportWithWatermark =', start);
 assert.ok(start >= 0 && end > start);
 const publisherSource = ts.transpileModule(`${editor.slice(start, end)}\nreturn postStory;`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -88,11 +88,12 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
   ]) {
     const clip = { id: type, type };
     const state = { clips: [clip], currentClip: 0, speed: 1, texts: [] };
-    const calls = { errors: [], posted: 0, payload: null };
+    const calls = { errors: [], posted: 0, payload: null, cleanFiles: [] };
     const dependencies = {
       useCallback: (fn) => fn, setError: (error) => { if (error) calls.errors.push(error); },
       setNotice: () => {}, setProgress: () => {}, setCapture: () => {}, setPhotoNode: () => {},
       picked: [clip], useEditorStore: { getState: () => state }, mentionsIn: () => [],
+      clearCheckpoint: () => {}, mountedRef: { current: true }, appActiveRef: { current: true },
       abortRef: { current: null }, DEFAULT_QUALITY: 'original', PHOTO_EXPORT_WIDTH: 1080,
       photoSlideSpan: () => ({ start: 0, end: 5 }), photoFrameForClip: () => ({ ratio: 1 }),
       captureEditedPhoto: async () => 'file:///photo.jpg',
@@ -101,7 +102,9 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
       validateMedia: () => null, optimizeMedia: async (media) => ({ media }),
       uploadMedia: uploadModule.exports.uploadMedia, uploadStoryMedia: uploadModule.exports.uploadStoryMedia,
       music, ...musicModule.exports, musicMuted: false, musicVolume: 1, videoVolume: 1,
-      createStory: async (body) => {
+      createStory: async (body, signal) => {
+        assert.ok(signal instanceof AbortSignal);
+        assert.equal(signal.aborted, false);
         calls.payload = body;
         const response = await createStory(new Request('https://local.test/api/stories', { method: 'POST', body: JSON.stringify(body) }), env);
         assert.equal(response.status, 201);
@@ -110,9 +113,11 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
       useProfileStore: { getState: () => ({ me: null }) }, onPosted: () => { calls.posted++; },
     };
     const publish = new Function(...Object.keys(dependencies), publisherSource)(...Object.values(dependencies));
-    await publish('EVERYONE');
+    const fromShare = type === 'video';
+    await publish('EVERYONE', fromShare ? (files) => { calls.cleanFiles = files; } : undefined);
     assert.deepEqual(calls.errors, [], `${type} story posts without an error`);
-    assert.equal(calls.posted, 1, `${type} story completes publishing`);
+    assert.equal(calls.posted, fromShare ? 0 : 1, 'only the normal Story action exits the editor');
+    assert.deepEqual(calls.cleanFiles, fromShare ? ['file:///video.mp4'] : []);
     assert.equal(uploadKinds.at(-1), 'story', `${type} upload uses the story namespace`);
     assert.equal(calls.payload.media_key, 'story/owner/editor-media');
     assert.equal(calls.payload.media_type, type === 'photo' ? 'IMAGE' : 'VIDEO');

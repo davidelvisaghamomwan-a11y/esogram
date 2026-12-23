@@ -25,7 +25,8 @@ const CATALOGUE_CACHE_LIMIT = 32;
 const catalogue = new Map<string, { rows: (AudiusTrack | AudiusArtist)[]; expires: number }>();
 const inFlight = new Map<string, Promise<(AudiusTrack | AudiusArtist)[]>>();
 
-function fetchCatalogue<T extends AudiusTrack | AudiusArtist>(path: string, field: 'tracks' | 'artists'): Promise<T[]> {
+function fetchCatalogue<T extends AudiusTrack | AudiusArtist>(path: string, field: 'tracks' | 'artists', signal?: AbortSignal): Promise<T[]> {
+  if (signal) return apiRequest<Partial<Record<typeof field, T[]>>>(path, { signal }, 4000).then((result) => result[field] ?? []);
   const hit = catalogue.get(path);
   if (hit && hit.expires > Date.now()) return Promise.resolve(hit.rows as T[]);
   const pending = inFlight.get(path);
@@ -50,18 +51,18 @@ export function prefetchTrendingAudiusTracks(): void {
 }
 
 /** Search public Audius tracks through Esogram's Worker proxy. */
-export async function searchAudiusTracks(query: string, offset = 0): Promise<AudiusTrack[]> {
+export async function searchAudiusTracks(query: string, offset = 0, signal?: AbortSignal): Promise<AudiusTrack[]> {
   const value = query.trim();
   if (!value) return [];
   return fetchCatalogue<AudiusTrack>(
-    `/api/music/tracks/search?q=${encodeURIComponent(value)}&limit=25&offset=${offset}`, 'tracks'
+    `/api/music/tracks/search?q=${encodeURIComponent(value)}&limit=25&offset=${offset}`, 'tracks', signal
   );
 }
 
 /** Trending tracks from the public Audius catalogue. */
-export async function getTrendingAudiusTracks(genre = '', offset = 0): Promise<AudiusTrack[]> {
+export async function getTrendingAudiusTracks(genre = '', offset = 0, signal?: AbortSignal): Promise<AudiusTrack[]> {
   return fetchCatalogue<AudiusTrack>(
-    `/api/music/trending?limit=25&offset=${offset}${genre ? `&genre=${encodeURIComponent(genre)}` : ''}`, 'tracks'
+    `/api/music/trending?limit=25&offset=${offset}${genre ? `&genre=${encodeURIComponent(genre)}` : ''}`, 'tracks', signal
   );
 }
 

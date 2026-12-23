@@ -26,6 +26,7 @@ export type AudioMixResult = {
 export type VideoExportSegment = {
   startMs: number;
   endMs: number;
+  still?: boolean;
 };
 
 export type VideoExportOverlay = {
@@ -37,6 +38,7 @@ export type VideoExportOverlay = {
   fadeInMs?: number;
   /** Fade the overlay out over this many ms before its end. */
   fadeOutMs?: number;
+  pulsePeriodMs?: number;
 };
 
 export type VideoExportOptions = {

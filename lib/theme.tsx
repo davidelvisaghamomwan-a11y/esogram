@@ -486,5 +486,12 @@ export const editorChromeColors = {
   text: '#FFFFFF',
   muted: '#E5E7EB',
   onLight: '#171717',
+  actionText: '#111111',
+  iconShadow: 'rgba(0,0,0,0.55)',
+  shareCard: '#F6F6F6',
+  shareSecondary: '#616161',
+  shareAvatarPlaceholder: '#555555',
+  shareSent: '#EEEEEE',
+  shareStoryRing: '#2BC9DA',
   primary: '#FE2C55',
 } as const;

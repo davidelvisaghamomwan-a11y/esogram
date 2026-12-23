@@ -1,88 +1,126 @@
-/**
- * Automatic music for a new edit.
- *
- * Rule order:
- *   1. preference: a song the user used recently or saved/liked before;
- *   2. country: trending music for the user's region/locale;
- *   3. global: worldwide trending music.
- *
- * A track remembered from an earlier edit wins first (preference-recent), then
- * the newest saved/liked track (preference-saved). With no user history the
- * device region picks a regional category, so two users in different countries
- * can get different first songs. When the region has no category, or the
- * category returns nothing, the global trending list decides.
- */
-import type { AudioTrack } from './globalMusic';
+import NetInfo from '@react-native-community/netinfo';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { apiRequest } from './api';
+import { auth } from './firebase';
+import { isApiConfigured } from './config';
+import { getAudiusStreamUrl } from './audius';
+import { fetchGlobalTracks, type AudioTrack } from './globalMusic';
+import { AUTO_MUSIC_HISTORY_LIMIT, rankAutoMusic, type AutoMusicCandidate, type AutoMusicContext, type AutoMusicResult } from './autoMusicRanking.js';
 
-export type AutoMusicRule = 'preference-recent' | 'preference-saved' | 'country-trending' | 'global-trending';
+type Candidate = AudioTrack & AutoMusicCandidate;
+type CatalogTrack = Omit<Candidate, 'mood' | 'previewUrl'>;
+type Exposure = { id: string; artist: string; dismissed?: boolean };
+type MusicContext = Omit<AutoMusicContext, 'recentAudioIds' | 'recentArtists'>;
+const key = (owner: string, field: string) => `esogram.auto-music.v1:${encodeURIComponent(owner)}:${field}`;
+const catalogKey = 'esogram.auto-music.v1:trending';
+const catalogMaxAge = 7 * 86_400_000;
 
-export type AutoMusicCategory = {
-  mode: 'trending' | 'search';
-  value: string;
-  label: string;
-};
+async function read<T>(storageKey: string, fallback: T): Promise<T> {
+  try {
+    const value = await AsyncStorage.getItem(storageKey);
+    return value ? JSON.parse(value) as T : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
-export type AutoMusicPick = { track: AudioTrack; rule: AutoMusicRule };
+let historyWrites: Promise<void> = Promise.resolve();
 
-const regionGroups: { regions: string[]; category: AutoMusicCategory }[] = [
-  { regions: ['NG', 'GH', 'KE', 'ZA', 'TZ', 'UG', 'CM', 'CI', 'SN'], category: { mode: 'search', value: 'Afrobeats', label: 'Afrobeats' } },
-  { regions: ['BR', 'MX', 'AR', 'CO', 'CL', 'PE', 'VE', 'EC', 'ES', 'PT'], category: { mode: 'trending', value: 'Latin', label: 'Latin' } },
-  { regions: ['KR'], category: { mode: 'search', value: 'K-pop', label: 'K-pop' } },
-  { regions: ['IN', 'PK', 'BD', 'LK', 'NP'], category: { mode: 'search', value: 'Bollywood', label: 'Bollywood' } },
-  { regions: ['AE', 'SA', 'EG', 'MA', 'DZ', 'TN', 'QA', 'KW', 'OM', 'JO', 'LB', 'IQ'], category: { mode: 'search', value: 'Arabic', label: 'Arabic' } },
-  { regions: ['FR', 'DE', 'IT', 'NL', 'SE', 'NO', 'DK', 'FI', 'PL', 'AT', 'CH', 'BE'], category: { mode: 'trending', value: 'Electronic', label: 'Electronic' } },
-  { regions: ['US', 'CA', 'GB', 'AU', 'IE', 'NZ'], category: { mode: 'trending', value: 'Hip-Hop/Rap', label: 'Hip-Hop/Rap' } },
-  { regions: ['JP', 'CN', 'TW', 'HK', 'SG', 'MY', 'ID', 'PH', 'TH', 'VN'], category: { mode: 'trending', value: 'World', label: 'World' } },
-];
+/** Local history is per account and includes only actual assignments or skips. */
+export function rememberAutoMusic(owner: string, track: Exposure, dismissed = false): void {
+  const storageKey = key(owner, 'history');
+  historyWrites = historyWrites.then(async () => {
+    const history = await read<Exposure[]>(storageKey, []);
+    const index = history.findIndex((row) => row.id === track.id);
+    if (dismissed && index >= 0) history[index] = { ...history[index], dismissed: true };
+    else history.unshift({ id: track.id, artist: track.artist, dismissed });
+    await AsyncStorage.setItem(storageKey, JSON.stringify(history.slice(0, AUTO_MUSIC_HISTORY_LIMIT)));
+  }).catch(() => {});
+}
 
-/** Regional music category from an ISO region code, falling back to language. */
-export function musicCategoryForRegion(regionCode?: string | null, languageCode?: string | null): AutoMusicCategory {
-  const region = (regionCode ?? '').trim().toUpperCase();
-  const language = (languageCode ?? '').trim().toLowerCase();
-  const hit = regionGroups.find((group) => group.regions.includes(region));
-  if (hit) return hit.category;
-  // Some phones report only a language; use it for the few clear cases.
-  const byLanguage: Record<string, AutoMusicCategory> = {
-    pt: { mode: 'trending', value: 'Latin', label: 'Latin' },
-    es: { mode: 'trending', value: 'Latin', label: 'Latin' },
-    ko: { mode: 'search', value: 'K-pop', label: 'K-pop' },
-    hi: { mode: 'search', value: 'Bollywood', label: 'Bollywood' },
-    ar: { mode: 'search', value: 'Arabic', label: 'Arabic' },
-    fr: { mode: 'trending', value: 'Electronic', label: 'Electronic' },
-    de: { mode: 'trending', value: 'Electronic', label: 'Electronic' },
+export function reportAutoMusicDismissal(owner: string, track: Exposure): void {
+  rememberAutoMusic(owner, track, true);
+  if (isApiConfigured && owner !== 'anonymous' && auth?.currentUser?.uid === owner) {
+    void apiRequest('/api/music/recommendations/dismiss', {
+      method: 'POST',
+      body: JSON.stringify({ trackId: track.id, artist: track.artist }),
+    }, 3500, false, true).catch(() => {}); // The local penalty still applies offline.
+  }
+}
+
+async function readTrending(): Promise<Candidate[]> {
+  const data = await read<{ tracks: Candidate[]; cachedAt: number }>(catalogKey, { tracks: [], cachedAt: 0 });
+  return Date.now() - data.cachedAt <= catalogMaxAge && Array.isArray(data.tracks) ? data.tracks : [];
+}
+
+function prefetchMetadata(owner: string, rows: Candidate[], signal?: AbortSignal) {
+  if (signal?.aborted) return;
+  if (rows.length) {
+    void AsyncStorage.setItem(key(owner, 'alternatives'), JSON.stringify(rows)).catch(() => {});
+  }
+  if (!isApiConfigured) return;
+  // Only fetch catalogue metadata. Never preload an alternative's audio bytes.
+  void fetchGlobalTracks(undefined, 0, undefined, signal).then((tracks) => {
+    if (tracks.length) return AsyncStorage.setItem(catalogKey, JSON.stringify({ tracks, cachedAt: Date.now() }));
+  }).catch(() => {});
+}
+
+export async function loadAutoMusic(
+  input: MusicContext,
+  catalogue: AudioTrack[],
+  signal?: AbortSignal,
+): Promise<AutoMusicResult<Candidate>> {
+  await historyWrites;
+  const [history, alternatives, trending, connection] = await Promise.all([
+    read<Exposure[]>(key(input.userId, 'history'), []),
+    read<Candidate[]>(key(input.userId, 'alternatives'), []),
+    readTrending(),
+    NetInfo.fetch().catch(() => null),
+  ]);
+  const context = {
+    ...input,
+    recentAudioIds: history.map((row) => row.id),
+    recentArtists: history.map((row) => row.artist),
   };
-  return byLanguage[language] ?? { mode: 'trending', value: '', label: 'Trending' };
-}
+  const fallback = (rows: Candidate[] = []) =>
+    rankAutoMusic([...rows, ...alternatives, ...trending, ...catalogue].filter((row) => Boolean(row.previewUrl)),
+      context, history.filter((row) => row.dismissed));
 
-/** True when a song has enough data to become the editor's first track. */
-export function isPlayableCandidate(track: AudioTrack | null | undefined): track is AudioTrack {
-  return Boolean(track && track.id && track.title && (track.previewUrl || track.id));
-}
+  if (connection?.isConnected === false || connection?.isInternetReachable === false) {
+    const ranked = fallback();
+    return { primaryTrack: null, alternatives: ranked.primaryTrack ? [ranked.primaryTrack, ...ranked.alternatives] : [], reasonTag: 'no_match', confidence: 0 };
+  }
 
-/** Rule 1: the newest song the user used, then the newest saved/liked song. */
-export function choosePreferenceTrack(recent: AudioTrack[], saved: AudioTrack[]): AutoMusicPick | null {
-  const recentTrack = recent.find(isPlayableCandidate);
-  if (recentTrack) return { track: recentTrack, rule: 'preference-recent' };
-  const savedTrack = saved.find(isPlayableCandidate);
-  if (savedTrack) return { track: savedTrack, rule: 'preference-saved' };
-  return null;
-}
+  if (isApiConfigured && input.userId !== 'anonymous' && auth?.currentUser?.uid === input.userId) {
+    const signals = { ...context, userId: undefined };
+    try {
+      const result = await apiRequest<AutoMusicResult<CatalogTrack>>('/api/music/recommendations', {
+        method: 'POST', signal,
+        body: JSON.stringify(signals),
+      }, 3500, false, true);
+      const toTrack = (row: CatalogTrack): Candidate => ({ ...row, mood: 'For You', previewUrl: getAudiusStreamUrl(row.id) });
+      const converted = {
+        ...result,
+        primaryTrack: result.primaryTrack && toTrack(result.primaryTrack),
+        alternatives: result.alternatives.map(toTrack),
+      };
+      prefetchMetadata(input.userId, converted.primaryTrack ? [converted.primaryTrack, ...converted.alternatives] : converted.alternatives, signal);
+      // Use local feedback too: a dismissal may have happened without a connection.
+      if (converted.primaryTrack && history.some((row) => row.dismissed && row.id === converted.primaryTrack?.id)) {
+        return fallback([converted.primaryTrack, ...converted.alternatives]);
+      }
+      return converted;
+    } catch {
+      // The recommendation endpoint can fail independently of the music stream.
+    }
+  }
 
-/** Pick a global trending song that is not one of the user's own picks, when possible. */
-export function chooseTrendingTrack(rows: AudioTrack[], rule: AutoMusicRule, skipId?: string): AutoMusicPick | null {
-  const track = rows.find((item) => isPlayableCandidate(item) && item.id !== skipId)
-    ?? rows.find(isPlayableCandidate);
-  return track ? { track, rule } : null;
-}
-
-/** One-line description used in the code report and diagnostics. */
-export function describeAutoMusicPick(pick: AutoMusicPick): string {
-  const reason = pick.rule === 'preference-recent'
-    ? 'user preference (last used song)'
-    : pick.rule === 'preference-saved'
-      ? 'user preference (saved/liked song)'
-      : pick.rule === 'country-trending'
-        ? 'trending in the user country/region'
-        : 'global latest trending';
-  return `${pick.track.title} — picked by ${reason}`;
+  const result = fallback();
+  if (result.primaryTrack || !isApiConfigured) {
+    prefetchMetadata(input.userId, [], signal);
+    return result;
+  }
+  const rows = await fetchGlobalTracks(undefined, 0, undefined, signal).catch(() => []);
+  if (rows.length) void AsyncStorage.setItem(catalogKey, JSON.stringify({ tracks: rows, cachedAt: Date.now() })).catch(() => {});
+  return fallback(rows);
 }

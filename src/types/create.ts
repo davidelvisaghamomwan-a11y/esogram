@@ -23,6 +23,9 @@ export type MediaAsset = {
   filename?: string;
   creationTime?: number;
   albumId?: string | null;
+  /** Optional context from the media source; the editor does not analyze pixels or audio. */
+  dominantMood?: string;
+  tags?: string[];
   thumbnail?: string | null;
   /** "Trim on Import": only this source range enters the timeline. */
   trim?: ImportTrim;

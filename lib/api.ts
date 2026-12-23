@@ -5,6 +5,7 @@
  * either hit the Worker (`EXPO_PUBLIC_API_URL`) or return the fixtures in
  * `lib/mocks.ts`. Every endpoint is documented in docs/api-contract.md.
  */
+import { abortable } from './abortable';
 import { profileGridThumbnail } from '@/lib/profileGrid';
 import type { FeedComment, FeedPost, FeedUser, MediaSource, PostRow } from './feed';
 import { feedPostFromRow } from './feed';
@@ -147,17 +148,22 @@ async function loadOrCreateServerLoginSession(firebaseToken: string, uid: string
 
 export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs = 20000, forceTokenRefresh = false, requireAuth = false): Promise<T> {
   const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const caller = init?.signal;
+  caller?.addEventListener('abort', cancel, { once: true });
+  if (caller?.aborted) cancel();
   // Firebase token verification may need a cold Google JWKS fetch on the Worker.
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const token = await loadSession(forceTokenRefresh);
+    const token = await abortable(loadSession(forceTokenRefresh), controller.signal);
     if (requireAuth && !token) throw new ApiError('Sign in to continue.', 401, 'session_required');
     setMediaAuthToken(token);
     let serverSession: string | null = null;
     if (token && path !== '/api/auth/sessions') {
       try {
-        serverSession = await ensureServerLoginSession(token);
+        serverSession = await abortable(ensureServerLoginSession(token), controller.signal);
       } catch (error) {
+        if (controller.signal.aborted) throw error;
         const status = error instanceof ApiError ? error.status : 0;
         const publicProfileRead = (!init?.method || init.method === 'GET') && /^\/api\/(users|profile)\//.test(path);
         // A device-session hiccup must not hide a public profile or its photos.
@@ -183,7 +189,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
       const isMultipart = typeof FormData !== 'undefined' && init?.body instanceof FormData;
       if (!isMultipart) {
         await response.body?.cancel().catch(() => {});
-        return await apiRequest<T>(path, init, timeoutMs, true, requireAuth);
+        return await apiRequest<T>(path, { ...init, signal: controller.signal }, timeoutMs, true, requireAuth);
       }
     }
     if (!response.ok) {
@@ -205,6 +211,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
     return (await response.json()) as T;
   } finally {
     clearTimeout(timeout);
+    caller?.removeEventListener('abort', cancel);
   }
 }
 

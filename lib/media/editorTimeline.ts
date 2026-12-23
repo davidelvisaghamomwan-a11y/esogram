@@ -44,6 +44,7 @@ export type TimelineOverlay = {
   fadeIn?: boolean;
   /** Ramp the overlay out from full to clear over its window (used by transitions). */
   fadeOut?: boolean;
+  pulsePeriodMs?: number;
 };
 
 export function timelineExportAvailability() {
@@ -95,6 +96,7 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
         startMs,
         endMs,
         opacity: 1,
+        ...(layer.pulsePeriodMs ? { pulsePeriodMs: layer.pulsePeriodMs } : {}),
         ...(layer.fadeIn ? { fadeInMs: windowMs } : {}),
         ...(layer.fadeOut ? { fadeOutMs: windowMs } : {}),
       }];

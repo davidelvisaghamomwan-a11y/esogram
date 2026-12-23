@@ -675,6 +675,23 @@ The Worker can reuse identical catalogue results in the same isolate for up to t
 | GET | `/api/music/artists/search?q=&limit=20` | Artist profile search |
 | GET | `/api/music/tracks/:id/stream` | Streams audio bytes through the Worker; forwards HTTP Range requests for seeking |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f46f2b7b802aa27e199d794cb0052557abebd30c0d126607738ad9e0d1a44511 -->
+
+### Editor auto music
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/music/recommendations` | Signed-in. Accepts `mediaType`, `durationSec`, optional `dominantMood` and `tags`, `locale`, newest-first `recentAudioIds` (up to 30), `recentArtists`, and optional affinity IDs and artists. Returns `{ primaryTrack, alternatives, reasonTag, confidence }`. |
+| POST | `/api/music/recommendations/dismiss` | Signed-in. Accepts `{ trackId, artist }`. Updates the listener's negative signal and invalidates their cache. Returns `{ ok: true }`. |
+
+The Worker uses the authenticated D1 account; the client does not send an identity override. Candidate metadata comes from the existing Audius trending catalogue and Esogram post counts. Ranking combines saved/recent affinity, artist popularity, mood and locale fit, clip length, track and artist cooldowns, and deterministic exploration. A catalogue of at most 30 tracks can relax the track cooldown; the artist streak cap is still enforced. Confidence describes the rank margin and candidate pool, not a calibrated probability.
+
+D1 keeps one context-specific response per account for 15 minutes, and up to 60 dismissals per account for 30 days. The editor persists up to 30 automatic assignments and skips in AsyncStorage, independently of its manual music history. Dismissal writes to D1 are best effort; device history still applies when offline. The editor prefetches only metadata and falls back to cached catalogue metadata. With no connection it offers the cached rows in the picker and leaves a new draft silent. Playback uses the existing Range-capable stream; it does not download full tracks on attachment. Drafts save the initial evaluation, manual selection, dismissal and auto track identity. Opening a saved draft or an explicit audio handoff preserves its soundtrack.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 ### Instagram profile lookup
 
 The Expo client never receives the SerpApi key. The Worker reads

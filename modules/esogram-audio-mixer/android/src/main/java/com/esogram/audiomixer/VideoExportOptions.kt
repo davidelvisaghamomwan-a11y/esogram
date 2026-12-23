@@ -4,12 +4,14 @@ import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
 
 class VideoSegmentOption : Record {
+  @Field var still: Boolean = false
   @Field var sourceUri: String? = null
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = 0.0
 }
 
 class VideoOverlayOption : Record {
+  @Field var pulsePeriodMs: Double = 0.0
   @Field var imageUri: String = ""
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = 0.0

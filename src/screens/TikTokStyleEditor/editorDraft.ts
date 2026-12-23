@@ -10,6 +10,13 @@ import type { PostPrivacySettings } from '@/lib/postPrivacy';
 import type { PostDetails } from './postDraftState';
 
 type PhotoRatio = 'original' | 'freeform' | '1:1' | '3:4' | '4:5' | '9:16';
+export type DraftAutoMusic = {
+  evaluated: boolean;
+  userHasSelectedAudio: boolean;
+  userDismissedAutoAudio: boolean;
+  autoTrackId?: string;
+};
+
 export type SharedEditorDraft = {
   clips: EditorClip[];
   texts: TextOverlay[];
@@ -26,7 +33,11 @@ export type SharedEditorDraft = {
   publishKey?: string;
   postLocation?: Location | null;
   music: MusicChoice | null;
+  autoMusic?: DraftAutoMusic;
   musicMuted: boolean;
+  musicDetent?: 'peek' | 'expanded';
+  musicScrollOffset?: number;
+  playhead?: number;
   musicLevel: number;
   videoVolume: number;
   videoSize: VideoSize;
@@ -81,6 +92,30 @@ export async function loadSharedEditorDraft(owner: string): Promise<SharedEditor
     if (!raw) return null;
     const draft = JSON.parse(raw) as SharedEditorDraft;
     return Array.isArray(draft.clips) && draft.clips.length > 0 ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
+// Recovery is separate from explicit drafts and scoped to the authenticated account.
+const checkpointKey = (uid: string) => `esogram.editor-checkpoint.v1.${encodeURIComponent(uid)}`;
+let checkpointWrites = Promise.resolve();
+export function writeEditorCheckpoint(uid: string, draft: SharedEditorDraft | null) {
+  const storageKey = checkpointKey(uid);
+  checkpointWrites = checkpointWrites.then(async () => {
+    if (!draft) return AsyncStorage.removeItem(storageKey);
+    const value = JSON.stringify(draft);
+    assertSmallDraftPayload(value, [...draft.clips.map((clip) => clip.uri), draft.cover?.uri]);
+    await AsyncStorage.setItem(storageKey, value);
+  }).catch(() => {});
+  return checkpointWrites;
+}
+
+export async function readEditorCheckpoint(uid: string): Promise<SharedEditorDraft | null> {
+  await checkpointWrites;
+  try {
+    const draft = JSON.parse(await AsyncStorage.getItem(checkpointKey(uid)) ?? 'null') as SharedEditorDraft | null;
+    return draft?.clips.length ? draft : null;
   } catch {
     return null;
   }

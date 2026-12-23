@@ -14,7 +14,7 @@
  * local timer marks the sender's copy delivered and seen. No fake incoming
  * message is ever created. The inbox shows demo history from `lib/dmData.ts`.
  */
-import { AppState } from 'react-native';
+import { AppState, InteractionManager } from 'react-native';
 import { io, type Socket } from 'socket.io-client';
 import { RESUME_DEFER_MS } from '@/lib/resumeOptimizer';
 import { useDmStore } from '@/store/dmStore';
@@ -45,6 +45,7 @@ export function startDmRealtime(): () => void {
   socket = io(SOCKET_URL, {
     transports: ['websocket'],
     reconnection: true,
+    timeout: 4000,
     auth: { userId: useProfileStore.getState().me },
   });
 
@@ -84,21 +85,28 @@ export function startDmRealtime(): () => void {
   // Do not reconnect on the same event that paints the resumed screen. Close
   // the socket in the background and wait until the UI is idle to reconnect.
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnect: ReturnType<typeof InteractionManager.runAfterInteractions> | undefined;
+  let suspended = false;
   const clearReconnectTimer = () => {
+    reconnect?.cancel();
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   };
   const appStateSubscription = AppState.addEventListener('change', (state) => {
     if (!socket) return;
-    if (state === 'background') {
+    if (state === 'background' || state === 'inactive') {
+      suspended = true;
       clearReconnectTimer();
       socket.disconnect();
       return;
     }
-    if (state !== 'active' || socket.connected) return;
+    if (state !== 'active' || !suspended || socket.connected) return;
+    suspended = false;
     clearReconnectTimer();
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      if (socket && AppState.currentState === 'active' && !socket.connected) socket.connect();
+      reconnect = InteractionManager.runAfterInteractions(() => {
+        if (socket && AppState.currentState === 'active' && !socket.connected) socket.connect();
+      });
     }, RESUME_DEFER_MS);
   });
 

@@ -4,8 +4,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer } from 'expo-video';
-import { useEffect, useState } from 'react';
-import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AppState, InteractionManager, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 import { useTheme } from '@/lib/theme';
@@ -25,26 +25,38 @@ export function AudioPreviewPlayer() {
   });
   const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
 
-  // Release the floating audio source while another app is open. Return loads
-  // it lazily, so a long background pause cannot leave a dead native player.
+  const activeRef = useRef(appActive);
+  const wantedRef = useRef(wanted);
+  wantedRef.current = wanted;
   useEffect(() => {
-    if (Platform.OS === 'web') return;
+    let resume: ReturnType<typeof InteractionManager.runAfterInteractions> | undefined;
     const subscription = AppState.addEventListener('change', (state) => {
-      setAppActive(state === 'active');
-      if (state === 'background' || state === 'inactive') {
-        try { player.pause(); player.replace(null); } catch { /* Player already released. */ }
+      const active = state === 'active';
+      if (activeRef.current === active) return;
+      activeRef.current = active;
+      resume?.cancel();
+      if (!active) {
+        setAppActive(false);
+        try { player.pause(); } catch { /* Player already released. */ }
+        void player.replaceAsync(null).catch(() => {});
+      } else {
+        resume = InteractionManager.runAfterInteractions(() => {
+          if (activeRef.current) setAppActive(true);
+        });
       }
     });
-    return () => subscription.remove();
+    return () => { resume?.cancel(); subscription.remove(); };
   }, [player]);
 
   useEffect(() => {
-    if (!track?.url || !appActive) return;
+    if (!appActive) return;
+    if (!track?.url) { void player.replaceAsync(null).catch(() => {}); return; }
+    let current = true;
     let seekSubscription: { remove: () => void } | undefined;
     try {
       if ((track.startAt ?? 0) > 0) {
         seekSubscription = player.addListener('statusChange', ({ status }) => {
-          if (status === 'readyToPlay') {
+          if (current && activeRef.current && status === 'readyToPlay') {
             try {
               player.currentTime = track.startAt ?? 0;
             } catch {
@@ -54,11 +66,13 @@ export function AudioPreviewPlayer() {
           }
         });
       }
-      player.replace({ uri: track.url });
+      void player.replaceAsync({ uri: track.url }).then(() => {
+        if (current && activeRef.current && wantedRef.current) player.play();
+      }).catch(() => {});
     } catch {
       // A missing preview URL must not break the screen.
     }
-    return () => seekSubscription?.remove();
+    return () => { current = false; seekSubscription?.remove(); };
   }, [appActive, player, track?.url, track?.id, track?.startAt]);
 
   useEffect(() => {

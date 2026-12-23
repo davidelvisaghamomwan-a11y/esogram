@@ -3,11 +3,10 @@ import * as Linking from "expo-linking";
 import { router, Stack, usePathname, type Href } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Animated, AppState, Image, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Animated, AppState, Image, InteractionManager, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as NativeSplash from "expo-splash-screen";
-import { Image as ExpoImage } from 'expo-image';
 import { useFonts } from "expo-font";
 import { fonts2026Assets } from "@/src/theme/fonts2026";
 import { LanguageProvider } from "@/lib/i18n";
@@ -550,39 +549,56 @@ function RootNavigator() {
   // measure time to the first painted frame, and let screens schedule their own
   // deferred refresh after the UI is visible.
   const backgroundAtRef = useRef<number | null>(null);
+  const inFlightResumeRef = useRef(false);
   useEffect(() => {
-    if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
     let frame: number | null = null;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let diagnostics: ReturnType<typeof InteractionManager.runAfterInteractions> | undefined;
+    const clear = () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = null;
+      clearTimeout(watchdog);
+      diagnostics?.cancel();
+      inFlightResumeRef.current = false;
+    };
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'background') {
-        markResumeBackground();
-        backgroundAtRef.current = Date.now();
+      if (state === 'inactive' || state === 'background') {
+        clear();
+        if (backgroundAtRef.current === null) {
+          backgroundAtRef.current = Date.now();
+          markResumeBackground();
+        }
         cancelBackgroundSync();
-        // Drop decoded pictures while another app is open. They reload from the
-        // disk/network cache when the screen draws again.
-        void ExpoImage.clearMemoryCache().catch(() => {});
         return;
       }
-      if (state !== 'active') return;
+      if (state !== 'active' || backgroundAtRef.current === null || inFlightResumeRef.current) return;
+      inFlightResumeRef.current = true;
+      const started = Date.now();
+      const awayMs = Math.max(0, started - backgroundAtRef.current);
+      backgroundAtRef.current = null;
       markResumeActive();
       cancelBackgroundSync();
-      const awayMs = backgroundAtRef.current === null ? 0 : Math.max(0, Date.now() - backgroundAtRef.current);
-      backgroundAtRef.current = null;
       const bucket = resumeBackgroundBucket(awayMs);
-      if (awayMs > 0) trackResumeStarted(awayMs, bucket);
-      if (frame !== null) cancelAnimationFrame(frame);
+      watchdog = setTimeout(() => {
+        console.warn('[resume] watchdog', { resume_duration_ms: Date.now() - started });
+      }, 4000);
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
           frame = null;
+          clearTimeout(watchdog);
+          inFlightResumeRef.current = false;
           markResumeFrame();
-          if (awayMs > 0) trackResumeFrame(awayMs, bucket);
+          const resumeDuration = Date.now() - started;
+          diagnostics = InteractionManager.runAfterInteractions(() => {
+            if (AppState.currentState !== 'active') return;
+            console.info('[resume]', { resume_duration_ms: resumeDuration });
+            trackResumeStarted(awayMs, bucket);
+            trackResumeFrame(awayMs, bucket);
+          });
         });
       });
     });
-    return () => {
-      subscription.remove();
-      if (frame !== null) cancelAnimationFrame(frame);
-    };
+    return () => { subscription.remove(); clear(); };
   }, []);
 
   const brandFontReady = useBrandFont();

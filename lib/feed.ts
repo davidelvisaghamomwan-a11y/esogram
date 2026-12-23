@@ -1,3 +1,4 @@
+import { abortable } from './abortable';
 /**
  * Home feed data layer.
  *
@@ -469,9 +470,12 @@ function mapStory(row: StoryRow): FeedStory {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const cancel = () => controller.abort();
+  init?.signal?.addEventListener('abort', cancel, { once: true });
+  if (init?.signal?.aborted) cancel();
+  const timeout = setTimeout(cancel, 8000);
   try {
-    const token = await loadSession();
+    const token = await abortable(loadSession(), controller.signal);
     setMediaAuthToken(token);
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
@@ -489,6 +493,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     return (await response.json()) as T;
   } finally {
     clearTimeout(timeout);
+    init?.signal?.removeEventListener('abort', cancel);
   }
 }
 
@@ -530,7 +535,8 @@ const SERVER_VIEW: Record<FeedViewKey, string> = {
 export async function loadHomeFeed(
   cursor: string | null = null,
   limit = 10,
-  view: FeedViewKey = 'forYou'
+  view: FeedViewKey = 'forYou',
+  signal?: AbortSignal
 ): Promise<FeedPage> {
   if (!isFeedApiConfigured) {
     if (cursor) return emptyPage();
@@ -540,7 +546,7 @@ export async function loadHomeFeed(
 
   try {
     const query = `limit=${limit}&view=${SERVER_VIEW[view]}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-    const data = await request<HomeResponse>(`/api/home?${query}`);
+    const data = await request<HomeResponse>(`/api/home?${query}`, { signal });
     return {
       posts: (Array.isArray(data?.posts) ? data.posts : [])
         .filter((row): row is PostRow => Boolean(row && typeof row === 'object' && typeof row.id === 'string' && typeof row.user_id === 'string' && typeof row.username === 'string'))

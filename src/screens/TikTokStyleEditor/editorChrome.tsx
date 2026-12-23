@@ -5,6 +5,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { editorChromeColors as chrome } from '@/lib/theme';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import type { EditorClip } from '@/src/types/create';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
@@ -22,8 +23,9 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, ra
 }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }}
-      onPress={onPress} disabled={disabled} style={[styles.icon, rail && styles.tool, disabled && styles.disabled]}>
-      {icon ? <Ionicons name={icon} size={rail ? 24 : 27} color={selected ? EDITOR_PINK : '#FFFFFF'} style={styles.shadow} /> : (
+      onPress={onPress} disabled={disabled} hitSlop={rail ? { top: 10, bottom: 10, left: 10, right: 10 } : undefined}
+      style={[styles.icon, rail && styles.tool, disabled && styles.disabled]}>
+      {icon ? <Ionicons name={icon} size={rail ? 30 : 27} color={rail ? chrome.text : selected ? EDITOR_PINK : chrome.text} style={styles.shadow} /> : (
         <Text style={[styles.glyph, styles.shadow]}>{glyph}</Text>
       )}
     </Pressable>
@@ -99,9 +101,9 @@ export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet
 
 const styles = StyleSheet.create({
   icon: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
-  tool: { borderRadius: TOUCH_TARGET / 2, backgroundColor: chrome.tool },
-  glyph: { color: '#FFFFFF', fontSize: 26, fontWeight: '700' },
-  shadow: { textShadowColor: '#000000', textShadowRadius: 5, textShadowOffset: { width: 0, height: 1 } },
+  tool: { backgroundColor: 'transparent' },
+  glyph: { color: chrome.text, fontFamily: fonts2026.sansSemiBold, fontSize: 22, fontWeight: '600', letterSpacing: -0.5 },
+  shadow: { textShadowColor: chrome.iconShadow, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
   disabled: { opacity: 0.5 },
   dock: { marginTop: 'auto', backgroundColor: chrome.dock, borderTopWidth: StyleSheet.hairlineWidth, borderColor: chrome.hairline, paddingHorizontal: 14, gap: 6 },
   toggle: { alignItems: 'center' },
@@ -113,6 +115,6 @@ const styles = StyleSheet.create({
   story: { backgroundColor: '#FFFFFF' },
   next: { backgroundColor: chrome.primary },
   avatar: { width: 28, height: 28, borderWidth: 2, borderColor: '#27C8ED', borderRadius: 15 },
-  buttonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
-  storyText: { color: '#171717' },
+  buttonText: { color: chrome.text, fontFamily: fonts2026.sansSemiBold, fontSize: 15, fontWeight: '600' },
+  storyText: { color: chrome.actionText },
 });

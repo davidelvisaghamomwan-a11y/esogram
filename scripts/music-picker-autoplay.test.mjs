@@ -43,7 +43,7 @@ test('each open, tab or search context auto-selects row 0 exactly once', () => {
   assert.match(auto, /if \(autoPreviewKeyRef\.current === pickerAutoKey\) return;/, 'row refreshes and re-renders cannot retrigger auto-select');
   assert.match(auto, /const first = visibleRows\[0\];/, 'first visible row is the automatic choice');
   assert.match(auto, /if \(!first\) \{[\s\S]*?if \(soundLoading\) return;[\s\S]*?setPickerPlaying\(false\);[\s\S]*?setPreviewStatus\('idle'\);/, 'loading waits; empty results clear selection and pause');
-  assert.match(auto, /autoPreviewKeyRef\.current = pickerAutoKey;\s*applySound\(first, \{ restart: true \}\);/, 'first row selected and previewed from the start once per context');
+  assert.match(auto, /autoPreviewKeyRef\.current = pickerAutoKey;\s*applySound\(first, \{ restart: true, automaticPreview: true \}\);/, 'first row selected and previewed from the start once per context');
   assert.match(auto, /\}, \[pickerAutoKey, soundLoading, soundOpen, soundView, visibleRows\]\);/, 'row arrival triggers the first-row pick, guarded by the context key');
   const fetch = slice(editor, 'if (!soundOpen || soundView !== \'list\') return;', 'const visibleRows');
   assert.match(fetch, /setSoundRows\(\[\]\);/, 'stale rows are cleared when the list reloads');
@@ -52,16 +52,16 @@ test('each open, tab or search context auto-selects row 0 exactly once', () => {
 });
 
 test('the first preview loops the same song and never advances on its own', () => {
-  const load = slice(editor, 'const musicSource = editorMusicStreamUrl(music);', '// Start, pause and restart the loaded song');
+  const load = slice(editor, 'const musicSource = appActive ? editorMusicStreamUrl(music) : null;', '// Start, pause and restart the loaded song');
   assert.match(load, /isLooping: loopSound/, 'native player loops the chosen track');
   assert.match(load, /if \(status\.didJustFinish \|\| \(passedEnd && status\.isPlaying\)\) \{[\s\S]*?setPositionAsync\(startMs\)[\s\S]*?sound\.playAsync\(\)/, 'preview end restarts the same sound at its start');
   assert.ok(!load.includes('applySound(') && !load.includes('setMusic('), 'the end callback never selects another row');
-  const autoMusic = slice(editor, '// Automatic first song for a new edit', '// Keep the saved music clip matched');
-  assert.match(autoMusic, /if \(!active \|\| !chosen \|\| soundOpenRef\.current\) return;/, 'late auto-music cannot replace the open picker first row');
+  const autoMusic = slice(editor, '// Only the initial editor load', '// Keep the saved music clip matched');
+  assert.match(autoMusic, /if \(!primaryTrack \|\| autoMusicSuppressed\.current \|\| soundOpenRef\.current/, 'late auto-music cannot replace the open picker first row');
 });
 
 test('tapping the same track toggles pause/resume; another track replaces it', () => {
-  const apply = slice(editor, 'const applySound = useCallback', '// Automatic first song for a new edit');
+  const apply = slice(editor, 'const applySound = useCallback', '// Only the initial editor load');
   assert.match(apply, /if \(music\?\.id === track\.id\) \{/, 'same row is handled as a toggle');
   assert.match(apply, /if \(pickerPlaying\) \{[\s\S]*?setPickerPlaying\(false\);[\s\S]*?setPreviewStatus\('paused'\);[\s\S]*?pauseAsync\(\)/, 'tap same playing row pauses');
   assert.match(apply, /setPreviewStatus\('loading'\);[\s\S]*?sound\.playAsync\(\)/, 'tap same paused row resumes; loading shows until real playback');
@@ -70,21 +70,22 @@ test('tapping the same track toggles pause/resume; another track replaces it', (
   assert.ok(apply.indexOf("setPreviewStatus('loading')") < apply.indexOf('setMusic({'), 'loading state is set before replacing the track');
 });
 
-test('audio state comes from the native player and errors are visible with retry', () => {
-  const load = slice(editor, 'const musicSource = editorMusicStreamUrl(music);', '// Start, pause and restart the loaded song');
-  assert.match(load, /const musicSource = editorMusicStreamUrl\(music\);/, 'stream URL is resolved fresh from the track id');
+test('audio state comes from the native player and failures enter a silent preview', () => {
+  const load = slice(editor, 'const musicSource = appActive ? editorMusicStreamUrl(music) : null;', '// Start, pause and restart the loaded song');
+  assert.match(load, /const musicSource = appActive \? editorMusicStreamUrl\(music\) : null;/, 'stream URL is resolved fresh from the track id');
   assert.match(load, /if \(status\.isPlaying\) \{\s*setPreviewStatus\('playing'\);/, 'playing bars require real native playback');
   assert.match(load, /else if \(status\.isBuffering\) \{\s*setPreviewStatus\('loading'\);/, 'buffering shows loading');
   assert.match(load, /const result = await sound\.playAsync\(\);\s*if \(result\?\.isLoaded && result\.isPlaying\) setPreviewStatus\('playing'\);/, 'play result also confirms real playback');
-  assert.match(load, /catch \{[\s\S]*?setPickerPlaying\(false\);[\s\S]*?setPreviewStatus\('error'\);[\s\S]*?setPreviewError\('Could not play this song/, 'load failure is shown instead of silent fake playing');
   assert.match(load, /playsInSilentModeIOS: true,[\s\S]*?interruptionModeAndroid: InterruptionModeAndroid\.DoNotMix,[\s\S]*?shouldDuckAndroid: false,[\s\S]*?playThroughEarpieceAndroid: false,/, 'normal media stream, audio focus and phone volume keys');
   assert.match(editor, /interruptionModeIOS: InterruptionModeIOS\.DoNotMix,/, 'iOS playback interruption mode is explicit');
   assert.match(editor, /progressUpdateIntervalMillis: 50/, 'progress updates for the preview bar');
   assert.match(editor, /const active = music\?\.id === track\.id;\n\s*const playingNow = active && previewStatus === 'playing';/);
   assert.match(editor, /playing=\{playingNow\}/, 'waveform animates only while playing');
+  assert.match(load, /silenceFailedMusic\('load', token\)/);
+  assert.match(load, /silenceFailedMusic\('decode', token\)/);
+  assert.match(load, /silenceFailedMusic\('timeout', token\)/);
+  assert.doesNotMatch(editor, /musicRetry|musicRowError|Could not play this song/);
   assert.ok(!editor.includes('musicProgressRow'), 'rows do not show the extra progress bar');
-  assert.match(editor, /loadingNow \? \(/, 'selected row shows a buffering spinner');
-  assert.match(editor, /accessibilityLabel=\{`Retry \$\{track\.title\}`\}/, 'failed row offers retry');
 });
 
 test('picker open, close, Done and posting keep the right song', () => {

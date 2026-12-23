@@ -19,6 +19,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import type { TextBackground, TextOverlay } from '@/src/types/create';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import { textSliderLayout } from './textEditorLayout';
 import { fontStyle, textBackgroundMode, textOverlayStyle } from './overlays';
 import {
   clampTextSize,
@@ -37,10 +38,9 @@ const CARET = '#FE2C55';
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
 const TEXT_SLIDER_THUMB = 32;
 const TEXT_SLIDER_TOUCH = 56;
-const TEXT_SLIDER_EDGE_MARGIN = 8;
-const TEXT_SLIDER_TOP_GAP = 16;
+const TEXT_SLIDER_EDGE_MARGIN = 14;
 const TEXT_SLIDER_TOP_WIDTH = 28;
-const TEXT_SLIDER_BOTTOM_WIDTH = 7;
+const TEXT_SLIDER_BOTTOM_WIDTH = 5;
 const TEXT_SLIDER_SLICES = 80;
 const TRASH_CIRCLE_SIZE = 64;
 const TRASH_HIT_RADIUS = 56;
@@ -120,38 +120,37 @@ function Rainbow({ size }: { size: number }) {
 /** One smooth translucent tapered track, wide at the top and narrow at the bottom. */
 function TaperedTrack({ height }: { height: number }) {
   if (height <= 0) return null;
+  const cap = TEXT_SLIDER_TOP_WIDTH / 2;
+  const tip = TEXT_SLIDER_BOTTOM_WIDTH / 2;
   const sliceHeight = height / TEXT_SLIDER_SLICES;
   return (
-    <View pointerEvents="none" style={[styles.taperTrack, { height, top: TEXT_SLIDER_THUMB / 2 }]}>
+    <View pointerEvents="none" style={[styles.taperTrack, { height: height + cap + tip, top: TEXT_SLIDER_THUMB / 2 - cap }]}>
+      <View style={[styles.taperSlice, {
+        top: 0, height: cap + 1, width: cap * 2, left: (TEXT_SLIDER_TOUCH - cap * 2) / 2,
+        borderTopLeftRadius: cap, borderTopRightRadius: cap,
+      }]} />
       {Array.from({ length: TEXT_SLIDER_SLICES }, (_, index) => {
-        const share = TEXT_SLIDER_SLICES > 1 ? index / (TEXT_SLIDER_SLICES - 1) : 0;
+        const share = index / (TEXT_SLIDER_SLICES - 1);
         const width = TEXT_SLIDER_TOP_WIDTH + (TEXT_SLIDER_BOTTOM_WIDTH - TEXT_SLIDER_TOP_WIDTH) * share;
-        const first = index === 0;
-        const last = index === TEXT_SLIDER_SLICES - 1;
-        return (
-          <View
-            key={index}
-            style={[styles.taperSlice, {
-              top: index * sliceHeight,
-              height: sliceHeight + 0.8,
-              width,
-              left: (TEXT_SLIDER_TOUCH - width) / 2,
-              borderTopLeftRadius: first ? width / 2 : 0,
-              borderTopRightRadius: first ? width / 2 : 0,
-              borderBottomLeftRadius: last ? width / 2 : 0,
-              borderBottomRightRadius: last ? width / 2 : 0,
-            }]} />
-        );
+        return <View key={index} style={[styles.taperSlice, {
+          top: cap + index * sliceHeight,
+          height: sliceHeight + 1,
+          width,
+          left: (TEXT_SLIDER_TOUCH - width) / 2,
+        }]} />;
       })}
+      <View style={[styles.taperSlice, {
+        top: cap + height, height: tip, width: tip * 2, left: (TEXT_SLIDER_TOUCH - tip * 2) / 2,
+        borderBottomLeftRadius: tip, borderBottomRightRadius: tip,
+      }]} />
     </View>
   );
 }
 
-function TextSizeSlider({ value, onChange, top, left, height }: {
+function TextSizeSlider({ value, onChange, top, height }: {
   value: number;
   onChange: (value: number) => void;
   top: number;
-  left: number;
   height: number;
 }) {
   const drag = useRef({ startY: 0, startValue: value });
@@ -178,7 +177,7 @@ function TextSizeSlider({ value, onChange, top, left, height }: {
   const travel = Math.max(0, height - TEXT_SLIDER_THUMB);
   const thumbY = textSliderThumbTop(height, value);
   return (
-    <View style={[styles.sizeSlider, { top, left, height }]} accessibilityRole="adjustable" accessibilityLabel="Text size"
+    <View style={[styles.sizeSlider, { top, height }]} accessibilityRole="adjustable" accessibilityLabel="Text size"
       aria-valuemin={TEXT_SIZE_MIN} aria-valuemax={TEXT_SIZE_MAX} aria-valuenow={Math.round(value)}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={({ nativeEvent }) => {
@@ -204,9 +203,10 @@ export function TextEditor({
   const keyboardPad = useKeyboardPadding();
   const keyboardHeight = useKeyboardHeight();
   const styleBarLift = Platform.OS === 'ios' ? keyboardHeight : keyboardPad;
-  const styleBarBottom = styleBarLift > 0 ? styleBarLift : bottomInset;
+  const styleBarBottom = keyboardHeight > 0 ? styleBarLift : bottomInset;
   const [editorSheetState, setEditorSheetState] = useState<EditorSheetState>('editing');
   const sheetVisible = editorSheetState !== 'closed';
+  const controlsOpacity = useRef(new Animated.Value(1)).current;
   const inputRef = useRef<TextInput>(null);
   const fontScroll = useRef<ScrollView>(null);
   const fontPositions = useRef<Record<string, number>>({});
@@ -244,13 +244,19 @@ export function TextEditor({
     return () => effect.stop();
   }, [item.animation, motion]);
 
-  const keepTyping = () => {
+  const showSheet = () => {
+    controlsOpacity.stopAnimation();
+    controlsOpacity.setValue(1);
     setEditorSheetState('editing');
+  };
+  const keepTyping = () => {
+    showSheet();
     inputRef.current?.focus();
   };
   // A tap on empty photo area collapses the style strip and blurs the input.
   const hideSheet = () => {
     setEditorSheetState('closed');
+    Animated.timing(controlsOpacity, { toValue: 0, duration: 160, useNativeDriver: true }).start();
     inputRef.current?.blur();
     Keyboard.dismiss();
   };
@@ -287,12 +293,11 @@ export function TextEditor({
   // saved position is close to an edge or the text grows while typing.
   const anchorX = clamp(item.x * frameWidth, inputWidth / 2 + 4, frameWidth - inputWidth / 2 - 4);
   const anchorY = clamp(item.y * frameHeight, measuredHeight / 2 + 4, frameHeight - measuredHeight / 2 - 4);
-  const sliderLeft = frame.x + frameWidth - TEXT_SLIDER_TOUCH - TEXT_SLIDER_EDGE_MARGIN;
-  // The TikTok size slider sits on the upper right side of the picture.
-  const sliderTop = frame.y + TEXT_SLIDER_TOP_GAP;
-  const sliderAvailable = Math.max(0, frameHeight - TEXT_SLIDER_TOP_GAP * 2);
-  const sliderHeight = Math.min(sliderAvailable, Math.max(200, frameHeight * 0.52));
   const activeRowHeight = panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT;
+  const fontWidth = Math.max(1, Math.floor((width - 48) / 4));
+  // Align the lower margin to the pill edge, including the row's vertical inset.
+  const pillsTop = screenHeight - styleBarBottom - activeRowHeight + 7;
+  const slider = textSliderLayout(frame.y, frameHeight, top, pillsTop);
   const trashTop = Math.max(frame.y + 12, screenHeight - styleBarBottom - activeRowHeight - TRASH_CIRCLE_SIZE - 18);
   const trashCenterX = width / 2;
   const trashCenterY = trashTop + TRASH_CIRCLE_SIZE / 2;
@@ -392,18 +397,13 @@ export function TextEditor({
   return (
     <View pointerEvents="box-none" style={styles.root}>
       {/* 100% transparent editor sheet: media sits directly under the controls, with only a light TikTok dim. */}
-      {mediaBackdrop ? (
-        <View pointerEvents="none" style={[styles.mediaBackdrop, { left: frame.x, top: frame.y, width: frameWidth, height: frameHeight }]}>
-          {mediaBackdrop}
-        </View>
-      ) : null}
-      <View pointerEvents="none" style={styles.dim} />
-      {/* Full-screen backdrop behind the text, slider, toolbar and style strip. Tap empty photo to close the sheet. */}
       <Pressable
         accessible={false}
         onPress={hideSheet}
-        style={styles.canvasBackdrop}
-      />
+        style={[styles.mediaBackdrop, { left: frame.x, top: frame.y, width: frameWidth, height: frameHeight }]}>
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>{mediaBackdrop}</View>
+      </Pressable>
+      <View pointerEvents="none" style={styles.dim} />
       <View style={[styles.topBar, { height: top, paddingTop: topInset }]}>
         <View style={styles.toolbarIcons}>
           <Pressable accessibilityRole="button" accessibilityLabel="Choose font" onPress={openFont} style={styles.toolbarButton}>
@@ -456,7 +456,8 @@ export function TextEditor({
                 multiline
                 value={item.text}
                 onChangeText={onChangeText}
-                onFocus={() => setEditorSheetState('editing')}
+                onFocus={showSheet}
+                onPressIn={showSheet}
                 onBlur={() => setEditorSheetState((state) => (state === 'editing' ? 'styles' : state))}
                 onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') onDone(); }}
                 selectionColor={CARET}
@@ -472,8 +473,14 @@ export function TextEditor({
               />
             </Animated.View>
           </GestureDetector>
+          {slider.height > TEXT_SLIDER_THUMB && frameWidth >= TEXT_SLIDER_TOUCH + TEXT_SLIDER_EDGE_MARGIN ? (
+            <Animated.View pointerEvents={sheetVisible ? 'box-none' : 'none'}
+              accessibilityElementsHidden={!sheetVisible} importantForAccessibility={sheetVisible ? 'auto' : 'no-hide-descendants'}
+              aria-hidden={!sheetVisible} style={[StyleSheet.absoluteFill, { opacity: controlsOpacity }]}>
+              <TextSizeSlider value={value} onChange={setSize} top={slider.top} height={slider.height} />
+            </Animated.View>
+          ) : null}
         </View>
-        {sliderHeight >= TEXT_SLIDER_THUMB ? <TextSizeSlider value={value} onChange={setSize} top={sliderTop} left={sliderLeft} height={sliderHeight} /> : null}
       </View>
 
       {draggingText ? (
@@ -487,11 +494,13 @@ export function TextEditor({
       ) : null}
 
       {/* Floating style strip: the only layer lifted by the keyboard. It sits flush above the keys. */}
-      {sheetVisible ? (
-      <View
-        onStartShouldSetResponder={() => true}
+      <Animated.View
+        pointerEvents={sheetVisible ? 'auto' : 'none'}
+        accessibilityElementsHidden={!sheetVisible} importantForAccessibility={sheetVisible ? 'auto' : 'no-hide-descendants'}
+        aria-hidden={!sheetVisible}
         style={[styles.rows, {
           bottom: styleBarBottom,
+          opacity: controlsOpacity,
           height: panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT,
         }]}>
         {panel === 'color' ? (
@@ -519,21 +528,19 @@ export function TextEditor({
                     fontScroll.current?.scrollTo({ x: Math.max(0, layout.x - 12), animated: false });
                   }
                 }}
-                style={[styles.fontChip, selected && styles.selectedChip]}>
-                <Text style={[styles.fontLabel, fontStyle(font.id)]}>{font.name}</Text>
+                style={[styles.fontChip, { width: fontWidth }, selected && styles.selectedChip]}>
+                <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.fontLabel, fontStyle(font.id)]}>{font.name}</Text>
               </Pressable>;
             })}
           </ScrollView>
         </View>
-      </View>
-      ) : null}
+      </Animated.View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { ...StyleSheet.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' },
-  canvasBackdrop: { ...StyleSheet.absoluteFillObject, zIndex: 1, backgroundColor: 'transparent' },
   topBar: { position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, backgroundColor: '#000000',
     flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 14, paddingBottom: 20 },
   toolbarIcons: { flexDirection: 'row', alignItems: 'center', marginRight: 29 },
@@ -555,9 +562,9 @@ const styles = StyleSheet.create({
   inputAnchor: { position: 'absolute', alignItems: 'center' },
   input: { color: '#FFFFFF', minWidth: 48, minHeight: 34, padding: 0, textAlign: 'center', includeFontPadding: false,
     ...(Platform.OS === 'web' ? ({ caretColor: CARET } as TextStyle) : {}) },
-  sizeSlider: { position: 'absolute', width: TEXT_SLIDER_TOUCH },
+  sizeSlider: { position: 'absolute', right: TEXT_SLIDER_EDGE_MARGIN, width: TEXT_SLIDER_TOUCH },
   sizeTouchArea: { flex: 1 },
-  taperTrack: { position: 'absolute', left: 0, width: TEXT_SLIDER_TOUCH, opacity: 0.42 },
+  taperTrack: { position: 'absolute', left: 0, width: TEXT_SLIDER_TOUCH, opacity: 0.45 },
   taperSlice: { position: 'absolute', backgroundColor: '#FFFFFF' },
   thumb: { position: 'absolute', left: (TEXT_SLIDER_TOUCH - TEXT_SLIDER_THUMB) / 2, width: TEXT_SLIDER_THUMB,
     height: TEXT_SLIDER_THUMB, borderRadius: TEXT_SLIDER_THUMB / 2, backgroundColor: '#FFFFFF',
@@ -568,11 +575,11 @@ const styles = StyleSheet.create({
   trashCircleHot: { backgroundColor: '#FF2D55', transform: [{ scale: 1.12 }] },
   rows: { position: 'absolute', zIndex: 4, left: 0, right: 0 },
   styleRow: { height: TEXT_EDITOR_ROW_HEIGHT, backgroundColor: 'transparent' },
-  row: { alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingRight: 32 },
-  fontChip: { minWidth: 86, height: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 14, borderWidth: 1.5, borderRadius: 10,
-    borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(0,0,0,0.28)' },
-  selectedChip: { borderWidth: 1.5, borderColor: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.45)' },
-  fontLabel: { color: '#FFFFFF', fontSize: 15 },
+  row: { alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+  fontChip: { height: 44, justifyContent: 'center', paddingHorizontal: 4, borderWidth: 1, borderRadius: 10,
+    borderColor: 'rgba(255,255,255,0.28)', backgroundColor: 'rgba(0,0,0,0.28)' },
+  selectedChip: { borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.45)' },
+  fontLabel: { color: '#FFFFFF', fontSize: 14, textAlign: 'center' },
   colorSpacing: { gap: 4 },
   swatchTouch: { width: 38, height: 38, borderRadius: 19, borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
   swatchSelected: { borderColor: '#FFFFFF', transform: [{ scale: 1.12 }] },

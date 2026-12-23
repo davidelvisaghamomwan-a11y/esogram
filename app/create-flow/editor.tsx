@@ -1,3 +1,5 @@
+import { auth } from '@/lib/firebase';
+import { readEditorCheckpoint } from '@/src/screens/TikTokStyleEditor/editorDraft';
 /** Create flow - Editor route (/create-flow/editor). Uses the TikTok-style editor. */
 import { router, Stack, type Href } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -6,6 +8,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
   clearEditorHandoff,
   peekEditorHandoff,
+  handoffFromSharedDraft,
   type EditorHandoff,
 } from '@/src/navigation/createFlow';
 import TikTokStyleEditor from '@/src/screens/TikTokStyleEditor/TikTokStyleEditor';
@@ -33,13 +36,31 @@ export default function CreateFlowEditorRoute() {
     hydrateStore(handoff);
   }
   const initial = handoffRef.current ?? EMPTY_HANDOFF;
-  const [handoff] = useState<EditorHandoff>(initial);
+  const [handoff, setHandoff] = useState<EditorHandoff>(initial);
   const hasMedia = (handoff.assets ?? []).length > 0;
 
-  // A cold start or deep link without picked media never reopens an old draft
-  // or the editor. Saved drafts open only from the Drafts screen.
+  // Recover an interrupted editing session for this account. Explicitly saved
+  // projects still open from Drafts and a new handoff always wins.
   useEffect(() => {
-    if (!hasMedia) router.replace('/home' as Href);
+    if (hasMedia) return;
+    let pending = true;
+    const fallback = () => {
+      if (!pending) return;
+      pending = false;
+      router.replace('/home' as Href);
+    };
+    const deadline = setTimeout(fallback, 1500);
+    void (async () => {
+      await auth?.authStateReady();
+      const uid = auth?.currentUser?.uid;
+      const draft = uid ? await readEditorCheckpoint(uid) : null;
+      if (!pending || auth?.currentUser?.uid !== uid) return;
+      if (!draft) { fallback(); return; }
+      const restored = handoffFromSharedDraft(draft);
+      hydrateStore(restored);
+      setHandoff(restored);
+    })().catch(fallback);
+    return () => { pending = false; clearTimeout(deadline); };
   }, [hasMedia]);
 
   // Cleared when the editor closes.

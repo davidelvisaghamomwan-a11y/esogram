@@ -61,3 +61,14 @@ export function placeMediaFrame(input: {
     height: Math.max(1, height),
   };
 }
+
+
+/** Intersect the fixed media frame with the space above the style pills. */
+export function textSliderLayout(frameTop: number, frameHeight: number, toolbarBottom: number, pillsTop: number) {
+  const visibleTop = Math.max(frameTop, toolbarBottom);
+  const visibleBottom = Math.min(frameTop + frameHeight, pillsTop);
+  const available = Math.max(0, visibleBottom - visibleTop);
+  const usable = Math.max(0, Math.min(visibleBottom, pillsTop - 24) - visibleTop - 28);
+  const height = Math.min(usable, 240, Math.max(150, available * 0.58));
+  return { top: visibleTop - frameTop + 28 + (usable - height) / 2, height };
+}

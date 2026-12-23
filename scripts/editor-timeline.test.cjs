@@ -110,6 +110,7 @@ test('adding and removing slides keeps the surviving photo overlays on their ori
     if (id === '../utils/format') return format;
     if (id === '@react-native-async-storage/async-storage') return {};
     if (id === '@/lib/audius' || id === '../data/editorPresets') return {};
+    if (id === '@/lib/launchCleanup') return { ensureLaunchCleanup: async () => {} };
     throw new Error(id);
   }, mod.exports);
   const store = mod.exports.useEditorStore;
@@ -146,4 +147,16 @@ test('adding and removing slides keeps the surviving photo overlays on their ori
   store.getState().discardClip(0);
   assert.equal(store.getState().createType, 'post');
   assert.deepEqual(store.getState().texts.map(({ start, end }) => ({ start, end })), [{ start: 0, end: 3 }]);
+});
+
+test('forwards the watermark pulse only for the overlay requested by the share exporter', async () => {
+  const editor = load();
+  await editor.renderEditorTimeline({ ...project, audio: null }, [
+    { uri: 'file:///text.png', start: 0, end: 2.5 },
+    { uri: 'file:///watermark.png', start: 0, end: 2.5, pulsePeriodMs: 2400 },
+  ]);
+  assert.deepEqual(editor.nativeCalls[0].overlays, [
+    { imageUri: 'file:///text.png', startMs: 0, endMs: 2500, opacity: 1 },
+    { imageUri: 'file:///watermark.png', startMs: 0, endMs: 2500, opacity: 1, pulsePeriodMs: 2400 },
+  ]);
 });

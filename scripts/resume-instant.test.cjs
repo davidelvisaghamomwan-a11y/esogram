@@ -34,7 +34,7 @@ test('root layout stops background sync on resume and never restarts the splash'
   const layout = read('app/_layout.tsx');
   assert.ok(!layout.includes("if (state === 'background') {\n        void import('@/lib/backgroundContentSync').then(({ syncBackgroundContent }) => syncBackgroundContent())"),
     'going to background no longer starts a foreground JS sync');
-  assert.match(layout, /if \(state !== 'active'\) return;\s*markResumeActive\(\);\s*cancelBackgroundSync\(\);/,
+  assert.match(layout, /inFlightResumeRef\.current = true;[\s\S]*?markResumeActive\(\);\s*cancelBackgroundSync\(\);/,
     'resume cancels running background sync before any refresh');
   assert.match(layout, /requestAnimationFrame\(\(\) => \{\s*frame = requestAnimationFrame\(\(\) => \{[\s\S]*?markResumeFrame\(\);/,
     'first painted frame is measured after resume');
@@ -77,10 +77,10 @@ test('home keeps the loaded feed and scroll while a long pause refreshes silentl
   assert.ok(!/const refreshHomeSections = useCallback\(\(includeAi\) => \{\s*scrollHomeToTop\(\);/.test(home),
     'resume refresh does not jump to the top');
   const state = home.slice(home.indexOf('const subscription = AppState.addEventListener'), home.indexOf('// Android uses the scheduled refresh'));
-  assert.match(state, /resumeRefreshTimer\.current = setTimeout\(\(\) => \{[\s\S]*?AppState\.currentState === 'active'[\s\S]*?refreshHomeOnResume\.current\(\);/,
+  assert.match(state, /resumeRefreshTimer\.current = setTimeout\(\(\) => \{[\s\S]*?InteractionManager\.runAfterInteractions[\s\S]*?AppState\.currentState !== 'active'[\s\S]*?refreshHomeOnResume\.current\(controller\.signal\)/,
     'home refresh waits until the app is active and painted');
   assert.match(state, /\}, RESUME_DEFER_MS\);/);
-  assert.ok(!/if \(homeFocused\.current && feedViewReadyRef\.current\) refreshHomeOnResume\.current\(\);/.test(home),
+  assert.ok(!/if \(homeFocused\.current && feedViewReadyRef\.current\) refreshHomeOnResume\.current\(controller\.signal\)/.test(home),
     'home does not refresh synchronously on the active event');
 });
 
@@ -106,8 +106,8 @@ test('video players resume the active card only and never re-create the player',
 test('the DM socket closes in the background and reconnects after the first frame', () => {
   const realtime = read('lib/dm/realtime.ts');
   const listener = realtime.slice(realtime.indexOf("const appStateSubscription = AppState.addEventListener"), realtime.indexOf('return () => {\n    clearReconnectTimer()'));
-  assert.match(listener, /if \(state === 'background'\) \{[\s\S]*?socket\.disconnect\(\);/);
-  assert.match(listener, /if \(state !== 'active' \|\| socket\.connected\) return;/);
+  assert.match(listener, /if \(state === 'background' \|\| state === 'inactive'\) \{[\s\S]*?socket\.disconnect\(\);/);
+  assert.match(listener, /if \(state !== 'active' \|\| !suspended \|\| socket\.connected\) return;/);
   assert.match(listener, /reconnectTimer = setTimeout\(\(\) => \{[\s\S]*?AppState\.currentState === 'active' && !socket\.connected\) socket\.connect\(\);[\s\S]*?\}, RESUME_DEFER_MS\);/);
   assert.match(realtime, /clearReconnectTimer\(\);\s*appStateSubscription\.remove\(\);/);
 });

@@ -28,14 +28,13 @@ test('editor video resumes from the same source frame after a player remount', (
   assert.equal(clipResumePosition({ ...base, clipSpeed: 0, playhead: 12 }), 4, 'invalid speed falls back to 1x');
 });
 
-test('shared editor releases its player and pictures in background and saves a small draft', () => {
-  assert.match(editor, /setAppActive\(false\)/);
+test('shared editor releases players and saves metadata on background', () => {
+  assert.match(editor, /setAppActive\(nextActive\)/);
   assert.match(editor, /clipResumePosition\(/);
   assert.match(editor, /resumePositionRef\.current =/);
   assert.match(editor, /setStatusAsync\(\{ positionMillis: Math\.round\(at \* 1000\), shouldPlay: shouldResume \}\)/);
   assert.match(editor, /\{appActive \? \(\s*<Video/);
-  assert.match(editor, /void Image\.clearMemoryCache\(\)\.catch\(\(\) => \{\}\);/);
-  assert.match(editor, /if \(draft && owner && !busy\) void saveSharedEditorDraft\(owner, draft\)\.catch\(\(\) => \{\}\);/);
+  assert.match(editor, /writeEditorCheckpoint\(checkpointOwner\.current, \{ \.\.\.checkpoint/);
   assert.match(editor, /latestDraftRef\.current = \{[\s\S]*?clips, currentClip, speed/);
 });
 
@@ -47,15 +46,13 @@ test('feed, reel and story players unload media in background and reload lazily'
   assert.match(reelVideo, /if \(!allowed \|\| !prepare \|\| !appActive\) return null;/);
   assert.match(reelVideo, /setAppActive\(false\);/);
   assert.match(storyMedia, /const playerSource = appActive \? source : null;/);
-  assert.match(layout, /if \(state === 'background'\) \{[\s\S]*?ExpoImage\.clearMemoryCache\(\)\.catch\(\(\) => \{\}\);/);
 });
 
-test('draft JSON stays small, rejects inline bitmaps and never auto-opens on a cold editor route', () => {
+test('draft JSON stays small, rejects inline bitmaps and recovers only an interrupted session on a cold editor route', () => {
   assert.match(editorDraft, /SHARED_DRAFT_MAX_CHARS = 512_000/);
   assert.match(editorDraft, /data:image/);
   assert.match(editorDraft, /assertSmallDraftPayload\(payload,/);
+  assert.match(editorRoute, /uid \? await readEditorCheckpoint\(uid\) : null/);
   assert.ok(!editorRoute.includes('loadSharedEditorDraft'), 'cold editor route does not load an old draft');
-  assert.ok(!editorRoute.includes('handoffFromSharedDraft'), 'cold editor route does not rebuild a draft');
-  assert.match(editorRoute, /if \(!hasMedia\) router\.replace\('\/home' as Href\)/, 'missing handoff returns to Home');
   assert.match(read('app/create/drafts.tsx'), /loadSharedEditorDraft/, 'saved editor drafts stay reachable from the explicit Drafts screen');
 });

@@ -245,11 +245,12 @@ export function reshareArchivedStory(id: string): Promise<{ id: string }> {
 
 /** POST /api/stories — answers the stored story, or null when it failed. */
 export async function createStory(
-  payload: StoryPayload
+  payload: StoryPayload,
+  signal?: AbortSignal
 ): Promise<{ id: string; poll?: { pollId: string } | null; moderation?: { status: string } } | null> {
   try {
     return await apiRequest<{ id: string; poll?: { pollId: string } | null; moderation?: { status: string } }>('/api/stories', {
-      method: 'POST',
+      method: 'POST', signal,
       body: JSON.stringify(payload),
     }, 60000);
   } catch {

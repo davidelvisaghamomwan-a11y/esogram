@@ -1,3 +1,4 @@
+import { AUTO_MUSIC_SCHEMA, pruneAutoMusic, readAutoMusicDismissal, recommendAutoMusic, saveAutoMusicDismissal } from './auto-music.js';
 import { bindAiFollowAdmin } from './ai-admin-follow.js';
 import { queueAiCommentReply } from './ai-comments.js';
 import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from '../../lib/textLimits.js';
@@ -572,6 +573,7 @@ async function initializeSchema(env) {
   ]).catch(() => {});
   await ensureProfileCounters(env);
   await ensureRankingSchema(env);
+  await env.DB.batch(AUTO_MUSIC_SCHEMA.map((sql) => env.DB.prepare(sql)));
   await ensureCommentUnification(env).catch((error) => console.error('comment thread backfill skipped', error));
 }
 
@@ -2218,6 +2220,38 @@ async function musicTrending(request, env) {
   const data = await cachedAudiusCatalogue(env, '/tracks/trending', { limit, genre, offset });
   const tracks = (Array.isArray(data) ? data : []).map(mapAudiusTrack);
   return json({ tracks: await withMusicPostCounts(env, tracks) });
+}
+
+async function autoMusicRecommendations(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => null);
+  if (!body || !['image', 'video'].includes(body.mediaType)) {
+    throw new HttpError(400, 'invalid_music_context', 'Choose an image or video context');
+  }
+  const result = await recommendAutoMusic(env.DB, user.id, body, async () => {
+    const pages = await Promise.allSettled([0, 30].map((offset) =>
+      cachedAudiusCatalogue(env, '/tracks/trending', { limit: 30, offset })));
+    const available = pages.flatMap((page) => page.status === 'fulfilled' && Array.isArray(page.value) ? page.value : []);
+    if (!available.length && pages[0].status === 'rejected') throw pages[0].reason;
+    const tracks = available.filter((track) => track?.id && track.title && track.duration > 0).map((track) => ({
+      ...mapAudiusTrack(track),
+      durationSec: Number(track.duration),
+      title: String(track.title),
+      dominantMood: typeof track.mood === 'string' ? track.mood : undefined,
+      tags: [track.genre, ...(typeof track.tags === 'string' ? track.tags.split(',').slice(0, 8) : [])].filter(Boolean),
+      playCount: Number(track.play_count) || 0,
+    }));
+    return withMusicPostCounts(env, tracks);
+  });
+  return json(result);
+}
+
+async function autoMusicDismissed(request, env) {
+  const user = await requireUser(request, env);
+  const dismissal = readAutoMusicDismissal(await request.json().catch(() => null));
+  if (!dismissal) throw new HttpError(400, 'invalid_music_track', 'Enter a valid audio ID');
+  await saveAutoMusicDismissal(env.DB, user.id, dismissal);
+  return json({ ok: true });
 }
 
 async function musicTrackSearch(request, env) {
@@ -13213,6 +13247,8 @@ const ROUTES = [
   ['POST', /^\/api\/gifts\/buy-coins$/, giftBuyCoins],
   ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['DELETE', /^\/api\/live\/history\/(?<id>[^/]+)$/, deleteLiveHistory],
+  ['POST', /^\/api\/music\/recommendations$/, autoMusicRecommendations],
+  ['POST', /^\/api\/music\/recommendations\/dismiss$/, autoMusicDismissed],
   ['GET', /^\/api\/music\/trending$/, musicTrending],
   ['GET', /^\/api\/music\/tracks\/search$/, musicTrackSearch],
   ['GET', /^\/api\/music\/artists\/search$/, musicArtistSearch],
@@ -13480,6 +13516,7 @@ export default {
     await purgePreCutoffAiHighlights(env).catch(() => {});
     const results = await Promise.allSettled([
       archiveExpiredStories(env),
+      pruneAutoMusic(env.DB),
       publishDueAiCharacterPosts(env),
       runAiCharacterSocialActivity(env, undefined, ADMIN_EMAIL),
       syncConnectedAiCharacters(env, undefined, HttpError),

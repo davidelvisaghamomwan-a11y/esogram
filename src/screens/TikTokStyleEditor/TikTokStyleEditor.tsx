@@ -1,3 +1,4 @@
+import { useIsFocused } from '@react-navigation/native';
 /**
  * TikTok-style media editor. Opened from the Create flow for videos, one photo,
  * or several photos (a carousel). Keeps its timeline in useEditorStore.
@@ -9,11 +10,11 @@
  * Photos and carousels post through publishSinglePhotoPost: each slide is drawn
  * with its filter, text and stickers and captured as one image.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import * as Clipboard from 'expo-clipboard';
 import { generatePostLink, generateReelLink } from '@/utils/deepLink';
 import { DEFAULT_POST_DETAILS, draftAudience, postCaption, type PostDetails, type PostDraftState } from './postDraftState';
-import { ActivityIndicator, Alert, Animated, AppState, Easing, Keyboard, LayoutAnimation, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, UIManager, View, useWindowDimensions, type GestureResponderEvent, type ImageStyle } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, Easing, Image as NativeImage, InteractionManager, Keyboard, FlatList, LayoutAnimation, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, UIManager, View, useWindowDimensions, type GestureResponderEvent, type ImageStyle } from 'react-native';
 import { track } from '@/lib/diagnostics';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { STORY_TEXT_LIMIT, captionIssue, characterCount, limitTextEdit, mentionsIn } from '@/lib/textLimits';
@@ -32,13 +33,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Audio, InterruptionModeAndroid, InterruptionModeIOS, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
 import * as ImagePicker from 'expo-image-picker';
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
 import { buildEditorData, type CaptionItem, type DrawStroke, type MusicChoice } from './editorData';
-import { fetchGlobalTracks, formatTrackTime, MUSIC_UNAVAILABLE, type AudioTrack } from '@/lib/globalMusic';
+import { fetchGlobalTracks, formatTrackTime, type AudioTrack } from '@/lib/globalMusic';
+import { musicSheetDetents, nearestMusicDetent, type MusicDetent } from './musicSheetLayout';
 import { editorMusicStreamUrl } from '@/lib/audioPlayback';
-import { choosePreferenceTrack, chooseTrendingTrack, describeAutoMusicPick, musicCategoryForRegion, type AutoMusicRule } from '@/lib/autoMusic';
+import { loadAutoMusic, rememberAutoMusic, reportAutoMusicDismissal } from '@/lib/autoMusic';
+import { auth } from '@/lib/firebase';
 import { useMusicStore } from '@/store/musicStore';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 import { publishVideoReel } from '@/lib/media/publishReel';
@@ -58,7 +62,7 @@ import {
   VIDEO_SIZE_VALUES,
   VIDEO_SIZE_OPTIONS,
   makeTimelineExportPlan,
-  renderEditorTimeline,
+  renderEditorTimeline, deleteEditorTemp,
   type TimelineOverlay,
   type VideoSize,
 } from '@/lib/media/editorTimeline';
@@ -82,16 +86,17 @@ import {
 } from '@/src/store/editorStore';
 import type { EditorClip, FilterName, MediaAsset, StickerOverlay, TextOverlay } from '@/src/types/create';
 import MediaGalleryPicker from '@/src/components/MediaGalleryPicker';
-import { saveSharedEditorDraft, type SharedEditorDraft } from './editorDraft';
+import { saveSharedEditorDraft, writeEditorCheckpoint, type DraftAutoMusic, type SharedEditorDraft } from './editorDraft';
 import { clipResumePosition, shouldReleaseEditorMedia } from '@/lib/editorResume';
 import { EditorDock, EditorIcon, EDITOR_PINK } from './editorChrome';
+import { editorRailLayout } from './editorRailLayout';
 import { storyAudienceForPost } from './storyAudience';
 import { EditorStickerPicker } from './stickerPicker';
 import { EditorPhotoCrop, type PhotoRatio } from './photoCrop';
 import { TemplateSelector, type EditorSheetMode, type TemplatePreset } from './templateSelector';
 
 import { FisheyeView } from './FisheyeView';
-import { EditorWhiteSheet } from './editorSheets';
+import { ShareEditorSheet } from './ShareEditorSheet';
 import { EditorPostComposer } from './postComposer';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { FILTER_PRESETS, FILTER_SECTIONS, FILTER_TABS, filterLook, type FilterTab } from '@/src/data/editorPresets';
@@ -103,12 +108,13 @@ import {
   type FilterRailSection,
 } from '@/lib/filterRail';
 import { lookFilterStyle } from '@/src/utils/filters';
+import { filterPickerLayout } from '@/lib/filterPickerLayout';
 import EffectOverlay from '@/src/components/reel/EffectOverlay';
 import { REEL_EFFECTS, findReelEffect, type ReelEffectItem } from '@/lib/reelEffects';
 import { editorChromeColors as chrome, useTheme, type ThemeColors } from '@/lib/theme';
 import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
-import { useLanguage } from '@/lib/i18n';
+import { filterPickerStrings, useLanguage } from '@/lib/i18n';
 import { fonts2026 } from '@/src/theme/fonts2026';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
@@ -234,14 +240,12 @@ function TrackTexts({
   playing,
   title,
   meta,
-  error,
   styles,
 }: {
   active: boolean;
   playing?: boolean;
   title: string;
   meta: string;
-  error?: string | null;
   styles: EditorStyles;
 }) {
   return (
@@ -255,9 +259,6 @@ function TrackTexts({
       <Text style={styles.musicMeta} numberOfLines={1}>
         {meta}
       </Text>
-      {error ? (
-        <Text style={styles.musicRowError} numberOfLines={2}>{error}</Text>
-      ) : null}
     </>
   );
 }
@@ -394,6 +395,41 @@ function withAlpha(hex: string, alpha: number): string {
   const b = parseInt(value.slice(4, 6), 16);
   return `rgba(${r},${g},${b},${alpha})`;
 }
+
+const FILTER_PICKER_HIT_SLOP = { top: 8, bottom: 8, left: 6, right: 6 };
+const FILTER_PICKER_PRESETS = new Map(FILTER_PRESETS.map((preset) => [preset.name, {
+  preset,
+  look: filterLookStyle(preset.name, 100),
+  tint: preset.tint === 'transparent' ? undefined : withAlpha(preset.tint, preset.opacity),
+}]));
+
+const FilterPickerCard = memo(function FilterPickerCard({ name, cellKey, selected, uri, width, busy, rtl, label, onSelect, styles }: {
+  name: FilterName; cellKey: string; selected: boolean; uri?: string; width: number; busy: boolean; rtl: boolean;
+  label: string; onSelect: (name: FilterName, cellKey: string) => void; styles: EditorStyles;
+}) {
+  const entry = FILTER_PICKER_PRESETS.get(name);
+  if (!entry) return null;
+  const { preset, look, tint } = entry;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${preset.label}`}
+      accessibilityState={{ selected }} hitSlop={FILTER_PICKER_HIT_SLOP}
+      onPress={() => onSelect(name, cellKey)} disabled={busy} style={[styles.tiktokFilterCell, { width }, rtl && styles.filterRtl]}>
+      <View style={[styles.tiktokFilterThumb, { width, height: width }, selected && styles.tiktokFilterThumbSelected]}>
+        {name === 'Fisheye' && uri ? (
+          <FisheyeView uri={uri} width={width} height={width} style={StyleSheet.absoluteFill} />
+        ) : uri ? (
+          <>
+            <View style={[StyleSheet.absoluteFill, look]}>
+              <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+            </View>
+            {tint ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tint }]} /> : null}
+          </>
+        ) : <Ionicons name="color-filter" size={26} color={SOLID_WHITE} />}
+      </View>
+      <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.tiktokFilterName, selected && styles.tiktokFilterNameSelected]}>{preset.label}</Text>
+    </Pressable>
+  );
+});
 
 /** Overlays that are on screen during a time range (a photo slide or the whole timeline). */
 function overlaysIn<T extends { start: number; end: number }>(items: T[], span: { start: number; end: number }): T[] {
@@ -599,16 +635,16 @@ function StaticFrame({
             <StickerOverlayNode item={item} frameWidth={width} />}
         </OverlayPlacement>
       ))}
-      {watermark ? <EditorWatermark /> : null}
+      {watermark ? <EditorWatermark handle={useProfileStore.getState().me} /> : null}
     </View>
   );
 }
 
-function EditorWatermark() {
+function EditorWatermark({ handle }: { handle?: string }) {
   return (
     <View pointerEvents="none" style={{ position: 'absolute', right: 12, bottom: 16 }}>
       <Text style={{ ...GLASS_LABEL, backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 }}>
-        Esogram
+        {handle ? `Esogram · @${handle}` : 'Esogram'}
       </Text>
     </View>
   );
@@ -625,7 +661,7 @@ function delay(ms: number) {
 
 export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted, backHandler }: TikTokStyleEditorProps) {
   const colors = useTheme();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
   // Android draws edge to edge and Modal windows ignore resize, so the window
   // does not move for the keyboard. Lift the editor by the keyboard height, so
@@ -706,6 +742,28 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   useEffect(() => { playingRef.current = playing; }, [playing]);
   const [appActive, setAppActive] = useState(() => !shouldReleaseEditorMedia(AppState.currentState));
   const appActiveRef = useRef(appActive);
+  const focused = useIsFocused();
+  const mountedRef = useRef(true);
+  const inFlightResumeRef = useRef<ReturnType<typeof InteractionManager.runAfterInteractions> | null>(null);
+  const previewEpoch = useRef(0);
+  const checkpointClosed = useRef(false);
+  const checkpointOwner = useRef(auth?.currentUser?.uid);
+  const previewRequests = useRef(new AbortController());
+  const catalogRequest = useRef<AbortController | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    if (previewRequests.current.signal.aborted) previewRequests.current = new AbortController();
+    return () => {
+      mountedRef.current = false;
+      previewEpoch.current++;
+      previewRequests.current.abort();
+    };
+  }, []);
+  const clearCheckpoint = useCallback(() => {
+    checkpointClosed.current = true;
+    if (checkpointOwner.current) void writeEditorCheckpoint(checkpointOwner.current, null);
+  }, []);
+
   const wasPlayingBeforeBackground = useRef(false);
   const resumeWasPlayingRef = useRef(false);
   const resumePositionRef = useRef<number | null>(null);
@@ -776,20 +834,36 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [shareQuery, setShareQuery] = useState('');
   const [shareSearch, setShareSearch] = useState(false);
   const [shareThreads, setShareThreads] = useState<ThreadRow[] | null>(null);
-  const [threadsFailed, setThreadsFailed] = useState(false);
+  const [sentThreads, setSentThreads] = useState<ReadonlySet<string>>(() => new Set());
+  const [cleanShareFiles, setCleanShareFiles] = useState<string[]>([]);
+  const shareOwner = auth?.currentUser?.uid;
   useEffect(() => {
     if (!shareOpen) return;
-    let active = true;
+    const controller = new AbortController();
+    const key = shareOwner ? `esogram.share-recipients.v1:${shareOwner}` : null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     setShareThreads(null);
-    setThreadsFailed(false);
-    void fetchThreads().then((items) => {
-      if (active) {
-        setThreadsFailed(items === null);
-        setShareThreads(items ?? []);
+    void (async () => {
+      if (key) {
+        try {
+          const value = JSON.parse(await AsyncStorage.getItem(key) ?? 'null');
+          if (!controller.signal.aborted && auth?.currentUser?.uid === shareOwner && Array.isArray(value)) setShareThreads(value);
+        } catch { /* A missing cache is an empty list. */ }
       }
-    });
-    return () => { active = false; };
-  }, [shareOpen]);
+      const refresh = async (retryOnce: boolean) => {
+        if (controller.signal.aborted) return;
+        const rows = await fetchThreads(40, controller.signal);
+        if (controller.signal.aborted || auth?.currentUser?.uid !== shareOwner) return;
+        if (rows) {
+          const recent = rows.filter((row) => row.peer?.username).slice(0, 40);
+          setShareThreads(recent);
+          if (key && auth?.currentUser?.uid === shareOwner) void AsyncStorage.setItem(key, JSON.stringify(recent)).catch(() => {});
+        } else if (retryOnce) retry = setTimeout(() => void refresh(false), 2200);
+      };
+      if (shareOwner) await refresh(true);
+    })();
+    return () => { controller.abort(); clearTimeout(retry); };
+  }, [shareOpen, shareOwner]);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const closeTemplates = useCallback(() => setTemplatesOpen(false), []);
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -818,7 +892,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [soundQuery, setSoundQuery] = useState('');
   const [soundRows, setSoundRows] = useState<AudioTrack[]>([]);
   const [soundLoading, setSoundLoading] = useState(false);
-  const [soundError, setSoundError] = useState<string | null>(null);
   const [music, setMusic] = useState<MusicChoice | null>(() =>
     initialAudio
       ? {
@@ -853,15 +926,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const musicSoundToken = useRef(0);
   const [pickerPlaying, setPickerPlaying] = useState(false);
   const [previewStatus, setPreviewStatus] = useState<'idle' | 'loading' | 'playing' | 'paused' | 'error'>('idle');
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const [previewPositionMs, setPreviewPositionMs] = useState(0);
-  const [previewDurationMs, setPreviewDurationMs] = useState(0);
   const [musicLoadAttempt, setMusicLoadAttempt] = useState(0);
   const committedMusicRef = useRef<MusicChoice | null>(null);
   const soundOpenRef = useRef(false);
   soundOpenRef.current = soundOpen;
-  const lastPreviewProgressAt = useRef(0);
-  const autoMusicStarted = useRef(false);
+  const autoMusicState = useRef<DraftAutoMusic>({
+    evaluated: draft?.autoMusic?.evaluated ?? Boolean(draft),
+    userHasSelectedAudio: Boolean(initialAudio || draft?.autoMusic?.userHasSelectedAudio || (draft?.music && !draft.autoMusic)),
+    userDismissedAutoAudio: draft?.autoMusic?.userDismissedAutoAudio ?? false,
+    autoTrackId: draft?.autoMusic?.autoTrackId,
+  });
+  const autoMusicSuppressed = useRef(false);
+  const autoMusicRequest = useRef<ReturnType<typeof loadAutoMusic> | null>(null);
+  const [musicAlternatives, setMusicAlternatives] = useState<AudioTrack[]>([]);
   const musicWindowRef = useRef({ startMs: 0, durationMs: 15000 });
   const savedIds = useMusicStore((state) => state.savedIds);
   const savedTracks = useMusicStore((state) => state.savedTracks);
@@ -935,6 +1012,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const index = Math.max(0, Math.min(draft.clips.length - 1, draft.currentClip));
       useEditorStore.setState({ clips: draft.clips, texts: draft.texts, stickers: draft.stickers, speed: draft.speed });
       useEditorStore.getState().setCurrentClip(index);
+      if (draft.playhead !== undefined) {
+        useEditorStore.getState().setPlayhead(draft.playhead);
+        const clip = draft.clips[index];
+        if (clip?.type === 'video') resumePositionRef.current = clipResumePosition({ clipStart: clip.start, clipEnd: clip.end,
+          timelineStart: timelineStartOf(draft.clips, index, draft.speed), playhead: draft.playhead, clipSpeed: effectiveClipSpeed(clip, draft.speed) });
+      }
       chosenVideoSize.current = true;
       setHasVideoSizePreference(true);
       setPhotoRatios(draft.photoRatios);
@@ -1132,7 +1215,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       filterTabRowRef.current?.scrollTo({ x, animated: true });
     }
     Animated.timing(filterUnderlineX, {
-      toValue: box.x + box.width / 2 - 13,
+      toValue: box.x,
       duration: 180,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
@@ -1159,7 +1242,29 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const textPhotoBoxHeight = Math.max(1, textScreenHeight - textMediaReserve);
   const textStageHeight = Math.max(160, textScreenHeight - textMediaTop - textMediaReserve);
   const photoBottomAllowance = step === 'post' || textEditing ? 0 : storyFooterHeight || 150;
-  const photoStageHeight = textEditing
+  const filterPickerVisible = panel === 'filters' && step === 'edit' && !drawing && keyboardHeight === 0;
+  const { cardWidth: filterCardWidth, bottomPadding: filterBottomPadding, stageHeight: filterStageHeight } =
+    filterPickerLayout(screenWidth, screenHeight, insetTop, insetBottom);
+  const pickerLabels = filterPickerStrings(language.code);
+  const pickerRtl = language.code === 'ar';
+  const [filterThumb, setFilterThumb] = useState<{ source: string; uri: string } | null>(null);
+  const filterThumbSource = clip?.type === 'photo' ? clip.uri : clip ? thumbnails[clip.uri] : undefined;
+  useEffect(() => {
+    let live = true;
+    if (!filterPickerVisible || !filterThumbSource || filterThumb?.source === filterThumbSource) return () => { live = false; };
+    NativeImage.getSize(filterThumbSource, (width, height) => {
+      const resize = width >= height ? { width: Math.min(240, width) } : { height: Math.min(240, height) };
+      void manipulateAsync(filterThumbSource, [{ resize }], { compress: 0.8, format: SaveFormat.JPEG })
+        .then((result) => { if (live) setFilterThumb({ source: filterThumbSource, uri: result.uri }); })
+        .catch(() => { if (live) setFilterThumb(null); });
+    }, () => { if (live) setFilterThumb(null); });
+    return () => { live = false; };
+  }, [filterPickerVisible, filterThumbSource, filterThumb?.source]);
+  const selectFilterCard = useCallback((name: FilterName, cellKey: string) => {
+    setFilterCell(cellKey);
+    if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name, intensity: filterIntensity } }));
+  }, [clip, filterIntensity]);
+  const photoStageHeight = filterPickerVisible ? filterStageHeight : textEditing
     ? textStageHeight
     : Math.max(160, screenHeight - (soundOpen ? 0 : keyboardLift) - (56 + insetTop) - (photoBottomAllowance + (step === 'post' ? insetBottom : 0)));
   const photoRatioForClip = useCallback(
@@ -1190,20 +1295,33 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const activePhotoTransform = (clip && photoTransforms[clip.id]) || DEFAULT_PHOTO_TRANSFORM;
   // Video canvas: the chosen shape (9:16 by default) fits inside the screen.
   const videoRatioValue = VIDEO_SIZE_VALUES[videoSize] ?? VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE];
-  const musicSheetHeight = soundView === 'volume'
-    ? Math.min(screenHeight, Math.max(Math.round(screenHeight * 0.40), 230 + insetBottom))
-    : Math.round(screenHeight * 0.55);
-  // The picker sheet can be dragged over the unchanged media preview.
-  const minMusicSheetHeight = Math.round(screenHeight * 0.42);
-  const maxMusicSheetHeight = Math.round(screenHeight * 0.82);
-  const [musicSheetDragHeight, setMusicSheetDragHeight] = useState<number | null>(null);
-  const activeMusicSheetHeight = soundOpen && soundView === 'list' && musicSheetDragHeight !== null
-    ? Math.min(maxMusicSheetHeight, Math.max(minMusicSheetHeight, musicSheetDragHeight))
-    : musicSheetHeight;
+  const musicViewport = Math.max(0, screenHeight - (searchOpen ? keyboardLift : 0));
+  const musicFooterInset = Math.max(insetBottom, 12) + 8;
+  const musicDetents = useMemo(() => musicSheetDetents(musicViewport, insetTop), [musicViewport, insetTop]);
+  const [musicDetent, setMusicDetent] = useState<MusicDetent>(draft?.musicDetent ?? 'peek');
+  const musicHeight = useRef(new Animated.Value(musicDetents.peek)).current;
+  const musicScrollOffset = useRef(draft?.musicScrollOffset ?? 0);
+  const pickerScrollToRestore = useRef(draft?.musicScrollOffset ?? 0);
+  const musicListViewport = useRef<FlatList<AudioTrack>>(null);
+  const [musicFooterHeight, setMusicFooterHeight] = useState(0);
+  const volumeSheetHeight = Math.min(screenHeight, Math.max(Math.round(screenHeight * 0.4), 230 + musicFooterInset));
+  useEffect(() => {
+    if (!soundOpen || soundView !== 'list') {
+      musicHeight.setValue(musicDetents[musicDetent]);
+      return;
+    }
+    const spring = Animated.spring(musicHeight, {
+      toValue: musicDetents[musicDetent], stiffness: 280, damping: 32, mass: 1,
+      overshootClamping: true, useNativeDriver: false,
+    });
+    spring.start();
+    return () => spring.stop();
+  }, [musicDetent, musicDetents, musicHeight, soundOpen, soundView]);
   // The editor controls and dock hide under the music sheet.
+  const railLayout = editorRailLayout(screenHeight - keyboardLift, insetTop, insetBottom, storyFooterHeight);
   const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;
   const videoStageInset = storyFooterVisible || soundOpen ? storyFooterHeight : 0;
-  const videoStageHeight = textEditing
+  const videoStageHeight = filterPickerVisible ? filterStageHeight : textEditing
     ? textStageHeight
     : Math.max(1, screenHeight - (soundOpen ? 0 : keyboardLift) - (56 + insetTop) - videoStageInset);
   const fittedVideoFrame = fitMediaFrame({ containerWidth: screenWidth, containerHeight: videoStageHeight, ratio: videoRatioValue });
@@ -1721,14 +1839,21 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // Draws one video overlay off-screen, captures it as a transparent PNG and returns it with its timing.
   const captureOverlay = useCallback(
     async (node: ReactNode, start: number, end: number, width = CAPTURE_WIDTH, height = CAPTURE_HEIGHT): Promise<TimelineOverlay> => {
+      const operation = abortRef.current;
+      const ownsCapture = () => mountedRef.current && abortRef.current === operation && !operation?.signal.aborted;
       setCapture({ node, width, height });
       try {
         await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        if (!ownsCapture()) throw new Error('Cancelled.');
         if (!captureView.current) throw new Error('Could not draw the video layers. Try again.');
         const uri = await captureRef(captureView.current, { format: 'png', result: 'tmpfile', width, height });
+        if (!ownsCapture()) {
+          await deleteEditorTemp(uri);
+          throw new Error('Cancelled.');
+        }
         return { uri, start, end };
       } finally {
-        setCapture(null);
+        if (ownsCapture()) setCapture(null);
       }
     },
     []
@@ -1737,19 +1862,26 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // Draws one photo slide off-screen at the frame size and captures it as an image file.
   const capturePhoto = useCallback(
     async (node: ReactNode, renderWidth: number, renderHeight: number, outWidth: number, outHeight: number): Promise<string> => {
+      const operation = abortRef.current;
+      const ownsCapture = () => mountedRef.current && abortRef.current === operation && !operation?.signal.aborted;
       setPhotoNode({ node, width: renderWidth, height: renderHeight });
-      // Give the picture a moment to decode before the capture reads it.
-      await delay(250);
-      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-      if (!photoCaptureView.current) throw new Error('Could not draw the photo. Try again.');
-      const uri = await captureRef(photoCaptureView.current, {
-        format: 'png',
-        result: 'tmpfile',
-        width: outWidth,
-        height: outHeight,
-      });
-      setPhotoNode(null);
-      return uri;
+      try {
+        // Give the picture a moment to decode before the capture reads it.
+        await delay(250);
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        if (!ownsCapture()) throw new Error('Cancelled.');
+        if (!photoCaptureView.current) throw new Error('Could not draw the photo. Try again.');
+        const uri = await captureRef(photoCaptureView.current, {
+          format: 'png', result: 'tmpfile', width: outWidth, height: outHeight,
+        });
+        if (!ownsCapture()) {
+          await deleteEditorTemp(uri);
+          throw new Error('Cancelled.');
+        }
+        return uri;
+      } finally {
+        if (ownsCapture()) setPhotoNode(null);
+      }
     },
     []
   );
@@ -1957,11 +2089,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           overlays.push({ uri: sheet.uri, start: cursor, end: Math.min(total, cursor + half), fadeOut: true });
         }
       }
-      if (watermark) {
-        overlays.push(await captureOverlay(<EditorWatermark />, 0, total, capW, capH));
+      let rendered;
+      try {
+        if (watermark) {
+          const stamp = await captureOverlay(<EditorWatermark handle={useProfileStore.getState().me} />, 0, total, capW, capH);
+          overlays.push({ ...stamp, pulsePeriodMs: 2400 });
+        }
+        if (controller.signal.aborted) throw new Error('Cancelled.');
+        report(12, 'Rendering timeline');
+        rendered = await renderEditorTimeline(timeline, overlays);
+        if (controller.signal.aborted) {
+          await deleteEditorTemp(rendered.uri);
+          throw new Error('Cancelled.');
+        }
+      } finally {
+        void Promise.all([...new Set(overlays.map((overlay) => overlay.uri))].map(deleteEditorTemp));
       }
-      report(12, 'Rendering timeline');
-      const rendered = await renderEditorTimeline(timeline, overlays);
       media = {
         uri: rendered.uri,
         type: 'video',
@@ -2034,7 +2177,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     for (const file of files) await MediaLibrary.saveToLibraryAsync(file);
   }, []);
 
-  const post = useCallback(async () => {
+  const post = useCallback(async (unlockClean?: (files: string[]) => void) => {
     const publishedCaption = postCaption(postDetails.title, caption);
     if (!picked.length || busy || abortRef.current || captionIssue(publishedCaption)) return;
     if (useEditorStore.getState().clips.length > 10 && useEditorStore.getState().clips.some(({ type }) => type === 'photo')) {
@@ -2053,11 +2196,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const metadata = { title: postDetails.title.trim(), linkUrl: postDetails.linkUrl,
         highQualityUpload: postDetails.moreOptions.highQualityUpload };
       const finishPost = async (id: string | undefined, files: string[], reel: boolean) => {
+        if (controller.signal.aborted || !mountedRef.current) return;
+        if (unlockClean && !id) throw new Error('Publishing must finish before you can download without a watermark.');
         const warnings: string[] = [];
-        if (postDetails.moreOptions.saveToDevice) {
+        if (!unlockClean && postDetails.moreOptions.saveToDevice) {
           try { await saveFilesToDevice(files); } catch { warnings.push('Could not save the media to this device.'); }
         }
-        if (postDetails.shareTo && id) {
+        if (!unlockClean && postDetails.shareTo && id) {
           const url = reel ? generateReelLink(id) : generatePostLink(id);
           try {
             if (postDetails.shareTo === 'copy_link') await Clipboard.setStringAsync(url);
@@ -2070,7 +2215,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           } catch { warnings.push('Could not open the selected sharing option.'); }
         }
         setProgress(null);
-        onPosted();
+        clearCheckpoint();
+        if (mountedRef.current && appActiveRef.current && !controller.signal.aborted) {
+          if (unlockClean) unlockClean(files); else onPosted();
+        }
         if (warnings.length) Alert.alert('Post submitted', warnings.join(' '));
       };
       // An original sound from an audio page is attached by id; the clip keeps
@@ -2106,7 +2254,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         for (let index = 0; index < state.clips.length; index += 1) {
           if (controller.signal.aborted) return;
           setProgress({ value: Math.round((index / state.clips.length) * 10), label: 'Drawing photos' });
-          const { media } = await renderMixedSlide(state, index, controller, (value, label) => setProgress({ value, label }));
+          const { media } = await renderMixedSlide(state, index, controller, (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); });
           frames.push(media);
         }
         if (controller.signal.aborted) return;
@@ -2145,14 +2293,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           editorData,
           publishKey,
           signal: controller.signal,
-          onProgress: (value, label) => setProgress({ value, label }),
+          onProgress: (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); },
         });
         await finishPost(result.serverId, frames.map(({ uri }) => uri), state.createType === 'reel');
         return;
       }
 
       // One shared export pipeline for Post and Download: every size, tool and overlay is baked here.
-      const exported = await exportEditedVideo(state, controller, (value, label) => setProgress({ value, label }));
+      const exported = await exportEditedVideo(state, controller, (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); });
       if (controller.signal.aborted) return;
       const coverUri = cover ? await captureCoverVideo(<CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />) : null;
       const result = await publishVideoReel({
@@ -2176,21 +2324,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         editorData,
         publishKey,
         signal: controller.signal,
-        onProgress: (value, label) => setProgress({ value, label }),
-        onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
+        onProgress: (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); },
+        onPublish: () => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value: 95, label: 'Publishing' }); },
       });
       if (result.moderation?.status === 'blocked') throw new Error('This video can’t be shared.');
       await finishPost(result.row?.id, [exported.uri], true);
     } catch (cause) {
+      if (controller.signal.aborted || !mountedRef.current) return;
       setProgress(null);
-      if (controller.signal.aborted) return;
       setError(cause instanceof Error ? cause.message : 'Could not post this post.');
     } finally {
-      setCapture(null);
-      setPhotoNode(null);
-      abortRef.current = null;
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        if (mountedRef.current) { setCapture(null); setPhotoNode(null); }
+      }
     }
-  }, [postDetails, saveFilesToDevice, renderMixedSlide, audience, privacy, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms]);
+  }, [clearCheckpoint, postDetails, saveFilesToDevice, renderMixedSlide, audience, privacy, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -2228,7 +2377,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, []);
 
   const musicRelease = useRef<Promise<unknown>>(Promise.resolve());
+  const cancelMusicTimeouts = useRef<(() => void) | null>(null);
   const stopMusicSound = useCallback(() => {
+    cancelMusicTimeouts.current?.();
+    cancelMusicTimeouts.current = null;
     musicSoundToken.current += 1;
     const sound = musicSound.current;
     musicSound.current = null;
@@ -2242,24 +2394,29 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     return musicRelease.current;
   }, []);
 
+  const silenceFailedMusic = useCallback((phase: 'load' | 'play' | 'decode' | 'timeout', token: number) => {
+    if (musicSoundToken.current !== token) return;
+    track('editor_music_preview_failed', { phase });
+    void stopMusicSound();
+    setPickerPlaying(false);
+    setPreviewStatus('error');
+  }, [stopMusicSound]);
+
   // The chosen song loads once per track. Play and pause reuse the loaded sound.
   const loopSound = music?.loopToFit === true;
-  const musicSource = editorMusicStreamUrl(music);
+  const musicSource = appActive ? editorMusicStreamUrl(music) : null;
   useEffect(() => {
     if (!musicSource) {
       setPreviewStatus('idle');
-      setPreviewError(null);
-      setPreviewPositionMs(0);
-      setPreviewDurationMs(0);
       return;
     }
     // A load that ends after a close or a track change must not start an old song.
     const token = musicSoundToken.current + 1;
     musicSoundToken.current = token;
     setPreviewStatus('loading');
-    setPreviewError(null);
-    setPreviewPositionMs(0);
-    setPreviewDurationMs(0);
+    const timeout = setTimeout(() => silenceFailedMusic('timeout', token), 8000);
+    let bufferingTimeout: ReturnType<typeof setTimeout> | undefined;
+    cancelMusicTimeouts.current = () => { clearTimeout(timeout); clearTimeout(bufferingTimeout); };
     void (async () => {
       await musicRelease.current;
       if (musicSoundToken.current !== token) return;
@@ -2276,7 +2433,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         });
         const { sound } = await Audio.Sound.createAsync(
           { uri: musicSource },
-          { shouldPlay: false, isLooping: loopSound, progressUpdateIntervalMillis: 50, volume: effectiveMusicVolumeRef.current }
+          { shouldPlay: false, isLooping: loopSound, progressUpdateIntervalMillis: 50, volume: effectiveMusicVolumeRef.current },
+          undefined,
+          false
         );
         if (musicSoundToken.current !== token) {
           await sound.unloadAsync().catch(() => {});
@@ -2288,29 +2447,27 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           if (musicSoundToken.current !== token) return;
           if (!status.isLoaded) {
             if (status.error) {
-              setPickerPlaying(false);
-              setPreviewStatus('error');
-              setPreviewError('Could not play this song. Check your connection and tap Retry.');
+              silenceFailedMusic('decode', token);
             }
             return;
           }
           // UI playing state comes only from the native player, never from the
           // selected row. A silent or failed stream therefore never shows bars.
+          if (status.isPlaying || !status.isBuffering || !musicLiveRef.current) {
+            clearTimeout(bufferingTimeout);
+            bufferingTimeout = undefined;
+          } else if (!bufferingTimeout) {
+            bufferingTimeout = setTimeout(() => {
+              bufferingTimeout = undefined;
+              if (musicLiveRef.current) silenceFailedMusic('timeout', token);
+            }, 8000);
+          }
           if (status.isPlaying) {
             setPreviewStatus('playing');
-            setPreviewError(null);
           } else if (status.isBuffering) {
             setPreviewStatus('loading');
           } else {
             setPreviewStatus((previous) => previous === 'playing' ? 'paused' : previous);
-          }
-          if (soundOpenRef.current) {
-            const now = Date.now();
-            if (now - lastPreviewProgressAt.current >= 100 || !status.isPlaying) {
-              lastPreviewProgressAt.current = now;
-              setPreviewPositionMs(Math.max(0, status.positionMillis ?? 0));
-              if (status.durationMillis) setPreviewDurationMs(status.durationMillis);
-            }
           }
           if (seeking || !musicLiveRef.current) return;
           const { startMs, durationMs } = musicWindowRef.current;
@@ -2338,16 +2495,17 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           setPreviewStatus('paused');
         }
       } catch {
-        if (musicSoundToken.current !== token) return;
-        setPickerPlaying(false);
-        setPreviewStatus('error');
-        setPreviewError('Could not play this song. Check your connection and tap Retry.');
+        silenceFailedMusic('load', token);
+      } finally {
+        clearTimeout(timeout);
       }
     })();
     return () => {
+      clearTimeout(timeout);
+      clearTimeout(bufferingTimeout);
       void stopMusicSound();
     };
-  }, [loopSound, musicLoadAttempt, musicSource, stopMusicSound]);
+  }, [loopSound, musicLoadAttempt, musicSource, silenceFailedMusic, stopMusicSound]);
 
   // Start, pause and restart the loaded song with the editor preview. While the
   // picker is open, row taps decide whether to start, resume or pause; a resume
@@ -2392,13 +2550,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setSearchOpen(false);
     setSoundQuery('');
     setPreviewStatus('idle');
-    setPreviewError(null);
-    setPreviewPositionMs(0);
-    setMusicSheetDragHeight(null);
   }, []);
 
   // The check button / Done keeps the previewed song for the edit and posting.
   const commitSounds = useCallback(() => {
+    if (music && (autoMusicState.current.userHasSelectedAudio || music.id !== autoMusicState.current.autoTrackId)) {
+      autoMusicState.current.userHasSelectedAudio = true;
+      autoMusicState.current.autoTrackId = undefined;
+    }
     committedMusicRef.current = music;
     setPickerPlaying(false);
     setSoundOpen(false);
@@ -2406,13 +2565,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setSearchOpen(false);
     setSoundQuery('');
     setPreviewStatus('idle');
-    setPreviewError(null);
-    setPreviewPositionMs(0);
-    setMusicSheetDragHeight(null);
   }, [music]);
 
   /** Select a track in the picker or attach it as the edit's sound. */
-  const applySound = useCallback((track: AudioTrack, options?: { restart?: boolean }) => {
+  const applySound = useCallback((track: AudioTrack, options?: { restart?: boolean; automaticPreview?: boolean }) => {
+    if (!options?.automaticPreview) autoMusicState.current.userHasSelectedAudio = true;
     const remember = () => {
       const store = useMusicStore.getState();
       useMusicStore.setState({
@@ -2423,15 +2580,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (soundOpen) {
       if (music?.id === track.id) {
         if (previewStatus === 'error') {
-          setPreviewError(null);
           setPreviewStatus('loading');
           setPickerPlaying(true);
           setMusicLoadAttempt((value) => value + 1);
           return;
         }
         if (options?.restart) {
-          setPreviewError(null);
-          setPreviewPositionMs(0);
           setPickerPlaying(true);
           const sound = musicSound.current;
           if (!sound) {
@@ -2440,14 +2594,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             return;
           }
           setPreviewStatus('loading');
+          const token = musicSoundToken.current;
           void sound.setPositionAsync(0)
             .then(() => sound.playAsync())
             .then((result) => { if (result?.isLoaded && result.isPlaying) setPreviewStatus('playing'); })
-            .catch(() => {
-              setPickerPlaying(false);
-              setPreviewStatus('error');
-              setPreviewError('Could not play this song. Check your connection and tap Retry.');
-            });
+            .catch(() => silenceFailedMusic('play', token));
           return;
         }
         if (pickerPlaying) {
@@ -2456,7 +2607,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           void musicSound.current?.pauseAsync().catch(() => {});
           return;
         }
-        setPreviewError(null);
         setPickerPlaying(true);
         const sound = musicSound.current;
         if (!sound) {
@@ -2465,19 +2615,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           return;
         }
         setPreviewStatus('loading');
+        const token = musicSoundToken.current;
         void sound.playAsync()
           .then((result) => { if (result?.isLoaded && result.isPlaying) setPreviewStatus('playing'); })
-          .catch(() => {
-            setPickerPlaying(false);
-            setPreviewStatus('error');
-            setPreviewError('Could not play this song. Check your connection and tap Retry.');
-          });
+          .catch(() => silenceFailedMusic('play', token));
         return;
       }
       if (soundOpen) setPickerPlaying(true);
-      setPreviewError(null);
-      setPreviewPositionMs(0);
-      setPreviewDurationMs(0);
       setPreviewStatus('loading');
       setMusic({
         id: track.id,
@@ -2489,7 +2633,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         loopToFit: true,
         trackDuration: track.durationSec,
       });
-      remember();
+      if (!options?.automaticPreview) remember();
       return;
     }
     if (music?.id === track.id && music.loopToFit) {
@@ -2510,55 +2654,53 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       trackDuration: track.durationSec,
     });
     remember();
-  }, [music?.id, music?.loopToFit, musicSegmentSeconds, pickerPlaying, previewStatus, soundOpen]);
+  }, [music?.id, music?.loopToFit, musicSegmentSeconds, pickerPlaying, previewStatus, silenceFailedMusic, soundOpen]);
 
-  // Automatic first song for a new edit: preference, then country trending, then global trending.
-  // Drafts and audio-page picks keep their own song. Removing the song never triggers it again.
+  // Only the initial editor load requests an automatic soundtrack. Keep picker
+  // autoplay separate from an explicit selection and never race the picker.
   useEffect(() => {
-    if (autoMusicStarted.current) return;
-    autoMusicStarted.current = true;
-    if (draft || initialAudio || music) return;
-    let active = true;
-    void (async () => {
-      const startedAt = Date.now();
-      if (useMusicStore.getState().status === 'idle') void useMusicStore.getState().hydrate();
-      while (useMusicStore.getState().status !== 'ready' && Date.now() - startedAt < 2200) {
-        await new Promise((resolve) => setTimeout(resolve, 150));
-      }
-      if (!active) return;
+    const preference = autoMusicState.current;
+    if (initialAudio || draft?.music || preference.userHasSelectedAudio ||
+        preference.userDismissedAutoAudio || !picked.length) return;
+    const userId = auth?.currentUser?.uid ?? 'anonymous';
+    const signal = previewRequests.current.signal;
+    if (!autoMusicRequest.current) {
+      if (preference.evaluated) return;
+      preference.evaluated = true;
       const library = useMusicStore.getState();
-      const pickTrack = (ids: string[], map: Record<string, AudioTrack>) =>
-        ids.map((id) => map[id] ?? library.tracks.find((track) => track.id === id)).filter((track): track is AudioTrack => Boolean(track));
-      const preference = choosePreferenceTrack(pickTrack(library.recentIds, library.recentTracks), pickTrack(library.savedIds, library.savedTracks));
-      let chosen = preference;
-      if (!chosen) {
-        const locale = getLocales()[0];
-        const category = musicCategoryForRegion(locale?.regionCode, locale?.languageCode);
-        if (category.value) {
-          try {
-            const rows = category.mode === 'search'
-              ? await fetchGlobalTracks(category.value)
-              : await fetchGlobalTracks('', 0, category.value);
-            chosen = chooseTrendingTrack(rows, 'country-trending');
-          } catch {
-            chosen = null;
-          }
-        }
-        if (!chosen) {
-          try {
-            chosen = chooseTrendingTrack(await fetchGlobalTracks(), 'global-trending');
-          } catch {
-            chosen = null;
-          }
-        }
-      }
-      // The picker owns selection while it is open; an auto pick must never
-      // replace the first row the user is previewing.
-      if (!active || !chosen || soundOpenRef.current) return;
-      const rule: AutoMusicRule = chosen.rule;
-      track('editor_auto_music', { rule, trackId: chosen.track.id, reason: describeAutoMusicPick(chosen) });
-      applySound(chosen.track);
-    })();
+      const preferred = [...Object.values(library.savedTracks), ...Object.values(library.recentTracks)];
+      const timeline = useEditorStore.getState();
+      autoMusicRequest.current = loadAutoMusic({
+        userId,
+        mediaType: timeline.clips.some((item) => item.type === 'video') ? 'video' : 'image',
+        durationSec: timelineDuration(timeline.clips, timeline.speed) || musicSegmentSeconds,
+        dominantMood: picked.find((item) => item.dominantMood)?.dominantMood,
+        tags: picked.flatMap((item) => item.tags ?? []).slice(0, 8),
+        locale: getLocales()[0]?.languageTag ?? '',
+        affinityAudioIds: [...library.savedIds, ...library.recentIds].slice(0, 20),
+        affinityArtists: preferred.map((item) => item.artist).slice(0, 10),
+      }, [...preferred, ...library.tracks], signal);
+    }
+    let active = true;
+    void autoMusicRequest.current.then(({ primaryTrack, alternatives, reasonTag, confidence }) => {
+      if (!active || !appActiveRef.current || signal.aborted || (auth?.currentUser?.uid ?? 'anonymous') !== userId) return;
+      setMusicAlternatives(alternatives);
+      if (!primaryTrack || autoMusicSuppressed.current || soundOpenRef.current ||
+          preference.userHasSelectedAudio || preference.userDismissedAutoAudio) return;
+      preference.autoTrackId = primaryTrack.id;
+      setMusic({
+        id: primaryTrack.id,
+        title: primaryTrack.title,
+        artist: primaryTrack.artist,
+        previewUrl: primaryTrack.previewUrl,
+        startTime: 0,
+        duration: musicWindowRef.current.durationMs / 1000,
+        loopToFit: true,
+        trackDuration: primaryTrack.durationSec,
+      });
+      rememberAutoMusic(userId, primaryTrack);
+      track('editor_auto_music', { trackId: primaryTrack.id, reasonTag, confidence });
+    }).catch(() => {});
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2576,6 +2718,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, [musicSegmentSeconds]);
 
   const removeSound = useCallback(() => {
+    const preference = autoMusicState.current;
+    autoMusicSuppressed.current = true;
+    if (music && preference.autoTrackId === music.id) {
+      preference.userDismissedAutoAudio = true;
+      preference.autoTrackId = undefined;
+      reportAutoMusicDismissal(auth?.currentUser?.uid ?? 'anonymous', music);
+      track('auto_music_dismissed', { trackId: music.id });
+    }
     committedMusicRef.current = null;
     void stopMusicSound();
     setPickerPlaying(false);
@@ -2587,10 +2737,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setSearchOpen(false);
     setSoundQuery('');
     setPreviewStatus('idle');
-    setPreviewError(null);
-    setPreviewPositionMs(0);
-    setMusicSheetDragHeight(null);
-  }, [stopMusicSound]);
+  }, [music, stopMusicSound]);
 
   const toggleMusicMuted = useCallback(() => {
     lightHaptic();
@@ -2605,47 +2752,98 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setMusicMuted(level <= 0);
   }, []);
 
-  // Drag the sheet up or down. Its height changes live, so the preview above
-  // scales with the sheet and never disappears. Pulling it below the compact
-  // height closes the picker.
-  const sheetHeightRef = useRef(activeMusicSheetHeight);
-  sheetHeightRef.current = activeMusicSheetHeight;
-  const sheetDragStartHeight = useRef(activeMusicSheetHeight);
-  const musicSheetPan = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_event, gesture) =>
-          Math.abs(gesture.dy) > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
-        onMoveShouldSetPanResponderCapture: (_event, gesture) =>
-          Math.abs(gesture.dy) > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+  const sheetDragStartHeight = useRef(0);
+  const ignoreMusicHeaderClick = useRef(false);
+  const removeMusicPointerListeners = useRef<(() => void) | null>(null);
+  useEffect(() => () => removeMusicPointerListeners.current?.(), [soundOpen, soundView]);
+  const toggleMusicDetent = () => {
+    if (ignoreMusicHeaderClick.current) return;
+    setMusicDetent((previous) => previous === 'peek' ? 'expanded' : 'peek');
+  };
+  const musicHeaderRef = useRef<View>(null);
+  const musicListRef = useRef<View>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !soundOpen || soundView !== 'list') return;
+    const onPointerDown = (nativeEvent: PointerEvent) => {
+        const target = nativeEvent.target as Node | null;
+        const fromList = (musicListRef.current as unknown as HTMLElement | null)?.contains(target);
+        if (!fromList && !(musicHeaderRef.current as unknown as HTMLElement | null)?.contains(target)) return;
+        if (nativeEvent.pointerType !== 'mouse' || searchOpen ||
+            (fromList && (musicDetent !== 'expanded' || musicScrollOffset.current > 0))) return;
+        removeMusicPointerListeners.current?.();
+        ignoreMusicHeaderClick.current = false;
+        const start = nativeEvent.clientY;
+        const startX = nativeEvent.clientX;
+        const pointerId = nativeEvent.pointerId;
+        let dragging = false;
+        const move = (event: PointerEvent) => {
+          if (event.pointerId !== pointerId) return;
+          const dy = event.clientY - start;
+          if (!dragging) {
+            if (Math.abs(dy) <= 8 || Math.abs(dy) <= Math.abs(event.clientX - startX) || (fromList && dy < 0)) return;
+            dragging = true;
+            ignoreMusicHeaderClick.current = true;
+            musicHeight.stopAnimation();
+          }
+          event.preventDefault();
+          musicHeight.setValue(clampNumber(musicDetents[musicDetent] - dy, musicDetents.peek, musicDetents.expanded));
+        };
+        const end = (event: PointerEvent) => {
+          if (event.pointerId !== pointerId) return;
+          cleanup();
+          if (!dragging) return;
+          const next = event.type === 'pointercancel' ? musicDetent
+            : nearestMusicDetent(musicDetents[musicDetent] - (event.clientY - start), 0, musicDetents);
+          if (next !== musicDetent) setMusicDetent(next);
+          else Animated.spring(musicHeight, { toValue: musicDetents[next], stiffness: 280, damping: 32,
+            mass: 1, overshootClamping: true, useNativeDriver: false }).start();
+          setTimeout(() => { ignoreMusicHeaderClick.current = false; }, 0);
+        };
+        function cleanup() {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', end);
+          window.removeEventListener('pointercancel', end);
+          removeMusicPointerListeners.current = null;
+        }
+        removeMusicPointerListeners.current = cleanup;
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', end);
+        window.addEventListener('pointercancel', end);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      removeMusicPointerListeners.current?.();
+    };
+  }, [musicDetent, musicDetents, musicHeight, searchOpen, soundOpen, soundView]);
+  const [musicSheetPan, musicListPan] = useMemo(() => {
+    const makePan = (fromList: boolean) => {
+      const canDrag = (_event: GestureResponderEvent, gesture: { dy: number; dx: number }) =>
+        !searchOpen && Math.abs(gesture.dy) > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx) &&
+        (!fromList || (musicDetent === 'expanded' && musicScrollOffset.current <= 0 && gesture.dy > 0));
+      const settle = (next: MusicDetent) => {
+        setMusicDetent(next);
+        if (next === musicDetent) {
+          Animated.spring(musicHeight, { toValue: musicDetents[next], stiffness: 280, damping: 32,
+            mass: 1, overshootClamping: true, useNativeDriver: false }).start();
+        }
+      };
+      return PanResponder.create({
+        onMoveShouldSetPanResponderCapture: canDrag,
         onPanResponderGrant: () => {
-          sheetDragStartHeight.current = sheetHeightRef.current;
+          sheetDragStartHeight.current = musicDetents[musicDetent];
+          musicHeight.stopAnimation((height) => { sheetDragStartHeight.current = height; });
         },
         onPanResponderMove: (_event, gesture) => {
-          const next = clampNumber(
-            sheetDragStartHeight.current - gesture.dy,
-            minMusicSheetHeight,
-            maxMusicSheetHeight
-          );
-          setMusicSheetDragHeight(next);
+          musicHeight.setValue(clampNumber(sheetDragStartHeight.current - gesture.dy, musicDetents.peek, musicDetents.expanded));
         },
-        onPanResponderRelease: (_event, gesture) => {
-          const dragged = sheetDragStartHeight.current - gesture.dy;
-          const compact = clampNumber(dragged, minMusicSheetHeight, maxMusicSheetHeight);
-          if (gesture.dy > 90 && compact <= minMusicSheetHeight + 12) {
-            setMusicSheetDragHeight(null);
-            closeSounds();
-            return;
-          }
-          setMusicSheetDragHeight(compact);
-        },
-        onPanResponderTerminate: () => {
-          setMusicSheetDragHeight(clampNumber(sheetHeightRef.current, minMusicSheetHeight, maxMusicSheetHeight));
-        },
-      }),
-    [closeSounds, maxMusicSheetHeight, minMusicSheetHeight]
-  );
+        onPanResponderRelease: (_event, gesture) =>
+          settle(nearestMusicDetent(sheetDragStartHeight.current - gesture.dy, gesture.vy, musicDetents)),
+        onPanResponderTerminate: () => settle(musicDetent),
+      });
+    };
+    return [makePan(false), makePan(true)];
+  }, [musicDetent, musicDetents, musicHeight, searchOpen]);
 
   const favoriteTracks = useMemo(
     () =>
@@ -2679,7 +2877,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (!searchOpen && (soundTab === 'favorites' || soundTab === 'recent')) {
       setSoundRows([]);
       setSoundLoading(false);
-      setSoundError(null);
       return;
     }
     let active = true;
@@ -2687,23 +2884,23 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (searchOpen && !query) {
       setSoundRows([]);
       setSoundLoading(false);
-      setSoundError(null);
       return;
     }
+    const controller = new AbortController();
+    catalogRequest.current = controller;
     setSoundLoading(true);
-    setSoundError(null);
     setSoundRows([]);
     const timer = setTimeout(() => {
       const load = async () => {
-        if (searchOpen) return fetchGlobalTracks(query);
-        const trending = await fetchGlobalTracks();
+        if (searchOpen) return fetchGlobalTracks(query, 0, undefined, controller.signal);
+        const trending = await fetchGlobalTracks(undefined, 0, undefined, controller.signal);
         if (soundTab === 'hot') return trending;
         const artists = Array.from(
           new Set([...recentTracksRef.current, ...favoriteTracksRef.current].map((track) => track.artist).filter(Boolean))
         ).slice(0, 2);
         if (!artists.length) return trending;
         const related = await Promise.all(
-          artists.map((artist) => fetchGlobalTracks(artist).catch(() => [] as AudioTrack[]))
+          artists.map((artist) => fetchGlobalTracks(artist, 0, undefined, controller.signal).catch(() => [] as AudioTrack[]))
         );
         const seen = new Set<string>();
         const merged: AudioTrack[] = [];
@@ -2716,10 +2913,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       };
       load()
         .then((rows) => {
-          if (active) setSoundRows(rows);
+          if (active && appActiveRef.current) setSoundRows(rows);
         })
         .catch(() => {
-          if (active) setSoundError(MUSIC_UNAVAILABLE);
+          if (!active || !appActiveRef.current || controller.signal.aborted) return;
+          track('editor_music_catalog_failed', { tab: soundTab, search: searchOpen });
+          if (!searchOpen) setSoundRows(useMusicStore.getState().tracks);
         })
         .finally(() => {
           if (active) setSoundLoading(false);
@@ -2727,6 +2926,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     }, 250);
     return () => {
       active = false;
+      controller.abort();
+      if (catalogRequest.current === controller) catalogRequest.current = null;
       clearTimeout(timer);
     };
   }, [searchOpen, soundOpen, soundQuery, soundTab, soundView]);
@@ -2736,13 +2937,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (soundTab === 'favorites') return favoriteTracks;
     if (soundTab === 'recent') return recentTracks;
     if (soundTab === 'hot') return [...soundRows].sort((left, right) => (right.postsCount ?? 0) - (left.postsCount ?? 0));
-    return soundRows;
-  }, [favoriteTracks, recentTracks, searchOpen, soundQuery, soundRows, soundTab]);
+    return [...new Map([...musicAlternatives, ...soundRows].map((row) => [row.id, row])).values()];
+  }, [favoriteTracks, musicAlternatives, recentTracks, searchOpen, soundQuery, soundRows, soundTab]);
 
   // Each open, tab or search context previews row 0 exactly once. Later row
   // refreshes (recent/saved updates, re-renders) never re-run this block, so
   // the selected song only changes when the user taps another row.
   const pickerAutoKey = `${soundOpen ? 1 : 0}|${soundView}|${soundTab}|${searchOpen ? 1 : 0}|${searchOpen ? soundQuery.trim().toLowerCase() : ''}`;
+  useEffect(() => { musicScrollOffset.current = 0; }, [pickerAutoKey]);
   const autoPreviewKeyRef = useRef('');
   useEffect(() => {
     if (!soundOpen || soundView !== 'list') {
@@ -2756,12 +2958,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       autoPreviewKeyRef.current = pickerAutoKey;
       setPickerPlaying(false);
       setPreviewStatus('idle');
-      setPreviewError(null);
       void musicSound.current?.pauseAsync().catch(() => {});
       return;
     }
     autoPreviewKeyRef.current = pickerAutoKey;
-    applySound(first, { restart: true });
+    applySound(first, { restart: true, automaticPreview: true });
     // applySound changes identity as playback state changes; the key guard above
     // is what makes this effect run once per open/tab/search context.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2838,92 +3039,119 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   useEffect(() => () => void stopVoicePlayback(), [stopVoicePlayback]);
 
-  // Background: release the video player, drop decoded bitmaps and save the
-  // small JSON draft so Android can reclaim memory without killing the state.
-  // Return: mount a fresh player and restore the frame and play state lazily.
-  useEffect(() => {
-    if (Platform.OS === 'web') return;
-    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
-    const subscription = AppState.addEventListener('change', (next) => {
-      if (next === 'active') {
-        appActiveRef.current = true;
-        setAppActive(true);
-        track('editor_foreground', { resume: wasPlayingBeforeBackground.current });
-        const state = useEditorStore.getState();
-        const activeClip = state.clips[state.currentClip];
-        const shouldResume = wasPlayingBeforeBackground.current;
-        if (activeClip?.type === 'video') {
-          // The fresh player's onLoad seeks to resumePositionRef and starts only
-          // when the user was watching; never call play on a released player.
-          wasPlayingBeforeBackground.current = false;
-          return;
-        }
-        if (shouldResume || (soundOpenRef.current && musicLiveRef.current)) {
-          if (resumeTimer) clearTimeout(resumeTimer);
-          resumeTimer = setTimeout(() => {
-            resumeTimer = null;
-            if (AppState.currentState !== 'active') return;
-            if (shouldResume) setPlaying(true);
-            if (musicLiveRef.current) void musicSound.current?.playAsync().catch(() => {});
-          }, 300);
-        }
-        wasPlayingBeforeBackground.current = false;
-        resumeWasPlayingRef.current = false;
-        resumePositionRef.current = null;
-        return;
-      }
-      if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
-      // Inactive precedes background on iOS; capture the user's pause state once.
-      if (!appActiveRef.current) return;
-      appActiveRef.current = false;
-      setAppActive(false);
-      wasPlayingBeforeBackground.current = playingRef.current;
-      const shouldResume = wasPlayingBeforeBackground.current;
-      resumeWasPlayingRef.current = shouldResume;
+  // Release resources once per inactive transition; render the UI before deferred work.
+  const lifecycleRef = useRef<(active: boolean) => void>(() => {});
+  lifecycleRef.current = (nextActive) => {
+    if (appActiveRef.current === nextActive) return;
+    appActiveRef.current = nextActive;
+    setAppActive(nextActive);
+    if (nextActive) {
+      previewRequests.current = new AbortController();
       const state = useEditorStore.getState();
-      const activeClip = state.clips[state.currentClip];
-      resumePositionRef.current = activeClip?.type === 'video'
-        ? clipResumePosition({
-            clipStart: activeClip.start,
-            clipEnd: activeClip.end,
-            timelineStart: timelineStartOf(state.clips, state.currentClip, state.speed),
-            playhead: state.playhead,
-            clipSpeed: effectiveClipSpeed(activeClip, state.speed),
-          })
-        : null;
-      setPlaying(false);
-      void videoRef.current?.pauseAsync().catch(() => {});
-      void musicSound.current?.pauseAsync().catch(() => {});
-      void stopVoicePlayback();
-      const draft = latestDraftRef.current;
-      const owner = useProfileStore.getState().me;
-      if (draft && owner && !busy) void saveSharedEditorDraft(owner, draft).catch(() => {});
-      void Image.clearMemoryCache().catch(() => {});
-      track('editor_background');
-    });
-    return () => {
-      subscription.remove();
-      if (resumeTimer) clearTimeout(resumeTimer);
-    };
-  }, [busy, stopVoicePlayback]);
+      if (state.clips[state.currentClip]?.type !== 'video') setPlaying(wasPlayingBeforeBackground.current);
+      if (!inFlightResumeRef.current) {
+        inFlightResumeRef.current = InteractionManager.runAfterInteractions(() => {
+          inFlightResumeRef.current = null;
+          if (mountedRef.current && appActiveRef.current) track('editor_foreground');
+        });
+      }
+      return;
+    }
+    previewEpoch.current++;
+    inFlightResumeRef.current?.cancel();
+    inFlightResumeRef.current = null;
+    previewRequests.current.abort();
+    catalogRequest.current?.abort();
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (filterTabLockTimer.current) clearTimeout(filterTabLockTimer.current);
+    filterTabLockTimer.current = null;
+    filterTabLock.current = false;
+    removeMusicPointerListeners.current?.();
+    musicHeight.stopAnimation();
+    musicHeight.setValue(musicDetents[musicDetent]);
+    Keyboard.dismiss();
+
+    const checkpoint = latestDraftRef.current;
+    if (!checkpointClosed.current && checkpoint && checkpointOwner.current) {
+      const musicToRestore = soundOpenRef.current ? committedMusicRef.current : checkpoint.music;
+      void writeEditorCheckpoint(checkpointOwner.current, { ...checkpoint, music: musicToRestore,
+        musicScrollOffset: musicScrollOffset.current, playhead: useEditorStore.getState().playhead });
+    }
+    wasPlayingBeforeBackground.current = playingRef.current;
+    resumeWasPlayingRef.current = playingRef.current;
+    const state = useEditorStore.getState();
+    const clip = state.clips[state.currentClip];
+    resumePositionRef.current = clip?.type === 'video' ? clipResumePosition({
+      clipStart: clip.start, clipEnd: clip.end,
+      timelineStart: timelineStartOf(state.clips, state.currentClip, state.speed),
+      playhead: state.playhead, clipSpeed: effectiveClipSpeed(clip, state.speed),
+    }) : null;
+    setPlaying(false);
+    setProgress(null);
+    setCapture(null);
+    setPhotoNode(null);
+    void videoRef.current?.pauseAsync().catch(() => {});
+    void stopMusicSound();
+    void stopVoicePlayback();
+    if (voiceRecordingRef.current) void stopVoice();
+    if (soundOpenRef.current) {
+      pickerScrollToRestore.current = musicScrollOffset.current;
+      closeSounds();
+    }
+    setSettingsOpen(false);
+    setShareOpen(false);
+    setSearchOpen(false);
+    setGalleryOpen(false);
+    setPhotoCropOpen(false);
+    setMoreOpen(false);
+    setVideoTool(null);
+    setTemplatesOpen(false);
+    setVideoSizeOpen(false);
+    setCoverOpen(false);
+    setCaptionsOpen(false);
+    setVoiceOpen(false);
+    setPostPreview(false);
+    setPanel(null);
+    setConfirmation(null);
+    setDrawing(false);
+    setDragging(false);
+    setOverlayGesture(false);
+    setPhotoPinching(false);
+    setLongPressOverlay(null);
+    setEditingTextId(null);
+    setSelection(null);
+  };
+  useEffect(() => {
+    const sync = (state: string | null) => lifecycleRef.current(focused && (state === 'active' || state == null));
+    sync(AppState.currentState);
+    const subscription = AppState.addEventListener('change', sync);
+    return () => subscription.remove();
+  }, [focused]);
+  useEffect(() => () => inFlightResumeRef.current?.cancel(), []);
 
   const togglePlayVoice = useCallback(async () => {
     if (voicePlaying) {
       await stopVoicePlayback();
       return;
     }
-    if (!voiceUri) return;
+    if (!voiceUri || !appActiveRef.current) return;
+    const epoch = previewEpoch.current;
     setVoiceError(null);
     try {
       await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
       const { sound } = await Audio.Sound.createAsync({ uri: voiceUri }, { shouldPlay: true, volume: voiceVolume });
+      if (!mountedRef.current || !appActiveRef.current || epoch !== previewEpoch.current) {
+        await sound.unloadAsync().catch(() => {});
+        return;
+      }
       voicePlayer.current = sound;
       setVoicePlaying(true);
       sound.setOnPlaybackStatusUpdate((status) => {
         if (status.isLoaded && status.didJustFinish) void stopVoicePlayback();
       });
     } catch {
-      setVoiceError('Could not play the recording.');
+      if (mountedRef.current && appActiveRef.current && epoch === previewEpoch.current) setVoiceError('Could not play the recording.');
     }
   }, [stopVoicePlayback, voicePlaying, voiceUri, voiceVolume]);
 
@@ -3054,29 +3282,49 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   // Download the edited photo(s) or video with all edits and the chosen music.
   const downloadEdited = useCallback(async (options: { watermark?: boolean; threadId?: string } = {}) => {
-    if (!picked.length || busy) return;
+    if (!picked.length || busy || abortRef.current || !appActiveRef.current) return false;
     track('save_tapped', { action: 'download', watermark: Boolean(options.watermark), send: Boolean(options.threadId) });
     setError(null);
     setNotice(null);
     const controller = new AbortController();
-    abortRef.current?.abort();
     abortRef.current = controller;
     setProgress({ value: 0, label: 'Exporting' });
     setPhotoNode(null);
     setCapture(null);
+    const shareTemp = new Set<string>();
+    let attachmentIndex = 0;
+    const animatedStill = async (uri: string, width: number, height: number, durationMs = 3000) => {
+      shareTemp.add(uri);
+      const stamp = await captureOverlay(<EditorWatermark handle={useProfileStore.getState().me} />, 0, durationMs / 1000, width, height);
+      shareTemp.add(stamp.uri);
+      if (controller.signal.aborted || !mountedRef.current) throw new Error('Cancelled.');
+      const result = await AudioMixer.exportTimeline({
+        segments: [{ sourceUri: uri, startMs: 0, endMs: durationMs, still: true }],
+        overlays: [{ imageUri: stamp.uri, startMs: 0, endMs: durationMs, pulsePeriodMs: 2400 }],
+        speed: 1, maxFrameRate: 30, width: width - width % 2, height: height - height % 2, cameraVolume: 0,
+      });
+      shareTemp.add(result.uri);
+      if (controller.signal.aborted || !mountedRef.current) throw new Error('Cancelled.');
+      return result.uri;
+    };
     const saveOrSend = async (files: string[], kind: 'photo' | 'video', durationMs?: number) => {
+      if (controller.signal.aborted || !mountedRef.current) throw new Error('Cancelled.');
+      if (options.watermark) for (const uri of files) shareTemp.add(uri);
       if (!options.threadId) {
         await saveFilesToDevice(files);
+        if (controller.signal.aborted || !mountedRef.current) throw new Error('Cancelled.');
         return;
       }
       setProgress({ value: 90, label: 'Sending edited media' });
       let sent = 0;
       for (const uri of files) {
-        if (controller.signal.aborted) throw new Error('Cancelled.');
+        if (controller.signal.aborted || !mountedRef.current) throw new Error('Cancelled.');
         const file = kind === 'video' ? { name: 'esogram.mp4', mime: 'video/mp4' } : { name: 'esogram.jpg', mime: 'image/jpeg' };
         try {
           const uploaded = await uploadMessageFile(uri, file.name, file.mime, { signal: controller.signal });
-          const message = await postThreadMedia(options.threadId, uploaded.key, kind, durationMs);
+          const message = await postThreadMedia(options.threadId, uploaded.key, kind, durationMs, undefined,
+            `${publishKey}-share-${attachmentIndex++}`, controller.signal);
+          if (controller.signal.aborted || !mountedRef.current) throw new Error('Cancelled.');
           if (!message) throw new Error('The conversation did not accept this attachment.');
           sent += 1;
         } catch (error) {
@@ -3093,10 +3341,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         for (let index = 0; index < state.clips.length; index += 1) {
           if (controller.signal.aborted) return;
           const { media, span } = await renderMixedSlide(state, index, controller,
-            (value, label) => setProgress({ value, label }), options.watermark);
+            (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); }, options.watermark && (Platform.OS !== 'android' || state.clips[index].type === 'video'));
+          if (options.watermark && media.uri !== state.clips[index].uri) shareTemp.add(media.uri);
           let output = media.uri;
           let kind: 'photo' | 'video' = media.type === 'image' ? 'photo' : 'video';
           const durationMs = Math.max(1, Math.round((span.end - span.start) * 1000));
+          if (options.watermark && kind === 'photo' && Platform.OS === 'android') {
+            output = await animatedStill(output, media.width || 1080, media.height || 1920, Math.max(1000, durationMs));
+            kind = 'video';
+          }
           if (music && !music.isOriginal && !musicMuted && musicVolume > 0) {
             const startMs = Math.max(0, Math.round(music.startTime * 1000));
             const remaining = music.trackDuration == null ? durationMs : Math.max(0, music.trackDuration * 1000 - startMs);
@@ -3109,13 +3362,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               videoVolume: kind === 'photo' ? 0 : videoVolume, musicVolume,
             });
             output = mixed.uri;
+            if (options.watermark) shareTemp.add(output);
             kind = 'video';
           }
           await saveOrSend([output], kind, durationMs);
         }
         setProgress(null);
         setNotice(options.threadId ? 'Sent in Messages.' : 'Edited media saved to your gallery.');
-        return;
+        return !controller.signal.aborted;
       }
       const files: string[] = [];
       if (allPhotos) {
@@ -3146,40 +3400,41 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             state,
             exportWidth,
             exportHeight,
-            options.watermark
+            options.watermark && Platform.OS !== 'android'
           );
-          let output = uri;
-          if (music && !music.isOriginal && !musicMuted && musicVolume > 0 && Platform.OS === 'android') {
-            const window = music.loopToFit ? { startTime: 0, duration: PHOTO_MUSIC_MAX_SECONDS } : photoMusicSelection(music.trackDuration, music.startTime);
-            const startMs = Math.round(window.startTime * 1000);
-            const musicDurationMs = Math.min(PHOTO_MUSIC_EXPORT_MS, Math.round(window.duration * 1000));
-            if (musicDurationMs > 0) {
-              setProgress({ value: 72, label: 'Adding music' });
-              const mixed = await mixVideoAudio(uri, music.id, {
-                sourceIsPhoto: true,
-                videoDurationMs: musicDurationMs,
-                musicStartMs: startMs,
-                musicDurationMs,
-                loopMusic: music.loopToFit,
-                videoVolume: 0,
-                musicVolume: musicMuted ? 0 : musicVolume,
-              });
-              output = mixed.uri;
-            }
+          const musicWindow = music && !music.isOriginal && !musicMuted && musicVolume > 0 && Platform.OS === 'android'
+            ? (music.loopToFit ? { startTime: 0, duration: PHOTO_MUSIC_MAX_SECONDS } : photoMusicSelection(music.trackDuration, music.startTime)) : null;
+          const musicDurationMs = musicWindow ? Math.min(PHOTO_MUSIC_EXPORT_MS, Math.round(musicWindow.duration * 1000)) : 0;
+          let output = options.watermark && Platform.OS === 'android'
+            ? await animatedStill(uri, exportWidth, exportHeight, musicDurationMs || undefined) : uri;
+          if (music && musicWindow && musicDurationMs > 0) {
+            setProgress({ value: 72, label: 'Adding music' });
+            const mixed = await mixVideoAudio(output, music.id, {
+              sourceIsPhoto: !options.watermark,
+              videoDurationMs: musicDurationMs,
+              musicStartMs: Math.round(musicWindow.startTime * 1000),
+              musicDurationMs,
+              loopMusic: music.loopToFit,
+              videoVolume: 0,
+              musicVolume: musicMuted ? 0 : musicVolume,
+            });
+            output = mixed.uri;
+            if (options.watermark) shareTemp.add(output);
           }
           files.push(output);
         }
         if (controller.signal.aborted) return;
         setProgress({ value: 88, label: 'Saving download' });
-        await saveOrSend(files, music && !music.isOriginal && !musicMuted && musicVolume > 0 && Platform.OS === 'android' ? 'video' : 'photo');
+        await saveOrSend(files, (options.watermark || (music && !music.isOriginal && !musicMuted && musicVolume > 0)) && Platform.OS === 'android' ? 'video' : 'photo');
         setProgress(null);
         const note = music && Platform.OS !== 'android' ? ' Music is attached to the post, not the photo file.' : '';
-        if (options.threadId) { setNotice('Sent in Messages.'); return; }
+        if (options.threadId) { setNotice('Sent in Messages.'); return !controller.signal.aborted; }
         setNotice(allPhotos ? `${files.length === 1 ? 'Photo' : `${files.length} photos`} saved to your gallery.${note}` : 'Edited video saved to your gallery.');
         return;
       }
       setProgress({ value: 0, label: 'Exporting video' });
-      const exported = await exportEditedVideo(state, controller, (value, label) => setProgress({ value, label }), options.watermark);
+      const exported = await exportEditedVideo(state, controller, (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); }, options.watermark);
+      if (options.watermark) shareTemp.add(exported.uri);
       if (controller.signal.aborted) return;
       let output = exported.uri;
       const videoDurationMs = Math.max(1, Math.round((exported.duration ?? state.clips[0].sourceDuration) * 1000));
@@ -3201,6 +3456,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         });
         if (controller.signal.aborted) return;
         output = mixed.uri;
+        if (options.watermark) shareTemp.add(output);
         videoTrackVolume = 1;
       }
       if (voiceover) {
@@ -3215,6 +3471,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         });
         if (controller.signal.aborted) return;
         output = voiced.uri;
+        if (options.watermark) shareTemp.add(output);
       }
       if (cover && !options.threadId && !options.watermark) {
         setProgress({ value: 85, label: 'Drawing cover' });
@@ -3228,21 +3485,25 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setProgress({ value: 88, label: 'Saving download' });
       await saveOrSend(files, 'video', videoDurationMs);
       setProgress(null);
-      if (options.threadId) { setNotice('Sent in Messages.'); return; }
+      if (options.threadId) { setNotice('Sent in Messages.'); return !controller.signal.aborted; }
       setNotice(cover ? 'Edited video and cover saved to your gallery.' : 'Edited video saved to your gallery.');
+      return !controller.signal.aborted;
     } catch (cause) {
+      if (controller.signal.aborted || !mountedRef.current) return;
       setProgress(null);
-      if (controller.signal.aborted) return;
       setError(cause instanceof Error ? cause.message : 'Could not download this edit. Try again.');
     } finally {
-      setPhotoNode(null);
-      setCapture(null);
-      abortRef.current = null;
+      void Promise.all([...shareTemp].map(deleteEditorTemp));
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        if (mountedRef.current) { setCapture(null); setPhotoNode(null); }
+      }
     }
-  }, [busy, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, renderMixedSlide, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover]);
+  }, [busy, captureOverlay, publishKey, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, renderMixedSlide, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover]);
 
   // Story posts the edited current photo, or the edited video, with its music and mix levels.
-  const postStory = useCallback(async (targetAudience: 'EVERYONE' | 'CLOSE_FRIENDS') => {
+  const postStory = useCallback(async (targetAudience: 'EVERYONE' | 'CLOSE_FRIENDS', unlockClean?: (files: string[]) => void) => {
+    if (abortRef.current || !appActiveRef.current) return;
     setError(null);
     setNotice(null);
     const first = picked[0];
@@ -3257,7 +3518,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       return;
     }
     const controller = new AbortController();
-    abortRef.current?.abort();
     abortRef.current = controller;
     setProgress({ value: 5, label: 'Preparing story' });
     try {
@@ -3280,7 +3540,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         preparedMedia = await preparePostMedia({ uri, type: 'image', width: exportWidth, height: exportHeight, duration: 0 });
         storyDuration = music ? (music.loopToFit ? PHOTO_MUSIC_MAX_SECONDS : photoMusicStorySeconds(music.trackDuration, music.startTime)) : 5;
       } else {
-        const exported = await exportEditedVideo(state, controller, (value, label) => setProgress({ value, label }));
+        const exported = await exportEditedVideo(state, controller, (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); });
         if (controller.signal.aborted) return;
         preparedMedia = await preparePostMedia(exported);
         if (exported.editedExport) storyQuality = 'original';
@@ -3323,8 +3583,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         music_volume: musicVolume,
         music_muted: musicMuted,
         music: storyMusic,
-      });
-      if (!row) throw new Error('Could not post your story.');
+      }, controller.signal);
+      if (controller.signal.aborted || !mountedRef.current) return;
+      if (!row || row.moderation?.status === 'blocked' || (unlockClean && row.moderation?.status === 'review')) throw new Error('Could not post your story.');
       // Put the new story in the local ring at once, so Home shows it in the
       // tray as soon as the editor closes. The server row takes over on sync.
       const username = useProfileStore.getState().me;
@@ -3360,19 +3621,50 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         });
       }
       setProgress(null);
-      onPosted();
+      clearCheckpoint();
+      if (mountedRef.current && appActiveRef.current && !controller.signal.aborted) {
+        if (unlockClean) unlockClean([preparedMedia.uri]); else onPosted();
+      }
     } catch (cause) {
+      if (controller.signal.aborted || !mountedRef.current) return;
       setProgress(null);
-      if (controller.signal.aborted) return;
       setError(cause instanceof Error ? cause.message : 'Could not post your story.');
     } finally {
-      setCapture(null);
-      setPhotoNode(null);
-      abortRef.current = null;
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        if (mountedRef.current) { setCapture(null); setPhotoNode(null); }
+      }
     }
-  }, [captureEditedPhoto, exportEditedVideo, music, musicMuted, musicVolume, onPosted, photoFrameForClip, picked, videoVolume]);
+  }, [clearCheckpoint, captureEditedPhoto, exportEditedVideo, music, musicMuted, musicVolume, onPosted, photoFrameForClip, picked, videoVolume]);
+
+  const exportWithWatermark = (options: { animated: true; source: 'share_sheet' }) => {
+    track('editor_watermark_export', options);
+    return downloadEdited({ watermark: options.animated });
+  };
+  const downloadCleanShare = async () => {
+    if (abortRef.current || !appActiveRef.current) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setError(null);
+    setNotice(null);
+    setProgress({ value: 90, label: 'Saving download' });
+    try {
+      await saveFilesToDevice(cleanShareFiles);
+      if (!controller.signal.aborted && mountedRef.current) setNotice('Edited media saved to your gallery.');
+    } catch {
+      if (!controller.signal.aborted && mountedRef.current) setError('Could not save the media to this device.');
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        if (mountedRef.current) setProgress(null);
+      }
+    }
+  };
 
   const showSoundPicker = () => {
+    musicHeight.setValue(musicDetents[musicDetent]);
+    musicScrollOffset.current = 0;
+    autoMusicSuppressed.current = true;
     // Keep the song that was attached to the edit. The picker previews the
     // first row and only attaches it when the red check / Done is pressed.
     committedMusicRef.current = music;
@@ -3388,13 +3680,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setSoundQuery('');
     setSoundRows([]);
     setSoundLoading(true);
-    setSoundError(null);
-    setPreviewError(null);
     setPreviewStatus('idle');
-    setPreviewPositionMs(0);
-    setPreviewDurationMs(0);
     setPickerPlaying(false);
-    setMusicSheetDragHeight(null);
     setSoundOpen(true);
     // Keep the visual preview alive behind the sheet, even when the timeline
     // was paused before the pill was tapped.
@@ -3409,12 +3696,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     try {
       const owner = useProfileStore.getState().me;
       await saveSharedEditorDraft(owner, {
-        clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel,
+        clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel, autoMusic: { ...autoMusicState.current },
         videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
         transition: transitionId, strokes, captions,
         voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, keepsOriginal: keepOriginalSound } : undefined,
         cover: cover ? { ...cover, text: coverText, color: coverColor } : undefined,
       });
+      clearCheckpoint();
       onClose();
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Draft could not be saved.');
@@ -3424,7 +3712,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   };
 
   const requestClose = () => {
-    if (busy) return;
+    if (busy) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setProgress(null);
+      setCapture(null);
+      setPhotoNode(null);
+    }
     if (step === 'post') {
       if (postPreview) { setPostPreview(false); pauseVideo(); }
       else if (coverOpen) setCoverOpen(false);
@@ -3433,6 +3727,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     }
     if (textEditing) { cancelTextEdit(); return; }
     if (closeCanvasSheet()) return;
+    clearCheckpoint();
     onClose();
   };
   useEffect(() => {
@@ -3591,6 +3886,27 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setStep('post');
   };
 
+  latestDraftRef.current = {
+    clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel, autoMusic: { ...autoMusicState.current },
+    videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
+    transition: transitionId, strokes, captions, musicDetent, musicScrollOffset: musicScrollOffset.current,
+    voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, keepsOriginal: keepOriginalSound } : undefined,
+    cover: cover ? { ...cover, text: coverText, color: coverColor } : undefined,
+  };
+
+  useEffect(() => {
+    if (!appActive || !checkpointOwner.current || checkpointClosed.current || !clips.length) return;
+    const timer = setTimeout(() => {
+      if (!mountedRef.current || !appActiveRef.current || checkpointClosed.current || !checkpointOwner.current) return;
+      const draft = latestDraftRef.current;
+      if (draft) void writeEditorCheckpoint(checkpointOwner.current, {
+        ...draft, music: soundOpenRef.current ? committedMusicRef.current : draft.music,
+        musicScrollOffset: musicScrollOffset.current, playhead: useEditorStore.getState().playhead,
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [appActive, clips, texts, stickers, slideFilters, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms]);
+
   if (!picked.length || !clip) {
   return (
       <View style={styles.root}>
@@ -3692,14 +4008,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     </>
   );
 
-  latestDraftRef.current = {
-    clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel,
-    videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
-    transition: transitionId, strokes, captions,
-    voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, keepsOriginal: keepOriginalSound } : undefined,
-    cover: cover ? { ...cover, text: coverText, color: coverColor } : undefined,
-  };
-
   const postDraft: PostDraftState = {
     ...postDetails,
     mediaItems: clips.map((item, index) => ({ uri: item.uri, type: item.type === 'photo' ? 'image' : 'video',
@@ -3720,6 +4028,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             styles.videoStage,
             textEditing
               ? { top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center', backgroundColor: 'transparent' }
+              : filterPickerVisible ? { top: 56 + insetTop, bottom: undefined, height: filterStageHeight }
               : { top: 56 + insetTop, bottom: videoStageInset },
           ]}
           pointerEvents="box-none">
@@ -3751,6 +4060,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     onLoad={() => {
                       syncWebVideoSettings();
                       markMedia(mediaKey, true);
+                      if (!appActiveRef.current || !mountedRef.current) return;
                       const at = resumePositionRef.current;
                       const shouldResume = resumeWasPlayingRef.current;
                       resumePositionRef.current = null;
@@ -3821,22 +4131,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
       {!drawing && !textEditing && step === 'edit' && !soundOpen && panel !== 'stickers' ? (
         <View style={[styles.topBar, settingsOpen && styles.hiddenChrome]} pointerEvents="box-none">
-          <EditorIcon label="Back" icon="chevron-back" onPress={requestClose} disabled={busy} />
+          <EditorIcon label="Back" icon="chevron-back" onPress={requestClose} />
             <View style={styles.soundPillWrap} pointerEvents="box-none">
               <View style={styles.soundPill}>
-                <Pressable accessibilityRole="button" accessibilityLabel={music ? `Change music, ${music.title}` : 'Add music'}
+                <Pressable accessibilityRole="button" accessibilityLabel={music ? `Change music, ${music.title}` : 'Add sound'}
                   disabled={busy} onPress={showSoundPicker} style={styles.soundPillMain}>
                   <View style={styles.soundPillNote}>
                     <Ionicons name="musical-note" size={17} color="#FFFFFF" />
                   </View>
                   <Text style={styles.soundPillTitle} numberOfLines={1} ellipsizeMode="tail">
-                    {music ? music.title : 'Add music'}
+                    {music ? music.title : 'Add sound'}
                   </Text>
                 </Pressable>
                 {music ? (
                   <>
                     <View style={styles.soundPillDivider} />
-                    <Pressable accessibilityRole="button" accessibilityLabel="Remove music" onPress={removeSound}
+                    <Pressable accessibilityRole="button" accessibilityLabel="Remove music" onPress={removeSound} hitSlop={6}
                       disabled={busy} style={styles.soundPillRemove}>
                       <Ionicons name="close" size={19} color="#FFFFFF" />
                     </Pressable>
@@ -3859,6 +4169,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <View
           style={[
             styles.photoStage,
+            filterPickerVisible && { flex: 0, height: filterStageHeight },
             textEditing && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight, backgroundColor: 'transparent' },
           ]}
           pointerEvents="box-none">
@@ -3983,11 +4294,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
 
-      {step === 'edit' && !drawing && !textEditing && !soundOpen ? (
+      {step === 'edit' && !drawing && !textEditing && !soundOpen && !filterPickerVisible ? (
         <Animated.View pointerEvents={templatesOpen ? 'none' : 'box-none'}
           aria-hidden={templatesOpen} accessibilityElementsHidden={templatesOpen} importantForAccessibility={templatesOpen ? 'no-hide-descendants' : 'auto'}
-          style={[styles.rightTools, { top: 64 + insetTop, opacity: railOpacity }, settingsOpen && styles.hiddenChrome]}>
-          <EditorIcon rail label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setShareOpen(true); }} />
+          style={[styles.rightTools, { top: railLayout.top, height: railLayout.height, opacity: railOpacity }, settingsOpen && styles.hiddenChrome]}>
+          <ScrollView style={styles.rightToolsScroll} contentContainerStyle={styles.rightToolsContent}
+            scrollEnabled={railLayout.scrollEnabled} showsVerticalScrollIndicator={false} nestedScrollEnabled>
+          <EditorIcon rail label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setError(null); setNotice(null); setShareOpen(true); }} />
           <EditorIcon rail label="Templates" icon="albums-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
           <EditorIcon rail label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
           <EditorIcon rail label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { setReplaceStickerId(null); openPanel('stickers'); }} />
@@ -3997,42 +4310,37 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             if (clip.type === 'video') setVideoSizeOpen(true);
             else setPhotoCropOpen(true);
           }} />
+          </ScrollView>
         </Animated.View>
       ) : null}
 
       <PostPrivacySheet visible={settingsOpen} settings={privacy} onChange={applyPrivacy} onClose={() => setSettingsOpen(false)} />
 
       {shareOpen ? (
-        <EditorWhiteSheet canvasInteraction title="Share" close={() => { Keyboard.dismiss(); setShareOpen(false); }} accessory={
-          <Pressable accessibilityRole="button" accessibilityLabel="Search messages" style={{ padding: 8 }}
-            onPress={() => setShareSearch((value) => !value)}>
-            <Ionicons name="search-outline" size={24} color="#171717" />
-          </Pressable>
-        }>
-          {shareSearch ? <TextInput value={shareQuery} onChangeText={setShareQuery} autoFocus
-            accessibilityLabel="Find a conversation" placeholder="Search conversations" placeholderTextColor="#616161"
-            style={[styles.whiteRow, { color: '#171717' }]} /> : null}
-          <Pressable accessibilityRole="button" style={styles.whiteRow}
-            onPress={() => { setShareOpen(false); void downloadEdited({ watermark: true }); }}>
-            <Ionicons name="download-outline" size={22} color="#171717" />
-            <Text style={styles.whiteTitle}>Download with watermark</Text>
-          </Pressable>
-          <Text style={styles.whiteMeta}>Messages</Text>
-          {shareThreads === null ? <ActivityIndicator color={EDITOR_PINK} /> :
-            threadsFailed ? <Text style={styles.whiteMeta}>Messages could not load. Reopen Share to retry.</Text> :
-              shareThreads.filter((row) => row.peer?.username?.toLowerCase().includes(shareQuery.trim().toLowerCase()))
-                .map((row) => (
-                  <View key={row.id} style={styles.whiteRow}>
-                    {row.peer?.avatar_url ? <Image source={{ uri: row.peer.avatar_url }} style={styles.shareAvatar} /> :
-                      <Ionicons name="person-circle-outline" size={28} color="#171717" />}
-                    <Text style={styles.whiteTitle}>{row.peer?.username}</Text>
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Send to ${row.peer?.username}`}
-                      style={styles.sendButton} onPress={() => { setShareOpen(false); void downloadEdited({ threadId: row.id }); }}>
-                      <Text style={styles.filterName}>Send</Text>
-                    </Pressable>
-                  </View>
-                ))}
-        </EditorWhiteSheet>
+        <ShareEditorSheet close={() => { Keyboard.dismiss(); setShareOpen(false); }} searching={shareSearch}
+          toggleSearch={() => {
+            if (shareSearch) { Keyboard.dismiss(); setShareQuery(''); }
+            setShareSearch(!shareSearch);
+          }}
+          query={shareQuery} setQuery={setShareQuery} recipients={shareThreads ?? []} avatar={avatar}
+          busy={busy} sent={sentThreads} clean={cleanShareFiles.length > 0} status={progress?.label ?? error ?? notice ?? undefined}
+          download={() => void exportWithWatermark({ animated: true, source: 'share_sheet' })}
+          post={() => {
+            if (cleanShareFiles.length) void downloadCleanShare();
+            else void post(setCleanShareFiles);
+          }}
+          story={() => {
+            const target = storyAudienceForPost(audience);
+            if (!target) { setError('Choose Everyone or Close friends before sharing a Story.'); return; }
+            void postStory(target, setCleanShareFiles);
+          }}
+          send={(id) => {
+            if (sentThreads.has(id) || abortRef.current) return;
+            void downloadEdited({ threadId: id }).then((sent) => {
+              if (sent && mountedRef.current) setSentThreads((previous) => new Set([...previous, id]));
+            });
+          }}
+        />
       ) : null}
 
       {sheetMode === 'templates' ? (
@@ -4573,21 +4881,24 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       ) : null}
 
       {/* TikTok-style filters panel: solid black, tabs with underline, live rounded-square thumbnails. */}
-      {panel === 'filters' && step === 'edit' && !drawing ? (
-        <View style={[styles.tiktokFilterPanel, { height: Math.max(150, Math.round(screenHeight * 0.22)) }]}>
+      {filterPickerVisible ? (
+        <View style={[styles.tiktokFilterPanel, { paddingBottom: filterBottomPadding }]}>
           <ScrollView
             ref={filterTabRowRef}
+            style={[styles.tiktokFilterTabScroll, pickerRtl && styles.filterRtl]}
             horizontal
             showsHorizontalScrollIndicator={false}
             onLayout={(event) => { filterTabViewport.current = event.nativeEvent.layout.width; }}
             onContentSizeChange={(width) => { filterTabContent.current = width; }}
             contentContainerStyle={styles.tiktokFilterTabs}>
-            {(['Trending', ...FILTER_TABS] as const).map((tab) => {
+            {(['Trending', ...FILTER_TABS] as const).map((tab, tabIndex) => {
               const active = filterTab === tab;
               return (
                 <Pressable
                   key={tab}
                   accessibilityRole="tab"
+                  accessibilityLabel={pickerLabels.tabs[tabIndex]}
+                  hitSlop={FILTER_PICKER_HIT_SLOP}
                   accessibilityState={{ selected: active }}
                   onPress={() => pickFilterTab(tab)}
                   onLayout={(event) => {
@@ -4596,17 +4907,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       ? previous : { ...previous, [tab]: { x, width } });
                   }}
                   disabled={busy}
-                  style={styles.tiktokFilterTab}>
-                  <Text style={[styles.tiktokFilterTabText, active && styles.tiktokFilterTabTextActive]}>{tab}</Text>
+                  style={[styles.tiktokFilterTab, pickerRtl && styles.filterRtl]}>
+                  <Text style={[styles.tiktokFilterTabText, active && styles.tiktokFilterTabTextActive]}>{pickerLabels.tabs[tabIndex]}</Text>
                 </Pressable>
               );
             })}
             <Animated.View
               pointerEvents="none"
-              style={[styles.tiktokFilterUnderline, { transform: [{ translateX: filterUnderlineX }] }]} />
+              style={[styles.tiktokFilterUnderline, { width: filterTabBoxes[filterTab]?.width ?? 0, transform: [{ translateX: filterUnderlineX }] }]} />
           </ScrollView>
           <ScrollView
             ref={filterRowRef}
+            style={[styles.tiktokFilterRowScroll, pickerRtl && styles.filterRtl]}
             horizontal
             showsHorizontalScrollIndicator={false}
             onLayout={(event) => { filterRowViewport.current = event.nativeEvent.layout.width; }}
@@ -4617,12 +4929,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             contentContainerStyle={styles.tiktokFilterRow}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="No filter"
+              accessibilityLabel={pickerLabels.none}
+              hitSlop={FILTER_PICKER_HIT_SLOP}
               accessibilityState={{ selected: filter === 'Normal' }}
               onPress={() => { setFilterCell(null); setFilter('Normal'); }}
               disabled={busy}
-              style={styles.tiktokFilterCell}>
-              <View style={[styles.tiktokFilterNoneThumb, filter === 'Normal' && styles.tiktokFilterThumbSelected]}>
+              style={[styles.tiktokFilterCell, { width: Math.min(64, filterCardWidth) }, pickerRtl && styles.filterRtl]}>
+              <View style={[styles.tiktokFilterNoneThumb, { width: Math.min(64, filterCardWidth), height: Math.min(64, filterCardWidth) }, filter === 'Normal' && styles.tiktokFilterThumbSelected]}>
                 <Ionicons name="ban-outline" size={42} color={SOLID_WHITE} />
               </View>
             </Pressable>
@@ -4642,40 +4955,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   filterSections.current[section.tab] = { tab: section.tab, start: x, end: x + width };
                 }}>
                 {section.names.map((name) => {
-                  const preset = FILTER_PRESETS.find((item) => item.name === name);
-                  if (!preset) return null;
-                  const cellKey = `${section.tab}:${preset.name}`;
-                  const selected = filter === preset.name && (!filterCell || filterCell === cellKey);
-                  const thumbUri = clip.type === 'photo' ? clip.uri : thumbnails[clip.uri];
+                  const cellKey = `${section.tab}:${name}`;
+                  const selected = filter === name && (!filterCell || filterCell === cellKey);
                   return (
-                    <Pressable
-                      key={`${section.tab}-${preset.name}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Filter ${preset.label}`}
-                      accessibilityState={{ selected }}
-                      onPress={() => { setFilterCell(cellKey); setFilter(preset.name); }}
-                      disabled={busy}
-                      style={styles.tiktokFilterCell}>
-                      <View style={[styles.tiktokFilterThumb, selected && styles.tiktokFilterThumbSelected]}>
-                        {preset.name === 'Fisheye' && thumbUri ? (
-                          <FisheyeView uri={thumbUri} width={64} height={64} style={styles.fisheyeThumb} />
-                        ) : thumbUri ? (
-                          <>
-                            <View style={[StyleSheet.absoluteFill, filterLookStyle(preset.name, 100)]}>
-                              <Image source={{ uri: thumbUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
-                            </View>
-                            {preset.tint !== 'transparent' ? (
-                              <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(preset.tint, preset.opacity) }]} />
-                            ) : null}
-                          </>
-                        ) : (
-                          <Ionicons name="color-filter" size={26} color={SOLID_WHITE} />
-                        )}
-                      </View>
-                      <Text numberOfLines={1} style={[styles.tiktokFilterName, selected && styles.tiktokFilterNameSelected]}>
-                        {preset.label}
-                      </Text>
-                    </Pressable>
+                    <FilterPickerCard key={cellKey} name={name} cellKey={cellKey} selected={selected}
+                      uri={filterThumb && filterThumb.source === filterThumbSource ? filterThumb.uri : undefined}
+                      width={filterCardWidth} busy={busy} rtl={pickerRtl} label={pickerLabels.filter}
+                      onSelect={selectFilterCard} styles={styles} />
                   );
                 })}
                 {sectionIndex < FILTER_SECTIONS.length - 1 ? (
@@ -4692,20 +4978,25 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Close music sheet"
-            style={[StyleSheet.absoluteFill, { bottom: activeMusicSheetHeight }]}
+            style={StyleSheet.absoluteFill}
             onPress={() => { Keyboard.dismiss(); commitSounds(); }}
           />
           <Animated.View
             style={[
               soundView === 'volume' ? styles.volumeSheet : styles.musicSheet,
-              { height: activeMusicSheetHeight, zIndex: 60, elevation: 60 },
+              { height: soundView === 'volume' ? volumeSheetHeight : musicHeight, zIndex: 60, elevation: 60 },
+              soundView === 'volume' && { paddingBottom: musicFooterInset },
             ]}>
             {soundView === 'list' ? (
               <>
-                <View {...musicSheetPan.panHandlers}>
+                <View ref={musicHeaderRef} {...musicSheetPan.panHandlers}>
                   {!searchOpen ? <>
-                  <View style={styles.musicHandle} />
-                  <View style={styles.musicHeaderRow}>
+                  <Pressable accessibilityRole="button"
+                    accessibilityLabel={musicDetent === 'peek' ? 'Expand music sheet' : 'Collapse music sheet'}
+                    onPress={toggleMusicDetent} style={styles.musicHandleArea}>
+                    <View style={styles.musicHandle} />
+                  </Pressable>
+                  <Pressable accessible={false} onPress={toggleMusicDetent} style={styles.musicHeaderRow}>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.musicTabsScroll} contentContainerStyle={styles.musicTabRow}>
                       {SOUND_TABS.map((tab) => {
                         const active = !searchOpen && soundTab === tab.id;
@@ -4714,7 +5005,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                             key={tab.id}
                             accessibilityRole="tab"
                             accessibilityState={{ selected: active }}
-                            onPress={() => {
+                            onPress={(event) => {
+                              event.stopPropagation();
                               setSearchOpen(false);
                               setSoundQuery('');
                               setSoundTab(tab.id);
@@ -4730,7 +5022,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Search music"
-                      onPress={() => {
+                      onPress={(event) => {
+                              event.stopPropagation();
                         setSearchOpen((value) => !value);
                         setSoundQuery('');
                         setSoundLoading(true);
@@ -4738,7 +5031,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       style={styles.musicSearchButton}>
                       <Ionicons name="search" size={25} color={SOLID_BLACK} />
                     </Pressable>
-                  </View>
+                  </Pressable>
                   </> : (
                     <View style={styles.musicSearchRow}>
                       <View style={[styles.musicSearchBar, { flex: 1 }]}>
@@ -4765,15 +5058,25 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     </View>
                   )}
                 </View>
-                {soundError ? <Text style={styles.musicError}>{soundError}</Text> : null}
-                <ScrollView
-                  style={styles.musicList}
-                  contentContainerStyle={styles.musicListContent}
-                  keyboardShouldPersistTaps="handled"
-                  showsVerticalScrollIndicator>
-                  {soundLoading ? <ActivityIndicator color={EDITOR_PINK} style={styles.musicLoader} /> : null}
-                  {!soundLoading && visibleRows.length === 0 ? (
-                    <Text style={styles.musicEmpty}>
+                <View ref={musicListRef} style={styles.musicList} {...musicListPan.panHandlers}>
+                  <FlatList
+                    ref={musicListViewport}
+                    onContentSizeChange={(_width, height) => {
+                      if (pickerScrollToRestore.current > 0 && height > 0) {
+                        musicListViewport.current?.scrollToOffset({ offset: pickerScrollToRestore.current, animated: false });
+                        pickerScrollToRestore.current = 0;
+                      }
+                    }}
+                    key={pickerAutoKey}
+                    data={visibleRows}
+                    keyExtractor={(row) => row.id}
+                    contentContainerStyle={{ paddingBottom: searchOpen ? 16 : musicFooterHeight + 16 }}
+                    onScroll={(event) => { musicScrollOffset.current = event.nativeEvent.contentOffset.y; }}
+                    scrollEventThrottle={16}
+                    bounces={false}
+                    keyboardShouldPersistTaps="handled"
+                    ListEmptyComponent={soundLoading ? <ActivityIndicator color={EDITOR_PINK} style={styles.musicLoader} /> : (
+                      <Text style={styles.musicEmpty}>
                       {searchOpen
                         ? soundQuery.trim()
                           ? t.soundPicker.noSounds
@@ -4784,13 +5087,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                             ? t.soundPicker.noRecent
                             : t.soundPicker.noMusic}
                     </Text>
-                  ) : null}
-                  {visibleRows.map((track) => {
+                    )}
+                    renderItem={({ item: track }) => {
                     const favourite = savedIds.includes(track.id);
                     const active = music?.id === track.id;
                     const playingNow = active && previewStatus === 'playing';
-                    const loadingNow = active && previewStatus === 'loading';
-                    const errorNow = active && previewStatus === 'error';
                     const posts = track.postsCount ?? 0;
                     return (
                       <View key={`${searchOpen ? 'search' : soundTab}-${track.id}`} style={[styles.musicRow, active && styles.musicRowChosen]}>
@@ -4812,24 +5113,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                             playing={playingNow}
                             title={track.title}
                             meta={`${track.artist} \u00B7 ${posts} ${posts === 1 ? t.soundPicker.post : t.soundPicker.posts} \u00B7 ${formatTrackTime(track.durationSec)}`}
-                            error={errorNow ? previewError : null}
                             styles={styles}
                           />
                         </Pressable>
-                        {loadingNow ? (
-                          <View style={styles.musicStatusButton} accessibilityLabel={`Loading ${track.title}`}>
-                            <ActivityIndicator size="small" color={EDITOR_PINK} />
-                          </View>
-                        ) : null}
-                        {errorNow ? (
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`Retry ${track.title}`}
-                            onPress={() => applySound(track, { restart: true })}
-                            style={styles.musicRetryButton}>
-                            <Text style={styles.musicRetryText}>Retry</Text>
-                          </Pressable>
-                        ) : null}
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={favourite ? `Remove ${track.title} from favorites` : `Save ${track.title} to favorites`}
@@ -4839,9 +5125,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                         </Pressable>
                       </View>
                     );
-                  })}
-                </ScrollView>
-                {!searchOpen ? <View style={styles.musicFooter}>
+
+                    }}
+                  />
+                </View>
+                {!searchOpen ? <View style={[styles.musicFooter, { paddingBottom: musicFooterInset }]}
+                  onLayout={(event) => setMusicFooterHeight(event.nativeEvent.layout.height)}>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={addedSoundMuted ? 'Unmute added sound' : 'Mute added sound'}
@@ -4952,7 +5241,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       ) : null}
 
       {soundOpen ? <View pointerEvents="none" style={{ height: storyFooterHeight, marginTop: 'auto' }} /> : null}
-      {storyFooterVisible && !dragging && panel !== 'stickers' ? (
+      {storyFooterVisible && !dragging && panel !== 'stickers' && !filterPickerVisible ? (
         <EditorDock clips={clips} thumbnails={thumbnails} current={currentClip} expanded={trayExpanded} busy={busy}
           disabled={!mediaReady} avatar={avatar} bottom={insetBottom} onLayout={setStoryFooterHeight}
           collapseSheet={templatesOpen}
@@ -5285,11 +5574,6 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     editorError: { color: '#FF8CA4', fontSize: 14, fontWeight: '700' },
     soundActive: { color: EDITOR_PINK },
     soundRemoveButton: { height: 24, width: 37, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: '#777777', alignItems: 'center', justifyContent: 'center' },
-    whiteRow: { backgroundColor: '#F6F6F6', borderRadius: 12, minHeight: 48, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10 },
-    whiteTitle: { flex: 1, color: '#171717', fontSize: 15, fontWeight: '600' },
-    shareAvatar: { width: 32, height: 32, borderRadius: 16 },
-    sendButton: { backgroundColor: EDITOR_PINK, borderRadius: 22, minHeight: 36, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
-    whiteMeta: { color: '#616161', fontSize: 13 },
     whiteGroup: { backgroundColor: '#F6F6F6', borderRadius: 12 },
     templateSheet: { backgroundColor: chrome.sheet, borderTopWidth: StyleSheet.hairlineWidth, borderColor: chrome.hairline,
       borderTopLeftRadius: 24, borderTopRightRadius: 24, flexShrink: 1, paddingTop: 7, paddingBottom: 13, gap: 4, overflow: 'hidden' },
@@ -5298,7 +5582,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     soundPill: { maxWidth: '100%', height: TOUCH, borderRadius: 24, backgroundColor: chrome.control, flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
     soundPillMain: { flexDirection: 'row', alignItems: 'center', height: TOUCH, flexShrink: 1, minWidth: 0 },
     soundPillNote: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
-    soundPillTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', lineHeight: 20, paddingRight: 10, flexShrink: 1, minWidth: 0, includeFontPadding: false },
+    soundPillTitle: { color: chrome.text, fontFamily: fonts2026.sansSemiBold, fontSize: 15, fontWeight: '600', lineHeight: 20, paddingRight: 10, flexShrink: 1, minWidth: 0, includeFontPadding: false },
     soundPillDivider: { width: StyleSheet.hairlineWidth, height: 20, backgroundColor: 'rgba(255,255,255,0.28)', alignSelf: 'center' },
     soundPillRemove: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
     soundButton: { maxWidth: '70%', minHeight: 42, borderRadius: 24, backgroundColor: '#202020', flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
@@ -5341,21 +5625,24 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     swatchSelected: { borderWidth: 3, borderColor: colors.accent },
     stickerSheetPosition: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 60, elevation: 60 },
     filtersSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 12, overflow: 'hidden', borderTopLeftRadius: 24, borderTopRightRadius: 24 },
-    tiktokFilterPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: '#000000', overflow: 'hidden', zIndex: 50, elevation: 50 },
-    tiktokFilterTabs: { alignItems: 'center', gap: 24, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 },
-    tiktokFilterTab: { minHeight: 40, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 2 },
-    tiktokFilterTabText: { color: 'rgba(255,255,255,0.62)', fontSize: 15, fontWeight: '500' },
-    tiktokFilterTabTextActive: { color: '#FFFFFF', fontWeight: '800' },
-    tiktokFilterUnderline: { position: 'absolute', left: 0, bottom: 2, width: 26, height: 3, borderRadius: 2, backgroundColor: '#FFFFFF' },
-    tiktokFilterRow: { alignItems: 'flex-start', gap: 8, paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8 },
-    tiktokFilterGroup: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-    tiktokFilterCell: { width: 64, alignItems: 'center', gap: 5 },
-    tiktokFilterThumb: { width: 64, height: 64, borderRadius: 10, overflow: 'hidden', backgroundColor: '#1A1A1A', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
+    tiktokFilterPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12, paddingTop: 10, backgroundColor: '#1C1C1E', borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: 'hidden', zIndex: 50, elevation: 50 },
+    tiktokFilterTabScroll: { flexGrow: 0, height: 44 },
+    tiktokFilterRowScroll: { flexGrow: 0 },
+    filterRtl: { transform: [{ scaleX: -1 }] },
+    tiktokFilterTabs: { direction: 'ltr', height: 44, alignItems: 'center', gap: 20 },
+    tiktokFilterTab: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
+    tiktokFilterTabText: { color: 'rgba(255,255,255,0.65)', fontSize: 15, fontWeight: '500' },
+    tiktokFilterTabTextActive: { color: '#FFFFFF', fontWeight: '600' },
+    tiktokFilterUnderline: { position: 'absolute', left: 0, bottom: 0, height: 2, backgroundColor: '#FFFFFF' },
+    tiktokFilterRow: { direction: 'ltr', alignItems: 'flex-start', gap: 10, paddingTop: 6 },
+    tiktokFilterGroup: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+    tiktokFilterCell: { alignItems: 'center' },
+    tiktokFilterThumb: { borderRadius: 10, overflow: 'hidden', backgroundColor: '#1A1A1A', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
     tiktokFilterNoneThumb: { width: 64, height: 64, borderRadius: 10, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
-    tiktokFilterThumbSelected: { borderWidth: 3, borderColor: '#FFFFFF' },
+    tiktokFilterThumbSelected: { borderWidth: 2, borderColor: '#FFFFFF' },
     tiktokFilterDivider: { width: StyleSheet.hairlineWidth, height: 64, backgroundColor: 'rgba(255,255,255,0.35)', marginHorizontal: 2 },
-    tiktokFilterName: { color: '#FFFFFF', fontSize: 12, fontWeight: '400', textAlign: 'center' },
-    tiktokFilterNameSelected: { fontWeight: '800' },
+    tiktokFilterName: { width: '100%', marginTop: 6, color: 'rgba(255,255,255,0.75)', fontSize: 12, textAlign: 'center' },
+    tiktokFilterNameSelected: { color: '#FFFFFF' },
     fisheyeThumb: { position: 'absolute', left: 0, top: 0, width: 64, height: 64 },
     filterHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     effectGlyph: { textShadowColor: SOLID_BLACK, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
@@ -5368,7 +5655,8 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     musicScrim: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end', zIndex: 60 },
     musicSheet: { backgroundColor: SOLID_WHITE, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8, overflow: 'hidden' },
     volumeSheet: { backgroundColor: SOLID_WHITE, borderTopLeftRadius: 12, borderTopRightRadius: 12, paddingBottom: inset.bottom, overflow: 'hidden' },
-    musicHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#C7C7CC', marginBottom: 6 },
+    musicHandleArea: { height: 20, alignItems: 'center', justifyContent: 'center' },
+    musicHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#C7C7CC' },
     musicHeaderRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E5E5E5' },
     musicTabsScroll: { flex: 1 },
     musicTabRow: { paddingHorizontal: 16, alignItems: 'center', gap: 22 },
@@ -5381,10 +5669,8 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     musicSearchCancel: { minHeight: TOUCH, justifyContent: 'center' },
     musicSearchBar: { backgroundColor: '#F2F2F2', flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, paddingHorizontal: 12, minHeight: 44, borderRadius: 12 },
     musicSearchInput: { flex: 1, minHeight: 44, fontSize: 15, color: SOLID_BLACK, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
-    musicError: { color: '#D92D20', fontSize: 13, paddingHorizontal: 16, paddingTop: 8, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
     musicLoader: { marginTop: 24 },
     musicList: { flex: 1 },
-    musicListContent: { paddingBottom: 8 },
     musicEmpty: { color: SHEET_MUTED, fontSize: 14, textAlign: 'center', padding: 24, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
     musicRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 6, minHeight: 64, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#EAEAEA', backgroundColor: SOLID_WHITE },
     musicRowChosen: { backgroundColor: SOLID_WHITE },
@@ -5397,12 +5683,8 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     musicTitle: { color: SOLID_BLACK, flexShrink: 1, fontSize: 16, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
     musicTitleActive: { color: EDITOR_PINK, fontFamily: fonts2026.sansBold },
     musicMeta: { color: SHEET_MUTED, fontSize: 13, fontFamily: fonts2026.sansMedium, fontWeight: 'normal', fontVariant: ['tabular-nums'] },
-    musicRowError: { color: '#D92D20', fontSize: 12, marginTop: 3, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
-    musicStatusButton: { width: 36, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    musicRetryButton: { minHeight: 36, minWidth: 56, paddingHorizontal: 10, borderRadius: 18, backgroundColor: '#FFE8EE', alignItems: 'center', justifyContent: 'center' },
-    musicRetryText: { color: EDITOR_PINK, fontSize: 12, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
     musicSaveButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    musicFooter: { flexShrink: 0, flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E5E5', backgroundColor: SOLID_WHITE, paddingBottom: inset.bottom },
+    musicFooter: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E5E5', backgroundColor: SOLID_WHITE },
     musicFooterButton: { flex: 1, minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 4 },
     musicFooterLabel: { color: SOLID_BLACK, fontSize: 14, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
     volumeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 16, height: 48 },
@@ -5486,7 +5768,9 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     postButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     postLabel: { color: colors.text, fontSize: 15, fontWeight: '700' },
     postBusy: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    rightTools: { position: 'absolute', right: 12, gap: 6, alignItems: 'flex-end' },
+    rightTools: { position: 'absolute', right: 12, width: TOUCH, alignItems: 'flex-end' },
+    rightToolsScroll: { width: TOUCH, flexGrow: 0 },
+    rightToolsContent: { gap: 6 },
     hiddenChrome: { display: 'none' },
     // Solid black rail pills and white glyphs stay readable over any video.
     sliderRow: { gap: 6 },

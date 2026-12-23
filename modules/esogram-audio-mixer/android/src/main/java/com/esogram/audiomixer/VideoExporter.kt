@@ -79,6 +79,7 @@ object VideoExporter {
             bitmap = bitmap,
             startUs = (startMs * 1000.0).toLong(),
             endUs = (endMs * 1000.0).toLong(),
+            pulsePeriodUs = (overlay.pulsePeriodMs * 1000).toLong(),
             opacity = overlay.opacity.coerceIn(0.0, 1.0).toFloat(),
             fadeInUs = (overlay.fadeInMs.coerceAtLeast(0.0) * 1000.0).toLong(),
             fadeOutUs = (overlay.fadeOutMs.coerceAtLeast(0.0) * 1000.0).toLong(),
@@ -86,6 +87,7 @@ object VideoExporter {
         )
       }
     } catch (error: Throwable) {
+      bitmapCache.values.forEach { it.recycle() }
       promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not read an overlay image.", error)
       return
     }
@@ -93,15 +95,16 @@ object VideoExporter {
     val composition: Composition
     try {
       val editedItems = segments.map { segment ->
-        val mediaItem = MediaItem.Builder()
+        val mediaBuilder = MediaItem.Builder()
           .setUri(Uri.parse(segment.sourceUri ?: requireNotNull(videoUri)))
-          .setClippingConfiguration(
+        if (segment.still) mediaBuilder.setImageDurationMs((segment.endMs - segment.startMs).toLong())
+        else mediaBuilder.setClippingConfiguration(
             MediaItem.ClippingConfiguration.Builder()
               .setStartPositionMs(segment.startMs.toLong())
               .setEndPositionMs(segment.endMs.toLong())
               .build()
           )
-          .build()
+        val mediaItem = mediaBuilder.build()
         val effects = mutableListOf<Effect>()
         if (options.width > 0 && options.height > 0) {
           // Fit with crop fills the chosen frame shape and keeps every subject's
@@ -124,6 +127,7 @@ object VideoExporter {
           GainProcessor(DefaultGainProvider.Builder(options.cameraVolume.coerceIn(0.0, 1.0).toFloat()).build()),
         )
         val builder = EditedMediaItem.Builder(mediaItem).setEffects(Effects(audio, effects))
+        if (segment.still) builder.setFrameRate(30)
         if (speed != 1.0) builder.setSpeed(object : SpeedProvider {
           override fun getSpeed(timeUs: Long): Float = speed.toFloat()
           override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
@@ -138,6 +142,7 @@ object VideoExporter {
       }
       composition = builder.build()
     } catch (error: Throwable) {
+      bitmapCache.values.forEach { it.recycle() }
       promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not prepare the timeline.", error)
       return
     }
@@ -150,6 +155,7 @@ object VideoExporter {
         val transformer = Transformer.Builder(context)
           .addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+              bitmapCache.values.forEach { it.recycle() }
               if (!outputFile.exists() || outputFile.length() <= 0L) {
                 outputFile.delete()
                 promise.reject("ERR_VIDEO_EXPORT", "The exported video is empty.", null)
@@ -169,6 +175,7 @@ object VideoExporter {
               exportResult: ExportResult,
               exportException: ExportException,
             ) {
+              bitmapCache.values.forEach { it.recycle() }
               outputFile.delete()
               val message = exportException.message ?: "Video export failed"
               promise.reject("ERR_VIDEO_EXPORT", "$message (${exportException.errorCodeName})", exportException)
@@ -178,6 +185,7 @@ object VideoExporter {
 
         transformer.start(composition, outputFile.absolutePath)
       } catch (error: Throwable) {
+        bitmapCache.values.forEach { it.recycle() }
         outputFile.delete()
         promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not start video export.", error)
       }
@@ -209,6 +217,7 @@ object VideoExporter {
     private val bitmap: Bitmap,
     private val startUs: Long,
     private val endUs: Long,
+    private val pulsePeriodUs: Long,
     private val opacity: Float,
     private val fadeInUs: Long,
     private val fadeOutUs: Long,
@@ -231,6 +240,9 @@ object VideoExporter {
       if (visible) {
         val elapsed = presentationTimeUs - startUs
         val remaining = endUs - presentationTimeUs
+        if (pulsePeriodUs > 0) {
+          alpha *= (0.82 + 0.18 * kotlin.math.cos(2 * Math.PI * (elapsed % pulsePeriodUs) / pulsePeriodUs)).toFloat()
+        }
         if (fadeInUs > 0L && elapsed < fadeInUs) {
           alpha *= (elapsed.toFloat() / fadeInUs.toFloat()).coerceIn(0f, 1f)
         }

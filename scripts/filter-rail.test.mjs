@@ -164,6 +164,19 @@ test('editor wiring: scroll listener drives tab + tab row + underline, selected 
   assert.match(editor, /onMomentumScrollEnd=\{releaseFilterTabLock\}/);
   assert.match(editor, /filterSections\.current\[section\.tab\] = \{ tab: section\.tab, start: x, end: x \+ width \}/);
   assert.match(editor, /filterAnchor\.current = x \+ width/);
-  assert.match(editor, /const selected = filter === preset\.name && \(!filterCell \|\| filterCell === cellKey\);/);
+  assert.match(editor, /const selected = filter === name && \(!filterCell \|\| filterCell === cellKey\);/);
   assert.ok(!editor.includes('onLayout={(event) => {\n                  filterSectionX.current'), 'old hard-coded section x storage removed');
+});
+
+
+test('picker fits safe areas and preserves its preview space across screen sizes', () => {
+  const { filterPickerLayout } = loadTs('lib/filterPickerLayout.ts');
+  for (const [width, height, top, bottom] of [[360, 640, 24, 24], [390, 844, 47, 34], [412, 915, 24, 0], [768, 1024, 24, 24], [844, 390, 0, 20]]) {
+    const layout = filterPickerLayout(width, height, top, bottom);
+    assert.ok(layout.cardWidth >= 64 && layout.cardWidth <= 84);
+    assert.equal(layout.bottomPadding, Math.max(bottom, 12) + 12);
+    assert.ok(layout.stageHeight <= height * 0.58);
+    assert.ok(56 + top + layout.stageHeight + layout.dockHeight <= height);
+    if (height >= 640) assert.ok(layout.stageHeight >= 240);
+  }
 });

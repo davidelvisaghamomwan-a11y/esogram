@@ -3,7 +3,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Alert,
-  AppState,
+  AppState, InteractionManager,
   FlatList,
   Image,
   Modal,
@@ -414,13 +414,14 @@ const Home = () => {
     });
   }, []);
 
+  const inFlightResumeRef = useRef(null);
   const loadFirstPage = useCallback(async (options) => {
     const forceLatest = options?.forceLatest === true;
     const generation = ++feedGeneration.current;
     let networkDone = false;
     const isCurrent = () => {
       const profile = useProfileStore.getState();
-      return generation === feedGeneration.current && profile.me === me && profile.users[me]?.id === suggestionOwnerId;
+      return !options?.signal?.aborted && generation === feedGeneration.current && profile.me === me && profile.users[me]?.id === suggestionOwnerId;
     };
     // Show the saved page at once, then replace it with fresh posts.
     if (isFeedApiConfigured && me) {
@@ -447,14 +448,16 @@ const Home = () => {
       }).catch(() => {});
     }
     try {
-      const pageRequest = takeAndroidHomePage(feedView, PAGE_SIZE) ?? loadHomeFeed(null, PAGE_SIZE, feedView);
-      const storySync = useStoryStore.getState().syncFromServer().catch(() => {});
-      void fetchLiveSessions().catch(() => []).then((liveNow) => {
-        if (isCurrent()) setLiveSessions(liveNow);
-      });
-      void fetchDeliveredAds('FEED').catch(() => ({ ads: [] })).then((adResult) => {
-        if (isCurrent()) setSponsoredAds(Array.isArray(adResult?.ads) ? adResult.ads : []);
-      });
+      const pageRequest = (options?.signal ? null : takeAndroidHomePage(feedView, PAGE_SIZE)) ?? loadHomeFeed(null, PAGE_SIZE, feedView, options?.signal);
+      const storySync = options?.signal ? Promise.resolve() : useStoryStore.getState().syncFromServer().catch(() => {});
+      if (!options?.signal) {
+        void fetchLiveSessions().catch(() => []).then((liveNow) => {
+          if (isCurrent()) setLiveSessions(liveNow);
+        });
+        void fetchDeliveredAds('FEED').catch(() => ({ ads: [] })).then((adResult) => {
+          if (isCurrent()) setSponsoredAds(Array.isArray(adResult?.ads) ? adResult.ads : []);
+        });
+      }
       const page = await pageRequest;
       networkDone = !page.error;
       if (!isCurrent()) return;
@@ -513,7 +516,7 @@ const Home = () => {
   }, [loadAiFirstPage, loadFirstPage, scrollHomeToTop]);
   // Resume refreshes only the feed page; AI, suggested and reels refresh wait
   // for their own screens so the return from background stays light.
-  refreshHomeOnResume.current = () => refreshHomeSections(false);
+  refreshHomeOnResume.current = (signal) => loadFirstPage({ signal });
 
   // Tabs keep Home mounted while users open the post composer. Refresh
   // whenever Home regains focus so newly published D1 posts appear immediately.
@@ -555,13 +558,21 @@ const Home = () => {
   useEffect(() => {
     let previous = AppState.currentState ?? 'active';
     let lastSwitchAt = 0;
+    let deferredResume;
+    let deadline;
     const subscription = AppState.addEventListener('change', (state) => {
       const now = Date.now();
       // Android can send the same state twice on one resume; handle it once.
       if (state === previous && now - lastSwitchAt < 400) return;
       lastSwitchAt = now;
-      if (state === 'background' && previous !== 'background') {
-        backgroundedAt.current = now;
+      if (state === 'background' || state === 'inactive') {
+        if (state === 'background' && previous !== 'background') backgroundedAt.current = now;
+        inFlightResumeRef.current?.abort();
+        inFlightResumeRef.current = null;
+        feedGeneration.current += 1;
+        setLoading(false);
+        deferredResume?.cancel();
+        clearTimeout(deadline);
         if (resumeRefreshTimer.current) { clearTimeout(resumeRefreshTimer.current); resumeRefreshTimer.current = null; }
       } else if (state === 'active' && previous !== 'active') {
         const since = backgroundedAt.current;
@@ -572,7 +583,23 @@ const Home = () => {
             if (resumeRefreshTimer.current) clearTimeout(resumeRefreshTimer.current);
             resumeRefreshTimer.current = setTimeout(() => {
               resumeRefreshTimer.current = null;
-              if (AppState.currentState === 'active') refreshHomeOnResume.current();
+              deferredResume = InteractionManager.runAfterInteractions(() => {
+                if (AppState.currentState !== 'active' || !homeFocused.current || inFlightResumeRef.current) return;
+                const controller = new AbortController();
+                inFlightResumeRef.current = controller;
+                const requestDeadline = setTimeout(() => {
+                  controller.abort();
+                  if (inFlightResumeRef.current === controller) {
+                    inFlightResumeRef.current = null;
+                    setLoading(false);
+                  }
+                }, 4000);
+                deadline = requestDeadline;
+                void refreshHomeOnResume.current(controller.signal).finally(() => {
+                  clearTimeout(requestDeadline);
+                  if (inFlightResumeRef.current === controller) inFlightResumeRef.current = null;
+                });
+              });
             }, RESUME_DEFER_MS);
           } else resumeRefreshDue.current = true;
         }
@@ -581,6 +608,9 @@ const Home = () => {
     });
     return () => {
       subscription.remove();
+      deferredResume?.cancel();
+      clearTimeout(deadline);
+      inFlightResumeRef.current?.abort();
       if (resumeRefreshTimer.current) { clearTimeout(resumeRefreshTimer.current); resumeRefreshTimer.current = null; }
     };
   }, []);

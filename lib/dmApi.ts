@@ -57,9 +57,9 @@ export type MessageRow = {
   duration_ms?: number;
 };
 
-export async function fetchThreads(limit?: number): Promise<ThreadRow[] | null> {
+export async function fetchThreads(limit?: number, signal?: AbortSignal): Promise<ThreadRow[] | null> {
   try {
-    const data = await apiRequest<ThreadRow[]>(limit ? `/api/threads?limit=${Math.max(1, Math.round(limit))}` : '/api/threads');
+    const data = await apiRequest<ThreadRow[]>(limit ? `/api/threads?limit=${Math.max(1, Math.round(limit))}` : '/api/threads', signal ? { signal } : undefined, signal ? 4000 : undefined);
     return Array.isArray(data) ? data : null;
   } catch {
     return null;
@@ -119,11 +119,13 @@ export async function postThreadMedia(
   kind: 'photo' | 'video',
   durationMs?: number,
   caption?: string,
-  clientMessageId?: string
+  clientMessageId?: string,
+  signal?: AbortSignal
 ): Promise<{ id: string; body?: string | null; media_url: string | null; created_at: string } | null> {
   try {
     return await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
       method: 'POST',
+      signal,
       body: JSON.stringify({ media_key: mediaKey, kind, duration_ms: durationMs ?? 0, body: caption ?? '', client_message_id: clientMessageId }),
     });
   } catch {
