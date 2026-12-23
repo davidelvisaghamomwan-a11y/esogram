@@ -36,6 +36,9 @@ export type SharedEditorDraft = {
   photoTransforms: Record<string, VideoTransform>;
   slideFilters: Record<string, { name: FilterName; intensity: number }>;
   effectId: string;
+  /** Camera catalogue effect and its frozen params snapshot. */
+  catalogEffectId?: string | null;
+  effectParamsSnapshot?: string | null;
   transition: 'none' | 'fade' | 'flash';
   strokes: DrawStroke[];
   captions: CaptionItem[];

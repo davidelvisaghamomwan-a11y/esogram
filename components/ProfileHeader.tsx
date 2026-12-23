@@ -136,18 +136,17 @@ export function ProfileHeader({
   if (!account) return null;
 
   const isMe = username === me;
-  // Header counts come from the cached slim profile payload; undefined means
-  // the background header query has not answered yet, so a skeleton fills in.
-  const followerCount = typeof profile?.followersCount === 'number' ? profile.followersCount : undefined;
-  const followingCount = typeof profile?.followingCount === 'number' ? profile.followingCount : undefined;
-  const postsCount = typeof profile?.postsCount === 'number' ? profile.postsCount : postCount;
+  // Header counts paint at once with known values; the background refresh
+  // fills in the exact counts without a skeleton.
+  const followerCount = typeof profile?.followersCount === 'number' ? profile.followersCount : 0;
+  const followingCount = typeof profile?.followingCount === 'number' ? profile.followingCount : 0;
+  const postsCount = typeof profile?.postsCount === 'number' ? profile.postsCount : postCount ?? 0;
   const isFollowing = isMe
     ? false
     : typeof profile?.isFollowing === 'boolean'
       ? profile.isFollowing
       : (following[me] ?? []).includes(account.username);
   const displayName = profile?.displayName || account.displayName || account.username;
-  const displayNameKnown = Boolean(profile?.displayName || account.displayName);
   const avatar = profile?.avatarUrl || account.avatar;
   const bio = typeof profile?.bio === 'string' ? profile.bio : account.bio;
   const bioKnown = typeof profile?.bio === 'string' || Boolean(account.bio);
@@ -301,50 +300,31 @@ export function ProfileHeader({
             onPress={onPostsPress}
             style={styles.stat}
             accessibilityRole="button"
-            accessibilityLabel={typeof postsCount === 'number' ? `${postsCount} posts` : 'Posts' }>
-            {typeof postsCount === 'number' ? (
-              <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(postsCount)}</Text>
-            ) : (
-              <View style={[styles.statSkeleton, { backgroundColor: theme.skeleton }]} />
-            )}
+            accessibilityLabel={`${postsCount} posts`}>
+            <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(postsCount)}</Text>
             <Text style={[styles.statLabel, { color: theme.text }]}>Posts</Text>
           </Pressable>
           <Pressable
             onPress={onFollowersPress}
             style={styles.stat}
             accessibilityRole="button"
-            accessibilityLabel={typeof followerCount === 'number' ? `${followerCount} followers` : 'Followers'}>
-            {typeof followerCount === 'number' ? (
-              <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(followerCount)}</Text>
-            ) : (
-              <View style={[styles.statSkeleton, { backgroundColor: theme.skeleton }]} />
-            )}
+            accessibilityLabel={`${followerCount} followers`}>
+            <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(followerCount)}</Text>
             <Text style={[styles.statLabel, { color: theme.text }]}>Followers</Text>
           </Pressable>
           <Pressable
             onPress={onFollowingPress}
             style={styles.stat}
             accessibilityRole="button"
-            accessibilityLabel={typeof followingCount === 'number' ? `${followingCount} following` : 'Following'}>
-            {typeof followingCount === 'number' ? (
-              <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(followingCount)}</Text>
-            ) : (
-              <View style={[styles.statSkeleton, { backgroundColor: theme.skeleton }]} />
-            )}
+            accessibilityLabel={`${followingCount} following`}>
+            <Text style={[styles.statValue, { color: theme.text }]}>{compactCount(followingCount)}</Text>
             <Text style={[styles.statLabel, { color: theme.text }]}>Following</Text>
           </Pressable>
         </View>
       </View>
 
       <View style={styles.nameRow}>
-        {displayNameKnown ? (
-          <Text style={[styles.displayName, { color: theme.text }]}>{displayName}</Text>
-        ) : (
-          <View
-            style={[styles.nameSkeleton, { backgroundColor: theme.skeleton }]}
-            accessibilityLabel="Loading display name"
-          />
-        )}
+        <Text style={[styles.displayName, { color: theme.text }]}>{displayName}</Text>
       </View>
       {topGifterActive && topGifter ? (
         <View style={[styles.topGifterBadge, { borderColor: theme.rankGold }]}>
@@ -370,18 +350,11 @@ export function ProfileHeader({
       {account.pronouns ? (
         <Text style={[styles.pronouns, { color: theme.textMuted }]}>{account.pronouns}</Text>
       ) : null}
-      {bioKnown ? (
-        bio ? (
-          <Text style={[styles.bio, { color: theme.text }]} numberOfLines={bioExpanded ? undefined : 4}>
-            {bio}
-          </Text>
-        ) : null
-      ) : (
-        <View style={styles.bioSkeleton} accessibilityLabel="Loading bio">
-          <View style={[styles.bioSkeletonLine, { backgroundColor: theme.skeleton, width: '86%' }]} />
-          <View style={[styles.bioSkeletonLine, { backgroundColor: theme.skeleton, width: '58%' }]} />
-        </View>
-      )}
+      {bio ? (
+        <Text style={[styles.bio, { color: theme.text }]} numberOfLines={bioExpanded ? undefined : 4}>
+          {bio}
+        </Text>
+      ) : null}
       {/* Four lines fit above the actions; a longer bio gets one word to open it. */}
       {bioKnown && !bioExpanded && bio.length > 90 ? (
         <Pressable
@@ -638,10 +611,6 @@ const styles = StyleSheet.create({
   verifiedLabel: { fontSize: 12, fontWeight: '700', marginTop: 2 },
   pronouns: { fontSize: 12, marginTop: 1 },
   bio: { fontSize: 14, lineHeight: 19, marginTop: 3 },
-  statSkeleton: { width: 34, height: 13, borderRadius: 6, marginVertical: 3 },
-  nameSkeleton: { width: 112, height: 13, borderRadius: 6, marginVertical: 2 },
-  bioSkeleton: { gap: 6, marginTop: 6 },
-  bioSkeletonLine: { height: 10, borderRadius: 5 },
   bioMoreButton: { alignSelf: 'flex-start', paddingVertical: 2, minHeight: 20 },
   bioMore: { fontSize: 13, fontWeight: '600' },
   bioLink: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4, paddingVertical: 2 },

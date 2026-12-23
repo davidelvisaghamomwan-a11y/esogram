@@ -1385,6 +1385,10 @@ export type NewPostInput = {
   editorData?: Record<string, unknown> | null;
   /** Stable for every retry of the same editor draft. */
   publishKey?: string;
+  /** Camera effect used to record this post, when one was selected. */
+  effectId?: string | null;
+  /** Frozen effect params snapshot so later preset edits stay reproducible. */
+  effectParamsSnapshot?: string | null;
 };
 
 /** Who may see a post. Legacy values stay accepted for older rows. */
@@ -1481,6 +1485,8 @@ export async function createPost(
       allow_downloads: input.allowDownloads ?? true,
       post_kind: input.postKind === 'reel' ? 'reel' : 'post',
       editor_data: input.editorData ?? null,
+      effect_id: input.effectId ?? null,
+      effect_params_snapshot: input.effectParamsSnapshot ?? null,
       publish_key: input.publishKey,
       // Extra slides of a carousel post, in the order they were picked.
       media: (input.carousel ?? []).map((slide) => ({

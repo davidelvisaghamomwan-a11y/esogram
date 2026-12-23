@@ -13,7 +13,7 @@ import {
   readCachedSummary,
 } from '@/lib/profileCache';
 import { sameProfileHandle } from '@/lib/profileFast';
-import { partialProfileFromParams, type PartialProfile } from '@/lib/profileQueries';
+import { partialProfileFromParams, seedProfileQueryCache, type PartialProfile } from '@/lib/profileQueries';
 import type { ProfileUser } from '@/lib/profileData';
 import { useProfileStore } from '@/store/profileStore';
 import { goBack } from '@/utils/navigation';
@@ -136,14 +136,18 @@ export default function ProfileByUsernameScreen() {
   const me = useProfileStore((state) => state.me);
   const viewer = me;
 
-  // Synchronous first paint: seed from the in-memory cache or the route params.
+  // Synchronous first paint: seed the store and query cache from memory or
+  // the route params before the screen mounts, so no loading state appears.
   useState(() => {
     if (!handle) return true;
-    const cached = findCached(handle, useProfileStore.getState().me);
+    const viewerNow = useProfileStore.getState().me;
+    const cachedPage = peekCachedProfile(viewerNow, handle);
+    const cached = findCached(handle, viewerNow);
     if (cached) seedAccount(cached);
     const partial = partialProfileFromParams(params as Record<string, unknown>);
     if (!partial.username && handle) partial.username = handle;
     seedAccount(accountFromPartial(partial, handle));
+    seedProfileQueryCache(partial, handle, cached ?? cachedPage?.profile ?? null, cachedPage);
     return true;
   });
 
@@ -151,22 +155,34 @@ export default function ProfileByUsernameScreen() {
     if (!handle) return;
     let alive = true;
     // Cold start: read the small disk copies so the header fills before network.
-    if (!findStored(handle)) {
-      void readCachedSummary(viewer, handle)
-        .then((user) => { if (alive && user) seedAccount(user); })
-        .catch(() => {});
-      void readCachedProfile(viewer, handle)
-        .then((page) => { if (alive && page?.profile) seedAccount(page.profile); })
-        .catch(() => {});
-      void readCachedCharacterProfile(handle)
-        .then((user) => { if (alive && user) seedAccount(user); })
-        .catch(() => {});
-    }
+    const routePartial = partialProfileFromParams(params as Record<string, unknown>);
+    if (!routePartial.username && handle) routePartial.username = handle;
+    void readCachedSummary(viewer, handle)
+      .then((user) => {
+        if (!alive || !user) return;
+        seedAccount(user);
+        seedProfileQueryCache(routePartial, handle, user);
+      })
+      .catch(() => {});
+    void readCachedProfile(viewer, handle)
+      .then((page) => {
+        if (!alive || !page) return;
+        if (page.profile) seedAccount(page.profile);
+        seedProfileQueryCache(routePartial, handle, page.profile ?? null, page);
+      })
+      .catch(() => {});
+    void readCachedCharacterProfile(handle)
+      .then((user) => {
+        if (!alive || !user) return;
+        seedAccount(user);
+        seedProfileQueryCache(routePartial, handle, user);
+      })
+      .catch(() => {});
     if (viewer && !sameProfileHandle(handle, viewer)) {
       void refreshOtherAvatar(handle, () => alive).catch(() => {});
     }
     return () => { alive = false; };
-  }, [handle, viewer]);
+  }, [handle, params, viewer]);
 
   if (!handle) {
     return <UserNotFound onBack={() => goBack('/home')} />;

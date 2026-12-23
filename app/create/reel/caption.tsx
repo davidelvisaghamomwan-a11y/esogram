@@ -486,6 +486,7 @@ export default function CreateCaptionScreen() {
             })),
             audience: AUDIENCE_VALUE[audience],
             hideFromFeed: settings.hideFromFeed,
+            effectId: effectId ?? null,
             signal: abort.signal,
             onProgress: (value, label) => { setProgress(value); setUploadLabel(label); },
             onPublish: () => setCanCancel(false),
@@ -683,6 +684,7 @@ export default function CreateCaptionScreen() {
             : audioId
               ? { id: audioId, name: audioName ?? audioId, artist: '', artworkUrl: null }
               : null,
+          effectId: effectId ?? null,
         });
         createdRow = row ?? null;
         // Only a blocked photo stops the flow. A sensitive post is live, but

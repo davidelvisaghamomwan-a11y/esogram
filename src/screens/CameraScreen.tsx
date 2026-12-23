@@ -18,10 +18,17 @@ import {
   type FlashMode,
 } from 'expo-camera';
 import { Image } from 'expo-image';
+import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
 import { getGalleryAssets } from '@/src/lib/galleryLibrary';
-import { useEffect, useRef, useState } from 'react';
+import { loadSession } from '@/lib/session';
+import { fetchEffects, toggleEffectSave, type EffectItem } from '@/src/lib/effects';
+import { parseEffectParams, scaleEffectParams } from '@/src/lib/effectRenderer';
+import { CameraEffectsUI } from '@/src/components/CameraEffectsUI';
+import { EffectPreviewOverlay } from '@/src/components/EffectPreviewOverlay';
+import { Slider } from '../components/Slider';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -95,9 +102,60 @@ function RecordingRing({ progress }: { progress: number }) {
 
 export default function CameraScreen({ navigation, route }: RootStackScreenProps<'Camera'>) {
   const insets = useSafeAreaInsets();
+  const { effectId: initialEffectParam } = useLocalSearchParams<{ effectId?: string }>();
   // "Use audio" sends a sound into this picker; it travels on to the editor.
+  // selectedEffectId is separate state so changing effects never clears audio.
   const audioPreset = getCreateAudioPreset();
   useEffect(() => () => clearCreateAudioPreset(), []);
+  const [effects, setEffects] = useState<EffectItem[]>([]);
+  const [token, setToken] = useState('');
+  const [selectedEffectId, setSelectedEffectId] = useState<string | null>(null);
+  const [effectIntensity, setEffectIntensity] = useState(1);
+  const preselectedEffectRef = useRef(false);
+  const effectsRef = useRef<EffectItem[]>([]);
+  useEffect(() => {
+    effectsRef.current = effects;
+  }, [effects]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const token = (await loadSession().catch(() => null)) ?? '';
+        if (!active) return;
+        setToken(token);
+        const items = await fetchEffects({ token });
+        if (!active) return;
+        setEffects(items);
+        const wanted = typeof initialEffectParam === 'string' ? initialEffectParam.trim() : '';
+        if (wanted && !preselectedEffectRef.current) {
+          preselectedEffectRef.current = true;
+          const match = items.find((item) => item.id === wanted || item.slug === wanted);
+          if (match) setSelectedEffectId(match.id);
+        }
+      } catch {
+        // Effects are optional; the camera still works without them.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [initialEffectParam]);
+
+  const onToggleEffectSave = async (id: string) => {
+    const previous = effectsRef.current;
+    setEffects((current) =>
+      current.map((item) => (item.id === id ? { ...item, is_saved: !item.is_saved } : item))
+    );
+    try {
+      const result = await toggleEffectSave(id, token);
+      setEffects((current) =>
+        current.map((item) => (item.id === id ? { ...item, is_saved: result.saved } : item))
+      );
+    } catch {
+      setEffects(previous);
+    }
+  };
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [micPermission, requestMicrophonePermission] = useMicrophonePermissions();
 
@@ -140,6 +198,19 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const maxSeconds = route.params?.mode === 'reel' ? REEL_MAX_SECONDS : SHORT_MAX_SECONDS;
   const filterLook = FILTER_LOOKS[filterIndex % FILTER_LOOKS.length];
   const lutLook = LUT_LOOKS[lutIndex % LUT_LOOKS.length];
+  const selectedEffect = effects.find((item) => item.id === selectedEffectId) ?? null;
+  const parsedEffectParams = useMemo(
+    () => parseEffectParams(selectedEffect?.params_json),
+    [selectedEffect?.params_json],
+  );
+  const scaledEffectParams = useMemo(
+    () => scaleEffectParams(parsedEffectParams, effectIntensity),
+    [parsedEffectParams, effectIntensity],
+  );
+  const effectParamsSnapshot = useMemo(
+    () => (selectedEffect ? JSON.stringify({ ...scaledEffectParams, intensity: Math.round(effectIntensity * 100) }) : null),
+    [selectedEffect, scaledEffectParams, effectIntensity],
+  );
 
   /* ------------------------------ Lifecycle ------------------------------- */
 
@@ -278,6 +349,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       direct: true,
       storyMode,
       audio: audioPreset ?? undefined,
+      effectId: selectedEffectId,
+      effectParamsSnapshot,
     });
   };
 
@@ -450,6 +523,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       direct: true,
       storyMode,
       audio: audioPreset ?? undefined,
+      effectId: selectedEffectId,
+      effectParamsSnapshot,
     });
   };
 
@@ -571,6 +646,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
               style={[StyleSheet.absoluteFill, { backgroundColor: lutLook.color, opacity: lutLook.opacity }]}
             />
           ) : null}
+          <EffectPreviewOverlay effect={selectedEffect} intensity={effectIntensity} />
           {greenScreen ? (
             <View pointerEvents="none" style={styles.greenScreenFrame}>
               <Text style={styles.greenScreenLabel}>Green Screen ON</Text>
@@ -713,6 +789,30 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
 
       {/* Bottom controls */}
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 12 }]}>
+        {selectedEffect ? (
+          <View style={styles.intensityRow}>
+            <Text style={styles.intensityLabel}>Intensity</Text>
+            <View style={styles.intensitySlider}>
+              <Slider
+                value={Math.round(effectIntensity * 100)}
+                min={0}
+                max={100}
+                onChange={(value) => setEffectIntensity(value / 100)}
+                accent={colors.primary}
+              />
+            </View>
+            <Text style={styles.intensityValue}>{Math.round(effectIntensity * 100)}%</Text>
+          </View>
+        ) : null}
+        <CameraEffectsUI
+          effects={effects}
+          selectedId={selectedEffectId}
+          onSelect={(effect) => {
+            setSelectedEffectId(effect?.id ?? null);
+            setEffectIntensity(1);
+          }}
+          onToggleSave={(id) => void onToggleEffectSave(id)}
+        />
         <View style={styles.captureRow}>
           <TouchableOpacity
             style={styles.galleryThumb}
@@ -1035,6 +1135,29 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     backgroundColor: 'rgba(0,0,0,0.28)',
     zIndex: 20,
+  },
+  intensityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    minHeight: 36,
+  },
+  intensityLabel: {
+    color: colors.text,
+    fontSize: 11,
+    fontWeight: '700',
+    width: 54,
+  },
+  intensitySlider: {
+    flex: 1,
+  },
+  intensityValue: {
+    color: colors.text,
+    fontSize: 11,
+    fontWeight: '700',
+    width: 38,
+    textAlign: 'right',
   },
   captureRow: {
     flexDirection: 'row',

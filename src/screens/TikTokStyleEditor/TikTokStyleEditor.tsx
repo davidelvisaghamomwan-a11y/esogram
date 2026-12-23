@@ -314,6 +314,10 @@ export type TikTokStyleEditorProps = {
   initialAudience?: PostAudience;
   /** A sound chosen on an audio page, preselected and attached to the post. */
   initialAudio?: { id: string; title: string; artist: string; isOriginal?: boolean; streamUrl?: string; template?: EditorTemplateChoice } | null;
+  /** Camera effect chosen before opening the editor. */
+  initialEffectId?: string | null;
+  /** Frozen camera effect params for reproducible posts. */
+  initialEffectParamsSnapshot?: string | null;
   onClose: () => void;
   onPosted: () => void;
   backHandler?: RefObject<(() => void) | null>;
@@ -659,7 +663,7 @@ function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted, backHandler }: TikTokStyleEditorProps) {
+export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, initialEffectId = null, initialEffectParamsSnapshot = null, onClose, onPosted, backHandler }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const { t } = useLanguage();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
@@ -819,6 +823,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const activeStroke = useRef<DrawStroke | null>(null);
   const [filterTab, setFilterTab] = useState<FilterTab | 'Trending'>('Trending');
   const [effectId, setEffectId] = useState('normal');
+  // Catalog effect from the camera stays separate from the editor's motion effect.
+  const [catalogEffectId, setCatalogEffectId] = useState<string | null>(initialEffectId);
+  const [catalogEffectParamsSnapshot, setCatalogEffectParamsSnapshot] = useState<string | null>(initialEffectParamsSnapshot);
   const [moreOpen, setMoreOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
@@ -1070,6 +1077,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setMusicMuted(draft.musicMuted || draft.musicLevel <= 0);
       setVideoVolume(draft.videoVolume);
       setEffectId(draft.effectId);
+      setCatalogEffectId(draft.catalogEffectId ?? null);
+      setCatalogEffectParamsSnapshot(draft.effectParamsSnapshot ?? null);
       setStrokes(draft.strokes);
       setDetails((previous) => ({
         ...previous, ...DEFAULT_POST_DETAILS, ...draft.postDetails, description: draft.caption,
@@ -2545,6 +2554,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           autoCutPlan: autoCutPlan ?? null,
           editorDraft: draftMetadata,
           publishKey,
+          effectId: catalogEffectId,
+          effectParamsSnapshot: catalogEffectParamsSnapshot,
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -2578,6 +2589,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         autoCutPlan: autoCutPlan ?? null,
         editorDraft: draftMetadata,
         publishKey,
+        effectId: catalogEffectId,
+        effectParamsSnapshot: catalogEffectParamsSnapshot,
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
@@ -2593,7 +2606,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [postDetails, saveFilesToDevice, renderMixedSlide, audience, privacy, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms, autoCutPlan, editorDraft]);
+  }, [postDetails, saveFilesToDevice, renderMixedSlide, audience, privacy, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, catalogEffectId, catalogEffectParamsSnapshot, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms, autoCutPlan, editorDraft]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -3858,6 +3871,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       await saveSharedEditorDraft(owner, {
         clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel,
         videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
+        catalogEffectId, effectParamsSnapshot: catalogEffectParamsSnapshot,
         transition: transitionId, strokes, captions,
         voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, keepsOriginal: keepOriginalSound } : undefined,
         cover: cover ? { ...cover, text: coverText, color: coverColor } : undefined,
@@ -6114,19 +6128,6 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     autoCutPillLabel: { color: SOLID_WHITE, fontSize: 14, fontWeight: '700' },
     captionProgressPill: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, minHeight: 36, borderRadius: radius.pill, backgroundColor: GLASS_CONTROL, zIndex: 70, elevation: 70 },
     captionProgressText: { color: SOLID_WHITE, fontSize: 13, fontWeight: '600' },
-    attachSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 16, paddingTop: 18, gap: 10, zIndex: 72, elevation: 72 },
-    attachTabs: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 8, zIndex: 95, elevation: 95 },
-    attachTab: { minHeight: 34, paddingHorizontal: 14, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.55)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
-    attachTabActive: { backgroundColor: SOLID_WHITE },
-    attachTabLabel: { color: SOLID_WHITE, fontSize: 13, fontWeight: '600' },
-    attachTabLabelActive: { color: SOLID_BLACK },
-    attachTitle: { color: '#171717', fontSize: 17, fontWeight: '700' },
-    attachDone: { minWidth: TOUCH, minHeight: 40, alignItems: 'flex-end', justifyContent: 'center' },
-    attachDoneLabel: { color: '#171717', fontSize: 15, fontWeight: '700' },
-    attachInput: { minHeight: 48, borderRadius: 12, backgroundColor: '#F2F2F2', color: '#171717', paddingHorizontal: 12, fontSize: 15 },
-    attachRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E5E5E5' },
-    attachRowLabel: { color: '#171717', fontSize: 15, fontWeight: '600' },
-    attachHint: { color: SHEET_MUTED, fontSize: 13, paddingVertical: 12 },
     trimTitle: { color: SOLID_BLACK, fontSize: 16, fontWeight: '700' },
     trimHint: { color: SHEET_MUTED, fontSize: 13, textAlign: 'center' },
     trimReadout: { color: SOLID_BLACK, fontSize: 13, fontWeight: '600', textAlign: 'center', fontVariant: ['tabular-nums'] },

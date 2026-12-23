@@ -12,6 +12,7 @@
 import { truncateCharacters } from '@/lib/textLimits';
 import { Ionicons } from '@expo/vector-icons';
 import { UseEditorTemplate } from '@/components/posts/UseEditorTemplate';
+import { EffectPill } from '@/src/components/EffectPill';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -204,6 +205,10 @@ export function ReelInfo({
           </Pressable>
         ) : null}
       </View>
+
+      {reel.effect_id && reel.effect_name ? (
+        <EffectPill effectId={reel.effect_id} name={reel.effect_name} />
+      ) : null}
 
       {/* 2. Compact caption with "..." until tapped; links stay tappable. */}
       {caption ? (

@@ -72,6 +72,10 @@ export type PublishPostInput = {
   /** Server profile kind. Reels keep mixed media in Reels only; posts stay in Grid. */
   postKind?: 'post' | 'reel';
   publishKey?: string;
+  /** Camera effect selected for this post, sent as posts.effect_id. */
+  effectId?: string | null;
+  /** Frozen effect params snapshot for reproducible posts. */
+  effectParamsSnapshot?: string | null;
   signal?: AbortSignal;
   onProgress?: (value: number, label: string) => void;
 };
@@ -214,6 +218,8 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
           }
         : input.editorData ?? null,
       publishKey: input.publishKey,
+      effectId: input.effectId ?? null,
+      effectParamsSnapshot: input.effectParamsSnapshot ?? null,
       audience: AUDIENCE_VALUE[audience],
       allowComments: input.allowComments ?? true,
       allowReuse: input.allowReuse ?? false,

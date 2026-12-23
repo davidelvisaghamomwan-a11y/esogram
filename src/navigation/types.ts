@@ -13,9 +13,13 @@ export type MainTabParamList = {
 
 export type RootStackParamList = {
   Main: undefined;
-  Camera: { mode?: CreateMode } | undefined;
+  Camera: { mode?: CreateMode; effectId?: string } | undefined;
   Editor: {
     assets?: MediaAsset[];
+    /** Camera effect selected before opening the editor. */
+    effectId?: string | null;
+    /** Frozen effect params for reproducible posts. */
+    effectParamsSnapshot?: string | null;
     type?: CreateType | 'story';
     speed?: number;
     direct?: boolean;

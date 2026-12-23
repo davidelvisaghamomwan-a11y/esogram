@@ -51,6 +51,10 @@ export async function publishVideoReel(input: {
   /** Unified editor draft snapshot (media, timeline, audio, captions, overlays, effects, privacy). */
   editorDraft?: Record<string, unknown> | null;
   publishKey?: string;
+  /** Camera effect selected for this reel, sent as posts.effect_id. */
+  effectId?: string | null;
+  /** Frozen effect params snapshot for reproducible reels. */
+  effectParamsSnapshot?: string | null;
   /** A recorded voiceover: its file, level and length. Mixed over the video's sound. */
   voiceover?: { uri: string; volume: number; durationMs: number } | null;
   signal: AbortSignal;
@@ -211,6 +215,8 @@ export async function publishVideoReel(input: {
         }
       : input.editorData ?? null,
     publishKey: input.publishKey,
+    effectId: input.effectId ?? null,
+    effectParamsSnapshot: input.effectParamsSnapshot ?? null,
     // The uploaded file already has both gains applied. Keep the track credit,
     // but tell feed and Reels players not to stream its soundtrack a second time.
     videoVolume: input.music || input.voiceover ? 1 : input.videoVolume ?? 1,

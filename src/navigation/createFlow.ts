@@ -30,6 +30,10 @@ export type EditorHandoff = {
   audience?: StoryAudience;
   /** The sound chosen on an audio page, attached to the new post. */
   audio?: CreateAudioPreset | null;
+  /** Camera effect selected before opening the editor. */
+  effectId?: string | null;
+  /** Frozen effect params for reproducible posts. */
+  effectParamsSnapshot?: string | null;
 };
 
 /** The sound an audio page sends into the Create picker and editor. */
@@ -188,6 +192,8 @@ function routeTo(name: string, params: unknown, replace: boolean): void {
       storyMode,
       audience: record.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
       audio: record.audio === null ? null : recordAudio ?? createAudioPreset,
+      effectId: typeof record.effectId === 'string' && record.effectId.trim() ? record.effectId : null,
+      effectParamsSnapshot: typeof record.effectParamsSnapshot === 'string' && record.effectParamsSnapshot.trim() ? record.effectParamsSnapshot : null,
     };
     if (replace) router.replace('/create-flow/editor' as Href);
     else router.push('/create-flow/editor' as Href);

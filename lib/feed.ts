@@ -228,6 +228,9 @@ export type FeedPost = {
   allowDownloads?: boolean;
   /** Play count for a reel, when the server row carries it. */
   views?: number;
+  /** Camera effect used by this post. */
+  effect_id?: string | null;
+  effect_name?: string | null;
 };
 
 /** The editor's notes behind a story: what it shows and where it came from. */
@@ -358,6 +361,9 @@ export type PostRow = {
   view_count?: number | null;
   /** Reel tag positions, show time and movement keyframes from the Worker. */
   tagged_users?: { username: string; x: number; y: number; time?: number; track?: { t: number; x: number; y: number }[] }[];
+  /** Camera effect used by this post. */
+  effect_id?: string | null;
+  effect_name?: string | null;
 };
 
 type CommentRow = {
@@ -500,6 +506,8 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     stickerHotspots: stickerHotspotsFromEditorData(row.editor_data),
     taggedUsers: Array.isArray(row.tagged_users) ? row.tagged_users.map((tag) => tag.username) : undefined,
     createdAt: row.created_at,
+    effect_id: row.effect_id ?? undefined,
+    effect_name: row.effect_name ?? undefined,
     likes: Number(row.like_count ?? 0),
     likedByMe: Boolean(row.liked_by_me),
     savedByMe: Boolean(row.saved_by_me),

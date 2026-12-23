@@ -31,6 +31,10 @@ export type ProfileUser = {
   gender: string;
   isPrivate: boolean;
   isVerified: boolean;
+  /** Cached header counters, so a repeat profile open paints exact numbers. */
+  postsCount?: number;
+  followersCount?: number;
+  followingCount?: number;
   /** Shown under the name on a verified creator profile. */
   verifiedLabel?: string;
   links: ProfileLink[];

@@ -186,20 +186,6 @@ export function ProfileGrid({
   const tileAspectRatio = reels ? REEL_TILE_ASPECT_RATIO : 1;
 
   if (items.length === 0) {
-    if (loading) {
-      return (
-        <View
-          style={[styles.skeletonGrid, { width: gridWidth, alignSelf: 'center' }]}
-          accessibilityLabel="Loading posts">
-          {Array.from({ length: 9 }, (_, index) => (
-            <View
-              key={`grid-skeleton-${index}`}
-              style={{ width: tileWidth, aspectRatio: tileAspectRatio, backgroundColor: theme.skeleton }}
-            />
-          ))}
-        </View>
-      );
-    }
     return (
       <View style={[styles.empty, { maxWidth: MAX_WIDTH, alignSelf: 'center' }]}>
         <Ionicons name={tagged ? 'pricetag-outline' : emptyIcon} size={tagged ? 58 : 38} color={theme.textMuted} />
@@ -302,7 +288,6 @@ const styles = StyleSheet.create({
   grid: { paddingVertical: 0 },
   row: { justifyContent: 'flex-start', gap: 2 },
   rowGap: { height: 2 },
-  skeletonGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
   tile: { width: '100%', height: '100%' },
   badgeText: {
     color: '#FFFFFF',

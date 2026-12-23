@@ -34,6 +34,7 @@ import { ApiError, apiRequest, deletePost, fetchPostById } from '@/lib/api';
 import { loadProfileReels } from '@/lib/media/profileReels';
 import { refreshOwnBio } from '@/lib/profileBio';
 import { PROFILE_PREFETCH_THRESHOLD_PX } from '@/lib/profileFast';
+import { writeCachedProfile, writeCachedSummary } from '@/lib/profileCache';
 import { RESUME_DEFER_MS } from '@/lib/resumeOptimizer';
 import {
   PROFILE_GRID_LIMIT,
@@ -300,6 +301,45 @@ export function ProfileScreen() {
     retry: retryProfileQuery,
   });
   const slimGridItems = useMemo(() => flattenProfileGridPages(gridQuery.data?.pages), [gridQuery.data?.pages]);
+  const lastGridPage = gridQuery.data?.pages?.[gridQuery.data.pages.length - 1];
+
+  // Keep the next visit instant: save the header and grid after a real fetch.
+  useEffect(() => {
+    if (!metadataLoaded || !profileData) return;
+    const handle = String(profileData.username || resolvedUsername || '').trim();
+    if (!handle) return;
+    const summary: ProfileUser = {
+      id: profileData.id || account?.id || handle,
+      username: handle,
+      displayName: profileData.displayName || account?.displayName || handle,
+      avatar: profileData.avatarUrl || account?.avatar || '',
+      bio: profileData.bio ?? '',
+      website: account?.website ?? null,
+      pronouns: account?.pronouns ?? '',
+      gender: account?.gender ?? '',
+      isPrivate: Boolean(profileData.isPrivate),
+      isVerified: Boolean(profileData.isVerified),
+      postsCount: typeof profileData.postsCount === 'number' ? profileData.postsCount : undefined,
+      followersCount: typeof profileData.followersCount === 'number' ? profileData.followersCount : undefined,
+      followingCount: typeof profileData.followingCount === 'number' ? profileData.followingCount : undefined,
+      links: account?.links ?? [],
+    };
+    void writeCachedSummary(me, handle, summary).catch(() => {});
+  }, [account, me, metadataLoaded, profileData, resolvedUsername]);
+
+  useEffect(() => {
+    if (!slimGridItems.length || !resolvedUsername) return;
+    void writeCachedProfile(me, resolvedUsername, {
+      tiles: slimGridItems.map((item) => ({
+        id: item.id,
+        image: item.thumbUrl,
+        mediaType: item.type,
+      })),
+      posts: [],
+      cursor: lastGridPage?.nextCursor ?? null,
+      total: typeof profileData?.postsCount === 'number' ? profileData.postsCount : null,
+    }).catch(() => {});
+  }, [lastGridPage?.nextCursor, me, profileData?.postsCount, resolvedUsername, slimGridItems]);
   const publishedPostId = isMe && typeof params.publishedPostId === 'string' ? params.publishedPostId : null;
   const publishedPost = useFeedStore((state) =>
     publishedPostId
@@ -402,10 +442,14 @@ export function ProfileScreen() {
     }
   }, [profileData, profileQuery.isPlaceholderData, resolvedUsername]);
 
+  const profileQueryFailed = profileQuery.isError;
+  const gridQueryFailed = gridQuery.isError;
+  const refetchProfile = profileQuery.refetch;
+  const refetchGrid = gridQuery.refetch;
   const retryFailedProfile = useCallback(() => {
-    if (profileQuery.isError) void profileQuery.refetch();
-    if (gridEnabled && gridQuery.isError) void gridQuery.refetch();
-  }, [gridEnabled, gridQuery.isError, gridQuery.refetch, profileQuery.isError, profileQuery.refetch]);
+    if (profileQueryFailed) void refetchProfile();
+    if (gridEnabled && gridQueryFailed) void refetchGrid();
+  }, [gridEnabled, gridQueryFailed, profileQueryFailed, refetchGrid, refetchProfile]);
 
   // A temporary network or session fault must heal by itself: retry the failed
   // profile queries when the screen is focused again or the app comes back.
@@ -901,12 +945,7 @@ export function ProfileScreen() {
     return <LockedProfile account={account} />;
   }
 
-  const gridLoading =
-    tab === 'posts'
-      ? (!metadataLoaded && !profileQuery.isError) ||
-        (gridEnabled && gridQuery.isPending) ||
-        gridQuery.isFetchingNextPage
-      : false;
+  const gridLoading = tab === 'posts' ? gridQuery.isFetchingNextPage : false;
 
   // Posts tab: slim grid pages from the Worker (id, thumbUrl, type, duration).
   // A just-published post and offline device posts stay on top until the
@@ -990,11 +1029,9 @@ export function ProfileScreen() {
   const gridError = gridQuery.isError || (!gridEnabled && profileQuery.isError);
   const gridEmptyText =
     tab === 'reels'
-      ? profileReelsLoading
-        ? 'Loading reels…'
-        : profileReelsError
-          ? 'Could not load reels. Try again later.'
-          : 'No reels yet'
+      ? profileReelsError
+        ? 'Could not load reels. Try again later.'
+        : 'No reels yet'
       : tab === 'tagged'
         ? 'No tagged posts yet'
         : gridError
@@ -1137,9 +1174,7 @@ export function ProfileScreen() {
           postCount={
             typeof profileData?.postsCount === 'number'
               ? profileData.postsCount
-              : profileQuery.isError
-                ? postTiles.length
-                : undefined
+              : postTiles.length || undefined
           }
           onBack={() => goBack('/home')}
           onAccountMenu={() => (isMe ? setAccountSheet(true) : setSafetySheet(true))}

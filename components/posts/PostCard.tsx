@@ -45,6 +45,7 @@ import { PostMedia } from './PostMedia';
 import { PostOptionsModal } from './PostOptionsModal';
 import { PostShareSheet } from './PostShareSheet';
 import { PostTimestamp } from './PostTimestamp';
+import { EffectPill } from '@/src/components/EffectPill';
 import { CommentsSheet } from '@/components/profile/CommentsSheet';
 import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 import type { PostLabels } from './types';
@@ -506,6 +507,12 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         onPress={openLikes}
       />
 
+      {post.effect_id && post.effect_name ? (
+        <View style={styles.effectRow}>
+          <EffectPill effectId={post.effect_id} name={post.effect_name} />
+        </View>
+      ) : null}
+
       <PostCaption
         username={post.author.username}
         isVerified={Boolean(post.author.isVerified)}
@@ -633,6 +640,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     paddingBottom: 4,
   },
+  effectRow: { paddingHorizontal: 10, paddingTop: 4 },
   taggedLine: { flex: 1, fontSize: 12, marginLeft: 8 },
   taggedPeopleRow: { minHeight: 34, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, marginTop: 4, marginBottom: 3 },
   taggedAvatars: { flexDirection: 'row', alignItems: 'center' },

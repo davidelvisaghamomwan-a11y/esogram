@@ -71,6 +71,8 @@ export default function CreateFlowEditorRoute() {
             postMode={handoff.type === 'post' && handoff.storyMode !== true}
             initialAudience={handoff.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE'}
             initialAudio={handoff.audio ?? null}
+            initialEffectId={handoff.effectId ?? null}
+            initialEffectParamsSnapshot={handoff.effectParamsSnapshot ?? null}
             onClose={close}
             backHandler={backHandler}
             onPosted={() => router.replace('/home' as Href)}

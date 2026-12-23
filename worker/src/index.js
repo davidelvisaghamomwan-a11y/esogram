@@ -7,6 +7,7 @@ import { purgePreCutoffAiHighlights, syncDueAiCharacterHighlights } from './ai-h
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { hasReusableEdits, parseReusableEditorTemplate } from '../../lib/media/reusableEditorTemplate.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
+import { handleEffectsRoutes } from './routes/effects.ts';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 import { ensureRankingSchema, recordRankingSignal, getRankingProfile, resetRankingPreferences, removeRankingTopic, deleteRankingUserData, rankHomeRows, rankReels, rankExploreRows, rankSuggestedPeople, scoreCandidate, topicsFromPost, isCarouselPost, saveOnboarding, saveLocale, rankColdStartHome, rankColdStartReels, rankColdStartExplore, INTEREST_CATEGORIES, normalizeInterests, rowMatchesLocation, detectLanguage } from './ranking.js';
 
@@ -1298,7 +1299,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.title, p.link_url, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.music_muted, p.editor_data, p.created_at,
+         p.caption, p.title, p.link_url, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.effect_id, (SELECT name FROM effects WHERE id=p.effect_id) AS effect_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.music_muted, p.editor_data, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
@@ -1701,6 +1702,8 @@ async function mapPosts(request, env, rows, viewerId) {
     link_url: row.link_url ?? null,
     location_id: row.location_id ?? null,
     location_name: row.location_name ?? null,
+    effect_id: row.effect_id ?? null,
+    effect_name: row.effect_name ?? null,
     tags: row.tags ?? '',
     audio: (() => {
       const audioId = row.audio_track_id ?? (row.media_type === 'video' ? `audio-original-${row.username}` : null);
@@ -3473,7 +3476,7 @@ function postPollSticker(row, stickerId) {
 async function postPollPayload(env, postId, stickerId, userId) {
   const rows = await all(
     env,
-    'SELECT option_index, COUNT(*) AS total FROM post_poll_votes WHERE post_id = ? AND sticker_id = ? GROUP BY option_index',
+    'SELECT option_index, COUNT(*) AS total FROM post_poll_votes WHERE post_id = ? AND sticker_id = ? GROUP BY option_index ORDER BY option_index ASC',
     postId,
     stickerId
   );
@@ -3499,7 +3502,10 @@ async function getPostPoll(request, env, params) {
 async function votePostPoll(request, env, params) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
-  const option = Number(body.option_index ?? body.optionIndex ?? body.option);
+  const rawOption = body.option_index ?? body.optionIndex ?? body.option;
+  const option = typeof rawOption === 'number'
+    ? rawOption
+    : typeof rawOption === 'string' && rawOption.trim() !== '' ? Number(rawOption) : NaN;
   if (!Number.isInteger(option) || option < 0 || option > 1) {
     throw new HttpError(400, 'invalid_option', 'Choose one of the two answers');
   }
@@ -4109,7 +4115,19 @@ async function createPost(request, env) {
   const requestedPreview = Number(body.subscriber_preview_seconds ?? body.subscriberPreviewSeconds ?? 0);
   const subscriberPreviewSeconds = Number.isFinite(requestedPreview) ? Math.max(0, Math.min(60, Math.round(requestedPreview * 10) / 10)) : 0;
   // Phase 2 editor data (drawing, filter, cover text, ...) is kept with the post.
-  const editorDataJson = serializeEditorData(body.editor_data ?? body.editorData);
+  const rawEffectSnapshot = body.effect_params_snapshot ?? body.effectParamsSnapshot ?? null;
+  let effectParamsSnapshot = null;
+  if (typeof rawEffectSnapshot === 'string' && rawEffectSnapshot.trim()) {
+    try { effectParamsSnapshot = JSON.parse(rawEffectSnapshot); } catch { effectParamsSnapshot = rawEffectSnapshot; }
+  } else if (rawEffectSnapshot && typeof rawEffectSnapshot === 'object' && !Array.isArray(rawEffectSnapshot)) {
+    effectParamsSnapshot = rawEffectSnapshot;
+  }
+  const rawEditorData = body.editor_data ?? body.editorData;
+  const editorDataInput = effectParamsSnapshot && (!rawEditorData || (typeof rawEditorData === 'object' && !Array.isArray(rawEditorData)))
+    ? { ...(rawEditorData ?? {}), effect_params_snapshot: effectParamsSnapshot }
+    : rawEditorData;
+  const editorDataJson = serializeEditorData(editorDataInput);
+  const effectId = String(body.effect_id ?? body.effectId ?? '').trim().slice(0, 128) || null;
   const timestamp = now();
   // One audio row per new sound or catalogue track. A reused original sound
   // already has its row (or resolves from the creator's post), so the first
@@ -4139,8 +4157,8 @@ async function createPost(request, env) {
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
                         audio_start_at, audio_duration, video_volume, music_volume, music_muted,
                         created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads,
-                        allow_comments, allow_reuse, content_disclosure, ai_generated, subscriber_preview_seconds, editor_data, title, link_url)
-     VALUES (${new Array(47).fill('?').join(',')})`,
+                        allow_comments, allow_reuse, content_disclosure, ai_generated, subscriber_preview_seconds, editor_data, title, link_url, effect_id)
+     VALUES (${new Array(48).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -4188,7 +4206,8 @@ async function createPost(request, env) {
     subscriberPreviewSeconds,
     editorDataJson,
     title || null,
-    linkUrl
+    linkUrl,
+    effectId
   );
   const inserts = slides.map((slide, index) => env.DB.prepare(
     `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
@@ -4252,6 +4271,9 @@ async function createPost(request, env) {
       if (existing) return existing;
     }
     throw error;
+  }
+  if (effectId) {
+    await run(env, 'UPDATE effects SET uses_count = uses_count + 1 WHERE id = ?', effectId);
   }
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
   // A blocked post is not published. A sensitive one is published and covered.
@@ -10147,7 +10169,7 @@ async function aiHostChat(request, env) {
 /* Reels: video posts in the same `posts` table                              */
 /* -------------------------------------------------------------------------- */
 
-const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.low_key, p.poster_key, p.caption, p.audience, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.audio_track_id, p.editor_data, p.hide_from_feed, u.is_ai,
+const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.low_key, p.poster_key, p.caption, p.audience, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.audio_track_id, p.editor_data, p.hide_from_feed, p.effect_id, (SELECT name FROM effects WHERE id=p.effect_id) AS effect_name, u.is_ai,
          p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.music_muted,
          p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
@@ -10200,6 +10222,8 @@ function mapReel(request, row, taggedUsers = [], commentPreview = null) {
     audio_music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
     audio_music_muted: Number(row.music_muted ?? 0) === 1,
     effects: [],
+    effect_id: row.effect_id ?? null,
+    effect_name: row.effect_name ?? null,
     created_at: row.created_at,
     likes: Number(row.like_count ?? 0),
     comments: Number(row.comment_count ?? 0),
@@ -13839,6 +13863,11 @@ export default {
         const match = pattern.exec(url.pathname);
         if (!match) continue;
         return await handler(request, env, match.groups ?? {});
+      }
+      if (url.pathname === '/api/effects' || url.pathname.startsWith('/api/effects/')) {
+        const viewer = await currentUser(request, env);
+        const effectsResponse = await handleEffectsRoutes(request, url, env, viewer?.id ?? null);
+        if (effectsResponse) return effectsResponse;
       }
       return json({ error: { code: 'not_found', message: 'No such endpoint' } }, 404);
     } catch (res) {

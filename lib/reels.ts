@@ -128,6 +128,9 @@ export type Reel = {
   privacyLabels?: string[];
   /** Tagged accounts with their position, show time and movement keyframes. */
   tagPins: ReelTagPin[];
+  /** Camera effect used by this reel. */
+  effect_id?: string | null;
+  effect_name?: string | null;
 };
 
 export type ReelComment = {
@@ -388,6 +391,8 @@ type ReelRow = {
   views?: number;
   gifts_count?: number;
   effects?: string | string[] | null;
+  effect_id?: string | null;
+  effect_name?: string | null;
   created_at?: string;
   liked_by_me?: number | boolean;
   saved_by_me?: number | boolean;
@@ -482,6 +487,8 @@ export function mapReelRow(row: ReelRow): Reel {
     location: row.location_name ?? undefined,
     locationId: row.location_id ?? undefined,
     effects: effects.length ? effects : ['glitter'],
+    effect_id: row.effect_id ?? undefined,
+    effect_name: row.effect_name ?? undefined,
     audio: {
       id: audioId,
       name: row.audio_name || `Original audio · ${row.username}`,
@@ -537,6 +544,8 @@ export function reelFromPostRow(row: PostRow): Reel {
     audio_video_volume: row.audio?.video_volume,
     audio_music_volume: row.audio?.music_volume,
     audio_music_muted: row.audio?.music_muted,
+    effect_id: row.effect_id ?? null,
+    effect_name: row.effect_name ?? null,
     created_at: row.created_at,
     likes: row.like_count,
     comments: row.comments?.length,
@@ -567,7 +576,9 @@ export function reelFromFeedPost(post: FeedPost): Reel | null {
     caption: post.caption, audio_id: post.audio?.id, audio_name: post.audio?.name,
     audio_artist: post.audio?.artist, location_id: post.locationId ?? null, location_name: post.location ?? null,
     audio_video_volume: post.audio?.videoVolume,
-    audio_music_volume: post.audio?.musicVolume, audio_music_muted: post.audio?.musicMuted, created_at: post.createdAt, likes: post.likes,
+    audio_music_volume: post.audio?.musicVolume, audio_music_muted: post.audio?.musicMuted,
+    effect_id: post.effect_id ?? null, effect_name: post.effect_name ?? null,
+    created_at: post.createdAt, likes: post.likes,
     comments: post.comments.length, liked_by_me: Number(post.likedByMe),
     saved_by_me: Number(post.savedByMe), sensitive: post.sensitive,
     views: post.views ?? 0,

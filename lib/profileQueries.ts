@@ -15,6 +15,8 @@ import {
   type ProfileGridPage,
   type ProfileMetadata,
 } from '@/lib/api';
+import type { CachedProfilePage } from '@/lib/profileFast';
+import type { ProfileUser } from '@/lib/profileData';
 import { queryClient } from '@/lib/queryClient';
 
 export const PROFILE_GRID_LIMIT = 12;
@@ -166,6 +168,76 @@ export function profilePlaceholder(profile?: Partial<PartialProfile> | null): Pr
 
 export function profileToQueryData(metadata: ProfileMetadata): ProfileQueryData {
   return { ...metadata, userId: metadata.id };
+}
+
+function gridPageFromCachedProfile(page: CachedProfilePage): ProfileGridPage {
+  return {
+    items: page.tiles.map((tile): ProfileGridItem => {
+      const image = tile.image;
+      const thumbUrl = typeof image === 'string'
+        ? image
+        : image && typeof image === 'object' && 'uri' in image ? String(image.uri ?? '') : '';
+      return {
+        id: tile.id,
+        thumbUrl,
+        type: tile.mediaType === 'video' ? 'video' : 'image',
+        duration: null,
+      };
+    }).filter((item) => Boolean(item.id)),
+    nextCursor: page.cursor ?? null,
+  };
+}
+
+/**
+ * Puts a cached header and first grid page into the shared query cache before
+ * the screen mounts. The data paints at once and stays stale, so the network
+ * refresh still runs in the background without a loading state.
+ */
+export function seedProfileQueryCache(
+  profile: Partial<PartialProfile> | null | undefined,
+  fallbackHandle: string,
+  summary?: ProfileUser | null,
+  page?: CachedProfilePage | null
+): void {
+  const partial = normalizePartialProfile(profile) ?? {};
+  const keyId = profileKeyFor(partial) || clean(fallbackHandle).toLowerCase();
+  if (!keyId) return;
+  const handle = clean(summary?.username) || partial.username || clean(fallbackHandle);
+  const fromSummary: ProfileQueryData = summary
+    ? {
+        id: summary.id || partial.userId || handle,
+        userId: summary.id || partial.userId || handle,
+        username: summary.username || partial.username || handle,
+        displayName: summary.displayName || partial.displayName || summary.username || handle,
+        avatarUrl: summary.avatar || partial.avatarUrl || '',
+        bio: summary.bio,
+        website: summary.website ?? null,
+        isPrivate: Boolean(summary.isPrivate),
+        isVerified: Boolean(summary.isVerified),
+        ...(typeof summary.postsCount === 'number' ? { postsCount: summary.postsCount } : {}),
+        ...(typeof summary.followersCount === 'number' ? { followersCount: summary.followersCount } : {}),
+        ...(typeof summary.followingCount === 'number' ? { followingCount: summary.followingCount } : {}),
+        ...(partial.userId ? { id: partial.userId, userId: partial.userId } : {}),
+        ...(partial.username ? { username: partial.username } : {}),
+        ...(partial.displayName ? { displayName: partial.displayName } : {}),
+        ...(partial.avatarUrl ? { avatarUrl: partial.avatarUrl } : {}),
+      }
+    : { ...partial, ...(partial.userId ? { id: partial.userId } : {}) };
+  const existing = queryClient.getQueryData<ProfileQueryData>(profileQueryKey(keyId));
+  const hasFreshHeader = Boolean(existing && typeof existing.bio === 'string');
+  if (!hasFreshHeader) {
+    queryClient.setQueryData<ProfileQueryData>(profileQueryKey(keyId), { ...fromSummary, ...existing }, { updatedAt: 0 });
+  }
+  if (page && page.tiles.length) {
+    const id = profilePostsQueryKey(keyId);
+    const existingGrid = queryClient.getQueryData<{ pages?: ProfileGridPage[]; pageParams?: unknown[] }>(id);
+    if (!existingGrid?.pages?.some((entry) => entry.items?.length)) {
+      queryClient.setQueryData(id, {
+        pages: [gridPageFromCachedProfile(page), ...(existingGrid?.pages?.slice(1) ?? [])],
+        pageParams: [null, ...(existingGrid?.pageParams?.slice(1) ?? [])],
+      }, { updatedAt: 0 });
+    }
+  }
 }
 
 /** Reads the active profile view model from cache, including optimistic edits. */
