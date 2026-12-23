@@ -62,7 +62,7 @@ export default function DeleteAccountHelpScreen() {
         <Text style={styles.title}>Delete your Esogram account</Text>
         <Text style={styles.lead}>
           This page explains how to permanently delete your Esogram account and the personal data
-          linked to it. Start in the app, or by email if you can't reach it.
+          linked to it. Start in the app, or by email if you cannot reach it.
         </Text>
 
         {/* Two options */}
