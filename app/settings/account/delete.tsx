@@ -238,6 +238,10 @@ export default function DeleteAccountScreen() {
         <DeletedLink label="Take a Break →" onPress={() => go('/settings/activity/time-spent')} />
       </View>
 
+      <DeletedLink
+        label="Read the public account deletion instructions →"
+        onPress={() => go('/delete-account')}
+      />
       <DeletedFootnote>
         Download your data before the 30 days end. The archive includes photos, videos, comments,
         messages and profile details.
