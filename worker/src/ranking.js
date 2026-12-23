@@ -328,7 +328,7 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
   return { ok: true, signal, delta: Number(delta.toFixed(3)), topics, immediate: signal === 'not_interested' || signal === 'hide' };
 }
 
-export async function getRankingProfile(env, userId) {
+export async function getRankingProfile(env, userId, now = Date.now()) {
   await ensureRankingSchema(env);
   const [topicRows, creatorRows, blockedTopicRows, blockedCreatorRows, pref, onboarding, languageSetting, signalCount] = await Promise.all([
     env.DB.prepare('SELECT topic, score, updated_at FROM ranking_topics WHERE user_id = ? ORDER BY score DESC').bind(userId).all(),
@@ -346,7 +346,8 @@ export async function getRankingProfile(env, userId) {
   try { interests = normalizeInterests(JSON.parse(String(onboarding?.interests_json ?? '[]'))); } catch { interests = []; }
   const signalTotal = Number(signalCount?.total ?? 0);
   const doneAt = onboarding?.onboarding_done_at ?? null;
-  const ageHours = doneAt ? Math.max(0, (Date.now() - new Date(doneAt).getTime()) / 3600000) : null;
+  const nowMs = typeof now === 'number' ? now : new Date(now).getTime();
+  const ageHours = doneAt ? Math.max(0, (nowMs - new Date(doneAt).getTime()) / 3600000) : null;
   const onboardingProfile = onboarding ? {
     interests,
     country: onboarding.country ?? '',

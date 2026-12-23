@@ -64,7 +64,7 @@ for (let i = 0; i < 6; i += 1) addRow(`feedFashion${i}`, 'cFashion', 'fashion ou
 // Onboarding requires at least 3 interests; Skip is allowed.
 await assert.rejects(() => saveOnboarding(env, 'uNew', { interests: ['fashion', 'dance'] }, NOW), /min_interests/);
 await saveOnboarding(env, 'uNew', { interests: ['fashion', 'dance', 'comedy'], country: 'NG', city: 'Lagos', language: 'en' }, NOW);
-const profile = await getRankingProfile(env, 'uNew');
+const profile = await getRankingProfile(env, 'uNew', NOW);
 assert.equal(profile.coldStart, true, 'Fresh account must start in cold-start mode');
 assert.deepEqual(profile.onboarding.interests, ['fashion', 'dance', 'comedy']);
 assert.equal(profile.onboarding.country, 'NG');
@@ -87,7 +87,7 @@ for (let i = 1; i < feed.rows.length; i += 1) {
 
 // Skipped onboarding account still gets a full trending feed.
 await saveOnboarding(env, 'uSkip', { skipped: true, language: 'en' }, NOW);
-const skipProfile = await getRankingProfile(env, 'uSkip');
+const skipProfile = await getRankingProfile(env, 'uSkip', NOW);
 assert.equal(skipProfile.coldStart, true);
 const skipFeed = rankColdStartHome(rows.slice(0, 8), skipProfile, { limit: 8, offset: 0, now: NOW });
 assert.equal(skipFeed.rows.length, 8, 'Skip account still gets a full feed');
@@ -117,7 +117,7 @@ for (let i = 0; i < 4; i += 1) {
   await recordRankingSignal(env, 'uNew', { postId: `reelDance${i}`, signal: 'save' }, NOW);
   await recordRankingSignal(env, 'uNew', { postId: `reelComedy${i}`, signal: 'skip', seconds: 1, percent: 0.05 }, NOW);
 }
-const liveProfile = await getRankingProfile(env, 'uNew');
+const liveProfile = await getRankingProfile(env, 'uNew', NOW);
 assert.equal(liveProfile.coldStart, true, 'Still cold start before 50 signals');
 const adapted = rankColdStartReels(rows, liveProfile, { limit: 8, offset: 10, page: 3, now: NOW });
 assert.ok(adapted.rows.every((row) => row.ranking.sessionAdapted), 'Reel 11+ uses live session ranking');
@@ -142,12 +142,12 @@ await saveOnboarding(env, 'uSkip', { skipped: true }, NOW);
 for (let i = 0; i < 50; i += 1) {
   await recordRankingSignal(env, 'uSkip', { postId: `reelFashion${i % 8}`, signal: 'like' }, NOW);
 }
-const learned = await getRankingProfile(env, 'uSkip');
+const learned = await getRankingProfile(env, 'uSkip', NOW);
 assert.equal(learned.coldStart, false, '50 signals switch to full personal algorithm');
 // After 24 hours cold start also ends.
 db.prepare("UPDATE ranking_onboarding SET onboarding_done_at = '2026-12-20T00:00:00.000Z' WHERE user_id = 'uNew'").run();
 await resetRankingPreferences(env, 'uNew');
-const oldProfile = await getRankingProfile(env, 'uNew');
+const oldProfile = await getRankingProfile(env, 'uNew', NOW);
 assert.equal(oldProfile.coldStart, false, '24 hours switch to full personal algorithm');
 assert.equal(oldProfile.onboarding, null, 'Reset clears selected interests and locale');
 assert.equal(oldProfile.topics.length, 0, 'Reset clears learned and selected topics');
