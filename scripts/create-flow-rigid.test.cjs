@@ -34,11 +34,11 @@ for (const file of files) {
 assert.equal(fs.existsSync('src/screens/GalleryPicker.tsx'), false, 'old selector GalleryPicker is deleted');
 
 const createFlow = read('src/navigation/createFlow.ts');
-assert.match(createFlow, /router\.push\(galleryPath\(mode\) as Href\)/, '+ opens the gallery picker');
+assert.match(createFlow, /router\.push\(cameraPath\(mode\) as Href\)/, '+ opens the camera first');
 assert.match(createFlow, /router\.push\(galleryPath\(audio\.template/, 'Use audio opens the gallery picker');
 
 const createRoute = read('app/create.tsx');
-assert.match(createRoute, /Redirect href="\/create-flow\/gallery\?mode=post"/, '/create opens the gallery picker');
+assert.match(createRoute, /Redirect href="\/create-flow\/camera\?mode=post"/, '/create opens the camera first');
 assert.match(read('app/create/story.tsx'), /Redirect href="\/create-flow\/gallery\?mode=story"/, 'Story deep link opens the gallery picker');
 assert.match(read('app/story/camera.tsx'), /Redirect href="\/create-flow\/gallery\?mode=story"/, 'old story camera link opens the gallery picker');
 

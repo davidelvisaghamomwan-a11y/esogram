@@ -40,10 +40,10 @@ new Function('require', 'module', 'exports', js)((id) => {
 }, mod, mod.exports);
 
 mod.exports.openCreateCamera();
-assert.deepEqual(pushes, ['/create-flow/gallery?mode=post'], 'the bottom + opens the gallery picker first');
+assert.deepEqual(pushes, ['/create-flow/camera?mode=post'], 'the bottom + opens the camera first');
 pushes.length = 0;
 mod.exports.openCreateCamera('story');
-assert.deepEqual(pushes, ['/create-flow/gallery?mode=story'], 'the Home story plus opens the same gallery picker in Story mode');
+assert.deepEqual(pushes, ['/create-flow/camera?mode=story'], 'the Home story plus opens the same camera in Story mode');
 pushes.length = 0;
 allowed = false;
 mod.exports.openCreateCamera();
@@ -84,7 +84,7 @@ assert.match(tray, /onPress=\{onAddStory\}[\s\S]{0,220}Add to your story/, 'the 
 
 // ---- /create deep link stays the same action ------------------------------
 const createRoute = read('app/create.tsx');
-assert.match(createRoute, /Redirect href="\/create-flow\/gallery\?mode=post"/, '/create opens the same gallery picker as the plus buttons');
+assert.match(createRoute, /Redirect href="\/create-flow\/camera\?mode=post"/, '/create opens the same camera as the plus buttons');
 
 // No duplicate Create menu remains in the active Profile or Home screens.
 assert.ok(!/title="Create"|CreateSheet/.test(profile + '\n' + home), 'no duplicate Create menu exists in Profile or Home');

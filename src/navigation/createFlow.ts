@@ -83,15 +83,15 @@ export function cameraPath(mode: CreateMode = 'post'): string {
 }
 
 /**
- * The one Create action: the centre + in the bottom bar, the + in the Home
- * header and `/create` all open the gallery picker first. The Story plus opens
- * the same gallery picker in Story mode. A picked item goes straight to the
- * editor; the gallery has a camera button for capture.
+ * The one Create action: the centre + in the bottom bar, the + on Profile and
+ * `/create` open the camera first, like TikTok. The Story plus opens the same
+ * camera in Story mode. A capture goes straight to the editor; the camera has
+ * a gallery button for existing media.
  */
 export function openCreateCamera(mode: CreateMode = 'post'): void {
   if (!guardRestrictedAction('post')) return;
   createAudioPreset = null;
-  router.push(galleryPath(mode) as Href);
+  router.push(cameraPath(mode) as Href);
 }
 
 /**

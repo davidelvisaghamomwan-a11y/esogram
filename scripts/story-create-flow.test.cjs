@@ -68,10 +68,10 @@ new Function('require', 'module', 'exports', js)((id) => {
 
 assert.equal(typeof mod.exports.openCreateStoryFlow, 'function', 'createFlow exposes the Story editor handoff');
 mod.exports.openCreateCamera('story');
-assert.deepEqual(pushes, ['/create-flow/gallery?mode=story'], 'Story mode opens the Create gallery picker');
+assert.deepEqual(pushes, ['/create-flow/camera?mode=story'], 'Story mode opens the Create camera');
 pushes.length = 0;
 mod.exports.openCreateCamera('post');
-assert.deepEqual(pushes, ['/create-flow/gallery?mode=post'], 'bottom + opens the gallery picker by default');
+assert.deepEqual(pushes, ['/create-flow/camera?mode=post'], 'bottom + opens the camera by default');
 pushes.length = 0;
 mod.exports.openCreateStoryFlow(
   [{ id: 's1', uri: 'file:///photo.jpg', type: 'photo', width: 1080, height: 1920, duration: 0 }],
