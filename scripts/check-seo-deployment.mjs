@@ -7,7 +7,7 @@ export async function verifySeoDeployment(host, options = {}) {
     return response;
   };
 
-  const publicRoutes = ['/', '/about', '/privacy-policy', '/help', '/help/guidelines', '/help/terms', '/account/suspended', '/account/restricted', '/account/deleted', '/account/deactivated', '/account/disabled'];
+  const publicRoutes = ['/', '/about', '/terms-of-service', '/privacy-policy', '/help', '/help/guidelines', '/help/terms', '/account/suspended', '/account/restricted', '/account/deleted', '/account/deactivated', '/account/disabled'];
   const [pages, robots, sitemap] = await Promise.all([
     Promise.all(publicRoutes.map((route) => request(route))),
     request('/robots.txt'),

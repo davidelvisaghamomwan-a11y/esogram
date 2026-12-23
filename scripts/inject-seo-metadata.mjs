@@ -10,6 +10,12 @@ const pages = [
     description: 'Learn about Esogram, the social networking app for sharing photos, videos, Stories and Reels, discovering creators and connecting through messages.',
   },
   {
+    route: '/terms-of-service',
+    candidates: ['terms-of-service.html', join('terms-of-service', 'index.html')],
+    title: 'Terms of Service — Esogram',
+    description: 'Read the Esogram Terms of Service covering accounts, content, safety, moderation, advertising, privacy and your rights.',
+  },
+  {
     route: '/privacy-policy',
     candidates: ['privacy-policy.html', join('privacy-policy', 'index.html')],
     title: 'Esogram Privacy Policy',

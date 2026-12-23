@@ -38,6 +38,7 @@ requireMatch(privacy, /This Privacy Policy explains how Esogram/, 'server-render
 requireMatch(privacy, /property="og:url" content="https:\/\/esogram\.com\/privacy-policy"/, 'Privacy Policy Open Graph URL');
 
 const publicPages = [
+  { route: '/terms-of-service', content: /Terms of Service/, title: 'Terms of Service' },
   { route: '/help', content: /Search help articles/, title: 'Help Center' },
   { route: '/help/guidelines', content: /Be real/, title: 'Community Guidelines' },
   { route: '/help/terms', content: /About Esogram/, title: 'Terms of Use' },
@@ -57,11 +58,11 @@ for (const page of publicPages) {
 
 if (!read('robots.txt').includes('Sitemap: https://esogram.com/sitemap.xml')) fail('robots.txt sitemap declaration');
 const sitemap = read('sitemap.xml');
-const publicUrls = ['https://esogram.com/', 'https://esogram.com/about', 'https://esogram.com/privacy-policy', ...publicPages.map((page) => 'https://esogram.com' + page.route)];
+const publicUrls = ['https://esogram.com/', 'https://esogram.com/about', 'https://esogram.com/terms-of-service', 'https://esogram.com/privacy-policy', ...publicPages.map((page) => 'https://esogram.com' + page.route)];
 for (const url of publicUrls) {
   if (!sitemap.includes('<loc>' + url + '</loc>')) fail('sitemap missing ' + url);
 }
-console.log('SEO export verification passed: homepage, About, Privacy Policy, Help Center, Guidelines, Terms and account status pages, canonical URLs, social metadata, JSON-LD, robots.txt and sitemap.xml.');
+console.log('SEO export verification passed: homepage, About, Privacy Policy, Help Center, Guidelines, Terms of Service and account status pages, canonical URLs, social metadata, JSON-LD, robots.txt and sitemap.xml.');
 
 if (!/^\s*<\?xml version="1\.0" encoding="UTF-8"\?>/i.test(sitemap)) fail('sitemap XML declaration');
 if (!/<urlset\s+xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">[\s\S]*<\/urlset>\s*$/.test(sitemap)) fail('sitemap XML root or namespace');
