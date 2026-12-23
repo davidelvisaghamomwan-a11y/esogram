@@ -59,7 +59,7 @@ export function timelineExportAvailability() {
 export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOverlay[]) {
   const { clips, speed, exportSettings } = timeline;
   if (!clips.length) throw new Error('Choose a video clip first.');
-  if (!Number.isFinite(speed) || speed < 0.25 || speed > 4) throw new Error('Choose a supported playback speed.');
+  if (!Number.isFinite(speed) || speed < 0.1 || speed > 10) throw new Error('Choose a supported playback speed.');
   const segments = clips.map((clip) => {
     if (clip.type !== 'video' || !/^(file|content):\/\//.test(clip.uri) || !Number.isFinite(clip.sourceDuration)) {
       throw new Error('Replace missing or unsupported clips with videos from your phone.');

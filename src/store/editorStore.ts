@@ -61,7 +61,7 @@ function nextId(prefix: string): string {
 }
 
 export function effectiveClipSpeed(clip: EditorClip, speed: number): number {
-  return clamp(speed * (clip.type === 'video' ? clip.initialSpeed ?? 1 : 1), 0.25, 4);
+  return clamp(speed * (clip.type === 'video' ? clip.initialSpeed ?? 1 : 1), 0.1, 10);
 }
 
 export function clipOutputDuration(clip: EditorClip, speed: number): number {
@@ -185,7 +185,7 @@ export type EditorState = {
   discardClip: (index: number) => boolean;
   replaceClip: (index: number, uri: string, type: MediaAsset['type'], sourceDuration: number) => void;
   addText: (input: TextInput, span?: 'slide') => string;
-  updateText: (id: string, patch: Partial<TextInput>) => void;
+  updateText: (id: string, patch: Partial<TextOverlay>) => void;
   moveText: (id: string, x: number, y: number) => void;
   setOverlayTransform: (kind: 'text' | 'sticker', id: string, patch: OverlayTransformPatch) => void;
   setTextAnimation: (id: string, animation: OverlayAnimation) => void;
@@ -405,7 +405,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       trimStart: first ? first.start : 0,
       trimEnd: first ? first.end : 0,
       // The camera can open the editor with a speed already chosen (0.5x, 1x, 2x).
-      speed: clamp(options?.speed ?? 1, 0.25, 4),
+      speed: clamp(options?.speed ?? 1, 0.1, 10),
       logSource,
       logProfile: logSource ? 'S-Log' : null,
     });
@@ -414,7 +414,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   setProjectName: (name) => set({ projectName: name.trim() || 'Untitled' }),
 
   setSpeed: (speed) => {
-    const safe = clamp(speed, 0.25, 4);
+    const safe = clamp(speed, 0.1, 10);
     const state = get();
     const clip = state.clips[state.currentClip];
     if (!clip) {

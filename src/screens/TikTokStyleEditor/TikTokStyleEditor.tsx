@@ -91,6 +91,7 @@ import { clipResumePosition, shouldReleaseEditorMedia } from '@/lib/editorResume
 import { EditorDock, EditorIcon, EDITOR_PINK } from './editorChrome';
 import { storyAudienceForPost } from './storyAudience';
 import { EditorStickerPicker } from './stickerPicker';
+import TimelineEditor from './TimelineEditor';
 import { EditorPhotoCrop, type PhotoRatio } from './photoCrop';
 import { TemplateSelector, type EditorSheetMode, type TemplatePreset } from './templateSelector';
 
@@ -816,6 +817,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [effectId, setEffectId] = useState('normal');
   const [moreOpen, setMoreOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const me = useProfileStore((state) => state.me);
   const [shareOpen, setShareOpen] = useState(false);
   const [shareQuery, setShareQuery] = useState('');
@@ -3761,6 +3763,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   const requestClose = () => {
     if (busy) return;
+    if (timelineOpen) { setTimelineOpen(false); return; }
     if (step === 'post') {
       if (postPreview) { setPostPreview(false); pauseVideo(); }
       else if (coverOpen) setCoverOpen(false);
@@ -4094,7 +4097,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       },
                     ]}
                     resizeMode={ResizeMode.COVER}
-                    shouldPlay={playing && (step === 'edit' || postPreview)}
+                    shouldPlay={playing && !timelineOpen && (step === 'edit' || postPreview)}
                     rate={activeClipSpeed}
                     volume={soundOpen ? 0 : duckedOriginalLevel}
                     onLoad={() => {
@@ -5548,6 +5551,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             }
             void postStory(storyAudience);
           }} onNext={goNext}>
+          {!busy ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Open timeline editor"
+              onPress={() => { closeCanvasSheet(); pauseVideo(); setSelection(null); setTimelineOpen(true); }} style={styles.autoCutPill}>
+              <Ionicons name="film-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.autoCutPillLabel}>Timeline</Text>
+            </Pressable>
+          ) : null}
           {clip.type === 'video' && !busy ? (
             <Pressable accessibilityRole="button" accessibilityLabel={t.editor.autocut.pill}
               accessibilityState={{ selected: Boolean(autoCutPlan) }}
@@ -5650,6 +5660,26 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             </Pressable>
           </View>
         </View>
+      ) : null}
+
+      {timelineOpen ? (
+        <TimelineEditor
+          onClose={() => { setTimelineOpen(false); setPlaying(false); }}
+          slideFilters={slideFilters}
+          onChangeSlideFilters={(value) => setSlideFilters(value as typeof slideFilters)}
+          captions={captions}
+          onChangeCaptions={(value) => setCaptions(value)}
+          music={music}
+          onChangeMusic={(value) => setMusic(value)}
+          musicVolume={musicVolume}
+          onChangeMusicVolume={(value) => { setMusicVolume(value); setMusicMuted(value <= 0); }}
+          originalVolume={originalLevel}
+          onChangeOriginalVolume={(value) => setVideoVolume(value)}
+          effectId={effectId}
+          onChangeEffectId={(value) => setEffectId(value)}
+          videoSize={videoSize}
+          onChangeVideoSize={(value) => setVideoSize(value)}
+        />
       ) : null}
 
       {/* Drag-to-delete: the Post and Next buttons hide, and only the trash circle shows. */}

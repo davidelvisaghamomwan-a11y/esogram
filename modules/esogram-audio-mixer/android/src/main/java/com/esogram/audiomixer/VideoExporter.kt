@@ -54,7 +54,7 @@ object VideoExporter {
   ) {
     val segments = options.segments.orEmpty()
     val speed = options.speed
-    if (segments.isEmpty() || !speed.isFinite() || speed !in 0.25..4.0 ||
+    if (segments.isEmpty() || !speed.isFinite() || speed !in 0.1..10.0 ||
       segments.any { it.startMs < 0.0 || !it.startMs.isFinite() || !it.endMs.isFinite() ||
         it.endMs - it.startMs <= 10.0 || (it.sourceUri ?: videoUri).isNullOrBlank() }
     ) {
