@@ -8,12 +8,15 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useLanguage } from '@/lib/i18n';
+import { TOUCH_TARGET } from '@/lib/layout';
+import { editorChromeColors as chrome } from '@/lib/theme';
 import { clipOutputDuration } from '@/src/store/editorStore';
 import type { EditorClip } from '@/src/types/create';
 import { formatDuration } from '@/src/utils/format';
 import { TIMELINE_SOUND_EFFECTS, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { MusicChoice } from './editorData';
 import { previewSize, timeAtOffset } from './multiTrackLayout';
+import { readWebFilmstrip } from './webFilmstrip';
 
 type Tool = 'edit' | 'sound' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust';
 type Props = {
@@ -41,24 +44,30 @@ const tools: { id: Tool; icon: keyof typeof Ionicons.glyphMap }[] = [
 const hitSlop = { top: 8, bottom: 8, left: 6, right: 6 };
 const frameCache = new Map<string, string[]>();
 
-async function makeFrames(clip: EditorClip, isActive: () => boolean): Promise<string[]> {
+async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string[]> {
   const key = `${clip.uri}|${clip.start}|${clip.end}`;
   const cached = frameCache.get(key);
   if (cached) return cached;
-  const frames: string[] = [];
-  for (let i = 0; i < 3 && isActive(); i += 1) {
-    try {
-      const frame = await VideoThumbnails.getThumbnailAsync(clip.uri, { time: Math.round((clip.start + (clip.end - clip.start) * i / 3) * 1000), quality: 0.45 });
-      if (!isActive()) return [];
-      const size = Math.max(frame.width, frame.height);
-      const resize = size > 180 ? frame.width >= frame.height ? { width: 180 } : { height: 180 } : null;
-      const small = resize ? await manipulateAsync(frame.uri, [{ resize }], { compress: 0.7, format: SaveFormat.JPEG }) : frame;
-      frames.push(small.uri);
-    } catch { break; }
+  const times = [0, 1, 2].map((i) => clip.start + (clip.end - clip.start) * i / 3);
+  const frames = Platform.OS === 'web' ? await readWebFilmstrip(clip.uri, times, signal) : [];
+  if (Platform.OS !== 'web') {
+    for (const time of times) {
+      if (signal.aborted) return [];
+      try {
+        const frame = await VideoThumbnails.getThumbnailAsync(clip.uri, { time: Math.round(time * 1000), quality: 0.45 });
+        if (signal.aborted) return [];
+        const size = Math.max(frame.width, frame.height);
+        const resize = size > 180 ? frame.width >= frame.height ? { width: 180 } : { height: 180 } : null;
+        const small = resize ? await manipulateAsync(frame.uri, [{ resize }], { compress: 0.7, format: SaveFormat.JPEG }) : frame;
+        frames.push(small.uri);
+      } catch { break; }
+    }
   }
-  if (!isActive()) return [];
-  if (frameCache.size >= 40) frameCache.delete(frameCache.keys().next().value!);
-  frameCache.set(key, frames);
+  if (signal.aborted) return [];
+  if (frames.length) {
+    if (frameCache.size >= 40) frameCache.delete(frameCache.keys().next().value!);
+    frameCache.set(key, frames);
+  }
   return frames;
 }
 
@@ -68,6 +77,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const insets = useSafeAreaInsets();
   const { language } = useLanguage();
   const compact = height < 450;
+  const toolWidth = Math.max(TOUCH_TARGET, Math.min(72, Math.floor((width - insets.left - insets.right - 24 - 5 * 6) / 6)));
   const names = labels[language.code as keyof typeof labels] ?? labels.en;
   const [expanded, setExpanded] = useState(false);
   const [pixelsPerSecond, setPixelsPerSecond] = useState(40);
@@ -83,16 +93,17 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const clipKey = clips.map((clip) => `${clip.id}|${clip.uri}|${clip.start}|${clip.end}`).join('\n');
 
   useEffect(() => {
-    let live = true;
-    if (!active) return () => { live = false; };
+    if (!active) return;
+    const request = new AbortController();
     void (async () => {
       for (const clip of clips) {
-        const images = await makeFrames(clip, () => live);
-        if (!live) return;
+        if (request.signal.aborted) break;
+        const images = await makeFrames(clip, request.signal);
+        if (request.signal.aborted) break;
         setFrames((previous) => ({ ...previous, [clip.id]: images }));
       }
     })();
-    return () => { live = false; };
+    return () => request.abort();
   // Only regenerate if a source or trim changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clipKey, active]);
@@ -215,7 +226,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     </View>
     <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={styles.dock}
       contentContainerStyle={styles.dockContent} renderItem={({ item, index }) =>
-        <Pressable accessibilityRole="button" accessibilityLabel={names[index]} hitSlop={hitSlop} onPress={() => onTool(item.id)} style={[styles.tool, compact && styles.compactTool]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={names[index]} hitSlop={hitSlop} onPress={() => onTool(item.id)} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool]}>
           <Ionicons name={item.icon} color="#FFFFFF" size={23} />
           <Text numberOfLines={1} adjustsFontSizeToFit style={styles.toolText}>{names[index]}</Text>
         </Pressable>} />
@@ -226,8 +237,8 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000000' },
   header: { height: 48, paddingHorizontal: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   compactBar: { height: 42 },
-  headerButton: { width: 42, height: 40, alignItems: 'center', justifyContent: 'center' },
-  next: { backgroundColor: '#FE2C55', borderRadius: 10 },
+  headerButton: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
+  next: { backgroundColor: chrome.primary, borderRadius: 12 },
   preview: { alignSelf: 'center', borderRadius: 12, overflow: 'hidden', backgroundColor: '#171717' },
   transport: { height: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 },
   time: { color: '#FFFFFF', fontSize: 12, fontVariant: ['tabular-nums'], flex: 1 },
@@ -248,8 +259,8 @@ const styles = StyleSheet.create({
   effectCue: { position: 'absolute', alignItems: 'center' },
   playhead: { position: 'absolute', left: '50%', top: 20, bottom: 0, width: 2, backgroundColor: '#FFFFFF' },
   dock: { flexGrow: 0, maxHeight: 80 },
-  dockContent: { gap: 8, paddingHorizontal: 12, paddingTop: 6 },
-  tool: { width: 68, height: 66, borderRadius: 12, backgroundColor: '#1C1C1E', justifyContent: 'center', alignItems: 'center', gap: 4, paddingHorizontal: 4 },
+  dockContent: { gap: 6, paddingHorizontal: 12, paddingTop: 6 },
+  tool: { height: 58, borderRadius: 10, backgroundColor: chrome.control, justifyContent: 'center', alignItems: 'center', gap: 4, paddingHorizontal: 4 },
   compactTool: { height: 50 },
   toolText: { color: '#FFFFFF', fontSize: 11, textAlign: 'center' },
 });

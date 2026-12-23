@@ -14,6 +14,8 @@ import {
   type TextStyle,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { editorChromeColors as chrome } from '@/lib/theme';
+import { TOUCH_TARGET } from '@/lib/layout';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import type { TextBackground, TextOverlay } from '@/src/types/create';
@@ -195,7 +197,7 @@ function TextSizeSlider({ value, onChange, top, height }: {
 
 export function TextEditor({
   item, width, topInset, bottomInset, frame, panel, onPanelChange,
-  onChangeText, onUpdate, onDone, onDelete, mediaBackdrop,
+  onChangeText, onUpdate, onDone, onCancel, onDelete, mediaBackdrop,
 }: Props) {
   const { height: screenHeight } = useWindowDimensions();
   // Only the floating style strip lifts for the keyboard. The photo canvas never moves.
@@ -421,7 +423,9 @@ export function TextEditor({
       </Pressable>
       <View pointerEvents="none" style={styles.dim} />
       <View style={[styles.topBar, { height: top, paddingTop: topInset }]}>
-        <View style={styles.topBarSide} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Cancel text editing" onPress={onCancel} style={styles.topBarSide}>
+          <Ionicons name="chevron-back" size={24} color={chrome.text} />
+        </Pressable>
         <View style={styles.toolbarIcons}>
           <Pressable accessibilityRole="button" accessibilityLabel="Choose font" onPress={openFont} style={styles.toolbarButton}>
             <Text style={[styles.serif, fontStyle('Vintage')]}>A</Text>
@@ -554,11 +558,11 @@ export function TextEditor({
 
 const styles = StyleSheet.create({
   root: { ...StyleSheet.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' },
-  topBar: { position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, backgroundColor: '#000000',
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingBottom: 20 },
-  topBarSide: { width: 60 },
-  toolbarIcons: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  toolbarButton: { alignItems: 'center', justifyContent: 'center', width: 44, height: 44 },
+  topBar: { position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, backgroundColor: chrome.tool,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingBottom: 12 },
+  topBarSide: { width: TOUCH_TARGET, height: TOUCH_TARGET, justifyContent: 'center', alignItems: 'center' },
+  toolbarIcons: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  toolbarButton: { alignItems: 'center', justifyContent: 'center', width: '25%', maxWidth: TOUCH_TARGET + 4, height: TOUCH_TARGET },
   serif: { color: '#FFFFFF', fontSize: 26 },
   background: { width: 22, height: 22, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
   backgroundOn: { backgroundColor: '#FFFFFF' },
@@ -566,7 +570,7 @@ const styles = StyleSheet.create({
   rainbow: { overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#FFFFFF',
     backgroundColor: '#FE2C55' },
   rainbowCore: { backgroundColor: '#FFFFFF' },
-  done: { width: 60, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
+  done: { width: TOUCH_TARGET + 6, minHeight: TOUCH_TARGET, alignItems: 'flex-end', justifyContent: 'center' },
   doneLabel: { color: '#FFFFFF', fontWeight: '700', fontSize: 17 },
   mediaBackdrop: { position: 'absolute', overflow: 'hidden', backgroundColor: 'transparent' },
   dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.16)' },
