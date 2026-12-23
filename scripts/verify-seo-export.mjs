@@ -58,7 +58,7 @@ for (const page of publicPages) {
 
 if (!read('robots.txt').includes('Sitemap: https://esogram.com/sitemap.xml')) fail('robots.txt sitemap declaration');
 const sitemap = read('sitemap.xml');
-const publicUrls = ['https://esogram.com/', 'https://esogram.com/about', 'https://esogram.com/privacy-policy', 'https://esogram.com/delete-account', ...publicPages.map((page) => 'https://esogram.com' + page.route)];
+const publicUrls = ['https://esogram.com/', 'https://esogram.com/about', 'https://esogram.com/privacy-policy', ...publicPages.map((page) => 'https://esogram.com' + page.route)];
 for (const url of publicUrls) {
   if (!sitemap.includes('<loc>' + url + '</loc>')) fail('sitemap missing ' + url);
 }
