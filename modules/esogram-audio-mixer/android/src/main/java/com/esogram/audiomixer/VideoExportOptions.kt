@@ -29,4 +29,8 @@ class VideoExportOptions : Record {
   @Field var videoScale: Double = 1.0
   @Field var videoOffsetX: Double = 0.0
   @Field var videoOffsetY: Double = 0.0
+  /** Output timeline times in ms where a punch-zoom transition peaks. */
+  @Field var punchZoomCentersMs: List<Double>? = null
+  /** Full width of each punch-zoom window in ms. */
+  @Field var punchZoomDurationMs: Double = 0.0
 }

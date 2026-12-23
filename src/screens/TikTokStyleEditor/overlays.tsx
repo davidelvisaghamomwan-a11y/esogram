@@ -38,7 +38,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { lightHaptic } from '@/lib/haptics';
 import type { StickerKind, StickerOverlay, TextFont, TextOverlay, TextBackground } from '@/src/types/create';
-import { editorFontStyle, TEXT_SIZE_BASE } from './textEditorConfig';
+import { editorFontStyle, TEXT_SCALE_MAX, TEXT_SIZE_BASE } from './textEditorConfig';
 
 /** Height of the bottom band where dropping an overlay deletes it (screen pixels). */
 export const TRASH_ZONE_HEIGHT = 160;
@@ -111,7 +111,7 @@ function colorWithAlpha(color: string, alpha: number): string {
  */
 export function textOverlayStyle(item: TextOverlay, frameWidth = OVERLAY_BASE_WIDTH, frameHeight?: number): TextStyle {
   const unit = overlayUnit(frameWidth);
-  let size = unit * clampOverlayScale(item.scale ?? 1);
+  let size = unit * Math.min(clampOverlayScale(item.scale ?? 1), TEXT_SCALE_MAX);
   if (frameHeight && characterCount(item.text) > 120) {
     // Fit long text in the central safe area. Account for explicit line breaks
     // and reserve enough space for wide glyphs and font padding.
@@ -286,6 +286,7 @@ const STICKER_LOOKS: Record<StickerKind, { glyph: string; card: boolean }> = {
   Poll: { glyph: '📊', card: true },
   Location: { glyph: '📍', card: true },
   Mention: { glyph: '@', card: true },
+  Link: { glyph: '🔗', card: true },
   Hashtag: { glyph: '#', card: true },
   Music: { glyph: '♫', card: true },
   Timer: { glyph: '⏱', card: true },

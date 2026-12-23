@@ -31,7 +31,7 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, ra
 }
 
 export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet, busy, disabled = false, avatar, bottom, onToggle, onAdd,
-  onSelect, onDelete, onStory, onNext, onLayout, children }: {
+  onSelect, onDelete, onStory, onNext, onLayout, children, trayToggle = true, showTray = true }: {
   clips: EditorClip[];
   thumbnails: Record<string, string>;
   current: number;
@@ -50,16 +50,22 @@ export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet
   onNext: () => void;
   onLayout: (height: number) => void;
   children?: ReactNode;
+  /** False hides the chevron that opens the clip strip (video editor default). */
+  trayToggle?: boolean;
+  /** False hides the clip strip and add tile even when expanded. */
+  showTray?: boolean;
 }) {
   const locked = busy || disabled;
   return (
     <View style={[styles.dock, { paddingBottom: bottom + 8 }]} onLayout={(e) => onLayout(e.nativeEvent.layout.height)}>
       {children}
-      <View style={styles.toggle}>
-        <EditorIcon label={collapseSheet ? 'Collapse templates' : expanded ? 'Collapse slides' : 'Expand slides'}
-          icon={expanded || collapseSheet ? 'chevron-down' : 'chevron-up'} onPress={onToggle} />
-      </View>
-      {expanded ? (
+      {trayToggle ? (
+        <View style={styles.toggle}>
+          <EditorIcon label={collapseSheet ? 'Collapse templates' : expanded ? 'Collapse slides' : 'Expand slides'}
+            icon={expanded || collapseSheet ? 'chevron-down' : 'chevron-up'} onPress={onToggle} />
+        </View>
+      ) : null}
+      {expanded && showTray ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.slides}>
           {clips.map((clip, index) => {
             const uri = clip.type === 'photo' ? clip.uri : thumbnails[clip.uri];

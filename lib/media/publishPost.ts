@@ -25,6 +25,7 @@ import { useFeedStore } from '@/store/feedStore';
 import { useMediaPickerStore } from '@/store/mediaPickerStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useTagStore } from '@/store/tagStore';
+import type { AutoCutPlan } from '@/lib/media/autoCut';
 
 const AUDIENCE_VALUE: Record<CreateAudience, 'EVERYONE' | 'FRIENDS' | 'SUBSCRIBERS' | 'ONLY_ME' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS'> = {
   Everyone: 'EVERYONE',
@@ -64,6 +65,10 @@ export type PublishPostInput = {
   settings?: CreateSettings;
   /** Editor settings saved with the post (filter, drawing, cover text). */
   editorData?: Record<string, unknown> | null;
+  /** Non-destructive AutoCut plan chosen in the editor. */
+  autoCutPlan?: AutoCutPlan | null;
+  /** Unified editor draft snapshot (media, timeline, audio, captions, overlays, effects, privacy). */
+  editorDraft?: Record<string, unknown> | null;
   /** Server profile kind. Reels keep mixed media in Reels only; posts stay in Grid. */
   postKind?: 'post' | 'reel';
   publishKey?: string;
@@ -201,7 +206,13 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       musicVolume: input.musicVolume ?? 1,
       musicMuted: input.musicMuted ?? false,
       postKind: input.postKind ?? 'post',
-      editorData: input.editorData ?? null,
+      editorData: input.autoCutPlan || input.editorDraft
+        ? {
+            ...(input.editorData ?? {}),
+            ...(input.autoCutPlan ? { auto_cut_plan: input.autoCutPlan } : {}),
+            ...(input.editorDraft ? { editor_draft: input.editorDraft } : {}),
+          }
+        : input.editorData ?? null,
       publishKey: input.publishKey,
       audience: AUDIENCE_VALUE[audience],
       allowComments: input.allowComments ?? true,

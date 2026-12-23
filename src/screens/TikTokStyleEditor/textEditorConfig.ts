@@ -30,7 +30,18 @@ export const EDITOR_TEXT_FONTS = [
 type Font = Extract<(typeof EDITOR_TEXT_FONTS)[number], EditorFontEntry>;
 export type EditorTextFont = Font['id'];
 const assets = EDITOR_TEXT_FONTS.filter((item): item is Font => 'asset' in item);
-export const EDITOR_TEXT_FONT_ASSETS = Object.fromEntries(assets.map((item) => [item.family, item.asset]));
+/** TikTok Sans weights available to the Classic preset (Medium / SemiBold / Bold). */
+export const EDITOR_TIKTOK_SANS_FAMILIES = {
+  medium: 'Editor-TikTokSans-Medium',
+  semiBold: 'Editor-TikTokSans-SemiBold',
+  bold: 'Editor-TikTokSans-Bold',
+} as const;
+export const EDITOR_TEXT_FONT_ASSETS = {
+  ...Object.fromEntries(assets.map((item) => [item.family, item.asset])),
+  [EDITOR_TIKTOK_SANS_FAMILIES.medium]: require('@/assets/fonts/TikTokSans-Medium.ttf'),
+  [EDITOR_TIKTOK_SANS_FAMILIES.semiBold]: require('@/assets/fonts/TikTokSans-SemiBold.ttf'),
+  [EDITOR_TIKTOK_SANS_FAMILIES.bold]: require('@/assets/fonts/TikTokSans-Bold.ttf'),
+};
 
 export function editorFontStyle(font: string): TextStyle {
   const entry: EditorFontEntry = assets.find((item) => item.id === font)
@@ -77,5 +88,7 @@ export {
 } from './textEditorLayout';
 export const TEXT_SIZE_BASE = 22;
 export const TEXT_SIZE_MIN = 12;
-export const TEXT_SIZE_MAX = 72;
+/** Upper bound for overlay text so a dragged or saved size never looks oversized. */
+export const TEXT_SIZE_MAX = 56;
+export const TEXT_SCALE_MAX = TEXT_SIZE_MAX / TEXT_SIZE_BASE;
 export const clampTextSize = (size: number) => Math.min(TEXT_SIZE_MAX, Math.max(TEXT_SIZE_MIN, size));

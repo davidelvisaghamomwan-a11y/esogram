@@ -133,8 +133,28 @@ object VideoExporter {
 
       val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
       val builder = Composition.Builder(listOf(sequence))
-      if (overlays.isNotEmpty()) {
-        builder.setEffects(Effects(emptyList<AudioProcessor>(), listOf(OverlayEffect(overlays))))
+      val compositionEffects = mutableListOf<Effect>()
+      val zoomCenters = options.punchZoomCentersMs.orEmpty()
+        .filter { it.isFinite() && it >= 0.0 }
+        .map { (it * 1000.0).toLong() }
+        .sorted()
+      val zoomDurationMs = if (options.punchZoomDurationMs.isFinite()) {
+        options.punchZoomDurationMs.coerceIn(0.0, 2000.0)
+      } else {
+        0.0
+      }
+      if (zoomCenters.isNotEmpty() && zoomDurationMs > 0.0) {
+        compositionEffects.add(
+          PunchZoomTransform(
+            centerTimesUs = zoomCenters.toLongArray(),
+            halfWindowUs = ((zoomDurationMs * 500.0).toLong()).coerceAtLeast(1L),
+            strength = 0.12f,
+          )
+        )
+      }
+      if (overlays.isNotEmpty()) compositionEffects.add(OverlayEffect(overlays))
+      if (compositionEffects.isNotEmpty()) {
+        builder.setEffects(Effects(emptyList<AudioProcessor>(), compositionEffects))
       }
       composition = builder.build()
     } catch (error: Throwable) {
@@ -182,6 +202,36 @@ object VideoExporter {
         promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not start video export.", error)
       }
     }
+  }
+
+  /** Smoothly zooms the composited frame around each AutoCut punch-zoom cut time. */
+  private class PunchZoomTransform(
+    private val centerTimesUs: LongArray,
+    private val halfWindowUs: Long,
+    private val strength: Float,
+  ) : MatrixTransformation {
+    private val matrix = Matrix()
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size = Size(inputWidth, inputHeight)
+
+    override fun getMatrix(presentationTimeUs: Long): Matrix {
+      matrix.reset()
+      var peak = 0f
+      for (center in centerTimesUs) {
+        val distance = kotlin.math.abs(presentationTimeUs - center)
+        if (distance < halfWindowUs) {
+          val progress = 1f - distance.toFloat() / halfWindowUs.toFloat()
+          if (progress > peak) peak = progress
+        }
+      }
+      if (peak > 0f) {
+        val zoom = 1f + strength * peak
+        matrix.postScale(zoom, zoom)
+      }
+      return matrix
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
   }
 
   /** Zooms around the frame centre, then moves the result by a share of the frame. */
