@@ -204,46 +204,77 @@ export default function AiCharactersScreen() {
     const username = (match?.[1] ?? instagramUrl.trim().replace(/^@+/, '')).replace(/^@+/, '');
     if (!username) throw new Error('Enter a valid Instagram profile link.');
     if (!instagramOwnershipConfirmed) throw new Error('Confirm that you own this profile or have permission to create its AI representation.');
-    setImportJob(null);
-    setImportResolver(null);
-    setImportedCharacterId('');
-    setInstagramProfile(null);
-    const started = await aiCharacters.startInstagramImport(instagramUrl.trim(), true);
-    const profile: InstagramImportProfile = started.profile ?? started.job.profile ?? { username };
-    setInstagramProfile({ ...profile, isPrivate: false } as typeof instagramProfile);
-    setImportResolver(started.resolver);
-    setImportJob(started.job);
-    setName(profile.fullName?.trim() || profile.username);
-    setHandle(started.character.handle);
-    const profileBrief = [
-      'Original AI character created from public profile information of an Instagram account. Do not claim to be the real account owner; imported posts keep their original captions and credit their source.',
-      `Instagram profile: @${profile.username}`,
-      `Display name: ${profile.fullName || profile.username}`,
-      `Bio: ${profile.bio || 'No public bio'}`,
-      `Followers: ${profile.followers ?? 'unknown'}`,
-    ].join('\n').slice(0, 3000);
-    setConcept(profileBrief);
-    setBio((profile.bio || '').slice(0, 240));
-    let job = started.job;
-    for (let step = 0; step < 300 && job.status === 'running'; step += 1) {
-      const result = await aiCharacters.instagramImportStep(job.id);
-      job = result.job;
-      setImportJob(job);
-      if (job.done || job.status !== 'running') break;
+    const existingJob = importJob?.status === 'running' ? importJob : null;
+    let job: InstagramImportJob;
+    let profile: InstagramImportProfile;
+    let resolver = importResolver;
+    let characterId: string;
+    const interrupted = (problem: unknown) => {
+      if (problem instanceof ApiError && problem.status < 500) return problem;
+      return new Error('The Instagram import was interrupted. Select Continue import to pick up from the last saved progress.');
+    };
+    if (existingJob) {
+      // A step may have finished even if the phone lost its response. Read
+      // the saved cursor before asking the Worker to process another batch.
+      try {
+        ({ job } = await aiCharacters.instagramImportStatus(existingJob.id));
+      } catch (problem) {
+        throw interrupted(problem);
+      }
+      profile = instagramProfile ?? job.profile ?? { username };
+      characterId = job.characterId;
+    } else {
+      setImportJob(null);
+      setImportResolver(null);
+      setImportedCharacterId('');
+      setInstagramProfile(null);
+      try {
+        const started = await aiCharacters.startInstagramImport(instagramUrl.trim(), true, true);
+        job = started.job;
+        profile = started.profile ?? job.profile ?? { username };
+        characterId = started.character.id;
+        resolver = started.resolver;
+        setInstagramProfile({ ...profile, isPrivate: false });
+        setImportResolver(resolver);
+        setImportJob(job);
+        setName(profile.fullName?.trim() || profile.username);
+        setHandle(started.character.handle);
+        const profileBrief = [
+          'Original AI character created from public profile information of an Instagram account. Do not claim to be the real account owner; imported posts keep their original captions and credit their source.',
+          `Instagram profile: @${profile.username}`,
+          `Display name: ${profile.fullName || profile.username}`,
+          `Bio: ${profile.bio || 'No public bio'}`,
+          `Followers: ${profile.followers ?? 'unknown'}`,
+        ].join('\n').slice(0, 3000);
+        setConcept(profileBrief);
+        setBio((profile.bio || '').slice(0, 240));
+      } catch (problem) {
+        if (problem instanceof ApiError) throw problem;
+        throw new Error('Could not reach Esogram to start the import. Try the same profile again to resume any saved import.');
+      }
+    }
+    try {
+      for (let step = 0; step < 300 && job.status === 'running'; step += 1) {
+        ({ job } = await aiCharacters.instagramImportStep(job.id));
+        setImportJob(job);
+        if (job.done || job.status !== 'running') break;
+      }
+    } catch (problem) {
+      throw interrupted(problem);
     }
     setImportJob(job);
-    setImportedCharacterId(started.character.id);
-    setActor(started.character.id);
-    setPostsJump({ id: started.character.id });
+    setImportedCharacterId(characterId);
+    setActor(characterId);
+    setPostsJump({ id: characterId });
     setPostsRevision((value) => value + 1);
     setOpen(null);
     setReplies(null);
-    await load(started.character.id);
+    await load(characterId).catch(() => {});
     if (job.status !== 'completed') {
       throw new Error(`Import stopped at page ${job.page}. ${job.resolverError ?? job.lastError ?? 'Try the import again.'}`);
     }
     setNotice(`Imported @${profile.username}: profile picture ${job.avatarImported ? 'saved' : 'not available'}, ${job.photos} photos, ${job.carousels} carousels, ${job.videos} videos and ${job.reels} Reels. ${job.skipped} unavailable, ${job.failed} failed.`);
-    if (!started.resolver.apify && !started.resolver.galleryDl && !started.resolver.instaloader) {
+    if (resolver && !resolver.apify && !resolver.galleryDl && !resolver.instaloader) {
       setNotice(`Imported @${profile.username}: profile picture ${job.avatarImported ? 'saved' : 'not available'}, ${job.photos} photos, ${job.carousels} carousels, ${job.videos} videos and ${job.reels} Reels. ${job.skipped} unavailable, ${job.failed} failed. Full carousel slides and video files need APIFY_TOKEN or the optional gallery-dl service; only provider-returned media was imported.`);
     }
     goTab('posts');
@@ -764,17 +795,17 @@ export default function AiCharactersScreen() {
                 <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
                 <Text style={[styles.grow, { color: theme.textMuted }]}>I own this account or have permission to create its AI representation.</Text>
               </Pressable>
-              {button(importJob?.status === 'running' ? 'Importing…' : 'Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
+              {button(importJob?.status === 'running' ? (busy ? 'Importing…' : 'Continue import') : 'Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
               {importJob ? (
                 <View style={[box, { backgroundColor: theme.background }]}>
                   <Text style={{ color: theme.text, fontWeight: '600' }}>Import progress · @{importJob.username}</Text>
-                  {importJob.status === 'running' ? <ActivityIndicator accessibilityLabel="Importing Instagram profile" color={theme.ai} /> : null}
+                  {busy && importJob.status === 'running' ? <ActivityIndicator accessibilityLabel="Importing Instagram profile" color={theme.ai} /> : null}
                   <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>
                     {`Page ${importJob.page} · ${importJob.imported} imported of ${importJob.seen} reviewed\n${importJob.photos} photos · ${importJob.carousels} carousels · ${importJob.videos} videos · ${importJob.reels} Reels\nProfile picture: ${importJob.avatarImported ? 'saved' : 'not available'} · ${importJob.skipped} unavailable · ${importJob.failed} failed`}
                   </Text>
                   {importJob.status === 'completed' ? <Text style={{ color: theme.text }}>Import complete. The imported posts are saved on Esogram and appear in the character profile and Home feed.</Text> : null}
                   {importJob.unavailable?.length ? <Text style={{ color: theme.textMuted }}>{`Unavailable or failed (${importJob.unavailable.length}): ${importJob.unavailable.slice(0, 6).map((item) => `${item.kind}: ${item.reason.replace(/_/g, ' ')}`).join('; ')}${importJob.unavailable.length > 6 ? '…' : ''}`}</Text> : null}
-                  {importResolver && !importResolver.apify && importJob.status === 'completed' ? <Text style={{ color: theme.textMuted }}>Video files and full carousel slides require the optional APIFY_TOKEN Worker secret. Without it, only photos and other media returned by the profile provider are imported.</Text> : null}
+                  {importResolver && !importResolver.apify && !importResolver.galleryDl && !importResolver.instaloader && importJob.status === 'completed' ? <Text style={{ color: theme.textMuted }}>Video files and full carousel slides require the optional APIFY_TOKEN Worker secret. Without it, only photos and other media returned by the profile provider are imported.</Text> : null}
                   {importJob.resolverError ? <Text style={{ color: theme.textMuted }}>{importJob.resolverError}</Text> : null}
                 </View>
               ) : null}

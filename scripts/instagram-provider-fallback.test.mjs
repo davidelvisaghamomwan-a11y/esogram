@@ -22,6 +22,10 @@ db.exec(`
 `);
 const objects = new Map();
 const calls = { serp: 0, apify: 0, galleryProfile: 0, galleryExtract: 0 };
+const background = [];
+let releaseHighlights;
+const pendingHighlights = new Promise((resolve) => { releaseHighlights = resolve; });
+let highlightsWaiting = false;
 const env = {
   SERPAPI_API_KEY: 'x', APIFY_TOKEN: 'x',
   GALLERY_DL_URL: 'https://gallery.test', GALLERY_DL_TOKEN: 'token',
@@ -58,7 +62,13 @@ globalThis.fetch = async (url, init = {}) => {
   const href = String(url);
   if (href.startsWith('https://serpapi.com/')) {
     calls.serp += 1;
+    assert.ok(init.signal instanceof AbortSignal, 'SerpApi requests have an abort deadline');
     return Response.json({ error: 'Your account has run out of searches.' }, { status: 429 });
+  }
+  if (href.includes('instagram-highlights-scraper')) {
+    highlightsWaiting = true;
+    await pendingHighlights;
+    return Response.json([]);
   }
   if (href.startsWith('https://api.apify.com/')) {
     calls.apify += 1;
@@ -100,6 +110,7 @@ try {
     requirePlatformAdmin: async () => ({ id: 'admin', is_admin: true }),
     currentUser: async () => null,
     now: () => NOW,
+    inBackground: (_request, work) => { background.push(work); },
     json,
     HttpError,
   });
@@ -118,7 +129,9 @@ try {
     }
   };
 
-  const start = await call('POST', 'admin/ai-characters/import-instagram', { profileUrl: '@sample_public', ownershipConfirmed: true });
+  const start = await call('POST', 'admin/ai-characters/import-instagram', {
+    profileUrl: 'https://www.instagram.com/sample_public?avpt=fixture-tracking', ownershipConfirmed: true, resumeExisting: true,
+  });
   assert.equal(start.status, 201, JSON.stringify(start));
   assert.equal(start.resolver.galleryDl, true);
   assert.equal(start.resolver.serpApi, false);
@@ -127,6 +140,21 @@ try {
   assert.ok(calls.apify >= 1, 'Apify tried before gallery-dl');
   assert.equal(calls.galleryProfile, 1, 'gallery-dl profile result is reused, not extracted twice');
   assert.equal(calls.galleryExtract, 0);
+  assert.equal(background.length, 1, 'Highlights start without delaying the import response');
+  assert.ok(highlightsWaiting, 'the response arrived while the Highlights provider was still pending');
+  assert.equal(db.prepare('SELECT instagram_highlights_checked_at AS checked FROM ai_characters WHERE id=?').get(start.character.id).checked, null);
+  const callsBeforeResume = { ...calls };
+  const resumed = await call('POST', 'admin/ai-characters/import-instagram', {
+    profileUrl: '@sample_public', ownershipConfirmed: true, resumeExisting: true,
+  });
+  assert.equal(resumed.status, 200);
+  assert.equal(resumed.job.id, start.job.id, 'a lost start response is recoverable without making a new job');
+  assert.deepEqual(resumed.resolver, start.resolver);
+  assert.deepEqual(calls, callsBeforeResume, 'resuming does not make a new provider lookup');
+  assert.equal((await call('GET', `admin/ai-characters/import-instagram/${resumed.job.id}`)).job.id, resumed.job.id);
+  releaseHighlights();
+  await Promise.all(background);
+  assert.equal(db.prepare('SELECT instagram_highlights_last_status AS status FROM ai_characters WHERE id=?').get(start.character.id).status, 'ok');
   let job = start.job;
   for (let i = 0; job.status === 'running' && i < 6; i += 1) {
     job = (await call('POST', `admin/ai-characters/import-instagram/${job.id}/step`)).job;
@@ -153,6 +181,7 @@ try {
   }
   assert.equal(second.imported, 0, 'repeat import does not duplicate posts');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_character_posts').get().n, 3);
+  await Promise.all(background);
   console.log('Instagram provider fallback, media save, and duplicate guard checks passed');
 } finally {
   globalThis.fetch = originalFetch;

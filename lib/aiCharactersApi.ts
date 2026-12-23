@@ -177,10 +177,12 @@ export const aiCharacters = {
     }
     return withPhoto<{ character: ManagedAiCharacter }>(adminPath, input, upload ? [upload] : []);
   },
-  startInstagramImport: (profileUrl: string, ownershipConfirmed: boolean) =>
+  startInstagramImport: (profileUrl: string, ownershipConfirmed: boolean, resumeExisting = false) =>
     write<{ job: InstagramImportJob; character: ManagedAiCharacter; profile: InstagramImportProfile; resolver: { serpApi: boolean; apify: boolean; galleryDl: boolean; instaloader: boolean } }>(
-      `${adminPath}/import-instagram`, 'POST', { profileUrl, ownershipConfirmed }, 300000
+      `${adminPath}/import-instagram`, 'POST', { profileUrl, ownershipConfirmed, ...(resumeExisting ? { resumeExisting } : {}) }, 300000
     ),
+  instagramImportStatus: (jobId: string) =>
+    apiRequest<{ job: InstagramImportJob }>(`${adminPath}/import-instagram/${encodeURIComponent(jobId)}`),
   instagramImportStep: (jobId: string) =>
     write<{ job: InstagramImportJob }>(`${adminPath}/import-instagram/${encodeURIComponent(jobId)}/step`, 'POST', {}, 120000),
   /** Connect a character to a public Instagram profile for automatic new-post import. */

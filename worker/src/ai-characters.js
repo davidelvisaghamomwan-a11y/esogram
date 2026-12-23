@@ -480,7 +480,15 @@ function parseInstagramUsername(value, HttpError = InstagramImportError) {
   }
   return username;
 }
-async function galleryDlProfilePage(env, username, HttpError = InstagramImportError) {
+// Keep manual requests below the client deadline. Independent cron jobs retain
+// their longer provider limits. Slow or failed optional lookups keep the results
+// already obtained.
+function instagramTimeout(ms, deadline) {
+  const timeout = AbortSignal.timeout(ms);
+  return deadline ? AbortSignal.any([deadline, timeout]) : timeout;
+}
+
+async function galleryDlProfilePage(env, username, HttpError = InstagramImportError, deadline) {
   const service = String(env.GALLERY_DL_URL ?? '').trim();
   const token = String(env.GALLERY_DL_TOKEN ?? '').trim();
   if (!service || !token) throw new HttpError(503, 'instagram_not_configured', 'Instagram search is unavailable and gallery-dl is not configured.');
@@ -493,18 +501,20 @@ async function galleryDlProfilePage(env, username, HttpError = InstagramImportEr
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify({ username, limit: INITIAL_LIMIT }),
-      signal: AbortSignal.timeout(220000),
+      signal: instagramTimeout(220000, deadline),
     });
     if (!response.ok) throw new Error(`gallery-dl profile service returned ${response.status}.`);
     const payload = await response.json().catch(() => null);
     if (!payload?.profile?.username || !Array.isArray(payload.posts)) throw new Error('gallery-dl returned an invalid profile response.');
+    if (payload.profile.is_private === true) throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
     return { profile: payload.profile, posts: payload.posts, next: '', mediaItems: payload.posts, provider: payload.provider || 'gallery-dl' };
   } catch (error) {
+    if (error instanceof HttpError) throw error;
     throw new HttpError(502, 'instagram_search_failed', String(error?.message ?? error).slice(0, 220));
   }
 }
-async function apifyProfilePage(env, username, HttpError = InstagramImportError) {
-  const items = await apifyPosts(env, username, 100);
+async function apifyProfilePage(env, username, deadline) {
+  const items = await apifyPosts(env, username, deadline ? INITIAL_LIMIT : 100, deadline);
   if (!Array.isArray(items) || !items.length) throw new Error('Apify returned no profile media.');
   const first = items[0] ?? {};
   const profile = {
@@ -520,7 +530,7 @@ async function apifyProfilePage(env, username, HttpError = InstagramImportError)
   };
   return { profile, posts: items, next: '', mediaItems: items, provider: 'apify' };
 }
-async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError) {
+async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError, deadline) {
   const requestSerpApi = async () => {
     if (!env.SERPAPI_API_KEY) throw new Error('SerpApi is not configured.');
     const endpoint = new URL('https://serpapi.com/search.json');
@@ -528,7 +538,7 @@ async function serpApiPage(env, username, pageToken, HttpError = InstagramImport
     endpoint.searchParams.set('profile_id', username);
     endpoint.searchParams.set('api_key', env.SERPAPI_API_KEY);
     if (pageToken) endpoint.searchParams.set('next_page_token', pageToken);
-    const response = await fetch(endpoint.toString(), { headers: { accept: 'application/json' } });
+    const response = await fetch(endpoint.toString(), { headers: { accept: 'application/json' }, signal: instagramTimeout(15000, deadline) });
     const payload = await response.json().catch(() => null);
     const failure = typeof payload?.error === 'string' ? payload.error.trim() : '';
     if (/not found/i.test(failure)) throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
@@ -554,30 +564,36 @@ async function serpApiPage(env, username, pageToken, HttpError = InstagramImport
   }
 
   const failures = [`SerpApi: ${String(serpFailure?.message ?? serpFailure).slice(0, 180)}`];
-  try { return await apifyProfilePage(env, username, HttpError); }
+  try { return await apifyProfilePage(env, username, deadline); }
   catch (error) { failures.push(`Apify: ${String(error?.message ?? error).slice(0, 180)}`); }
-  try { return await galleryDlProfilePage(env, username, HttpError); }
-  catch (error) { failures.push(`gallery-dl/Instaloader: ${String(error?.message ?? error).slice(0, 180)}`); }
+  try { return await galleryDlProfilePage(env, username, HttpError, deadline); }
+  catch (error) {
+    if (error instanceof HttpError && error.status === 403) throw error;
+    failures.push(`gallery-dl/Instaloader: ${String(error?.message ?? error).slice(0, 180)}`);
+  }
 
   // One bounded SerpApi retry after the alternate providers have been tried.
   // Never loop indefinitely; a later scheduled sync starts a fresh rotation.
-  if (env.SERPAPI_API_KEY) {
+  if (env.SERPAPI_API_KEY && !deadline?.aborted) {
     try { return { ...(await requestSerpApi()), retryAfterFallback: true }; }
     catch (error) { failures.push(`SerpApi retry: ${String(error?.message ?? error).slice(0, 180)}`); }
   }
+  if (deadline?.aborted) {
+    throw new HttpError(504, 'instagram_search_timeout', 'Instagram did not respond in time. Try importing this profile again.');
+  }
   throw new HttpError(502, 'instagram_search_failed', failures.join(' | ').slice(0, 700));
 }
-async function apifyPosts(env, username, resultsLimit = 200) {
+async function apifyPosts(env, username, resultsLimit = 200, deadline) {
   const token = String(env.APIFY_TOKEN ?? '').trim();
   if (!token) return null;
   const endpoint = new URL('https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items');
   endpoint.searchParams.set('token', token);
-  endpoint.searchParams.set('timeout', '180');
+  endpoint.searchParams.set('timeout', deadline ? '55' : '180');
   endpoint.searchParams.set('format', 'json');
   const response = await fetch(endpoint.toString(), {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ directUrls: [`https://www.instagram.com/${username}/`], resultsType: 'posts', resultsLimit }),
-    signal: AbortSignal.timeout(200000),
+    signal: instagramTimeout(deadline ? 60000 : 200000, deadline),
   });
   if (!response.ok) throw new Error(`Apify returned ${response.status}.`);
   const items = await response.json().catch(() => null);
@@ -589,7 +605,7 @@ async function apifyPosts(env, username, resultsLimit = 200) {
  * Its small authenticated adapter returns Apify-compatible post records so
  * the existing R2 importer and deduplication path remain unchanged.
  */
-async function galleryDlPosts(env, username, resultsLimit = 200) {
+async function galleryDlPosts(env, username, resultsLimit = 200, deadline) {
   const service = String(env.GALLERY_DL_URL ?? '').trim();
   const token = String(env.GALLERY_DL_TOKEN ?? '').trim();
   if (!service || !token) return null;
@@ -601,7 +617,7 @@ async function galleryDlPosts(env, username, resultsLimit = 200) {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify({ username, limit: Math.max(1, Math.min(200, Number(resultsLimit) || 200)) }),
-    signal: AbortSignal.timeout(160000),
+    signal: instagramTimeout(160000, deadline),
   });
   if (!response.ok) throw new Error(`gallery-dl service returned ${response.status}.`);
   const payload = await response.json().catch(() => null);
@@ -617,13 +633,14 @@ function imageTypeFromBytes(bytes) {
   if (at(0, [82, 73, 70, 70]) && at(8, [87, 69, 66, 80])) return 'image/webp';
   return null;
 }
-async function downloadMedia(urls, kind) {
+async function downloadMedia(urls, kind, deadline) {
   const max = kind === 'video' ? 80 * 1024 * 1024 : 8 * 1024 * 1024;
   for (const url of urls.filter((value) => typeof value === 'string' && /^https?:\/\//.test(value))) {
+    if (deadline?.aborted) break;
     try {
       const response = await fetch(url, {
         headers: { 'user-agent': 'Mozilla/5.0 (compatible; EsogramImport/1.0)', accept: '*/*' },
-        redirect: 'follow', signal: AbortSignal.timeout(40000),
+        redirect: 'follow', signal: instagramTimeout(40000, deadline),
       });
       if (!response.ok) continue;
       const declared = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
@@ -751,7 +768,7 @@ async function importInstagramPost(env, character, post, timestamp, options = {}
     try {
       // Download all slides in parallel, then keep their carousel order.
       const keys = await Promise.all(slides.map(async (imageUrl, index) => {
-        const media = await downloadMedia([imageUrl], 'image');
+        const media = await downloadMedia([imageUrl], 'image', options.deadline);
         if (!media) throw new Error('slide download failed');
         const key = `ai-character/imported/${character.id}/instagram/${shortcode}/${index}-${crypto.randomUUID()}`;
         await env.FILES.put(key, media.bytes, { httpMetadata: { contentType: media.type } });
@@ -774,8 +791,8 @@ async function importInstagramPost(env, character, post, timestamp, options = {}
     if (!post.videoUrl) return unavailability(kind, 'video_file_unavailable');
     try {
       const [video, poster] = await Promise.all([
-        downloadMedia([post.videoUrl], 'video'),
-        downloadMedia(post.images, 'image'),
+        downloadMedia([post.videoUrl], 'video', options.deadline),
+        downloadMedia(post.images, 'image', options.deadline),
       ]);
       if (!video) throw new Error('video download failed');
       const videoKey = `ai-character/imported/${character.id}/instagram/${shortcode}/${crypto.randomUUID()}.mp4`;
@@ -799,7 +816,7 @@ async function importInstagramPost(env, character, post, timestamp, options = {}
     }
   }
   try {
-    const media = await downloadMedia(post.images, 'image');
+    const media = await downloadMedia(post.images, 'image', options.deadline);
     if (!media) return unavailability('photo', 'photo_media_unavailable');
     const key = `ai-character/imported/${character.id}/instagram/${shortcode}/${crypto.randomUUID()}`;
     await env.FILES.put(key, media.bytes, { httpMetadata: { contentType: media.type } });
@@ -846,7 +863,7 @@ async function instagramBoundary(env, id) {
 
 // Freeze a single combined window before downloading any files. Provider
 // order breaks ties and supplies the recommendation order for undated rows.
-async function instagramWindow(env, username, first, boundary, maxPages, HttpError) {
+async function instagramWindow(env, username, first, boundary, maxPages, HttpError, deadline) {
   const rows = new Map();
   const tokens = new Set();
   let page = first;
@@ -858,10 +875,10 @@ async function instagramWindow(env, username, first, boundary, maxPages, HttpErr
       if (key && !rows.has(key)) rows.set(key, raw);
     }
     if (boundary || rows.size >= INITIAL_LIMIT || !page.next || !page.posts.length ||
-        tokens.has(page.next) || pages >= maxPages) break;
+        tokens.has(page.next) || pages >= maxPages || deadline?.aborted) break;
     tokens.add(page.next);
     try {
-      page = await serpApiPage(env, username, page.next, HttpError);
+      page = await serpApiPage(env, username, page.next, HttpError, deadline);
     } catch {
       // Keep the pages already fetched instead of failing the whole import.
       break;
@@ -1157,7 +1174,7 @@ export async function ensureAiCharacterPhotoColumns(env, knownColumns = new Map(
   }
 }
 
-export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = requireAdmin, adminEmail, currentUser = async () => null, all, one, run, json, HttpError, now, generateText, generateImage }) {
+export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = requireAdmin, adminEmail, currentUser = async () => null, all, one, run, json, HttpError, now, generateText, generateImage, inBackground = (_request, work) => { void work; } }) {
   const id = () => crypto.randomUUID();
   const invalid = (message) => new HttpError(400, 'invalid_character_input', message);
   const missing = () => new HttpError(404, 'character_content_not_found', 'Character or post not found.');
@@ -2111,17 +2128,39 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       const username = instagramUsername(input.profileUrl ?? input.username ?? input.handle);
       const maxPages = Math.min(100, Math.max(1, Math.floor(Number(input.maxPages ?? 100)) || 100));
-      const first = await serpApiPage(env, username, null);
+      const deadline = AbortSignal.timeout(100000);
+      let handle = username.replace(/[^a-z0-9_]/g, '_').slice(0, 30);
+      if (!/^[a-z0-9][a-z0-9_]{2,29}$/.test(handle)) handle = `ig_${username.replace(/[^a-z0-9]/g, '').slice(0, 20)}`;
+      if (!/^[a-z0-9][a-z0-9_]{2,29}$/.test(handle)) handle = `ig_${id().replace(/-/g, '').slice(0, 12)}`;
+      const characterId = typeof input.characterId === 'string' && input.characterId ? input.characterId : null;
+      if (input.resumeExisting === true) {
+        const job = await one(env, `SELECT j.* FROM ai_character_import_jobs j JOIN ai_characters c ON c.id=j.character_id
+          WHERE j.username=? AND c.instagram_username=j.username AND j.status='running'
+            AND ((? IS NOT NULL AND c.id=?) OR (? IS NULL AND lower(c.handle)=?))
+            AND (c.instagram_last_synced_at IS NULL OR c.instagram_last_synced_at<=j.created_at)
+            AND datetime(j.updated_at)>datetime(?, '-15 minutes')
+          ORDER BY j.updated_at DESC LIMIT 1`,
+        username, characterId, characterId, characterId, handle, now());
+        if (job) {
+          const character = await one(env, 'SELECT id, handle, name, bio, avatar_key, active FROM ai_characters WHERE id=?', job.character_id);
+          if (character) {
+            const state = importJobState(job);
+            const resolver = state.profile.resolver ?? {
+              serpApi: Boolean(env.SERPAPI_API_KEY), apify: Boolean(job.apify_key?.endsWith('/apify.json')),
+              galleryDl: Boolean(job.apify_key?.endsWith('/gallery-dl.json')), instaloader: false,
+            };
+            return json({ job: state, character: characterUrl(request, character), profile: state.profile, resolver });
+          }
+        }
+      }
+      const first = await serpApiPage(env, username, null, HttpError, deadline);
       const rawProfile = first.profile;
       const summary = instagramProfileSummary(rawProfile);
       let character = null;
-      if (typeof input.characterId === 'string' && input.characterId) {
-        character = await one(env, 'SELECT id, handle, name, bio, avatar_key, active FROM ai_characters WHERE id=?', input.characterId);
+      if (characterId) {
+        character = await one(env, 'SELECT id, handle, name, bio, avatar_key, active FROM ai_characters WHERE id=?', characterId);
         if (!character) throw missing();
       } else {
-        let handle = username.replace(/[^a-z0-9_]/g, '_').slice(0, 30);
-        if (!/^[a-z0-9][a-z0-9_]{2,29}$/.test(handle)) handle = `ig_${username.replace(/[^a-z0-9]/g, '').slice(0, 20)}`;
-        if (!/^[a-z0-9][a-z0-9_]{2,29}$/.test(handle)) handle = `ig_${id().replace(/-/g, '').slice(0, 12)}`;
         character = await one(env, 'SELECT id, handle, name, bio, avatar_key, active FROM ai_characters WHERE lower(handle)=?', handle.toLowerCase());
         if (!character) {
           const name = String(summary.fullName || summary.username).trim().slice(0, 60) || summary.username;
@@ -2131,9 +2170,9 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           await createCharacterRow(env, character, null);
         }
       }
-      const window = await instagramWindow(env, username, first, await instagramBoundary(env, character.id), maxPages, HttpError);
+      const window = await instagramWindow(env, username, first, await instagramBoundary(env, character.id), maxPages, HttpError, deadline);
       let avatarImported = false;
-      const avatar = await downloadMedia([rawProfile.serpapi_profile_pic_url, rawProfile.profile_pic_url], 'image');
+      const avatar = await downloadMedia([rawProfile.serpapi_profile_pic_url, rawProfile.profile_pic_url], 'image', instagramTimeout(12000, deadline));
       if (avatar) {
         const avatarKey = `ai-character/imported/${character.id}/avatar-${id()}`;
         try {
@@ -2157,7 +2196,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       if (!apifyKey && String(env.APIFY_TOKEN ?? '').trim()) {
         try {
-          const items = await apifyPosts(env, username, INITIAL_LIMIT);
+          const items = await apifyPosts(env, username, INITIAL_LIMIT, deadline);
           if (items?.length) {
             apifyKey = `ai-character-import/${jobId}/apify.json`;
             await env.FILES.put(apifyKey, JSON.stringify(items), { httpMetadata: { contentType: 'application/json' } });
@@ -2168,7 +2207,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       if (!apifyKey && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
         try {
-          const items = await galleryDlPosts(env, username, INITIAL_LIMIT);
+          const items = await galleryDlPosts(env, username, INITIAL_LIMIT, deadline);
           if (items?.length) {
             apifyKey = `ai-character-import/${jobId}/gallery-dl.json`;
             await env.FILES.put(apifyKey, JSON.stringify(items), { httpMetadata: { contentType: 'application/json' } });
@@ -2178,6 +2217,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           resolverError = [resolverError, `gallery-dl fallback failed: ${String(error?.message ?? error).slice(0, 140)}`].filter(Boolean).join(' | ');
         }
       }
+      const resolver = { serpApi: first.provider === 'serpapi', apify: (Boolean(apifyKey) && !galleryDlUsed && !instaloaderUsed) || apifyUsed,
+        galleryDl: galleryDlUsed, instaloader: instaloaderUsed };
       const timestamp = now();
       const boundary = await instagramBoundary(env, character.id);
       const created = await run(env, `INSERT INTO ai_character_import_jobs
@@ -2187,7 +2228,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         FROM ai_characters c WHERE c.id=? AND (c.instagram_sync_lock_until IS NULL OR c.instagram_sync_lock_until<=?)
           AND NOT EXISTS (SELECT 1 FROM ai_character_import_jobs j WHERE j.character_id=c.id
             AND j.status='running' AND datetime(j.updated_at)>datetime(?, '-15 minutes'))`,
-      jobId, character.id, username, null, JSON.stringify(window.posts), JSON.stringify({ ...summary, boundary, pages: window.pages }), apifyKey,
+      jobId, character.id, username, null, JSON.stringify(window.posts), JSON.stringify({ ...summary, boundary, pages: window.pages, resolver }), apifyKey,
       avatarImported ? 1 : 0, resolverError, timestamp, timestamp, maxPages, character.id, timestamp, timestamp);
       if (!changed(created)) {
         if (apifyKey) await env.FILES.delete(apifyKey).catch(() => {});
@@ -2197,11 +2238,13 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       // five-minute cron keeps importing new posts on Esogram automatically.
       await run(env, `UPDATE ai_characters SET instagram_username=?, instagram_connected_at=COALESCE(instagram_connected_at, ?),
         instagram_auto_sync=1, instagram_last_error=NULL WHERE id=?`, username, now(), character.id);
-      // A newly imported/activated character fetches its Instagram Highlights at once.
-      await syncAiCharacterHighlights(env, { ...character, active: Number(character.active ?? 1), instagram_username: username }, now(), HttpError).catch(() => {});
+      // Start Highlights immediately but do not hold the post import response.
+      // Scheduled Highlights checks also pick up characters still due.
+      inBackground(request, syncAiCharacterHighlights(env, {
+        ...character, active: Number(character.active ?? 1), instagram_username: username,
+      }, now(), HttpError).catch(() => {}));
       const job = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', jobId);
-      return json({ job: importJobState(job), character: characterUrl(request, character), profile: summary,
-        resolver: { serpApi: first.provider === 'serpapi', apify: (Boolean(apifyKey) && !galleryDlUsed && !instaloaderUsed) || apifyUsed, galleryDl: galleryDlUsed, instaloader: instaloaderUsed } }, 201);
+      return json({ job: importJobState(job), character: characterUrl(request, character), profile: summary, resolver }, 201);
     })],
     ['GET', /^\/api\/admin\/ai-characters\/import-instagram\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
       const job = await one(env, 'SELECT * FROM ai_character_import_jobs WHERE id=?', params.id);
@@ -2246,7 +2289,9 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const boundary = Object.hasOwn(profile, 'boundary') ? profile.boundary : await instagramBoundary(env, character.id);
       try { const list = JSON.parse(job.pending_json || '[]'); if (Array.isArray(list)) pending = list; } catch { pending = []; }
       pending = pending.slice(0, Math.max(0, INITIAL_LIMIT - seen));
-      for (const raw of pending.splice(0, 10)) {
+      const batchDeadline = Date.now() + 55000;
+      for (let count = 0; count < 10 && pending.length && Date.now() < batchDeadline; count += 1) {
+        const raw = pending.shift();
         const position = seen;
         seen += 1;
         let outcome;
@@ -2254,7 +2299,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           const shortcode = String(raw?.shortcode ?? raw?.shortCode ?? raw?.id ?? '');
           const normalized = normalizeInstagramPost(raw, apifyByShortcode.get(shortcode), position);
           if (boundary && (!normalized.publishedAt || normalized.publishedAt <= boundary)) continue;
-          outcome = await importInstagramPost(env, character, normalized, now());
+          outcome = await importInstagramPost(env, character, normalized, now(), { deadline: AbortSignal.timeout(40000) });
         } catch {
           outcome = { status: 'failed', kind: 'post', reason: 'post_import_failed', shortcode: String(raw?.shortcode ?? ''), url: null };
         }

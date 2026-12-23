@@ -717,14 +717,20 @@ The import creates or reuses an AI character and downloads the accessible public
 profile content into R2 and D1. It works in steps so large profiles do not hit
 Worker limits.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7703b22478ce35924fafde5f957c37541c8b496626de732e2a88b23d95948179 -->
+
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/admin/ai-characters/import-instagram` | Body `{ profileUrl, ownershipConfirmed: true, maxPages? }`. `profileUrl` may be a full `instagram.com/<handle>` link, `@handle` or handle. Creates/reuses the character, saves the avatar, stores a combined window of up to 30 recent photos, carousels and videos and answers `201 { job, character, profile, resolver }`. `maxPages` is 1-100 (default 100). |
-| POST | `/api/admin/ai-characters/import-instagram/<jobId>/step` | Processes the next ten candidates from the frozen import window and answers `{ job }`. Repeat while `job.status === 'running'`; completed jobs answer immediately. |
+| POST | `/api/admin/ai-characters/import-instagram` | Body `{ profileUrl, ownershipConfirmed: true, maxPages?, resumeExisting? }`. `profileUrl` may be a full `instagram.com/<handle>` link, `@handle` or handle. Creates/reuses the character, saves the avatar, stores a combined window of up to 30 recent photos, carousels and videos and answers `201 { job, character, profile, resolver }`. `maxPages` is 1-100 (default 100) within the lookup deadline. With `resumeExisting: true`, an active job for the same connected profile returns the same response shape with status `200`; omitting it preserves the existing conflict response. Highlights start separately so they do not block the job response. |
+| POST | `/api/admin/ai-characters/import-instagram/<jobId>/step` | Processes up to ten candidates from the frozen import window and answers `{ job }`. After a lost response, read the saved status before continuing. Repeat while `job.status === 'running'`; completed jobs answer immediately. |
 | GET | `/api/admin/ai-characters/import-instagram/<jobId>` | Current job progress and counts. |
 | POST | `/api/admin/ai-characters/:id/instagram` | Body `{ profileUrl, ownershipConfirmed: true }`. Connects a character to a public Instagram profile after checking that SerpApi can read it; answers `{ ok, character, profile }`. |
 | DELETE | `/api/admin/ai-characters/:id/instagram` | Disconnect the profile. Posts already imported stay on Esogram. |
 | POST | `/api/admin/ai-characters/:id/instagram/sync` | Check the connected profile once and import new public posts now; answers `{ ok, characterId, username, imported, skipped, failed }`, or `409 instagram_sync_running` when a sync for this character is already running. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Automatic Instagram updates: a successful import, or a connect request, links
 the character to that public profile. The five-minute cron checks connected
