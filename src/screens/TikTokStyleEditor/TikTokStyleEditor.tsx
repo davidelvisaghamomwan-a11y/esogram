@@ -5145,8 +5145,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               <View style={styles.trimTrackWrap}>
                 <View style={styles.trimTrack} onLayout={(event) => { trimBarWidth.current = Math.max(1, event.nativeEvent.layout.width); }}>
                   {thumbnails[clip.uri] ? (
-                    <Image source={{ uri: thumbnails[clip.uri] }} contentFit="cover" cachePolicy="memory-disk"
-                      style={StyleSheet.absoluteFill} pointerEvents="none" />
+                    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                      <Image source={{ uri: thumbnails[clip.uri] }} contentFit="cover" cachePolicy="memory-disk"
+                        style={StyleSheet.absoluteFill} />
+                    </View>
                   ) : null}
                   <View
                     pointerEvents="none"
