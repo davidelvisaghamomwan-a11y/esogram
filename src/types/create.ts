@@ -32,6 +32,10 @@ export type MediaAsset = {
   /** Edits applied in the picker before entering the editor. */
   initialPhotoRatio?: 'original' | '1:1' | '4:5' | '9:16';
   initialFilter?: FilterName;
+  /** Camera effect chosen before recording. */
+  initialEffectId?: string;
+  /** Text composed on a camera text card; edits continue in the shared editor. */
+  initialText?: string;
   initialMuted?: boolean;
   initialSpeed?: number;
   /** Captured with the LOG video mode in the camera. */

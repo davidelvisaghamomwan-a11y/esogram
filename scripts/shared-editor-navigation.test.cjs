@@ -54,6 +54,24 @@ test('camera photo without a direct flag and audio presets still reach the share
   assert.deepEqual(calls, []);
 });
 
+test('camera filters, effects and sound stay on the capture when opening the editor', () => {
+  const navigation = nav.createRouterNavigation();
+  const sound = { id: 'sound', title: 'Camera soundtrack', artist: 'Artist' };
+  for (const media of [photo('filtered-photo'), video]) {
+    const asset = { ...media, initialFilter: 'Juno', initialEffectId: 'sparkle' };
+    navigation.replace('Editor', { assets: [asset], storyMode: true, audio: sound });
+    assert.deepEqual(calls.pop(), ['replace', '/create-flow/editor']);
+    assert.equal(nav.peekEditorHandoff().assets[0].initialFilter, 'Juno');
+    assert.equal(nav.peekEditorHandoff().assets[0].initialEffectId, 'sparkle');
+    assert.equal(nav.peekEditorHandoff().storyMode, true);
+    assert.equal(nav.peekEditorHandoff().audio.id, sound.id);
+  }
+  navigation.replace('Editor', { assets: [photo('gallery-photo')], audio: null });
+  assert.equal(nav.peekEditorHandoff().assets[0].initialFilter, undefined);
+  assert.equal(nav.peekEditorHandoff().assets[0].initialEffectId, undefined);
+  assert.equal(nav.peekEditorHandoff().audio, null);
+});
+
 test('mixed selections and video-first Posts retain their order and Post mode', () => {
   const mixed = [video, photo('two')];
   nav.openCreatePostEditor(mixed);

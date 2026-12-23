@@ -1062,6 +1062,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       useEditorStore.getState().initEditor(picked, postMode || draft?.postMode || picked.some((item) => item.type === 'photo') ? 'post' : 'reel', { speed: initialSpeed });
       if (!draft) {
         const initialClips = useEditorStore.getState().clips;
+        setEffectId(findReelEffect(picked[0]?.initialEffectId)?.id ?? 'normal');
+        if (picked[0]?.initialText) {
+          useEditorStore.getState().addText({
+            text: picked[0].initialText, font: 'Classic', color: '#FFFFFF',
+            background: false, backgroundStyle: 'none', align: 'center',
+          }, 'slide');
+        }
         setPhotoRatios(Object.fromEntries(initialClips.flatMap((item, index) =>
           picked[index].initialPhotoRatio ? [[item.id, picked[index].initialPhotoRatio]] : [])));
         setSlideFilters(Object.fromEntries(initialClips.flatMap((item, index) =>
