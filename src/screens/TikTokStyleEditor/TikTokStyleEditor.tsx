@@ -1439,7 +1439,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const landscapeVideo = sourceAspect !== null && sourceAspect > 1;
   const isLandscapeVideo = landscapeVideo && !textEditing;
   // The editor controls and dock hide under the music sheet.
-  const railLayout = editorRailLayout(screenHeight - keyboardLift, insetTop, insetBottom, storyFooterHeight, clip?.type === 'video' ? 8 : undefined);
+  const railLayout = editorRailLayout(screenHeight - keyboardLift, insetTop, insetBottom, storyFooterHeight, clip?.type === 'video' ? 10 : undefined);
   const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;
   const videoStageInset = storyFooterVisible || soundOpen ? storyFooterHeight : 0;
   const videoStageHeight = filterPickerVisible ? filterStageHeight : textEditing
