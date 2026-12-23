@@ -49,7 +49,9 @@ import AudioMixer, { probeVideoAudio } from '@esogram/audio-mixer';
 import { musicSegmentSelection, photoMusicSelection, photoMusicStorySeconds, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { uploadMessageFile, uploadStoryMedia, validateMedia } from '@/lib/uploads';
-import { fetchThreads, postThreadMedia, type ThreadRow } from '@/lib/dmApi';
+import { fetchThreads, openThread, postThreadMedia } from '@/lib/dmApi';
+import { fetchFollowingRemote } from '@/lib/followApi';
+import { Avatar } from '@/components/Avatar';
 import { createStory } from '@/lib/storyApi';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
@@ -64,7 +66,6 @@ import {
 } from '@/lib/media/editorTimeline';
 import type { PostAudience } from '@/lib/api';
 import { DEFAULT_POST_PRIVACY, loadRememberedPrivacy, normalizePostPrivacy, rememberPrivacy, type PostPrivacySettings } from '@/lib/postPrivacy';
-import { PostPrivacySheet } from '@/components/posts/PostPrivacySheet';
 import { fitTemplateClips, parseReusableEditorTemplate } from '@/lib/media/reusableEditorTemplate';
 import { fetchEditorTemplates, makeEditorTemplate, type EditorTemplateChoice } from './templateApi';
 import type { Location } from '@/lib/mockLocations';
@@ -142,6 +143,16 @@ const PHOTO_AUDIENCE: Record<PostAudience, CreateAudience> = {
 };
 
 const PHOTO_SETTINGS: CreateSettings = { hideLikes: false, disableComments: false, hideFromFeed: false, allowRemix: false };
+
+/** One friend row in the Share sheet. */
+type ShareFriend = {
+  key: string;
+  username: string;
+  name: string;
+  avatarUrl: string | null;
+  userId?: string;
+  threadId?: string;
+};
 
 const SPEEDS = [0.5, 1, 2];
 const TRIM_STEP_SECONDS = 0.5;
@@ -805,24 +816,60 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [effectId, setEffectId] = useState('normal');
   const [moreOpen, setMoreOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const me = useProfileStore((state) => state.me);
   const [shareOpen, setShareOpen] = useState(false);
   const [shareQuery, setShareQuery] = useState('');
-  const [shareSearch, setShareSearch] = useState(false);
-  const [shareThreads, setShareThreads] = useState<ThreadRow[] | null>(null);
-  const [threadsFailed, setThreadsFailed] = useState(false);
+  const [shareFriends, setShareFriends] = useState<ShareFriend[] | null>(null);
+  const [shareFriendsFailed, setShareFriendsFailed] = useState(false);
+  const [shareSelected, setShareSelected] = useState<string[]>([]);
+  const [shareSending, setShareSending] = useState(false);
+  const [shareSent, setShareSent] = useState(false);
   useEffect(() => {
     if (!shareOpen) return;
     let active = true;
-    setShareThreads(null);
-    setThreadsFailed(false);
-    void fetchThreads().then((items) => {
-      if (active) {
-        setThreadsFailed(items === null);
-        setShareThreads(items ?? []);
+    setShareFriends(null);
+    setShareFriendsFailed(false);
+    setShareSelected([]);
+    setShareQuery('');
+    setShareSending(false);
+    void Promise.all([
+      me ? fetchFollowingRemote(me, 1).catch(() => null) : Promise.resolve(null),
+      fetchThreads().catch(() => null),
+    ]).then(([following, threads]) => {
+      if (!active) return;
+      const threadByUser = new Map<string, string>();
+      for (const thread of threads ?? []) {
+        const username = thread.peer?.username;
+        if (username) threadByUser.set(username.toLowerCase(), thread.id);
       }
+      const friends = new Map<string, ShareFriend>();
+      for (const row of following?.users ?? []) {
+        if (!row.username) continue;
+        const key = row.username.toLowerCase();
+        friends.set(key, {
+          key, username: row.username, name: row.name || row.username, avatarUrl: row.avatar_url ?? null,
+          userId: row.id, threadId: threadByUser.get(key),
+        });
+      }
+      for (const thread of threads ?? []) {
+        const username = thread.peer?.username;
+        if (!username) continue;
+        const key = username.toLowerCase();
+        if (friends.has(key)) continue;
+        friends.set(key, {
+          key, username, name: username, avatarUrl: thread.peer?.avatar_url ?? null, threadId: thread.id,
+        });
+      }
+      setShareFriends([...friends.values()].sort((a, b) => a.name.localeCompare(b.name)));
+      setShareFriendsFailed(following === null && threads === null);
     });
     return () => { active = false; };
-  }, [shareOpen]);
+  }, [shareOpen, me]);
+  useEffect(() => {
+    if (!shareSent) return;
+    const timer = setTimeout(() => setShareSent(false), 2200);
+    return () => clearTimeout(timer);
+  }, [shareSent]);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const closeTemplates = useCallback(() => setTemplatesOpen(false), []);
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -1273,7 +1320,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     ? Math.min(maxMusicSheetHeight, Math.max(minMusicSheetHeight, musicSheetDragHeight))
     : musicSheetHeight;
   // The editor controls and dock hide under the music sheet.
-  const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;
+  const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen && !settingsOpen && !shareOpen;
   const videoStageHeight = Math.max(1, screenHeight);
   const fittedVideoFrame = textEditing
     ? fitMediaFrame({ containerWidth: textScreenWidth, containerHeight: textStageHeight, ratio: videoRatioValue })
@@ -3306,9 +3353,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const clearStrokes = useCallback(() => setStrokes([]), []);
 
   // Download the edited photo(s) or video with all edits and the chosen music.
-  const downloadEdited = useCallback(async (options: { watermark?: boolean; threadId?: string } = {}) => {
-    if (!picked.length || busy) return;
-    track('save_tapped', { action: 'download', watermark: Boolean(options.watermark), send: Boolean(options.threadId) });
+  const downloadEdited = useCallback(async (options: { watermark?: boolean; threadIds?: string[] } = {}): Promise<boolean> => {
+    if (!picked.length || busy) return false;
+    const threadIds = options.threadIds ?? [];
+    const sending = threadIds.length > 0;
+    track('save_tapped', { action: 'download', watermark: Boolean(options.watermark), send: sending });
     setError(null);
     setNotice(null);
     const controller = new AbortController();
@@ -3318,23 +3367,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setPhotoNode(null);
     setCapture(null);
     const saveOrSend = async (files: string[], kind: 'photo' | 'video', durationMs?: number) => {
-      if (!options.threadId) {
+      if (!sending) {
         await saveFilesToDevice(files);
         return;
       }
-      setProgress({ value: 90, label: 'Sending edited media' });
+      setProgress({ value: 90, label: 'Sending' });
       let sent = 0;
       for (const uri of files) {
         if (controller.signal.aborted) throw new Error('Cancelled.');
         const file = kind === 'video' ? { name: 'esogram.mp4', mime: 'video/mp4' } : { name: 'esogram.jpg', mime: 'image/jpeg' };
-        try {
-          const uploaded = await uploadMessageFile(uri, file.name, file.mime, { signal: controller.signal });
-          const message = await postThreadMedia(options.threadId, uploaded.key, kind, durationMs);
-          if (!message) throw new Error('The conversation did not accept this attachment.');
+        // Upload once, then attach the same stored file to every selected chat.
+        const uploaded = await uploadMessageFile(uri, file.name, file.mime, { signal: controller.signal });
+        for (const threadId of threadIds) {
+          if (controller.signal.aborted) throw new Error('Cancelled.');
+          const message = await postThreadMedia(threadId, uploaded.key, kind, durationMs);
+          if (!message) throw new Error(sent ? `Sent to ${sent} of ${threadIds.length} friends before the connection failed.` : 'The conversation did not accept this attachment.');
           sent += 1;
-        } catch (error) {
-          if (sent) throw new Error(`Sent ${sent} of ${files.length} attachments before the connection failed.`);
-          throw error;
         }
       }
     };
@@ -3344,7 +3392,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const allVideos = state.clips.every((item) => item.type === 'video');
       if (!allPhotos && (!allVideos || state.createType === 'post')) {
         for (let index = 0; index < state.clips.length; index += 1) {
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted) return false;
           const { media, span } = await renderMixedSlide(state, index, controller,
             (value, label) => setProgress({ value, label }), options.watermark);
           let output = media.uri;
@@ -3367,12 +3415,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           await saveOrSend([output], kind, durationMs);
         }
         setProgress(null);
-        setNotice(options.threadId ? 'Sent in Messages.' : 'Edited media saved to your gallery.');
-        return;
+        setNotice(sending ? 'Sent' : 'Edited media saved to your gallery.');
+        return true;
       }
       const files: string[] = [];
       if (allPhotos) {
-        if (cover && !options.threadId && !options.watermark) {
+        if (cover && !sending && !options.watermark) {
           setProgress({ value: 0, label: 'Drawing cover' });
           const coverHeight = Math.round((PHOTO_EXPORT_WIDTH * screenHeight) / screenWidth);
           const coverUri = await capturePhoto(
@@ -3385,7 +3433,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           files.push(coverUri);
         }
         for (let index = 0; index < state.clips.length; index += 1) {
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted) return false;
           setProgress({ value: Math.round((index / state.clips.length) * 70), label: 'Drawing photos' });
           const slideClip = state.clips[index];
           const span = photoSlideSpan(state.clips, index, state.speed);
@@ -3422,18 +3470,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           }
           files.push(output);
         }
-        if (controller.signal.aborted) return;
-        setProgress({ value: 88, label: 'Saving download' });
+        if (controller.signal.aborted) return false;
+        setProgress({ value: 88, label: sending ? 'Sending' : 'Saving download' });
         await saveOrSend(files, music && !music.isOriginal && !musicMuted && musicVolume > 0 && Platform.OS === 'android' ? 'video' : 'photo');
         setProgress(null);
         const note = music && Platform.OS !== 'android' ? ' Music is attached to the post, not the photo file.' : '';
-        if (options.threadId) { setNotice('Sent in Messages.'); return; }
+        if (sending) { setNotice('Sent'); return true; }
         setNotice(allPhotos ? `${files.length === 1 ? 'Photo' : `${files.length} photos`} saved to your gallery.${note}` : 'Edited video saved to your gallery.');
-        return;
+        return true;
       }
       setProgress({ value: 0, label: 'Exporting video' });
       const exported = await exportEditedVideo(state, controller, (value, label) => setProgress({ value, label }), options.watermark);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       let output = exported.uri;
       const videoDurationMs = Math.max(1, Math.round((exported.duration ?? state.clips[0].sourceDuration) * 1000));
       // The same mix rules as Post: a voiceover can replace the original sound.
@@ -3452,7 +3500,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           videoVolume: videoTrackVolume,
           musicVolume: musicMuted ? 0 : musicVolume,
         });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return false;
         output = mixed.uri;
         videoTrackVolume = 1;
       }
@@ -3466,33 +3514,62 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           videoVolume: videoTrackVolume,
           musicVolume: voiceover.volume,
         });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return false;
         output = voiced.uri;
       }
-      if (cover && !options.threadId && !options.watermark) {
+      if (cover && !sending && !options.watermark) {
         setProgress({ value: 85, label: 'Drawing cover' });
         const coverUri = await captureCoverVideo(
           <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />
         );
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return false;
         files.push(coverUri);
       }
       files.push(output);
-      setProgress({ value: 88, label: 'Saving download' });
+      setProgress({ value: 88, label: sending ? 'Sending' : 'Saving download' });
       await saveOrSend(files, 'video', videoDurationMs);
       setProgress(null);
-      if (options.threadId) { setNotice('Sent in Messages.'); return; }
+      if (sending) { setNotice('Sent'); return true; }
       setNotice(cover ? 'Edited video and cover saved to your gallery.' : 'Edited video saved to your gallery.');
+      return true;
     } catch (cause) {
       setProgress(null);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       setError(cause instanceof Error ? cause.message : 'Could not download this edit. Try again.');
+      return false;
     } finally {
       setPhotoNode(null);
       setCapture(null);
       abortRef.current = null;
     }
   }, [busy, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, renderMixedSlide, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover]);
+
+  // Share sheet Send: open or reuse one chat per selected friend, export the edit once, then send.
+  const sendShare = async () => {
+    if (shareSending) return;
+    const targets = (shareFriends ?? []).filter((friend) => shareSelected.includes(friend.key));
+    if (!targets.length) return;
+    setError(null);
+    setShareSending(true);
+    try {
+      const threadIds: string[] = [];
+      for (const friend of targets) {
+        let threadId = friend.threadId;
+        if (!threadId && friend.userId) threadId = (await openThread(friend.userId)) ?? undefined;
+        if (!threadId) throw new Error(`Could not open a chat with ${friend.name}. Try again.`);
+        threadIds.push(threadId);
+      }
+      const ok = await downloadEdited({ threadIds });
+      setShareSending(false);
+      if (!ok) return;
+      Keyboard.dismiss();
+      setShareOpen(false);
+      setShareSent(true);
+    } catch (cause) {
+      setShareSending(false);
+      setError(cause instanceof Error ? cause.message : 'Could not send this video. Try again.');
+    }
+  };
 
   // Story posts the edited current photo, or the edited video, with its music and mix levels.
   const postStory = useCallback(async (targetAudience: 'EVERYONE' | 'CLOSE_FRIENDS') => {
@@ -3973,6 +4050,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     contentDisclosure: { ownBrand: privacy.contentDisclosure === 'own_brand',
       brandedContent: privacy.contentDisclosure === 'third_party', aiGenerated: privacy.aiGenerated },
   };
+  const shareNeedle = shareQuery.trim().toLowerCase();
+  const shareVisibleFriends = (shareFriends ?? []).filter((friend) =>
+    !shareNeedle || friend.name.toLowerCase().includes(shareNeedle) || friend.username.toLowerCase().includes(shareNeedle));
 
   return (
     <View style={styles.screen}>
@@ -4118,7 +4198,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 ) : null}
               </View>
             </View>
-          <EditorIcon label="Settings" icon="settings-outline" onPress={() => { closeCanvasSheet(); setSettingsOpen(true); }} disabled={busy} />
+          <EditorIcon label="Settings" icon="settings-outline" iconSize={24} hitSize={44} smallShadow
+            onPress={() => { closeCanvasSheet(); setSettingsOpen(true); }} disabled={busy} />
         </View>
       ) : null}
       {soundOpen ? <View pointerEvents="none" style={{ height: 56 + insetTop }} /> : null}
@@ -4263,8 +4344,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           style={[styles.rightTools, { top: 64 + insetTop, opacity: railOpacity }, settingsOpen && styles.hiddenChrome]}>
           {clip.type === 'video' ? (
             <>
-              <EditorIcon rail label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setShareOpen(true); }} />
-              <View style={styles.railDivider} pointerEvents="none" />
+              <EditorIcon rail bare label="Share" icon="arrow-redo-outline" iconSize={26} hitSize={44} smallShadow
+                style={styles.shareIconGap} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareOpen(true); }} />
               <EditorIcon rail label={t.editor.rotate.label} icon="refresh-outline" disabled={templatesOpen || busy} onPress={rotateVideo} />
               <EditorIcon rail label="Clip" icon="cut-outline" selected={videoTool === 'trim'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); openVideoTool('trim'); }} />
               <EditorIcon rail label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
@@ -4279,7 +4360,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             </>
           ) : (
             <>
-              <EditorIcon rail label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setShareOpen(true); }} />
+              <EditorIcon rail label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareOpen(true); }} />
               <EditorIcon rail label="Templates" icon="albums-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
               <EditorIcon rail label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { setReplaceStickerId(null); openPanel('stickers'); }} />
@@ -4291,38 +4372,67 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </Animated.View>
       ) : null}
 
-      <PostPrivacySheet visible={settingsOpen} settings={privacy} onChange={applyPrivacy} onClose={() => setSettingsOpen(false)} />
+      {settingsOpen ? (
+        <View pointerEvents="box-none" style={styles.settingsBackdrop}>
+          <View accessibilityViewIsModal style={[styles.settingsSheet, { height: Math.round(screenHeight * 0.5), paddingBottom: insetBottom + 12 }]}>
+            <View style={styles.settingsHeader}>
+              <View style={styles.settingsHeaderSpacer} />
+              <Text accessibilityRole="header" style={styles.settingsTitle}>Settings</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close Settings" onPress={() => setSettingsOpen(false)} style={styles.settingsClose}>
+                <Ionicons name="close" size={22} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
 
       {shareOpen ? (
-        <EditorWhiteSheet canvasInteraction title="Share" close={() => { Keyboard.dismiss(); setShareOpen(false); }} accessory={
-          <Pressable accessibilityRole="button" accessibilityLabel="Search messages" style={{ padding: 8 }}
-            onPress={() => setShareSearch((value) => !value)}>
-            <Ionicons name="search-outline" size={24} color="#171717" />
-          </Pressable>
-        }>
-          {shareSearch ? <TextInput value={shareQuery} onChangeText={setShareQuery} autoFocus
-            accessibilityLabel="Find a conversation" placeholder="Search conversations" placeholderTextColor="#616161"
-            style={[styles.whiteRow, { color: '#171717' }]} /> : null}
-          <Pressable accessibilityRole="button" style={styles.whiteRow}
-            onPress={() => { setShareOpen(false); void downloadEdited({ watermark: true }); }}>
-            <Ionicons name="download-outline" size={22} color="#171717" />
-            <Text style={styles.whiteTitle}>Download with watermark</Text>
-          </Pressable>
-          <Text style={styles.whiteMeta}>Messages</Text>
-          {shareThreads === null ? <ActivityIndicator color={EDITOR_PINK} /> :
-            threadsFailed ? <Text style={styles.whiteMeta}>Messages could not load. Reopen Share to retry.</Text> :
-              shareThreads.filter((row) => row.peer?.username?.toLowerCase().includes(shareQuery.trim().toLowerCase()))
-                .map((row) => (
-                  <View key={row.id} style={styles.whiteRow}>
-                    {row.peer?.avatar_url ? <Image source={{ uri: row.peer.avatar_url }} style={styles.shareAvatar} /> :
-                      <Ionicons name="person-circle-outline" size={28} color="#171717" />}
-                    <Text style={styles.whiteTitle}>{row.peer?.username}</Text>
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Send to ${row.peer?.username}`}
-                      style={styles.sendButton} onPress={() => { setShareOpen(false); void downloadEdited({ threadId: row.id }); }}>
-                      <Text style={styles.filterName}>Send</Text>
-                    </Pressable>
-                  </View>
-                ))}
+        <EditorWhiteSheet canvasInteraction title="Share" height={Math.round(screenHeight * 0.6)}
+          close={() => { Keyboard.dismiss(); setShareOpen(false); }}
+          footer={
+            <View style={styles.shareFooter}>
+              {error ? <Text accessibilityRole="alert" style={styles.shareError}>{error}</Text> : null}
+              <Pressable accessibilityRole="button" accessibilityLabel="Send to selected friends"
+                disabled={!shareSelected.length || shareSending} onPress={() => void sendShare()}
+                style={[styles.shareSendButton, (!shareSelected.length || shareSending) && styles.shareSendDisabled]}>
+                {shareSending ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
+                <Text style={styles.shareSendLabel}>{shareSending ? (progress?.label ?? 'Sending') : shareSelected.length > 1 ? `Send to ${shareSelected.length}` : 'Send'}</Text>
+              </Pressable>
+            </View>
+          }>
+          <View style={styles.shareSearchBox}>
+            <Ionicons name="search-outline" size={20} color="#616161" />
+            <TextInput value={shareQuery} onChangeText={setShareQuery} autoCorrect={false} autoCapitalize="none"
+              accessibilityLabel="Search friends" placeholder="Search friends" placeholderTextColor="#616161"
+              style={styles.shareSearchInput} />
+          </View>
+          {shareFriends === null ? <ActivityIndicator color={EDITOR_PINK} style={styles.shareLoader} /> :
+            shareFriendsFailed ? <Text style={styles.whiteMeta}>Friends could not load. Check the connection and reopen Share.</Text> :
+              shareVisibleFriends.length === 0 ? (
+                <Text style={styles.whiteMeta}>{shareNeedle ? 'No friends match that name.' : 'No friends yet. Follow people to send them your videos.'}</Text>
+              ) : (
+                <View style={styles.shareGrid}>
+                  {shareVisibleFriends.map((friend) => {
+                    const selected = shareSelected.includes(friend.key);
+                    return (
+                      <Pressable key={friend.key} accessibilityRole="button" accessibilityState={{ selected }}
+                        accessibilityLabel={`${selected ? 'Deselect' : 'Select'} ${friend.name}`}
+                        onPress={() => setShareSelected((current) => selected ? current.filter((key) => key !== friend.key) : [...current, friend.key])}
+                        style={styles.shareFriend}>
+                        <View style={[styles.shareAvatarWrap, selected && styles.shareAvatarSelected]}>
+                          <Avatar source={friend.avatarUrl} name={friend.username} size={52} />
+                          {selected ? (
+                            <View style={styles.shareCheck}>
+                              <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                            </View>
+                          ) : null}
+                        </View>
+                        <Text style={styles.shareFriendName} numberOfLines={1}>{friend.name}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
         </EditorWhiteSheet>
       ) : null}
 
@@ -5455,6 +5565,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </EditorDock>
       ) : null}
 
+      {shareSent ? (
+        <View pointerEvents="none" style={styles.shareSentWrap}>
+          <View style={styles.shareSentToast}>
+            <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
+            <Text style={styles.shareSentLabel}>Sent</Text>
+          </View>
+        </View>
+      ) : null}
+
       {confirmation ? (
         <SwipeSheet styles={styles} bottomInset={storyFooterHeight} closeLabel="Keep editing" onClose={() => setConfirmation(null)}>
           <Text style={styles.sheetTitle}>Remove slide?</Text>
@@ -5764,6 +5883,25 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     whiteTitle: { flex: 1, color: '#171717', fontSize: 15, fontWeight: '600' },
     shareAvatar: { width: 32, height: 32, borderRadius: 16 },
     sendButton: { backgroundColor: EDITOR_PINK, borderRadius: 22, minHeight: 36, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+    // Share rail arrow: bare white glyph, 44 px touch, about 22 px clear above Rotate.
+    shareIconGap: { marginBottom: 7 },
+    shareFooter: { paddingHorizontal: 14, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E5E5', gap: 8 },
+    shareError: { color: '#C62828', fontSize: 13, fontWeight: '600' },
+    shareSendButton: { backgroundColor: EDITOR_PINK, borderRadius: 24, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 20 },
+    shareSendDisabled: { opacity: 0.5 },
+    shareSendLabel: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+    shareSearchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F3F3F3', borderRadius: 12, paddingHorizontal: 12, minHeight: 44 },
+    shareSearchInput: { flex: 1, color: '#171717', fontSize: 15, paddingVertical: 8 },
+    shareLoader: { marginVertical: 24 },
+    shareGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 4 },
+    shareFriend: { width: '33.33%', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 4, gap: 6 },
+    shareAvatarWrap: { width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
+    shareAvatarSelected: { borderColor: EDITOR_PINK },
+    shareCheck: { position: 'absolute', right: -2, bottom: -2, width: 22, height: 22, borderRadius: 11, backgroundColor: EDITOR_PINK, borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+    shareFriendName: { color: '#171717', fontSize: 13, fontWeight: '600', maxWidth: '100%', textAlign: 'center' },
+    shareSentWrap: { position: 'absolute', left: 0, right: 0, bottom: inset.bottom + 140, alignItems: 'center', zIndex: 96, elevation: 96 },
+    shareSentToast: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, minHeight: 44, borderRadius: radius.pill, backgroundColor: 'rgba(20,20,22,0.92)' },
+    shareSentLabel: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
     whiteMeta: { color: '#616161', fontSize: 13 },
     whiteGroup: { backgroundColor: '#F6F6F6', borderRadius: 12 },
     templateSheet: { backgroundColor: chrome.sheet, borderTopWidth: StyleSheet.hairlineWidth, borderColor: chrome.hairline,
@@ -5989,6 +6127,13 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     waveformBar: { width: 3, borderRadius: 2, backgroundColor: colors.danger },
     duckingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: TOUCH, paddingHorizontal: 4 },
     hiddenChrome: { display: 'none' },
+    // Dark settings sheet: the video stays visible above it and tapping the video closes it.
+    settingsBackdrop: { ...StyleSheet.absoluteFillObject, zIndex: 90, elevation: 90, justifyContent: 'flex-end' },
+    settingsSheet: { width: '100%', backgroundColor: '#161618', borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden' },
+    settingsHeader: { height: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
+    settingsHeaderSpacer: { width: 36, height: 36 },
+    settingsTitle: { position: 'absolute', left: 56, right: 56, textAlign: 'center', color: '#FFFFFF', fontSize: 18, fontWeight: '700' },
+    settingsClose: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
     // Solid black rail pills and white glyphs stay readable over any video.
     sliderRow: { gap: 6 },
     textScreen: { ...StyleSheet.absoluteFillObject, overflow: 'hidden', paddingTop: inset.top + 8, paddingHorizontal: 16, paddingBottom: inset.bottom + 16, justifyContent: 'space-between' },

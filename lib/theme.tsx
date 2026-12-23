@@ -43,6 +43,8 @@ export type ThemeColors = {
   textMuted: string;
   /** Links, buttons and the active tab. */
   accent: string;
+  /** Neutral pill behind the inline Follow button in the feed header. */
+  followPill: string;
   /** Pale accent fill: the highlighted first row of a suggestion list. */
   accentSoft: string;
   /** Tagging a person: the notice card and the pink-violet radio dot. */
@@ -176,6 +178,7 @@ const LIGHT: ThemeColors = {
   text: '#121212',
   textMuted: '#737373',
   accent: '#1877F2',
+  followPill: 'rgba(120,120,128,0.16)',
   accentSoft: '#E8F1FE',
   tagNotice: '#D8EAF8',
   tagRadioFrom: '#F429A3',
@@ -257,6 +260,7 @@ const DARK: ThemeColors = {
   text: '#FFFFFF',
   textMuted: '#A8A8A8',
   accent: '#0095F6',
+  followPill: 'rgba(255,255,255,0.12)',
   accentSoft: '#12293F',
   tagNotice: '#153149',
   tagRadioFrom: '#F429A3',

@@ -127,6 +127,10 @@ export type Strings = {
     shareFailed: string;
     optionsSoon: string;
     noPosts: string;
+    upgradeSubtitle: string;
+    upgradeCta: string;
+    upgradeNotNow: string;
+    upgradeDismiss: string;
     more: string;
     likedBy: string;
     and: string;
@@ -401,6 +405,10 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       shareFailed: 'Could not share this post.',
       optionsSoon: 'Post options are not ready yet.',
       noPosts: 'No posts yet. Pull down to refresh.',
+      upgradeSubtitle: 'Build credibility with your audience when you subscribe to Esogram Verified.',
+      upgradeCta: 'Upgrade your profile',
+      upgradeNotNow: 'Not now',
+      upgradeDismiss: 'Dismiss',
       more: 'more',
       likedBy: 'Liked by',
       and: 'and',
@@ -673,6 +681,10 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       shareFailed: 'No se pudo compartir esta publicación.',
       optionsSoon: 'Las opciones de la publicación aún no están listas.',
       noPosts: 'Aún no hay publicaciones. Desliza para actualizar.',
+      upgradeSubtitle: 'Genera credibilidad con tu audiencia cuando te suscribes a Esogram Verified.',
+      upgradeCta: 'Mejora tu perfil',
+      upgradeNotNow: 'Ahora no',
+      upgradeDismiss: 'Cerrar',
       more: 'más',
       likedBy: 'Le gusta a',
       and: 'y',
@@ -945,6 +957,10 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       shareFailed: 'Impossible de partager cette publication.',
       optionsSoon: "Les options de la publication ne sont pas encore prêtes.",
       noPosts: 'Aucune publication. Tire vers le bas pour actualiser.',
+      upgradeSubtitle: 'Gagnez en crédibilité auprès de votre audience en vous abonnant à Esogram Verified.',
+      upgradeCta: 'Améliorer votre profil',
+      upgradeNotNow: 'Pas maintenant',
+      upgradeDismiss: 'Fermer',
       more: 'plus',
       likedBy: 'Aimé par',
       and: 'et',
@@ -1217,6 +1233,10 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       shareFailed: 'Dieser Beitrag konnte nicht geteilt werden.',
       optionsSoon: 'Beitragsoptionen sind noch nicht bereit.',
       noPosts: 'Noch keine Beiträge. Zum Aktualisieren nach unten ziehen.',
+      upgradeSubtitle: 'Baue Glaubwürdigkeit bei deinem Publikum auf, wenn du Esogram Verified abonnierst.',
+      upgradeCta: 'Profil upgraden',
+      upgradeNotNow: 'Nicht jetzt',
+      upgradeDismiss: 'Schließen',
       more: 'mehr',
       likedBy: 'Gefällt',
       and: 'und',

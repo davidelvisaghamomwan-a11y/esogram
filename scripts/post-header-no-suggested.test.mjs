@@ -16,12 +16,12 @@ test('post header has no Suggested for you label anywhere', () => {
 
 test('header keeps username, Follow button and three-dot menu in one right-aligned row', () => {
   const author = header.indexOf('<View style={styles.author}>');
-  const follow = header.indexOf('!isOwn && !isFollowing ? (');
+  const follow = header.indexOf('!isOwn && (!isFollowing || followedHere) ? (');
   const more = header.indexOf('accessibilityLabel="More options"');
   assert.ok(author > 0 && follow > author && more > follow, 'author block sits left, Follow then menu sit right');
   assert.match(header, /author: \{\s*flex: 1,/, 'author block takes the free width so no blank label gap remains');
   assert.match(header, /accessibilityLabel=\{isFollowing \? `Following \$\{post\.author\.username\}` : isRequested \? `Follow request sent to \$\{post\.author\.username\}` : `Follow \$\{post\.author\.username\}`\}/, 'Follow button accessibility label stays');
-  assert.match(header, /\{offline \? 'Offline' : isRequested \? 'Requested' : 'Follow'\}/, 'Follow button text still toggles to Requested/Following');
+  assert.match(header, /\{offline \? 'Offline' : isRequested \? 'Requested' : followingNow \? 'Following' : 'Follow'\}/, 'Follow button toggles optimistically between Follow and Following');
   assert.match(header, /onPress=\{onOpenProfile\}/, 'username and avatar still open the profile');
   assert.match(header, /\{post\.location \? \([\s\S]*?onOpenLocation[\s\S]*?\{audioLine \? \(/, 'location then music lines stay under the username');
 });

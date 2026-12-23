@@ -261,6 +261,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS verified_subscriptions (user_id TEXT PRIMARY KEY, plan TEXT NOT NULL, payment_method TEXT, last4 TEXT, status TEXT NOT NULL DEFAULT 'active', started_at TEXT NOT NULL, cancelled_at TEXT)`,
   // Discover People: who hid a suggestion.
   `CREATE TABLE IF NOT EXISTS suggested_dismissals (user_id TEXT NOT NULL, dismissed_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, dismissed_id))`,
+  // Following feed impressions: one row per viewer and post they have seen.
+  `CREATE TABLE IF NOT EXISTS user_seen_posts (user_id TEXT NOT NULL, post_id TEXT NOT NULL, first_seen_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, PRIMARY KEY (user_id, post_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_user_seen_posts_user_last ON user_seen_posts (user_id, last_seen_at)`,
   // Calls: one row per call. The history reads the same row.
   `CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT NOT NULL, recipient_id TEXT, peer_username TEXT, peer_avatar TEXT, type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT, ended_at TEXT, duration INTEGER NOT NULL DEFAULT 0, direction TEXT NOT NULL, participants TEXT, created_by_me INTEGER NOT NULL DEFAULT 1, thumbnail TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS call_signals (id TEXT PRIMARY KEY, call_id TEXT NOT NULL, sender_id TEXT NOT NULL, recipient_id TEXT NOT NULL, signal_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, consumed_at TEXT)`,
@@ -3230,6 +3233,203 @@ async function home(request, env) {
       visibility_verified: true,
     })),
     next_cursor: mixed ? mixed.next : rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
+  });
+}
+
+const FOLLOWING_FRESH_WINDOW_MS = 72 * 60 * 60 * 1000;
+const FOLLOWING_TIER_NAMES = ['unseen_latest', 'unseen_random', 'seen_fallback'];
+const FOLLOWING_CANDIDATE_LIMIT = 500;
+
+function seededFollowingRank(userId, seed, postId) {
+  const input = `${userId}:${seed}:${postId}`;
+  let hash = 2166136261;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function decodeFollowingCursor(value) {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(atob(String(value)));
+    if (parsed?.v !== 1) return null;
+    if (!FOLLOWING_TIER_NAMES.includes(parsed.tier)) return null;
+    const offset = Number(parsed.offset);
+    if (!Number.isFinite(offset) || offset < 0) return null;
+    return {
+      tier: parsed.tier,
+      offset: Math.min(5000, Math.floor(offset)),
+      seed: typeof parsed.seed === 'string' ? parsed.seed.slice(0, 128) : '',
+      cutoff: Number.isFinite(Number(parsed.cutoff)) ? Number(parsed.cutoff) : Date.now() - FOLLOWING_FRESH_WINDOW_MS,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function encodeFollowingCursor(state) {
+  return btoa(JSON.stringify({ v: 1, ...state }));
+}
+
+function parseExcludeIds(raw) {
+  const values = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string' && raw.trim()
+      ? raw.split(',')
+      : [];
+  const ids = new Set();
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    const id = value.trim();
+    if (!id || id.length > 128) continue;
+    ids.add(id);
+    if (ids.size >= 1000) break;
+  }
+  return ids;
+}
+
+/** Records viewport impressions for the Following feed ranking. */
+async function markFeedSeen(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  if (!Array.isArray(body?.postIds)) {
+    throw new HttpError(400, 'invalid_post_ids', 'postIds must be an array');
+  }
+  const ids = [];
+  const seen = new Set();
+  for (const value of body.postIds) {
+    if (typeof value !== 'string') continue;
+    const id = value.trim();
+    if (!id || id.length > 128 || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+    if (ids.length >= 200) break;
+  }
+  if (!ids.length) return json({ ok: true, recorded: 0 });
+  const timestamp = Date.now();
+  const sql = `INSERT INTO user_seen_posts (user_id, post_id, first_seen_at, last_seen_at)
+    VALUES (?,?,?,?)
+    ON CONFLICT(user_id, post_id) DO UPDATE SET last_seen_at = excluded.last_seen_at`;
+  const statements = ids.map((id) => env.DB.prepare(sql).bind(user.id, id, timestamp, timestamp));
+  try {
+    if (typeof env.DB.batch === 'function') {
+      for (let index = 0; index < statements.length; index += 50) {
+        await env.DB.batch(statements.slice(index, index + 50));
+      }
+    } else {
+      for (const entry of statements) await entry.run();
+    }
+  } catch {
+    for (const entry of statements) await entry.run();
+  }
+  return json({ ok: true, recorded: ids.length });
+}
+
+/**
+ * GET/POST /api/feed/following
+ *
+ * Three tiers in strict order: unseen fresh videos newest first, unseen older
+ * videos in a stable per-(viewer, sessionSeed) shuffle, then seen videos
+ * oldest-seen first only when the unseen tiers cannot fill the page.
+ */
+async function followingFeed(request, env) {
+  const viewer = await requireUser(request, env);
+  const url = new URL(request.url);
+  const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+  const cursorValue = body?.cursor ?? url.searchParams.get('cursor');
+  const cursor = decodeFollowingCursor(cursorValue);
+  const requestedLimit = Number(body?.limit ?? url.searchParams.get('limit') ?? 10);
+  const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
+    ? Math.min(Math.floor(requestedLimit), 30)
+    : 10;
+  const rawSeed = body?.sessionSeed ?? url.searchParams.get('sessionSeed') ?? '';
+  const seed = String(cursor?.seed || rawSeed || 'default').slice(0, 128);
+  const cutoff = cursor?.cutoff ?? Date.now() - FOLLOWING_FRESH_WINDOW_MS;
+  const cutoffIso = new Date(cutoff).toISOString();
+  const excludeIds = parseExcludeIds(body?.excludeIds ?? url.searchParams.get('excludeIds'));
+
+  const scope = ` AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
+    AND (p.user_id = ? OR COALESCE(p.hide_from_feed, 0) = 0)
+    AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = p.user_id) OR (b.blocked_id = ? AND b.blocker_id = p.user_id))
+    AND NOT EXISTS (SELECT 1 FROM user_mutes m WHERE m.muter_id = ? AND m.muted_id = p.user_id AND m.mute_posts = 1)
+    AND p.media_type = 'video'`;
+  const scopeParams = [viewer.id, viewer.id, viewer.id, viewer.id, viewer.id, viewer.id];
+
+  const [freshRows, olderRows, seenRows] = await Promise.all([
+    all(env,
+      `${POST_SELECT}${scope}
+       AND NOT EXISTS (SELECT 1 FROM user_seen_posts s WHERE s.user_id = ? AND s.post_id = p.id)
+       AND p.created_at >= ?
+       ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer.id), ...scopeParams, viewer.id, cutoffIso, FOLLOWING_CANDIDATE_LIMIT),
+    all(env,
+      `${POST_SELECT}${scope}
+       AND NOT EXISTS (SELECT 1 FROM user_seen_posts s WHERE s.user_id = ? AND s.post_id = p.id)
+       AND p.created_at < ?
+       ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer.id), ...scopeParams, viewer.id, cutoffIso, FOLLOWING_CANDIDATE_LIMIT),
+    all(env,
+      `${POST_SELECT}${scope}
+       AND EXISTS (SELECT 1 FROM user_seen_posts s WHERE s.user_id = ? AND s.post_id = p.id)
+       ORDER BY (SELECT s.last_seen_at FROM user_seen_posts s WHERE s.user_id = ? AND s.post_id = p.id) ASC, p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer.id), ...scopeParams, viewer.id, viewer.id, FOLLOWING_CANDIDATE_LIMIT),
+  ]);
+
+  const keep = (row) => !excludeIds.has(row.id);
+  const tier1 = freshRows.filter(keep);
+  const tier2 = olderRows.filter(keep).sort((first, second) => {
+    const a = seededFollowingRank(viewer.id, seed, first.id);
+    const b = seededFollowingRank(viewer.id, seed, second.id);
+    return a - b || (first.id < second.id ? -1 : first.id > second.id ? 1 : 0);
+  });
+  const tier3 = seenRows.filter(keep);
+  const tiers = [tier1, tier2, tier3];
+
+  let tierIndex = cursor ? Math.max(0, FOLLOWING_TIER_NAMES.indexOf(cursor.tier)) : 0;
+  let offset = cursor ? cursor.offset : 0;
+  const rows = [];
+  const tiersUsed = [];
+  let next = null;
+  while (tierIndex < tiers.length && rows.length < limit) {
+    const list = tiers[tierIndex];
+    const available = Math.max(0, list.length - offset);
+    if (available === 0) {
+      tierIndex += 1;
+      offset = 0;
+      continue;
+    }
+    const take = Math.min(limit - rows.length, available);
+    rows.push(...list.slice(offset, offset + take));
+    if (!tiersUsed.includes(FOLLOWING_TIER_NAMES[tierIndex])) tiersUsed.push(FOLLOWING_TIER_NAMES[tierIndex]);
+    offset += take;
+    if (offset < list.length) {
+      // The page filled while this tier still has items.
+      if (rows.length >= limit) {
+        next = { tier: FOLLOWING_TIER_NAMES[tierIndex], offset, seed, cutoff };
+      }
+      break;
+    }
+    tierIndex += 1;
+    offset = 0;
+    if (rows.length >= limit) {
+      for (let index = tierIndex; index < tiers.length; index += 1) {
+        if (tiers[index].length > 0) {
+          next = { tier: FOLLOWING_TIER_NAMES[index], offset: 0, seed, cutoff };
+          break;
+        }
+      }
+      break;
+    }
+  }
+
+  const items = (await mapPosts(request, env, rows, viewer.id)).map((post) => ({ ...post, source: 'followingUser' }));
+  return json({
+    items,
+    nextCursor: next ? encodeFollowingCursor(next) : null,
+    tiersUsed,
+    exhaustedUnseen: !next || next.tier === 'seen_fallback',
   });
 }
 
@@ -13265,6 +13465,9 @@ const ROUTES = [
   ['GET', /^\/api\/follow\/requests\/sent$/, listSentFollowRequests],
   ['GET', /^\/api\/notifications\/follow-requests$/, listFollowRequests],
   ['GET', /^\/api\/home$/, home],
+  ['GET', /^\/api\/feed\/following$/, followingFeed],
+  ['POST', /^\/api\/feed\/following$/, followingFeed],
+  ['POST', /^\/api\/feed\/seen$/, markFeedSeen],
   ['GET', /^\/api\/hashtags\/suggestions$/, hashtagSuggestions],
   ['GET', /^\/api\/hashtags\/followed$/, followedHashtags],
   ['GET', /^\/api\/hashtags\/(?<tag>[^/]+)$/, hashtagFeed],

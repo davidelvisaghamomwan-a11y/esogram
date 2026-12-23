@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Avatar } from '@/components/Avatar';
@@ -12,6 +13,8 @@ import { POST_AUTHOR_FONT_SIZE } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { useFollowStore } from '@/store/followStore';
 import { usePrivateStore } from '@/store/privateStore';
+import { hasUnseenStories, useStoryStore } from '@/store/storyStore';
+import { StoryRing } from '@/components/story/StoryRing';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
@@ -36,10 +39,16 @@ type Props = {
 const OVERLAY_GRADIENT = ['rgba(0,0,0,0.72)', 'rgba(0,0,0,0.34)', 'rgba(0,0,0,0)'] as const;
 const OVERLAY_GRADIENT_STOPS = [0, 0.55, 1] as const;
 
+/** Feed header avatar: 32 px circle, with a 1.5 px gradient ring when a story is live. */
+const HEADER_AVATAR_SIZE = 32;
+const HEADER_RING_THICKNESS = 1.5;
+const HEADER_RING_GAP = 2;
+const HEADER_RING_SIZE = HEADER_AVATAR_SIZE + 2 * (HEADER_RING_THICKNESS + HEADER_RING_GAP);
+
 
 /**
- * Avatar, username, blue check, place line, audio line and the three dots.
- * The avatar is 32 px and the row is 12 px from the screen edge, as in the
+ * Avatar, username, blue check, place line, audio line, inline Follow pill and
+ * the three dots. The row is 50 px tall and 12 px from each edge, as in the
  * Instagram feed. The whole author block opens the profile.
  */
 export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions, overlay = false, inline = false }: Props) {
@@ -53,19 +62,44 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
   );
   const requested = usePrivateStore((state) => state.requested);
   const followUser = useFollowStore((state) => state.followUser);
+  const unfollowUser = useFollowStore((state) => state.unfollowUser);
   const author = users[post.author.username];
   const isOwn = post.author.username === me;
   const isRequested = requested.includes(post.author.username);
+  // Flip the label on the tap itself; a failed follow or request rolls it back.
+  const [followedHere, setFollowedHere] = useState(false);
+  const followingNow = isFollowing || followedHere;
+  const hasStory = useStoryStore((state) => hasUnseenStories(state, post.author.username));
   // The signed-in profile store is the canonical, freshly synced avatar; the feed row is fallback only.
   const avatar = author?.avatar || post.author.avatar;
+
+  useEffect(() => {
+    if (isRequested && followedHere) setFollowedHere(false);
+  }, [isRequested, followedHere]);
+
+  useEffect(() => {
+    // A feed author outside the profile store resolves later. Drop the
+    // optimistic label if the Worker has not confirmed the follow by then.
+    if (!followedHere || isFollowing || isRequested) return;
+    const timer = setTimeout(() => setFollowedHere(false), 4000);
+    return () => clearTimeout(timer);
+  }, [followedHere, isFollowing, isRequested]);
+
   const follow = () => {
     if (offline || !checked) {
       Alert.alert('You are offline', 'Connect to the internet to follow this account.');
       return;
     }
     if (!guardRestrictedAction('follow')) return;
+    if (followingNow) {
+      lightHaptic();
+      setFollowedHere(false);
+      unfollowUser(post.author.username);
+      return;
+    }
     lightHaptic();
     followUser(post.author.username);
+    setFollowedHere(true);
   };
   const authorVerified =
     users[post.author.username]?.isVerified ?? post.author.isVerified ?? false;
@@ -116,8 +150,17 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
           hitSlop={overlay ? 6 : 8}
           accessibilityRole="button"
           accessibilityLabel={`Open ${post.author.username} profile`}>
-          {/* 40 px, as the brief asks. A video overlay uses a 36 px avatar. */}
-          <Avatar source={avatar} name={post.author.username} size={overlay ? 36 : 40} />
+          {hasStory ? (
+            <StoryRing
+              size={HEADER_RING_SIZE}
+              thickness={HEADER_RING_THICKNESS}
+              gap={HEADER_RING_GAP}
+              backgroundColor={overlay ? theme.overlaySurface : theme.background}>
+              <Avatar source={avatar} name={post.author.username} size={HEADER_AVATAR_SIZE} />
+            </StoryRing>
+          ) : (
+            <Avatar source={avatar} name={post.author.username} size={HEADER_AVATAR_SIZE} />
+          )}
         </Pressable>
         <View style={styles.authorText}>
           <Pressable
@@ -134,7 +177,8 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
                 styles.usernameBrand,
                 { color: primaryColor },
               ]}
-              numberOfLines={1}>
+              numberOfLines={1}
+              ellipsizeMode="tail">
               {post.author.username}
             </Text>
             <VerifiedBadge
@@ -203,16 +247,26 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
           <Text style={{ color: mutedColor, fontSize: 12 }}>Following</Text>
         </Pressable>
       ) : null}
-      {!isOwn && !isFollowing ? (
+      {!isOwn && (!isFollowing || followedHere) ? (
         <Pressable
           onPress={follow}
-          disabled={!checked || offline}
-          style={[styles.followButton, offline && styles.followButtonOffline, (isFollowing || isRequested) && styles.followButtonQuiet]}
+          disabled={!checked || offline || isRequested}
+          style={[
+            styles.followButton,
+            { backgroundColor: theme.followPill },
+            (followingNow || isRequested) && [styles.followButtonQuiet, { borderColor: theme.borderStrong }],
+            offline && styles.followButtonOffline,
+          ]}
           accessibilityRole="button"
           accessibilityLabel={isFollowing ? `Following ${post.author.username}` : isRequested ? `Follow request sent to ${post.author.username}` : `Follow ${post.author.username}`}
-          hitSlop={12}>
-          <Text style={[styles.followText, (isFollowing || isRequested) && styles.followTextQuiet]}>
-            {offline ? 'Offline' : isRequested ? 'Requested' : 'Follow'}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+          <Text
+            style={[
+              styles.followText,
+              { color: theme.text },
+              (followingNow || isRequested) && [styles.followTextQuiet, { color: theme.textMuted }],
+            ]}>
+            {offline ? 'Offline' : isRequested ? 'Requested' : followingNow ? 'Following' : 'Follow'}
           </Text>
         </Pressable>
       ) : null}
@@ -221,7 +275,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
         accessibilityRole="button"
         accessibilityLabel="More options"
         style={styles.moreButton}>
-        <Icon name="more" size={20} color={primaryColor} />
+        <Icon name="more" size={20} color={mutedColor} />
       </Pressable>
     </View>
   );
@@ -231,9 +285,9 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 12,
-    paddingRight: 2,
-    paddingVertical: 2,
+    justifyContent: 'space-between',
+    height: 50,
+    paddingHorizontal: 12,
   },
   headerOverlay: {
     position: 'absolute',
@@ -242,8 +296,8 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 10,
     elevation: 10,
-    paddingTop: 10,
-    paddingBottom: 16,
+    paddingTop: 4,
+    paddingBottom: 4,
   },
   headerGradient: {
     position: 'absolute',
@@ -261,7 +315,6 @@ const styles = StyleSheet.create({
   authorText: {
     flex: 1,
     minWidth: 0,
-    marginLeft: 10,
     marginRight: 4,
   },
   nameRow: {
@@ -272,15 +325,17 @@ const styles = StyleSheet.create({
   },
   username: {
     fontSize: POST_AUTHOR_FONT_SIZE,
-    fontWeight: '700',
+    fontWeight: '600',
+    letterSpacing: -0.2,
+    marginLeft: 10,
     flexShrink: 1,
   },
   usernameBrand: {
-    fontFamily: fonts2026.sansBold,
+    // DM Sans SemiBold is the loaded 600 face; normal stops a synthetic bold.
+    fontFamily: fonts2026.brandSemiBold,
     fontWeight: 'normal',
   },
   usernameOverlay: {
-    fontSize: 15,
     textShadowColor: 'rgba(0,0,0,0.65)',
     textShadowRadius: 3,
     textShadowOffset: { width: 0, height: 1 },
@@ -296,11 +351,21 @@ const styles = StyleSheet.create({
     width: 13,
     height: 13,
   },
-  followButton: { borderRadius: 6, backgroundColor: '#1877F2', paddingHorizontal: 9, paddingVertical: 4, marginLeft: 2 },
-  followButtonQuiet: { backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: '#8E8E93' },
-  followButtonOffline: { backgroundColor: '#9CA3AF', borderColor: '#9CA3AF' },
-  followText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
-  followTextQuiet: { color: '#8E8E93' },
+  followButton: {
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    marginLeft: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  followButtonQuiet: {
+    backgroundColor: 'transparent',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  followButtonOffline: { opacity: 0.5 },
+  followText: { fontSize: 13, fontWeight: '600' },
+  followTextQuiet: {},
   closePill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -317,12 +382,14 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 14,
     marginTop: 1,
+    marginLeft: 10,
     maxWidth: '100%',
   },
-  // 48 x 48 keeps the three dots easy to hit.
+  // 48 x 48 keeps the three dots easy to hit; the icon sits near the edge.
   moreButton: {
     width: 48,
     height: 48,
+    marginRight: -12,
     alignItems: 'center',
     justifyContent: 'center',
   },

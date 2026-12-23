@@ -560,6 +560,100 @@ export async function loadHomeFeed(
   }
 }
 
+/**
+ * Following feed ranking (three tiers: fresh unseen, shuffled old unseen,
+ * then seen fallback). Returns the same post shape as the home feed.
+ */
+export type FollowingFeedTier = 'unseen_latest' | 'unseen_random' | 'seen_fallback';
+
+export type FollowingFeedPage = {
+  posts: FeedPost[];
+  cursor: string | null;
+  tiersUsed: FollowingFeedTier[];
+  exhaustedUnseen: boolean;
+  source: 'd1';
+  error?: string;
+};
+
+/** New random seed for each cold start or explicit refresh. */
+export function createFeedSessionSeed(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Long exclude lists travel in a POST body so the URL never overflows. */
+const FOLLOWING_GET_EXCLUDE_LIMIT = 24;
+
+type FollowingFeedResponse = {
+  items?: PostRow[];
+  nextCursor?: string | null;
+  tiersUsed?: FollowingFeedTier[];
+  exhaustedUnseen?: boolean;
+  error?: { code?: string; message?: string };
+};
+
+export async function loadFollowingFeedPage(options: {
+  cursor?: string | null;
+  limit?: number;
+  sessionSeed: string;
+  excludeIds?: string[];
+}): Promise<FollowingFeedPage> {
+  const empty: FollowingFeedPage = {
+    posts: [],
+    cursor: null,
+    tiersUsed: [],
+    exhaustedUnseen: true,
+    source: 'd1',
+  };
+  if (!isFeedApiConfigured) return empty;
+  const cursor = options.cursor ?? null;
+  const limit = options.limit ?? 10;
+  const excludeIds = Array.from(new Set((options.excludeIds ?? []).filter((id) => typeof id === 'string' && id.length > 0))).slice(-1000);
+  try {
+    const usePost = excludeIds.length > FOLLOWING_GET_EXCLUDE_LIMIT || Boolean(cursor && cursor.length > 400);
+    let data: FollowingFeedResponse;
+    if (usePost) {
+      data = await request<FollowingFeedResponse>('/api/feed/following', {
+        method: 'POST',
+        body: JSON.stringify({ cursor, limit, sessionSeed: options.sessionSeed, excludeIds }),
+      });
+    } else {
+      const query = new URLSearchParams();
+      query.set('limit', String(limit));
+      query.set('sessionSeed', options.sessionSeed);
+      if (cursor) query.set('cursor', cursor);
+      if (excludeIds.length) query.set('excludeIds', excludeIds.join(','));
+      data = await request<FollowingFeedResponse>(`/api/feed/following?${query.toString()}`);
+    }
+    const posts = (Array.isArray(data?.items) ? data.items : [])
+      .filter((row): row is PostRow => Boolean(row && typeof row === 'object' && typeof row.id === 'string' && typeof row.user_id === 'string' && typeof row.username === 'string'))
+      .map(feedPostFromRow);
+    const tiersUsed = (Array.isArray(data?.tiersUsed) ? data.tiersUsed : []).filter(
+      (tier): tier is FollowingFeedTier => tier === 'unseen_latest' || tier === 'unseen_random' || tier === 'seen_fallback'
+    );
+    return {
+      posts,
+      cursor: data?.nextCursor ?? null,
+      tiersUsed,
+      exhaustedUnseen: data?.exhaustedUnseen !== false,
+      source: 'd1',
+    };
+  } catch (error) {
+    console.warn('Following feed request failed:', error);
+    return { ...empty, error: error instanceof Error ? error.message : 'Could not reach the server' };
+  }
+}
+
+/** Sends a deduplicated batch of seen post ids to the Worker. */
+export async function markPostsSeen(postIds: string[]): Promise<void> {
+  if (!isFeedApiConfigured) return;
+  const ids = Array.from(new Set(postIds.filter((id) => typeof id === 'string' && id.length > 0))).slice(0, 200);
+  if (!ids.length) return;
+  await request('/api/feed/seen', {
+    method: 'POST',
+    body: JSON.stringify({ postIds: ids }),
+  });
+}
+
 export async function setPostLiked(postId: string, liked: boolean): Promise<void> {
   if (!isFeedApiConfigured) {
     const post = localPosts.find((item) => item.id === postId);

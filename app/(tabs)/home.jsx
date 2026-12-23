@@ -6,6 +6,7 @@ import {
   AppState,
   FlatList,
   Image,
+  LayoutAnimation,
   Modal,
   Platform,
   RefreshControl,
@@ -48,6 +49,8 @@ import { aiCharacters as aiCharactersApi } from '@/lib/aiCharactersApi';
 import { NativeAdCard } from '@/components/ads/NativeAdCard';
 import { AdBanner } from '@/components/ads/AdBanner';
 import { FeedToast } from '@/components/feed/FeedToast';
+import { ProfileUpgradeCard } from '@/components/feed/ProfileUpgradeCard';
+import { UPGRADE_CARD_INDEX, canShowUpgradeCard, dismissUpgradeCard, readUpgradeCardDismissedAt } from '@/lib/upgradeCard';
 import { PLACEMENTS } from '@/config/ads';
 import { SuggestedSection } from '@/components/suggested/SuggestedSection';
 import { SuggestedReels } from '@/components/feed/SuggestedReels';
@@ -62,7 +65,8 @@ import {
   fetchDeliveredAds,
   recordAdEvent,
 } from '@/lib/api';
-import { isFeedApiConfigured, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { createFeedSessionSeed, isFeedApiConfigured, loadFollowingFeedPage, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { readLocalSeenFeedIds, recordFeedImpressions } from '@/lib/feedSeen';
 import { readCachedAi, readCachedHome, syncHomeCache, writeCachedAi, writeCachedHome } from '@/lib/feedCache';
 import { takeAndroidHomePage, takeAndroidHomeProfile } from '@/lib/androidHomeLaunch';
 import { cacheMediaSource, freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
@@ -115,6 +119,38 @@ const Home = () => {
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const suggestionOwnerId = users[me]?.id;
+  // Subscription state for the in-feed Profile Upgrade card. The card is only
+  // eligible for signed-in users who are not subscribed or verified.
+  const verifiedReady = useVerifiedStore((state) => state.statusReady);
+  const verifiedActive = useVerifiedStore((state) => state.isVerified);
+  const hasActiveSubscription = useVerifiedStore((state) => Boolean(state.subscription));
+  const [upgradeDismissedAt, setUpgradeDismissedAt] = useState(undefined);
+  const upgradeCardUnlockedRef = useRef(false);
+  const [upgradeCardUnlocked, setUpgradeCardUnlocked] = useState(false);
+  useEffect(() => {
+    void useVerifiedStore.getState().hydrate();
+  }, []);
+  useEffect(() => {
+    let active = true;
+    readUpgradeCardDismissedAt()
+      .then((value) => { if (active) setUpgradeDismissedAt(value); })
+      .catch(() => { if (active) setUpgradeDismissedAt(null); });
+    return () => { active = false; };
+  }, [me]);
+  const unlockUpgradeCard = useCallback(() => {
+    if (upgradeCardUnlockedRef.current) return;
+    upgradeCardUnlockedRef.current = true;
+    setUpgradeCardUnlocked(true);
+  }, []);
+  const handleDismissUpgradeCard = useCallback(() => {
+    const now = Date.now();
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setUpgradeDismissedAt(now);
+    void dismissUpgradeCard(now).catch(() => {});
+  }, []);
+  const handleUpgradeProfile = useCallback(() => {
+    router.push({ pathname: '/settings/verified/subscribe', params: { source: 'home_feed_card' } });
+  }, [router]);
   useEffect(() => {
     let active = true;
     if (me && suggestionOwnerId) {
@@ -325,9 +361,24 @@ const Home = () => {
   const refreshHomeOnResume = useRef(() => {});
 
   useEffect(() => { seenHashtagPosts.current = null; setNewHashtagPosts(0); }, [me]);
+  // Local seen cache: keeps seen videos out of the unseen tiers on re-entry.
+  useEffect(() => {
+    let alive = true;
+    if (!me) {
+      setSeenFeedIds([]);
+      return () => { alive = false; };
+    }
+    void readLocalSeenFeedIds(me).then((ids) => {
+      if (!alive || !ids.length) return;
+      setSeenFeedIds((previous) => Array.from(new Set([...ids, ...previous])));
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [me]);
   useEffect(() => {
     if (feedOwner.current.username === me && feedOwner.current.id === suggestionOwnerId) return;
     feedOwner.current = { username: me, id: suggestionOwnerId };
+    followingSeedRef.current = createFeedSessionSeed();
+    setSeenFeedIds([]);
     setPosts([]);
     setStartupPreview(null);
     queuedHome.current = null;
@@ -345,6 +396,11 @@ const Home = () => {
   currentViewportPost.current = visibleId;
   const postsOnScreen = useRef(posts);
   postsOnScreen.current = posts;
+  // Following feed seed: new on cold start and on explicit refresh.
+  const followingSeedRef = useRef(createFeedSessionSeed());
+  const [seenFeedIds, setSeenFeedIds] = useState([]);
+  const seenFeedIdsRef = useRef(seenFeedIds);
+  seenFeedIdsRef.current = seenFeedIds;
   const [startedVideoId, setStartedVideoId] = useState(null);
   const videoDataSaver = useFeedVideoStore((state) => state.dataSaver);
   const videoAutoplay = useFeedVideoStore((state) => state.autoplay);
@@ -352,6 +408,23 @@ const Home = () => {
   useEffect(() => {
     if (!visibleId) setStartedVideoId(null);
   }, [visibleId]);
+
+  const recordSeenIds = useCallback((ids) => {
+    if (!me || !Array.isArray(ids) || !ids.length) return;
+    recordFeedImpressions(me, ids);
+    setSeenFeedIds((previous) => {
+      const set = new Set(previous);
+      let changed = false;
+      for (const id of ids) {
+        if (!set.has(id)) {
+          set.add(id);
+          changed = true;
+        }
+      }
+      return changed ? Array.from(set) : previous;
+    });
+  }, [me]);
+
 
   const showNote = useCallback((message) => {
     setNote(message);
@@ -447,7 +520,15 @@ const Home = () => {
       }).catch(() => {});
     }
     try {
-      const pageRequest = takeAndroidHomePage(feedView, PAGE_SIZE) ?? loadHomeFeed(null, PAGE_SIZE, feedView);
+      const following = feedView === 'following';
+      const pageRequest = following
+        ? loadFollowingFeedPage({
+            cursor: null,
+            limit: PAGE_SIZE,
+            sessionSeed: followingSeedRef.current,
+            excludeIds: seenFeedIdsRef.current,
+          })
+        : (takeAndroidHomePage(feedView, PAGE_SIZE) ?? loadHomeFeed(null, PAGE_SIZE, feedView));
       const storySync = useStoryStore.getState().syncFromServer().catch(() => {});
       void fetchLiveSessions().catch(() => []).then((liveNow) => {
         if (isCurrent()) setLiveSessions(liveNow);
@@ -487,7 +568,7 @@ const Home = () => {
       // Keep the story tray in sync before adding the feed's story rows, but
       // do not hold the posts while that separate request is pending.
       void storySync.then(() => {
-        if (isCurrent()) setStories(safeStories);
+        if (isCurrent() && feedView !== 'following') setStories(safeStories);
       });
       setCursor(page.cursor);
       if (me && page.source === 'd1' && !page.error) {
@@ -662,6 +743,7 @@ const Home = () => {
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
+    followingSeedRef.current = createFeedSessionSeed();
     setSuggestedRefresh((value) => value + 1);
     try {
       await Promise.all([
@@ -680,7 +762,17 @@ const Home = () => {
     if (!cursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await loadHomeFeed(cursor, PAGE_SIZE, feedView);
+      const page = feedView === 'following'
+        ? await loadFollowingFeedPage({
+            cursor,
+            limit: PAGE_SIZE,
+            sessionSeed: followingSeedRef.current,
+            excludeIds: Array.from(new Set([
+              ...seenFeedIdsRef.current,
+              ...postsOnScreen.current.map((post) => post.id),
+            ])),
+          })
+        : await loadHomeFeed(cursor, PAGE_SIZE, feedView);
       setPosts((current) => {
         const existing = new Set(current.map((post) => post.id));
         const incoming = page.posts.filter(
@@ -963,6 +1055,41 @@ const Home = () => {
     });
     return mergeHomeCharacterPosts(feedPosts, eligible, aiAuthors, new Set(posts.map((post) => post.id)));
   }, [feedPosts, posts, aiPosts, aiAuthors, hiddenPostIds, pendingDeleteIds, blockedUsers, mutedPosts, goneAccounts, publicStatuses, feedView, me, followingList, followerList, favoriteAccounts]);
+  // A video counts as seen after 1.5 s in the viewport or when scrolled past.
+  const visibleFeedPostId = useMemo(() => {
+    if (!visibleId || visibleId === 'profile-upgrade-card') return null;
+    return feedItems.some((item) => item.id === visibleId && item.type === 'post') ? visibleId : null;
+  }, [feedItems, visibleId]);
+  useEffect(() => {
+    if (!visibleFeedPostId) return undefined;
+    let reported = false;
+    const report = () => {
+      if (reported) return;
+      reported = true;
+      recordSeenIds([visibleFeedPostId]);
+    };
+    const timer = setTimeout(report, 1500);
+    return () => {
+      clearTimeout(timer);
+      report();
+    };
+  }, [recordSeenIds, visibleFeedPostId]);
+  // The promo card appears only after deep scrolling, at most once per session,
+  // and never for verified or recently dismissed accounts.
+  const showUpgradeCard = upgradeCardUnlocked
+    && feedItems.length > UPGRADE_CARD_INDEX
+    && canShowUpgradeCard({
+      verifiedStatusReady: verifiedReady,
+      isVerified: verifiedActive,
+      hasActiveSubscription,
+      dismissedAt: upgradeDismissedAt,
+    });
+  const listData = useMemo(() => {
+    if (!showUpgradeCard) return feedItems;
+    const next = [...feedItems];
+    next.splice(UPGRADE_CARD_INDEX, 0, { id: 'profile-upgrade-card', type: 'upgrade' });
+    return next;
+  }, [feedItems, showUpgradeCard]);
   const cachedPhotos = feedView === 'forYou' && startupPreview?.owner === suggestionOwnerId
     ? (startupPreview?.photos ?? []).filter(({ id, username }) =>
         !hiddenPostIds.includes(id) && !pendingDeleteIds.includes(id) && !blockedUsers.includes(username) &&
@@ -1079,7 +1206,7 @@ const Home = () => {
       <View style={desktopWeb ? styles.webFeedRow : styles.feedRow}>
       <FlatList
         ref={listRef}
-        data={feedItems}
+        data={listData}
         onScrollToIndexFailed={({ index, averageItemLength }) => {
           listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: true });
           setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true }), 300);
@@ -1093,6 +1220,7 @@ const Home = () => {
         // Ad videos measure their place in the window on every scroll.
         onScroll={(event) => {
           homeScrollOffset.current = event.nativeEvent.contentOffset.y;
+          if (homeScrollOffset.current > 1500) unlockUpgradeCard();
           notifyScroll();
         }}
         scrollEventThrottle={16}
@@ -1226,7 +1354,18 @@ const Home = () => {
         onViewableItemsChanged={onViewableItemsChanged}
         renderItem={({ item, index }) => (
           <View>
-            {item.type === 'ai' ? (
+            {item.type === 'upgrade' ? (
+              <ProfileUpgradeCard
+                username={me ?? ''}
+                avatar={users[me]?.avatar}
+                subtitle={t.home.upgradeSubtitle}
+                ctaLabel={t.home.upgradeCta}
+                notNowLabel={t.home.upgradeNotNow}
+                dismissLabel={t.home.upgradeDismiss}
+                onUpgrade={handleUpgradeProfile}
+                onDismiss={handleDismissUpgradeCard}
+              />
+            ) : item.type === 'ai' ? (
               <AiCharacterPostCard
                 post={item.post}
                 author={item.author}

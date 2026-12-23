@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import type { ComponentProps, ReactNode } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { editorChromeColors as chrome } from '@/lib/theme';
@@ -11,7 +11,7 @@ type Icon = ComponentProps<typeof Ionicons>['name'];
 
 export const EDITOR_PINK = '#FF2856';
 
-export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, rail }: {
+export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, rail, bare, iconSize, hitSize, smallShadow, style }: {
   label: string;
   icon?: Icon;
   glyph?: string;
@@ -19,11 +19,21 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, ra
   disabled?: boolean;
   selected?: boolean;
   rail?: boolean;
+  /** Draw the icon alone over the video, without the rail's round pill. */
+  bare?: boolean;
+  /** Glyph size in pixels; the rail uses 24 and the top bar uses 27. */
+  iconSize?: number;
+  /** Touch square in pixels; the default is the 48 px touch target. */
+  hitSize?: number;
+  /** A lighter drop shadow for bare icons over media, such as the Settings gear. */
+  smallShadow?: boolean;
+  style?: StyleProp<ViewStyle>;
 }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }}
-      onPress={onPress} disabled={disabled} style={[styles.icon, rail && styles.tool, disabled && styles.disabled]}>
-      {icon ? <Ionicons name={icon} size={rail ? 24 : 27} color={selected ? EDITOR_PINK : '#FFFFFF'} style={styles.shadow} /> : (
+      onPress={onPress} disabled={disabled}
+      style={[styles.icon, rail && !bare && styles.tool, hitSize ? { width: hitSize, height: hitSize } : null, style, disabled && styles.disabled]}>
+      {icon ? <Ionicons name={icon} size={iconSize ?? (rail ? 24 : 27)} color={selected ? EDITOR_PINK : '#FFFFFF'} style={[styles.shadow, smallShadow && styles.shadowSmall]} /> : (
         <Text style={[styles.glyph, styles.shadow]}>{glyph}</Text>
       )}
     </Pressable>
@@ -108,6 +118,7 @@ const styles = StyleSheet.create({
   tool: { borderRadius: TOUCH_TARGET / 2, backgroundColor: chrome.tool },
   glyph: { color: '#FFFFFF', fontSize: 26, fontWeight: '700' },
   shadow: { textShadowColor: '#000000', textShadowRadius: 5, textShadowOffset: { width: 0, height: 1 } },
+  shadowSmall: { textShadowColor: 'rgba(0,0,0,0.45)', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
   disabled: { opacity: 0.5 },
   dock: { marginTop: 'auto', backgroundColor: chrome.dock, borderTopWidth: StyleSheet.hairlineWidth, borderColor: chrome.hairline, paddingHorizontal: 14, gap: 6 },
   toggle: { alignItems: 'center' },

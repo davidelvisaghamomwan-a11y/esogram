@@ -21,8 +21,8 @@ export const WEB_COMPACT_NAV_WIDTH = 72;
 export const WEB_ASIDE_WIDTH = 300;
 export const WEB_FEED_WIDTH = 470;
 
-/** Author names in feed and profile post cards. */
-export const POST_AUTHOR_FONT_SIZE = 17;
+/** Author names in the feed post header (13.5, never above 14). */
+export const POST_AUTHOR_FONT_SIZE = 13.5;
 
 /** Home story tray, measured to match the Instagram reference. */
 export const STORY_AVATAR_SIZE = 68;

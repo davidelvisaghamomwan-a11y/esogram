@@ -29,6 +29,7 @@ function walk(dir, files = []) {
 
 test('TikTok Sans is the central default with loaded Medium and SemiBold faces and legacy aliases', () => {
   const fontMocks = {
+    '@expo-google-fonts/dm-sans/600SemiBold': { DMSans_600SemiBold: 'asset:DMSans_600SemiBold' },
     '@expo-google-fonts/dm-sans/800ExtraBold': { DMSans_800ExtraBold: 'asset:DMSans_800ExtraBold' },
     '@expo-google-fonts/dm-mono/400Regular': { DMMono_400Regular: 'asset:DMMono_400Regular' },
     '@expo-google-fonts/dm-mono/500Medium': { DMMono_500Medium: 'asset:DMMono_500Medium' },
@@ -53,6 +54,8 @@ test('TikTok Sans is the central default with loaded Medium and SemiBold faces a
   assert.ok(assets['TikTokSans-Medium'], 'Medium face is loaded');
   assert.ok(assets['TikTokSans-SemiBold'], 'SemiBold face is loaded');
   assert.ok(assets['DMSans-ExtraBold'], 'brand face is loaded');
+  assert.equal(fonts.fonts2026.brandSemiBold, 'DMSans-SemiBold');
+  assert.ok(assets['DMSans-SemiBold'], 'feed header SemiBold face is loaded');
   assert.ok(assets['Caveat-Bold'], 'handwriting face is loaded');
   assert.ok(assets['DM Mono'], 'monospace face is loaded');
 
