@@ -13550,7 +13550,7 @@ async function firebaseAdminAccessToken(serviceAccount) {
   let binarySignature = '';
   for (const byte of signature) binarySignature += String.fromCharCode(byte);
   const assertion = unsigned + '.' + btoa(binarySignature)
-    .replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
+    .replace(/=/g, '').replaceAll('+', '-').replaceAll('/', '_');
   const response = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
