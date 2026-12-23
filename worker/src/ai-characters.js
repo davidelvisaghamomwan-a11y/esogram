@@ -495,8 +495,11 @@ async function galleryDlProfilePage(env, username, HttpError = InstagramImportEr
       body: JSON.stringify({ username, limit: INITIAL_LIMIT }),
       signal: AbortSignal.timeout(220000),
     });
-    if (!response.ok) throw new Error(`gallery-dl profile service returned ${response.status}.`);
     const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      const detail = typeof payload?.error === 'string' ? payload.error.trim() : '';
+      throw new Error((detail || `gallery-dl profile service returned ${response.status}.`).slice(0, 180));
+    }
     if (!payload?.profile?.username || !Array.isArray(payload.posts)) throw new Error('gallery-dl returned an invalid profile response.');
     return { profile: payload.profile, posts: payload.posts, next: '', mediaItems: payload.posts, provider: payload.provider || 'gallery-dl' };
   } catch (error) {
@@ -559,9 +562,15 @@ async function serpApiPage(env, username, pageToken, HttpError = InstagramImport
   try { return await galleryDlProfilePage(env, username, HttpError); }
   catch (error) { failures.push(`gallery-dl/Instaloader: ${String(error?.message ?? error).slice(0, 180)}`); }
 
-  // One bounded SerpApi retry after the alternate providers have been tried.
-  // Never loop indefinitely; a later scheduled sync starts a fresh rotation.
-  if (env.SERPAPI_API_KEY) {
+  // Retry SerpApi only after a potentially transient failure. A quota, credit,
+  // authentication or rate-limit response will not recover within this request;
+  // retrying it burns another search without improving the fallback result.
+  const serpFailureMessage = String(serpFailure?.message ?? serpFailure).toLowerCase();
+  const serpApiRetryIsWorthwhile = !(
+    /\\b(?:401|402|403|429)\\b/.test(serpFailureMessage) ||
+    /quota|credit|limit|out of searches|run out of/.test(serpFailureMessage)
+  );
+  if (env.SERPAPI_API_KEY && serpApiRetryIsWorthwhile) {
     try { return { ...(await requestSerpApi()), retryAfterFallback: true }; }
     catch (error) { failures.push(`SerpApi retry: ${String(error?.message ?? error).slice(0, 180)}`); }
   }
