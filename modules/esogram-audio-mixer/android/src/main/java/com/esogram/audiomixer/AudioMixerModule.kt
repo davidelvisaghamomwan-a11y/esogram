@@ -31,6 +31,9 @@ class AudioMixerModule : Module() {
       AudioMixer.mix(context, videoUri, musicUri, options, promise)
     }
 
+    Function("supportsVideoAdjustments") { true }
+    Function("supportsVideoDetailAdjustments") { true }
+
     AsyncFunction("exportTimeline") { options: VideoExportOptions, promise: Promise ->
       VideoExporter.export(context, null, options, promise)
     }

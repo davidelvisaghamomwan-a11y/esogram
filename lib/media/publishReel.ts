@@ -2,6 +2,8 @@ import { createPost, type PostAudience } from '@/lib/api';
 import { optimizeMedia, makeLowQualityVideo, DEFAULT_QUALITY } from '@/lib/media';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
+import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
+import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import AudioMixer from '@esogram/audio-mixer';
 import { uploadMedia, validateMedia } from '@/lib/uploads';
 import type { CreateMedia, CreateMusic } from '@/store/createStore';
@@ -53,6 +55,8 @@ export async function publishVideoReel(input: {
   publishKey?: string;
   /** A recorded voiceover: its file, level and length. Mixed over the video's sound. */
   voiceover?: { uri: string; volume: number; durationMs: number } | null;
+  soundCues?: TimelineSoundCue[];
+  onRenderedMedia?: (uri: string) => void;
   signal: AbortSignal;
   onProgress: (progress: number, label: string) => void;
   onPublish: () => void;
@@ -133,6 +137,21 @@ export async function publishVideoReel(input: {
     };
   }
 
+  let effectsBaked = false;
+  if (input.soundCues?.length) {
+    input.onProgress(39, 'Mixing sound effects');
+    const mixed = await mixTimelineSoundEffects({
+      uri: uploadInput.uri, durationMs: Math.max(1, uploadInput.durationMs ?? (input.media.duration ?? 15) * 1000),
+      cameraGain: input.music || input.voiceover ? 1 : input.videoVolume ?? 1,
+      cues: input.soundCues, signal: input.signal,
+    });
+    if (mixed) {
+      effectsBaked = true;
+      uploadInput = { ...uploadInput, uri: mixed.uri, fileName: 'esogram-reel-effects.mp4',
+        mimeType: 'video/mp4', fileSize: null, durationMs: mixed.durationMs };
+    }
+  }
+  input.onRenderedMedia?.(uploadInput.uri);
   input.onProgress(40, 'Uploading video');
   const video = await uploadMedia(uploadInput, {
     signal: input.signal,
@@ -197,7 +216,7 @@ export async function publishVideoReel(input: {
     publishKey: input.publishKey,
     // The uploaded file already has both gains applied. Keep the track credit,
     // but tell feed and Reels players not to stream its soundtrack a second time.
-    videoVolume: input.music || input.voiceover ? 1 : input.videoVolume ?? 1,
+    videoVolume: input.music || input.voiceover || effectsBaked ? 1 : input.videoVolume ?? 1,
     musicVolume: input.music ? 0 : input.musicVolume ?? 1,
     musicMuted: input.musicMuted ?? false,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),

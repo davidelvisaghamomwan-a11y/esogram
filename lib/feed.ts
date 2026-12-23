@@ -279,6 +279,7 @@ export type PostRow = {
   ai_generated?: number | boolean | null;
   subscriber_preview_seconds?: number | null;
   view_count?: number | null;
+  collaborators?: string[];
   /** Reel tag positions, show time and movement keyframes from the Worker. */
   tagged_users?: { username: string; x: number; y: number; time?: number; track?: { t: number; x: number; y: number }[] }[];
 };
@@ -419,6 +420,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     linkUrl: row.link_url ?? null,
     hasEditorTemplate: row.has_editor_template === true,
     tags: splitTags(row.tags),
+    collaborators: Array.isArray(row.collaborators) ? row.collaborators.filter((name): name is string => typeof name === 'string') : undefined,
     taggedUsers: Array.isArray(row.tagged_users) ? row.tagged_users.map((tag) => tag.username) : undefined,
     createdAt: row.created_at,
     likes: Number(row.like_count ?? 0),

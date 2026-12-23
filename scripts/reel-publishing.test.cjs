@@ -18,12 +18,12 @@ let failUpload = false;
 let generatedPoster = null;
 const picked = { uri: 'local-video', kind: 'video', fileName: 'video.mp4', mimeType: 'video/mp4', width: 720, height: 1280, fileSize: 1024, durationMs: 5000 };
 const mocks = {
-  '@esogram/audio-mixer': {},
   '@/lib/api': { createPost: async (input) => { calls.push(['create', input]); return { row: { id: 'server-id' }, mocked: false }; } },
   '@/lib/media': { DEFAULT_QUALITY: 'balanced', optimizeMedia: async (media) => { calls.push(['optimize', media.uri]); return { media, poster: generatedPoster, metadata: { kind: 'video' } }; } },
   '@/lib/media/postPhoto': { preparePostMedia: async () => picked },
+  '@/lib/media/mixTimelineSoundEffects': { mixTimelineSoundEffects: async (options) => { calls.push(['effects-mix', options]); return { uri: 'effects-video', durationMs: options.durationMs }; } },
   '@/lib/media/mixVideoAudio': { mixVideoAudio: async (uri, trackId, options) => { calls.push(['mix', uri, trackId, options]); return { uri: 'mixed-video', durationMs: options.videoDurationMs }; } },
-  '@esogram/audio-mixer': { default: { mix: async (uri, voiceUri, options) => { calls.push(['voice-mix', uri, voiceUri, options]); return { uri: 'voiced-video', durationMs: options.videoDurationMs }; } } },
+  '@esogram/audio-mixer': { __esModule: true, default: { mix: async (uri, voiceUri, options) => { calls.push(['voice-mix', uri, voiceUri, options]); return { uri: 'voiced-video', durationMs: options.videoDurationMs }; } } },
   '@/lib/uploads': {
     validateMedia: (media) => media.durationMs > 60000 ? 'tooLong' : null,
     uploadMedia: async (media) => { calls.push(['upload', media.uri]); if (failUpload === true || failUpload === media.uri) throw new Error('network error'); return { key: `post/user/${media.fileName}`, url: `https://local.test/${media.fileName}`, mocked: false }; },
@@ -45,6 +45,19 @@ const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1
   assert.deepEqual(payload.tags, ['world']);
   assert.deepEqual(payload.taggedUsers, base.taggedUsers);
   assert.equal(payload.audio.id, 'track');
+  calls = [];
+  let renderedUri;
+  const soundCues = [{ id: 'cue', soundId: 'pop', startMs: 1200, gain: 0.7 }];
+  await publishVideoReel({ ...base, soundCues, videoVolume: 0,
+    voiceover: { uri: 'voice', durationMs: 2500, volume: 0.8 },
+    onRenderedMedia: (uri) => { renderedUri = uri; } });
+  assert.deepEqual(calls.map(([type]) => type), ['optimize', 'mix', 'voice-mix', 'effects-mix', 'upload', 'upload', 'publishing', 'create']);
+  assert.deepEqual(calls[3][1], { uri: 'voiced-video', durationMs: 5000, cameraGain: 1, cues: soundCues, signal: base.signal });
+  assert.equal(calls[4][1], 'effects-video');
+  assert.equal(renderedUri, 'effects-video');
+  assert.equal(calls.at(-1)[1].videoVolume, 1);
+  assert.equal(calls.at(-1)[1].musicVolume, 0);
+
   calls = []; failUpload = true;
   await assert.rejects(() => publishVideoReel(base), /network error/);
   assert.ok(!calls.some((c) => c[0] === 'create'), 'failed upload must not publish a row');

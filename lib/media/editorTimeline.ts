@@ -2,6 +2,7 @@ import AudioMixer, { isTimelineExportAvailable, type TimelineExportOptions } fro
 import { deleteAsync } from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import type { AudioTrack, EditorClip, ExportSettings } from '@/src/types/create';
+import { videoAdjustmentMatrix, videoDetailAdjustments, type VideoAdjustments } from './videoAdjustments';
 import { mixVideoAudio } from './mixVideoAudio';
 
 export type VideoSize = '1:1' | '3:4' | '4:5' | '9:16' | '16:9';
@@ -33,6 +34,7 @@ type Timeline = {
   exportSettings: ExportSettings;
   /** Chosen video frame shape. Defaults to 9:16. */
   videoSize?: VideoSize;
+  adjustments?: Partial<VideoAdjustments>;
   /** Video zoom and position inside the frame. */
   videoTransform?: VideoTransform | null;
   /** Output timeline times (ms) where a punch-zoom transition peaks. */
@@ -83,8 +85,12 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
   const limit = (scale - 1) / 2;
   const clampOffset = (value: number | undefined) =>
     Number.isFinite(value) ? Math.max(-limit, Math.min(limit, value as number)) : 0;
+  const colorMatrix = videoAdjustmentMatrix(timeline.adjustments);
+  const detail = videoDetailAdjustments(timeline.adjustments);
   const options: TimelineExportOptions = {
     segments, width, height, speed,
+    ...(colorMatrix ? { colorMatrix } : {}),
+    ...(detail.sharpen || detail.vignette ? { detail } : {}),
     maxFrameRate: exportSettings.frameRate,
     cameraVolume: Math.max(0, Math.min(1, timeline.cameraVolume / 100)),
     videoScale: scale,

@@ -47,6 +47,9 @@ export type VideoExportOptions = {
 };
 
 export type TimelineExportOptions = {
+  /** Column-major RGBA matrix applied before timeline overlays. */
+  colorMatrix?: number[];
+  detail?: { sharpen: number; vignette: number };
   segments: (VideoExportSegment & { sourceUri: string })[];
   overlays: VideoExportOverlay[];
   speed: number;
@@ -69,6 +72,8 @@ type NativeAudioMixer = {
   hasAudioTrack?(videoUri: string): Promise<boolean>;
   mix(videoUri: string, musicUri: string, options: AudioMixOptions): Promise<AudioMixResult>;
   exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult>;
+  supportsVideoAdjustments?(): boolean;
+  supportsVideoDetailAdjustments?(): boolean;
   exportTimeline?(options: TimelineExportOptions): Promise<AudioMixResult>;
 };
 
@@ -122,6 +127,14 @@ export function isTimelineExportAvailable(): boolean {
   return typeof NativeMixer?.exportTimeline === 'function';
 }
 
+export function supportsVideoAdjustments(): boolean {
+  return NativeMixer?.supportsVideoAdjustments?.() === true;
+}
+
+export function supportsVideoDetailAdjustments(): boolean {
+  return NativeMixer?.supportsVideoDetailAdjustments?.() === true;
+}
+
 export function isAudioMixerAvailable(): boolean {
   return NativeMixer != null;
 }
@@ -145,6 +158,12 @@ export default {
   async exportTimeline(options: TimelineExportOptions): Promise<AudioMixResult> {
     if (!NativeMixer?.exportTimeline) {
       throw new Error('Timeline export needs a new Esogram Android app build.');
+    }
+    if (options.colorMatrix && !supportsVideoAdjustments()) {
+      throw new Error('Exporting video adjustments needs a new Esogram Android app build.');
+    }
+    if (options.detail && !supportsVideoDetailAdjustments()) {
+      throw new Error('Exporting Sharpen or Vignette needs the latest Esogram Android app.');
     }
     return NativeMixer.exportTimeline(options);
   },

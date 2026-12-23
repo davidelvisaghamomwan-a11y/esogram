@@ -5,7 +5,12 @@ const ts = require('typescript');
 
 function load({ platform = 'android', available = true, mixFails = false } = {}) {
   const nativeCalls = [], mixCalls = [], deleted = [];
+  const adjustmentsModule = {};
+  new Function('exports', ts.transpileModule(fs.readFileSync('lib/media/videoAdjustments.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText)(adjustmentsModule);
   const mock = {
+    './videoAdjustments': adjustmentsModule,
     '@esogram/audio-mixer': {
       default: { exportTimeline: async (options) => {
         nativeCalls.push(options);
@@ -39,6 +44,22 @@ const project = {
   audio: { id: 'music', duration: 15 },
   exportSettings: { resolution: '1080p', frameRate: 30 },
 };
+
+test('exports color adjustments only for changed values and preserves overlay timing', async () => {
+  const editor = load();
+  const layers = [{ uri: 'file:///title.png', start: 1, end: 2 }];
+  const plain = editor.makeTimelineExportPlan(project, layers);
+  const adjusted = { ...project, audio: null, adjustments: { brightness: 0, contrast: 0, saturation: -100 } };
+  await editor.renderEditorTimeline(adjusted, layers);
+  const [{ colorMatrix, ...nativeOther }] = editor.nativeCalls;
+  assert.deepEqual(nativeOther, plain.options);
+  assert.deepEqual(colorMatrix, [
+    0.2126, 0.2126, 0.2126, 0, 0.7152, 0.7152, 0.7152, 0, 0.0722, 0.0722, 0.0722, 0, 0, 0, 0, 1,
+  ]);
+  assert.equal(editor.makeTimelineExportPlan({ ...project, adjustments: { brightness: Infinity } }, []).options.colorMatrix, undefined);
+  const clamped = editor.makeTimelineExportPlan({ ...project, adjustments: { brightness: 999, contrast: -999 } }, []).options.colorMatrix;
+  assert.deepEqual(clamped, [0.75, 0, 0, 0, 0, 0.75, 0, 0, 0, 0, 0.75, 0, 0.25, 0.25, 0.25, 1]);
+});
 
 test('keeps each source, trim and clip order and applies overlays in output time', () => {
   const editor = load();
@@ -159,4 +180,19 @@ test('forwards the watermark pulse only for the overlay requested by the share e
     { imageUri: 'file:///text.png', startMs: 0, endMs: 2500, opacity: 1 },
     { imageUri: 'file:///watermark.png', startMs: 0, endMs: 2500, opacity: 1, pulsePeriodMs: 2400 },
   ]);
+});
+
+test('forwards spatial adjustments without supplying an identity color matrix', async () => {
+  const editor = load();
+  await editor.renderEditorTimeline({
+    ...project, audio: null, adjustments: { sharpen: 140, vignette: 100 },
+  }, [{ uri: 'file:///title.png', start: 0, end: 2 }]);
+  const [options] = editor.nativeCalls;
+  assert.deepEqual(options.detail, { sharpen: 0.5, vignette: 0.7 });
+  assert.equal('colorMatrix' in options, false);
+  assert.equal(options.overlays.length, 1);
+  const oldDraft = editor.makeTimelineExportPlan({ ...project, adjustments: { brightness: 10 } }, []);
+  assert.equal('detail' in oldDraft.options, false);
+  const invalid = editor.makeTimelineExportPlan({ ...project, adjustments: { sharpen: -5, vignette: NaN } }, []);
+  assert.equal('detail' in invalid.options, false);
 });

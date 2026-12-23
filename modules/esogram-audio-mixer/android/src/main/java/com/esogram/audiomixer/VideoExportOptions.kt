@@ -20,6 +20,11 @@ class VideoOverlayOption : Record {
   @Field var fadeOutMs: Double = 0.0
 }
 
+class VideoDetailOptions : Record {
+  @Field var sharpen: Double = 0.0
+  @Field var vignette: Double = 0.0
+}
+
 class VideoExportOptions : Record {
   @Field var segments: List<VideoSegmentOption>? = null
   @Field var overlays: List<VideoOverlayOption>? = null
@@ -28,6 +33,8 @@ class VideoExportOptions : Record {
   @Field var height: Int = 0
   @Field var maxFrameRate: Int = 0
   @Field var cameraVolume: Double = 1.0
+  @Field var colorMatrix: List<Double>? = null
+  @Field var detail: VideoDetailOptions? = null
   @Field var videoScale: Double = 1.0
   @Field var videoOffsetX: Double = 0.0
   @Field var videoOffsetY: Double = 0.0

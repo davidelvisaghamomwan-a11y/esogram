@@ -88,12 +88,23 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
   ]) {
     const clip = { id: type, type };
     const state = { clips: [clip], currentClip: 0, speed: 1, texts: [] };
-    const calls = { errors: [], posted: 0, payload: null, cleanFiles: [] };
+    const calls = { errors: [], posted: 0, payload: null, cleanFiles: [], mixes: [] };
     const dependencies = {
       useCallback: (fn) => fn, setError: (error) => { if (error) calls.errors.push(error); },
       setNotice: () => {}, setProgress: () => {}, setCapture: () => {}, setPhotoNode: () => {},
       picked: [clip], useEditorStore: { getState: () => state }, mentionsIn: () => [],
       autoCutPlan: null, editorDraft: null, draftPublishMetadata: (value) => value,
+      voiceover: type === 'video' ? { uri: 'file:///voice.m4a', durationMs: 2500, volume: 0.7 } : null,
+      keepOriginalSound: false,
+      soundCues: type === 'video' ? [{ id: 'cue', soundId: 'pop', startMs: 1300, gain: 0.7 }] : [],
+      AudioMixer: { mix: async (uri, voiceUri, options) => {
+        calls.mixes.push(['voice', uri, voiceUri, options]);
+        return { uri: 'file:///voiced.mp4' };
+      } },
+      mixTimelineSoundEffects: async (options) => {
+        calls.mixes.push(['effects', options]);
+        return { uri: 'file:///mixed.mp4' };
+      },
       clearCheckpoint: () => {}, mountedRef: { current: true }, appActiveRef: { current: true },
       abortRef: { current: null }, DEFAULT_QUALITY: 'original', PHOTO_EXPORT_WIDTH: 1080,
       photoSlideSpan: () => ({ start: 0, end: 5 }), photoFrameForClip: () => ({ ratio: 1 }),
@@ -118,10 +129,17 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
     await publish('EVERYONE', fromShare ? (files) => { calls.cleanFiles = files; } : undefined);
     assert.deepEqual(calls.errors, [], `${type} story posts without an error`);
     assert.equal(calls.posted, fromShare ? 0 : 1, 'only the normal Story action exits the editor');
-    assert.deepEqual(calls.cleanFiles, fromShare ? ['file:///video.mp4'] : []);
+    assert.deepEqual(calls.cleanFiles, fromShare ? ['file:///mixed.mp4'] : []);
     assert.equal(uploadKinds.at(-1), 'story', `${type} upload uses the story namespace`);
     assert.equal(calls.payload.media_key, 'story/owner/editor-media');
     assert.equal(calls.payload.media_type, type === 'photo' ? 'IMAGE' : 'VIDEO');
+    if (type === 'video') {
+      assert.deepEqual(calls.mixes.map(([kind]) => kind), ['voice', 'effects']);
+      assert.equal(calls.mixes[0][3].videoVolume, 0, 'muted original audio does not mute the voiceover');
+      assert.equal(calls.mixes[1][1].uri, 'file:///voiced.mp4');
+      assert.equal(calls.mixes[1][1].cameraGain, 1, 'effects retain the rendered voiceover gain');
+      assert.equal(calls.payload.video_volume, 1, 'Story playback must preserve the embedded mix');
+    }
     if (music) {
       assert.equal(calls.payload.music.trackId, music.id);
       assert.equal(calls.payload.music.startAt, 4);

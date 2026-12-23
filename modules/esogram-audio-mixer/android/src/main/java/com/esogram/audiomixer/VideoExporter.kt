@@ -23,6 +23,7 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.RgbMatrix
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextureOverlay
@@ -59,6 +60,21 @@ object VideoExporter {
         it.endMs - it.startMs <= 10.0 || (it.sourceUri ?: videoUri).isNullOrBlank() }
     ) {
       promise.reject("ERR_VIDEO_EXPORT", "Choose valid video clips to export.", null)
+      return
+    }
+
+    val colorMatrix = options.colorMatrix
+    if (colorMatrix != null && (colorMatrix.size != 16 || colorMatrix.any { !it.isFinite() || it !in -8.0..8.0 })) {
+      promise.reject("ERR_VIDEO_EXPORT", "Invalid video adjustment matrix.", null)
+      return
+    }
+    val colorEffect = colorMatrix?.map { it.toFloat() }?.toFloatArray()?.let { matrix ->
+      RgbMatrix { _, _ -> matrix }
+    }
+
+    val detail = options.detail
+    if (detail != null && (detail.sharpen !in 0.0..0.5 || detail.vignette !in 0.0..0.7)) {
+      promise.reject("ERR_VIDEO_EXPORT", "Invalid Sharpen or Vignette value.", null)
       return
     }
 
@@ -106,6 +122,7 @@ object VideoExporter {
           )
         val mediaItem = mediaBuilder.build()
         val effects = mutableListOf<Effect>()
+        colorEffect?.let { effects.add(it) }
         if (options.width > 0 && options.height > 0) {
           // Fit with crop fills the chosen frame shape and keeps every subject's
           // aspect ratio: the video is never stretched.
@@ -155,6 +172,10 @@ object VideoExporter {
             strength = 0.12f,
           )
         )
+      }
+      // Apply to the final video frame, before adding text, stickers and watermark.
+      if (detail != null && (detail.sharpen > 0.0 || detail.vignette > 0.0)) {
+        compositionEffects.add(VideoDetailEffect(detail.sharpen.toFloat(), detail.vignette.toFloat()))
       }
       if (overlays.isNotEmpty()) compositionEffects.add(OverlayEffect(overlays))
       if (compositionEffects.isNotEmpty()) {

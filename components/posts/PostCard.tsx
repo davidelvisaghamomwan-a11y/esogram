@@ -149,7 +149,6 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   };
   const privacyLabels = postPrivacyLabels(privacy);
   const commentsAllowed = privacy.allowComments;
-  const headerPost = { ...post, privacyLabels };
   const [blockOpen, setBlockOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -182,6 +181,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
     () => (post.taggedUsers ?? []).filter((name) => !(meTagRemoved && name === me)),
     [post.taggedUsers, me, meTagRemoved]
   );
+  const headerPost = { ...post, privacyLabels, taggedUsers: taggedNames };
   const taggedUsers = useProfileStore((state) => state.users);
 
   useEffect(() => {
@@ -247,6 +247,13 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
       isVerified: author?.isVerified ?? comment?.isVerified,
     });
     router.push(profileRoute(partial) as never);
+  };
+  const openHeaderUser = (username: string) => {
+    const user = taggedUsers[username];
+    profileViewer.beforeLeave?.();
+    router.push(profileRoute(partialProfileFromAuthor({
+      userId: user?.id, username, displayName: user?.displayName, avatar: user?.avatar, isVerified: user?.isVerified,
+    })) as never);
   };
   const openComments = () => {
     if (profileViewer.active) {
@@ -438,6 +445,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         <PostHeader
           post={headerPost}
           onOpenProfile={openProfile}
+          onOpenUser={openHeaderUser}
           onOpenLocation={openLocation}
           onOpenOptions={openOptions}
         />
@@ -459,6 +467,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
             overlay
             post={headerPost}
             onOpenProfile={openProfile}
+            onOpenUser={openHeaderUser}
             onOpenLocation={openLocation}
             onOpenOptions={openOptions}
           />

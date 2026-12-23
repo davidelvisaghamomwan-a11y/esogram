@@ -67,9 +67,10 @@ assert.match(postHeader, /const OVERLAY_GRADIENT = \['rgba\(0,0,0,0\.72\)', 'rgb
 assert.match(postHeader, /<LinearGradient\s+pointerEvents="none"\s+colors=\{OVERLAY_GRADIENT\}[\s\S]*?style=\{styles\.headerGradient\}/, 'the gradient sits behind the header content');
 assert.ok(!postHeader.includes("backgroundColor: 'rgba(0,0,0,0.22)'"), 'the flat grey band is gone');
 assert.match(postHeader, /const primaryColor = overlay \? theme\.overlayText : theme\.text;/, 'the overlay username is white');
-assert.match(postHeader, /styles\.username,\s*overlay \? styles\.usernameOverlay : null,\s*styles\.usernameBrand,\s*\{ color: primaryColor \}/, 'the overlay username stays bold and white');
+assert.match(postHeader, /styles\.username,\s*overlay \? styles\.usernameOverlay : null,\s*\{ color: primaryColor \}/, 'the overlay username keeps its white foreground');
+assert.match(postHeader, /usernameName: \{ fontFamily: fonts2026\.feedSemiBold, fontWeight: '600' \}/, 'account names use the requested semibold font');
 assert.match(postHeader, /const audioId = post\.audio\?\.id \?\? `audio-original-\$\{post\.author\.username\}`;/, 'the audio line keeps an audio_id fallback');
-assert.match(postHeader, /onPress=\{openAudio\}[\s\S]*?Open audio \$\{audioLine\}[\s\S]*?\{audioLine\}[\s\S]*?post\.location \?/, 'the audio line sits under the username and above the place line');
+assert.match(postHeader, /styles\.nameRow[\s\S]*?post\.location \?[\s\S]*?onPress=\{openAudio\}[\s\S]*?Open audio \$\{audioLine\}[\s\S]*?\{audioLine\}/, 'the audio line remains below the username and location');
 assert.match(postHeader, /router\.push\(`\/reels\/audio\/\$\{encodeURIComponent\(audioId\)\}`/, 'tapping the audio line opens the Audio page');
 assert.match(postHeader, /accessibilityLabel=\{isFollowing \? `Following \$\{post\.author\.username\}` : isRequested \? `Follow request sent to \$\{post\.author\.username\}` : `Follow \$\{post\.author\.username\}`\}/, 'Follow stays a tappable header button');
 assert.match(postHeader, /accessibilityLabel="More options"/, 'the three-dot menu stays a tappable header button');

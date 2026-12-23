@@ -5,11 +5,12 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 
-export function EditorWhiteSheet({ title, close, children, accessory, canvasInteraction = false, shareLayout = false }: {
+export function EditorWhiteSheet({ title, close, children, accessory, fixedContent, canvasInteraction = false, shareLayout = false }: {
   title: string;
   close: () => void;
   children: ReactNode;
   accessory?: ReactNode;
+  fixedContent?: ReactNode;
   canvasInteraction?: boolean;
   shareLayout?: boolean;
 }) {
@@ -26,6 +27,7 @@ export function EditorWhiteSheet({ title, close, children, accessory, canvasInte
           <Text accessibilityRole="header" style={styles.title}>{title}</Text>
           <View style={styles.accessory}>{accessory}</View>
         </View>
+        {fixedContent}
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
           {children}
         </ScrollView>

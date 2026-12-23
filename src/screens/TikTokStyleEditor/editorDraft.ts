@@ -3,6 +3,8 @@ import { copyDraftMedia } from '@/lib/media/copyDraftMedia';
 import type { PostAudience } from '@/lib/api';
 import type { Location } from '@/lib/mockLocations';
 import type { VideoSize, VideoTransform } from '@/lib/media/editorTimeline';
+import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
+import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
 import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/types/create';
 import type { CaptionItem, DrawStroke, MusicChoice } from './editorData';
@@ -50,6 +52,8 @@ export type SharedEditorDraft = {
   transition: 'none' | 'fade' | 'flash';
   strokes: DrawStroke[];
   captions: CaptionItem[];
+  adjustments?: Partial<VideoAdjustments>;
+  soundCues?: TimelineSoundCue[];
   voiceover?: { uri: string; seconds: number; volume: number; keepsOriginal: boolean };
   cover?: { kind: 'frame' | 'picture'; uri: string; text: string; color: string };
   autoCutPlan?: AutoCutPlan | null;

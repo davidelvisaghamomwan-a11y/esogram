@@ -1,4 +1,6 @@
 /** Esogram typography: TikTok Sans is the default in both themes. */
+import { DMSans_400Regular } from '@expo-google-fonts/dm-sans/400Regular';
+import { DMSans_600SemiBold } from '@expo-google-fonts/dm-sans/600SemiBold';
 import { DMSans_800ExtraBold } from '@expo-google-fonts/dm-sans/800ExtraBold';
 import { DMMono_400Regular } from '@expo-google-fonts/dm-mono/400Regular';
 import { DMMono_500Medium } from '@expo-google-fonts/dm-mono/500Medium';
@@ -11,6 +13,8 @@ import { TikTokSans_700Bold } from '@expo-google-fonts/tiktok-sans/700Bold';
 export const fonts = {
   sans: 'TikTokSans',
   brand: 'DMSans-ExtraBold',
+  feedRegular: 'DMSans-Regular',
+  feedSemiBold: 'DMSans-SemiBold',
   pen: 'Caveat',
   mono: 'DM Mono',
   body: 'TikTokSans',
@@ -63,6 +67,8 @@ export const fonts2026Assets = {
   [fontWeights.sansSemiBold]: semiBold,
   [fontWeights.sansBold]: bold,
   [fonts.brand]: DMSans_800ExtraBold,
+  [fonts.feedRegular]: DMSans_400Regular,
+  [fonts.feedSemiBold]: DMSans_600SemiBold,
   [fontWeights.penBold]: Caveat_700Bold,
   [fonts.mono]: DMMono_400Regular,
   [fontWeights.monoMedium]: DMMono_500Medium,

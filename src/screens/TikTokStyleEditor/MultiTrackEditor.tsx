@@ -1,0 +1,255 @@
+import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import * as VideoThumbnails from 'expo-video-thumbnails';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { FlatList, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SmartPressable as Pressable } from '@/components/SmartPressable';
+import { useLanguage } from '@/lib/i18n';
+import { clipOutputDuration } from '@/src/store/editorStore';
+import type { EditorClip } from '@/src/types/create';
+import { formatDuration } from '@/src/utils/format';
+import { TIMELINE_SOUND_EFFECTS, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
+import type { MusicChoice } from './editorData';
+import { previewSize, timeAtOffset } from './multiTrackLayout';
+
+type Tool = 'edit' | 'sound' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust';
+type Props = {
+  clips: EditorClip[]; currentClip: number; onSelectClip: (index: number) => void; speed: number; total: number; playhead: number; playing: boolean;
+  music: MusicChoice | null; soundCues: TimelineSoundCue[]; voiceoverDuration: number; muted: boolean; active: boolean;
+  onSeek: (seconds: number) => void; onPlay: () => void; onMute: () => void;
+  onBack: () => void; onNext: () => void; onAdd: () => void; onAudio: () => void;
+  onTool: (tool: Tool) => void; onUndo: () => void; onRedo: () => void;
+  canUndo: boolean; canRedo: boolean;
+  renderPreview: (width: number, height: number) => ReactNode;
+};
+
+const labels = {
+  en: ['Edit', 'Sound', 'Text', 'Effects', 'Magic', 'Captions', 'Adjust'],
+  es: ['Editar', 'Sonido', 'Texto', 'Efectos', 'Magia', 'Subtítulos', 'Ajustar'],
+  fr: ['Modifier', 'Son', 'Texte', 'Effets', 'Magie', 'Sous-titres', 'Réglages'],
+  de: ['Bearbeiten', 'Ton', 'Text', 'Effekte', 'Magie', 'Untertitel', 'Anpassen'],
+  pt: ['Editar', 'Som', 'Texto', 'Efeitos', 'Mágica', 'Legendas', 'Ajustar'],
+} as const;
+const tools: { id: Tool; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { id: 'edit', icon: 'cut-outline' }, { id: 'sound', icon: 'musical-notes-outline' },
+  { id: 'text', icon: 'text-outline' }, { id: 'effects', icon: 'color-wand-outline' },
+  { id: 'magic', icon: 'sparkles-outline' }, { id: 'captions', icon: 'chatbox-ellipses-outline' }, { id: 'adjust', icon: 'options-outline' },
+];
+const hitSlop = { top: 8, bottom: 8, left: 6, right: 6 };
+const frameCache = new Map<string, string[]>();
+
+async function makeFrames(clip: EditorClip, isActive: () => boolean): Promise<string[]> {
+  const key = `${clip.uri}|${clip.start}|${clip.end}`;
+  const cached = frameCache.get(key);
+  if (cached) return cached;
+  const frames: string[] = [];
+  for (let i = 0; i < 3 && isActive(); i += 1) {
+    try {
+      const frame = await VideoThumbnails.getThumbnailAsync(clip.uri, { time: Math.round((clip.start + (clip.end - clip.start) * i / 3) * 1000), quality: 0.45 });
+      if (!isActive()) return [];
+      const size = Math.max(frame.width, frame.height);
+      const resize = size > 180 ? frame.width >= frame.height ? { width: 180 } : { height: 180 } : null;
+      const small = resize ? await manipulateAsync(frame.uri, [{ resize }], { compress: 0.7, format: SaveFormat.JPEG }) : frame;
+      frames.push(small.uri);
+    } catch { break; }
+  }
+  if (!isActive()) return [];
+  if (frameCache.size >= 40) frameCache.delete(frameCache.keys().next().value!);
+  frameCache.set(key, frames);
+  return frames;
+}
+
+export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, muted, active,
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onTool, onUndo, onRedo, canUndo, canRedo, renderPreview }: Props) {
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const { language } = useLanguage();
+  const compact = height < 450;
+  const names = labels[language.code as keyof typeof labels] ?? labels.en;
+  const [expanded, setExpanded] = useState(false);
+  const [pixelsPerSecond, setPixelsPerSecond] = useState(40);
+  const [frames, setFrames] = useState<Record<string, string[]>>({});
+  const [trackWidth, setTrackWidth] = useState(Math.max(1, width - 52));
+  const scrollRef = useRef<ScrollView>(null);
+  const isDragging = useRef(false);
+  const pendingSeek = useRef<number | null>(null);
+  const seekFrame = useRef<number | null>(null);
+  const zoomStart = useRef(40);
+  const onSeekRef = useRef(onSeek);
+  onSeekRef.current = onSeek;
+  const clipKey = clips.map((clip) => `${clip.id}|${clip.uri}|${clip.start}|${clip.end}`).join('\n');
+
+  useEffect(() => {
+    let live = true;
+    if (!active) return () => { live = false; };
+    void (async () => {
+      for (const clip of clips) {
+        const images = await makeFrames(clip, () => live);
+        if (!live) return;
+        setFrames((previous) => ({ ...previous, [clip.id]: images }));
+      }
+    })();
+    return () => { live = false; };
+  // Only regenerate if a source or trim changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clipKey, active]);
+
+  useEffect(() => () => { if (seekFrame.current !== null) cancelAnimationFrame(seekFrame.current); }, []);
+  useEffect(() => {
+    if (!active) { isDragging.current = false; pendingSeek.current = null; }
+  }, [active]);
+  useEffect(() => {
+    if (!isDragging.current) scrollRef.current?.scrollTo({ x: playhead * pixelsPerSecond, animated: false });
+  }, [playhead, pixelsPerSecond, trackWidth]);
+
+  const queueSeek = (x: number) => {
+    pendingSeek.current = timeAtOffset(x, pixelsPerSecond, total);
+    if (seekFrame.current !== null) return;
+    seekFrame.current = requestAnimationFrame(() => {
+      seekFrame.current = null;
+      const value = pendingSeek.current;
+      pendingSeek.current = null;
+      if (active && value !== null) onSeekRef.current(value);
+    });
+  };
+  const updateZoom = useCallback((scale: number) => {
+    setPixelsPerSecond(Math.max(16, Math.min(140, zoomStart.current * scale)));
+  }, []);
+  const pinch = useMemo(() => Gesture.Pinch().runOnJS(true)
+    .onStart(() => { zoomStart.current = pixelsPerSecond; })
+    .onUpdate((event) => updateZoom(event.scale)), [pixelsPerSecond, updateZoom]);
+  const timelineGesture = useMemo(() => Gesture.Simultaneous(pinch, Gesture.Native()), [pinch]);
+  const rulerStep = pixelsPerSecond < 30 ? 5 : pixelsPerSecond < 70 ? 2 : 1;
+  const ticks = Math.min(500, Math.floor(total / rulerStep) + 1);
+  const timelineWidth = Math.max(1, total * pixelsPerSecond);
+  const { width: previewWidth, height: previewHeight } = previewSize(width, height, insets.top, insets.bottom, expanded, (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0));
+  const half = trackWidth / 2;
+
+  return <View style={[styles.root, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
+    <View style={[styles.header, compact && styles.compactBar]}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={hitSlop} onPress={onBack} style={styles.headerButton}>
+        <Ionicons name="chevron-back" size={27} color="#FFFFFF" />
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Next" hitSlop={hitSlop} onPress={onNext} style={[styles.headerButton, styles.next]}>
+        <Ionicons name="arrow-forward" size={24} color="#FFFFFF" />
+      </Pressable>
+    </View>
+    <View style={[styles.preview, { width: previewWidth, height: previewHeight }]}>
+      {previewWidth > 0 && previewHeight > 0 ? renderPreview(previewWidth, previewHeight) : null}
+    </View>
+    <View style={[styles.transport, compact && styles.compactBar]}>
+      <Text style={styles.time}>{formatDuration(playhead)} / {formatDuration(total)}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={hitSlop} onPress={onPlay} style={styles.play}>
+        <Ionicons name={playing ? 'pause' : 'play'} size={25} color="#FFFFFF" />
+      </Pressable>
+      <View style={styles.transportActions}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Undo" disabled={!canUndo} hitSlop={hitSlop} onPress={onUndo}><Ionicons name="arrow-undo-outline" size={22} color={canUndo ? '#FFFFFF' : '#666666'} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Redo" disabled={!canRedo} hitSlop={hitSlop} onPress={onRedo}><Ionicons name="arrow-redo-outline" size={22} color={canRedo ? '#FFFFFF' : '#666666'} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Reduce preview' : 'Expand preview'} hitSlop={hitSlop} onPress={() => setExpanded(!expanded)}><Ionicons name={expanded ? 'contract-outline' : 'expand-outline'} size={21} color="#FFFFFF" /></Pressable>
+      </View>
+    </View>
+    <View style={styles.timelineRow}>
+      <View style={styles.trackHeader}>
+        <Pressable accessibilityRole="button" accessibilityLabel={muted ? 'Unmute original audio' : 'Mute original audio'} hitSlop={hitSlop} onPress={onMute}>
+          <Ionicons name={muted ? 'volume-mute-outline' : 'volume-high-outline'} color="#FFFFFF" size={22} />
+        </Pressable>
+      </View>
+      <View style={styles.timelineViewport} onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}>
+        <GestureDetector gesture={timelineGesture}>
+          <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
+            onScrollBeginDrag={() => { isDragging.current = true; }}
+            onScrollEndDrag={(event) => { if (Math.abs(event.nativeEvent.velocity?.x ?? 0) < 0.01) isDragging.current = false; }}
+            onMomentumScrollBegin={() => { isDragging.current = true; }}
+            onMomentumScrollEnd={() => { isDragging.current = false; }}
+            onScroll={(event) => {
+              const x = event.nativeEvent.contentOffset.x;
+              if (active && (isDragging.current || (Platform.OS === 'web' && Math.abs(x - playhead * pixelsPerSecond) > 1))) queueSeek(x);
+            }}>
+            <View style={{ paddingHorizontal: half }}>
+              <View style={[styles.ruler, { width: timelineWidth }]}>
+                {Array.from({ length: ticks }, (_, index) => <View key={index} style={[styles.tick, { left: index * rulerStep * pixelsPerSecond }]}>
+                  <Text style={styles.tickText}>{formatDuration(index * rulerStep)}</Text><View style={styles.tickMark} />
+                </View>)}
+              </View>
+              <View style={styles.videoTrack}>
+                {clips.map((clip, clipIndex) => {
+                  const clipWidth = Math.max(1, clipOutputDuration(clip, speed) * pixelsPerSecond);
+                  const images = frames[clip.id] ?? [];
+                  return <Pressable key={clip.id} accessibilityRole="button" accessibilityLabel={`Select clip ${clipIndex + 1}`}
+                    accessibilityState={{ selected: clipIndex === currentClip }} onPress={() => onSelectClip(clipIndex)}
+                    style={[styles.filmstrip, { width: clipWidth }]}>
+                    {images.length ? images.map((uri, index) => <Image key={index} source={{ uri }} style={{ width: clipWidth / images.length, height: '100%' }} contentFit="cover" cachePolicy="memory-disk" />) :
+                      <Ionicons name="film-outline" size={18} color="#AAAAAA" />}
+                    {clipIndex === currentClip ? <View pointerEvents="none" style={styles.selectedClip} /> : null}
+                  </Pressable>;
+                })}
+                <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
+              </View>
+              <Pressable accessibilityRole="button" accessibilityLabel={music ? `Edit sound ${music.title}` : 'Add sound'} onPress={onAudio}
+                style={[styles.audio, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
+                <Ionicons name="musical-note" size={16} color="#101326" />
+                <Text numberOfLines={1} style={styles.audioText}>{music?.title ?? names[1]}</Text>
+              </Pressable>
+              {voiceoverDuration > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Edit recorded voiceover"
+                onPress={() => onTool('sound')} style={[styles.extraAudio, { width: Math.max(28, Math.min(total, voiceoverDuration) * pixelsPerSecond) }]}>
+                <Text style={styles.audioText} numberOfLines={1}>Voiceover</Text>
+              </Pressable> : null}
+              {soundCues.length ? <View style={[styles.effectLane, { width: timelineWidth }]}>
+                {soundCues.filter((cue) => cue.startMs / 1000 < total).map((cue) => {
+                  const effect = TIMELINE_SOUND_EFFECTS[cue.soundId];
+                  return <Pressable key={cue.id} accessibilityRole="button" accessibilityLabel={`Edit sound effect ${effect.title}`}
+                    onPress={() => onTool('sound')} style={[styles.extraAudio, styles.effectCue, {
+                      left: cue.startMs / 1000 * pixelsPerSecond,
+                      width: Math.max(18, Math.min(effect.durationMs / 1000, total - cue.startMs / 1000) * pixelsPerSecond),
+                    }]}><Ionicons name="musical-note" size={12} color="#101326" /></Pressable>;
+                })}
+              </View> : null}
+            </View>
+          </ScrollView>
+        </GestureDetector>
+        <View pointerEvents="none" style={styles.playhead} />
+      </View>
+    </View>
+    <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={styles.dock}
+      contentContainerStyle={styles.dockContent} renderItem={({ item, index }) =>
+        <Pressable accessibilityRole="button" accessibilityLabel={names[index]} hitSlop={hitSlop} onPress={() => onTool(item.id)} style={[styles.tool, compact && styles.compactTool]}>
+          <Ionicons name={item.icon} color="#FFFFFF" size={23} />
+          <Text numberOfLines={1} adjustsFontSizeToFit style={styles.toolText}>{names[index]}</Text>
+        </Pressable>} />
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#000000' },
+  header: { height: 48, paddingHorizontal: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  compactBar: { height: 42 },
+  headerButton: { width: 42, height: 40, alignItems: 'center', justifyContent: 'center' },
+  next: { backgroundColor: '#FE2C55', borderRadius: 10 },
+  preview: { alignSelf: 'center', borderRadius: 12, overflow: 'hidden', backgroundColor: '#171717' },
+  transport: { height: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 },
+  time: { color: '#FFFFFF', fontSize: 12, fontVariant: ['tabular-nums'], flex: 1 },
+  play: { position: 'absolute', left: '50%', marginLeft: -22, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  transportActions: { flexDirection: 'row', alignItems: 'center', gap: 18 },
+  timelineRow: { flex: 1, minHeight: 0, flexDirection: 'row', overflow: 'hidden' },
+  trackHeader: { width: 52, paddingTop: 42, alignItems: 'center' },
+  timelineViewport: { flex: 1 },
+  ruler: { height: 29 }, tick: { position: 'absolute', top: 0 }, tickText: { color: '#AAAAAA', fontSize: 10 }, tickMark: { width: 1, height: 7, backgroundColor: '#AAAAAA', marginTop: 2 },
+  videoTrack: { flexDirection: 'row', height: 58, alignItems: 'center' },
+  selectedClip: { ...StyleSheet.absoluteFillObject, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 5 },
+  filmstrip: { height: 56, flexDirection: 'row', overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 5 },
+  add: { width: 44, height: 44, marginLeft: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 8 },
+  audio: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 9, borderRadius: 8, backgroundColor: '#8FA8FF' },
+  audioText: { color: '#101326', flex: 1, fontSize: 12, fontWeight: '600' },
+  extraAudio: { height: 22, marginTop: 4, borderRadius: 5, backgroundColor: '#B5B0FF', paddingHorizontal: 3, justifyContent: 'center' },
+  effectLane: { height: 26 },
+  effectCue: { position: 'absolute', alignItems: 'center' },
+  playhead: { position: 'absolute', left: '50%', top: 20, bottom: 0, width: 2, backgroundColor: '#FFFFFF' },
+  dock: { flexGrow: 0, maxHeight: 80 },
+  dockContent: { gap: 8, paddingHorizontal: 12, paddingTop: 6 },
+  tool: { width: 68, height: 66, borderRadius: 12, backgroundColor: '#1C1C1E', justifyContent: 'center', alignItems: 'center', gap: 4, paddingHorizontal: 4 },
+  compactTool: { height: 50 },
+  toolText: { color: '#FFFFFF', fontSize: 11, textAlign: 'center' },
+});
