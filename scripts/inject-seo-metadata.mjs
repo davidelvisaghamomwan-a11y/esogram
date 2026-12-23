@@ -10,6 +10,12 @@ const pages = [
     description: 'Learn about Esogram, the social networking app for sharing photos, videos, Stories and Reels, discovering creators and connecting through messages.',
   },
   {
+    route: '/delete-account',
+    candidates: ['delete-account.html', join('delete-account', 'index.html')],
+    title: 'Delete Your Esogram Account',
+    description: 'Learn how to request deletion of your Esogram account, what data is deleted, the 30-day cancellation period and how to contact support.',
+  },
+  {
     route: '/privacy-policy',
     candidates: ['privacy-policy.html', join('privacy-policy', 'index.html')],
     title: 'Esogram Privacy Policy',
