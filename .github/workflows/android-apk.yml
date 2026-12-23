@@ -128,8 +128,8 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        # Release APKs target real Android devices; emulator-only x86 ABIs add lengthy native C++ builds without helping phone installs.
-        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --build-cache --parallel --max-workers=2 --stacktrace
+        # Keep x86_64 so the APK also runs on x86_64 Android emulators (such as Emuly phones), which translate ARM code but cannot load arm64-only native libraries kept inside the APK.
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64 --build-cache --parallel --max-workers=2 --stacktrace
 
       - name: Verify the release APK signature
         working-directory: android
