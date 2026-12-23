@@ -25,7 +25,7 @@ export type EditSnapshot = {
   voiceVolume: number;
   keepOriginalSound: boolean;
   strokes: DrawStroke[];
-  transition: 'none' | 'fade' | 'flash';
+  transition: 'none' | 'fade' | 'flash' | 'zoom';
 };
 
 /** Keep bounded snapshots of non-destructive edits; playback position is not an edit. */

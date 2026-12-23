@@ -9721,6 +9721,73 @@ async function runTextTool(env, type, body, ctx) {
   }
 }
 
+const MAX_EDITOR_TRANSCRIBE_BYTES = 25 * 1024 * 1024;
+const EDITOR_TRANSCRIBE_TYPES = /^(video\/(mp4|quicktime|webm)|audio\/(mpeg|mp3|mp4|m4a|aac|wav|x-wav|webm|ogg|3gpp))$/i;
+
+/**
+ * POST /api/editor/transcribe — timed caption cues for the editor's Auto captions.
+ * Takes the selected clip as multipart `file` (max 25 MB) and sends it to
+ * OpenAI Whisper. The clip is not stored in R2; only the cue list is returned.
+ */
+async function transcribeEditorMedia(request, env) {
+  await requireUser(request, env);
+  if (!env.OPENAI_API_KEY) {
+    throw new HttpError(503, 'ai_unconfigured', 'Auto captions are not configured on the server.');
+  }
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    throw new HttpError(400, 'invalid_body', 'Send the clip as form data.');
+  }
+  const file = form.get('file');
+  if (!file || typeof file === 'string') {
+    throw new HttpError(400, 'missing_file', 'Attach a video clip for captions.');
+  }
+  const type = String(file.type || '');
+  if (!EDITOR_TRANSCRIBE_TYPES.test(type)) {
+    throw new HttpError(415, 'unsupported_type', 'Auto captions need an MP4, MOV or WebM clip.');
+  }
+  if (file.size > MAX_EDITOR_TRANSCRIBE_BYTES) {
+    throw new HttpError(413, 'too_large', 'This clip is too large for auto captions. Use a clip under 25 MB.');
+  }
+  if (!file.size) throw new HttpError(400, 'empty_file', 'The clip has no audio.');
+  const duration = Math.max(0.1, Math.min(600, Number(form.get('duration')) || 0));
+  const upstream = new FormData();
+  upstream.append('file', file, file.name || 'clip.mp4');
+  upstream.append('model', 'whisper-1');
+  upstream.append('response_format', 'verbose_json');
+  upstream.append('timestamp_granularities[]', 'segment');
+  const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + env.OPENAI_API_KEY },
+    body: upstream,
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = String(result?.error?.message ?? '');
+    if (response.status === 429 || /quota|credit|billing/i.test(message)) {
+      throw new HttpError(503, 'ai_out_of_credits', 'The AI service is out of credits. Try again later.');
+    }
+    throw new HttpError(response.status === 401 ? 503 : 502, 'ai_provider_error', (message || 'The speech service refused this request').slice(0, 300));
+  }
+  const segments = Array.isArray(result?.segments) ? result.segments : [];
+  const cues = segments
+    .map((segment) => ({
+      text: String(segment?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200),
+      start: Number(segment?.start),
+      end: Number(segment?.end),
+    }))
+    .filter((cue) => cue.text && Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > cue.start && cue.start >= 0)
+    .slice(0, 80);
+  if (!cues.length) {
+    // Older or simple responses can carry text without segments; keep one cue.
+    const text = String(result?.text ?? '').replace(/\s+/g, ' ').trim();
+    if (text) cues.push({ text: text.slice(0, 200), start: 0, end: Math.max(0.5, duration) });
+  }
+  return json({ cues });
+}
+
 async function aiGenerate(request, env, type) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
@@ -13179,6 +13246,7 @@ const ROUTES = [
   ['POST', /^\/api\/ai\/subtitles$/, (r, e) => aiGenerate(r, e, 'SUBTITLES')],
   ['POST', /^\/api\/ai\/thumbnail$/, (r, e) => aiGenerate(r, e, 'THUMBNAIL')],
   ['POST', /^\/api\/ai\/best-time$/, (r, e) => aiGenerate(r, e, 'BEST_TIME')],
+  ['POST', /^\/api\/editor\/transcribe$/, transcribeEditorMedia],
   ['GET', /^\/api\/ai\/drafts$/, listAiDrafts],
   ['POST', /^\/api\/ai\/drafts$/, createAiDraft],
   ['DELETE', /^\/api\/ai\/drafts\/(?<id>[^/]+)$/, deleteAiDraft],

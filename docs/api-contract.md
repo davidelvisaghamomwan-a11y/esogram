@@ -1179,6 +1179,18 @@ every route answers `503 ai_unconfigured`.
 | POST | `/api/ai/host/create` | `{ name, personality, knowledge? }` | `{ host }` |
 | POST | `/api/ai/host/chat` | `{ message }` | `{ reply }` |
 
+### Editor auto captions
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| POST | `/api/editor/transcribe` | multipart `{ file, duration? }` (MP4, MOV, WebM or audio; max 25 MB) | `{ cues: [{ text, start, end }] }` (seconds in the source file) |
+
+Used by the editor's Auto captions button (`captionTranscribe.ts`). The Worker
+sends the file to OpenAI Whisper (`whisper-1`, `verbose_json` segments) and does
+not store it. Needs the same `OPENAI_API_KEY` secret as AI Creator Studio;
+without it the route answers `503 ai_unconfigured`. A clip with no speech
+answers `{ cues: [] }`, and the app shows a "No speech" message.
+
 Rows: `ai_jobs` (status QUEUED/PROCESSING/DONE/FAILED, progress 0-100),
 `ai_drafts` (type CAPTION/HASHTAGS/REEL_EDIT/SUBTITLES/THUMBNAIL/BEST_TIME/AI_HOST,
 outputs as JSON text), `ai_hosts` (one per creator, avatar URL and counters).

@@ -316,6 +316,9 @@ export type Strings = {
       generating: string;
       error: string;
       empty: string;
+      tooLarge: string;
+      needVideo: string;
+      noSpeech: string;
     };
   };
 };
@@ -590,6 +593,9 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         generating: 'Generating captions...',
         error: 'Captions could not be generated. Type them below.',
         empty: 'No captions yet.',
+        tooLarge: 'This clip is too large for auto captions. Use a clip under 25 MB.',
+        needVideo: 'Auto captions need a video clip.',
+        noSpeech: 'No speech was found in this clip.',
       },
     },
   },
@@ -862,6 +868,9 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         generating: 'Generando subtítulos...',
         error: 'No se pudieron generar los subtítulos. Escríbelos abajo.',
         empty: 'Aún no hay subtítulos.',
+        tooLarge: 'Este clip es demasiado grande para subtítulos automáticos. Usa un clip de menos de 25 MB.',
+        needVideo: 'Los subtítulos automáticos necesitan un video.',
+        noSpeech: 'No se encontró voz en este clip.',
       },
     },
   },
@@ -1134,6 +1143,9 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         generating: 'Génération des sous-titres...',
         error: 'Impossible de générer les sous-titres. Écris-les ci-dessous.',
         empty: 'Aucun sous-titre pour le moment.',
+        tooLarge: 'Ce clip est trop lourd pour les sous-titres auto. Utilise un clip de moins de 25 Mo.',
+        needVideo: 'Les sous-titres auto ont besoin d’une vidéo.',
+        noSpeech: 'Aucune parole trouvée dans ce clip.',
       },
     },
   },
@@ -1406,6 +1418,9 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         generating: 'Untertitel werden erstellt...',
         error: 'Untertitel konnten nicht erstellt werden. Schreibe sie unten.',
         empty: 'Noch keine Untertitel.',
+        tooLarge: 'Dieser Clip ist zu groß für Auto-Untertitel. Nutze einen Clip unter 25 MB.',
+        needVideo: 'Auto-Untertitel brauchen einen Videoclip.',
+        noSpeech: 'In diesem Clip wurde keine Sprache gefunden.',
       },
     },
   },

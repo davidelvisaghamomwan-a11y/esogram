@@ -49,7 +49,7 @@ export type SharedEditorDraft = {
   photoTransforms: Record<string, VideoTransform>;
   slideFilters: Record<string, { name: FilterName; intensity: number }>;
   effectId: string;
-  transition: 'none' | 'fade' | 'flash';
+  transition: 'none' | 'fade' | 'flash' | 'zoom';
   strokes: DrawStroke[];
   captions: CaptionItem[];
   adjustments?: Partial<VideoAdjustments>;

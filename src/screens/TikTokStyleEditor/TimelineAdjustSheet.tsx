@@ -86,7 +86,7 @@ function FramePreview({ sourceUri, positionMs, value }: Pick<Props, 'sourceUri' 
   </Canvas> : <Text style={styles.note}>{failed || image ? 'Frame preview unavailable.' : 'Loading preview frame…'}</Text>;
 }
 
-const names = { brightness: 'Brightness', contrast: 'Contrast', saturation: 'Saturation', sharpen: 'Sharpen', vignette: 'Vignette' };
+const names = { brightness: 'Brightness', contrast: 'Contrast', saturation: 'Saturation', temperature: 'Temperature', fade: 'Fade', sharpen: 'Sharpen', vignette: 'Vignette' };
 
 export function TimelineAdjustSheet({ value, sourceUri, positionMs, canExport, canExportDetail, onPreview, onCommit, close }: Props) {
   const [draft, setDraft] = useState(value);
@@ -105,11 +105,11 @@ export function TimelineAdjustSheet({ value, sourceUri, positionMs, canExport, c
     {canExport && !canExportDetail ? <Text style={styles.note}>Update Esogram to use Sharpen and Vignette.</Text> : null}
     {VIDEO_ADJUSTMENT_KEYS.map((key) => {
       const detail = key === 'sharpen' || key === 'vignette';
-      const min = detail ? 0 : -100;
+      const min = detail || key === 'fade' ? 0 : -100;
       const disabled = !canAdjust || (detail && !canExportDetail && Platform.OS !== 'web');
       return <View key={key} style={styles.control}>
       <Text style={styles.label}>{names[key]} {(live ?? draft)[key]}</Text>
-      <CustomSlider label={names[key]} value={draft[key]} min={min} max={100} bipolar={!detail} disabled={disabled}
+      <CustomSlider label={names[key]} value={draft[key]} min={min} max={100} bipolar={!detail && key !== 'fade'} disabled={disabled}
         trackColor="#DDDDDD" fillColor="#FE2C55" thumbColor="#181818"
         onChange={(number) => {
           const next = { ...draft, [key]: number };

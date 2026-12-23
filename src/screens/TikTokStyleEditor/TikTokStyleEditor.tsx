@@ -89,7 +89,7 @@ import {
 import type { EditorClip, FilterName, MediaAsset, StickerKind, StickerOverlay, TextOverlay } from '@/src/types/create';
 import { buildAutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
 import { buildEditorDraft, draftPublishMetadata } from './unifiedDraft';
-import { transcribeCaptions } from './captionStub';
+import { CaptionTranscribeError, transcribeCaptions } from './captionTranscribe';
 import MediaGalleryPicker from '@/src/components/MediaGalleryPicker';
 import { saveSharedEditorDraft, writeEditorCheckpoint, type DraftAutoMusic, type SharedEditorDraft } from './editorDraft';
 import { clipResumePosition, shouldReleaseEditorMedia } from '@/lib/editorResume';
@@ -160,7 +160,7 @@ const PHOTO_AUDIENCE: Record<PostAudience, CreateAudience> = {
 
 const PHOTO_SETTINGS: CreateSettings = { hideLikes: false, disableComments: false, hideFromFeed: false, allowRemix: false };
 
-const SPEEDS = [0.5, 1, 2];
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 const TRIM_STEP_SECONDS = 0.5;
 // Editor controls over media: solid white buttons, black ink, light grey chips.
 const SOLID_WHITE = '#FFFFFF';
@@ -336,14 +336,15 @@ function autoCutTitle(t: { editor: { autocut: { beat15s: string; fastPunch: stri
 }
 
 /** Playback speeds offered in the Time tool. The store keeps one speed for the whole timeline. */
-const TIME_SPEEDS = [0.3, 0.5, 1, 2, 3];
+const TIME_SPEEDS = [0.25, 0.3, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 /** Transitions that really change the preview and the export. */
-type TransitionId = 'none' | 'fade' | 'flash';
+type TransitionId = 'none' | 'fade' | 'flash' | 'zoom';
 const TRANSITIONS: { id: TransitionId; label: string }[] = [
   { id: 'none', label: 'None' },
   { id: 'fade', label: 'Fade' },
   { id: 'flash', label: 'Flash' },
+  { id: 'zoom', label: 'Zoom' },
 ];
 /** Each transition ramps in over half this time before a cut, then out after it. */
 const TRANSITION_HALF_SECONDS = 0.2;
@@ -788,7 +789,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [trimOffset, setTrimOffset] = useState(0);
   const [captionStatus, setCaptionStatus] = useState<CaptionStatus>('idle');
   const [captionError, setCaptionError] = useState<string | null>(null);
-  const captionGenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const captionRequest = useRef<AbortController | null>(null);
   const rotateToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const profileUsers = useProfileStore((state) => state.users);
   const [photoNode, setPhotoNode] = useState<{ node: ReactNode; width: number; height: number } | null>(null);
@@ -1170,6 +1171,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const photoRatio = clip ? photoRatios[clip.id] ?? 'original' : 'original';
   const setFilter = (name: FilterName) => {
     if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name, intensity: filterIntensity } }));
+  };
+  const setFilterIntensity = (intensity: number) => {
+    if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name: filter, intensity: Math.max(0, Math.min(100, Math.round(intensity))) } }));
   };
   useEffect(() => {
     let live = true;
@@ -1748,7 +1752,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, []);
 
   useEffect(() => () => {
-    if (captionGenTimer.current) clearTimeout(captionGenTimer.current);
+    captionRequest.current?.abort();
     if (rotateToastTimer.current) clearTimeout(rotateToastTimer.current);
   }, []);
 
@@ -1818,25 +1822,69 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setSelection(null);
   }, [addSticker, clip?.type, clipSeconds, clips, currentClip, setStickerSpan, speed]);
 
-  // Auto-CC stub: shows the progress pill, then adds editable timed cues.
+  // Auto-CC: transcribes the selected video clip with the Worker and adds timed cues.
   const generateAutoCaptions = useCallback(() => {
     if (captionStatus === 'generating') return;
-    if (captionGenTimer.current) clearTimeout(captionGenTimer.current);
+    captionRequest.current?.abort();
+    if (!clip || clip.type !== 'video') {
+      setCaptionStatus('idle');
+      setCaptionError(t.editor.captions.needVideo);
+      return;
+    }
+    const controller = new AbortController();
+    captionRequest.current = controller;
     setCaptionError(null);
     setCaptionStatus('generating');
-    captionGenTimer.current = setTimeout(() => {
-      captionGenTimer.current = null;
-      void transcribeCaptions(totalSeconds)
-        .then((cues) => {
-          setCaptions((previous) => [...previous, ...cues]);
-          setCaptionStatus('ready');
-        })
-        .catch(() => {
-          setCaptionStatus('error');
-          setCaptionError(t.editor.captions.error);
-        });
-    }, 900);
-  }, [captionStatus, t, totalSeconds]);
+    const sourceStart = clip.start;
+    const sourceEnd = clip.end;
+    const sourceDuration = Math.max(clip.sourceDuration, sourceEnd);
+    const timelineStart = timelineStartOf(clips, currentClip, speed);
+    const clipSpeed = effectiveClipSpeed(clip, speed);
+    const outputEnd = timelineStart + clipOutputDuration(clip, speed);
+    void transcribeCaptions(clip.uri, sourceDuration, controller.signal)
+      .then((cues) => {
+        if (controller.signal.aborted) return;
+        const items: CaptionItem[] = [];
+        for (const cue of cues) {
+          const start = timelineStart + Math.max(0, Math.max(cue.start, sourceStart) - sourceStart) / clipSpeed;
+          const end = timelineStart + Math.min(sourceEnd - sourceStart, cue.end - sourceStart) / clipSpeed;
+          if (!(end > start) || start >= outputEnd || end <= timelineStart) continue;
+          items.push({
+            id: `caption-auto-${Date.now()}-${items.length}`,
+            text: cue.text,
+            start: Math.round(start * 10) / 10,
+            end: Math.round(Math.min(outputEnd, Math.max(end, start + 0.4)) * 10) / 10,
+            color: '#FFFFFF',
+            background: 'rgba(0,0,0,0.55)',
+            size: 'M',
+            position: 'bottom',
+          });
+        }
+        if (!items.length) throw new CaptionTranscribeError('no_speech', 'No speech was found in this clip.');
+        setCaptions((previous) => [...previous, ...items.slice(0, 60)]);
+        setCaptionStatus('ready');
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setCaptionStatus('error');
+        const details = error as { code?: string; status?: number };
+        const code = error instanceof CaptionTranscribeError
+          ? error.code
+          : details.code === 'too_large' || details.status === 413
+            ? 'too_large'
+            : '';
+        setCaptionError(
+          code === 'too_large'
+            ? t.editor.captions.tooLarge
+            : code === 'no_speech'
+              ? t.editor.captions.noSpeech
+              : t.editor.captions.error
+        );
+      })
+      .finally(() => {
+        if (captionRequest.current === controller) captionRequest.current = null;
+      });
+  }, [captionStatus, clip, clips, currentClip, speed, t]);
 
   const previewSoundTrim = useCallback((seconds: number) => {
     const safe = Math.max(0, Math.min(30, seconds));
@@ -2310,6 +2358,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           }
         });
       }
+      // The Zoom transition uses the same native punch zoom at every clip cut.
+      const zoomTransitionCentersMs: number[] = [];
+      if (transitionId === 'zoom' && transitionActive) {
+        let cursorMs = 0;
+        for (let index = 0; index < exportClips.length - 1; index += 1) {
+          cursorMs += clipOutputDuration(exportClips[index], exportSpeed) * 1000;
+          zoomTransitionCentersMs.push(cursorMs);
+        }
+      }
+      const zoomCentersMs = [...punchZoomCentersMs, ...zoomTransitionCentersMs];
       const timeline = {
         ...state,
         clips: exportClips,
@@ -2318,7 +2376,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         adjustments,
         videoSize,
         videoTransform,
-        ...(punchZoomCentersMs.length > 0 ? { punchZoomCentersMs, punchZoomDurationMs: 320 } : {}),
+        ...(zoomCentersMs.length > 0
+          ? { punchZoomCentersMs: zoomCentersMs, punchZoomDurationMs: zoomTransitionCentersMs.length > 0 ? 400 : 320 }
+          : {}),
       };
       makeTimelineExportPlan(timeline, []);
       // Layer order matches the live preview: filter, effect, drawing, captions, then texts and stickers in z order, then transitions.
@@ -2388,7 +2448,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         const layer = layers[index];
         overlays.push(layer.textAnimation === 'Fade' ? { ...captured, fadeIn: true } : captured);
       }
-      if (transitionActive) {
+      if (transitionActive && (transitionId === 'fade' || transitionId === 'flash')) {
         if (controller.signal.aborted) throw new Error('cancelled');
         report(10, 'Drawing transition');
         const color = transitionId === 'flash' ? '#FFFFFF' : '#000000';
@@ -4659,7 +4719,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 disabled={autoCutOpen}
                 aria-hidden={autoCutOpen}
                 onPress={onCanvasPress}
-                style={[StyleSheet.absoluteFill, previewLook]}>
+                style={[
+                  StyleSheet.absoluteFill,
+                  previewLook,
+                  transitionId === 'zoom' && transitionAlpha > 0 ? { transform: [{ scale: 1 + 0.12 * transitionAlpha }] } : null,
+                ]}>
                 {appActive ? (
                   <Video
                     ref={videoRef}
@@ -4711,7 +4775,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <VideoSharpenFilter id={sharpenFilterId} strength={sharpen} />
             <VideoVignette strength={vignette} />
             {overlayLayers(previewFrameWidth, previewFrameHeight)}
-            {transitionAlpha > 0 ? (
+            {transitionAlpha > 0 && (transitionId === 'fade' || transitionId === 'flash') ? (
               <View
                 pointerEvents="none"
                 style={[
@@ -5210,7 +5274,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   <ToolButton key={item.id} label={item.label} accessibilityLabel={`Transition ${item.label}`} disabled={busy} selected={transitionId === item.id} onPress={() => setTransitionId(item.id)} />
                 ))}
               </View>
-              <Text style={styles.sheetHint}>Fade dips through black and Flash through white at each cut, in the preview and in the exported file.</Text>
+              <Text style={styles.sheetHint}>Fade dips through black, Flash through white, and Zoom pushes in at each cut. All three play in the preview and the exported file.</Text>
             </>
           ) : null}
           {videoTool === 'time' ? (
@@ -5713,6 +5777,24 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               </View>
             ))}
           </ScrollView>
+          <View style={styles.filterStrengthRow}>
+            <Text style={styles.filterStrengthLabel}>Strength</Text>
+            <View style={styles.filterStrengthSlider}>
+              <CustomSlider
+                label="Filter strength"
+                value={filterIntensity}
+                min={0}
+                max={100}
+                disabled={busy || filter === 'Normal'}
+                trackColor="#48484A"
+                fillColor="#FE2C55"
+                thumbColor="#FFFFFF"
+                onChange={(value) => setFilterIntensity(value)}
+                onChangeEnd={(value) => setFilterIntensity(value)}
+              />
+            </View>
+            <Text style={styles.filterStrengthValue}>{filterIntensity}%</Text>
+          </View>
         </View>
       ) : null}
 
@@ -6440,6 +6522,10 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     tiktokFilterPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12, paddingTop: 10, backgroundColor: '#1C1C1E', borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: 'hidden', zIndex: 50, elevation: 50 },
     tiktokFilterTabScroll: { flexGrow: 0, height: 44 },
     tiktokFilterRowScroll: { flexGrow: 0 },
+    filterStrengthRow: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 44, paddingHorizontal: 4 },
+    filterStrengthLabel: { color: 'rgba(255,255,255,0.75)', fontSize: 13, fontWeight: '600' },
+    filterStrengthSlider: { flex: 1, justifyContent: 'center' },
+    filterStrengthValue: { color: '#FFFFFF', fontSize: 13, fontWeight: '600', minWidth: 42, textAlign: 'right', fontVariant: ['tabular-nums'] },
     filterRtl: { transform: [{ scaleX: -1 }] },
     tiktokFilterTabs: { direction: 'ltr', height: 44, alignItems: 'center', gap: 20 },
     tiktokFilterTab: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },

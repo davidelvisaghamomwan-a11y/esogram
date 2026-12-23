@@ -7,7 +7,7 @@ export type ReusableEditorTemplate = {
   texts: Omit<TextOverlay, 'id' | 'text'>[];
   stickers: Omit<StickerOverlay, 'id' | 'kind' | 'label'>[];
   speed: number;
-  transition: 'none' | 'fade' | 'flash';
+  transition: 'none' | 'fade' | 'flash' | 'zoom';
   musicStart: number;
   videoRatio: Exclude<FrameRatio, 'original'>;
   videoCrop: Transform;
