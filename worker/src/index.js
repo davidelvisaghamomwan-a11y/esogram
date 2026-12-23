@@ -1766,7 +1766,7 @@ function base64UrlEncode(value) {
   const bytes = typeof value === 'string' ? encoder.encode(value) : value;
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
+  return btoa(binary).replace(/=/g, '').replaceAll('+', '-').replaceAll('/', '_');
 }
 
 function pemBytes(pem) {
@@ -13522,12 +13522,12 @@ function base64UrlJson(value) {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
+  return btoa(binary).replace(/=/g, '').replaceAll('+', '-').replaceAll('/', '_');
 }
 
 async function firebaseAdminAccessToken(serviceAccount) {
-  const pem = String(serviceAccount.private_key ?? '').split('\\\\n').join('\\n');
-  const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, '');
+  const pem = String(serviceAccount.private_key ?? '').split('\\n').join('\n');
+  const body = pem.replace('-----BEGIN PRIVATE KEY-----', '').replace('-----END PRIVATE KEY-----', '').split(/\s+/).join('');
   const binary = atob(body);
   const keyBytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
   const key = await crypto.subtle.importKey(
