@@ -22,6 +22,7 @@ db.exec(`
 `);
 const objects = new Map();
 const calls = { serp: 0, apify: 0, galleryProfile: 0, galleryExtract: 0 };
+let failGalleryProfile = false;
 const env = {
   SERPAPI_API_KEY: 'x', APIFY_TOKEN: 'x',
   GALLERY_DL_URL: 'https://gallery.test', GALLERY_DL_TOKEN: 'token',
@@ -70,6 +71,9 @@ globalThis.fetch = async (url, init = {}) => {
     assert.equal(init.headers.authorization, 'Bearer token');
     assert.equal(body.username, 'sample_public');
     assert.ok(body.limit <= 30, 'profile limit is bounded for speed');
+    if (failGalleryProfile) {
+      return Response.json({ error: 'All extraction providers failed: gallery-dl blocked; Instaloader blocked.' }, { status: 502 });
+    }
     return Response.json({
       profile: { username: 'sample_public', full_name: 'Sample Public', profile_pic_url: 'https://cdn.test/avatar.jpg', followers: 12, following: 3, is_verified: false, is_private: false },
       posts: galleryPosts, provider: 'gallery-dl',
@@ -153,7 +157,15 @@ try {
   }
   assert.equal(second.imported, 0, 'repeat import does not duplicate posts');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_character_posts').get().n, 3);
-  console.log('Instagram provider fallback, media save, and duplicate guard checks passed');
+
+  // A depleted SerpApi allowance must not be queried a second time after the
+  // alternate providers also fail. Preserve the extractor's actionable error.
+  failGalleryProfile = true;
+  const unavailable = await call('POST', 'admin/ai-characters/import-instagram', { profileUrl: '@provider_down', ownershipConfirmed: true });
+  assert.equal(unavailable.status, 502);
+  assert.match(unavailable.message, /All extraction providers failed/);
+  assert.equal(calls.serp, 3, 'do not spend a second SerpApi search after an exhausted-quota response');
+  console.log('Instagram provider fallback, quota guard, diagnostics and duplicate guard checks passed');
 } finally {
   globalThis.fetch = originalFetch;
 }
