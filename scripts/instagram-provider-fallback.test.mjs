@@ -22,6 +22,7 @@ db.exec(`
 `);
 const objects = new Map();
 const calls = { serp: 0, apify: 0, galleryProfile: 0, galleryExtract: 0 };
+let providerScenario = 'success';
 const background = [];
 let releaseHighlights;
 const pendingHighlights = new Promise((resolve) => { releaseHighlights = resolve; });
@@ -63,7 +64,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (href.startsWith('https://serpapi.com/')) {
     calls.serp += 1;
     assert.ok(init.signal instanceof AbortSignal, 'SerpApi requests have an abort deadline');
-    return Response.json({ error: 'Your account has run out of searches.' }, { status: 429 });
+    return Response.json({ error: providerScenario === 'unknown' ? 'internal detail should stay private' : 'Your account has run out of searches.' }, { status: 429 });
   }
   if (href.includes('instagram-highlights-scraper')) {
     highlightsWaiting = true;
@@ -72,7 +73,7 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (href.startsWith('https://api.apify.com/')) {
     calls.apify += 1;
-    return Response.json({ error: { type: 'not-enough-usage-to-run-paid-actor' } }, { status: 402 });
+    return Response.json({ error: { type: 'not-enough-usage-to-run-paid-actor' } }, { status: providerScenario === 'unknown' ? 500 : 402 });
   }
   if (href === 'https://gallery.test/profile') {
     calls.galleryProfile += 1;
@@ -80,8 +81,11 @@ globalThis.fetch = async (url, init = {}) => {
     assert.equal(init.headers.authorization, 'Bearer token');
     assert.equal(body.username, 'sample_public');
     assert.ok(body.limit <= 30, 'profile limit is bounded for speed');
+    if (providerScenario === 'failure' || providerScenario === 'unknown') {
+      return Response.json({ error: 'internal detail should stay private' }, { status: 502 });
+    }
     return Response.json({
-      profile: { username: 'sample_public', full_name: 'Sample Public', profile_pic_url: 'https://cdn.test/avatar.jpg', followers: 12, following: 3, is_verified: false, is_private: false },
+      profile: { username: 'sample_public', full_name: 'Sample Public', profile_pic_url: 'https://cdn.test/avatar.jpg', followers: 12, following: 3, is_verified: false, is_private: providerScenario === 'private' },
       posts: galleryPosts, provider: 'gallery-dl',
     });
   }
@@ -128,6 +132,29 @@ try {
       return { status: error.status, error: error.code, message: error.message };
     }
   };
+
+  const importBody = { profileUrl: '@sample_public', ownershipConfirmed: true, resumeExisting: true };
+  providerScenario = 'failure';
+  const failed = await call('POST', 'admin/ai-characters/import-instagram', importBody);
+  assert.equal(failed.status, 502);
+  assert.equal(failed.error, 'instagram_search_failed');
+  assert.equal(failed.message, 'Could not import this Instagram profile. SerpApi: search quota exhausted. Apify: billing or usage limit. Gallery service: unavailable. Check provider accounts and the gallery service, then try again.');
+  assert.equal(calls.serp, 2, 'SerpApi still gets one bounded retry');
+  providerScenario = 'unknown';
+  const unknown = await call('POST', 'admin/ai-characters/import-instagram', importBody);
+  assert.match(unknown.message, /SerpApi: unavailable\. Apify: unavailable\. Gallery service: unavailable/);
+  assert.doesNotMatch(unknown.message, /internal detail/);
+  providerScenario = 'private';
+  const privateProfile = await call('POST', 'admin/ai-characters/import-instagram', importBody);
+  assert.equal(privateProfile.status, 403);
+  assert.equal(privateProfile.error, 'instagram_profile_private');
+  const configured = { SERPAPI_API_KEY: env.SERPAPI_API_KEY, APIFY_TOKEN: env.APIFY_TOKEN, GALLERY_DL_URL: env.GALLERY_DL_URL, GALLERY_DL_TOKEN: env.GALLERY_DL_TOKEN };
+  delete env.SERPAPI_API_KEY; delete env.APIFY_TOKEN; delete env.GALLERY_DL_URL; delete env.GALLERY_DL_TOKEN;
+  const missing = await call('POST', 'admin/ai-characters/import-instagram', importBody);
+  assert.match(missing.message, /SerpApi: not configured\. Apify: not configured\. Gallery service: check configuration/);
+  Object.assign(env, configured);
+  providerScenario = 'success';
+  Object.keys(calls).forEach((key) => { calls[key] = 0; });
 
   const start = await call('POST', 'admin/ai-characters/import-instagram', {
     profileUrl: 'https://www.instagram.com/sample_public?avpt=fixture-tracking', ownershipConfirmed: true, resumeExisting: true,
