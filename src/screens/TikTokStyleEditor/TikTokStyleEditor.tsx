@@ -1878,7 +1878,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             ? t.editor.captions.tooLarge
             : code === 'no_speech'
               ? t.editor.captions.noSpeech
-              : t.editor.captions.error
+              : code === 'sign_in'
+                ? t.editor.captions.signIn
+                : code === 'unconfigured'
+                  ? t.editor.captions.unconfigured
+                  : code === 'unavailable'
+                    ? t.editor.captions.unavailable
+                    : t.editor.captions.error
         );
       })
       .finally(() => {

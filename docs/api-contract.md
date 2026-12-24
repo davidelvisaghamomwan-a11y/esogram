@@ -1187,9 +1187,13 @@ every route answers `503 ai_unconfigured`.
 
 Used by the editor's Auto captions button (`captionTranscribe.ts`). The Worker
 sends the file to OpenAI Whisper (`whisper-1`, `verbose_json` segments) and does
-not store it. Needs the same `OPENAI_API_KEY` secret as AI Creator Studio;
-without it the route answers `503 ai_unconfigured`. A clip with no speech
-answers `{ cues: [] }`, and the app shows a "No speech" message.
+not store it. When `OPENAI_API_KEY` is missing, fails or is out of credits, the
+Worker retries with Cloudflare Workers AI (`@cf/openai/whisper-large-v3-turbo`,
+binding `AI` in `worker/wrangler.toml`, clips up to 20 MB). Without either
+service the route answers `503 ai_unconfigured`; when both services fail it
+answers `503 ai_unavailable`. The app maps these codes to clear caption messages
+(`unconfigured`, `unavailable`, `sign_in`, `too_large`, `no_speech`). A clip
+with no speech answers `{ cues: [] }`, and the app shows a "No speech" message.
 
 Rows: `ai_jobs` (status QUEUED/PROCESSING/DONE/FAILED, progress 0-100),
 `ai_drafts` (type CAPTION/HASHTAGS/REEL_EDIT/SUBTITLES/THUMBNAIL/BEST_TIME/AI_HOST,

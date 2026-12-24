@@ -9722,16 +9722,90 @@ async function runTextTool(env, type, body, ctx) {
 }
 
 const MAX_EDITOR_TRANSCRIBE_BYTES = 25 * 1024 * 1024;
+const MAX_WORKERS_AI_TRANSCRIBE_BYTES = 20 * 1024 * 1024;
 const EDITOR_TRANSCRIBE_TYPES = /^(video\/(mp4|quicktime|webm)|audio\/(mpeg|mp3|mp4|m4a|aac|wav|x-wav|webm|ogg|3gpp))$/i;
+
+function transcribeCuesFromResult(result, fallbackDuration) {
+  const segments = Array.isArray(result?.segments) ? result.segments : [];
+  const cues = segments
+    .map((segment) => ({
+      text: String(segment?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200),
+      start: Number(segment?.start),
+      end: Number(segment?.end),
+    }))
+    .filter((cue) => cue.text && Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > cue.start && cue.start >= 0)
+    .slice(0, 80);
+  if (cues.length) return cues;
+  // Older or simple responses can carry text without segments; keep one cue.
+  const text = String(result?.text ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) return [];
+  const infoDuration = Number(result?.transcription_info?.duration);
+  const lastEnd = Number(segments[segments.length - 1]?.end);
+  const end = Number.isFinite(infoDuration) && infoDuration > 0
+    ? infoDuration
+    : Number.isFinite(lastEnd) && lastEnd > 0
+      ? lastEnd
+      : fallbackDuration;
+  return [{ text: text.slice(0, 200), start: 0, end: Math.max(0.5, end || 0.5) }];
+}
+
+/** Base64 for the Workers AI audio input. Chunked to avoid argument limits. */
+function audioBase64(bytes) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Speech-to-text from Cloudflare Workers AI (`whisper-large-v3-turbo`).
+ * The OpenAI key can run out of credits or fail; this binding keeps auto
+ * captions working. Returns null when the AI binding is not configured.
+ */
+async function workersAiTranscribe(env, bytes, duration) {
+  if (!env.AI) return null;
+  const result = await env.AI.run('@cf/openai/whisper-large-v3-turbo', {
+    audio: audioBase64(bytes),
+    task: 'transcribe',
+    vad_filter: true,
+  });
+  return transcribeCuesFromResult(result, duration);
+}
+
+async function openaiTranscribe(env, file, duration) {
+  const upstream = new FormData();
+  upstream.append('file', file, file.name || 'clip.mp4');
+  upstream.append('model', 'whisper-1');
+  upstream.append('response_format', 'verbose_json');
+  upstream.append('timestamp_granularities[]', 'segment');
+  const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + env.OPENAI_API_KEY },
+    body: upstream,
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = String(result?.error?.message ?? '');
+    if (response.status === 429 || /quota|credit|billing/i.test(message)) {
+      throw new HttpError(503, 'ai_out_of_credits', 'The AI service is out of credits. Try again later.');
+    }
+    throw new HttpError(response.status === 401 ? 503 : 502, 'ai_provider_error', (message || 'The speech service refused this request').slice(0, 300));
+  }
+  return transcribeCuesFromResult(result, duration);
+}
 
 /**
  * POST /api/editor/transcribe — timed caption cues for the editor's Auto captions.
  * Takes the selected clip as multipart `file` (max 25 MB) and sends it to
- * OpenAI Whisper. The clip is not stored in R2; only the cue list is returned.
+ * OpenAI Whisper. If OpenAI is not configured, fails or is out of credits, the
+ * Worker retries with Cloudflare Workers AI (`@cf/openai/whisper-large-v3-turbo`).
+ * The clip is not stored in R2; only the cue list is returned.
  */
 async function transcribeEditorMedia(request, env) {
   await requireUser(request, env);
-  if (!env.OPENAI_API_KEY) {
+  if (!env.OPENAI_API_KEY && !env.AI) {
     throw new HttpError(503, 'ai_unconfigured', 'Auto captions are not configured on the server.');
   }
   let form;
@@ -9753,39 +9827,26 @@ async function transcribeEditorMedia(request, env) {
   }
   if (!file.size) throw new HttpError(400, 'empty_file', 'The clip has no audio.');
   const duration = Math.max(0.1, Math.min(600, Number(form.get('duration')) || 0));
-  const upstream = new FormData();
-  upstream.append('file', file, file.name || 'clip.mp4');
-  upstream.append('model', 'whisper-1');
-  upstream.append('response_format', 'verbose_json');
-  upstream.append('timestamp_granularities[]', 'segment');
-  const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-    method: 'POST',
-    headers: { authorization: 'Bearer ' + env.OPENAI_API_KEY },
-    body: upstream,
-  });
-  const result = await response.json().catch(() => null);
-  if (!response.ok) {
-    const message = String(result?.error?.message ?? '');
-    if (response.status === 429 || /quota|credit|billing/i.test(message)) {
-      throw new HttpError(503, 'ai_out_of_credits', 'The AI service is out of credits. Try again later.');
+  let cues = null;
+  if (env.OPENAI_API_KEY) {
+    try {
+      cues = await openaiTranscribe(env, file, duration);
+    } catch {
+      cues = null; // OpenAI failed; try the Workers AI fallback below.
     }
-    throw new HttpError(response.status === 401 ? 503 : 502, 'ai_provider_error', (message || 'The speech service refused this request').slice(0, 300));
   }
-  const segments = Array.isArray(result?.segments) ? result.segments : [];
-  const cues = segments
-    .map((segment) => ({
-      text: String(segment?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200),
-      start: Number(segment?.start),
-      end: Number(segment?.end),
-    }))
-    .filter((cue) => cue.text && Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > cue.start && cue.start >= 0)
-    .slice(0, 80);
-  if (!cues.length) {
-    // Older or simple responses can carry text without segments; keep one cue.
-    const text = String(result?.text ?? '').replace(/\s+/g, ' ').trim();
-    if (text) cues.push({ text: text.slice(0, 200), start: 0, end: Math.max(0.5, duration) });
+  // OpenAI succeeded. Empty cues mean no speech, so do not ask a second model.
+  if (cues) return json({ cues });
+  if (file.size > MAX_WORKERS_AI_TRANSCRIBE_BYTES) {
+    throw new HttpError(503, 'ai_unavailable', 'Auto captions are not available right now. This clip is too large for the backup speech service.');
   }
-  return json({ cues });
+  try {
+    const fallbackCues = await workersAiTranscribe(env, new Uint8Array(await file.arrayBuffer()), duration);
+    if (fallbackCues) return json({ cues: fallbackCues });
+  } catch {
+    // Both services failed; answer with one clear message.
+  }
+  throw new HttpError(503, 'ai_unavailable', 'Auto captions are not available right now. Try again later.');
 }
 
 async function aiGenerate(request, env, type) {

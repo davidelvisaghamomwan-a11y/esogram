@@ -319,6 +319,9 @@ export type Strings = {
       tooLarge: string;
       needVideo: string;
       noSpeech: string;
+      signIn: string;
+      unconfigured: string;
+      unavailable: string;
     };
   };
 };
@@ -596,6 +599,9 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         tooLarge: 'This clip is too large for auto captions. Use a clip under 25 MB.',
         needVideo: 'Auto captions need a video clip.',
         noSpeech: 'No speech was found in this clip.',
+        signIn: 'Sign in again to use auto captions.',
+        unconfigured: 'Auto captions are not set up on the server. Type the captions below.',
+        unavailable: 'Auto captions are not available right now. Try again later or type the captions below.',
       },
     },
   },
@@ -871,6 +877,9 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         tooLarge: 'Este clip es demasiado grande para subtítulos automáticos. Usa un clip de menos de 25 MB.',
         needVideo: 'Los subtítulos automáticos necesitan un video.',
         noSpeech: 'No se encontró voz en este clip.',
+        signIn: 'Vuelve a iniciar sesión para usar los subtítulos automáticos.',
+        unconfigured: 'Los subtítulos automáticos no están configurados en el servidor. Escríbelos abajo.',
+        unavailable: 'Los subtítulos automáticos no están disponibles ahora. Inténtalo más tarde o escríbelos abajo.',
       },
     },
   },
@@ -1146,6 +1155,9 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         tooLarge: 'Ce clip est trop lourd pour les sous-titres auto. Utilise un clip de moins de 25 Mo.',
         needVideo: 'Les sous-titres auto ont besoin d’une vidéo.',
         noSpeech: 'Aucune parole trouvée dans ce clip.',
+        signIn: 'Reconnecte-toi pour utiliser les sous-titres auto.',
+        unconfigured: 'Les sous-titres auto ne sont pas configurés sur le serveur. Écris-les ci-dessous.',
+        unavailable: 'Les sous-titres auto ne sont pas disponibles pour le moment. Réessaie plus tard ou écris-les ci-dessous.',
       },
     },
   },
@@ -1421,6 +1433,9 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         tooLarge: 'Dieser Clip ist zu groß für Auto-Untertitel. Nutze einen Clip unter 25 MB.',
         needVideo: 'Auto-Untertitel brauchen einen Videoclip.',
         noSpeech: 'In diesem Clip wurde keine Sprache gefunden.',
+        signIn: 'Melde dich erneut an, um Auto-Untertitel zu nutzen.',
+        unconfigured: 'Auto-Untertitel sind auf dem Server nicht eingerichtet. Schreibe sie unten.',
+        unavailable: 'Auto-Untertitel sind gerade nicht verfügbar. Versuche es später oder schreibe sie unten.',
       },
     },
   },
