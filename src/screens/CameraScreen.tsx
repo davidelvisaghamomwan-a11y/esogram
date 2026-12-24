@@ -811,7 +811,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           previewUrl={audioPreset.streamUrl}
           trackDuration={audioPreset.trackDuration ?? 15}
           initialStart={audioPreset.trimStart ?? 0}
-          initialDuration={audioPreset.trimDuration ?? Math.min(15, audioPreset.trackDuration ?? 15)}
           onClose={() => setSoundTrimOpen(false)}
           onDone={(trimStart, trimDuration) => {
             setAudioPreset((current) => current ? { ...current, trimStart, trimDuration } : current);
