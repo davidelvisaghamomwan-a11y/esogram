@@ -42,6 +42,11 @@ export type CreateAudioPreset = {
   isOriginal?: boolean;
   /** Direct stream URL for original audio; catalogue songs stream by id. */
   streamUrl?: string;
+  /** Full source-track duration, in seconds. */
+  trackDuration?: number;
+  /** Selected source offset and clip length, in seconds. */
+  trimStart?: number;
+  trimDuration?: number;
   template?: EditorTemplateChoice;
 };
 

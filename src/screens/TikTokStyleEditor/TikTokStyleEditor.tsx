@@ -321,7 +321,7 @@ export type TikTokStyleEditorProps = {
   postMode?: boolean;
   initialAudience?: PostAudience;
   /** A sound chosen on an audio page, preselected and attached to the post. */
-  initialAudio?: { id: string; title: string; artist: string; isOriginal?: boolean; streamUrl?: string; template?: EditorTemplateChoice } | null;
+  initialAudio?: { id: string; title: string; artist: string; isOriginal?: boolean; streamUrl?: string; trackDuration?: number; trimStart?: number; trimDuration?: number; template?: EditorTemplateChoice } | null;
   onClose: () => void;
   onPosted: () => void;
   backHandler?: RefObject<(() => void) | null>;
@@ -914,7 +914,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const [pollOptionB, setPollOptionB] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [linkLabel, setLinkLabel] = useState('');
-  const [trimOffset, setTrimOffset] = useState(0);
+  const [trimOffset, setTrimOffset] = useState(initialAudio?.trimStart ?? 0);
   const [captionStatus, setCaptionStatus] = useState<CaptionStatus>('idle');
   const [captionError, setCaptionError] = useState<string | null>(null);
   const [captionProgress, setCaptionProgress] = useState(0);
@@ -1091,7 +1091,11 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           id: initialAudio.id,
           title: initialAudio.isOriginal ? 'Original audio' : initialAudio.title,
           artist: initialAudio.artist,
-          startTime: 0,
+          startTime: initialAudio.trimStart ?? 0,
+          duration: initialAudio.trimDuration,
+          trackDuration: initialAudio.trackDuration,
+          trimStart: initialAudio.trimStart,
+          trimDuration: initialAudio.trimDuration,
           previewUrl: initialAudio.streamUrl,
           isOriginal: initialAudio.isOriginal,
         }
@@ -1347,9 +1351,11 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const busy = progress !== null;
   // A photo plays 15 s of music; a video plays a music segment as long as the video.
   const musicSegmentSeconds = photoMode ? PHOTO_MUSIC_MAX_SECONDS : Math.max(0.1, totalSeconds);
-  const musicWindow = music?.loopToFit
-    ? { startTime: 0, duration: musicSegmentSeconds }
-    : musicSegmentSelection(music?.trackDuration, music?.startTime, musicSegmentSeconds);
+  const musicWindow = music?.trimDuration != null
+    ? { startTime: music.trimStart ?? music.startTime, duration: Math.min(music.trimDuration, musicSegmentSeconds) }
+    : music?.loopToFit
+      ? { startTime: 0, duration: musicSegmentSeconds }
+      : musicSegmentSelection(music?.trackDuration, music?.startTime, musicSegmentSeconds);
   musicWindowRef.current = {
     startMs: Math.round(musicWindow.startTime * 1000),
     durationMs: Math.max(1, Math.round(musicWindow.duration * 1000)),
@@ -2155,13 +2161,18 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   useEffect(() => () => { if (captionProgressTimer.current) clearInterval(captionProgressTimer.current); }, []);
 
   const previewSoundTrim = useCallback((seconds: number) => {
-    const safe = Math.max(0, Math.min(30, seconds));
+    const total = Math.max(0.5, music?.trackDuration ?? 15);
+    const safe = Math.max(0, Math.min(Math.max(0, total - Math.min(15, total)), seconds));
     setTrimOffset(safe);
     void musicSound.current?.setPositionAsync(Math.round(safe * 1000)).catch(() => {});
-  }, []);
+  }, [music?.trackDuration]);
 
   const useSoundTrim = useCallback(() => {
-    setMusic((current) => (current ? { ...current, startTime: trimOffset } : current));
+    setMusic((current) => {
+      if (!current) return current;
+      const trimDuration = Math.max(0.5, Math.min(15, (current.trackDuration ?? 15) - trimOffset));
+      return { ...current, startTime: trimOffset, duration: trimDuration, trimStart: trimOffset, trimDuration };
+    });
     setSoundView('list');
   }, [trimOffset]);
 
@@ -2989,9 +3000,16 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                   id: music.id,
                   title: music.title,
                   artist: music.artist,
-                  ...(music.loopToFit
-                    ? { startTime: 0, duration: PHOTO_MUSIC_MAX_SECONDS, loopToFit: true }
-                    : photoMusicSelection(music.trackDuration, music.startTime)),
+                  ...(music.trimDuration != null
+                    ? {
+                        startTime: music.trimStart ?? music.startTime,
+                        duration: music.trimDuration,
+                        trimStart: music.trimStart ?? music.startTime,
+                        trimDuration: music.trimDuration,
+                      }
+                    : music.loopToFit
+                      ? { startTime: 0, duration: PHOTO_MUSIC_MAX_SECONDS, loopToFit: true }
+                      : photoMusicSelection(music.trackDuration, music.startTime)),
                   trackDuration: music.trackDuration,
                 }
               : null,
@@ -3435,7 +3453,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   // Keep the saved music clip matched to the current photo or video length.
   useEffect(() => {
     setMusic((current) => {
-      if (!current) return current;
+      if (!current || current.trimDuration != null) return current;
       const window = current.loopToFit
         ? { startTime: 0, duration: musicSegmentSeconds }
         : musicSegmentSelection(current.trackDuration, current.startTime, musicSegmentSeconds);
@@ -4761,6 +4779,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setVideoTransform(structure?.videoCrop ?? baseline.videoTransform);
     setMusic((current) => {
       if (!current) return current;
+      if (current.trimDuration != null) return current;
       if (!structure) return baseline.music?.id === current.id ? { ...current, startTime: baseline.music.startTime, duration: baseline.music.duration } : current;
       if (current.loopToFit) return { ...current, startTime: 0, duration: length };
       const maxStart = Math.max(0, (current.trackDuration ?? length) - length);
@@ -6402,14 +6421,17 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                 </View>
                 <View style={styles.volumePage}>
                   <Text style={styles.trimHint}>{t.editor.soundTrim.windowHint}</Text>
-                  <View style={styles.waveformRow} pointerEvents="none">
-                    {Array.from({ length: 40 }).map((_, index) => (
-                      <View key={index} style={[styles.waveformBar, { height: 8 + ((index * 7) % 24) }]} />
-                    ))}
+                  <View style={styles.trimProgressTrack}>
+                    <View style={[styles.trimProgressWindow, {
+                      left: `${(trimOffset / Math.max(1, music?.trackDuration ?? 15)) * 100}%`,
+                      width: `${(Math.min(15, Math.max(0.5, (music?.trackDuration ?? 15) - trimOffset)) / Math.max(1, music?.trackDuration ?? 15)) * 100}%`,
+                    }]} />
                   </View>
-                  <CustomSlider pill label={t.editor.soundTrim.title} value={trimOffset} min={0} max={30} step={0.1}
+                  <Text style={styles.trimHint}>Waveform data is unavailable for this track, so no waveform is shown.</Text>
+                  <CustomSlider pill label={t.editor.soundTrim.title} value={trimOffset} min={0}
+                    max={Math.max(0, (music?.trackDuration ?? 15) - Math.min(15, music?.trackDuration ?? 15))} step={0.1}
                     fillColor={colors.danger} onChange={previewSoundTrim} onChangeEnd={previewSoundTrim} />
-                  <Text style={styles.trimReadout}>{formatVoiceTime(trimOffset)} / 0:30</Text>
+                  <Text style={styles.trimReadout}>{formatVoiceTime(trimOffset)} – {formatVoiceTime(trimOffset + Math.min(15, (music?.trackDuration ?? 15) - trimOffset))} / {formatVoiceTime(music?.trackDuration ?? 15)}</Text>
                 </View>
               </>
             ) : (
@@ -7022,6 +7044,8 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     volumeLabel: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
     trimTitle: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: '700' },
     trimHint: { color: SHEET_MUTED, fontSize: 13, fontFamily: fonts2026.sansMedium, textAlign: 'center' },
+    trimProgressTrack: { height: 8, borderRadius: 4, backgroundColor: '#E6E6E6', overflow: 'hidden', position: 'relative' },
+    trimProgressWindow: { position: 'absolute', top: 0, bottom: 0, backgroundColor: colors.danger, borderRadius: 4 },
     trimReadout: { color: SOLID_BLACK, fontSize: 13, fontFamily: fonts2026.sansSemiBold, fontWeight: '600', textAlign: 'center', fontVariant: ['tabular-nums'] },
     checkMark: { color: colors.text, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: '700' },
     volumeZero: { color: '#808080' },

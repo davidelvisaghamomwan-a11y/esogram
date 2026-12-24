@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiRequest } from './api';
 import { API_BASE_URL } from './config';
 
@@ -84,4 +85,120 @@ export function getAudiusStreamUrl(trackId: string): string {
     return `${API_BASE_URL}/api/reels/audio/${encodeURIComponent(trackId)}/stream`;
   }
   return `${API_BASE_URL}/api/music/tracks/${encodeURIComponent(trackId)}/stream`;
+}
+
+
+function normalizeAudiusWaveformData(raw: unknown, count = 160): number[] {
+  const findNumbers = (value: unknown, depth = 0): number[] => {
+    if (depth > 5 || value == null) return [];
+    if (Array.isArray(value)) {
+      if (value.length && value.every((item) => typeof item === 'number' && Number.isFinite(item))) {
+        return value as number[];
+      }
+      if (value.length && value.every((item) => item && typeof item === 'object')) {
+        return value.map((item) => {
+          const row = item as Record<string, unknown>;
+          return Number(row.peak ?? row.amplitude ?? row.value ?? row.max ?? row.rms);
+        }).filter(Number.isFinite);
+      }
+      return [];
+    }
+    if (typeof value !== 'object') return [];
+    const object = value as Record<string, unknown>;
+    for (const field of ['peaks', 'waveform', 'samples', 'amplitudes', 'values', 'data', 'envelope']) {
+      const found = findNumbers(object[field], depth + 1);
+      if (found.length) return found;
+    }
+    return [];
+  };
+  const values = findNumbers(raw).map((value) => Math.abs(value)).filter(Number.isFinite);
+  const maximum = values.reduce((largest, value) => Math.max(largest, value), 0);
+  if (!values.length || maximum <= 0) return [];
+  return Array.from({ length: count }, (_, index) => {
+    const from = Math.floor(index * values.length / count);
+    const to = Math.max(from + 1, Math.floor((index + 1) * values.length / count));
+    let peak = 0;
+    for (let cursor = from; cursor < Math.min(values.length, to); cursor += 1) {
+      peak = Math.max(peak, values[cursor]);
+    }
+    return Math.max(0, Math.min(1, peak / maximum));
+  });
+}
+
+const WAVEFORM_CACHE_PREFIX = 'esogram:audius-waveform:v1:';
+const WAVEFORM_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const waveformMemoryCache = new Map<string, { peaks: number[]; expiresAt: number }>();
+
+/** Fetch Audius' precomputed waveform envelope through the Esogram Worker. */
+export async function fetchAudiusWaveformPeaks(trackId: string): Promise<number[]> {
+  const id = String(trackId ?? '').trim();
+  if (!id || id.startsWith('audio-original-')) return [];
+  const now = Date.now();
+  const memory = waveformMemoryCache.get(id);
+  if (memory && memory.expiresAt > now) return memory.peaks;
+
+  const key = `${WAVEFORM_CACHE_PREFIX}${id}`;
+  try {
+    const stored = await AsyncStorage.getItem(key);
+    if (stored) {
+      const parsed = JSON.parse(stored) as { peaks?: unknown; savedAt?: number };
+      if (Array.isArray(parsed.peaks) && parsed.peaks.length >= 8 &&
+          parsed.peaks.every((peak) => typeof peak === 'number' && Number.isFinite(peak)) &&
+          typeof parsed.savedAt === 'number' && now - parsed.savedAt < WAVEFORM_CACHE_TTL_MS) {
+        const peaks = parsed.peaks as number[];
+        waveformMemoryCache.set(id, { peaks, expiresAt: now + WAVEFORM_CACHE_TTL_MS });
+        return peaks;
+      }
+    }
+  } catch {
+    // Cache corruption or unavailable storage must not block trimming.
+  }
+
+  let peaks: number[] = [];
+  try {
+    const result = await apiRequest<{ available?: boolean; peaks?: number[] }>(
+      `/api/music/tracks/${encodeURIComponent(id)}/waveform`,
+      undefined,
+      8000
+    );
+    if (result.available && Array.isArray(result.peaks)) {
+      peaks = result.peaks.filter((peak) => typeof peak === 'number' && Number.isFinite(peak)).slice(0, 200);
+    }
+  } catch {
+    // The branch APK may be used before its matching Worker route is deployed.
+  }
+
+  if (peaks.length < 8) {
+    const paths = [
+      `https://api.audius.co/v1/tracks/${encodeURIComponent(id)}/waveform?app_name=esogram`,
+      `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/waveform?app_name=esogram`,
+    ];
+    for (const url of paths) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      try {
+        const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+        if (!response.ok) continue;
+        const payload = await response.json() as { data?: unknown };
+        peaks = normalizeAudiusWaveformData(payload?.data ?? payload);
+        if (peaks.length >= 8) break;
+      } catch {
+        // Try the public discovery node if the primary endpoint is unavailable.
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  }
+
+  if (peaks.length >= 8) {
+    waveformMemoryCache.set(id, { peaks, expiresAt: now + WAVEFORM_CACHE_TTL_MS });
+    try {
+      await AsyncStorage.setItem(key, JSON.stringify({ peaks, savedAt: now }));
+    } catch {
+      // Device cache is best-effort; the Worker can serve the cached envelope again.
+    }
+    return peaks;
+  }
+  waveformMemoryCache.set(id, { peaks: [], expiresAt: now + 60_000 });
+  return [];
 }

@@ -25,15 +25,19 @@ type Props = {
   onChange: (start: number, end: number) => void;
   /** Width of the track, measured on layout. */
   height?: number;
+  /** Keep a fixed-length window and allow dragging only its start handle. */
+  fixedWindow?: number;
 };
 
-export function TrimSlider({ duration, start, end, tokens, onChange, height = 48 }: Props) {
+export function TrimSlider({ duration, start, end, tokens, onChange, height = 48, fixedWindow }: Props) {
   const [trackWidth, setTrackWidth] = useState(0);
   // PanResponder is created once; the values it reads live in refs so a drag
   // is never interrupted by a re-render.
   const widthRef = useRef(0);
   const startRef = useRef(start);
   const endRef = useRef(end);
+  const startOriginRef = useRef(start);
+  const endOriginRef = useRef(end);
   startRef.current = start;
   endRef.current = end;
 
@@ -43,26 +47,30 @@ export function TrimSlider({ duration, start, end, tokens, onChange, height = 48
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => { startOriginRef.current = startRef.current; },
       onPanResponderMove: (_event, gesture) => {
         const perSecond = pxPerSecond();
         if (!perSecond) return;
-        const next = Math.max(0, Math.min(startRef.current + gesture.dx / perSecond, endRef.current - 1));
+        const maxStart = fixedWindow ? duration - fixedWindow : endRef.current - 1;
+        const next = Math.max(0, Math.min(startOriginRef.current + gesture.dx / perSecond, maxStart));
         // Snap to whole seconds, the unit the timeline labels show.
-        onChange(Math.round(next), endRef.current);
+        const snapped = Math.round(next);
+        onChange(snapped, fixedWindow ? Math.min(duration, snapped + fixedWindow) : endRef.current);
       },
     })
   ).current;
 
   const endResponder = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponder: () => !fixedWindow,
+      onMoveShouldSetPanResponder: () => !fixedWindow,
+      onPanResponderGrant: () => { endOriginRef.current = endRef.current; },
       onPanResponderMove: (_event, gesture) => {
         const perSecond = pxPerSecond();
         if (!perSecond) return;
         const next = Math.min(
           Math.max(1, duration),
-          Math.max(startRef.current + 1, endRef.current + gesture.dx / perSecond)
+          Math.max(startRef.current + 1, endOriginRef.current + gesture.dx / perSecond)
         );
         onChange(startRef.current, Math.round(next));
       },
@@ -96,12 +104,14 @@ export function TrimSlider({ duration, start, end, tokens, onChange, height = 48
           </View>
         </View>
 
-        {/* End handle. */}
-        <View style={[styles.handleHit, { left: Math.max(0, right - 16) }]} {...endResponder.panHandlers}>
-          <View style={styles.handle}>
-            <View style={styles.handleGrip} />
+        {/* End handle is hidden for a fixed audio window. */}
+        {!fixedWindow ? (
+          <View style={[styles.handleHit, { left: Math.max(0, right - 16) }]} {...endResponder.panHandlers}>
+            <View style={styles.handle}>
+              <View style={styles.handleGrip} />
+            </View>
           </View>
-        </View>
+        ) : null}
       </View>
 
       <View style={styles.labels}>

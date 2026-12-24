@@ -80,10 +80,10 @@ export async function publishVideoReel(input: {
       1,
       optimized.media.durationMs ?? (input.media.duration ?? 15) * 1000,
     );
-    const musicStartMs = Math.max(0, (input.music.startTime ?? 0) * 1000);
+    const musicStartMs = Math.max(0, (input.music.trimStart ?? input.music.startTime ?? 0) * 1000);
     const requestedMusicMs = Math.max(
       1,
-      (input.music.duration ?? videoDurationMs / 1000) * 1000,
+      (input.music.trimDuration ?? input.music.duration ?? videoDurationMs / 1000) * 1000,
     );
     const trackRemainingMs = input.music.trackDuration == null
       ? requestedMusicMs
@@ -99,7 +99,7 @@ export async function publishVideoReel(input: {
     const mixed = await mixVideoAudio(optimized.media.uri, input.music.id, {
       musicStartMs,
       musicDurationMs,
-      ...(input.music.loopToFit ? { loopMusic: true } : {}),
+      ...((input.music.loopToFit || input.music.trimDuration != null) ? { loopMusic: true } : {}),
       videoDurationMs,
       videoVolume: input.videoVolume ?? 1,
       musicVolume: input.musicMuted ? 0 : input.musicVolume ?? 1,
@@ -242,7 +242,13 @@ export async function publishVideoReel(input: {
     musicMuted: input.musicMuted ?? false,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
     audio: input.music
-      ? { id: input.music.id, name: input.music.title, artist: input.music.artist, artworkUrl: null }
+      ? {
+          id: input.music.id, name: input.music.title, artist: input.music.artist, artworkUrl: null,
+          startTime: input.music.trimStart ?? input.music.startTime ?? 0,
+          duration: input.music.trimDuration ?? input.music.duration,
+          trimStart: input.music.trimStart ?? input.music.startTime ?? 0,
+          trimDuration: input.music.trimDuration ?? input.music.duration,
+        }
       : input.audioId
         ? { id: input.audioId, name: input.audioName ?? 'Audio', artist: input.audioArtist ?? '', artworkUrl: null }
         : null,

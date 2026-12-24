@@ -41,6 +41,8 @@ import { FILTER_PRESETS, filterLook } from '../data/editorPresets';
 import { lookFilterStyle } from '../utils/filters';
 import CameraFilterPicker from './CameraFilterPicker';
 import CameraSoundSheet from './CameraSoundSheet';
+import CameraSoundTrimSheet from './CameraSoundTrimSheet';
+import CameraSoundSearchPage from './CameraSoundSearchPage';
 import { CameraEffectCarousel, CameraEffectStrip } from './CameraEffects';
 import { cameraModeName, cameraModes, type CameraMode } from './cameraCaptureModes';
 import { findReelEffect } from '@/lib/reelEffects';
@@ -88,6 +90,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   // "Use audio" sends a sound into this picker; it travels on to the editor.
   const [audioPreset, setAudioPreset] = useState<CreateAudioPreset | null>(getCreateAudioPreset);
   const [soundOpen, setSoundOpen] = useState(false);
+  const [soundSearchOpen, setSoundSearchOpen] = useState(false);
+  const [soundHotResetToken, setSoundHotResetToken] = useState(0);
+  const [soundTrimOpen, setSoundTrimOpen] = useState(false);
   useEffect(() => {
     // A preview from another screen must not run under the camera or a recording.
     useAudioPreviewStore.getState().stop();
@@ -190,6 +195,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       setFiltersOpen(false);
       setEffectsOpen(false);
       setSoundOpen(false);
+      setSoundSearchOpen(false);
       captureGeneration.current += 1;
       pendingPhotoRef.current = false;
       pendingVideoRef.current = false;
@@ -686,11 +692,21 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           <CameraTool icon="close" label="Close camera" onPress={() => navigation.goBack()} disabled={recording} />
           <View style={styles.audioChip}>
             <TouchableOpacity style={styles.audioTitle} disabled={capturing}
-              accessibilityRole="button" accessibilityLabel={audioPreset ? `Change sound: ${audioPreset.title}` : 'Add sound'}
-              onPress={() => { if (canChangeSettings()) setSoundOpen(true); }}>
+              accessibilityRole="button" accessibilityLabel={audioPreset ? `Trim sound: ${audioPreset.title}` : 'Add sound'}
+              onPress={() => {
+                if (!canChangeSettings()) return;
+                if (audioPreset) setSoundTrimOpen(true);
+                else setSoundOpen(true);
+              }}>
               <Ionicons name="musical-note" size={17} color={colors.text} />
               <Text style={styles.audioChipText} numberOfLines={1}>{audioPreset?.title || 'Add sound'}</Text>
             </TouchableOpacity>
+            {audioPreset ? (
+              <TouchableOpacity style={styles.removeSound} accessibilityRole="button" accessibilityLabel="Trim selected sound"
+                disabled={capturing} onPress={() => { if (canChangeSettings()) setSoundTrimOpen(true); }}>
+                <Ionicons name="cut-outline" size={18} color={colors.text} />
+              </TouchableOpacity>
+            ) : null}
             {audioPreset ? (
               <TouchableOpacity style={styles.removeSound} accessibilityRole="button" accessibilityLabel="Remove sound"
                 disabled={capturing} onPress={() => {
@@ -796,7 +812,34 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       ) : null}
       {soundOpen ? <CameraSoundSheet selected={audioPreset?.id}
         onClose={() => { useAudioPreviewStore.getState().stop(); setSoundOpen(false); }}
-        onSelect={(track) => { useAudioPreviewStore.getState().stop(); setAudioPreset(track); setSoundOpen(false); }} /> : null}
+        onOpenSearch={() => setSoundSearchOpen(true)}
+        hotResetToken={soundHotResetToken}
+        onSelect={(track) => { useAudioPreviewStore.getState().stop(); setAudioPreset(track); setSoundOpen(false); setSoundSearchOpen(false); }} /> : null}
+      <CameraSoundSearchPage
+        visible={soundSearchOpen}
+        onClose={() => setSoundSearchOpen(false)}
+        onDiscover={() => { setSoundHotResetToken((value) => value + 1); setSoundSearchOpen(false); }}
+        onSelect={(track) => {
+          useAudioPreviewStore.getState().stop();
+          setAudioPreset(track);
+          setSoundSearchOpen(false);
+          setSoundOpen(false);
+        }}
+      />
+      {soundTrimOpen && audioPreset ? (
+        <CameraSoundTrimSheet
+          title={audioPreset.title}
+          trackId={audioPreset.id}
+          previewUrl={audioPreset.streamUrl}
+          trackDuration={audioPreset.trackDuration ?? 15}
+          initialStart={audioPreset.trimStart ?? 0}
+          onClose={() => setSoundTrimOpen(false)}
+          onDone={(trimStart, trimDuration) => {
+            setAudioPreset((current) => current ? { ...current, trimStart, trimDuration } : current);
+            setSoundTrimOpen(false);
+          }}
+        />
+      ) : null}
     </KeyboardAvoidingView>
   );
 }
