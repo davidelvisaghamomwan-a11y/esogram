@@ -19,10 +19,11 @@ const TABS: { id: SoundTab; label: string }[] = [
   { id: 'recent', label: 'Recent' },
 ];
 
-export default function CameraSoundSheet({ selected, onClose, onSelect }: {
+export default function CameraSoundSheet({ selected, onClose, onSelect, onOpenSearch }: {
   selected: string | undefined;
   onClose: () => void;
   onSelect: (track: CreateAudioPreset) => void;
+  onOpenSearch: () => void;
 }) {
   const theme = useTheme();
   const [tab, setTab] = useState<SoundTab>('hot');
@@ -115,6 +116,12 @@ export default function CameraSoundSheet({ selected, onClose, onSelect }: {
 
   return (
     <Sheet visible onClose={onClose} title="Add sound" tall>
+      <View style={styles.sheetSearchHeader}>
+        <Text style={{ color: theme.textMuted, fontSize: 12, flex: 1 }}>Find a sound for your video</Text>
+        <Pressable onPress={onOpenSearch} style={styles.openSearch} accessibilityRole="button" accessibilityLabel="Open full sound search">
+          <Ionicons name="search" size={21} color={theme.text} />
+        </Pressable>
+      </View>
       <View style={styles.tabs} accessibilityRole="tablist">
         {TABS.map((item) => {
           const active = tab === item.id;
@@ -205,6 +212,8 @@ export default function CameraSoundSheet({ selected, onClose, onSelect }: {
 }
 
 const styles = StyleSheet.create({
+  sheetSearchHeader: { minHeight: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 },
+  openSearch: { width: 36, height: 34, alignItems: 'center', justifyContent: 'center' },
   tabs: { flexDirection: 'row', alignItems: 'stretch', justifyContent: 'space-between', marginBottom: 12 },
   tab: { flex: 1, minHeight: 43, alignItems: 'center', justifyContent: 'center', gap: 7 },
   tabLabel: { fontSize: 13 },
