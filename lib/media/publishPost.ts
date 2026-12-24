@@ -223,9 +223,11 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       hideFromFeed: settings?.hideFromFeed ?? false,
       audio: music
         ? (() => {
-            const window = music.loopToFit
-              ? { startTime: 0, duration: music.duration }
-              : photoMusicSelection(music.trackDuration, music.startTime);
+            const window = music.trimDuration != null
+              ? { startTime: music.trimStart ?? music.startTime, duration: music.trimDuration }
+              : music.loopToFit
+                ? { startTime: 0, duration: music.duration }
+                : photoMusicSelection(music.trackDuration, music.startTime);
             return {
               id: music.id,
               name: music.title,
