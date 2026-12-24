@@ -28,6 +28,10 @@ function hydrateStore(handoff: EditorHandoff): void {
 }
 
 export default function CreateFlowEditorRoute() {
+  const params = useLocalSearchParams<{ testVideo?: string }>();
+  const requestSampleVideo = __DEV__ && params.testVideo === '1';
+  const testModeRef = useRef(false);
+
   // Fill the store from the handoff during the first render, so the editor
   // never draws with an empty clip list before its mount effect runs.
   const handoffRef = useRef<EditorHandoff | null>(null);
