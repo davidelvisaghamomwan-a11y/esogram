@@ -86,10 +86,15 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const [expanded, setExpanded] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [trimDragging, setTrimDragging] = useState(false);
+  const [scrollX, setScrollX] = useState(0);
   const [pixelsPerSecond, setPixelsPerSecond] = useState(DEFAULT_TIMELINE_PIXELS_PER_SECOND);
   const [frames, setFrames] = useState<Record<string, string[]>>({});
   const [trackWidth, setTrackWidth] = useState(Math.max(1, width - 52));
   const scrollRef = useRef<ScrollView>(null);
+  const scrollXRef = useRef(0);
+  const editModeRef = useRef(editMode);
+  editModeRef.current = editMode;
+  const isTrimmingRef = useRef(false);
   const isDragging = useRef(false);
   const pendingSeek = useRef<number | null>(null);
   const seekFrame = useRef<number | null>(null);
@@ -114,6 +119,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     onPanResponderGrant: () => {
       const current = trimRef.current;
       trimOrigin.current = { start: current.start, end: current.end };
+      isTrimmingRef.current = true;
       setTrimDragging(true);
       onTrimInteractionRef.current(true);
     },
@@ -123,8 +129,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       const nextStart = Math.min(Math.max(trimOrigin.current.start + deltaSource, 0), trimOrigin.current.end - MIN_CLIP_SECONDS);
       onTrimRef.current(nextStart, trimOrigin.current.end);
     },
-    onPanResponderRelease: () => { setTrimDragging(false); onTrimInteractionRef.current(false); },
-    onPanResponderTerminate: () => { setTrimDragging(false); onTrimInteractionRef.current(false); },
+    onPanResponderRelease: () => { isTrimmingRef.current = false; setTrimDragging(false); onTrimInteractionRef.current(false); },
+    onPanResponderTerminate: () => { isTrimmingRef.current = false; setTrimDragging(false); onTrimInteractionRef.current(false); },
   }), []);
   const rightTrimPan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
@@ -132,6 +138,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     onPanResponderGrant: () => {
       const current = trimRef.current;
       trimOrigin.current = { start: current.start, end: current.end };
+      isTrimmingRef.current = true;
       setTrimDragging(true);
       onTrimInteractionRef.current(true);
     },
@@ -141,8 +148,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       const nextEnd = Math.max(Math.min(trimOrigin.current.end + deltaSource, current.sourceDuration), trimOrigin.current.start + MIN_CLIP_SECONDS);
       onTrimRef.current(trimOrigin.current.start, nextEnd);
     },
-    onPanResponderRelease: () => { setTrimDragging(false); onTrimInteractionRef.current(false); },
-    onPanResponderTerminate: () => { setTrimDragging(false); onTrimInteractionRef.current(false); },
+    onPanResponderRelease: () => { isTrimmingRef.current = false; setTrimDragging(false); onTrimInteractionRef.current(false); },
+    onPanResponderTerminate: () => { isTrimmingRef.current = false; setTrimDragging(false); onTrimInteractionRef.current(false); },
   }), []);
   const clipKey = clips.map((clip) => `${clip.id}|${clip.uri}|${clip.start}|${clip.end}`).join('\n');
 
@@ -170,7 +177,12 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     if (!active) { isDragging.current = false; pendingSeek.current = null; }
   }, [active]);
   useEffect(() => {
-    if (!isDragging.current) scrollRef.current?.scrollTo({ x: playhead * pixelsPerSecond, animated: false });
+    if (isDragging.current || isTrimmingRef.current) return;
+    scrollRef.current?.scrollTo({ x: playhead * pixelsPerSecond, animated: false });
+    if (editModeRef.current) {
+      scrollXRef.current = playhead * pixelsPerSecond;
+      setScrollX(playhead * pixelsPerSecond);
+    }
   }, [playhead, pixelsPerSecond, trackWidth]);
 
   const queueSeek = (x: number) => {
@@ -217,6 +229,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const previewHeight = renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9) : standardPreview.height;
   const previewWidth = renderMagic ? previewHeight * 9 / 16 : standardPreview.width;
   const half = trackWidth / 2;
+  const trimLeftX = half + (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX - TRIM_HANDLE_W / 2;
+  const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0);
 
   return <View style={[styles.root, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
     <View style={[styles.header, compact && styles.compactBar]}>
@@ -256,6 +270,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
             onMomentumScrollEnd={() => { isDragging.current = false; }}
             onScroll={(event) => {
               const x = event.nativeEvent.contentOffset.x;
+              scrollXRef.current = x;
+              if (editModeRef.current) setScrollX(x);
               if (active && (isDragging.current || (Platform.OS === 'web' && Math.abs(x - playhead * pixelsPerSecond) > 1))) queueSeek(x);
             }}>
             <View style={{ paddingHorizontal: half }}>
@@ -277,16 +293,6 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                   </Pressable>;
                 })}
                 <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
-                {editMode && activeClip?.type === 'video' ? <View pointerEvents="box-none" style={[styles.trimLayer, { width: Math.max(1, timelineWidth) }]}>
-                  <View accessibilityRole="adjustable" accessibilityLabel="Trim clip start" {...leftTrimPan.panHandlers}
-                    style={[styles.trimHandle, { left: Math.max(0, timelineStartOf(clips, currentClip, speed) * pixelsPerSecond - TRIM_HANDLE_W / 2) }]}>
-                    <View style={styles.trimGrip} />
-                  </View>
-                  <View accessibilityRole="adjustable" accessibilityLabel="Trim clip end" {...rightTrimPan.panHandlers}
-                    style={[styles.trimHandle, { left: Math.max(0, (timelineStartOf(clips, currentClip, speed) + clipOutputDuration(activeClip, speed)) * pixelsPerSecond - TRIM_HANDLE_W / 2) }]}>
-                    <View style={styles.trimGrip} />
-                  </View>
-                </View> : null}
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel={music ? `Edit sound ${music.title}` : 'Add sound'} onPress={onAudio}
                 style={[styles.audio, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
@@ -327,6 +333,16 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
           </ScrollView>
         </GestureDetector>
         <View pointerEvents="none" style={styles.playhead} />
+        {editMode && activeClip?.type === 'video' ? <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+          <View accessibilityRole="adjustable" accessibilityLabel="Trim clip start" {...leftTrimPan.panHandlers}
+            style={[styles.trimHandle, { left: trimLeftX, top: 29 }]}>
+            <View style={styles.trimGrip} />
+          </View>
+          <View accessibilityRole="adjustable" accessibilityLabel="Trim clip end" {...rightTrimPan.panHandlers}
+            style={[styles.trimHandle, { left: trimRightX, top: 29 }]}>
+            <View style={styles.trimGrip} />
+          </View>
+        </View> : null}
         {editMode && activeClip?.type === 'video' ? <View pointerEvents="none" style={styles.trimDuration}>
           <Text style={styles.trimDurationText}>{formatDuration(clipOutputDuration(activeClip, speed))}</Text>
         </View> : null}
@@ -336,7 +352,11 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={styles.dock}
       contentContainerStyle={styles.dockContent} renderItem={({ item, index }) =>
         <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ selected: item.id === 'edit' && editMode }} hitSlop={hitSlop} onPress={() => {
-          if (item.id === 'edit') { if (!editMode) onTool(item.id); setEditMode((value) => !value); return; }
+          if (item.id === 'edit') {
+            if (!editMode) setScrollX(scrollXRef.current);
+            setEditMode(!editMode);
+            return;
+          }
           setEditMode(false); onTool(item.id);
         }} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, item.id === 'edit' && editMode && styles.toolActive, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioTool]}>
           <Ionicons name={item.icon} color="#FFFFFF" size={item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx' ? 26 : 23} />
@@ -374,8 +394,7 @@ const styles = StyleSheet.create({
   sfxSelected: { borderColor: '#FFFFFF', borderWidth: 2 },
   effectCue: { position: 'absolute', alignItems: 'center' },
   playhead: { position: 'absolute', left: '50%', top: 20, bottom: 0, width: 2, backgroundColor: '#FFFFFF' },
-  trimLayer: { position: 'absolute', top: 0, left: 0, height: 58 },
-  trimHandle: { position: 'absolute', top: 0, width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 4, elevation: 4 },
+  trimHandle: { position: 'absolute', width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 4, elevation: 4 },
   trimGrip: { width: 4, height: 26, borderRadius: 2, backgroundColor: chrome.primary },
   trimDuration: { position: 'absolute', top: 2, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(18,18,18,0.85)' },
   trimDurationText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },

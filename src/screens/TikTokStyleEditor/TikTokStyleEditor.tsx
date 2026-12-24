@@ -100,6 +100,7 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { saveSharedEditorDraft, writeEditorCheckpoint, type DraftAutoMusic, type SharedEditorDraft } from './editorDraft';
 import { clipResumePosition, shouldReleaseEditorMedia } from '@/lib/editorResume';
 import { EditorDock, EditorIcon, EDITOR_PINK } from './editorChrome';
+import { EditorWhiteSheet } from './editorSheets';
 import { editorRailLayout } from './editorRailLayout';
 import { storyAudienceForPost } from './storyAudience';
 import { EditorStickerPicker } from './stickerPicker';
@@ -108,7 +109,6 @@ import { TemplateSelector, type EditorSheetMode, type TemplatePreset } from './t
 
 import { FisheyeView } from './FisheyeView';
 import { ShareEditorSheet } from './ShareEditorSheet';
-import { EditorWhiteSheet } from './editorSheets';
 import { VideoSharpenFilter, VideoVignette } from './VideoDetailPreview';
 import { TimelineAdjustSheet } from './TimelineAdjustSheet';
 import { adjustmentFactors, hasVideoAdjustments, normalizeVideoAdjustments, videoDetailAdjustments, type VideoAdjustments } from '@/lib/media/videoAdjustments';
@@ -791,7 +791,6 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     exitAfterPost();
   }, [owner, username, draft?.draftId, exitAfterPost]);
   const [timelineMusic, setTimelineMusic] = useState(false);
-  const [timelineClipOpen, setTimelineClipOpen] = useState(false);
   const [magicLook, setMagicLook] = useState(draft?.magicLook ?? NO_MAGIC);
   const [magicOpen, setMagicOpen] = useState(false);
   const [sfxOpen, setSfxOpen] = useState(false);
@@ -799,7 +798,6 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const [timelineAdjustOpen, setTimelineAdjustOpen] = useState(false);
   const [adjustments, setAdjustments] = useState(() => normalizeVideoAdjustments(draft?.adjustments));
   const [adjustmentPreview, setAdjustmentPreview] = useState<VideoAdjustments | null>(null);
-  const [clipToolError, setClipToolError] = useState<string | null>(null);
   const [soundCues, setSoundCues] = useState<TimelineSoundCue[]>(() => normalizeSoundCues(draft?.soundCues));
   const [historyReady, setHistoryReady] = useState(false);
   const [timelineHistoryStarted, setTimelineHistoryStarted] = useState(resumeTimeline);
@@ -1270,8 +1268,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   useEffect(() => {
     if (Platform.OS !== 'web' || !multiTrackOpen || !appActive) return;
     // HTML autoplay does not pause a video that is already playing.
-    void videoRef.current?.setStatusAsync({ shouldPlay: playing && !timelineClipOpen }).catch(() => {});
-  }, [appActive, multiTrackOpen, playing, timelineClipOpen]);
+    void videoRef.current?.setStatusAsync({ shouldPlay: playing }).catch(() => {});
+  }, [appActive, multiTrackOpen, playing]);
   const addedSoundMuted = musicMuted || musicVolume <= 0;
   const effectiveMusicVolume = addedSoundMuted ? 0 : musicVolume;
   const previewDuck = musicDuckingWindow(duckingEnabled, voiceUri ? {
@@ -1286,7 +1284,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   // pill pauses it and opens the picker; closing the picker resumes the chosen song.
   const musicLive = Boolean(music) && (
     (soundOpen ? pickerPlaying : (step === 'edit' || postPreview) && !captionsOpen && !voiceOpen &&
-      !timelineClipOpen && (clip?.type === 'video' ? playing : true)));
+      (clip?.type === 'video' ? playing : true)));
   const musicLiveRef = useRef(musicLive);
   musicLiveRef.current = musicLive;
   // One in-memory draft that every editor tool reads and writes.
@@ -3653,7 +3651,6 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setCoverOpen(false);
     setCaptionsOpen(false);
     setVoiceOpen(false);
-    setTimelineClipOpen(false);
     setTimelineAdjustOpen(false);
     setAdjustmentPreview(null);
     setPostPreview(false);
@@ -4306,7 +4303,6 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     if (sfxOpen) { setSfxOpen(false); return; }
     if (magicOpen) { setMagicOpen(false); return; }
     if (timelineAdjustOpen) { setTimelineAdjustOpen(false); setAdjustmentPreview(null); return; }
-    if (timelineClipOpen) { setTimelineClipOpen(false); return; }
     if (voiceOpen) { void cancelVoice(); return; }
     if (multiTrackOpen) {
       if (panel === 'effects') { setPanel(null); return; }
@@ -4528,7 +4524,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   }, [appActive, clips, texts, stickers, slideFilters, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms, autoCutPlan, rotationDeg, duckingEnabled, coverTimeMs, soundCues, adjustments, magicLook, voiceUri, voiceDurationSec, voiceSourceStart, voiceStart, voiceVolume, keepOriginalSound]);
 
   useTimelineAudioPreview({
-    enabled: (multiTrackOpen || postPreview) && !timelineClipOpen && appActive && playing && mediaReady,
+    enabled: (multiTrackOpen || postPreview) && appActive && playing && mediaReady,
     cycle: playbackCycle, playhead, durationMs: Math.round(totalSeconds * 1000), cues: timelinePreviewCues,
     voiceUri, voiceStartMs: Math.round(voiceStart * 1000), voiceSourceStartMs: Math.round(voiceSourceStart * 1000), voiceDurationMs: Math.round(voiceDurationSec * 1000), voiceVolume,
   });
@@ -4771,54 +4767,6 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       showSoundPicker();
       setTimelineMusic(true);
     };
-    const openClipTools = () => {
-      setClipToolError(null);
-      setTimelineClipOpen(true);
-    };
-    const jumpBackToClip = () => {
-      const state = useEditorStore.getState();
-      if (state.clips[state.currentClip]?.id === clip.id) {
-        seekTimeline(state.playhead);
-      } else {
-        timelineSeekVersion.current += 1;
-        pendingTimelineSeek.current = null;
-        resumePositionRef.current = sourceAtTimeline(state.clips, state.playhead, state.speed).source;
-        resumeWasPlayingRef.current = false;
-      }
-    };
-    const applyClipEdit = (action: 'split' | 'duplicate' | 'delete' | 'earlier' | 'later') => {
-      const state = useEditorStore.getState();
-      const index = state.currentClip;
-      const original = state.clips[index];
-      if (!original) return;
-      if ((action === 'split' || action === 'duplicate') && state.clips.length >= 20) {
-        setClipToolError('A timeline can contain up to 20 clips.');
-        return;
-      }
-      if (action === 'split' && !state.splitAtPlayhead()) {
-        setClipToolError('Close Edit and move the playhead inside the clip before splitting.');
-        return;
-      }
-      if (action === 'duplicate') state.duplicateClip(index);
-      if (action === 'delete' && !state.discardClip(index)) return;
-      if (action === 'earlier' || action === 'later') state.reorderClip(index, index + (action === 'earlier' ? -1 : 1));
-      if (action === 'split' || action === 'duplicate') {
-        const next = useEditorStore.getState().clips;
-        const copies = action === 'split' ? next.slice(index, index + 2) : next.slice(index + 1, index + 2);
-        setSlideFilters((filters) => {
-          if (!filters[original.id]) return filters;
-          return { ...filters, ...Object.fromEntries(copies.map(({ id }) => [id, filters[original.id]])) };
-        });
-      }
-      setTimelineClipOpen(false);
-      jumpBackToClip();
-    };
-    const openClassicClipTool = (tool: VideoTool) => {
-      setTimelineClipOpen(false);
-      returnFromMultiTool.current = true;
-      leaveMultiTrack(playing && tool !== 'trim' && tool !== 'split');
-      openVideoTool(tool);
-    };
     const closeAdjust = () => { setAdjustmentPreview(null); setTimelineAdjustOpen(false); };
     return <View style={{ flex: 1 }}><MultiTrackEditor clips={clips} currentClip={currentClip}
       onSelectClip={(index) => {
@@ -4855,7 +4803,6 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           openVoiceover(true);
           return;
         }
-        if (tool === 'edit') { openClipTools(); return; }
         if (tool === 'adjust') { setTimelineAdjustOpen(true); return; }
         returnFromMultiTool.current = true;
         leaveMultiTrack();
@@ -4871,7 +4818,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
             { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
           ] }, previewLook]}
           videoStyle={Platform.OS === 'web' ? styles.webVideoFill : undefined}
-          resizeMode={ResizeMode.COVER} shouldPlay={playing && !timelineClipOpen} rate={activeClipSpeed}
+          resizeMode={ResizeMode.COVER} shouldPlay={playing} rate={activeClipSpeed}
           volume={voiceUri && !keepOriginalSound ? 0 : duckedOriginalLevel}
           onLoad={() => {
             markMedia(mediaKey, true);
@@ -4883,7 +4830,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
             if (at !== null && appActiveRef.current) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(at * 1000), shouldPlay: resume }).catch(() => {});
           }}
           onError={() => markMedia(mediaKey, false)}
-          onPlaybackStatusUpdate={timelineClipOpen ? undefined : onPlaybackStatus} /> : null}
+          onPlaybackStatusUpdate={onPlaybackStatus} /> : null}
         <VideoSharpenFilter id={sharpenFilterId} strength={sharpen} />
         <VideoVignette strength={vignette} />
         {overlayLayers(frameWidth, frameHeight)}
@@ -4899,21 +4846,6 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           {renderEffectsPicker(0, true)}
         </> : null}
       </>} />
-      {timelineClipOpen && appActive ? <EditorWhiteSheet title={`Edit clip ${currentClip + 1}`} close={() => setTimelineClipOpen(false)}>
-        {clipToolError ? <Text accessibilityRole="alert" style={styles.sheetError}>{clipToolError}</Text> : null}
-        {([
-          ['Trim', () => openClassicClipTool('trim'), false],
-          ['Speed', () => openClassicClipTool('speed'), false],
-          ['Split at playhead', () => applyClipEdit('split'), clips.length >= 20],
-          ['Duplicate', () => applyClipEdit('duplicate'), clips.length >= 20],
-          ['Delete', () => applyClipEdit('delete'), clips.length < 2],
-          ['Move earlier', () => applyClipEdit('earlier'), currentClip === 0],
-          ['Move later', () => applyClipEdit('later'), currentClip >= clips.length - 1],
-        ] as const).map(([label, onPress, disabled]) =>
-          <Pressable key={label} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
-            style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 10, backgroundColor: '#F2F2F2', opacity: disabled ? 0.45 : 1 }}
-            onPress={onPress}><Text style={{ color: '#171717', fontWeight: '600' }}>{label}</Text></Pressable>)}
-      </EditorWhiteSheet> : null}
       {sfxOpen && appActive ? <TimelineSfxSheet selected={selectedSfx} select={setSelectedSfx}
         durationMs={Math.min(MAX_SOUND_DURATION_MS, Math.round(totalSeconds * 1000))} cues={soundCues}
         close={() => setSfxOpen(false)} onSliding={setHistoryGesture}
