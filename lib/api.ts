@@ -1366,6 +1366,9 @@ export type NewPostInput = {
     startTime?: number;
     /** Selected clip length in seconds (15 s at most for a photo). */
     duration?: number;
+    /** Explicit trim range echoed in the published audio payload. */
+    trimStart?: number;
+    trimDuration?: number;
   } | null;
   /** Who can see the post. Defaults to everyone. */
   audience?: PostAudience;
