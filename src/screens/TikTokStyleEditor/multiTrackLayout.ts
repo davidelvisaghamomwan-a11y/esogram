@@ -1,10 +1,56 @@
-/** Default timeline spacing; a second moves 30% farther than the original 40px. */
-export const DEFAULT_TIMELINE_PIXELS_PER_SECOND = 52;
-
 /** Timeline scroll coordinates are output time, not source-media time. */
 export function timeAtOffset(offset: number, pixelsPerSecond: number, duration: number): number {
   if (!Number.isFinite(offset) || !Number.isFinite(pixelsPerSecond) || pixelsPerSecond <= 0 || !Number.isFinite(duration)) return 0;
   return Math.max(0, Math.min(Math.max(0, duration), offset / pixelsPerSecond));
+}
+
+/** Seconds that fill the timeline viewport by default for a video of this length. */
+export function timelineDefaultSeconds(duration: number): number {
+  if (!Number.isFinite(duration) || duration <= 0) return 15;
+  if (duration <= 30) return Math.max(duration, 1);
+  if (duration <= 120) return 30;
+  return 45;
+}
+
+/** Default zoom: 0-30s fits the whole clip, 30s-2min shows 30s, longer shows 45s. */
+export function timelineDefaultPixelsPerSecond(duration: number, viewportWidth: number): number {
+  const viewport = Math.max(1, viewportWidth);
+  return viewport / timelineDefaultSeconds(duration);
+}
+
+/** Fully zoomed out: the whole video fits the viewport, for any length. */
+export function timelineMinPixelsPerSecond(duration: number, viewportWidth: number): number {
+  const viewport = Math.max(1, viewportWidth);
+  return Math.max(0.02, viewport / Math.max(duration, 0.25));
+}
+
+/** Fully zoomed in: one second fills the viewport, for frame-level trim and split. */
+export function timelineMaxPixelsPerSecond(viewportWidth: number): number {
+  return Math.max(1, viewportWidth);
+}
+
+export function clampTimelinePixelsPerSecond(value: number, duration: number, viewportWidth: number): number {
+  const min = timelineMinPixelsPerSecond(duration, viewportWidth);
+  const max = Math.max(min, timelineMaxPixelsPerSecond(viewportWidth));
+  return Math.max(min, Math.min(max, value));
+}
+
+const RULER_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+/** Smallest gap between ruler labels in dp, so labels never overlap. */
+const MIN_LABEL_GAP = 48;
+const MIN_MINOR_GAP = 5;
+
+/** Ruler label and small-tick spacing in seconds for the current zoom. */
+const MINOR_BY_MAJOR: Record<number, number> = {
+  1: 0.5, 2: 1, 5: 1, 10: 2, 15: 5, 30: 5, 60: 10, 120: 30, 300: 60, 600: 120, 900: 180, 1800: 300, 3600: 600,
+};
+
+export function timelineRulerSteps(pixelsPerSecond: number): { major: number; minor: number } {
+  const pps = Math.max(0.01, pixelsPerSecond);
+  const major = RULER_STEPS.find((step) => step * pps >= MIN_LABEL_GAP) ?? RULER_STEPS[RULER_STEPS.length - 1];
+  const preferred = MINOR_BY_MAJOR[major] ?? major / 5;
+  const minor = preferred * pps >= MIN_MINOR_GAP ? preferred : major / 2;
+  return { major, minor };
 }
 
 export function previewSize(width: number, height: number, top: number, bottom: number, expanded: boolean, extraLaneHeight = 0) {

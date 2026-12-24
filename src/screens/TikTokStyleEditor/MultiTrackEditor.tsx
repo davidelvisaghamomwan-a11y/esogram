@@ -15,7 +15,15 @@ import type { EditorClip } from '@/src/types/create';
 import { formatDuration } from '@/src/utils/format';
 import { TIMELINE_SOUND_EFFECTS, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { CaptionItem, MusicChoice } from './editorData';
-import { DEFAULT_TIMELINE_PIXELS_PER_SECOND, previewSize, timeAtOffset } from './multiTrackLayout';
+import {
+  clampTimelinePixelsPerSecond,
+  previewSize,
+  timeAtOffset,
+  timelineDefaultPixelsPerSecond,
+  timelineMaxPixelsPerSecond,
+  timelineMinPixelsPerSecond,
+  timelineRulerSteps,
+} from './multiTrackLayout';
 import { readWebFilmstrip } from './webFilmstrip';
 
 type Tool = 'edit' | 'sound' | 'voiceover' | 'sfx' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust';
@@ -48,6 +56,8 @@ const tools: { id: Tool; icon: keyof typeof Ionicons.glyphMap }[] = [
 ];
 const hitSlop = { top: 8, bottom: 8, left: 6, right: 6 };
 const TRIM_HANDLE_W = 22;
+/** Width taken by the add-clip button after the last clip. */
+const ADD_SLOT_WIDTH = 48;
 const frameCache = new Map<string, string[]>();
 
 async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string[]> {
@@ -95,18 +105,34 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const [editMode, setEditMode] = useState(false);
   const [trimDragging, setTrimDragging] = useState(false);
   const [scrollX, setScrollX] = useState(0);
-  const [pixelsPerSecond, setPixelsPerSecond] = useState(DEFAULT_TIMELINE_PIXELS_PER_SECOND);
   const [frames, setFrames] = useState<Record<string, string[]>>({});
   const [trackWidth, setTrackWidth] = useState(Math.max(1, width - 52));
+  const [zoom, setZoom] = useState<'default' | 'fit' | number>('default');
+  const [pinching, setPinching] = useState(false);
+  const minPps = timelineMinPixelsPerSecond(total, trackWidth);
+  const maxPps = Math.max(minPps, timelineMaxPixelsPerSecond(trackWidth));
+  const defaultPps = timelineDefaultPixelsPerSecond(total, trackWidth);
+  const pixelsPerSecond = zoom === 'default'
+    ? Math.max(minPps, Math.min(maxPps, defaultPps))
+    : zoom === 'fit'
+      ? minPps
+      : clampTimelinePixelsPerSecond(zoom, total, trackWidth);
   const scrollRef = useRef<ScrollView>(null);
   const scrollXRef = useRef(0);
   const editModeRef = useRef(editMode);
   editModeRef.current = editMode;
   const isTrimmingRef = useRef(false);
   const isDragging = useRef(false);
-  const pendingSeek = useRef<number | null>(null);
-  const seekFrame = useRef<number | null>(null);
-  const zoomStart = useRef(DEFAULT_TIMELINE_PIXELS_PER_SECOND);
+  const ppsRef = useRef(pixelsPerSecond);
+  ppsRef.current = pixelsPerSecond;
+  const totalRef = useRef(total);
+  totalRef.current = total;
+  const trackWidthRef = useRef(trackWidth);
+  trackWidthRef.current = trackWidth;
+  const playheadRef = useRef(playhead);
+  playheadRef.current = playhead;
+  const pinchStart = useRef({ pps: pixelsPerSecond, screenX: 0, playhead: 0 });
+  const followStarted = useRef(false);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
   const onTrimRef = useRef(onTrim);
@@ -180,37 +206,91 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clipKey, active]);
 
-  useEffect(() => () => { if (seekFrame.current !== null) cancelAnimationFrame(seekFrame.current); }, []);
   useEffect(() => {
-    if (!active) { isDragging.current = false; pendingSeek.current = null; }
+    if (!active) isDragging.current = false;
   }, [active]);
-  useEffect(() => {
-    if (isDragging.current || isTrimmingRef.current) return;
-    scrollRef.current?.scrollTo({ x: playhead * pixelsPerSecond, animated: false });
-    if (editModeRef.current) {
-      scrollXRef.current = playhead * pixelsPerSecond;
-      setScrollX(playhead * pixelsPerSecond);
-    }
-  }, [playhead, pixelsPerSecond, trackWidth]);
 
-  const queueSeek = (x: number) => {
-    pendingSeek.current = timeAtOffset(x, pixelsPerSecond, total);
-    if (seekFrame.current !== null) return;
-    seekFrame.current = requestAnimationFrame(() => {
-      seekFrame.current = null;
-      const value = pendingSeek.current;
-      pendingSeek.current = null;
-      if (active && value !== null) onSeekRef.current(value);
-    });
-  };
-  const updateZoom = useCallback((scale: number) => {
-    setPixelsPerSecond(Math.max(16, Math.min(140, zoomStart.current * scale)));
+  const scrollTimelineTo = useCallback((x: number) => {
+    const next = Math.max(0, x);
+    scrollXRef.current = next;
+    setScrollX(next);
+    scrollRef.current?.scrollTo({ x: next, animated: false });
   }, []);
-  const pinch = useMemo(() => Gesture.Pinch().runOnJS(true)
-    .onStart(() => { zoomStart.current = pixelsPerSecond; })
-    .onUpdate((event) => updateZoom(event.scale)), [pixelsPerSecond, updateZoom]);
+
+  /** Zoom around the playhead: the playhead keeps its time and stays at the same screen point when possible. */
+  const applyZoom = useCallback((nextRaw: number, anchor?: { screenX: number; playhead: number }) => {
+    const nextPps = clampTimelinePixelsPerSecond(nextRaw, totalRef.current, trackWidthRef.current);
+    setZoom(nextPps);
+    if (!anchor) return;
+    const viewport = trackWidthRef.current;
+    const screenX = Math.max(0, Math.min(viewport, anchor.screenX));
+    const maxScroll = Math.max(0, totalRef.current * nextPps + ADD_SLOT_WIDTH - viewport);
+    scrollTimelineTo(Math.max(0, Math.min(maxScroll, anchor.playhead * nextPps - screenX)));
+  }, [scrollTimelineTo]);
+
+  const fitWholeVideo = useCallback(() => {
+    setZoom('fit');
+    scrollTimelineTo(0);
+  }, [scrollTimelineTo]);
+
+  const seekAtRulerX = useCallback((x: number) => {
+    onSeekRef.current(timeAtOffset(x, ppsRef.current, totalRef.current));
+  }, []);
+
+  // Keep the playhead in view while playing or seeking; a fitting timeline does not scroll.
+  useEffect(() => {
+    // The first view starts at 0:00 (first 30s or 45s on long videos), even if the player paused near the end.
+    if (!followStarted.current) { followStarted.current = true; return; }
+    if (!active || isDragging.current || isTrimmingRef.current) return;
+    const pps = ppsRef.current;
+    const viewport = Math.max(1, trackWidthRef.current);
+    const timelineWidthNow = totalRef.current * pps;
+    if (timelineWidthNow <= viewport + 0.5) {
+      if (scrollXRef.current > 0.5) scrollTimelineTo(0);
+      return;
+    }
+    const maxScroll = Math.max(0, timelineWidthNow + ADD_SLOT_WIDTH - viewport);
+    const current = Math.min(scrollXRef.current, maxScroll);
+    const screenX = playhead * pps - current;
+    const rightMargin = Math.min(44, viewport * 0.14);
+    if (screenX < 0 || screenX > viewport - rightMargin) {
+      scrollTimelineTo(Math.max(0, Math.min(maxScroll, playhead * pps - viewport * 0.5)));
+    }
+  // The zoom handlers place the scroll themselves; this effect only follows the playhead.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playhead, active]);
+
+  // After a duration or viewport change, keep the scroll inside the new content.
+  useEffect(() => {
+    const pps = ppsRef.current;
+    const viewport = Math.max(1, trackWidth);
+    const widthNow = total * pps;
+    const maxScroll = Math.max(0, widthNow + ADD_SLOT_WIDTH - viewport);
+    const next = widthNow <= viewport + 0.5 ? 0 : Math.min(scrollXRef.current, maxScroll);
+    if (Math.abs(next - scrollXRef.current) > 0.5) scrollTimelineTo(next);
+  }, [total, trackWidth, scrollTimelineTo]);
+
   const scrollGesture = useMemo(() => Gesture.Native(), []);
+  const pinch = useMemo(() => Gesture.Pinch().runOnJS(true)
+    .blocksExternalGesture(scrollGesture)
+    .onStart(() => {
+      const pps = ppsRef.current;
+      const viewport = trackWidthRef.current;
+      const rawScreenX = playheadRef.current * pps - scrollXRef.current;
+      const screenX = rawScreenX < 0 || rawScreenX > viewport ? viewport / 2 : rawScreenX;
+      pinchStart.current = { pps, screenX, playhead: playheadRef.current };
+      setPinching(true);
+    })
+    .onUpdate((event) => {
+      if (event.scale > 0) applyZoom(pinchStart.current.pps * event.scale, pinchStart.current);
+    })
+    .onFinalize(() => setPinching(false)), [applyZoom, scrollGesture]);
   const timelineGesture = useMemo(() => Gesture.Simultaneous(pinch, scrollGesture), [pinch, scrollGesture]);
+  const rulerSingleTap = useMemo(() => Gesture.Tap().maxDuration(250).runOnJS(true)
+    .onEnd((event, success) => { if (success) seekAtRulerX(event.x); }), [seekAtRulerX]);
+  const rulerDoubleTap = useMemo(() => Gesture.Tap().numberOfTaps(2).maxDuration(300).runOnJS(true)
+    .onEnd((_event, success) => { if (success) fitWholeVideo(); }), [fitWholeVideo]);
+  const rulerGesture = useMemo(() => Gesture.Exclusive(rulerDoubleTap, rulerSingleTap), [rulerDoubleTap, rulerSingleTap]);
   const voicePointerStart = useRef<number | null>(null);
   const voiceWebDrag = (mode: 'move' | 'start' | 'end'): ViewProps => Platform.OS !== 'web' ? {} : {
     onPointerDown: (event) => {
@@ -229,8 +309,12 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const voiceGesture = (mode: 'move' | 'start' | 'end') => Gesture.Pan().runOnJS(true).activeOffsetX([-5, 5])
     .blocksExternalGesture(scrollGesture)
     .onEnd(({ translationX }) => onVoiceoverEdit(mode, translationX / pixelsPerSecond));
-  const rulerStep = pixelsPerSecond < 30 ? 5 : pixelsPerSecond < 70 ? 2 : 1;
-  const ticks = Math.min(500, Math.floor(total / rulerStep) + 1);
+  const rulerSteps = timelineRulerSteps(pixelsPerSecond);
+  const rulerLabelCount = Math.min(2000, Math.floor(total / rulerSteps.major) + 1);
+  const rulerMinorCount = Math.min(4000, Math.floor(total / rulerSteps.minor) + 1);
+  const rulerLabels = Array.from({ length: rulerLabelCount }, (_, index) => index * rulerSteps.major);
+  const rulerMinorTicks = Array.from({ length: rulerMinorCount }, (_, index) => index * rulerSteps.minor)
+    .filter((time) => Math.abs(time / rulerSteps.major - Math.round(time / rulerSteps.major)) > 1e-6);
   const timelineWidth = Math.max(1, total * pixelsPerSecond);
   const standardPreview = previewSize(width, height, insets.top, insets.bottom, expanded, (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0));
   const magicHeight = Math.max(0, height * 0.58 - insets.top - 48);
@@ -239,9 +323,9 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const sheetPreviewHeight = Math.max(120, Math.min(height * 0.34, height - insets.top - insets.bottom - 20 - 40 - sheetHeight - reservedTimeline));
   const previewHeight = captionSheet ? (keyboardOpen ? 0 : sheetPreviewHeight) : renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9) : standardPreview.height;
   const previewWidth = captionSheet ? previewHeight * 9 / 16 : renderMagic ? previewHeight * 9 / 16 : standardPreview.width;
-  const half = trackWidth / 2;
-  const trimLeftX = half + (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX - TRIM_HANDLE_W / 2;
+  const trimLeftX = (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX - TRIM_HANDLE_W / 2;
   const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0);
+  const playheadX = playhead * pixelsPerSecond - scrollX;
 
   return <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} enabled={Boolean(captionSheet)} style={[styles.root, { paddingTop: captionSheet ? 8 : insets.top, paddingBottom: Math.max(insets.bottom, captionSheet ? 4 : 12) + 8 }]}>
     {captionSheet ? null : <View style={[styles.header, compact && styles.compactBar]}>
@@ -274,23 +358,28 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       </View>
       <View style={styles.timelineViewport} onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}>
         <GestureDetector gesture={timelineGesture}>
-          <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={16} scrollEnabled={!trimDragging}
+                    <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={16} scrollEnabled={!trimDragging && !pinching}
             onScrollBeginDrag={() => { isDragging.current = true; }}
             onScrollEndDrag={(event) => { if (Math.abs(event.nativeEvent.velocity?.x ?? 0) < 0.01) isDragging.current = false; }}
             onMomentumScrollBegin={() => { isDragging.current = true; }}
             onMomentumScrollEnd={() => { isDragging.current = false; }}
             onScroll={(event) => {
-              const x = event.nativeEvent.contentOffset.x;
+              const x = Math.max(0, event.nativeEvent.contentOffset.x);
               scrollXRef.current = x;
-              if (editModeRef.current) setScrollX(x);
-              if (active && (isDragging.current || (Platform.OS === 'web' && Math.abs(x - playhead * pixelsPerSecond) > 1))) queueSeek(x);
+              setScrollX(x);
             }}>
-            <View style={{ paddingHorizontal: half }}>
-              <View style={[styles.ruler, { width: timelineWidth }]}>
-                {Array.from({ length: ticks }, (_, index) => <View key={index} style={[styles.tick, { left: index * rulerStep * pixelsPerSecond }]}>
-                  <Text style={styles.tickText}>{formatDuration(index * rulerStep)}</Text><View style={styles.tickMark} />
-                </View>)}
-              </View>
+            <View style={{ width: Math.max(timelineWidth, 80) + ADD_SLOT_WIDTH }}>
+              <GestureDetector gesture={rulerGesture}>
+                <View style={[styles.ruler, { width: timelineWidth }]}>
+                  {rulerMinorTicks.map((time) => <View key={`minor-${time}`} pointerEvents="none" style={[styles.minorTick, { left: time * pixelsPerSecond }]} />)}
+                  {rulerLabels.map((time) => {
+                    const x = time * pixelsPerSecond;
+                    const labelLeft = Math.min(x, Math.max(0, timelineWidth - 40));
+                    return <Text key={`label-${time}`} numberOfLines={1} pointerEvents="none" style={[styles.tickText, { left: labelLeft }]}>{formatDuration(time)}</Text>;
+                  })}
+                  {rulerLabels.map((time) => <View key={`major-${time}`} pointerEvents="none" style={[styles.tickMark, { left: time * pixelsPerSecond }]} />)}
+                </View>
+              </GestureDetector>
               <View style={styles.videoTrack}>
                 {clips.map((clip, clipIndex) => {
                   const clipWidth = Math.max(1, clipOutputDuration(clip, speed) * pixelsPerSecond);
@@ -355,7 +444,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
             </View>
           </ScrollView>
         </GestureDetector>
-        <View pointerEvents="none" style={styles.playhead} />
+        <View pointerEvents="none" style={[styles.playhead, { left: playheadX - 1 }]} />
         {editMode && activeClip?.type === 'video' ? <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           <View accessibilityRole="adjustable" accessibilityLabel="Trim clip start" {...leftTrimPan.panHandlers}
             style={[styles.trimHandle, { left: trimLeftX, top: 29 }]}>
@@ -404,8 +493,11 @@ const styles = StyleSheet.create({
   historyButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   timelineRow: { flex: 1, minHeight: 0, flexDirection: 'row', overflow: 'hidden' },
   trackHeader: { width: 52, paddingTop: 42, alignItems: 'center' },
-  timelineViewport: { flex: 1 },
-  ruler: { height: 29 }, tick: { position: 'absolute', top: 0 }, tickText: { color: '#AAAAAA', fontSize: 10 }, tickMark: { width: 1, height: 7, backgroundColor: '#AAAAAA', marginTop: 2 },
+  timelineViewport: { flex: 1, overflow: 'hidden' },
+  ruler: { height: 29 },
+  tickText: { position: 'absolute', top: 0, width: 40, color: '#AAAAAA', fontSize: 10 },
+  tickMark: { position: 'absolute', top: 15, width: 1, height: 8, backgroundColor: '#AAAAAA' },
+  minorTick: { position: 'absolute', top: 19, width: 1, height: 4, backgroundColor: '#555555' },
   videoTrack: { flexDirection: 'row', height: 58, alignItems: 'center' },
   selectedClip: { ...StyleSheet.absoluteFillObject, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 5 },
   filmstrip: { height: 56, flexDirection: 'row', overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 5 },
@@ -422,7 +514,7 @@ const styles = StyleSheet.create({
   captionClip: { position: 'absolute', top: 0, height: 26, borderRadius: 6, backgroundColor: '#3A3A3C', paddingHorizontal: 6, justifyContent: 'center', overflow: 'hidden' },
   captionClipSelected: { backgroundColor: '#3B9CFF' },
   captionClipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
-  playhead: { position: 'absolute', left: '50%', top: 20, bottom: 0, width: 2, backgroundColor: '#FFFFFF' },
+  playhead: { position: 'absolute', top: 20, bottom: 0, width: 2, backgroundColor: '#FFFFFF' },
   trimHandle: { position: 'absolute', width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 4, elevation: 4 },
   trimGrip: { width: 4, height: 26, borderRadius: 2, backgroundColor: chrome.primary },
   trimDuration: { position: 'absolute', top: 2, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(18,18,18,0.85)' },
