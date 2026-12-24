@@ -3,14 +3,14 @@ import { Image } from 'expo-image';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FlatList, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from 'react-native';
+import { FlatList, PanResponder, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useLanguage } from '@/lib/i18n';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { editorChromeColors as chrome } from '@/lib/theme';
-import { clipOutputDuration } from '@/src/store/editorStore';
+import { MIN_CLIP_SECONDS, clipOutputDuration, effectiveClipSpeed, timelineStartOf } from '@/src/store/editorStore';
 import type { EditorClip } from '@/src/types/create';
 import { formatDuration } from '@/src/utils/format';
 import { TIMELINE_SOUND_EFFECTS, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
@@ -26,7 +26,7 @@ type Props = {
   onBack: () => void; onNext: () => void; onAdd: () => void; onAudio: () => void;
   onSfxClip: (id: string) => void;
   selectedSfx: string | null;
-  onTool: (tool: Tool) => void; onUndo: () => void; onRedo: () => void;
+  onTool: (tool: Tool) => void; onTrim: (start: number, end: number) => void; onTrimInteraction: (active: boolean) => void; onUndo: () => void; onRedo: () => void;
   canUndo: boolean; canRedo: boolean;
   renderMagic?: (thumbnail?: string) => ReactNode;
   renderPreview: (width: number, height: number) => ReactNode;
@@ -45,6 +45,7 @@ const tools: { id: Tool; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'magic', icon: 'sparkles-outline' }, { id: 'captions', icon: 'chatbox-ellipses-outline' }, { id: 'adjust', icon: 'options-outline' },
 ];
 const hitSlop = { top: 8, bottom: 8, left: 6, right: 6 };
+const TRIM_HANDLE_W = 22;
 const frameCache = new Map<string, string[]>();
 
 async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string[]> {
@@ -75,7 +76,7 @@ async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string
 }
 
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onUndo, onRedo, canUndo, canRedo, renderPreview, renderMagic }: Props) {
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, canUndo, canRedo, renderPreview, renderMagic }: Props) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { language } = useLanguage();
@@ -83,6 +84,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const toolWidth = Math.max(TOUCH_TARGET, Math.min(72, Math.floor((width - insets.left - insets.right - 24 - 5 * 6) / 6)));
   const names = labels[language.code as keyof typeof labels] ?? labels.en;
   const [expanded, setExpanded] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [trimDragging, setTrimDragging] = useState(false);
   const [pixelsPerSecond, setPixelsPerSecond] = useState(DEFAULT_TIMELINE_PIXELS_PER_SECOND);
   const [frames, setFrames] = useState<Record<string, string[]>>({});
   const [trackWidth, setTrackWidth] = useState(Math.max(1, width - 52));
@@ -93,20 +96,71 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const zoomStart = useRef(DEFAULT_TIMELINE_PIXELS_PER_SECOND);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
+  const onTrimRef = useRef(onTrim);
+  onTrimRef.current = onTrim;
+  const onTrimInteractionRef = useRef(onTrimInteraction);
+  onTrimInteractionRef.current = onTrimInteraction;
+  const activeClip = clips[currentClip];
+  const trimRef = useRef({ start: 0, end: 0, sourceDuration: 1, speed: 1, pps: 40 });
+  trimRef.current = {
+    start: activeClip?.start ?? 0, end: activeClip?.end ?? 0,
+    sourceDuration: Math.max(MIN_CLIP_SECONDS, activeClip?.sourceDuration ?? MIN_CLIP_SECONDS),
+    speed: activeClip ? effectiveClipSpeed(activeClip, speed) : 1, pps: pixelsPerSecond,
+  };
+  const trimOrigin = useRef({ start: 0, end: 0 });
+  const leftTrimPan = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: () => {
+      const current = trimRef.current;
+      trimOrigin.current = { start: current.start, end: current.end };
+      setTrimDragging(true);
+      onTrimInteractionRef.current(true);
+    },
+    onPanResponderMove: (_event, gesture) => {
+      const current = trimRef.current;
+      const deltaSource = (gesture.dx / Math.max(1, current.pps)) * current.speed;
+      const nextStart = Math.min(Math.max(trimOrigin.current.start + deltaSource, 0), trimOrigin.current.end - MIN_CLIP_SECONDS);
+      onTrimRef.current(nextStart, trimOrigin.current.end);
+    },
+    onPanResponderRelease: () => { setTrimDragging(false); onTrimInteractionRef.current(false); },
+    onPanResponderTerminate: () => { setTrimDragging(false); onTrimInteractionRef.current(false); },
+  }), []);
+  const rightTrimPan = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: () => {
+      const current = trimRef.current;
+      trimOrigin.current = { start: current.start, end: current.end };
+      setTrimDragging(true);
+      onTrimInteractionRef.current(true);
+    },
+    onPanResponderMove: (_event, gesture) => {
+      const current = trimRef.current;
+      const deltaSource = (gesture.dx / Math.max(1, current.pps)) * current.speed;
+      const nextEnd = Math.max(Math.min(trimOrigin.current.end + deltaSource, current.sourceDuration), trimOrigin.current.start + MIN_CLIP_SECONDS);
+      onTrimRef.current(trimOrigin.current.start, nextEnd);
+    },
+    onPanResponderRelease: () => { setTrimDragging(false); onTrimInteractionRef.current(false); },
+    onPanResponderTerminate: () => { setTrimDragging(false); onTrimInteractionRef.current(false); },
+  }), []);
   const clipKey = clips.map((clip) => `${clip.id}|${clip.uri}|${clip.start}|${clip.end}`).join('\n');
 
   useEffect(() => {
     if (!active) return;
     const request = new AbortController();
-    void (async () => {
-      for (const clip of clips) {
-        if (request.signal.aborted) break;
-        const images = await makeFrames(clip, request.signal);
-        if (request.signal.aborted) break;
-        setFrames((previous) => ({ ...previous, [clip.id]: images }));
-      }
-    })();
-    return () => request.abort();
+    // Wait for the finger to rest before making new thumbnails, so edge dragging stays smooth.
+    const timer = setTimeout(() => {
+      void (async () => {
+        for (const clip of clips) {
+          if (request.signal.aborted) break;
+          const images = await makeFrames(clip, request.signal);
+          if (request.signal.aborted) break;
+          setFrames((previous) => ({ ...previous, [clip.id]: images }));
+        }
+      })();
+    }, 140);
+    return () => { clearTimeout(timer); request.abort(); };
   // Only regenerate if a source or trim changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clipKey, active]);
@@ -195,7 +249,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       </View>
       <View style={styles.timelineViewport} onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}>
         <GestureDetector gesture={timelineGesture}>
-          <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
+          <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={16} scrollEnabled={!trimDragging}
             onScrollBeginDrag={() => { isDragging.current = true; }}
             onScrollEndDrag={(event) => { if (Math.abs(event.nativeEvent.velocity?.x ?? 0) < 0.01) isDragging.current = false; }}
             onMomentumScrollBegin={() => { isDragging.current = true; }}
@@ -223,6 +277,16 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                   </Pressable>;
                 })}
                 <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
+                {editMode && activeClip?.type === 'video' ? <View pointerEvents="box-none" style={[styles.trimLayer, { width: Math.max(1, timelineWidth) }]}>
+                  <View accessibilityRole="adjustable" accessibilityLabel="Trim clip start" {...leftTrimPan.panHandlers}
+                    style={[styles.trimHandle, { left: Math.max(0, timelineStartOf(clips, currentClip, speed) * pixelsPerSecond - TRIM_HANDLE_W / 2) }]}>
+                    <View style={styles.trimGrip} />
+                  </View>
+                  <View accessibilityRole="adjustable" accessibilityLabel="Trim clip end" {...rightTrimPan.panHandlers}
+                    style={[styles.trimHandle, { left: Math.max(0, (timelineStartOf(clips, currentClip, speed) + clipOutputDuration(activeClip, speed)) * pixelsPerSecond - TRIM_HANDLE_W / 2) }]}>
+                    <View style={styles.trimGrip} />
+                  </View>
+                </View> : null}
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel={music ? `Edit sound ${music.title}` : 'Add sound'} onPress={onAudio}
                 style={[styles.audio, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
@@ -263,12 +327,18 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
           </ScrollView>
         </GestureDetector>
         <View pointerEvents="none" style={styles.playhead} />
+        {editMode && activeClip?.type === 'video' ? <View pointerEvents="none" style={styles.trimDuration}>
+          <Text style={styles.trimDurationText}>{formatDuration(clipOutputDuration(activeClip, speed))}</Text>
+        </View> : null}
       </View>
     </View>
     {renderMagic?.(frames[clips[currentClip]?.id]?.[0])}
     <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={styles.dock}
       contentContainerStyle={styles.dockContent} renderItem={({ item, index }) =>
-        <Pressable accessibilityRole="button" accessibilityLabel={names[index]} hitSlop={hitSlop} onPress={() => onTool(item.id)} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioTool]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ selected: item.id === 'edit' && editMode }} hitSlop={hitSlop} onPress={() => {
+          if (item.id === 'edit') { if (!editMode) onTool(item.id); setEditMode((value) => !value); return; }
+          setEditMode(false); onTool(item.id);
+        }} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, item.id === 'edit' && editMode && styles.toolActive, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioTool]}>
           <Ionicons name={item.icon} color="#FFFFFF" size={item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx' ? 26 : 23} />
           <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toolText, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioToolText]}>{names[index]}</Text>
         </Pressable>} />
@@ -304,9 +374,15 @@ const styles = StyleSheet.create({
   sfxSelected: { borderColor: '#FFFFFF', borderWidth: 2 },
   effectCue: { position: 'absolute', alignItems: 'center' },
   playhead: { position: 'absolute', left: '50%', top: 20, bottom: 0, width: 2, backgroundColor: '#FFFFFF' },
+  trimLayer: { position: 'absolute', top: 0, left: 0, height: 58 },
+  trimHandle: { position: 'absolute', top: 0, width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 4, elevation: 4 },
+  trimGrip: { width: 4, height: 26, borderRadius: 2, backgroundColor: chrome.primary },
+  trimDuration: { position: 'absolute', top: 2, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(18,18,18,0.85)' },
+  trimDurationText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },
   dock: { flexGrow: 0, maxHeight: 80 },
   dockContent: { gap: 6, paddingHorizontal: 12, paddingTop: 6 },
   tool: { height: 58, borderRadius: 10, backgroundColor: chrome.control, justifyContent: 'center', alignItems: 'center', gap: 4, paddingHorizontal: 4 },
+  toolActive: { backgroundColor: chrome.primary },
   compactTool: { height: 50 },
   audioTool: { width: 72, height: 72, borderRadius: 16, backgroundColor: '#242424' },
   audioToolText: { fontSize: 14 },

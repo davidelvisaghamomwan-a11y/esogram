@@ -4823,7 +4823,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         }
       }} muted={originalLevel <= 0} active={appActive}
       canUndo={editHistory.canUndo} canRedo={editHistory.canRedo} onUndo={editHistory.undo} onRedo={editHistory.redo}
-      onSeek={seekTimeline} onPlay={togglePlay}
+      onSeek={seekTimeline} onPlay={togglePlay} onTrim={trimActiveClip} onTrimInteraction={setHistoryGesture}
       onMute={() => setVideoVolume((value) => { if (value > 0) { lastOriginalVolume.current = value; return 0; } return lastOriginalVolume.current; })}
       onBack={() => { if (magicOpen) setMagicOpen(false); else if (panel === 'effects') setPanel(null); else leaveMultiTrack(); }} onNext={() => { leaveMultiTrack(false); goNext(); }}
       onAdd={() => { returnToMultiTrack.current = true; leaveMultiTrack(); setGalleryOpen(true); }}
