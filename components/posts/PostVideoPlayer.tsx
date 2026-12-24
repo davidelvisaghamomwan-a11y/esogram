@@ -1,3 +1,4 @@
+import { useRankingWatch } from '@/lib/hooks/useRankingWatch';
 import { loadSession } from '@/lib/session';
 /**
  * One video in the feed.
@@ -163,6 +164,7 @@ export function PostVideoPlayer({
 
   // useEvent retains its last value when the source creates a new player.
   // Read the current player so an old cache error cannot poison its fallback.
+  useRankingWatch(postId, player, !profileViewer.active && active && appActive);
   useEvent(player, 'playingChange', { isPlaying: player.playing });
   useEvent(player, 'statusChange', { status: player.status });
   const isPlaying = player.playing;

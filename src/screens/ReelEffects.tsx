@@ -50,6 +50,7 @@ import {
   type ReelEffectKind,
 } from '@/lib/reelEffects';
 import { useNotificationStore } from '@/store/notificationStore';
+import { editorEffectColors } from '@/lib/theme';
 import {
   peekReelDraft,
   setReelEffect,
@@ -77,6 +78,9 @@ const GRADIENTS: Record<ReelEffectKind, [string, string]> = {
   neon: ['#7C3AED', '#22D3EE'],
   dreamy: ['#F472B6', '#C084FC'],
   film: ['#B45309', '#F59E0B'],
+  sunset: [...editorEffectColors.sunsetPreviewGradient],
+  confetti: [...editorEffectColors.confettiPreviewGradient],
+  prism: [...editorEffectColors.prismPreviewGradient],
 };
 
 const ICONS: Record<ReelEffectKind, keyof typeof MaterialCommunityIcons.glyphMap> = {
@@ -88,6 +92,9 @@ const ICONS: Record<ReelEffectKind, keyof typeof MaterialCommunityIcons.glyphMap
   neon: 'lightning-bolt',
   dreamy: 'moon-waning-crescent',
   film: 'filmstrip',
+  sunset: 'weather-sunset',
+  confetti: 'party-popper',
+  prism: 'diamond-stone',
 };
 
 function flash(message: string) {

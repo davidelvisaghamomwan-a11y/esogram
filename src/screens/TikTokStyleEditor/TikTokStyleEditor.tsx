@@ -86,7 +86,7 @@ import {
   timelineStartOf,
 } from '@/src/store/editorStore';
 import type { EditorClip, FilterName, MediaAsset, StickerKind, StickerOverlay, TextOverlay } from '@/src/types/create';
-import { buildAutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
+import { autoCutPunchStrength, buildAutoCutPlan, buildTemplateAutoCutPlan, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
 import { buildEditorDraft, draftPublishMetadata } from './unifiedDraft';
 import { CaptionTranscribeError, transcribeCaptions } from './captionTranscribe';
 import MediaGalleryPicker from '@/src/components/MediaGalleryPicker';
@@ -124,7 +124,7 @@ import { lookFilterStyle } from '@/src/utils/filters';
 import { filterPickerLayout } from '@/lib/filterPickerLayout';
 import EffectOverlay from '@/src/components/reel/EffectOverlay';
 import { REEL_EFFECTS, findReelEffect, type ReelEffectItem } from '@/lib/reelEffects';
-import { editorChromeColors as chrome, useTheme, type ThemeColors } from '@/lib/theme';
+import { editorChromeColors as chrome, editorEffectColors, useTheme, type ThemeColors } from '@/lib/theme';
 import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { filterPickerStrings, useLanguage } from '@/lib/i18n';
@@ -359,6 +359,8 @@ const VIDEO_TOOL_TITLES: Record<VideoTool, string> = {
   speed: 'Speed',
 };
 const VIDEO_SIZE_PREFERENCE = 'esogram.editor.videoSize.v1';
+const isDefaultPortraitAspect = (ratio: number | null) =>
+  ratio !== null && Math.abs(ratio - VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE]) < 0.005;
 
 const GLASS_CONTROL = 'rgba(0,0,0,0.55)';
 const GLASS_LABEL = {
@@ -369,15 +371,18 @@ const GLASS_LABEL = {
   textShadowRadius: 4,
 } as const;
 
-const EFFECT_TILE: Record<ReelEffectItem['kind'], { color: string; icon: IoniconName }> = {
-  normal: { color: '#252C3D', icon: 'ban-outline' },
-  sparkle: { color: '#692CD2', icon: 'sparkles' },
-  glow: { color: '#B72070', icon: 'sunny' },
-  vintage: { color: '#994211', icon: 'camera' },
-  blur: { color: '#1A5C9D', icon: 'water' },
-  neon: { color: '#00775E', icon: 'flash' },
-  dreamy: { color: '#7A429B', icon: 'cloud' },
-  film: { color: '#3F4A63', icon: 'film' },
+const EFFECT_TILE: Record<ReelEffectItem['kind'], { color: string; icon: IoniconName; webGlyph: string }> = {
+  normal: { color: editorEffectColors.normal, icon: 'ban', webGlyph: '⊘' },
+  sparkle: { color: editorEffectColors.sparkle, icon: 'sparkles', webGlyph: '✦' },
+  glow: { color: editorEffectColors.glow, icon: 'sunny', webGlyph: '☀' },
+  vintage: { color: editorEffectColors.vintage, icon: 'camera', webGlyph: '▣' },
+  blur: { color: editorEffectColors.blur, icon: 'water', webGlyph: '◉' },
+  neon: { color: editorEffectColors.neon, icon: 'flash', webGlyph: 'ϟ' },
+  dreamy: { color: editorEffectColors.dreamy, icon: 'cloud', webGlyph: '☁' },
+  film: { color: editorEffectColors.film, icon: 'film', webGlyph: '▥' },
+  sunset: { color: editorEffectColors.sunset, icon: 'sunny', webGlyph: '☼' },
+  confetti: { color: editorEffectColors.confetti, icon: 'balloon', webGlyph: '✿' },
+  prism: { color: editorEffectColors.prism, icon: 'diamond', webGlyph: '◆' },
 };
 
 /** Solid TikTok-dark surface behind editor panels; replaces the grey glass blur. */
@@ -739,7 +744,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [videoSize, setVideoSize] = useState<VideoSize>(DEFAULT_VIDEO_SIZE);
   const chosenVideoSize = useRef(false);
   const [hasVideoSizePreference, setHasVideoSizePreference] = useState(false);
+  const firstAsset = picked[0];
+  const freshPortrait = firstAsset?.type === 'video' && firstAsset.width && firstAsset.height
+    ? isDefaultPortraitAspect(firstAsset.width / firstAsset.height) : false;
   useEffect(() => {
+    // A new portrait clip starts in its original frame; a saved draft uses its own crop.
+    if (freshPortrait || draft?.videoSize) return;
     let mounted = true;
     void AsyncStorage.getItem(VIDEO_SIZE_PREFERENCE).then((stored) => {
       const saved = VIDEO_SIZE_OPTIONS.find(({ id }) => id === stored);
@@ -749,7 +759,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       }
     }).catch(() => {});
     return () => { mounted = false; };
-  }, []);
+  }, [draft?.videoSize, freshPortrait]);
   const chooseVideoSize = (size: VideoSize) => {
     chosenVideoSize.current = true;
     setHasVideoSizePreference(true);
@@ -933,7 +943,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const templateBaseline = useRef<{
     clips: EditorClip[]; texts: TextOverlay[]; stickers: StickerOverlay[]; speed: number; transition: TransitionId;
     filters: typeof slideFilters; ratios: typeof photoRatios; transforms: typeof photoTransforms;
-    videoSize: VideoSize; videoTransform: PhotoTransform; music: MusicChoice | null;
+    videoSize: VideoSize; videoTransform: PhotoTransform; music: MusicChoice | null; effectId: string; autoCutPlan: AutoCutPlan | null;
   } | null>(null);
   const appliedInitialTemplate = useRef(false);
   const [audioTemplates, setAudioTemplates] = useState<{ audioId: string; list: EditorTemplateChoice[] } | null>(null);
@@ -1033,6 +1043,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [editorFontsReady, editorFontError] = useFonts(EDITOR_TEXT_FONT_ASSETS);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const textEditing = editingTextId !== null;
+  const [textSheetVisible, setTextSheetVisible] = useState(true);
   const [textPanel, setTextPanel] = useState<TextEditorPanel>('font');
   const lastTextColor = useRef('#FFFFFF');
   // State of the text before an edit started, so Cancel (back) can put it back exactly.
@@ -1218,6 +1229,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     }
   }, [activeClipSpeed, duckedOriginalLevel, keepOriginalSound, multiTrackOpen, soundOpen, voiceUri]);
   useEffect(syncWebVideoSettings, [syncWebVideoSettings]);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !multiTrackOpen || !appActive) return;
+    // HTML autoplay does not pause a video that is already playing.
+    void videoRef.current?.setStatusAsync({ shouldPlay: playing && !timelineSoundOpen && !timelineClipOpen }).catch(() => {});
+  }, [appActive, multiTrackOpen, playing, timelineClipOpen, timelineSoundOpen]);
   const addedSoundMuted = musicMuted || musicVolume <= 0;
   const effectiveMusicVolume = addedSoundMuted ? 0 : musicVolume;
   const effectiveMusicVolumeRef = useRef(effectiveMusicVolume);
@@ -1227,7 +1243,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // pill pauses it and opens the picker; closing the picker resumes the chosen song.
   const musicLive = Boolean(music) && (
     (soundOpen ? pickerPlaying : (step === 'edit' || postPreview) && !captionsOpen && !voiceOpen &&
-      (clip?.type === 'video' ? playing : true)));
+      !timelineSoundOpen && !timelineClipOpen && (clip?.type === 'video' ? playing : true)));
   const musicLiveRef = useRef(musicLive);
   musicLiveRef.current = musicLive;
   // One in-memory draft that every editor tool reads and writes.
@@ -1362,7 +1378,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const textMediaTop = 56 + insetTop;
   const textPhotoBoxHeight = Math.max(1, textScreenHeight - textMediaReserve);
   const textStageHeight = Math.max(160, textScreenHeight - textMediaTop - textMediaReserve);
-  const photoBottomAllowance = step === 'post' || textEditing ? 0 : storyFooterHeight || 150;
+  const photoBottomAllowance = step === 'post' || textEditing || templatesOpen ? 0 : storyFooterHeight || 150;
   const filterPickerVisible = panel === 'filters' && step === 'edit' && !drawing && keyboardHeight === 0;
   const { cardWidth: filterCardWidth, bottomPadding: filterBottomPadding, stageHeight: filterStageHeight } =
     filterPickerLayout(screenWidth, screenHeight, insetTop, insetBottom);
@@ -1442,15 +1458,21 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, [musicDetent, musicDetents, musicHeight, soundOpen, soundView]);
   const sourceAspect = clip?.width && clip?.height ? clip.width / clip.height : null;
   const landscapeVideo = sourceAspect !== null && sourceAspect > 1;
-  const isLandscapeVideo = landscapeVideo && !textEditing;
+  const useSourceLandscapeFrame = landscapeVideo && !textEditing &&
+    videoSize === DEFAULT_VIDEO_SIZE && !hasVideoSizePreference;
+  const originalPortrait = clip?.type === 'video' && isDefaultPortraitAspect(sourceAspect) &&
+    videoSize === DEFAULT_VIDEO_SIZE && rotationDeg === 0;
+  const fullPortraitStage = originalPortrait && step === 'edit' && !textEditing &&
+    !soundOpen && !filterPickerVisible && !videoTool && keyboardLift === 0;
+  const videoStageTop = fullPortraitStage ? 0 : 56 + insetTop;
   // The editor controls and dock hide under the music sheet.
   const railLayout = editorRailLayout(screenHeight - keyboardLift, insetTop, insetBottom, storyFooterHeight, clip?.type === 'video' ? 8 : undefined);
-  const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen;
-  const videoStageInset = storyFooterVisible || soundOpen ? storyFooterHeight : 0;
+  const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen && !templatesOpen;
+  const videoStageInset = !fullPortraitStage && (storyFooterVisible || soundOpen) ? storyFooterHeight : 0;
   const videoStageHeight = filterPickerVisible ? filterStageHeight : textEditing
     ? textStageHeight
-    : Math.max(1, screenHeight - (soundOpen ? 0 : keyboardLift) - (56 + insetTop) - videoStageInset);
-  const fittedVideoFrame = fitMediaFrame({ containerWidth: textEditing ? textScreenWidth : screenWidth, containerHeight: videoStageHeight, ratio: isLandscapeVideo && sourceAspect ? sourceAspect : videoRatioValue });
+    : Math.max(1, screenHeight - (soundOpen ? 0 : keyboardLift) - videoStageTop - videoStageInset);
+  const fittedVideoFrame = fitMediaFrame({ containerWidth: textEditing ? textScreenWidth : screenWidth, containerHeight: videoStageHeight, ratio: sourceAspect && (useSourceLandscapeFrame || originalPortrait) ? sourceAspect : videoRatioValue });
   const videoFrameWidth = fittedVideoFrame.width;
   const videoFrameHeight = fittedVideoFrame.height;
   const previewFrameWidth = videoFrameWidth;
@@ -1653,6 +1675,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     }
     return strongest;
   }, [clips, playhead, speed, transitionId]);
+  const autoCutZoom = clip?.type === 'video'
+    ? autoCutPunchStrength(autoCutPlan, clip.start * 1000, (playhead - timelineStartOf(clips, currentClip, speed)) * 1000)
+    : 0;
 
   // A photo slide shows its overlays for the whole slide; a video shows them at the playhead.
   const isVisible = useCallback(
@@ -1675,7 +1700,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       if (plan && plan.presetId !== 'original' && plan.segments.length > 0 && clip?.type === 'video') {
         const posMs = Math.round(position * 1000);
         const active = plan.segments.find((segment) => posMs >= segment.startMs && posMs < segment.endMs);
-        if (!active || posMs >= plan.maxDurationMs) {
+        if (!active || posMs >= plan.segments[plan.segments.length - 1].endMs) {
           const next = active
             ? plan.segments[(plan.segments.indexOf(active) + 1) % plan.segments.length]
             : plan.segments[0];
@@ -1685,7 +1710,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               shouldPlay: playingRef.current,
               rate: next.playbackRate,
             }).catch(() => {});
-            setPlayhead(Math.max(0, next.startMs / 1000 / effectiveClipSpeed(state.clips[state.currentClip], state.speed)));
+            setPlayhead(timelineStartOf(state.clips, state.currentClip, state.speed) + Math.max(0, next.startMs / 1000 - trimStart) / effectiveClipSpeed(state.clips[state.currentClip], state.speed));
             return;
           }
         }
@@ -1695,7 +1720,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           return;
         }
       }
-      if (status.didJustFinish || (status.isPlaying && position >= trimEnd - 0.05)) {
+      const endsBeforeSource = !status.durationMillis || trimEnd * 1000 < status.durationMillis - 50;
+      if (playingRef.current && (status.didJustFinish || (endsBeforeSource && status.isPlaying && position >= trimEnd - 0.05))) {
         if (mixedPost) {
           setPlaying(true);
           setPlaybackCycle((value) => value + 1);
@@ -1726,9 +1752,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         void videoRef.current?.setStatusAsync({ positionMillis: trimStart * 1000, shouldPlay: true }).catch(() => {});
         return;
       }
-      // A newly mounted carousel video first reports a paused/loading status.
-      // Keep the user's play intent while it starts or while slides change.
-      if (!mixedPost) setPlaying(status.isPlaying);
+      // Loading, buffering and loop seeks can report isPlaying=false without a pause request.
       const base = timelineStartOf(state.clips, state.currentClip, state.speed);
       setPlayhead(base + Math.max(0, position - trimStart) / effectiveClipSpeed(state.clips[state.currentClip], state.speed));
     },
@@ -2056,6 +2080,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   const onAddText = useCallback(() => {
     if (!editorFontsReady) return;
+    setTextSheetVisible(true);
     animateCanvasLayout();
     setTextPanel('font');
     setPanel(null);
@@ -2075,6 +2100,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   const startTextEdit = useCallback((item: TextOverlay) => {
     if (!editorFontsReady) return;
+    setTextSheetVisible(true);
     animateCanvasLayout();
     setTextPanel('font');
     setPanel(null);
@@ -2300,7 +2326,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const autoCut = Boolean(plan && plan.presetId !== 'original' && plan.segments.length > 0 && activeClip?.type === 'video');
       const exportClips = autoCut && plan && activeClip
         ? state.clips.map((item) => item.id === activeClip.id
-          ? { ...item, start: 0, end: Math.max(0.05, Math.min(item.sourceDuration, plan.maxDurationMs / 1000)) }
+          ? { ...item, start: Math.max(0, plan.segments[0].startMs / 1000), end: Math.min(item.sourceDuration, plan.segments[plan.segments.length - 1].endMs / 1000), initialSpeed: 1 }
           : item)
         : state.clips;
       const presetRate = autoCut && plan ? plan.segments[0]?.playbackRate ?? 1 : 1;
@@ -4185,16 +4211,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     }
   };
 
+  const savePreviewHandoff = (resume: boolean) => {
+    const state = useEditorStore.getState();
+    resumePositionRef.current = sourceAtTimeline(state.clips, state.playhead, state.speed).source;
+    resumeWasPlayingRef.current = resume;
+  };
+
   const requestClose = () => {
     if (timelineAdjustOpen) { setTimelineAdjustOpen(false); setAdjustmentPreview(null); return; }
     if (timelineClipOpen) { setTimelineClipOpen(false); return; }
     if (timelineSoundOpen) { setTimelineSoundOpen(false); return; }
     if (voiceOpen) { void cancelVoice(); return; }
     if (multiTrackOpen) {
-      pauseVideo();
-      const state = useEditorStore.getState();
-      resumePositionRef.current = sourceAtTimeline(state.clips, state.playhead, state.speed).source;
-      resumeWasPlayingRef.current = false;
+      savePreviewHandoff(playing);
       setMultiTrackOpen(false);
       return;
     }
@@ -4294,7 +4323,17 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const openPanel = (name: Panel) => {
     const wasOpen = panel === name;
     closeCanvasSheet();
-    if (!wasOpen) setPanel(name);
+    if (wasOpen) return;
+    setPanel(name);
+    if (name === 'effects' && clip?.type === 'video') {
+      setPlaying(true);
+      if (multiTrackOpen) {
+        // The timeline player is unmounting. Resume at its saved position on load.
+        resumeWasPlayingRef.current = true;
+      } else if (!playing) {
+        void videoRef.current?.playAsync().catch(() => {});
+      }
+    }
   };
 
   const applyTemplate = (choice: TemplatePreset | null) => {
@@ -4302,7 +4341,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     const baseline = templateBaseline.current ?? {
       clips: state.clips, texts: state.texts, stickers: state.stickers, speed: state.speed,
       transition: transitionId, filters: slideFilters, ratios: photoRatios, transforms: photoTransforms,
-      videoSize, videoTransform, music,
+      videoSize, videoTransform, music, effectId, autoCutPlan: state.autoCutPlan,
     };
     if (!choice && !templateBaseline.current) return;
     templateBaseline.current = choice ? baseline : null;
@@ -4311,6 +4350,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     const structure = choice?.photoLook ? null : choice?.structure;
     const fitted = structure ? fitTemplateClips(baseClips, structure) : baseClips;
     const rate = structure?.speed ?? baseline.speed;
+    const cutClip = fitted.length === 1 && fitted[0].type === 'video' ? fitted[0] : null;
+    const templateCut = choice && cutClip
+      ? buildTemplateAutoCutPlan(cutClip.start * 1000, cutClip.end * 1000, effectiveClipSpeed(cutClip, rate))
+      : null;
     const length = timelineDuration(fitted, rate);
     const filters = { ...baseline.filters };
     const ratios = { ...baseline.ratios };
@@ -4333,13 +4376,17 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       kind: 'Emoji', label: 'Template sticker',
     })) : [];
     useEditorStore.setState({
-      clips: fitted, speed: rate,
+      clips: fitted, speed: rate, autoCutPlan: choice && cutClip ? templateCut : baseline.autoCutPlan,
       texts: [...layoutTexts, ...baseline.texts.slice(layoutTexts.length)],
       stickers: [...layoutStickers, ...baseline.stickers.slice(layoutStickers.length)],
     });
     state.setCurrentClip(state.currentClip);
+    if (templateCut) {
+      void videoRef.current?.setStatusAsync({ positionMillis: templateCut.segments[0].startMs, shouldPlay: playingRef.current }).catch(() => {});
+    }
     setSelection(null);
     setTransitionId(structure?.transition ?? baseline.transition);
+    setEffectId(choice?.effectId ?? baseline.effectId);
     setSlideFilters(filters);
     setPhotoRatios(ratios);
     setPhotoTransforms(transforms);
@@ -4397,7 +4444,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, [appActive, clips, texts, stickers, slideFilters, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms, autoCutPlan, rotationDeg, duckingEnabled, coverTimeMs, soundCues, adjustments, voiceUri, voiceDurationSec, voiceVolume, keepOriginalSound]);
 
   useTimelineAudioPreview({
-    enabled: multiTrackOpen && !timelineSoundOpen && appActive && playing && mediaReady,
+    enabled: multiTrackOpen && !timelineSoundOpen && !timelineClipOpen && appActive && playing && mediaReady,
     cycle: playbackCycle, playhead, durationMs: Math.round(totalSeconds * 1000), cues: soundCues,
     voiceUri, voiceDurationMs: Math.round(voiceDurationSec * 1000), voiceVolume,
   });
@@ -4439,8 +4486,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (!returnFromMultiTool.current || !appActive || multiTrackOpen || step !== 'edit' || soundOpen || videoTool ||
       panel || autoCutOpen || captionsOpen || voiceOpen || textEditing || galleryOpen) return;
     returnFromMultiTool.current = false;
+    const state = useEditorStore.getState();
+    resumePositionRef.current = sourceAtTimeline(state.clips, state.playhead, state.speed).source;
+    resumeWasPlayingRef.current = playing;
     setMultiTrackOpen(true);
-  }, [appActive, multiTrackOpen, step, soundOpen, videoTool, panel, autoCutOpen, captionsOpen, voiceOpen, textEditing, galleryOpen]);
+  }, [appActive, multiTrackOpen, step, soundOpen, videoTool, panel, autoCutOpen, captionsOpen, voiceOpen, textEditing, galleryOpen, playing]);
 
   if (!picked.length || !clip) {
   return (
@@ -4455,16 +4505,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   const matchingTemplates = audioTemplates?.audioId === music?.id
     ? audioTemplates?.list.filter((item) => item.structure.slots[0]?.kind === clip.type) ?? [] : [];
-  const starterPresets: { id: string; name: string; speed?: number; transition?: string; filter?: FilterName }[] = [
-    ...(clip.type === 'video' ? [{ id: 'slow', name: 'Slow Motion', speed: 0.5 }] : []),
-    ...(clip.type === 'video' && clips.length > 1 ? [{ id: 'flash', name: 'Flash Transition', transition: 'flash' }] : []),
-    { id: 'vintage', name: 'Vintage Film', filter: 'Los Angeles' },
+  const starterPresets: { id: string; name: string; speed?: number; transition?: string; filter?: FilterName; effectId: string }[] = [
+    ...(clip.type === 'video' ? [{ id: 'slow', name: 'Slow Motion', speed: 0.5, effectId: 'dreamy' }] : []),
+    ...(clip.type === 'video' && clips.length > 1 ? [{ id: 'flash', name: 'Flash Transition', transition: 'flash', effectId: 'sparkle' }] : []),
+    { id: 'vintage', name: 'Vintage Film', filter: 'Los Angeles', effectId: 'vintage' },
     ...(clip.type === 'photo' ? [
-      { id: 'warm-fade', name: 'Warm Fade', filter: 'Cafuné' },
-      { id: 'neon-pop', name: 'Neon Pop', filter: 'Borogodó' },
-      { id: 'cyber-dusk', name: 'Cyber Dusk', filter: 'Saudade' },
-      { id: 'cool-blue', name: 'Cool Blue', filter: 'Oslo' },
-    ] satisfies { id: string; name: string; filter: FilterName }[] : []),
+      { id: 'warm-fade', name: 'Warm Fade', filter: 'Cafuné', effectId: 'sunset' },
+      { id: 'neon-pop', name: 'Neon Pop', filter: 'Borogodó', effectId: 'neon' },
+      { id: 'cyber-dusk', name: 'Cyber Dusk', filter: 'Saudade', effectId: 'dreamy' },
+      { id: 'cool-blue', name: 'Cool Blue', filter: 'Oslo', effectId: 'blur' },
+    ] satisfies { id: string; name: string; filter: FilterName; effectId: string }[] : []),
   ];
   const starters: TemplatePreset[] = starterPresets.flatMap((item) => {
     const structure = parseReusableEditorTemplate({
@@ -4473,7 +4523,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         kind: entry.type, filter: item.filter, intensity: 80,
       })),
     });
-    return structure ? [{ id: item.id, name: item.name, artwork_url: null, structure, photoLook: clip.type === 'photo' }] : [];
+    return structure ? [{ id: item.id, name: item.name, artwork_url: null, structure, effectId: item.effectId, photoLook: clip.type === 'photo' }] : [];
   });
   const templateChoices = matchingTemplates.length && clip.type !== 'photo' ? matchingTemplates : [
     ...starters.filter((item) => !matchingTemplates.some((shared) => shared.id === item.id)), ...matchingTemplates,
@@ -4554,9 +4604,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   };
 
   if (multiTrackOpen && clip.type === 'video') {
-    const leaveMultiTrack = () => {
-      pauseVideo();
-      resumePositionRef.current = sourceAtTimeline(useEditorStore.getState().clips, useEditorStore.getState().playhead, useEditorStore.getState().speed).source;
+    const leaveMultiTrack = (resume = playing) => {
+      savePreviewHandoff(resume);
       setMultiTrackOpen(false);
     };
     const openTimelineMusic = () => {
@@ -4566,7 +4615,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       showSoundPicker();
     };
     const openClipTools = () => {
-      pauseVideo();
       setClipToolError(null);
       setTimelineClipOpen(true);
     };
@@ -4611,7 +4659,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     const openClassicClipTool = (tool: VideoTool) => {
       setTimelineClipOpen(false);
       returnFromMultiTool.current = true;
-      leaveMultiTrack();
+      leaveMultiTrack(playing && tool !== 'trim' && tool !== 'split');
       openVideoTool(tool);
     };
     const closeAdjust = () => { setAdjustmentPreview(null); setTimelineAdjustOpen(false); };
@@ -4623,13 +4671,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       canUndo={editHistory.canUndo} canRedo={editHistory.canRedo} onUndo={editHistory.undo} onRedo={editHistory.redo}
       onSeek={seekTimeline} onPlay={togglePlay}
       onMute={() => setVideoVolume((value) => { if (value > 0) { lastOriginalVolume.current = value; return 0; } return lastOriginalVolume.current; })}
-      onBack={leaveMultiTrack} onNext={() => { leaveMultiTrack(); goNext(); }}
+      onBack={() => leaveMultiTrack()} onNext={() => { leaveMultiTrack(false); goNext(); }}
       onAdd={() => { returnToMultiTrack.current = true; leaveMultiTrack(); setGalleryOpen(true); }}
       onAudio={() => { returnFromMultiTool.current = true; leaveMultiTrack(); showSoundPicker(); if (music) setSoundView('trim'); }}
       onTool={(tool) => {
-        if (tool === 'sound') { pauseVideo(); setTimelineSoundOpen(true); return; }
+        if (tool === 'sound') { setTimelineSoundOpen(true); return; }
         if (tool === 'edit') { openClipTools(); return; }
-        if (tool === 'adjust') { pauseVideo(); setTimelineAdjustOpen(true); return; }
+        if (tool === 'adjust') { setTimelineAdjustOpen(true); return; }
         returnFromMultiTool.current = true;
         leaveMultiTrack();
         if (tool === 'text') onAddText();
@@ -4643,7 +4691,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
             { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale },
           ] }, previewLook]}
-          resizeMode={ResizeMode.COVER} shouldPlay={playing && !timelineSoundOpen && !timelineAdjustOpen && !timelineClipOpen} rate={activeClipSpeed}
+          resizeMode={ResizeMode.COVER} shouldPlay={playing && !timelineSoundOpen && !timelineClipOpen} rate={activeClipSpeed}
           volume={voiceUri && !keepOriginalSound ? 0 : duckedOriginalLevel}
           onLoad={() => {
             markMedia(mediaKey, true);
@@ -4655,7 +4703,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             if (at !== null && appActiveRef.current) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(at * 1000), shouldPlay: resume }).catch(() => {});
           }}
           onError={() => markMedia(mediaKey, false)}
-          onPlaybackStatusUpdate={timelineSoundOpen || timelineAdjustOpen || timelineClipOpen ? undefined : onPlaybackStatus} /> : null}
+          onPlaybackStatusUpdate={timelineSoundOpen || timelineClipOpen ? undefined : onPlaybackStatus} /> : null}
         <VideoSharpenFilter id={sharpenFilterId} strength={sharpen} />
         <VideoVignette strength={vignette} />
         {overlayLayers(frameWidth, frameHeight)}
@@ -4684,7 +4732,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         openVoiceover={() => {
           setTimelineSoundOpen(false);
           returnFromMultiTool.current = true;
-          leaveMultiTrack();
+          leaveMultiTrack(false);
           openVoiceover();
         }}
         hasVoiceover={Boolean(voiceUri)} canExport={isAudioMixerAvailable()}
@@ -4702,22 +4750,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   return (
     <View style={styles.screen}>
-    <View style={[styles.root, keyboardLift > 0 && !textEditing && !soundOpen && { marginBottom: keyboardLift }, textEditing && styles.textEditingClear]}>
+    <View style={[styles.root, keyboardLift > 0 && !textEditing && !soundOpen && { marginBottom: keyboardLift }, textEditing && textSheetVisible && styles.textEditingClear]}>
       {/* The video preview: a solid stage holds a framed, cropped video and the overlays at the chosen size. */}
       {clip.type === 'video' ? (
         <View
           style={[
             styles.videoStage,
             textEditing
-              ? { top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center', backgroundColor: 'transparent' }
+              ? { top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center', backgroundColor: textSheetVisible ? 'transparent' : chrome.canvas }
               : filterPickerVisible ? { top: 56 + insetTop, bottom: undefined, height: filterStageHeight }
-              : { top: 56 + insetTop, bottom: videoStageInset },
+              : { top: videoStageTop, bottom: videoStageInset },
           ]}
           pointerEvents="box-none">
           <View style={[
             styles.videoFrame,
-            { width: previewFrameWidth, height: previewFrameHeight, borderRadius: isLandscapeVideo && !textEditing ? 16 : 0 },
-            textEditing && styles.textEditingClear,
+            { width: previewFrameWidth, height: previewFrameHeight, borderRadius: useSourceLandscapeFrame ? 16 : 0 },
+            textEditing && textSheetVisible && styles.textEditingClear,
           ]}>
             <GestureDetector gesture={videoZoomGesture}>
               <Pressable
@@ -4729,7 +4777,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 style={[
                   StyleSheet.absoluteFill,
                   previewLook,
-                  transitionId === 'zoom' && transitionAlpha > 0 ? { transform: [{ scale: 1 + 0.12 * transitionAlpha }] } : null,
+                  (autoCutZoom > 0 || (transitionId === 'zoom' && transitionAlpha > 0))
+                    ? { transform: [{ scale: 1 + 0.12 * Math.max(autoCutZoom, transitionId === 'zoom' ? transitionAlpha : 0) }] } : null,
                 ]}>
                 {appActive ? (
                   <Video
@@ -4746,7 +4795,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                         ],
                       },
                     ]}
-                    resizeMode={ResizeMode.COVER}
+                    videoStyle={Platform.OS === 'web' ? styles.webVideoFill : undefined}
+                    resizeMode={originalPortrait ? ResizeMode.CONTAIN : ResizeMode.COVER}
                     shouldPlay={playing && (step === 'edit' || postPreview)}
                     rate={activeClipSpeed}
                     volume={soundOpen ? 0 : duckedOriginalLevel}
@@ -4867,7 +4917,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           style={[
             styles.photoStage,
             filterPickerVisible && { flex: 0, height: filterStageHeight },
-            textEditing && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight, backgroundColor: 'transparent' },
+            textEditing && { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight, backgroundColor: textSheetVisible ? 'transparent' : chrome.canvas },
           ]}
           pointerEvents="box-none">
           <ScrollView
@@ -4891,7 +4941,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               const transform = photoTransforms[item.id] ?? DEFAULT_PHOTO_TRANSFORM;
               const pageFrame = active ? (
                 <View
-                  style={[styles.photoFrame, { width: frame.width, height: frame.height }, textEditing && styles.textEditingClear]}
+                  style={[styles.photoFrame, { width: frame.width, height: frame.height }, textEditing && textSheetVisible && styles.textEditingClear]}
                   onTouchStart={(event) => {
                     if (event.nativeEvent.touches.length >= 2) setPhotoPinching(true);
                   }}
@@ -4946,7 +4996,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   ) : null}
                 </View>
               ) : (
-                <View style={[styles.photoFrame, { width: frame.width, height: frame.height }, textEditing && styles.textEditingClear]}>
+                <View style={[styles.photoFrame, { width: frame.width, height: frame.height }, textEditing && textSheetVisible && styles.textEditingClear]}>
                   {span ? (
                     <StaticFrame
                       uri={item.uri}
@@ -5001,12 +5051,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <>
               <EditorIcon rail railTitle="Share" label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setError(null); setNotice(null); setShareOpen(true); }} />
               <EditorIcon rail railTitle={t.editor.rotate.label} label={t.editor.rotate.label} icon="refresh-outline" disabled={templatesOpen || busy} onPress={rotateVideo} />
-              <EditorIcon rail railTitle="Crop" label="Crop" icon="crop-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setVideoSizeOpen(true); }} />
-              <EditorIcon rail label="Edit clips" railTitle="Edit" icon="cut-outline" selected={videoTool === 'trim'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); pauseVideo(); resumePositionRef.current = sourceAtTimeline(clips, playhead, speed).source; resumeWasPlayingRef.current = false; setMultiTrackOpen(true); }} />
+              <EditorIcon rail railTitle="Crop" label="Crop" icon="crop-outline" selected={videoSizeOpen} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); if (!videoSizeOpen) setVideoSizeOpen(true); }} />
+              <EditorIcon rail label="Edit clips" railTitle="Edit" icon="cut-outline" selected={videoTool === 'trim'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); savePreviewHandoff(playing); setMultiTrackOpen(true); }} />
               <EditorIcon rail railTitle="Text" label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail railTitle="Stickers" label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setDrawerTab('stickers'); setReplaceStickerId(null); setPanel('stickers'); }} />
-              <EditorIcon rail railTitle="Filters" label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
-              <EditorIcon rail railTitle="Effects" label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
+              <EditorIcon rail railTitle="Filters" label="Filters" artwork="filters" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
+              <EditorIcon rail railTitle="Effects" label="Effects" artwork="effects" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
               <EditorIcon rail railTitle="Templates" label="Templates" icon="albums-outline" selected={templatesOpen} disabled={busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
               <EditorIcon rail railTitle="Voiceover" label="Voiceover" icon="mic-outline" selected={voiceOpen} disabled={templatesOpen || busy} onPress={openVoiceover} />
               <EditorIcon rail railTitle="Captions" label="Captions" glyph="CC" selected={captionsOpen} disabled={templatesOpen || busy} onPress={openCaptions} />
@@ -5017,8 +5067,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               <EditorIcon rail label="Templates" icon="albums-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
               <EditorIcon rail label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { setReplaceStickerId(null); openPanel('stickers'); }} />
-              <EditorIcon rail label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
-              <EditorIcon rail label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
+              <EditorIcon rail label="Filters" artwork="filters" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
+              <EditorIcon rail label="Effects" artwork="effects" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
               <EditorIcon rail label="Crop" icon="crop-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setPhotoCropOpen(true); }} />
             </>
           )}
@@ -5057,7 +5107,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
       {sheetMode === 'templates' ? (
         <SwipeSheet inline variant="templates" styles={styles} topInset={56 + insetTop}
-          bottomInset={storyFooterVisible ? storyFooterHeight : 0}
+          bottomInset={insetBottom}
           closeLabel="Dismiss templates from canvas" onClose={closeTemplates}>
           <TemplateSelector presets={templateChoices} selectedId={template}
             asset={{ type: clip.type, uri: clip.uri, thumbnail: thumbnails[clip.uri] }}
@@ -5122,16 +5172,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </SwipeSheet>
       ) : null}
 
-      {/* Video Size sheet: the preview behind updates at once. */}
+      {/* Crop choices overlay the playing video and apply as soon as they are selected. */}
       {videoSizeOpen && step === 'edit' && !drawing ? (
-        <SwipeSheet inline styles={styles} bottomInset={storyFooterVisible ? storyFooterHeight : 0} onClose={() => setVideoSizeOpen(false)} closeLabel="Close video size">
-          <View style={styles.sheetHeader}>
-            <Text style={styles.sheetTitle}>Video Size</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Done with video size" onPress={() => setVideoSizeOpen(false)} style={styles.sheetDone}>
-              <Text style={styles.sheetDoneLabel}>Done</Text>
-            </Pressable>
-          </View>
-          <Text style={styles.sheetHint}>Pick the frame shape. Pinch to zoom, then drag to reposition the video. It is cropped, never stretched.</Text>
+        <View pointerEvents="box-none" style={[styles.cropOptions, {
+          bottom: Math.max(storyFooterVisible ? storyFooterHeight : insetBottom,
+            videoStageInset + (videoStageHeight - previewFrameHeight) / 2),
+        }]}>
           <View style={styles.sizeRow}>
             {VIDEO_SIZE_OPTIONS.map((option) => {
               const selected = videoSize === option.id;
@@ -5153,15 +5199,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               );
             })}
           </View>
-          <View style={styles.sheetFooterRow}>
-            <Text style={styles.sheetHint}>Pinch to zoom · drag to move</Text>
-            {videoTransform.scale !== 1 || videoTransform.x !== 0 || videoTransform.y !== 0 ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="Reset video position" onPress={() => setVideoTransform(DEFAULT_PHOTO_TRANSFORM)} style={styles.sheetLinkButton}>
-                <Text style={styles.sheetLink}>Reset position</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        </SwipeSheet>
+        </View>
       ) : null}
 
       {autoCutOpen && step === 'edit' && !drawing && clip.type === 'video' ? (
@@ -5668,13 +5706,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
       {/* Effects sheet: the reel effects; each tile previews live and None removes the effect. */}
       {panel === 'effects' && step === 'edit' && !drawing ? (
-        <View style={[styles.filtersSheet, { bottom: storyFooterVisible ? storyFooterHeight : 0 }]}>
-          <GlassBackdrop inline />
-          <View style={styles.filterHeader}>
+        <View pointerEvents="box-none" style={[styles.effectsSheet, { bottom: storyFooterVisible ? storyFooterHeight : 0 }]}>
+          <View pointerEvents="none" style={styles.filterHeader}>
             <Text style={styles.sheetTitle}>Effects</Text>
-            <Pressable accessibilityRole="button" onPress={() => setPanel(null)} style={styles.sheetDone}>
-              <Text style={styles.sheetDoneLabel}>Done</Text>
-            </Pressable>
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
             {REEL_EFFECTS.map((item) => {
@@ -5684,16 +5718,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 <Pressable
                   key={item.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`Effect ${item.name}`}
+                  accessibilityLabel={`Effect ${item.id === 'normal' ? 'None' : item.name}`}
                   accessibilityState={{ selected }}
                   onPress={() => setEffectId(item.id)}
                   disabled={busy}
                   style={styles.filterTile}>
-                  <View style={[styles.filterThumb, { backgroundColor: preview.color }, selected && styles.filterThumbSelected]}>
-                    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: item.kind === 'glow' ? 0.3 : 0.7 }]}>
-                      <EffectOverlay effect={item} rounded={0} />
-                    </View>
-                    <Ionicons name={preview.icon} size={27} color={SOLID_WHITE} style={styles.effectGlyph} />
+                  <View style={[styles.filterThumb, selected && styles.filterThumbSelected]}>
+                    {Platform.OS === 'web' ? (
+                      <Text style={[styles.effectGlyph, styles.effectWebGlyph, { color: preview.color }]}>{preview.webGlyph}</Text>
+                    ) : <Ionicons name={preview.icon} size={34} color={preview.color} style={styles.effectGlyph} />}
                   </View>
                   <Text style={styles.filterName}>{item.id === 'normal' ? 'None' : item.name}</Text>
                 </Pressable>
@@ -6129,6 +6162,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           }}
           onDone={closeTextStyles}
           onCancel={cancelTextEdit}
+          onSheetVisibilityChange={setTextSheetVisible}
           onDelete={() => deleteTextWhileEditing(selectedText.id)}
         />
       ) : null}
@@ -6145,7 +6179,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           expanded={clip.type === 'video' ? videoTool === 'trim' : trayExpanded} busy={busy}
           trayToggle={clip.type === 'photo' || videoTool === 'trim'}
           showTray={clip.type === 'photo' || videoTool === 'trim'}
-          disabled={!mediaReady} avatar={avatar} bottom={insetBottom} onLayout={setStoryFooterHeight}
+          disabled={!mediaReady} avatar={avatar} transparent={fullPortraitStage} bottom={insetBottom} onLayout={setStoryFooterHeight}
           collapseSheet={templatesOpen}
           onToggle={() => {
             if (templatesOpen) setTemplatesOpen(false);
@@ -6504,6 +6538,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     drawBar: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: SOLID_WHITE },
     drawBarFlow: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 16 + inset.bottom, gap: 10, backgroundColor: SOLID_WHITE },
     // Solid stage and framed video: the chosen size crops the video, never stretches it.
+    webVideoFill: { width: '100%', height: '100%' },
     videoStage: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000000' },
     videoFrame: {
       overflow: 'hidden',
@@ -6534,7 +6569,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: 'rgba(255,255,255,0.35)' },
     swatchSelected: { borderWidth: 3, borderColor: chrome.accentCyan },
     stickerSheetPosition: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 60, elevation: 60 },
-    filtersSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 12, overflow: 'hidden', backgroundColor: chrome.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+    effectsSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 12, backgroundColor: 'transparent' },
     tiktokFilterPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12, paddingTop: 10, backgroundColor: '#1C1C1E', borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: 'hidden', zIndex: 50, elevation: 50 },
     tiktokFilterTabScroll: { flexGrow: 0, height: 44 },
     tiktokFilterRowScroll: { flexGrow: 0 },
@@ -6560,8 +6595,9 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     fisheyeThumb: { position: 'absolute', left: 0, top: 0, width: 64, height: 64 },
     filterHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     effectGlyph: { textShadowColor: SOLID_BLACK, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+    effectWebGlyph: { fontSize: 34, fontWeight: '900', textAlign: 'center' },
     filterTile: { width: TOUCH * 1.5, alignItems: 'center', gap: 8, paddingVertical: 4 },
-    filterThumb: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, overflow: 'hidden', backgroundColor: '#263247', borderWidth: 3, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    filterThumb: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, overflow: 'hidden', backgroundColor: chrome.control, borderWidth: 3, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     filterThumbSelected: { borderColor: '#428BFF', borderWidth: 4, transform: [{ scale: 1.06 }] },
     filterName: { ...GLASS_LABEL, ...GLASS_LABEL, fontSize: 13 },
     // Transparent layout wrapper only. Elevation stays on the bottom sheet so a
@@ -6655,16 +6691,14 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     sheetReadoutRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 14 },
     sheetReadout: { ...GLASS_LABEL, fontSize: 14, },
     sheetButtonRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
-    sheetFooterRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-    sheetLinkButton: { minHeight: 36, justifyContent: 'center' },
-    sheetLink: { ...GLASS_LABEL, fontSize: 13, textDecorationLine: 'underline' },
-    sizeRow: { flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
-    sizeOption: { flex: 1, minHeight: 88, paddingVertical: 10, borderRadius: 16, borderWidth: 2, borderColor: SOLID_WHITE, backgroundColor: '#263247', alignItems: 'center', justifyContent: 'center', gap: 8 },
-    sizeOptionSelected: { backgroundColor: '#152847', borderColor: '#428BFF', transform: [{ scale: 1.04 }] },
-    sizeOutline: { borderWidth: 2, borderColor: SOLID_WHITE, borderRadius: 4 },
-    sizeOutlineSelected: { borderColor: SOLID_WHITE },
-    sizeOptionLabel: { ...GLASS_LABEL, fontSize: 13, },
-    sizeOptionLabelSelected: { color: SOLID_WHITE },
+    cropOptions: { position: 'absolute', left: 0, right: 0, paddingHorizontal: 12, paddingBottom: 8, backgroundColor: 'transparent' },
+    sizeRow: { flexDirection: 'row', gap: 6, justifyContent: 'space-between' },
+    sizeOption: { flex: 1, minHeight: TOUCH, paddingVertical: 8, alignItems: 'center', justifyContent: 'center', gap: 6 },
+    sizeOptionSelected: { transform: [{ scale: 1.04 }] },
+    sizeOutline: { borderWidth: 2, borderColor: SOLID_WHITE, borderRadius: 4, shadowColor: SOLID_BLACK, shadowOpacity: 0.8, shadowRadius: 2, shadowOffset: { width: 0, height: 1 } },
+    sizeOutlineSelected: { borderColor: colors.accent, borderWidth: 3 },
+    sizeOptionLabel: { ...GLASS_LABEL, fontSize: 13 },
+    sizeOptionLabelSelected: { textDecorationLine: 'underline' },
     trimTrackWrap: { paddingHorizontal: 18, paddingVertical: 4 },
     trimTrack: { height: 44, borderRadius: 10, backgroundColor: CHIP_GREY, justifyContent: 'center', position: 'relative' },
     trimRange: { position: 'absolute', top: 0, bottom: 0, borderRadius: 8, backgroundColor: SOLID_BLACK },

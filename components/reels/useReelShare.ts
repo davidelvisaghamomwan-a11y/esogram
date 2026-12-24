@@ -8,6 +8,7 @@
  *   - Copy link, WhatsApp, Threads, Add to your story (a reel reshare),
  *     Add to Close Friends story, the system share sheet.
  */
+import { sendRankingSignal } from '@/lib/rankingApi';
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
 import { useState } from 'react';
@@ -38,6 +39,7 @@ export function useReelShare(reel: Reel | undefined) {
   const copy = async () => {
     if (!link) return;
     await Clipboard.setStringAsync(link);
+    sendRankingSignal({ postId: reel?.id, signal: 'copy_link' });
     flash('Link copied');
   };
 
@@ -67,7 +69,8 @@ export function useReelShare(reel: Reel | undefined) {
 
   const systemShare = async () => {
     try {
-      await Share.share({ message });
+      const result = await Share.share({ message });
+      if (result.action === Share.sharedAction) sendRankingSignal({ postId: reel?.id, signal: 'share' });
     } catch {
       flash('Could not open the share sheet.');
     }

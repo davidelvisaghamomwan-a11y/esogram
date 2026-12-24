@@ -35,9 +35,10 @@ import { previewOf } from '@/lib/dm/format';
 import { notifyRequest } from '@/lib/dm/notifications';
 import { MAX_PINNED, muteLength, type MuteDuration } from '@/data/mockOrganize';
 import { useProfileStore } from '@/store/profileStore';
-import { fetchThreadMessages, fetchThreadTyping, fetchThreads, markThreadRead, postThreadMessage, postThreadMedia } from '@/lib/dmApi';
+import { fetchThreadMessages, fetchThreadTyping, fetchThreads, markThreadRead, openThread, postThreadMessage, postThreadMedia } from '@/lib/dmApi';
 import { uploadMessageFile } from '@/lib/uploads';
 import { isApiConfigured } from '@/lib/config';
+import { generatePostLink, generateReelLink } from '@/utils/deepLink';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 async function publishVoice(message: DmMessage) {
@@ -493,6 +494,26 @@ export const useDmStore = create<DmState>()((set, get) => ({
             settle('sent', { id: saved.id, text: saved.body ?? message.text, media: saved.media_url ?? uploaded.url, createdAt: saved.created_at });
           })
           .catch(() => settle('failed'));
+      }
+    } else if ((message.kind === 'post' && message.postId) || (message.kind === 'reel' && message.reelId)) {
+      const kind = message.kind;
+      const sharedId = kind === 'post' ? message.postId : message.reelId;
+      if (sharedId) {
+        const link = kind === 'post' ? generatePostLink(sharedId) : generateReelLink(sharedId);
+        // A local rich card remains a card; other devices receive its link.
+        const owner = auth?.currentUser?.uid;
+        const profile = useProfileStore.getState();
+        const peer = thread.kind === 'direct' ? thread.members.find((member) => member !== profile.me) : undefined;
+        const peerId = peer ? profile.users[peer]?.id : undefined;
+        const localThread = threadId.startsWith('dm-');
+        void (async () => {
+          const target = localThread && peerId ? await openThread(peerId) : localThread ? null : threadId;
+          if (!target || auth?.currentUser?.uid !== owner || useProfileStore.getState().me !== profile.me) return false;
+          return postThreadMessage(target, link, { id: sharedId, kind, messageId: id });
+        })().then((saved) => {
+          settle(saved ? 'sent' : 'failed');
+          if (saved && localThread) void get().syncThreads();
+        });
       }
     } else if (message.kind === 'text' && message.text) {
       // A message is not delivered until the Worker confirms its D1 write.

@@ -927,7 +927,7 @@ const Home = () => {
       if (feedView === 'favorites') return favoriteAccounts.includes(author);
       return true;
     });
-    // Keep the server's newest-first order stable. Randomizing here made
+    // Keep the server's order stable. Reordering here made
     // posts jump around whenever likes, saves or other state changed.
     return shown;
   }, [
@@ -982,6 +982,11 @@ const Home = () => {
   // Keep normal posts in the server's order and insert character posts by date.
   // The same post may already have been returned by the normal feed.
   const feedItems = useMemo(() => {
+    // On For You, canonical posts (including character posts) already come
+    // ranked from the Worker. Do not splice in a chronological side feed.
+    if (feedView === 'forYou' && feedPosts.some((post) => post.source)) {
+      return feedPosts.map((post) => ({ id: post.id, type: 'post', post }));
+    }
     const eligible = aiPosts.filter((post) => {
       const author = aiAuthors[post.character_id]?.handle;
       if (!author || hiddenPostIds.includes(post.id) || pendingDeleteIds.includes(post.id)) return false;

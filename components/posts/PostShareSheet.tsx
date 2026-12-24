@@ -8,6 +8,7 @@
  *
  * Copy Link, Share to Story, WhatsApp and More sit along the bottom.
  */
+import { sendRankingSignal } from '@/lib/rankingApi';
 import * as Clipboard from 'expo-clipboard';
 import { useMemo } from 'react';
 import { Linking, Share } from 'react-native';
@@ -91,6 +92,7 @@ export function PostShareSheet({
   // The sheet shows its own "Link copied" line under the actions.
   const copyLink = async () => {
     await Clipboard.setStringAsync(link);
+    sendRankingSignal({ postId: post.id, signal: 'copy_link' });
   };
 
   const whatsapp = async () => {
@@ -107,7 +109,8 @@ export function PostShareSheet({
 
   const systemShare = async () => {
     try {
-      await Share.share({ message, url: link });
+      const result = await Share.share({ message, url: link });
+      if (result.action === Share.sharedAction) sendRankingSignal({ postId: post.id, signal: 'share' });
     } catch {
       // The system sheet was dismissed; nothing to do.
     }

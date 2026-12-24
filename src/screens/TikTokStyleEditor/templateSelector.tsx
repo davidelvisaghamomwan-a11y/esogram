@@ -3,16 +3,17 @@ import { useRef } from 'react';
 import { FlatList, Platform, StyleSheet, Text, View, type ImageStyle } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { editorTemplateTileWidth, TOUCH_TARGET } from '@/lib/layout';
-import { editorChromeColors as chrome } from '@/lib/theme';
+import { editorChromeColors as chrome, editorEffectColors } from '@/lib/theme';
 import type { EditorClip, FilterName } from '@/src/types/create';
 import { EditorSlidePreview } from './editorSheets';
 import type { EditorTemplateChoice } from './templateApi';
 
 export type EditorSheetMode = 'closed' | 'templates' | 'text' | 'stickers';
-export type TemplatePreset = EditorTemplateChoice & { photoLook?: boolean };
+export type TemplatePreset = EditorTemplateChoice & { photoLook?: boolean; effectId?: string };
 export type MediaAssetItem = Pick<EditorClip, 'type' | 'uri'> & { thumbnail?: string };
 
 type TemplateTile = { preset: TemplatePreset | null; key: string };
+const accents = [editorEffectColors.sunset, editorEffectColors.glow, editorEffectColors.neon, editorEffectColors.sparkle, editorEffectColors.blur];
 
 export function TemplateSelector({ presets, selectedId, asset, clipIndex, width, height, failed, busy, onSelect, onClose, renderLook }: {
   presets: TemplatePreset[];
@@ -62,7 +63,7 @@ export function TemplateSelector({ presets, selectedId, asset, clipIndex, width,
         keyExtractor={({ key }) => key}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 14, gap }}
-        renderItem={({ item: { preset } }) => {
+        renderItem={({ item: { preset }, index }) => {
           const active = (preset?.id ?? null) === selectedId;
           const name = preset?.name ?? 'None';
           const artwork = preset?.artwork_url;
@@ -81,6 +82,11 @@ export function TemplateSelector({ presets, selectedId, asset, clipIndex, width,
                       {look?.tint ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: look.tint }]} /> : null}
                     </View>
                   ) : <Ionicons name="ban-outline" size={29} color={chrome.muted} />}
+                  {preset ? <View pointerEvents="none" style={styles.badge}>
+                    {Platform.OS === 'web'
+                      ? <Text style={[styles.badgeGlyph, { color: accents[(index - 1) % accents.length] }]}>✦</Text>
+                      : <Ionicons name="sparkles" size={20} color={accents[(index - 1) % accents.length]} />}
+                  </View> : null}
                   {active && preset ? <View style={styles.check}>
                     <Ionicons name="checkmark" size={12} color={chrome.onLight} />
                   </View> : null}
@@ -109,6 +115,8 @@ const styles = StyleSheet.create({
   card: { flex: 1, borderRadius: 8, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: chrome.control },
   preview: { alignItems: 'center', justifyContent: 'center' },
   check: { position: 'absolute', right: 5, bottom: 5, width: 17, height: 17, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: chrome.text },
-  label: { color: chrome.muted, fontSize: 12, textAlign: 'center' },
-  activeLabel: { color: chrome.text, fontWeight: '600' },
+  badge: { position: 'absolute', top: 5, right: 5, width: 30, height: 30, borderRadius: 15, backgroundColor: chrome.canvas, alignItems: 'center', justifyContent: 'center' },
+  badgeGlyph: { fontSize: 20, fontWeight: '900' },
+  label: { color: chrome.text, fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  activeLabel: { color: chrome.text, fontWeight: '800' },
 });

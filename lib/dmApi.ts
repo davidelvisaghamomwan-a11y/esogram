@@ -100,11 +100,11 @@ export async function fetchThreadTyping(threadId: string): Promise<string[] | nu
 }
 
 /** Persists text-only messages in D1. */
-export async function postThreadMessage(threadId: string, body: string): Promise<boolean> {
+export async function postThreadMessage(threadId: string, body: string, shared?: { id: string; kind: 'post' | 'reel'; messageId: string }): Promise<boolean> {
   try {
     await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ body }),
+      body: JSON.stringify({ body, ...(shared ? { shared_post: { id: shared.id, kind: shared.kind }, client_message_id: shared.messageId } : {}) }),
     });
     return true;
   } catch {

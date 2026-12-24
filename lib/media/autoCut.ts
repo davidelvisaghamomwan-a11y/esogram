@@ -114,6 +114,30 @@ export function buildAutoCutPlan(
   return { presetId, maxDurationMs: targetMs, segments };
 }
 
+/** Build cuts inside a template's existing source range without changing its speed. */
+export function buildTemplateAutoCutPlan(startMs: number, endMs: number, playbackRate: number): AutoCutPlan | null {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || !Number.isFinite(playbackRate) || playbackRate <= 0) return null;
+  const start = Math.max(0, Math.round(startMs));
+  const duration = Math.round(endMs) - start;
+  if (duration <= 0) return null;
+  const plan = buildAutoCutPlan('fast_punch', duration, duration);
+  const segments = plan.segments.flatMap((segment) => {
+    const end = Math.min(duration, segment.endMs);
+    return end > segment.startMs ? [{ ...segment, startMs: start + segment.startMs, endMs: start + end, playbackRate }] : [];
+  });
+  return segments.length ? { ...plan, maxDurationMs: duration, segments } : null;
+}
+
+/** Preview the same 320ms punch-zoom window used by video export. */
+export function autoCutPunchStrength(plan: AutoCutPlan | null, clipStartMs: number, outputMs: number): number {
+  if (!plan || !Number.isFinite(outputMs)) return 0;
+  return plan.segments.slice(0, -1).reduce((strongest, segment) => {
+    if (segment.transition !== 'punch_zoom' || segment.playbackRate <= 0) return strongest;
+    const boundary = (segment.endMs - clipStartMs) / segment.playbackRate;
+    return Math.max(strongest, Math.max(0, 1 - Math.abs(outputMs - boundary) / 160));
+  }, 0);
+}
+
 /** The AutoCut segment that holds a source position, in milliseconds. */
 export function autoCutSegmentAt(plan: AutoCutPlan, positionMs: number): AutoCutSegment | null {
   if (!plan.segments.length) return null;

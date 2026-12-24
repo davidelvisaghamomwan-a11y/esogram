@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StyleSheet, View } from 'react-native';
 import { findReelEffect, type ReelEffect } from '@/lib/reelEffects';
+import { editorEffectColors } from '@/lib/theme';
 
 type Props = {
   effect: ReelEffect | { id: string; name: string } | null;
@@ -41,6 +42,12 @@ const GRAIN = Array.from({ length: 42 }, (_, index) => ({
 }));
 
 const STREAKS = [16, 30, 44, 58, 70, 84];
+const CONFETTI = Array.from({ length: 28 }, (_, index) => ({
+  top: `${(index * 53 + 19) % 97}%` as `${number}%`,
+  left: `${(index * index * 19 + index * 31 + 11) % 97}%` as `${number}%`,
+  color: editorEffectColors.confettiColors[index % editorEffectColors.confettiColors.length],
+  rotation: `${(index * 47) % 180}deg` as `${number}deg`,
+}));
 
 const EFFECT_REFERENCE_WIDTH = 360;
 
@@ -165,11 +172,29 @@ export default function EffectOverlay({ effect, rounded = 0, frameWidth = EFFECT
           <View style={[styles.filmBarBottom, { height: 22 * s }]} />
         </>
       ) : null}
+
+      {kind === 'sunset' ? (
+        <LinearGradient colors={editorEffectColors.sunsetGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill} />
+      ) : null}
+
+      {kind === 'prism' ? (
+        <LinearGradient colors={editorEffectColors.prismGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+          locations={[0, 0.4, 0.6, 1]} style={StyleSheet.absoluteFill} />
+      ) : null}
+
+      {kind === 'confetti' ? CONFETTI.map((piece, index) => (
+        <View key={index} style={[styles.confetti, {
+          top: piece.top, left: piece.left, backgroundColor: piece.color,
+          width: 5 * s, height: 11 * s, transform: [{ rotate: piece.rotation }],
+        }]} />
+      )) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  confetti: { position: 'absolute', opacity: 0.85 },
   wrap: {
     overflow: 'hidden',
   },

@@ -273,23 +273,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const [feedMenu, setFeedMenu] = useState(false);
   const listRef = useRef<FlatList<FeedPage>>(null);
   const [progress, setProgress] = useState(0);
-  // Private ranking watch tracker: flush one signal when the reel leaves screen.
-  const watchRef = useRef<{ reel: Reel; startedAt: number; progress: number; rewatched: boolean } | null>(null);
-  const progressSampleRef = useRef(0);
-  const flushWatchRef = useRef<(() => void) | null>(null);
-  flushWatchRef.current = () => {
-    const watch = watchRef.current;
-    if (!watch) return;
-    watchRef.current = null;
-    const seconds = (Date.now() - watch.startedAt) / 1000;
-    const percent = Math.max(0, Math.min(2, watch.progress));
-    if (percent < 0.25) {
-      sendRankingSignal({ postId: watch.reel.id, creatorId: watch.reel.authorId, signal: 'skip', seconds, percent });
-    } else {
-      sendRankingSignal({ postId: watch.reel.id, creatorId: watch.reel.authorId, signal: 'watch', seconds, percent, rewatched: watch.rewatched });
-    }
-  };
-  useEffect(() => () => flushWatchRef.current?.(), []);
   // Id of the reel that has really started. Prefetch waits for it, so downloads
   // do not compete with the first video the user is waiting to see.
   const [startedId, setStartedId] = useState<string | null>(null);
@@ -524,18 +507,17 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   }, [pages, initialReelId, initialSheet, setCurrentIndex]);
 
   useEffect(() => {
-    // Flush the previous reel's watch/skip signal before the next one starts.
-    flushWatchRef.current?.();
     setProgress(0);
-    progressSampleRef.current = 0;
     // A new page is on screen: the gift sheet belongs to the old reel.
     setGiftOpen(false);
     if (currentPage?.kind === 'reel') {
       markViewed(currentPage.reel.id);
-      watchRef.current = { reel: currentPage.reel, startedAt: Date.now(), progress: 0, rewatched: false };
-      if (!profileMode) sendRankingSignal({ postId: currentPage.reel.id, creatorId: currentPage.reel.authorId, signal: 'impression' });
     }
-  }, [currentPage, markViewed, profileMode]);
+  }, [currentPage, markViewed]);
+  const impressionId = focused && appActive && !profileMode ? currentReel?.id : undefined;
+  useEffect(() => {
+    if (impressionId) sendRankingSignal({ postId: impressionId, signal: 'impression' });
+  }, [impressionId]);
 
   useEffect(() => {
     if (list.length > 0 && currentIndex >= list.length) {
@@ -660,7 +642,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     if (!guardRestrictedAction('like')) return;
     if (!likedIds[reel.id]) {
       toggleLike(reel.id);
-      sendRankingSignal({ postId: reel.id, creatorId: reel.authorId, signal: 'like' });
     }
     haptic();
   };
@@ -757,7 +738,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   // The share sheet carries the public link and the DM list.
   const share = () => {
-    if (currentReel) sendRankingSignal({ postId: currentReel.id, creatorId: currentReel.authorId, signal: 'share' });
     setSheet('share');
   };
 
@@ -936,12 +916,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onProgress={
                   active
                     ? (value) => {
-                        const previous = progressSampleRef.current;
-                        if (watchRef.current && previous > 0.45 && value < previous - 0.3) {
-                          watchRef.current.rewatched = true;
-                        }
-                        progressSampleRef.current = value;
-                        if (watchRef.current) watchRef.current.progress = Math.max(watchRef.current.progress, value);
                         setProgress(value);
                         if (value >= 0.9) setCacheReadyId(item.id);
                       }
@@ -1003,7 +977,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onShare={share}
                 onSave={() => {
                   haptic();
-                  if (!savedIds.includes(item.id)) sendRankingSignal({ postId: item.id, creatorId: item.authorId, signal: 'save' });
                   toggleSave(item.id);
                 }}
                 onAudio={() => openAudio(item)}
@@ -1136,7 +1109,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
             onClose={() => setSheet(null)}
             onSave={() => {
               haptic();
-              if (!savedIds.includes(currentReel.id)) sendRankingSignal({ postId: currentReel.id, creatorId: currentReel.authorId, signal: 'save' });
               toggleSave(currentReel.id);
               setSheet(null);
             }}

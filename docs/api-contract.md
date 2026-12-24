@@ -2064,6 +2064,19 @@ Reels clients may request the first 640 KiB of `low_url` with a single byte rang
 ## Cold-start ranking and onboarding
 
 - `GET /api/ranking/onboarding` — authenticated. Returns `categories`, `selected`, coarse `locale` (`country`, `city`, `language`), onboarding status and follow `creators` ranked by chosen interest topics, country/city/language popularity and mutual follows. `?interests=fashion,dance,comedy` previews suggestions before saving. Location is country/city from the profile text or Cloudflare IP region; the API ignores exact GPS.
-- `POST /api/ranking/onboarding` — body `{ interests: string[], skipped?: boolean, country?, city?, language? }`. Requires at least 3 known categories unless `skipped: true`; returns `400 min_interests` otherwise. Stores the onboarding profile and seeds selected topics. Fresh accounts use the cold-start mix for 24 hours or until 50 ranking signals: Feed 40% interest trending, 30% country/language popular, 20% global viral quality, 10% new-topic discovery; first 10 Reels vary interests/location/trending, then reel 11+ adapts to the same-session signals. Explore shows interest tiles and country trending.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d8881239eb37458f8d30da25a56dd5c5bbc20bef4e68736e536fb3d7def7b49f -->
+
+- `POST /api/ranking/onboarding` — body `{ interests: string[], skipped?: boolean, country?, city?, language? }`. Requires at least 3 known categories unless `skipped: true`; returns `400 min_interests` otherwise. Stores the onboarding profile and seeds selected topics. Home For You and Reels use selected interests from the first request. Explore still uses its cold-start discovery mix.
+
+### Home For You and Reels
+
+Signed-in `GET /api/home?view=for_you` and `GET /api/reels` score eligible posts for that account and return them in descending score order. Home gives recency 4% of its base score; Reels gives it 3% and gives more weight to watch behavior. Existing audience and account visibility rules apply before scoring. Guests and other Home views keep their existing order.
+
+`POST /api/ranking/signal` accepts signed-in viewing and feedback events, including impressions, playback seconds and completion, skips, photo dwell, carousel swipes, link copies, profile taps, and interest feedback. The Worker records committed likes, saves, comments, and explicit Direct post or reel shares from their write routes. Direct ranking stores the sender and post, without message text or recipient. `POST /api/threads/:id/messages` accepts optional `shared_post: { id, kind }` when the text is the matching Esogram post or reel link. A share is counted only after the message is saved. Client viewing signals are best effort.
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 - `POST /api/ranking/locale` — body `{ language?, country?, city? }`. Updates the coarse locale for language boosts and local ranking. `PATCH /api/settings/language` also updates it.
 - `GET /api/ranking/interests`, `DELETE /api/ranking/interests/:topic`, `POST /api/ranking/reset` — manage or reset learned topics. Editing selected interests is `POST /api/ranking/onboarding` again; resetting suggested content keeps selected interests.

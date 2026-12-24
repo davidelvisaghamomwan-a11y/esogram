@@ -15,7 +15,10 @@ export type ReelEffectKind =
   | 'blur'
   | 'neon'
   | 'dreamy'
-  | 'film';
+  | 'film'
+  | 'sunset'
+  | 'confetti'
+  | 'prism';
 
 export type ReelEffectItem = {
   id: string;
@@ -37,6 +40,9 @@ export const REEL_EFFECTS: ReelEffectItem[] = [
   { id: 'neon', name: 'Neon', kind: 'neon' },
   { id: 'dreamy', name: 'Dreamy', kind: 'dreamy' },
   { id: 'film', name: 'Film', kind: 'film' },
+  { id: 'sunset', name: 'Sunset', kind: 'sunset' },
+  { id: 'confetti', name: 'Confetti', kind: 'confetti' },
+  { id: 'prism', name: 'Prism', kind: 'prism' },
 ];
 
 /** Effect lookup for the preview overlay. */

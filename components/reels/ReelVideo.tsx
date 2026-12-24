@@ -1,3 +1,4 @@
+import { useRankingWatch } from '@/lib/hooks/useRankingWatch';
 import { isWorkerVideo } from '@/lib/media/feedPlayback';
 import { loadSession } from '@/lib/session';
 /**
@@ -178,6 +179,7 @@ function ReelVideoPlayer({
   const speakerFade = useRef(new Animated.Value(0)).current;
   const speakerAnimation = useRef<Animated.CompositeAnimation | null>(null);
 
+  useRankingWatch(reel.id, player, playingActive && appActive);
   useEvent(player, 'playingChange', { isPlaying: player.playing });
   useEvent(player, 'statusChange', { status: player.status });
   const isPlaying = player.playing;

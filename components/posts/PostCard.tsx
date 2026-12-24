@@ -190,12 +190,14 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
 
   // Photo/carousel dwell: 2.5 seconds on screen is a private positive signal.
   useEffect(() => {
-    if (!isVisible || isVideo) return;
+    if (!isVisible || profileViewer.active) return;
+    sendRankingSignal({ postId: post.id, signal: 'impression' });
+    if (isVideo || post.sensitive) return;
     const timer = setTimeout(() => {
       sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'photo_dwell', value: 2.5 });
     }, 2500);
     return () => clearTimeout(timer);
-  }, [isVisible, isVideo, post.id, post.author.id]);
+  }, [isVisible, isVideo, post.id, post.author.id, post.sensitive, profileViewer.active]);
   const following = (followingMap[me] ?? []).includes(post.author.username);
   const locationSlug =
     post.locationId ?? findLocationByName(post.location)?.id ?? slugify(post.location ?? '');
@@ -208,7 +210,6 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const like = () => {
     if (!guardRestrictedAction('like')) return;
     haptic();
-    if (!liked) sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'like' });
     toggleLike(post.id);
   };
 
@@ -269,7 +270,6 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   // Share opens over the feed: the post stays where it is.
   const openShare = () => {
     setOptionsOpen(false);
-    sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'share' });
     setShareOpen(true);
   };
   const openReport = () => {
@@ -494,7 +494,6 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         onShare={openShare}
         onSave={() => {
           haptic();
-          if (!saved) sendRankingSignal({ postId: post.id, creatorId: post.author.id, signal: 'save' });
           toggleSave(post.id);
         }}
         gift={

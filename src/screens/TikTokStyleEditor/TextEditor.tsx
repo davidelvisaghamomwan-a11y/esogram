@@ -42,7 +42,6 @@ const TEXT_SLIDER_TOUCH = 56;
 const TEXT_SLIDER_EDGE_MARGIN = 14;
 const TEXT_SLIDER_TOP_WIDTH = 28;
 const TEXT_SLIDER_BOTTOM_WIDTH = 5;
-const TEXT_SLIDER_SLICES = 80;
 const TRASH_CIRCLE_SIZE = 64;
 const TRASH_HIT_RADIUS = 56;
 
@@ -69,6 +68,8 @@ type Props = {
   onUpdate: (patch: TextStylePatch) => void;
   onDone: () => void;
   onCancel: () => void;
+  /** Lets the canvas restore its background when the style controls are dismissed. */
+  onSheetVisibilityChange: (visible: boolean) => void;
   /** Removes the text permanently after it is dropped on the trash circle. */
   onDelete: () => void;
   /** The chosen photo, drawn directly inside the transparent overlay so it stays visible. */
@@ -123,23 +124,18 @@ function TaperedTrack({ height }: { height: number }) {
   if (height <= 0) return null;
   const cap = TEXT_SLIDER_TOP_WIDTH / 2;
   const tip = TEXT_SLIDER_BOTTOM_WIDTH / 2;
-  const sliceHeight = height / TEXT_SLIDER_SLICES;
+  const taper = (TEXT_SLIDER_TOP_WIDTH - TEXT_SLIDER_BOTTOM_WIDTH) / 2;
   return (
-    <View pointerEvents="none" style={[styles.taperTrack, { height: height + cap + tip, top: TEXT_SLIDER_THUMB / 2 - cap }]}>
+    <View pointerEvents="none" needsOffscreenAlphaCompositing style={[styles.taperTrack, { height: height + cap + tip, top: TEXT_SLIDER_THUMB / 2 - cap }]}>
       <View style={[styles.taperSlice, {
         top: 0, height: cap + 1, width: cap * 2, left: (TEXT_SLIDER_TOUCH - cap * 2) / 2,
         borderTopLeftRadius: cap, borderTopRightRadius: cap,
       }]} />
-      {Array.from({ length: TEXT_SLIDER_SLICES }, (_, index) => {
-        const share = index / (TEXT_SLIDER_SLICES - 1);
-        const width = TEXT_SLIDER_TOP_WIDTH + (TEXT_SLIDER_BOTTOM_WIDTH - TEXT_SLIDER_TOP_WIDTH) * share;
-        return <View key={index} style={[styles.taperSlice, {
-          top: cap + index * sliceHeight,
-          height: sliceHeight + 1,
-          width,
-          left: (TEXT_SLIDER_TOUCH - width) / 2,
-        }]} />;
-      })}
+      <View style={[styles.taperBody, {
+        top: cap, left: (TEXT_SLIDER_TOUCH - TEXT_SLIDER_TOP_WIDTH) / 2,
+        width: TEXT_SLIDER_TOP_WIDTH, height,
+        borderTopWidth: height, borderLeftWidth: taper, borderRightWidth: taper,
+      }]} />
       <View style={[styles.taperSlice, {
         top: cap + height, height: tip, width: tip * 2, left: (TEXT_SLIDER_TOUCH - tip * 2) / 2,
         borderBottomLeftRadius: tip, borderBottomRightRadius: tip,
@@ -197,7 +193,7 @@ function TextSizeSlider({ value, onChange, top, height }: {
 
 export function TextEditor({
   item, width, topInset, bottomInset, frame, panel, onPanelChange,
-  onChangeText, onUpdate, onDone, onCancel, onDelete, mediaBackdrop,
+  onChangeText, onUpdate, onDone, onCancel, onDelete, onSheetVisibilityChange, mediaBackdrop,
 }: Props) {
   const { height: screenHeight } = useWindowDimensions();
   // Only the floating style strip lifts for the keyboard. The photo canvas never moves.
@@ -209,6 +205,7 @@ export function TextEditor({
   const sheetVisible = editorSheetState !== 'closed';
   const controlsOpacity = useRef(new Animated.Value(1)).current;
   const inputRef = useRef<TextInput>(null);
+  const keyboardWasShown = useRef(false);
   const fontScroll = useRef<ScrollView>(null);
   const fontPositions = useRef<Record<string, number>>({});
   const motion = useRef(new Animated.Value(1)).current;
@@ -271,6 +268,7 @@ export function TextEditor({
     controlsOpacity.stopAnimation();
     controlsOpacity.setValue(1);
     setEditorSheetState('editing');
+    onSheetVisibilityChange(true);
   };
   const keepTyping = () => {
     showSheet();
@@ -278,11 +276,25 @@ export function TextEditor({
   };
   // A tap on empty photo area collapses the style strip and blurs the input.
   const hideSheet = () => {
+    // Ignore the later hide event after a photo tap, even if the user refocuses quickly.
+    keyboardWasShown.current = false;
     setEditorSheetState('closed');
+    onSheetVisibilityChange(false);
     Animated.timing(controlsOpacity, { toValue: 0, duration: 160, useNativeDriver: true }).start();
     inputRef.current?.blur();
     Keyboard.dismiss();
   };
+  const hideSheetRef = useRef(hideSheet);
+  hideSheetRef.current = hideSheet;
+  useEffect(() => {
+    // Android Back can dismiss the keyboard without blurring the input.
+    const show = Keyboard.addListener('keyboardDidShow', () => { keyboardWasShown.current = true; });
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      if (!keyboardWasShown.current) return;
+      hideSheetRef.current();
+    });
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const cycleBackground = () => {
     const next: TextBackground = backgroundMode === 'none' ? 'solid' : backgroundMode === 'solid' ? 'outline' : 'none';
     onUpdate({ background: next !== 'none', backgroundStyle: next });
@@ -421,7 +433,7 @@ export function TextEditor({
         style={[styles.mediaBackdrop, { left: frame.x, top: frame.y, width: frameWidth, height: frameHeight }]}>
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>{mediaBackdrop}</View>
       </Pressable>
-      <View pointerEvents="none" style={styles.dim} />
+      {sheetVisible ? <View pointerEvents="none" style={styles.dim} /> : null}
       <View style={[styles.topBar, { height: top, paddingTop: topInset }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Cancel text editing" onPress={onCancel} style={styles.topBarSide}>
           <Ionicons name="chevron-back" size={24} color={chrome.text} />
@@ -583,6 +595,7 @@ const styles = StyleSheet.create({
   sizeTouchArea: { flex: 1 },
   taperTrack: { position: 'absolute', left: 0, width: TEXT_SLIDER_TOUCH, opacity: 0.45 },
   taperSlice: { position: 'absolute', backgroundColor: '#FFFFFF' },
+  taperBody: { position: 'absolute', borderTopColor: '#FFFFFF', borderLeftColor: 'transparent', borderRightColor: 'transparent' },
   thumb: { position: 'absolute', left: (TEXT_SLIDER_TOUCH - TEXT_SLIDER_THUMB) / 2, width: TEXT_SLIDER_THUMB,
     height: TEXT_SLIDER_THUMB, borderRadius: TEXT_SLIDER_THUMB / 2, backgroundColor: '#FFFFFF',
     shadowColor: '#000000', shadowOpacity: 0.38, shadowRadius: 5, shadowOffset: { width: 0, height: 2 }, elevation: 5 },

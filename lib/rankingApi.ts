@@ -15,6 +15,7 @@ export type RankingSignal =
   | 'comment'
   | 'save'
   | 'share'
+  | 'copy_link'
   | 'profile_tap'
   | 'follow'
   | 'search'
@@ -51,7 +52,7 @@ export function sendRankingSignal(input: RankingSignalInput): void {
   void apiRequest('/api/ranking/signal', {
     method: 'POST',
     body: JSON.stringify(input),
-  }).catch(() => {});
+  }, 8000, false, true).catch(() => {});
 }
 
 export async function fetchRankingInterests(): Promise<RankingInterests> {

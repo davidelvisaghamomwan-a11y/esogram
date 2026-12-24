@@ -169,6 +169,10 @@ const SIGNAL_DELTAS = {
   comment: 1.5,
   save: 2.2,
   share: 2.4,
+  send: 3.0,
+  copy_link: 0.7,
+  unlike: -1.2,
+  unsave: -2.2,
   profile_tap: 0.8,
   follow: 2.0,
   interested: 2.5,
@@ -211,7 +215,7 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
       if (ai) post = { ...ai, caption: ai.caption ?? '' };
     }
   }
-  if (signal !== 'search' && !post && !input?.postId) throw new Error('missing_post');
+  if (signal !== 'search' && !post) throw new Error('missing_post');
   if ((signal === 'search') && !input?.query) throw new Error('missing_query');
 
   const topics = signal === 'search'
@@ -219,20 +223,19 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
     : topicsFromPost(post ?? { caption: input?.caption, tags: input?.tags });
   const creatorId = post?.user_id ?? input?.creatorId ?? null;
   const postId = post?.id ?? input?.postId ?? null;
-  const value = boundedNumber(input?.value, -1, 10, 1);
+  const seconds = boundedNumber(input?.seconds, 0, 3600, 0);
+  const percent = boundedNumber(input?.percent, 0, 2, 0);
+  const value = signal === 'watch' || signal === 'skip' ? seconds : boundedNumber(input?.value, -1, 10, 1);
   let delta = SIGNAL_DELTAS[signal] ?? 0;
 
   if (signal === 'watch') {
-    const seconds = boundedNumber(input?.seconds, 0, 3600, 0);
-    const percent = boundedNumber(input?.percent, 0, 2, 0);
     const rewatched = Boolean(input?.rewatched) || percent > 1.15;
     if (percent >= 0.8) delta = 1.3;
     else if (percent >= 0.5) delta = 0.45;
     else if (percent < 0.25) delta = -1.0;
     else delta = 0;
     if (rewatched) delta += 0.7;
-    // Explicit skip wins over a half-watch when the client sends both.
-    if (String(input?.signal ?? '').toLowerCase() === 'skip') delta = SIGNAL_DELTAS.skip;
+    if (percent >= 0.5) delta += Math.min(0.7, seconds / 40);
     if (seconds < 2 && percent < 0.25) delta = -1.2;
   } else if (signal === 'photo_dwell') {
     delta = value >= 2 ? 0.5 : 0.1;
@@ -242,21 +245,19 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
     delta = SIGNAL_DELTAS[signal];
   }
 
-  const id = `rs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  await env.DB.prepare(
+  const id = `rs_${crypto.randomUUID()}`;
+  const statements = [env.DB.prepare(
     `INSERT INTO ranking_signals (id, user_id, post_id, creator_id, signal, value, topics_json, created_at)
      VALUES (?,?,?,?,?,?,?,?)`
-  ).bind(id, userId, postId, creatorId, signal, value, JSON.stringify(topics), timestamp).run();
-
-  const statements = [];
+  ).bind(id, userId, postId, creatorId, signal, value, JSON.stringify(topics), timestamp)];
   const decay = 0.97;
-  for (const topic of topics) {
+  for (const topic of delta === 0 ? [] : topics) {
     statements.push(env.DB.prepare(
       `INSERT INTO ranking_topics (user_id, topic, score, updated_at) VALUES (?,?,?,?)
        ON CONFLICT(user_id, topic) DO UPDATE SET score = ROUND(score * ${decay} + excluded.score, 4), updated_at = excluded.updated_at`
     ).bind(userId, topic, delta, timestamp));
   }
-  if (creatorId) {
+  if (creatorId && delta !== 0) {
     statements.push(env.DB.prepare(
       `INSERT INTO ranking_creators (user_id, creator_id, score, updated_at) VALUES (?,?,?,?)
        ON CONFLICT(user_id, creator_id) DO UPDATE SET score = ROUND(score * ${decay} + excluded.score, 4), updated_at = excluded.updated_at`
@@ -289,12 +290,13 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
       comment: ['comments', 1],
       save: ['saves', 1],
       share: ['shares', 1],
+      send: ['shares', 1],
     };
     const inc = increments[signal];
     const completes = signal === 'watch' && boundedNumber(input?.percent, 0, 2) >= 0.8 ? 1 : 0;
     const quickSkip = signal === 'skip' || (signal === 'watch' && boundedNumber(input?.percent, 0, 2) < 0.25) ? 1 : 0;
     const rewind = signal === 'watch' && Boolean(input?.rewatched) ? 1 : 0;
-    const seconds = signal === 'watch' ? boundedNumber(input?.seconds, 0, 3600, 0) : 0;
+    const watched = signal === 'watch' ? seconds : 0;
     statements.push(env.DB.prepare(
       `INSERT INTO content_rank_stats
         (post_id, impressions, completions, quick_skips, rewinds, likes, comments, saves, shares, watch_seconds, updated_at)
@@ -320,7 +322,7 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
       inc?.[0] === 'comments' ? 1 : 0,
       inc?.[0] === 'saves' ? 1 : 0,
       inc?.[0] === 'shares' ? 1 : 0,
-      seconds,
+      watched,
       timestamp
     ));
   }
@@ -547,6 +549,11 @@ export function scoreCandidate(post, profile = {}, context = {}) {
       matched += 1;
     }
   }
+  const weights = context.surface === 'reels'
+    ? { interest: 0.24, watch: 0.36, relationship: 0.13, engagement: 0.19, recency: 0.03, quality: 0.05 }
+    : context.surface === 'home'
+      ? { interest: 0.29, watch: 0.25, relationship: 0.18, engagement: 0.19, recency: 0.04, quality: 0.05 }
+      : RANK_WEIGHTS;
   const normalizedAffinity = 1 - Math.exp(-affinity / 4.5);
   const newTopicTest = matched === 0 && topics.length > 0 ? (context.exploreNewTopicBoost ?? 0.06) : 0;
   const postLanguage = String(post.language ?? detectLanguage(post.caption ?? '')).toLowerCase();
@@ -564,7 +571,10 @@ export function scoreCandidate(post, profile = {}, context = {}) {
   const likeCount = Number(post.like_count ?? 0);
   const heuristicFinish = clamp01(0.42 + Math.min(0.35, (viewCount > 0 ? likeCount / viewCount : 0.08) * 1.8) + interest * 0.15);
   const explorationBoost = impressions < 40 ? (context.smallCreatorBoost ?? 0.12) * (1 - impressions / 40) : 0;
-  const watch = clamp01((finishRate === null ? heuristicFinish : finishRate) + rewindRate * 0.25 + explorationBoost - quickSkipRate * 0.35);
+  const meanSeconds = Number(stats.watch_seconds ?? 0) / Math.max(1, impressions);
+  const durationSeconds = Number(post.duration_ms ?? 0) / 1000;
+  const watchDepth = context.surface && durationSeconds > 0 ? clamp01(meanSeconds / durationSeconds) : 0;
+  const watch = clamp01(watchDepth * 0.2 + (finishRate === null ? heuristicFinish : finishRate) + rewindRate * 0.25 + explorationBoost - quickSkipRate * 0.35);
 
   // 3) Relationship: follow baseline, mutual follows, and DM/comment/profile
   // interactions already recorded as creator affinity.
@@ -575,11 +585,15 @@ export function scoreCandidate(post, profile = {}, context = {}) {
   const saveRate = impressions > 0 ? Number(stats.saves ?? 0) / impressions : 0;
   const shareRate = impressions > 0 ? Number(stats.shares ?? 0) / impressions : 0;
   const commentRate = impressions > 0 ? Number(stats.comments ?? 0) / impressions : 0;
-  const likeRate = viewCount > 0 ? likeCount / viewCount : 0;
+  const likeDenominator = context.surface ? Math.max(viewCount, impressions) : viewCount;
+  const likeRate = likeDenominator > 0 ? likeCount / likeDenominator : 0;
   const predicted = clamp01(
     0.25 + Math.min(0.3, saveRate * 8) + Math.min(0.25, shareRate * 12) + Math.min(0.2, commentRate * 10) + Math.min(0.2, likeRate * 1.5)
   );
   const engagement = clamp01(0.65 * predicted + 0.35 * interest);
+  const negativeAffinity = context.surface
+    ? topics.reduce((sum, topic) => sum + Math.min(0, Number(topicScores[topic] ?? 0)), 0)
+    : 0;
 
   // 5) Recency: strong in the first 48 hours, gently decays for older good
   // content so it can still rank on merit.
@@ -590,15 +604,15 @@ export function scoreCandidate(post, profile = {}, context = {}) {
   const learnedQuality = creatorQuality(stats);
   const quality = clamp01(0.6 * originalQuality + 0.4 * learnedQuality);
 
-  let weighted =
-    RANK_WEIGHTS.interest * interest +
-    RANK_WEIGHTS.watch * watch +
-    RANK_WEIGHTS.relationship * relationship +
-    RANK_WEIGHTS.engagement * engagement +
-    RANK_WEIGHTS.recency * recency +
-    RANK_WEIGHTS.quality * quality;
+  const weighted =
+    weights.interest * interest +
+    weights.watch * watch +
+    weights.relationship * relationship +
+    weights.engagement * engagement +
+    weights.recency * recency +
+    weights.quality * quality;
 
-  const penalties = { seen: 0, blockedTopic: 0, blockedCreator: 0, lowQuality: 0, fastSkip: 0 };
+  const penalties = { seen: 0, blockedTopic: 0, blockedCreator: 0, lowQuality: 0, fastSkip: 0, disinterest: Math.min(0.22, -negativeAffinity * 0.012) };
   if (post.seen) penalties.seen = 0.35;
   if (blockedTopicHits.length) penalties.blockedTopic = 1.0;
   if (blockedCreator) penalties.blockedCreator = 1.0;
@@ -609,12 +623,12 @@ export function scoreCandidate(post, profile = {}, context = {}) {
   const score = Math.max(0, weighted - totalPenalty);
 
   const parts = {
-    interest: Number((RANK_WEIGHTS.interest * interest).toFixed(4)),
-    watch: Number((RANK_WEIGHTS.watch * watch).toFixed(4)),
-    relationship: Number((RANK_WEIGHTS.relationship * relationship).toFixed(4)),
-    engagement: Number((RANK_WEIGHTS.engagement * engagement).toFixed(4)),
-    recency: Number((RANK_WEIGHTS.recency * recency).toFixed(4)),
-    quality: Number((RANK_WEIGHTS.quality * quality).toFixed(4)),
+    interest: Number((weights.interest * interest).toFixed(4)),
+    watch: Number((weights.watch * watch).toFixed(4)),
+    relationship: Number((weights.relationship * relationship).toFixed(4)),
+    engagement: Number((weights.engagement * engagement).toFixed(4)),
+    recency: Number((weights.recency * recency).toFixed(4)),
+    quality: Number((weights.quality * quality).toFixed(4)),
   };
   return {
     score: Number(score.toFixed(4)),
@@ -656,60 +670,67 @@ export function rankHomeRows(rows, profile = {}, options = {}) {
   const now = options.now;
   const scored = rows.map((row, index) => {
     const post = { ...row, topics: row.topics ?? topicsFromPost(row), is_following: Boolean(row.is_following), is_own: Boolean(row.is_own) };
-    const result = scoreCandidate(post, profile, { now });
+    const result = scoreCandidate(post, profile, { now, surface: options.scoreOrder ? 'home' : undefined });
     return { row, post, index, ...result };
   });
   const usable = scored.filter((item) => !item.breakdown.blockedCreator && !item.breakdown.blockedTopicHits.length);
-  const followed = usable.filter((item) => item.post.is_following || item.post.is_own).sort((a, b) => b.score - a.score || a.index - b.index);
-  const suggested = usable.filter((item) => !item.post.is_following && !item.post.is_own).sort((a, b) => b.score - a.score || a.index - b.index);
-
   const ordered = [];
-  const pattern = ['followed', 'followed', 'suggested', 'followed', 'suggested'];
-  const lastCreators = [];
-  const lastTypes = [];
-  const take = (pool, track) => {
-    for (let i = 0; i < pool.length; i += 1) {
-      const item = pool[i];
-      const creator = item.post.user_id;
-      const type = String(item.post.media_type ?? 'image') === 'video' ? 'reel' : isCarouselPost(item.post) ? 'carousel' : 'photo';
-      // Full two-slot check: never three posts from one creator in a row.
-      if (lastCreators.length >= 2 && lastCreators[lastCreators.length - 1] === creator && lastCreators[lastCreators.length - 2] === creator) continue;
-      // Prefer a different media type when the last two are the same.
-      if (lastTypes.length >= 2 && lastTypes[lastTypes.length - 1] === type && lastTypes[lastTypes.length - 2] === type) {
-        const alternative = pool.find((candidate, index) => {
-          if (index === i) return false;
-          const candidateType = String(candidate.post.media_type ?? 'image') === 'video' ? 'reel' : isCarouselPost(candidate.post) ? 'carousel' : 'photo';
-          return candidateType !== type && !(lastCreators.length >= 1 && lastCreators[lastCreators.length - 1] === candidate.post.user_id);
-        });
-        if (alternative) {
-          pool.splice(pool.indexOf(alternative), 1);
-          ordered.push({ ...alternative, mixSource: track });
-          lastCreators.push(alternative.post.user_id);
-          const altType = String(alternative.post.media_type ?? 'image') === 'video' ? 'reel' : isCarouselPost(alternative.post) ? 'carousel' : 'photo';
-          lastTypes.push(altType);
-          if (lastCreators.length > 2) lastCreators.shift();
-          if (lastTypes.length > 2) lastTypes.shift();
-          return true;
-        }
-      }
-      pool.splice(i, 1);
-      ordered.push({ ...item, mixSource: track });
-      lastCreators.push(creator);
-      lastTypes.push(type);
-      if (lastCreators.length > 2) lastCreators.shift();
-      if (lastTypes.length > 2) lastTypes.shift();
-      return true;
-    }
-    return false;
-  };
+  if (options.scoreOrder) {
+    ordered.push(...usable.sort((a, b) => b.score - a.score || a.index - b.index).map((item) => ({
+      ...item, mixSource: item.post.is_following || item.post.is_own ? 'followed' : 'suggested',
+    })));
+  } else {
+    const followed = usable.filter((item) => item.post.is_following || item.post.is_own).sort((a, b) => b.score - a.score || a.index - b.index);
+    const suggested = usable.filter((item) => !item.post.is_following && !item.post.is_own).sort((a, b) => b.score - a.score || a.index - b.index);
 
-  let slot = 0;
-  while (followed.length || suggested.length) {
-    const want = pattern[slot % pattern.length];
-    let added = want === 'followed' ? take(followed, 'followed') : take(suggested, 'suggested');
-    if (!added) added = want === 'followed' ? take(suggested, 'suggested') : take(followed, 'followed');
-    if (!added) break;
-    slot += 1;
+
+    const pattern = ['followed', 'followed', 'suggested', 'followed', 'suggested'];
+    const lastCreators = [];
+    const lastTypes = [];
+    const take = (pool, track) => {
+      for (let i = 0; i < pool.length; i += 1) {
+        const item = pool[i];
+        const creator = item.post.user_id;
+        const type = String(item.post.media_type ?? 'image') === 'video' ? 'reel' : isCarouselPost(item.post) ? 'carousel' : 'photo';
+        // Full two-slot check: never three posts from one creator in a row.
+        if (lastCreators.length >= 2 && lastCreators[lastCreators.length - 1] === creator && lastCreators[lastCreators.length - 2] === creator) continue;
+        // Prefer a different media type when the last two are the same.
+        if (lastTypes.length >= 2 && lastTypes[lastTypes.length - 1] === type && lastTypes[lastTypes.length - 2] === type) {
+          const alternative = pool.find((candidate, index) => {
+            if (index === i) return false;
+            const candidateType = String(candidate.post.media_type ?? 'image') === 'video' ? 'reel' : isCarouselPost(candidate.post) ? 'carousel' : 'photo';
+            return candidateType !== type && !(lastCreators.length >= 1 && lastCreators[lastCreators.length - 1] === candidate.post.user_id);
+          });
+          if (alternative) {
+            pool.splice(pool.indexOf(alternative), 1);
+            ordered.push({ ...alternative, mixSource: track });
+            lastCreators.push(alternative.post.user_id);
+            const altType = String(alternative.post.media_type ?? 'image') === 'video' ? 'reel' : isCarouselPost(alternative.post) ? 'carousel' : 'photo';
+            lastTypes.push(altType);
+            if (lastCreators.length > 2) lastCreators.shift();
+            if (lastTypes.length > 2) lastTypes.shift();
+            return true;
+          }
+        }
+        pool.splice(i, 1);
+        ordered.push({ ...item, mixSource: track });
+        lastCreators.push(creator);
+        lastTypes.push(type);
+        if (lastCreators.length > 2) lastCreators.shift();
+        if (lastTypes.length > 2) lastTypes.shift();
+        return true;
+      }
+      return false;
+    };
+
+    let slot = 0;
+    while (followed.length || suggested.length) {
+      const want = pattern[slot % pattern.length];
+      let added = want === 'followed' ? take(followed, 'followed') : take(suggested, 'suggested');
+      if (!added) added = want === 'followed' ? take(suggested, 'suggested') : take(followed, 'followed');
+      if (!added) break;
+      slot += 1;
+    }
   }
   const page = ordered.slice(offset, offset + limit);
   const hasMore = ordered.length > offset + limit || (options.hasMoreCandidates === true && rows.length >= (options.candidateLimit ?? 120));
@@ -750,7 +771,7 @@ export function rankReels(rows, profile = {}, options = {}) {
   const limit = options.limit ?? 5;
   const scored = rows.map((row, index) => {
     const post = { ...row, topics: row.topics ?? topicsFromPost(row), is_following: Boolean(row.is_following) };
-    const result = scoreCandidate(post, profile, { now: options.now, smallCreatorBoost: options.smallCreatorBoost ?? 0.12, exploreNewTopicBoost: options.exploreNewTopicBoost ?? 0.08 });
+    const result = scoreCandidate(post, profile, { now: options.now, surface: options.scoreOrder ? 'reels' : undefined, smallCreatorBoost: options.smallCreatorBoost ?? 0.12, exploreNewTopicBoost: options.exploreNewTopicBoost ?? 0.08 });
     const stats = row.stats ?? {};
     const impressions = Number(stats.impressions ?? 0);
     const finish = impressions > 0 ? clamp01(Number(stats.completions ?? 0) / impressions) : 0.3;
@@ -760,7 +781,7 @@ export function rankReels(rows, profile = {}, options = {}) {
     // Reels emphasis: watch/finish prediction is the largest part. A small
     // creator test gets a chance; a high finish/share reel expands; fast skips
     // stop the push.
-    const reelScore = Math.max(0, result.score - (result.breakdown.penalties.seen ?? 0) + (finish * 0.12 + shares * 0.2 + rewind * 0.08)) * wave.reachMultiplier;
+    const reelScore = Math.max(0, result.score - (options.scoreOrder ? 0 : (result.breakdown.penalties.seen ?? 0)) + (finish * 0.12 + shares * 0.2 + rewind * 0.08)) * wave.reachMultiplier;
     return { row, post, index, result, wave, score: Number(reelScore.toFixed(4)) };
   });
   const usable = scored.filter((item) => !item.result.breakdown.blockedCreator && !item.result.breakdown.blockedTopicHits.length);

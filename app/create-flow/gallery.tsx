@@ -51,7 +51,8 @@ export default function CreateFlowGalleryRoute() {
         type: asset.type === 'video' ? 'video' : 'photo',
         width: asset.width || 1080,
         height: asset.height || 1920,
-        duration: asset.type === 'video' && Number.isFinite(asset.duration) ? Number(asset.duration) / 1000 : 0,
+        // Expo derives web picker duration from HTMLVideoElement.duration (seconds).
+        duration: asset.type === 'video' && Number.isFinite(asset.duration) ? Number(asset.duration) : 0,
         filename: asset.fileName ?? undefined,
         creationTime: Date.now(),
       })));

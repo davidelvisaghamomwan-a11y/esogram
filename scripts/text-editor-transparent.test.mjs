@@ -25,7 +25,7 @@ test('text editor overlay is transparent with only a light TikTok dim and the ph
   assert.match(textEditor, /mediaBackdrop: \{ position: 'absolute', overflow: 'hidden', backgroundColor: 'transparent' \}/, 'photo backdrop layer is transparent');
   assert.doesNotMatch(editor, /textEditStill/, 'no black still layer covers the picture');
   assert.match(editor, /textEditingClear: \{ backgroundColor: 'transparent' \}/, 'editing media stages turn transparent');
-  assert.match(editor, /textEditing && styles\.textEditingClear/, 'the media stage uses the transparent editing background');
+  assert.match(editor, /textEditing && textSheetVisible && styles\.textEditingClear/, 'the active media stage uses the transparent editing background');
   assert.match(editor, /mediaBackdrop=\{clip\.type === 'photo' \? \(/, 'the chosen photo is drawn inside the transparent sheet');
   assert.doesNotMatch(editor, /keyboardLift > 0 && \{ marginBottom: keyboardLift \}/, 'the whole root no longer lifts for the keyboard while typing text');
   assert.match(editor, /keyboardLift > 0 && !textEditing && !soundOpen && \{ marginBottom: keyboardLift \}/, 'the picture stays full size and the keyboard only overlays it');
@@ -74,9 +74,9 @@ test('media keeps its full editor size and position while the keyboard, toolbar 
   assert.match(editor, /const textMediaReserve = storyFooterHeight \|\| 150;/, 'the picture keeps the same footer space it had before text editing');
   assert.match(editor, /const photoStageHeight = (?:filterPickerVisible \? filterStageHeight : )?textEditing\s*\n\s*\? textStageHeight/, 'photo stage stays at its real editor height');
   assert.match(editor, /const videoStageHeight = (?:filterPickerVisible \? filterStageHeight : )?textEditing\s*\n\s*\? textStageHeight/, 'video stage stays at its real editor height');
-  assert.match(editor, /fitMediaFrame\(\{ containerWidth: textEditing \? textScreenWidth : screenWidth, containerHeight: videoStageHeight, ratio: isLandscapeVideo && sourceAspect \? sourceAspect : videoRatioValue \}\)/, 'video frame fits whole media in stage');
-  assert.match(editor, /textEditing\s*\n\s*\? \{ top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center', backgroundColor: 'transparent' \}/, 'video stage keeps its real position, turns transparent and ignores the keyboard');
-  assert.match(editor, /textEditing && \{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight, backgroundColor: 'transparent' \}/, 'photo stage keeps its real box height, turns transparent and ignores the keyboard');
+  assert.match(editor, /fitMediaFrame\(\{ containerWidth: textEditing \? textScreenWidth : screenWidth, containerHeight: videoStageHeight, ratio: sourceAspect && \(useSourceLandscapeFrame \|\| originalPortrait\) \? sourceAspect : videoRatioValue \}\)/, 'video frame fits the selected or original media ratio in the stage');
+  assert.match(editor, /textEditing\s*\n\s*\? \{ top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center', backgroundColor: textSheetVisible \? 'transparent' : chrome\.canvas \}/, 'video stage stays in place and restores its canvas when controls close');
+  assert.match(editor, /textEditing && \{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight, backgroundColor: textSheetVisible \? 'transparent' : chrome\.canvas \}/, 'photo stage stays in place and restores its canvas when controls close');
   assert.match(editor, /stageTop: 0,\s*\n\s*stageHeight: textPhotoBoxHeight,/, 'photo editable frame matches the untouched photo');
   assert.match(editor, /stageTop: textMediaTop,\s*\n\s*stageHeight: textStageHeight,/, 'video editable frame matches the untouched video');
   assert.match(editor, /frame=\{editingMediaFrame\}/, 'editable text is placed on the visible media frame');
@@ -114,11 +114,11 @@ test('size slider uses one smooth tapered translucent track, a large white thumb
   assert.match(textEditor, /const TEXT_SLIDER_EDGE_MARGIN = 14;/, 'slider keeps a 14dp margin from the picture edge');
   assert.match(textEditor, /const TEXT_SLIDER_TOP_WIDTH = 28;/, 'track is wide at the top');
   assert.match(textEditor, /const TEXT_SLIDER_BOTTOM_WIDTH = 5;/, 'track narrows to a rounded bottom');
-  assert.match(textEditor, /const TEXT_SLIDER_SLICES = 80;/, 'many tightly packed slices make the track smooth');
+  assert.doesNotMatch(textEditor, /TEXT_SLIDER_SLICES|Array\.from\(\{ length: TEXT_SLIDER/, 'the tapered body has no horizontal slices');
   assert.match(textEditor, /function TaperedTrack\(\{ height \}: \{ height: number \}\)/, 'the tapered track is drawn with the text slider');
-  assert.match(textEditor, /const width = TEXT_SLIDER_TOP_WIDTH \+ \(TEXT_SLIDER_BOTTOM_WIDTH - TEXT_SLIDER_TOP_WIDTH\) \* share;/, 'track tapers smoothly from wide top to narrow bottom');
+  assert.match(textEditor, /const taper = \(TEXT_SLIDER_TOP_WIDTH - TEXT_SLIDER_BOTTOM_WIDTH\) \/ 2;/, 'body tapers from the original width to the tip width');
   assert.match(textEditor, /taperTrack: \{ position: 'absolute', left: 0, width: TEXT_SLIDER_TOUCH, opacity: 0\.45 \}/, 'the whole track is translucent');
-  assert.match(textEditor, /taperSlice: \{ position: 'absolute', backgroundColor: '#FFFFFF' \}/, 'slices share one white fill under parent opacity, so there are no stripes');
+  assert.match(textEditor, /taperBody: \{ position: 'absolute', borderTopColor: '#FFFFFF', borderLeftColor: 'transparent', borderRightColor: 'transparent' \}/, 'a continuous tapered body shares the white fill');
   assert.doesNotMatch(textEditor, /SLIDER_TRACK_SEGMENTS = 28|taperSegment/, 'the old 28-block segmented slider is gone');
   assert.match(textEditor, /<TaperedTrack height=\{travel\} \/>/, 'slider draws the new TikTok track');
   assert.match(textEditor, /thumb: \{ position: 'absolute', left: \(TEXT_SLIDER_TOUCH - TEXT_SLIDER_THUMB\) \/ 2, width: TEXT_SLIDER_THUMB,/, 'thumb is the 32dp white circle');
@@ -217,6 +217,15 @@ test('closing the keyboard does not throw away what the user typed', () => {
   assert.match(textEditor, /const timer = setTimeout\(\(\) => inputRef\.current\?\.focus\(\), 60\);/, 'editor still focuses the input when opened');
   assert.match(editor, /const animateCanvasLayout = useCallback\(\(\) => \{[\s\S]*?LayoutAnimation\.configureNext\(LayoutAnimation\.Presets\.easeInEaseOut\);/, 'canvas changes animate');
   assert.match(editor, /function closeTextStyles\(\) \{[\s\S]*?animateCanvasLayout\(\);[\s\S]*?Keyboard\.dismiss\(\);/, 'Done animates when the keyboard closes');
+});
+
+test('tapping the photo or dismissing the keyboard clears the editing backdrop and allows reopening', () => {
+  assert.match(textEditor, /onPress=\{hideSheet\}/, 'photo tap dismisses the controls');
+  assert.match(textEditor, /Keyboard\.addListener\('keyboardDidHide',[\s\S]*?hideSheetRef\.current\(\)/, 'keyboard dismissal also hides the controls');
+  assert.match(textEditor, /const hideSheet = \(\) => \{[\s\S]*?onSheetVisibilityChange\(false\)/, 'dismissal restores the canvas');
+  assert.match(textEditor, /const showSheet = \(\) => \{[\s\S]*?onSheetVisibilityChange\(true\)/, 'refocusing text restores the editing canvas');
+  assert.match(textEditor, /\{sheetVisible \? <View pointerEvents="none" style=\{styles\.dim\} \/> : null\}/, 'the dim layer disappears with the controls');
+  assert.match(editor, /onSheetVisibilityChange=\{setTextSheetVisible\}/, 'canvas follows the control visibility');
 });
 
 test('other media text editors also lift above the keyboard', () => {

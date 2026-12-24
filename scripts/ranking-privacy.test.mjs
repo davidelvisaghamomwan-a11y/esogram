@@ -30,6 +30,7 @@ db.exec(`
   ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0;
   CREATE TABLE IF NOT EXISTS suggested_dismissals (user_id TEXT, dismissed_id TEXT, created_at TEXT);
   CREATE TABLE IF NOT EXISTS user_blocks (blocker_id TEXT, blocked_id TEXT);
+  CREATE TABLE IF NOT EXISTS user_mutes (muter_id TEXT, muted_id TEXT, mute_posts INTEGER);
   CREATE TABLE IF NOT EXISTS post_media (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, position INTEGER NOT NULL, image_key TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'image', poster_key TEXT, thumb_key TEXT, preview_key TEXT, created_at TEXT NOT NULL);
 `);
 const env = {
@@ -67,7 +68,7 @@ const req = (path, user, method = 'GET', body) => new Request(`https://local.tes
 });
 
 // Onboarding picks are private interest history too.
-const saveRes = await mod.rankingSignal(req('/api/ranking/signal', 'uA', 'POST', { postId: 'pA', signal: 'like' }), env);
+const saveRes = await mod.rankingSignal(req('/api/ranking/signal', 'uA', 'POST', { postId: 'pA', signal: 'profile_tap' }), env);
 assert.equal(saveRes.status, 200);
 const saved = await saveRes.json();
 assert.equal(saved.ok, true);
@@ -78,7 +79,7 @@ assert.equal(JSON.stringify(saved).includes('travel'), false);
 let hiddenStatus = 0;
 let hiddenMessage = '';
 try {
-  await rankingSignal(req('/api/ranking/signal', 'uA', 'POST', { postId: 'pB', signal: 'like' }), env);
+  await rankingSignal(req('/api/ranking/signal', 'uA', 'POST', { postId: 'pB', signal: 'profile_tap' }), env);
 } catch (error) {
   hiddenStatus = error.status;
   hiddenMessage = error.message;
@@ -133,7 +134,7 @@ const bOnboarding = db.prepare("SELECT COUNT(*) AS total FROM ranking_onboarding
 assert.equal(bOnboarding, 1, 'Reset must not touch another user');
 
 // Account deletion purge clears every ranking table for the deleted user.
-await rankingSignal(req('/api/ranking/signal', 'uB', 'POST', { postId: 'pC', signal: 'save' }), env);
+await rankingSignal(req('/api/ranking/signal', 'uB', 'POST', { postId: 'pC', signal: 'photo_dwell' }), env);
 db.prepare(`INSERT OR REPLACE INTO ranking_onboarding (user_id, interests_json, country, city, language, skipped, onboarding_done_at, created_at, updated_at) VALUES ('uB','["music","art","tech"]','GB','London','en',0,?,?,?)`).run(NOW, NOW, NOW);
 await purgeAccount(env, 'uB');
 const afterPurge = db.prepare(`SELECT

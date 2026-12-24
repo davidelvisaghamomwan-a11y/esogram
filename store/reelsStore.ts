@@ -259,7 +259,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
       const local = background ? cacheMediaSource(background, reel.video) : reel.video;
       return { ...reel, cachedVideo: typeof local === 'string' && local !== reel.video ? local : undefined };
     }) ?? [];
-    const list = remote && remote.length ? [...visibleRemote, ...local.filter((reel) => !remote!.some((item) => item.id === reel.id))] : local;
+    const list = remote === null ? local : visibleRemote;
 
     set({
       reels: decorate(list, { likedIds, savedIds, comments }),
@@ -267,7 +267,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
       likedIds,
       comments,
       status: 'ready',
-      source: remote && remote.length ? 'd1' : 'local',
+      source: remote === null ? 'local' : 'd1',
       page: 1,
       loadedFor: profile.me,
     });
