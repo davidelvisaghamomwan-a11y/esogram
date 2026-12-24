@@ -41,7 +41,7 @@ function getGrainEffect() {
       float n = fract(sin(dot(floor(p) + vec2(seed * 0.37, seed * 0.71), vec2(12.9898, 78.233))) * 43758.5453);
       float alpha = abs(n - 0.5) * 2.0 * amount;
       float v = n > 0.5 ? 1.0 : 0.0;
-      return half4(vec3(v), alpha);
+      return half4(vec3(v * alpha), alpha);
     }
   `);
   return grainEffect;
@@ -59,7 +59,7 @@ export function VideoGrain({ amount }: { amount: number }) {
     }}>
     {size.width > 0 && size.height > 0 ? <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
       <Fill>
-        <Shader source={effect} uniforms={{ amount: Math.min(0.12, amount * 0.45), seed: 7 }} />
+        <Shader source={effect} uniforms={{ amount: Math.min(0.2, amount * 0.7), seed: 7 }} />
       </Fill>
     </Canvas> : null}
   </View>;
