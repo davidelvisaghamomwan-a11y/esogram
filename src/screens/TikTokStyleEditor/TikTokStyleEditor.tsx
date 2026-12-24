@@ -43,7 +43,7 @@ import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } fr
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
 import { buildEditorData, DEFAULT_CAPTION_STYLE, type CaptionItem, type CaptionStyleSettings, type DrawStroke, type MusicChoice } from './editorData';
 import { CaptionSheet } from './CaptionSheet';
-import { applyCaptionStyle, captionDefaultY, captionExportWindows, captionFontStyle, captionWords, removeFillerWords, retimeCaptionText } from './captionModel';
+import { activeCaptionWord, applyCaptionStyle, captionDefaultY, captionExportWindows, captionFontStyle, captionWords, removeFillerWords, retimeCaptionText } from './captionModel';
 import { fetchGlobalTracks, formatTrackTime, type AudioTrack } from '@/lib/globalMusic';
 import { musicSheetDetents, nearestMusicDetent, type MusicDetent } from './musicSheetLayout';
 import { editorMusicStreamUrl } from '@/lib/audioPlayback';
@@ -595,7 +595,7 @@ function CaptionBox({ caption, width, playhead, selected }: { caption: CaptionIt
   const words = captionWords(caption);
   const active = playhead === undefined || !caption.highlight
     ? -1
-    : words.findIndex((word) => playhead >= word.start && playhead < word.end);
+    : activeCaptionWord(caption, playhead);
   const highlightColor = caption.highlightColor ?? '#25F4EE';
   const hasShadow = !caption.background || caption.background === 'transparent';
   return (
@@ -606,10 +606,12 @@ function CaptionBox({ caption, width, playhead, selected }: { caption: CaptionIt
         borderRadius: width * 0.02,
         paddingHorizontal: width * 0.025,
         paddingVertical: width * 0.012,
-        borderWidth: selected ? 2 : 0,
-        borderStyle: selected ? 'dashed' : 'solid',
-        borderColor: '#FFFFFF',
       }}>
+      {selected ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, {
+          borderRadius: width * 0.02, borderWidth: 2, borderStyle: 'dashed', borderColor: '#FFFFFF',
+        }]} />
+      ) : null}
       <Text
         style={{
           color: caption.color,

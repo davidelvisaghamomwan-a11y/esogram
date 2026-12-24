@@ -156,6 +156,7 @@ export function removeFillerWords(captions: CaptionItem[]): { captions: CaptionI
  * window per spoken word draws the highlighted word. Windows cover the whole
  * line with no gaps.
  */
+/** Karaoke windows for one caption line: the active word holds through the gaps, using midpoints between words. */
 export function captionExportWindows(item: CaptionItem, highlight: boolean): { start: number; end: number; playhead: number }[] {
   if (!highlight) return [{ start: item.start, end: item.end, playhead: -1 }];
   const words = captionWords(item);
@@ -177,4 +178,14 @@ export function captionExportWindows(item: CaptionItem, highlight: boolean): { s
     windows.push({ start: from, end: to, playhead: (word.start + word.end) / 2 });
   }
   return windows.length ? windows : [{ start, end, playhead: (start + end) / 2 }];
+}
+
+/** The highlighted word index in the preview, matching the export windows. */
+export function activeCaptionWord(item: CaptionItem, playhead: number): number {
+  const windows = captionExportWindows(item, true);
+  const index = windows.findIndex((window) => playhead >= window.start && playhead < window.end);
+  if (index < 0) return -1;
+  const words = captionWords(item);
+  const target = windows[index].playhead;
+  return words.findIndex((word) => target >= word.start && target <= word.end);
 }
