@@ -620,6 +620,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         allowMultiple={!storyMode}
         maxSelect={10}
         onClose={() => setPickerOpen(false)}
+        onCamera={() => setPickerOpen(false)}
         onPick={applyPickedAssets}
         validate={validatePick}
       />
