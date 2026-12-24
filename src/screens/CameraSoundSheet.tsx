@@ -40,6 +40,9 @@ export default function CameraSoundSheet({ selected, onClose, onSelect }: {
   const previewTrack = useAudioPreviewStore((state) => state.track);
   const previewWanted = useAudioPreviewStore((state) => state.wanted);
 
+  // TikTok-style: a row preview stops when the sheet closes or a sound is chosen.
+  useEffect(() => () => useAudioPreviewStore.getState().stop(), []);
+
   useEffect(() => {
     if (tab === 'favorites' || tab === 'recent') {
       setLoading(false);
@@ -101,6 +104,7 @@ export default function CameraSoundSheet({ selected, onClose, onSelect }: {
   };
 
   const chooseTrack = (track: AudioTrack) => {
+    useAudioPreviewStore.getState().stop();
     useMusicStore.getState().remember(track.id, track);
     onSelect({ id: track.id, title: track.title, artist: track.artist, streamUrl: track.previewUrl });
   };
