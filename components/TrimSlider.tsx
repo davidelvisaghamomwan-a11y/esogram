@@ -36,6 +36,8 @@ export function TrimSlider({ duration, start, end, tokens, onChange, height = 48
   const widthRef = useRef(0);
   const startRef = useRef(start);
   const endRef = useRef(end);
+  const startOriginRef = useRef(start);
+  const endOriginRef = useRef(end);
   startRef.current = start;
   endRef.current = end;
 
@@ -45,10 +47,11 @@ export function TrimSlider({ duration, start, end, tokens, onChange, height = 48
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => { startOriginRef.current = startRef.current; },
       onPanResponderMove: (_event, gesture) => {
         const perSecond = pxPerSecond();
         if (!perSecond) return;
-        const next = Math.max(0, Math.min(startRef.current + gesture.dx / perSecond, duration - (fixedWindow ?? 1)));
+        const next = Math.max(0, Math.min(startOriginRef.current + gesture.dx / perSecond, duration - (fixedWindow ?? 1)));
         // Snap to whole seconds, the unit the timeline labels show.
         const snapped = Math.round(next);
         onChange(snapped, fixedWindow ? Math.min(duration, snapped + fixedWindow) : endRef.current);
@@ -60,12 +63,13 @@ export function TrimSlider({ duration, start, end, tokens, onChange, height = 48
     PanResponder.create({
       onStartShouldSetPanResponder: () => !fixedWindow,
       onMoveShouldSetPanResponder: () => !fixedWindow,
+      onPanResponderGrant: () => { endOriginRef.current = endRef.current; },
       onPanResponderMove: (_event, gesture) => {
         const perSecond = pxPerSecond();
         if (!perSecond) return;
         const next = Math.min(
           Math.max(1, duration),
-          Math.max(startRef.current + 1, endRef.current + gesture.dx / perSecond)
+          Math.max(startRef.current + 1, endOriginRef.current + gesture.dx / perSecond)
         );
         onChange(startRef.current, Math.round(next));
       },
