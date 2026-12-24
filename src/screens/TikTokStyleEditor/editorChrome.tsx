@@ -2,7 +2,7 @@ import { DraftPill } from './DraftPill';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import type { ComponentProps, ReactNode } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { editorChromeColors as chrome } from '@/lib/theme';
@@ -13,11 +13,10 @@ type Icon = ComponentProps<typeof Ionicons>['name'];
 
 export const EDITOR_PINK = '#FF2856';
 
-export function EditorIcon({ label, icon, glyph, artwork, onPress, disabled, selected, rail, railTitle }: {
+export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, rail, railTitle }: {
   label: string;
   icon?: Icon;
   glyph?: string;
-  artwork?: 'filters' | 'effects';
   onPress: () => void;
   disabled?: boolean;
   selected?: boolean;
@@ -28,25 +27,7 @@ export function EditorIcon({ label, icon, glyph, artwork, onPress, disabled, sel
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }}
       onPress={onPress} disabled={disabled} hitSlop={rail ? { top: 10, bottom: 10, left: 10, right: 10 } : undefined}
       style={[styles.icon, rail && styles.tool, railTitle && styles.labeledTool, disabled && styles.disabled]}>
-      {artwork ? (
-        <View accessible={false} aria-hidden pointerEvents="none" style={[styles.colorIcon, railTitle && styles.colorIconCompact]}>
-          {artwork === 'filters' ? (
-            <>
-              <View style={[styles.filterCircle, styles.filterTop]} />
-              <View style={[styles.filterCircle, styles.filterLeft]} />
-              <View style={[styles.filterCircle, styles.filterRight]} />
-            </>
-          ) : (
-            <>
-              {Platform.OS === 'web'
-                ? <Text style={styles.effectStar}>✦</Text>
-                : <Ionicons name="sparkles" size={28} color={chrome.effectGold} style={styles.shadow} />}
-              <Text style={[styles.effectAccent, styles.effectAccentLeft]}>✦</Text>
-              <Text style={[styles.effectAccent, styles.effectAccentRight]}>✦</Text>
-            </>
-          )}
-        </View>
-      ) : icon ? <Ionicons name={icon} size={railTitle ? 22 : rail ? 30 : 27} color={rail ? chrome.text : selected ? EDITOR_PINK : chrome.text} style={styles.shadow} /> : (
+      {icon ? <Ionicons name={icon} size={railTitle ? 22 : rail ? 30 : 27} color={rail ? chrome.text : selected ? EDITOR_PINK : chrome.text} style={styles.shadow} /> : (
         <Text style={[styles.glyph, styles.shadow]}>{glyph}</Text>
       )}
       {railTitle ? <Text numberOfLines={1} style={[styles.railTitle, styles.shadow]}>{railTitle}</Text> : null}
@@ -134,16 +115,6 @@ const styles = StyleSheet.create({
   icon: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   tool: { backgroundColor: 'transparent' },
   labeledTool: { width: '100%', paddingHorizontal: 2, gap: 1 },
-  colorIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
-  colorIconCompact: { width: 30, height: 30, transform: [{ scale: 0.88 }] },
-  filterCircle: { position: 'absolute', width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: chrome.iconOutline },
-  filterTop: { top: 1, left: 8, backgroundColor: chrome.filterPink },
-  filterLeft: { top: 14, left: 1, backgroundColor: chrome.filterBlue },
-  filterRight: { top: 14, left: 15, backgroundColor: chrome.filterYellow },
-  effectStar: { color: chrome.effectGold, fontSize: 34, lineHeight: 37, fontWeight: '900', textShadowColor: chrome.iconOutline, textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
-  effectAccent: { position: 'absolute', fontSize: 12, lineHeight: 14, fontWeight: '900', textShadowColor: chrome.iconOutline, textShadowRadius: 2, textShadowOffset: { width: 0, height: 1 } },
-  effectAccentLeft: { left: 0, bottom: 0, color: chrome.effectPink },
-  effectAccentRight: { right: 0, top: 0, color: chrome.effectBlue },
   railTitle: { color: chrome.text, fontSize: 10, fontWeight: '700', textAlign: 'center' },
   glyph: { color: chrome.text, fontFamily: fonts2026.sansSemiBold, fontSize: 22, fontWeight: '600', letterSpacing: -0.5 },
   shadow: { textShadowColor: chrome.iconShadow, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },

@@ -1,4 +1,3 @@
-import { DraftPill } from '@/src/screens/TikTokStyleEditor/DraftPill';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { cacheMediaUri, freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
 /**
@@ -1176,7 +1175,6 @@ export function ProfileScreen() {
           onHighlightLongPress={(highlight, reload) => setHighlightSheet({ ...highlight, reload })}
           onNewHighlight={() => go(`/profile/${account.username}/highlight/create`)}
         />
-        {isMe && <View style={{ paddingHorizontal: 16, paddingVertical: 6 }}><DraftPill always /></View>}
         {isMe && hasModeratorAccess ? (
           <Pressable
             onPress={() => go('/moderator')}
