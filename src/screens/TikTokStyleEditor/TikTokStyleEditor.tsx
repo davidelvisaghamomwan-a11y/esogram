@@ -5474,7 +5474,15 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
               <EditorIcon rail railTitle="Effects" label="Effects" artwork="effects" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
               <EditorIcon rail railTitle="Templates" label="Templates" icon="albums-outline" selected={templatesOpen} disabled={busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
               <EditorIcon rail railTitle="Voiceover" label="Voiceover" icon="mic-outline" selected={voiceOpen} disabled={templatesOpen || busy} onPress={() => openVoiceover()} />
-              <EditorIcon rail railTitle="Captions" label="Captions" glyph="CC" selected={captionsOpen} disabled={templatesOpen || busy} onPress={openCaptions} />
+              <EditorIcon rail railTitle="Captions" label="Captions" glyph="CC" selected={captionsOpen} disabled={templatesOpen || busy} onPress={() => {
+                if (clip?.type === 'video') {
+                  closeCanvasSheet();
+                  savePreviewHandoff(playing);
+                  setTimelineHistoryStarted(true);
+                  setMultiTrackOpen(true);
+                }
+                openCaptions();
+              }} />
             </>
           ) : (
             <>

@@ -228,27 +228,28 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const timelineWidth = Math.max(1, total * pixelsPerSecond);
   const standardPreview = previewSize(width, height, insets.top, insets.bottom, expanded, (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0));
   const magicHeight = Math.max(0, height * 0.58 - insets.top - 48);
-  const sheetPreviewHeight = Math.max(120, Math.min(height * 0.3, (width - 24) * 16 / 9));
+  const sheetHeight = Math.max(250, Math.min(height * 0.4, 360));
+  const reservedTimeline = 164 + (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0);
+  const sheetPreviewHeight = Math.max(120, Math.min(height * 0.34, height - insets.top - insets.bottom - 20 - 40 - sheetHeight - reservedTimeline));
   const previewHeight = captionSheet ? sheetPreviewHeight : renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9) : standardPreview.height;
   const previewWidth = captionSheet ? previewHeight * 9 / 16 : renderMagic ? previewHeight * 9 / 16 : standardPreview.width;
-  const sheetHeight = Math.max(280, Math.min(height * 0.43, 620));
   const half = trackWidth / 2;
   const trimLeftX = half + (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX - TRIM_HANDLE_W / 2;
   const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0);
 
-  return <View style={[styles.root, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
-    <View style={[styles.header, compact && styles.compactBar]}>
+  return <View style={[styles.root, { paddingTop: captionSheet ? 8 : insets.top, paddingBottom: Math.max(insets.bottom, captionSheet ? 4 : 12) + 8 }]}>
+    {captionSheet ? null : <View style={[styles.header, compact && styles.compactBar]}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={hitSlop} onPress={onBack} style={styles.headerButton}>
         <Ionicons name="chevron-back" size={27} color="#FFFFFF" />
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel="Next" hitSlop={hitSlop} onPress={onNext} style={[styles.headerButton, styles.next]}>
         <Ionicons name="arrow-forward" size={24} color="#FFFFFF" />
       </Pressable>
-    </View>
+    </View>}
     <View style={[styles.preview, { width: previewWidth, height: previewHeight }]}>
       {previewWidth > 0 && previewHeight > 0 ? renderPreview(previewWidth, previewHeight) : null}
     </View>
-    <View style={[styles.transport, compact && styles.compactBar]}>
+    <View style={[styles.transport, compact && styles.compactBar, captionSheet ? styles.captionTransport : undefined]}>
       <Text style={styles.time}>{formatDuration(playhead)} / {formatDuration(total)}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={hitSlop} onPress={onPlay} style={styles.play}>
         <Ionicons name={playing ? 'pause' : 'play'} size={25} color="#FFFFFF" />
@@ -390,6 +391,7 @@ const styles = StyleSheet.create({
   next: { backgroundColor: chrome.primary, borderRadius: 12 },
   preview: { alignSelf: 'center', borderRadius: 12, overflow: 'hidden', backgroundColor: '#171717' },
   transport: { height: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 },
+  captionTransport: { height: 40 },
   time: { color: '#FFFFFF', fontSize: 12, fontVariant: ['tabular-nums'], flex: 1 },
   play: { position: 'absolute', left: '50%', marginLeft: -22, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   transportActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },

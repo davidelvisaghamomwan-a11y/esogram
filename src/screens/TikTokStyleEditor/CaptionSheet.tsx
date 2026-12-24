@@ -192,9 +192,8 @@ export function CaptionSheet({
       ) : (
         <View style={styles.body}>
           {captions.length === 0 ? (
-            <View style={styles.empty}>
-              <Text style={styles.emptyTitle}>Auto captions</Text>
-              <Text style={styles.hint}>Reads the original sound and your voiceover. Here is the language.</Text>
+            <ScrollView contentContainerStyle={styles.empty} keyboardShouldPersistTaps="handled">
+              <Text style={styles.hint}>Reads the original sound and your voiceover. Pick the language, then generate.</Text>
               <Pressable accessibilityRole="button" accessibilityLabel={`Caption language, ${captionLanguageLabel(language)}`}
                 disabled={busy || generating} onPress={() => setPanel('language')} style={styles.languageButton}>
                 <Ionicons name="globe-outline" size={19} color="#FFFFFF" />
@@ -207,7 +206,7 @@ export function CaptionSheet({
                 <Text style={styles.generateText}>{generating ? `Generating captions ${progress}%` : 'Generate captions'}</Text>
               </Pressable>
               {generating ? <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.max(4, Math.min(100, progress))}%` }]} /></View> : null}
-            </View>
+            </ScrollView>
           ) : (
             <>
               {generating ? (
@@ -279,18 +278,17 @@ export function CaptionSheet({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#121212', borderTopLeftRadius: 20, borderTopRightRadius: 20, overflow: 'hidden' },
-  header: { height: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14 },
+  header: { height: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14 },
   headerButton: { minWidth: 58, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   title: { color: '#FFFFFF', fontSize: 18, fontWeight: '700' },
   done: { color: BLUE, fontSize: 17, fontWeight: '700' },
   body: { flex: 1, minHeight: 0 },
   listContent: { paddingHorizontal: 16, paddingBottom: 12, gap: 4 },
-  empty: { flex: 1, paddingHorizontal: 20, paddingTop: 18, gap: 12 },
-  emptyTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '700' },
+  empty: { flexGrow: 1, paddingHorizontal: 16, paddingVertical: 10, gap: 9 },
   hint: { color: '#A1A1AA', fontSize: 13, lineHeight: 18 },
-  languageButton: { minHeight: 48, borderRadius: 14, backgroundColor: PANEL, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 },
+  languageButton: { minHeight: 44, borderRadius: 14, backgroundColor: PANEL, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 },
   languageButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600', flex: 1 },
-  generateButton: { minHeight: 52, borderRadius: 16, backgroundColor: '#FE2C55', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  generateButton: { minHeight: 46, borderRadius: 16, backgroundColor: '#FE2C55', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   generateText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
   disabled: { opacity: 0.5 },
   progressTrack: { height: 4, borderRadius: 2, backgroundColor: '#2C2C2E', overflow: 'hidden' },
@@ -298,16 +296,16 @@ const styles = StyleSheet.create({
   progressWrap: { paddingHorizontal: 16, paddingBottom: 8, gap: 6 },
   progressRow: { flexDirection: 'row', justifyContent: 'space-between' },
   progressText: { color: '#A1A1AA', fontSize: 12 },
-  lineRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12, minHeight: 50 },
+  lineRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, minHeight: 46 },
   lineSelected: { backgroundColor: '#2F2F2F' },
   time: { color: '#8E8E93', fontSize: 14, fontVariant: ['tabular-nums'], minWidth: 40 },
   lineText: { color: '#FFFFFF', fontSize: 17, flex: 1, fontWeight: '500' },
   lineInput: { color: '#FFFFFF', fontSize: 17, flex: 1, padding: 0, maxHeight: 96, fontWeight: '500' },
   notice: { color: '#A1A1AA', fontSize: 13, paddingHorizontal: 16, paddingBottom: 6 },
   error: { color: '#FF6B6B', fontSize: 13, paddingHorizontal: 16, paddingBottom: 6 },
-  toolsRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#2C2C2E' },
-  tool: { flex: 1, minHeight: 74, borderRadius: 16, backgroundColor: PANEL, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, gap: 5 },
-  toolLabel: { color: '#FFFFFF', fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  toolsRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 6, paddingBottom: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#2C2C2E' },
+  tool: { flex: 1, minHeight: 64, borderRadius: 16, backgroundColor: PANEL, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, gap: 4 },
+  toolLabel: { color: '#FFFFFF', fontSize: 11, fontWeight: '600', textAlign: 'center' },
   panelHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
   panelTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
   panelBack: { minHeight: 40, minWidth: 54, alignItems: 'flex-end', justifyContent: 'center' },
