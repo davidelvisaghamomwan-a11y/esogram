@@ -235,6 +235,8 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
               artworkUrl: null,
               startTime: window.startTime,
               duration: window.duration,
+              trimStart: window.startTime,
+              trimDuration: window.duration,
             };
           })()
         : input.audioId
