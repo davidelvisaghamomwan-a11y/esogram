@@ -7044,6 +7044,8 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     volumeLabel: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
     trimTitle: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: '700' },
     trimHint: { color: SHEET_MUTED, fontSize: 13, fontFamily: fonts2026.sansMedium, textAlign: 'center' },
+    trimProgressTrack: { height: 8, borderRadius: 4, backgroundColor: '#E6E6E6', overflow: 'hidden', position: 'relative' },
+    trimProgressWindow: { position: 'absolute', top: 0, bottom: 0, backgroundColor: colors.danger, borderRadius: 4 },
     trimReadout: { color: SOLID_BLACK, fontSize: 13, fontFamily: fonts2026.sansSemiBold, fontWeight: '600', textAlign: 'center', fontVariant: ['tabular-nums'] },
     checkMark: { color: colors.text, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: '700' },
     volumeZero: { color: '#808080' },
