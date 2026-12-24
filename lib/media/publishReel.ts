@@ -242,7 +242,13 @@ export async function publishVideoReel(input: {
     musicMuted: input.musicMuted ?? false,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
     audio: input.music
-      ? { id: input.music.id, name: input.music.title, artist: input.music.artist, artworkUrl: null }
+      ? {
+          id: input.music.id, name: input.music.title, artist: input.music.artist, artworkUrl: null,
+          startTime: input.music.trimStart ?? input.music.startTime ?? 0,
+          duration: input.music.trimDuration ?? input.music.duration ?? null,
+          trimStart: input.music.trimStart ?? input.music.startTime ?? 0,
+          trimDuration: input.music.trimDuration ?? input.music.duration ?? null,
+        }
       : input.audioId
         ? { id: input.audioId, name: input.audioName ?? 'Audio', artist: input.audioArtist ?? '', artworkUrl: null }
         : null,
