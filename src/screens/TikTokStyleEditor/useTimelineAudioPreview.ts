@@ -4,9 +4,9 @@ import { createSoundPreviewSource } from '@/lib/media/mixTimelineSoundEffects';
 import { renderSoundEffects, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 
 /** Plays draft layers against output time without adding them to the preview video file. */
-export function useTimelineAudioPreview({ enabled, cycle, playhead, durationMs, cues, voiceUri, voiceDurationMs, voiceVolume }: {
+export function useTimelineAudioPreview({ enabled, cycle, playhead, durationMs, cues, voiceUri, voiceStartMs, voiceSourceStartMs, voiceDurationMs, voiceVolume }: {
   enabled: boolean; cycle: number; playhead: number; durationMs: number; cues: TimelineSoundCue[];
-  voiceUri: string | null; voiceDurationMs: number; voiceVolume: number;
+  voiceUri: string | null; voiceStartMs: number; voiceSourceStartMs: number; voiceDurationMs: number; voiceVolume: number;
 }) {
   const playheadRef = useRef(playhead);
   playheadRef.current = playhead;
@@ -16,34 +16,47 @@ export function useTimelineAudioPreview({ enabled, cycle, playhead, durationMs, 
     let active = true;
     const players = new Set<Audio.Sound>();
     const sources: (() => void)[] = [];
-    const listen = async (uri: string, length: number, volume: number) => {
-      if (playheadRef.current * 1000 >= length || volume <= 0) return;
-      const { sound } = await Audio.Sound.createAsync({ uri }, { shouldPlay: false, volume });
+    const scheduled: ReturnType<typeof setTimeout>[] = [];
+    const listen = async ({ uri, length, volume, start = 0, sourceStart = 0 }: { uri: string; length: number; volume: number; start?: number; sourceStart?: number }) => {
+      if (playheadRef.current * 1000 >= start + length || volume <= 0) return;
+      const { sound } = await Audio.Sound.createAsync({ uri }, { shouldPlay: false, volume, progressUpdateIntervalMillis: 50 });
       if (!active) {
         void sound.unloadAsync().catch(() => {});
         return;
       }
       players.add(sound);
-      const positionMillis = Math.max(0, Math.round(playheadRef.current * 1000));
-      if (positionMillis < length) await sound.setStatusAsync({ positionMillis, shouldPlay: true });
+      const play = () => {
+        if (!active) return;
+        const positionMillis = Math.max(0, Math.round(playheadRef.current * 1000 - start));
+        if (positionMillis < length) {
+          sound.setOnPlaybackStatusUpdate((status) => {
+            if (status.isLoaded && status.isPlaying && status.positionMillis >= sourceStart + length) void sound.pauseAsync().catch(() => {});
+          });
+          void sound.setStatusAsync({ positionMillis: sourceStart + positionMillis, shouldPlay: true }).catch(() => {});
+        }
+      };
+      const delay = start - playheadRef.current * 1000;
+      if (delay > 0) scheduled.push(setTimeout(play, delay));
+      else play();
     };
     const timer = setTimeout(() => {
       if (!active) return;
-      if (voiceUri) void listen(voiceUri, voiceDurationMs, voiceVolume).catch(() => {});
+      if (voiceUri) void listen({ uri: voiceUri, length: voiceDurationMs, volume: voiceVolume, start: voiceStartMs, sourceStart: voiceSourceStartMs }).catch(() => {});
       try {
         const track = renderSoundEffects(cues, durationMs);
         if (track) {
           const source = createSoundPreviewSource(track.bytes);
           sources.push(source.release);
-          void listen(source.uri, track.durationMs, 1).catch(() => {});
+          void listen({ uri: source.uri, length: track.durationMs, volume: 1 }).catch(() => {});
         }
       } catch { /* An unavailable audio preview should not interrupt video playback. */ }
     }, 0);
     return () => {
       active = false;
       clearTimeout(timer);
+      scheduled.forEach(clearTimeout);
       void Promise.all([...players].map((sound) => sound.unloadAsync().catch(() => {})))
         .finally(() => sources.forEach((release) => release()));
     };
-  }, [cycle, cues, durationMs, enabled, voiceDurationMs, voiceUri, voiceVolume]);
+  }, [cycle, cues, durationMs, enabled, voiceDurationMs, voiceStartMs, voiceSourceStartMs, voiceUri, voiceVolume]);
 }

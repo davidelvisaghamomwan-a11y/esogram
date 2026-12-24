@@ -81,6 +81,7 @@ const GRADIENTS: Record<ReelEffectKind, [string, string]> = {
   sunset: [...editorEffectColors.sunsetPreviewGradient],
   confetti: [...editorEffectColors.confettiPreviewGradient],
   prism: [...editorEffectColors.prismPreviewGradient],
+  aurora: [...editorEffectColors.auroraPreviewGradient],
 };
 
 const ICONS: Record<ReelEffectKind, keyof typeof MaterialCommunityIcons.glyphMap> = {
@@ -95,6 +96,7 @@ const ICONS: Record<ReelEffectKind, keyof typeof MaterialCommunityIcons.glyphMap
   sunset: 'weather-sunset',
   confetti: 'party-popper',
   prism: 'diamond-stone',
+  aurora: 'weather-night',
 };
 
 function flash(message: string) {

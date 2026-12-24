@@ -1,3 +1,6 @@
+/** Default timeline spacing; a second moves 30% farther than the original 40px. */
+export const DEFAULT_TIMELINE_PIXELS_PER_SECOND = 52;
+
 /** Timeline scroll coordinates are output time, not source-media time. */
 export function timeAtOffset(offset: number, pixelsPerSecond: number, duration: number): number {
   if (!Number.isFinite(offset) || !Number.isFinite(pixelsPerSecond) || pixelsPerSecond <= 0 || !Number.isFinite(duration)) return 0;

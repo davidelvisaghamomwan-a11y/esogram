@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FlatList, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { FlatList, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
@@ -15,13 +15,13 @@ import type { EditorClip } from '@/src/types/create';
 import { formatDuration } from '@/src/utils/format';
 import { TIMELINE_SOUND_EFFECTS, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { MusicChoice } from './editorData';
-import { previewSize, timeAtOffset } from './multiTrackLayout';
+import { DEFAULT_TIMELINE_PIXELS_PER_SECOND, previewSize, timeAtOffset } from './multiTrackLayout';
 import { readWebFilmstrip } from './webFilmstrip';
 
-type Tool = 'edit' | 'sound' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust';
+type Tool = 'edit' | 'sound' | 'voiceover' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust';
 type Props = {
   clips: EditorClip[]; currentClip: number; onSelectClip: (index: number) => void; speed: number; total: number; playhead: number; playing: boolean;
-  music: MusicChoice | null; soundCues: TimelineSoundCue[]; voiceoverDuration: number; muted: boolean; active: boolean;
+  music: MusicChoice | null; soundCues: TimelineSoundCue[]; voiceoverDuration: number; voiceoverStart: number; onVoiceoverEdit: (mode: 'move' | 'start' | 'end', delta: number) => void; muted: boolean; active: boolean;
   onSeek: (seconds: number) => void; onPlay: () => void; onMute: () => void;
   onBack: () => void; onNext: () => void; onAdd: () => void; onAudio: () => void;
   onTool: (tool: Tool) => void; onUndo: () => void; onRedo: () => void;
@@ -30,15 +30,15 @@ type Props = {
 };
 
 const labels = {
-  en: ['Edit', 'Sound', 'Text', 'Effects', 'Magic', 'Captions', 'Adjust'],
-  es: ['Editar', 'Sonido', 'Texto', 'Efectos', 'Magia', 'Subtítulos', 'Ajustar'],
-  fr: ['Modifier', 'Son', 'Texte', 'Effets', 'Magie', 'Sous-titres', 'Réglages'],
-  de: ['Bearbeiten', 'Ton', 'Text', 'Effekte', 'Magie', 'Untertitel', 'Anpassen'],
-  pt: ['Editar', 'Som', 'Texto', 'Efeitos', 'Mágica', 'Legendas', 'Ajustar'],
+  en: ['Edit', 'Sound', 'Voiceover', 'Text', 'Effects', 'Magic', 'Captions', 'Adjust'],
+  es: ['Editar', 'Sonido', 'Voz en off', 'Texto', 'Efectos', 'Magia', 'Subtítulos', 'Ajustar'],
+  fr: ['Modifier', 'Son', 'Voix off', 'Texte', 'Effets', 'Magie', 'Sous-titres', 'Réglages'],
+  de: ['Bearbeiten', 'Ton', 'Voiceover', 'Text', 'Effekte', 'Magie', 'Untertitel', 'Anpassen'],
+  pt: ['Editar', 'Som', 'Narração', 'Texto', 'Efeitos', 'Mágica', 'Legendas', 'Ajustar'],
 } as const;
 const tools: { id: Tool; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'edit', icon: 'cut-outline' }, { id: 'sound', icon: 'musical-notes-outline' },
-  { id: 'text', icon: 'text-outline' }, { id: 'effects', icon: 'color-wand-outline' },
+  { id: 'voiceover', icon: 'mic-outline' }, { id: 'text', icon: 'text-outline' }, { id: 'effects', icon: 'color-wand-outline' },
   { id: 'magic', icon: 'sparkles-outline' }, { id: 'captions', icon: 'chatbox-ellipses-outline' }, { id: 'adjust', icon: 'options-outline' },
 ];
 const hitSlop = { top: 8, bottom: 8, left: 6, right: 6 };
@@ -71,7 +71,7 @@ async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string
   return frames;
 }
 
-export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, muted, active,
+export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
   onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onTool, onUndo, onRedo, canUndo, canRedo, renderPreview }: Props) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -80,14 +80,14 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const toolWidth = Math.max(TOUCH_TARGET, Math.min(72, Math.floor((width - insets.left - insets.right - 24 - 5 * 6) / 6)));
   const names = labels[language.code as keyof typeof labels] ?? labels.en;
   const [expanded, setExpanded] = useState(false);
-  const [pixelsPerSecond, setPixelsPerSecond] = useState(40);
+  const [pixelsPerSecond, setPixelsPerSecond] = useState(DEFAULT_TIMELINE_PIXELS_PER_SECOND);
   const [frames, setFrames] = useState<Record<string, string[]>>({});
   const [trackWidth, setTrackWidth] = useState(Math.max(1, width - 52));
   const scrollRef = useRef<ScrollView>(null);
   const isDragging = useRef(false);
   const pendingSeek = useRef<number | null>(null);
   const seekFrame = useRef<number | null>(null);
-  const zoomStart = useRef(40);
+  const zoomStart = useRef(DEFAULT_TIMELINE_PIXELS_PER_SECOND);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
   const clipKey = clips.map((clip) => `${clip.id}|${clip.uri}|${clip.start}|${clip.end}`).join('\n');
@@ -132,7 +132,26 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const pinch = useMemo(() => Gesture.Pinch().runOnJS(true)
     .onStart(() => { zoomStart.current = pixelsPerSecond; })
     .onUpdate((event) => updateZoom(event.scale)), [pixelsPerSecond, updateZoom]);
-  const timelineGesture = useMemo(() => Gesture.Simultaneous(pinch, Gesture.Native()), [pinch]);
+  const scrollGesture = useMemo(() => Gesture.Native(), []);
+  const timelineGesture = useMemo(() => Gesture.Simultaneous(pinch, scrollGesture), [pinch, scrollGesture]);
+  const voicePointerStart = useRef<number | null>(null);
+  const voiceWebDrag = (mode: 'move' | 'start' | 'end'): ViewProps => Platform.OS !== 'web' ? {} : {
+    onPointerDown: (event) => {
+      event.stopPropagation();
+      voicePointerStart.current = event.nativeEvent.clientX;
+      (event.target as unknown as HTMLElement).setPointerCapture(event.nativeEvent.pointerId);
+    },
+    onPointerUp: (event) => {
+      event.stopPropagation();
+      const start = voicePointerStart.current;
+      voicePointerStart.current = null;
+      if (start !== null) onVoiceoverEdit(mode, (event.nativeEvent.clientX - start) / pixelsPerSecond);
+    },
+    onPointerCancel: () => { voicePointerStart.current = null; },
+  };
+  const voiceGesture = (mode: 'move' | 'start' | 'end') => Gesture.Pan().runOnJS(true).activeOffsetX([-5, 5])
+    .blocksExternalGesture(scrollGesture)
+    .onEnd(({ translationX }) => onVoiceoverEdit(mode, translationX / pixelsPerSecond));
   const rulerStep = pixelsPerSecond < 30 ? 5 : pixelsPerSecond < 70 ? 2 : 1;
   const ticks = Math.min(500, Math.floor(total / rulerStep) + 1);
   const timelineWidth = Math.max(1, total * pixelsPerSecond);
@@ -157,8 +176,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         <Ionicons name={playing ? 'pause' : 'play'} size={25} color="#FFFFFF" />
       </Pressable>
       <View style={styles.transportActions}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Undo" disabled={!canUndo} hitSlop={hitSlop} onPress={onUndo}><Ionicons name="arrow-undo-outline" size={22} color={canUndo ? '#FFFFFF' : '#666666'} /></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Redo" disabled={!canRedo} hitSlop={hitSlop} onPress={onRedo}><Ionicons name="arrow-redo-outline" size={22} color={canRedo ? '#FFFFFF' : '#666666'} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Undo" disabled={!canUndo} accessibilityState={{ disabled: !canUndo }} style={styles.historyButton} onPress={onUndo}><Ionicons name="arrow-undo-outline" size={28} color={canUndo ? '#FFFFFF' : '#666666'} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Redo" disabled={!canRedo} accessibilityState={{ disabled: !canRedo }} style={styles.historyButton} onPress={onRedo}><Ionicons name="arrow-redo-outline" size={28} color={canRedo ? '#FFFFFF' : '#666666'} /></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Reduce preview' : 'Expand preview'} hitSlop={hitSlop} onPress={() => setExpanded(!expanded)}><Ionicons name={expanded ? 'contract-outline' : 'expand-outline'} size={21} color="#FFFFFF" /></Pressable>
       </View>
     </View>
@@ -204,15 +223,30 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                 <Ionicons name="musical-note" size={16} color="#101326" />
                 <Text numberOfLines={1} style={styles.audioText}>{music?.title ?? names[1]}</Text>
               </Pressable>
-              {voiceoverDuration > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Edit recorded voiceover"
-                onPress={() => onTool('sound')} style={[styles.extraAudio, { width: Math.max(28, Math.min(total, voiceoverDuration) * pixelsPerSecond) }]}>
-                <Text style={styles.audioText} numberOfLines={1}>Voiceover</Text>
-              </Pressable> : null}
+              {voiceoverDuration > 0 && voiceoverStart < total ? <View style={[styles.extraAudio, {
+                marginLeft: voiceoverStart * pixelsPerSecond, width: Math.max(1, Math.min(total - voiceoverStart, voiceoverDuration) * pixelsPerSecond),
+                flexDirection: 'row', paddingHorizontal: 0,
+              }]}>
+                <GestureDetector gesture={voiceGesture('start').enabled(Platform.OS !== 'web')}>
+                  <View {...voiceWebDrag('start')} accessibilityLabel="Trim voiceover start" style={styles.voiceEdge} />
+                </GestureDetector>
+                <GestureDetector gesture={voiceGesture('move').enabled(Platform.OS !== 'web')}>
+                  <View {...voiceWebDrag('move')} accessibilityLabel="Move voiceover" style={styles.voiceMove}>
+                    <Ionicons name="reorder-two" size={14} color="#20203B" />
+                  </View>
+                </GestureDetector>
+                <Pressable accessibilityRole="button" accessibilityLabel="Edit recorded voiceover" onPress={() => onTool('voiceover')} style={{ flex: 1 }}>
+                  <Text style={styles.audioText} numberOfLines={1}>Voiceover</Text>
+                </Pressable>
+                <GestureDetector gesture={voiceGesture('end').enabled(Platform.OS !== 'web')}>
+                  <View {...voiceWebDrag('end')} accessibilityLabel="Trim voiceover end" style={styles.voiceEdge} />
+                </GestureDetector>
+              </View> : null}
               {soundCues.length ? <View style={[styles.effectLane, { width: timelineWidth }]}>
                 {soundCues.filter((cue) => cue.startMs / 1000 < total).map((cue) => {
                   const effect = TIMELINE_SOUND_EFFECTS[cue.soundId];
                   return <Pressable key={cue.id} accessibilityRole="button" accessibilityLabel={`Edit sound effect ${effect.title}`}
-                    onPress={() => onTool('sound')} style={[styles.extraAudio, styles.effectCue, {
+                    disabled style={[styles.extraAudio, styles.effectCue, {
                       left: cue.startMs / 1000 * pixelsPerSecond,
                       width: Math.max(18, Math.min(effect.durationMs / 1000, total - cue.startMs / 1000) * pixelsPerSecond),
                     }]}><Ionicons name="musical-note" size={12} color="#101326" /></Pressable>;
@@ -226,9 +260,9 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     </View>
     <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={styles.dock}
       contentContainerStyle={styles.dockContent} renderItem={({ item, index }) =>
-        <Pressable accessibilityRole="button" accessibilityLabel={names[index]} hitSlop={hitSlop} onPress={() => onTool(item.id)} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool]}>
-          <Ionicons name={item.icon} color="#FFFFFF" size={23} />
-          <Text numberOfLines={1} adjustsFontSizeToFit style={styles.toolText}>{names[index]}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={names[index]} hitSlop={hitSlop} onPress={() => onTool(item.id)} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, (item.id === 'sound' || item.id === 'voiceover') && styles.audioTool]}>
+          <Ionicons name={item.icon} color="#FFFFFF" size={item.id === 'sound' || item.id === 'voiceover' ? 26 : 23} />
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toolText, (item.id === 'sound' || item.id === 'voiceover') && styles.audioToolText]}>{names[index]}</Text>
         </Pressable>} />
   </View>;
 }
@@ -243,7 +277,8 @@ const styles = StyleSheet.create({
   transport: { height: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 },
   time: { color: '#FFFFFF', fontSize: 12, fontVariant: ['tabular-nums'], flex: 1 },
   play: { position: 'absolute', left: '50%', marginLeft: -22, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  transportActions: { flexDirection: 'row', alignItems: 'center', gap: 18 },
+  transportActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  historyButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   timelineRow: { flex: 1, minHeight: 0, flexDirection: 'row', overflow: 'hidden' },
   trackHeader: { width: 52, paddingTop: 42, alignItems: 'center' },
   timelineViewport: { flex: 1 },
@@ -254,6 +289,8 @@ const styles = StyleSheet.create({
   add: { width: 44, height: 44, marginLeft: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 8 },
   audio: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 9, borderRadius: 8, backgroundColor: '#8FA8FF' },
   audioText: { color: '#101326', flex: 1, fontSize: 12, fontWeight: '600' },
+  voiceMove: { width: 14, justifyContent: 'center' },
+  voiceEdge: { width: 9, backgroundColor: 'rgba(255,255,255,0.45)', alignSelf: 'stretch' },
   extraAudio: { height: 22, marginTop: 4, borderRadius: 5, backgroundColor: '#B5B0FF', paddingHorizontal: 3, justifyContent: 'center' },
   effectLane: { height: 26 },
   effectCue: { position: 'absolute', alignItems: 'center' },
@@ -262,5 +299,7 @@ const styles = StyleSheet.create({
   dockContent: { gap: 6, paddingHorizontal: 12, paddingTop: 6 },
   tool: { height: 58, borderRadius: 10, backgroundColor: chrome.control, justifyContent: 'center', alignItems: 'center', gap: 4, paddingHorizontal: 4 },
   compactTool: { height: 50 },
+  audioTool: { width: 72, height: 72, borderRadius: 16, backgroundColor: '#242424' },
+  audioToolText: { fontSize: 14 },
   toolText: { color: '#FFFFFF', fontSize: 11, textAlign: 'center' },
 });

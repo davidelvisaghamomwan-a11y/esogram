@@ -54,7 +54,7 @@ export async function publishVideoReel(input: {
   editorDraft?: Record<string, unknown> | null;
   publishKey?: string;
   /** A recorded voiceover: its file, level and length. Mixed over the video's sound. */
-  voiceover?: { uri: string; volume: number; durationMs: number } | null;
+  voiceover?: { uri: string; volume: number; durationMs: number; startMs?: number; sourceStartMs?: number } | null;
   soundCues?: TimelineSoundCue[];
   onRenderedMedia?: (uri: string) => void;
   signal: AbortSignal;
@@ -113,16 +113,18 @@ export async function publishVideoReel(input: {
     };
   }
 
-  if (input.voiceover) {
+  const voiceVideoDurationMs = Math.max(1, uploadInput.durationMs ?? (input.media.duration ?? 15) * 1000);
+  const voiceDelayMs = input.voiceover?.startMs ?? 0;
+  if (input.voiceover && voiceDelayMs < voiceVideoDurationMs) {
     input.onProgress(38, 'Mixing voiceover');
-    const videoDurationMs = Math.max(1, uploadInput.durationMs ?? (input.media.duration ?? 15) * 1000);
-    const voiceMs = Math.max(1, Math.min(input.voiceover.durationMs, videoDurationMs));
+    const voiceMs = Math.max(1, Math.min(input.voiceover.durationMs, voiceVideoDurationMs - voiceDelayMs));
     // With music, the first mix already set the original and music levels, so the
     // video's sound keeps them at 1. Without music, the original sound uses its own level.
     const voiced = await AudioMixer.mix(uploadInput.uri, input.voiceover.uri, {
-      musicStartMs: 0,
+      musicStartMs: input.voiceover.sourceStartMs ?? 0,
+      musicDelayMs: voiceDelayMs,
       musicDurationMs: voiceMs,
-      videoDurationMs,
+      videoDurationMs: voiceVideoDurationMs,
       videoVolume: input.music ? 1 : input.videoVolume ?? 1,
       musicVolume: input.voiceover.volume,
     });

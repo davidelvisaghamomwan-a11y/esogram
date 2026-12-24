@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/types/create';
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
@@ -7,6 +7,11 @@ import type { CaptionItem, DrawStroke, MusicChoice } from './editorData';
 
 export type EditSnapshot = {
   clips: EditorClip[];
+  rotationDeg: 0 | 90 | 180 | 270;
+  videoSize: import('@/lib/media/editorTimeline').VideoSize;
+  videoTransform: { scale: number; x: number; y: number; rotation?: number; flipX?: boolean; angle?: number; aspect?: number };
+  hasVideoSizePreference: boolean;
+  duckingEnabled: boolean;
   texts: TextOverlay[];
   stickers: StickerOverlay[];
   speed: number;
@@ -16,48 +21,64 @@ export type EditSnapshot = {
   videoVolume: number;
   filters: Record<string, { name: FilterName; intensity: number }>;
   effectId: string;
+  template: string | null;
   adjustments: VideoAdjustments;
   autoCutPlan: AutoCutPlan | null;
   captions: CaptionItem[];
   soundCues: TimelineSoundCue[];
   voiceUri: string | null;
   voiceDurationSec: number;
+  voiceStart: number;
+  voiceSourceStart: number;
   voiceVolume: number;
   keepOriginalSound: boolean;
   strokes: DrawStroke[];
   transition: 'none' | 'fade' | 'flash' | 'zoom';
 };
 
-/** Keep bounded snapshots of non-destructive edits; playback position is not an edit. */
-export function useEditHistory(snapshot: EditSnapshot, apply: (snapshot: EditSnapshot) => void, enabled = true) {
-  const history = useRef<EditSnapshot[]>([]);
-  const index = useRef(-1);
-  const applying = useRef(false);
-  const latestApply = useRef(apply);
-  latestApply.current = apply;
-  const [version, setVersion] = useState(0);
-  const { clips, texts, stickers, speed, music, musicMuted, musicLevel, videoVolume, filters, effectId, adjustments, autoCutPlan, captions, soundCues, voiceUri, voiceDurationSec, voiceVolume, keepOriginalSound, strokes, transition } = snapshot;
+export const EDIT_HISTORY_STEPS = 50;
 
-  useEffect(() => {
-    if (!enabled || !clips.length) return;
-    if (applying.current) { applying.current = false; return; }
-    const next = { clips, texts, stickers, speed, music, musicMuted, musicLevel, videoVolume, filters, effectId, adjustments, autoCutPlan, captions, soundCues, voiceUri, voiceDurationSec, voiceVolume, keepOriginalSound, strokes, transition };
-    const previous = history.current[index.current];
-    if (previous && Object.keys(next).every((key) => previous[key as keyof EditSnapshot] === next[key as keyof EditSnapshot])) return;
-    history.current = [...history.current.slice(0, index.current + 1), next].slice(-40);
-    index.current = history.current.length - 1;
+type History<T> = { entries: T[]; index: number };
+
+export function recordEdit<T extends object>(history: History<T>, snapshot: T): History<T> {
+  const prior = history.entries[history.index];
+  if (prior && Object.keys(snapshot).every((name) => {
+    const key = name as keyof T;
+    return prior[key] === snapshot[key] || JSON.stringify(prior[key]) === JSON.stringify(snapshot[key]);
+  })) return history;
+  // Keep the current snapshot plus 50 earlier edits.
+  const entries = [...history.entries.slice(0, history.index + 1), snapshot].slice(-(EDIT_HISTORY_STEPS + 1));
+  return { entries, index: entries.length - 1 };
+}
+
+export function stepEdit<T>(history: History<T>, direction: -1 | 1): History<T> {
+  const index = history.index + direction;
+  return index < 0 || index >= history.entries.length ? history : { ...history, index };
+}
+
+/** Capture completed edits, never transport state or transient previews. */
+export function useEditHistory(snapshot: EditSnapshot, apply: (snapshot: EditSnapshot) => void, enabled: boolean, editing: boolean) {
+  const history = useRef<History<EditSnapshot>>({ entries: [], index: -1 });
+  const [version, setVersion] = useState(0);
+  void version;
+  useLayoutEffect(() => {
+    if (!enabled || editing || !snapshot.clips.length) return;
+    const next = recordEdit(history.current, snapshot);
+    if (next === history.current) return;
+    history.current = next;
     setVersion((value) => value + 1);
-  }, [clips, texts, stickers, speed, music, musicMuted, musicLevel, videoVolume, filters, effectId, adjustments, autoCutPlan, captions, soundCues, voiceUri, voiceDurationSec, voiceVolume, keepOriginalSound, strokes, transition, enabled]);
+  }, [enabled, editing, snapshot]);
 
   const move = (direction: -1 | 1) => {
-    const next = index.current + direction;
-    if (next < 0 || next >= history.current.length) return;
-    applying.current = true;
-    index.current = next;
-    latestApply.current(history.current[next]);
+    const next = stepEdit(history.current, direction);
+    if (!enabled || editing || next === history.current) return;
+    history.current = next;
+    apply(next.entries[next.index]);
     setVersion((value) => value + 1);
   };
-  // version makes the availability update after the effect records an edit.
-  void version;
-  return { undo: () => move(-1), redo: () => move(1), canUndo: index.current > 0, canRedo: index.current < history.current.length - 1 };
+  return {
+    undo: () => move(-1), redo: () => move(1),
+    canUndo: !editing && history.current.index > 0,
+    canRedo: !editing && history.current.index < history.current.entries.length - 1,
+  };
 }

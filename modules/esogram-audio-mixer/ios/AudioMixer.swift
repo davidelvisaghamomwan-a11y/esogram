@@ -41,7 +41,8 @@ enum AudioMixer {
     let requestedMusicMs = max(0, options.musicDurationMs)
     let videoDurationMs = min(timelineDurationMs, videoDuration.seconds * 1000)
     let availableMusicMs = max(0, musicDuration.seconds * 1000 - sourceStartMs)
-    let clipDurationMs = min(requestedMusicMs, min(availableMusicMs, videoDurationMs))
+    let delayMs = min(videoDurationMs, max(0, options.musicDelayMs))
+    let clipDurationMs = min(requestedMusicMs, min(availableMusicMs, videoDurationMs - delayMs))
     guard clipDurationMs > 0 else { throw AudioMixerError.invalidRange }
 
     let composition = AVMutableComposition()
@@ -90,8 +91,9 @@ enum AudioMixer {
     let musicStart = CMTime(seconds: sourceStartMs / 1000, preferredTimescale: 1000)
     let clipDuration = CMTime(seconds: clipDurationMs / 1000, preferredTimescale: 1000)
     guard CMTimeCompare(clipDuration, .zero) > 0 else { throw AudioMixerError.invalidRange }
-    let musicEnd = options.loopMusic ? videoRange.duration : clipDuration
-    var cursor = CMTime.zero
+    let delay = CMTime(seconds: delayMs / 1000, preferredTimescale: 1000)
+    let musicEnd = options.loopMusic ? videoRange.duration : CMTimeAdd(delay, clipDuration)
+    var cursor = delay
     while CMTimeCompare(cursor, musicEnd) < 0 {
       let duration = CMTimeMinimum(clipDuration, CMTimeSubtract(musicEnd, cursor))
       try outputMusicTrack.insertTimeRange(

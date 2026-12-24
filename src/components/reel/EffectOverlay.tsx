@@ -178,6 +178,11 @@ export default function EffectOverlay({ effect, rounded = 0, frameWidth = EFFECT
           style={StyleSheet.absoluteFill} />
       ) : null}
 
+      {kind === 'aurora' ? (
+        <LinearGradient colors={editorEffectColors.auroraGradient} start={{ x: 0, y: 0 }} end={{ x: 0.8, y: 1 }}
+          style={StyleSheet.absoluteFill} />
+      ) : null}
+
       {kind === 'prism' ? (
         <LinearGradient colors={editorEffectColors.prismGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
           locations={[0, 0.4, 0.6, 1]} style={StyleSheet.absoluteFill} />

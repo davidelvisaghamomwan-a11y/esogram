@@ -54,7 +54,7 @@ export type SharedEditorDraft = {
   captions: CaptionItem[];
   adjustments?: Partial<VideoAdjustments>;
   soundCues?: TimelineSoundCue[];
-  voiceover?: { uri: string; seconds: number; volume: number; keepsOriginal: boolean };
+  voiceover?: { uri: string; seconds: number; start?: number; sourceStart?: number; volume: number; keepsOriginal: boolean };
   cover?: { kind: 'frame' | 'picture'; uri: string; text: string; color: string };
   autoCutPlan?: AutoCutPlan | null;
   rotationDeg?: 0 | 90 | 180 | 270;

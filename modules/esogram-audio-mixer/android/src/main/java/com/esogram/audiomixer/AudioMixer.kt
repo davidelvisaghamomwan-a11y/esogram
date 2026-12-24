@@ -5,6 +5,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.DefaultGainProvider
 import androidx.media3.common.audio.GainProcessor
@@ -42,7 +43,8 @@ object AudioMixer {
 
     val sourceDurationMs = readDurationMs(context, musicUri)
     val availableMusicMs = sourceDurationMs?.let { max(0L, it - sourceStartMs) } ?: requestedDurationMs
-    val clipDurationMs = min(requestedDurationMs, min(availableMusicMs, videoDurationMs))
+    val delayMs = options.musicDelayMs.toLong().coerceIn(0L, videoDurationMs)
+    val clipDurationMs = min(requestedDurationMs, min(availableMusicMs, videoDurationMs - delayMs))
     if (clipDurationMs <= 0L) {
       promise.reject("ERR_AUDIO_MIX", "The selected music clip is outside the track duration", null)
       return
@@ -83,8 +85,14 @@ object AudioMixer {
     } else {
       EditedMediaItemSequence.withAudioAndVideoFrom(listOf(videoEdited))
     }
-    val musicSequence = EditedMediaItemSequence.withAudioFrom(listOf(musicEdited))
-      .buildUpon()
+    val musicSequenceBuilder = if (delayMs > 0L) {
+      EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+        .addGap(delayMs * 1000L)
+        .addItem(musicEdited)
+    } else {
+      EditedMediaItemSequence.withAudioFrom(listOf(musicEdited)).buildUpon()
+    }
+    val musicSequence = musicSequenceBuilder
       .setIsLooping(options.loopMusic && clipDurationMs < videoDurationMs)
       .build()
     val composition = Composition.Builder(listOf(visualSequence, musicSequence)).build()

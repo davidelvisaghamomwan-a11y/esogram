@@ -26,6 +26,7 @@ type Props = {
   step?: number;
   /** Called while touching or dragging, with the snapped value, so live previews follow the finger. */
   onChange?: (value: number) => void;
+  onInteractionChange?: (active: boolean) => void;
   /** Called once when the drag ends. */
   onChangeEnd: (value: number) => void;
   /** Optional shared value owned by the parent for live Skia preview. */
@@ -48,6 +49,7 @@ export function CustomSlider({
   max = 100,
   step = 1,
   onChange,
+  onInteractionChange,
   onChangeEnd,
   sharedValue,
   bipolar = false,
@@ -67,6 +69,9 @@ export function CustomSlider({
   const stepRef = useRef(safeStep);
   const onChangeRef = useRef(onChange);
   const onChangeEndRef = useRef(onChangeEnd);
+  const interactionRef = useRef(onInteractionChange);
+  interactionRef.current = onInteractionChange;
+  const notifyInteraction = useCallback((active: boolean) => interactionRef.current?.(active), []);
   stepRef.current = safeStep;
   onChangeRef.current = onChange;
   onChangeEndRef.current = onChangeEnd;
@@ -96,6 +101,7 @@ export function CustomSlider({
         .hitSlop({ top: 8, bottom: 8, left: 8, right: 8 })
         .shouldCancelWhenOutside(false)
         .onBegin((event) => {
+          runOnJS(notifyInteraction)(true);
           if (trackWidth.value <= 0 || range <= 0) return;
           const ratio = Math.max(0, Math.min(1, event.x / trackWidth.value));
           let next = min + ratio * range;
@@ -123,8 +129,9 @@ export function CustomSlider({
         })
         .onEnd(() => {
           runOnJS(notifyEnd)(progress.value);
-        }),
-    [bipolar, disabled, lastReported, max, min, notifyChange, notifyEnd, progress, range, safeStep, trackWidth]
+        })
+        .onFinalize(() => runOnJS(notifyInteraction)(false)),
+    [bipolar, disabled, lastReported, max, min, notifyChange, notifyEnd, notifyInteraction, progress, range, safeStep, trackWidth]
   );
 
   const fillStyle = useAnimatedStyle(() => {

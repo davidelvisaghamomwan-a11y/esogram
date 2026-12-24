@@ -25,11 +25,11 @@ const effects = load('src/components/reel/EffectOverlay.tsx', {
   '@expo/vector-icons': { Ionicons: () => React.createElement('i') },
   'expo-linear-gradient': { LinearGradient: () => React.createElement('span', { 'data-gradient': true }) },
   '@/lib/reelEffects': catalogue,
-  '@/lib/theme': { editorEffectColors: { sunsetGradient: ['orange', 'purple'], prismGradient: ['cyan', 'transparent', 'transparent', 'pink'], confettiColors: ['red', 'blue', 'yellow', 'green'] } },
+  '@/lib/theme': { editorEffectColors: { sunsetGradient: ['orange', 'purple'], auroraGradient: ['green', 'transparent', 'purple'], prismGradient: ['cyan', 'transparent', 'transparent', 'pink'], confettiColors: ['red', 'blue', 'yellow', 'green'] } },
 }).default;
 
 test('new effects resolve, search and render distinct overlays at preview and export sizes', async () => {
-  for (const id of ['sunset', 'confetti', 'prism']) {
+  for (const id of ['sunset', 'confetti', 'prism', 'aurora']) {
     const item = catalogue.findReelEffect(id);
     assert.equal(item?.id, id);
     assert.ok((await catalogue.fetchReelEffects(id)).some((entry) => entry.id === id));
@@ -45,7 +45,7 @@ test('new effects resolve, search and render distinct overlays at preview and ex
 
 test('editor applies effects on selection and leaves the photo exposed', () => {
   const editor = readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
-  const panel = editor.slice(editor.indexOf('{/* Effects sheet:'), editor.indexOf('{/* TikTok-style filters panel:'));
+  const panel = editor.slice(editor.indexOf('const renderEffectsPicker'), editor.indexOf('if (multiTrackOpen && clip.type', editor.indexOf('const renderEffectsPicker')));
   assert.match(panel, /pointerEvents="box-none"/);
   assert.doesNotMatch(panel, /GlassBackdrop|sheetDone|>Done</);
   assert.match(panel, /onPress=\{\(\) => setEffectId\(item\.id\)\}/);

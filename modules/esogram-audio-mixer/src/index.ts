@@ -4,6 +4,7 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 export type AudioMixOptions = {
   /** Offset into the selected music file, in milliseconds. */
   musicStartMs: number;
+  musicDelayMs?: number;
   /** Music clip length, in milliseconds. */
   musicDurationMs: number;
   /** Repeat the selected audio range to fill the visual track. */
