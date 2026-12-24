@@ -22,7 +22,7 @@ export function VideoVignette({ strength }: { strength: number }) {
 
 export function VideoGrain({ amount }: { amount: number }) {
   if (amount <= 0.001) return null;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><filter id="g"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/></filter><rect width="120" height="120" filter="url(%23g)" opacity="${Math.min(0.55, amount * 1.8)}"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><filter id="g"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/></filter><rect width="120" height="120" filter="url(%23g)" opacity="${Math.min(0.16, amount * 0.6)}"/></svg>`;
   return <div aria-hidden="true" style={{
     position: 'absolute', inset: 0, pointerEvents: 'none', mixBlendMode: 'overlay',
     backgroundImage: `url("data:image/svg+xml;utf8,${svg}")`, backgroundSize: '120px 120px',

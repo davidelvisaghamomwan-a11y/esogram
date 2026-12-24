@@ -35,7 +35,6 @@ let grainEffect: ReturnType<typeof Skia.RuntimeEffect.Make> | undefined | null;
 
 function getGrainEffect() {
   if (grainEffect === undefined) grainEffect = Skia.RuntimeEffect.Make(`
-    uniform float2 size;
     uniform float amount;
     uniform float seed;
     half4 main(float2 p) {
@@ -60,7 +59,7 @@ export function VideoGrain({ amount }: { amount: number }) {
     }}>
     {size.width > 0 && size.height > 0 ? <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
       <Fill>
-        <Shader source={effect} uniforms={{ size: [size.width, size.height], amount: Math.min(0.5, amount * 1.6), seed: 7 }} />
+        <Shader source={effect} uniforms={{ amount: Math.min(0.12, amount * 0.45), seed: 7 }} />
       </Fill>
     </Canvas> : null}
   </View>;

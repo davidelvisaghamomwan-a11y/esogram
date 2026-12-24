@@ -322,12 +322,12 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const sheetHeight = Math.max(250, Math.min(height * 0.4, 360));
   const reservedTimeline = 164 + (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0);
   const sheetPreviewHeight = Math.max(120, Math.min(height * 0.34, height - insets.top - insets.bottom - 20 - 40 - sheetHeight - reservedTimeline));
-  const adjustPreviewCap = Math.max(160, height * 0.55 - insets.top - 60);
+  const adjustPreviewHeight = Math.max(140, height * 0.55 - insets.top - 48);
   const previewHeight = captionSheet ? (keyboardOpen ? 0 : sheetPreviewHeight)
     : renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9)
-      : adjustSheetOpen ? Math.min(adjustPreviewCap, (width - 24) * 16 / 9)
+      : adjustSheetOpen ? adjustPreviewHeight
         : standardPreview.height;
-  const previewWidth = captionSheet ? previewHeight * 9 / 16 : (renderMagic || adjustSheetOpen) ? previewHeight * 9 / 16 : standardPreview.width;
+  const previewWidth = captionSheet ? previewHeight * 9 / 16 : renderMagic ? previewHeight * 9 / 16 : adjustSheetOpen ? width : standardPreview.width;
   const trimLeftX = (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX - TRIM_HANDLE_W / 2;
   const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0);
   const playheadX = playhead * pixelsPerSecond - scrollX;
@@ -341,10 +341,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         <Ionicons name="arrow-forward" size={24} color="#FFFFFF" />
       </Pressable>
     </View>}
-    <View style={[styles.preview, { width: previewWidth, height: previewHeight }]}>
+    <View style={[styles.preview, { width: previewWidth, height: previewHeight }, adjustSheetOpen && styles.adjustPreview]}>
       {previewWidth > 0 && previewHeight > 0 ? renderPreview(previewWidth, previewHeight) : null}
     </View>
-    <View style={[styles.transport, compact && styles.compactBar, captionSheet ? styles.captionTransport : undefined]}>
+    <View style={[styles.transport, compact && styles.compactBar, captionSheet ? styles.captionTransport : undefined, adjustSheetOpen && styles.hiddenSheetContent]}>
       <Text style={styles.time}>{formatDuration(playhead)} / {formatDuration(total)}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={hitSlop} onPress={onPlay} style={styles.play}>
         <Ionicons name={playing ? 'pause' : 'play'} size={25} color="#FFFFFF" />
@@ -355,7 +355,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Reduce preview' : 'Expand preview'} hitSlop={hitSlop} onPress={() => setExpanded(!expanded)}><Ionicons name={expanded ? 'contract-outline' : 'expand-outline'} size={21} color="#FFFFFF" /></Pressable>
       </View>
     </View>
-    <View style={styles.timelineRow}>
+    <View style={[styles.timelineRow, adjustSheetOpen && styles.hiddenSheetContent]}>
       <View style={styles.trackHeader}>
         <Pressable accessibilityRole="button" accessibilityLabel={muted ? 'Unmute original audio' : 'Mute original audio'} hitSlop={hitSlop} onPress={onMute}>
           <Ionicons name={muted ? 'volume-mute-outline' : 'volume-high-outline'} color="#FFFFFF" size={22} />
@@ -467,7 +467,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     </View>
     {renderMagic?.(frames[clips[currentClip]?.id]?.[0])}
     {captionSheet ? <View style={{ height: sheetHeight }}>{captionSheet}</View> : null}
-    {captionSheet ? null : <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={styles.dock}
+    {captionSheet ? null : <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={[styles.dock, adjustSheetOpen && styles.hiddenSheetContent]}
       contentContainerStyle={styles.dockContent}       renderItem={({ item, index }) =>
         <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ selected: item.id === 'edit' && editMode }} hitSlop={hitSlop} onPress={() => {
           if (item.id === 'edit') {
@@ -490,6 +490,8 @@ const styles = StyleSheet.create({
   headerButton: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   next: { backgroundColor: chrome.primary, borderRadius: 12 },
   preview: { alignSelf: 'center', borderRadius: 12, overflow: 'hidden', backgroundColor: '#171717' },
+  adjustPreview: { alignSelf: 'stretch', borderRadius: 0 },
+  hiddenSheetContent: { display: 'none' },
   transport: { height: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 },
   captionTransport: { height: 40 },
   time: { color: '#FFFFFF', fontSize: 12, fontVariant: ['tabular-nums'], flex: 1 },
