@@ -43,10 +43,11 @@ type Props = {
 /**
  * The sheet behind the three dots.
  *
- * A post by another account offers Report, Unfollow, Copy link, Share and Not
- * interested. Your own post offers Edit, Archive and Delete instead of Unfollow
- * and Report. "Go to post" and "Create reel from post" are not here: the card
- * is already the post, and the reel flow starts from the Create sheet.
+ * A post by another account offers Report, Not interested, Copy link, Share,
+ * Mute, Unfollow (only while following), favorites and Block. Your own post
+ * offers Edit, Archive and Delete instead of Unfollow and Report. "Go to
+ * post" and "Create reel from post" are not here: the card is already the
+ * post, and the reel flow starts from the Create sheet.
  */
 export function PostOptionsModal({
   visible,
@@ -120,17 +121,17 @@ export function PostOptionsModal({
               {canRemoveMe && onRemoveMe ? (
                 <Row label="Remove me from post" onPress={onRemoveMe} destructive />
               ) : null}
+              <Row label="Not interested" onPress={onNotInterested} />
+              {onInterested ? <Row label="Interested" onPress={onInterested} /> : null}
+              <Row label="Copy link" onPress={onCopyLink} />
+              <Row label="Share to…" onPress={onShare} />
+              <Row label={muted ? 'Unmute author' : 'Mute author'} onPress={onMute} />
               {following ? <Row label="Unfollow" onPress={onUnfollow} destructive /> : null}
               <Row
                 label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
                 onPress={onToggleFavorite}
               />
-              <Row label={muted ? 'Unmute author' : 'Mute author'} onPress={onMute} />
               <Row label="Block author" onPress={onBlock} destructive />
-              <Row label="Copy link" onPress={onCopyLink} />
-              <Row label="Share to…" onPress={onShare} />
-              {onInterested ? <Row label="Interested" onPress={onInterested} /> : null}
-              <Row label="Not interested" onPress={onNotInterested} />
             </>
           )}
 

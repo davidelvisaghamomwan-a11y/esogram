@@ -20,7 +20,7 @@ import { partialProfileFromAuthor, profileRoute, usePrefetchProfile } from '@/li
 import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 
 type Props = {
-  post: Pick<FeedPost, 'author' | 'audio' | 'location' | 'audience' | 'isSponsored' | 'source' | 'privacyLabels' | 'collaborators' | 'taggedUsers'> & {
+  post: Pick<FeedPost, 'author' | 'audio' | 'location' | 'audience' | 'isSponsored' | 'source' | 'privacyLabels' | 'collaborators' | 'taggedUsers' | 'createdAt'> & {
     media?: FeedPost['media'];
   };
   onOpenProfile: () => void;
@@ -37,6 +37,22 @@ type Props = {
 const OVERLAY_GRADIENT = ['rgba(0,0,0,0.72)', 'rgba(0,0,0,0.34)', 'rgba(0,0,0,0)'] as const;
 const OVERLAY_GRADIENT_STOPS = [0, 0.55, 1] as const;
 
+/** Short age for the header: "now", "5m", "2h", "1d", "3w". */
+function headerAge(value?: string): string | null {
+  if (!value) return null;
+  const time = new Date(value).getTime();
+  if (!Number.isFinite(time)) return null;
+  const minutes = Math.max(0, Math.floor((Date.now() - time) / 60_000));
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
+  const weeks = Math.floor(days / 7);
+  if (weeks < 52) return `${weeks}w`;
+  return `${Math.max(1, Math.floor(days / 365))}y`;
+}
 
 /**
  * Avatar, username, blue check, place line, audio line and the three dots.
@@ -93,6 +109,7 @@ export function PostHeader({ post, onOpenProfile, onOpenUser, onOpenLocation, on
       : null;
   const names = feedHeaderNames(post.author.username, post.collaborators, post.taggedUsers);
   const connector = feedHeaderConnector(language.code);
+  const age = headerAge(post.createdAt);
   const openUser = (username: string) => {
     if (username === post.author.username) { onOpenProfile(); return; }
     if (onOpenUser) { onOpenUser(username); return; }
@@ -150,6 +167,9 @@ export function PostHeader({ post, onOpenProfile, onOpenUser, onOpenLocation, on
               showUsername={false}
               size={14}
             />
+            {age ? (
+              <Text style={[styles.headerAge, { color: mutedColor }]} numberOfLines={1}>{`\u2022 ${age}`}</Text>
+            ) : null}
             {post.audience === 'close_friends' ? (
               <View style={[styles.closePill, { backgroundColor: theme.closeFriendBg }]}
                 accessibilityLabel="Close Friends post">
@@ -214,22 +234,27 @@ export function PostHeader({ post, onOpenProfile, onOpenUser, onOpenLocation, on
         <Pressable
           onPress={follow}
           disabled={!checked || offline}
-          style={[styles.followButton, offline && styles.followButtonOffline, (isFollowing || isRequested) && styles.followButtonQuiet]}
+          style={styles.followButton}
           accessibilityRole="button"
           accessibilityLabel={isFollowing ? `Following ${post.author.username}` : isRequested ? `Follow request sent to ${post.author.username}` : `Follow ${post.author.username}`}
           hitSlop={12}>
-          <Text style={[styles.followText, (isFollowing || isRequested) && styles.followTextQuiet]}>
+          <Text style={[styles.followText, { color: offline ? mutedColor : theme.accent }]}>
             {offline ? 'Offline' : isRequested ? 'Requested' : 'Follow'}
           </Text>
         </Pressable>
       ) : null}
+      {/* Horizontal three dots. The 36 x 36 tap area is invisible; the dots
+          keep an 18 px gap from Follow and 14 px from the screen edge. */}
       <Pressable
         onPress={onOpenOptions}
         accessibilityRole="button"
         accessibilityLabel="More options"
-        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         style={styles.moreButton}>
-        <Ionicons name="ellipsis-vertical" size={20} color={primaryColor} />
+        <View style={styles.moreDots} pointerEvents="none">
+          {[0, 1, 2].map((dot) => (
+            <View key={dot} style={[styles.moreDot, { backgroundColor: primaryColor }]} />
+          ))}
+        </View>
       </Pressable>
     </View>
   );
@@ -240,7 +265,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
+    paddingLeft: 12,
+    paddingRight: 14,
     paddingVertical: 8,
     minHeight: 50,
   },
@@ -284,7 +310,8 @@ const styles = StyleSheet.create({
     gap: 5,
     flexWrap: 'nowrap',
   },
-  username: { flex: 1, minWidth: 0, flexShrink: 1, fontSize: 13.5, lineHeight: 18, letterSpacing: -0.2, fontFamily: fonts2026.feedRegular, fontWeight: '400' },
+  username: { minWidth: 0, flexShrink: 1, fontSize: 13.5, lineHeight: 18, letterSpacing: -0.2, fontFamily: fonts2026.feedRegular, fontWeight: '400' },
+  headerAge: { flexShrink: 0, fontSize: 13.5, lineHeight: 18, letterSpacing: -0.2, fontFamily: fonts2026.feedRegular, fontWeight: '400' },
   usernameName: { fontFamily: fonts2026.feedSemiBold, fontWeight: '600' },
   connector: { fontFamily: fonts2026.feedRegular, fontWeight: '400' },
   usernameOverlay: {
@@ -304,11 +331,9 @@ const styles = StyleSheet.create({
     width: 13,
     height: 13,
   },
-  followButton: { borderRadius: 6, backgroundColor: '#1877F2', paddingHorizontal: 9, paddingVertical: 4, marginLeft: 2 },
-  followButtonQuiet: { backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: '#8E8E93' },
-  followButtonOffline: { backgroundColor: '#9CA3AF', borderColor: '#9CA3AF' },
-  followText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
-  followTextQuiet: { color: '#8E8E93' },
+  // Follow is blue text only: no pill and no border.
+  followButton: { paddingVertical: 2, marginLeft: 12 },
+  followText: { fontSize: 13, fontWeight: '600' },
   closePill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -327,12 +352,26 @@ const styles = StyleSheet.create({
     marginTop: 1,
     maxWidth: '100%',
   },
-  // 48 x 48 keeps the three dots easy to hit.
+  // 36 x 36 invisible tap area around three 4 px dots with a 3 px gap (18 px total).
+  // The negative right margin lands the dots at the 14 px header padding.
   moreButton: {
-    width: 32,
-    minHeight: 34,
+    width: 36,
+    height: 36,
+    marginLeft: 9,
+    marginRight: -9,
     flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  moreDots: {
+    width: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  moreDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
   },
 });

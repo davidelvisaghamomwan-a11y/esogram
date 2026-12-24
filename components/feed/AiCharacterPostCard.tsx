@@ -234,7 +234,7 @@ export function AiCharacterPostCard({
 
   const header = (
     <PostHeader
-      post={{ author: { id: post.character_id, username: handle || name, avatar: author?.avatar_url ?? '' }, audio }}
+      post={{ author: { id: post.character_id, username: handle || name, avatar: author?.avatar_url ?? '' }, audio, createdAt: post.created_at }}
       overlay={Boolean(cover && isVideo)}
       onOpenProfile={openProfile}
       onOpenLocation={() => {}}
