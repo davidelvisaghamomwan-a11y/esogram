@@ -310,8 +310,6 @@ export type TikTokStyleEditorProps = {
   /** Story mode starts with the story framing. */
   storyMode?: boolean;
   postMode?: boolean;
-  /** Development-only sample-media session; never allow publishing the sample. */
-  testMode?: boolean;
   initialAudience?: PostAudience;
   /** A sound chosen on an audio page, preselected and attached to the post. */
   initialAudio?: { id: string; title: string; artist: string; isOriginal?: boolean; streamUrl?: string; template?: EditorTemplateChoice } | null;
@@ -685,7 +683,7 @@ function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, testMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted, backHandler }: TikTokStyleEditorProps) {
+export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted, backHandler }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const { t, language } = useLanguage();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
@@ -2510,10 +2508,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, []);
 
   const post = useCallback(async (unlockClean?: (files: string[]) => void) => {
-    if (testMode) {
-      setError('Sample-video test mode: publishing is disabled.');
-      return;
-    }
     const publishedCaption = postCaption(postDetails.title, caption);
     if (!picked.length || busy || abortRef.current || captionIssue(publishedCaption)) return;
     if (useEditorStore.getState().clips.length > 10 && useEditorStore.getState().clips.some(({ type }) => type === 'photo')) {
@@ -2689,7 +2683,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         if (mountedRef.current) { setCapture(null); setPhotoNode(null); }
       }
     }
-  }, [clearCheckpoint, postDetails, saveFilesToDevice, renderMixedSlide, audience, privacy, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms, autoCutPlan, editorDraft, soundCues, testMode]);
+  }, [clearCheckpoint, postDetails, saveFilesToDevice, renderMixedSlide, audience, privacy, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms, autoCutPlan, editorDraft, soundCues]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
