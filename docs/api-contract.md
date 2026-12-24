@@ -1183,17 +1183,30 @@ every route answers `503 ai_unconfigured`.
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
-| POST | `/api/editor/transcribe` | multipart `{ file, duration? }` (MP4, MOV, WebM or audio; max 25 MB) | `{ cues: [{ text, start, end }] }` (seconds in the source file) |
+| POST | `/api/editor/transcribe` | multipart `{ file, duration?, language? }` (MP4, MOV, WebM or audio; max 25 MB; `language` is `auto` or an ISO 639-1 code) | `{ cues: [{ text, start, end, words: [{ text, start, end }] }], language }` (seconds in the source file) |
 
-Used by the editor's Auto captions button (`captionTranscribe.ts`). The Worker
-sends the file to OpenAI Whisper (`whisper-1`, `verbose_json` segments) and does
-not store it. When `OPENAI_API_KEY` is missing, fails or is out of credits, the
-Worker retries with Cloudflare Workers AI (`@cf/openai/whisper-large-v3-turbo`,
-binding `AI` in `worker/wrangler.toml`, clips up to 20 MB). Without either
-service the route answers `503 ai_unconfigured`; when both services fail it
-answers `503 ai_unavailable`. The app maps these codes to clear caption messages
-(`unconfigured`, `unavailable`, `sign_in`, `too_large`, `no_speech`). A clip
-with no speech answers `{ cues: [] }`, and the app shows a "No speech" message.
+Used by the editor's Captions sheet (`captionTranscribe.ts`). The Worker
+sends the file to OpenAI Whisper (`whisper-1`, `verbose_json` with segment and
+word timestamps) and does not store it. When `OPENAI_API_KEY` is missing, fails
+or is out of credits, the Worker retries with Cloudflare Workers AI
+(`@cf/openai/whisper-large-v3-turbo`, binding `AI` in `worker/wrangler.toml`,
+clips up to 20 MB). Without either service the route answers
+`503 ai_unconfigured`; when both services fail it answers `503 ai_unavailable`.
+Each cue carries word timings inside the line; when a model returns no word
+list the Worker splits the line into evenly timed words. `language` is the
+detected ISO code (or the requested code). The app maps error codes to clear
+caption messages (`unconfigured`, `unavailable`, `sign_in`, `too_large`,
+`no_speech`). A clip with no speech answers `{ cues: [] }`, and the app shows a
+"No speech found" message. The app sends the original sound of each video clip
+and the recorded voiceover separately; it never sends added music.
+
+Caption data is saved on the post as JSON in `editor_data`: `captions` (each
+line with `text`, `start`, `end`, `words`, position `x`/`y`/`scale` and style
+fields), `caption_language`, `caption_style` (font, colour, background, size,
+word highlight, position) and `editor_draft.captions` for draft recovery.
+Captions are burned into the exported video frames; the saved data keeps them
+editable and lets a later viewer "Hide captions" feature use a non-burned
+version if one is produced.
 
 Rows: `ai_jobs` (status QUEUED/PROCESSING/DONE/FAILED, progress 0-100),
 `ai_drafts` (type CAPTION/HASHTAGS/REEL_EDIT/SUBTITLES/THUMBNAIL/BEST_TIME/AI_HOST,

@@ -1,8 +1,11 @@
 import { Platform } from 'react-native';
 import { ApiError, apiRequest } from '@/lib/api';
 
+/** Word timing inside a caption line, in seconds of the source file. */
+export type TranscribedWord = { text: string; start: number; end: number };
 /** A timed caption cue returned by the Worker (seconds in the source file). */
-export type TranscribedCaption = { text: string; start: number; end: number };
+export type TranscribedCaption = { text: string; start: number; end: number; words: TranscribedWord[] };
+export type TranscribedResult = { cues: TranscribedCaption[]; language: string | null };
 
 /** OpenAI accepts audio and video files up to 25 MB. */
 export const MAX_CAPTION_FILE_BYTES = 25 * 1024 * 1024;
@@ -43,15 +46,17 @@ async function fileSize(uri: string): Promise<number | null> {
 }
 
 /**
- * Sends the selected clip to the Worker, which asks OpenAI Whisper for timed
- * cues and falls back to Cloudflare Workers AI when OpenAI fails. Supports
- * MP4, MOV and WebM files up to 25 MB.
+ * Sends a video or voiceover file to the Worker, which asks OpenAI Whisper for
+ * timed cues with word timings. If OpenAI fails it falls back to Cloudflare
+ * Workers AI (`@cf/openai/whisper-large-v3-turbo`). Supports MP4, MOV, WebM
+ * and audio files up to 25 MB. `language` is 'auto' or an ISO code.
  */
 export async function transcribeCaptions(
   uri: string,
   durationSeconds: number,
-  signal?: AbortSignal
-): Promise<TranscribedCaption[]> {
+  signal?: AbortSignal,
+  language = 'auto'
+): Promise<TranscribedResult> {
   const size = await fileSize(uri);
   if (size !== null && size > MAX_CAPTION_FILE_BYTES) {
     throw new CaptionTranscribeError('too_large', 'The clip is larger than 25 MB.');
@@ -69,9 +74,10 @@ export async function transcribeCaptions(
     form.append('file', { uri, name, type } as unknown as Blob);
   }
   form.append('duration', String(Math.max(0.1, Math.min(600, durationSeconds))));
-  let data: { cues?: TranscribedCaption[] };
+  if (language && language !== 'auto') form.append('language', language);
+  let data: { cues?: TranscribedCaption[]; language?: string | null };
   try {
-    data = await apiRequest<{ cues?: TranscribedCaption[] }>(
+    data = await apiRequest<{ cues?: TranscribedCaption[]; language?: string | null }>(
       '/api/editor/transcribe',
       { method: 'POST', body: form, signal },
       120000,
@@ -115,12 +121,29 @@ export async function transcribeCaptions(
             Number.isFinite(cue.end) &&
             cue.end > cue.start
         )
-        .map((cue) => ({
-          text: cue.text.replace(/\s+/g, ' ').trim().slice(0, 200),
-          start: Math.max(0, cue.start),
-          end: Math.max(0, cue.end),
-        }))
+        .map((cue) => {
+          const text = cue.text.replace(/\s+/g, ' ').trim().slice(0, 200);
+          const start = Math.max(0, cue.start);
+          const end = Math.max(0, cue.end);
+          const rawWords = Array.isArray(cue.words) ? cue.words : [];
+          const words = rawWords
+            .filter(
+              (word) =>
+                word &&
+                typeof word.text === 'string' &&
+                word.text.trim() &&
+                Number.isFinite(word.start) &&
+                Number.isFinite(word.end) &&
+                word.end > word.start
+            )
+            .map((word) => ({
+              text: word.text.trim().slice(0, 60),
+              start: Math.max(0, word.start),
+              end: Math.max(0, word.end),
+            }));
+          return { text, start, end, words };
+        })
     : [];
   if (!cues.length) throw new CaptionTranscribeError('no_speech', 'No speech was found in this clip.');
-  return cues;
+  return { cues, language: typeof data?.language === 'string' && data.language ? data.language : null };
 }

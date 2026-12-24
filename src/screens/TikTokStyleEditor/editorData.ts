@@ -30,7 +30,33 @@ export type MusicChoice = {
   isOriginal?: boolean;
 };
 
-/** A timed caption typed by hand. Times are on the timeline, in seconds. */
+export type CaptionWordTiming = { text: string; start: number; end: number };
+export type CaptionFont = 'Classic' | 'Bold' | 'Rounded' | 'Serif' | 'Mono';
+
+/** One shared style for every caption line. */
+export type CaptionStyleSettings = {
+  font: CaptionFont;
+  color: string;
+  /** A CSS colour, or 'transparent' for no background. */
+  background: string;
+  size: 'S' | 'M' | 'L';
+  /** Colour the spoken word, karaoke style, only while it is spoken. */
+  highlight: boolean;
+  highlightColor: string;
+  position: 'top' | 'middle' | 'bottom';
+};
+
+export const DEFAULT_CAPTION_STYLE: CaptionStyleSettings = {
+  font: 'Bold',
+  color: '#FFFFFF',
+  background: 'transparent',
+  size: 'M',
+  highlight: false,
+  highlightColor: '#25F4EE',
+  position: 'bottom',
+};
+
+/** A timed caption line. Times are on the timeline, in seconds. */
 export type CaptionItem = {
   id: string;
   text: string;
@@ -41,6 +67,16 @@ export type CaptionItem = {
   background: string;
   size: 'S' | 'M' | 'L';
   position: 'top' | 'middle' | 'bottom';
+  font?: CaptionFont;
+  highlight?: boolean;
+  highlightColor?: string;
+  /** Word timings inside the line, on the timeline. Optional for older drafts. */
+  words?: CaptionWordTiming[];
+  /** Centre of the caption on the frame, 0 to 1. Missing means the style position. */
+  x?: number;
+  y?: number;
+  /** Size multiplier from pinch. Missing means 1. */
+  scale?: number;
 };
 
 export type EditorDataSource = {
@@ -60,6 +96,8 @@ export type EditorDataSource = {
   stickers: unknown[];
   drawings: DrawStroke[];
   captions: CaptionItem[];
+  captionLanguage?: string;
+  captionStyle?: CaptionStyleSettings;
   /** The chosen effect, or null for none. */
   effect: { id: string; name: string } | null;
   /** The transition between clips: 'none', 'fade' or 'flash'. */
@@ -90,6 +128,8 @@ export function buildEditorData(state: EditorDataSource): Record<string, unknown
     voiceover: state.voiceover ? { volume: state.voiceover.volume, duration_ms: state.voiceover.durationMs } : null,
     video_volume: state.videoVolume,
     captions: state.captions,
+    caption_language: state.captionLanguage ?? 'auto',
+    caption_style: state.captionStyle ?? DEFAULT_CAPTION_STYLE,
     effect: state.effect ? { id: state.effect.id, name: state.effect.name } : null,
     transition: state.transition,
     video_size: state.videoSize ?? '9:16',

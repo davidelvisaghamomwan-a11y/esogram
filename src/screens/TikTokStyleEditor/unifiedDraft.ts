@@ -1,6 +1,6 @@
 import type { AutoCutPlan } from '@/lib/media/autoCut';
 import type { EditorClip, StickerOverlay, TextOverlay } from '@/src/types/create';
-import type { CaptionItem, MusicChoice } from './editorData';
+import type { CaptionItem, CaptionStyleSettings, MusicChoice } from './editorData';
 import type { PostAudience } from '@/lib/api';
 
 /** The media shown on the canvas. Times are milliseconds on the source file. */
@@ -47,6 +47,8 @@ export type EditorDraftCaptionStatus = 'idle' | 'generating' | 'ready' | 'error'
 export type EditorDraftCaptions = {
   status: EditorDraftCaptionStatus;
   cues: CaptionItem[];
+  language?: string;
+  style?: CaptionStyleSettings;
 };
 
 export type EditorDraftOverlays = {
@@ -98,6 +100,8 @@ export type BuildEditorDraftInput = {
   voiceovers: EditorDraftVoiceover[];
   captionStatus: EditorDraftCaptionStatus;
   captions: CaptionItem[];
+  captionLanguage?: string;
+  captionStyle?: CaptionStyleSettings;
   texts: TextOverlay[];
   stickers: StickerOverlay[];
   filterId: string;
@@ -143,6 +147,8 @@ export function buildEditorDraft(input: BuildEditorDraftInput): EditorDraft {
     captions: {
       status: input.captionStatus,
       cues: input.captions,
+      language: input.captionLanguage,
+      style: input.captionStyle,
     },
     overlays: {
       texts: input.texts,
@@ -192,11 +198,21 @@ export function draftPublishMetadata(draft: EditorDraft): Record<string, unknown
     },
     captions: {
       status: draft.captions.status,
+      language: draft.captions.language ?? 'auto',
+      style: draft.captions.style ?? null,
       cues: draft.captions.cues.map((cue) => ({
         id: cue.id,
         text: cue.text,
         start_ms: Math.round(cue.start * 1000),
         end_ms: Math.round(cue.end * 1000),
+        words: (cue.words ?? []).map((word) => ({
+          text: word.text,
+          start_ms: Math.round(word.start * 1000),
+          end_ms: Math.round(word.end * 1000),
+        })),
+        x: cue.x ?? 0.5,
+        y: cue.y ?? null,
+        scale: cue.scale ?? 1,
       })),
     },
     overlays: {

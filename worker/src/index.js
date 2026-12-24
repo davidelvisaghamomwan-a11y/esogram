@@ -9797,15 +9797,46 @@ const MAX_EDITOR_TRANSCRIBE_BYTES = 25 * 1024 * 1024;
 const MAX_WORKERS_AI_TRANSCRIBE_BYTES = 20 * 1024 * 1024;
 const EDITOR_TRANSCRIBE_TYPES = /^(video\/(mp4|quicktime|webm)|audio\/(mpeg|mp3|mp4|m4a|aac|wav|x-wav|webm|ogg|3gpp))$/i;
 
+/** Split a line into words with even timing, used when a model returns no word list. */
+function evenWordTimings(text, start, end) {
+  const tokens = text.split(/\s+/).filter(Boolean);
+  if (!tokens.length) return [];
+  const span = Math.max(0.05, end - start) / tokens.length;
+  return tokens.map((token, index) => ({
+    text: token,
+    start: start + span * index,
+    end: start + span * (index + 1),
+  }));
+}
+
+function cleanWordTimings(list, fallbackText, start, end) {
+  const words = Array.isArray(list)
+    ? list
+        .map((word) => ({
+          text: String(word?.word ?? word?.text ?? '').trim(),
+          start: Number(word?.start),
+          end: Number(word?.end),
+        }))
+        .filter((word) => word.text && Number.isFinite(word.start) && Number.isFinite(word.end) && word.end > word.start && word.start >= 0)
+        .map((word) => ({ text: word.text.slice(0, 60), start: word.start, end: word.end }))
+    : [];
+  return words.length ? words : evenWordTimings(fallbackText, start, end);
+}
+
 function transcribeCuesFromResult(result, fallbackDuration) {
   const segments = Array.isArray(result?.segments) ? result.segments : [];
+  const allWords = Array.isArray(result?.words) ? result.words : [];
   const cues = segments
-    .map((segment) => ({
-      text: String(segment?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200),
-      start: Number(segment?.start),
-      end: Number(segment?.end),
-    }))
-    .filter((cue) => cue.text && Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > cue.start && cue.start >= 0)
+    .map((segment) => {
+      const text = String(segment?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      const start = Number(segment?.start);
+      const end = Number(segment?.end);
+      if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || start < 0) return null;
+      const segmentWords = Array.isArray(segment?.words) ? segment.words
+        : allWords.filter((word) => Number(word?.start) >= start - 0.05 && Number(word?.end) <= end + 0.05);
+      return { text, start, end, words: cleanWordTimings(segmentWords, text, start, end) };
+    })
+    .filter(Boolean)
     .slice(0, 80);
   if (cues.length) return cues;
   // Older or simple responses can carry text without segments; keep one cue.
@@ -9818,7 +9849,9 @@ function transcribeCuesFromResult(result, fallbackDuration) {
     : Number.isFinite(lastEnd) && lastEnd > 0
       ? lastEnd
       : fallbackDuration;
-  return [{ text: text.slice(0, 200), start: 0, end: Math.max(0.5, end || 0.5) }];
+  const safeEnd = Math.max(0.5, end || 0.5);
+  const cleanText = text.slice(0, 200);
+  return [{ text: cleanText, start: 0, end: safeEnd, words: cleanWordTimings(allWords, cleanText, 0, safeEnd) }];
 }
 
 /** Base64 for the Workers AI audio input. Chunked to avoid argument limits. */
@@ -9836,22 +9869,45 @@ function audioBase64(bytes) {
  * The OpenAI key can run out of credits or fail; this binding keeps auto
  * captions working. Returns null when the AI binding is not configured.
  */
-async function workersAiTranscribe(env, bytes, duration) {
+const TRANSCRIBE_LANGUAGE_CODES = {
+  english: 'en', spanish: 'es', french: 'fr', german: 'de', portuguese: 'pt', italian: 'it',
+  dutch: 'nl', arabic: 'ar', hindi: 'hi', indonesian: 'id', japanese: 'ja', korean: 'ko',
+  chinese: 'zh', turkish: 'tr', russian: 'ru', polish: 'pl', vietnamese: 'vi', thai: 'th',
+  ukrainian: 'uk', swedish: 'sv', danish: 'da', norwegian: 'no', finnish: 'fi', greek: 'el',
+  hebrew: 'he', czech: 'cs', romanian: 'ro', hungarian: 'hu', malay: 'ms', bengali: 'bn',
+  urdu: 'ur', persian: 'fa', tamil: 'ta', filipino: 'tl', tagalog: 'tl', '': 'auto',
+};
+
+function normalizeTranscribeLanguage(value) {
+  const clean = String(value ?? '').trim().toLowerCase();
+  if (!clean) return '';
+  if (/^[a-z]{2}(-[a-z]{2})?$/.test(clean)) return clean;
+  return TRANSCRIBE_LANGUAGE_CODES[clean] ?? 'auto';
+}
+
+function transcribeLanguage(result, requested) {
+  return normalizeTranscribeLanguage(result?.language) || normalizeTranscribeLanguage(requested) || 'auto';
+}
+
+async function workersAiTranscribe(env, bytes, duration, language = '') {
   if (!env.AI) return null;
   const result = await env.AI.run('@cf/openai/whisper-large-v3-turbo', {
     audio: audioBase64(bytes),
     task: 'transcribe',
     vad_filter: true,
+    ...(language && language !== 'auto' ? { language } : {}),
   });
-  return transcribeCuesFromResult(result, duration);
+  return { cues: transcribeCuesFromResult(result, duration), language: transcribeLanguage(result, language) };
 }
 
-async function openaiTranscribe(env, file, duration) {
+async function openaiTranscribe(env, file, duration, language = '') {
   const upstream = new FormData();
   upstream.append('file', file, file.name || 'clip.mp4');
   upstream.append('model', 'whisper-1');
   upstream.append('response_format', 'verbose_json');
   upstream.append('timestamp_granularities[]', 'segment');
+  upstream.append('timestamp_granularities[]', 'word');
+  if (language && language !== 'auto') upstream.append('language', language);
   const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST',
     headers: { authorization: 'Bearer ' + env.OPENAI_API_KEY },
@@ -9865,7 +9921,7 @@ async function openaiTranscribe(env, file, duration) {
     }
     throw new HttpError(response.status === 401 ? 503 : 502, 'ai_provider_error', (message || 'The speech service refused this request').slice(0, 300));
   }
-  return transcribeCuesFromResult(result, duration);
+  return { cues: transcribeCuesFromResult(result, duration), language: transcribeLanguage(result, language) };
 }
 
 /**
@@ -9899,22 +9955,23 @@ async function transcribeEditorMedia(request, env) {
   }
   if (!file.size) throw new HttpError(400, 'empty_file', 'The clip has no audio.');
   const duration = Math.max(0.1, Math.min(600, Number(form.get('duration')) || 0));
-  let cues = null;
+  const language = normalizeTranscribeLanguage(String(form.get('language') || '').slice(0, 32));
+  let transcript = null;
   if (env.OPENAI_API_KEY) {
     try {
-      cues = await openaiTranscribe(env, file, duration);
+      transcript = await openaiTranscribe(env, file, duration, language);
     } catch {
-      cues = null; // OpenAI failed; try the Workers AI fallback below.
+      transcript = null; // OpenAI failed; try the Workers AI fallback below.
     }
   }
   // OpenAI succeeded. Empty cues mean no speech, so do not ask a second model.
-  if (cues) return json({ cues });
+  if (transcript) return json({ cues: transcript.cues, language: transcript.language });
   if (file.size > MAX_WORKERS_AI_TRANSCRIBE_BYTES) {
     throw new HttpError(503, 'ai_unavailable', 'Auto captions are not available right now. This clip is too large for the backup speech service.');
   }
   try {
-    const fallbackCues = await workersAiTranscribe(env, new Uint8Array(await file.arrayBuffer()), duration);
-    if (fallbackCues) return json({ cues: fallbackCues });
+    const fallback = await workersAiTranscribe(env, new Uint8Array(await file.arrayBuffer()), duration, language);
+    if (fallback) return json({ cues: fallback.cues, language: fallback.language });
   } catch {
     // Both services failed; answer with one clear message.
   }

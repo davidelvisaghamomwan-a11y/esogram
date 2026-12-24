@@ -3,7 +3,7 @@ import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
-import type { CaptionItem, DrawStroke, MusicChoice } from './editorData';
+import type { CaptionItem, CaptionStyleSettings, DrawStroke, MusicChoice } from './editorData';
 
 export type EditSnapshot = {
   clips: EditorClip[];
@@ -26,6 +26,8 @@ export type EditSnapshot = {
   adjustments: VideoAdjustments;
   autoCutPlan: AutoCutPlan | null;
   captions: CaptionItem[];
+  captionStyle: CaptionStyleSettings;
+  captionLanguage: string;
   soundCues: TimelineSoundCue[];
   voiceUri: string | null;
   voiceDurationSec: number;

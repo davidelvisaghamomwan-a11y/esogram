@@ -14,7 +14,7 @@ import { MIN_CLIP_SECONDS, clipOutputDuration, effectiveClipSpeed, timelineStart
 import type { EditorClip } from '@/src/types/create';
 import { formatDuration } from '@/src/utils/format';
 import { TIMELINE_SOUND_EFFECTS, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import type { MusicChoice } from './editorData';
+import type { CaptionItem, MusicChoice } from './editorData';
 import { DEFAULT_TIMELINE_PIXELS_PER_SECOND, previewSize, timeAtOffset } from './multiTrackLayout';
 import { readWebFilmstrip } from './webFilmstrip';
 
@@ -28,6 +28,8 @@ type Props = {
   selectedSfx: string | null;
   onTool: (tool: Tool) => void; onTrim: (start: number, end: number) => void; onTrimInteraction: (active: boolean) => void; onUndo: () => void; onRedo: () => void;
   canUndo: boolean; canRedo: boolean;
+  captions?: CaptionItem[]; selectedCaptionId?: string | null; onSelectCaptionClip?: (id: string) => void;
+  captionSheet?: ReactNode;
   renderMagic?: (thumbnail?: string) => ReactNode;
   renderPreview: (width: number, height: number) => ReactNode;
 };
@@ -76,7 +78,7 @@ async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string
 }
 
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, canUndo, canRedo, renderPreview, renderMagic }: Props) {
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, renderPreview, renderMagic }: Props) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { language } = useLanguage();
@@ -226,8 +228,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const timelineWidth = Math.max(1, total * pixelsPerSecond);
   const standardPreview = previewSize(width, height, insets.top, insets.bottom, expanded, (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0));
   const magicHeight = Math.max(0, height * 0.58 - insets.top - 48);
-  const previewHeight = renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9) : standardPreview.height;
-  const previewWidth = renderMagic ? previewHeight * 9 / 16 : standardPreview.width;
+  const sheetPreviewHeight = Math.max(120, Math.min(height * 0.3, (width - 24) * 16 / 9));
+  const previewHeight = captionSheet ? sheetPreviewHeight : renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9) : standardPreview.height;
+  const previewWidth = captionSheet ? previewHeight * 9 / 16 : renderMagic ? previewHeight * 9 / 16 : standardPreview.width;
+  const sheetHeight = Math.max(280, Math.min(height * 0.43, 620));
   const half = trackWidth / 2;
   const trimLeftX = half + (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX - TRIM_HANDLE_W / 2;
   const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0);
@@ -329,6 +333,18 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                     }]}><Ionicons name="musical-note" size={12} color="#101326" /></Pressable>;
                 })}
               </View> : null}
+              {captions && captions.length > 0 ? <View style={[styles.captionLane, { width: timelineWidth }]}>
+                {captions.filter((item) => item.start < total && item.end > 0).map((item) => {
+                  const left = Math.max(0, item.start) * pixelsPerSecond;
+                  const width = Math.max(24, (Math.min(total, item.end) - Math.max(0, item.start)) * pixelsPerSecond);
+                  const selected = item.id === selectedCaptionId;
+                  return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Caption clip ${item.text}`}
+                    accessibilityState={{ selected }} onPress={() => (onSelectCaptionClip ? onSelectCaptionClip(item.id) : onTool('captions'))}
+                    style={[styles.captionClip, selected && styles.captionClipSelected, { left, width }]}>
+                    <Text numberOfLines={1} style={styles.captionClipText}>{item.text || 'Caption'}</Text>
+                  </Pressable>;
+                })}
+              </View> : null}
             </View>
           </ScrollView>
         </GestureDetector>
@@ -349,7 +365,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       </View>
     </View>
     {renderMagic?.(frames[clips[currentClip]?.id]?.[0])}
-    <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={styles.dock}
+    {captionSheet ? <View style={{ height: sheetHeight }}>{captionSheet}</View> : null}
+    {captionSheet ? null : <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={styles.dock}
       contentContainerStyle={styles.dockContent} renderItem={({ item, index }) =>
         <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ selected: item.id === 'edit' && editMode }} hitSlop={hitSlop} onPress={() => {
           if (item.id === 'edit') {
@@ -361,7 +378,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         }} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, item.id === 'edit' && editMode && styles.toolActive, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioTool]}>
           <Ionicons name={item.icon} color="#FFFFFF" size={item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx' ? 26 : 23} />
           <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toolText, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioToolText]}>{names[index]}</Text>
-        </Pressable>} />
+        </Pressable>} />}
   </View>;
 }
 
@@ -393,6 +410,10 @@ const styles = StyleSheet.create({
   effectLane: { height: 26 },
   sfxSelected: { borderColor: '#FFFFFF', borderWidth: 2 },
   effectCue: { position: 'absolute', alignItems: 'center' },
+  captionLane: { height: 26, marginTop: 6 },
+  captionClip: { position: 'absolute', top: 0, height: 26, borderRadius: 6, backgroundColor: '#3A3A3C', paddingHorizontal: 6, justifyContent: 'center', overflow: 'hidden' },
+  captionClipSelected: { backgroundColor: '#3B9CFF' },
+  captionClipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
   playhead: { position: 'absolute', left: '50%', top: 20, bottom: 0, width: 2, backgroundColor: '#FFFFFF' },
   trimHandle: { position: 'absolute', width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 4, elevation: 4 },
   trimGrip: { width: 4, height: 26, borderRadius: 2, backgroundColor: chrome.primary },

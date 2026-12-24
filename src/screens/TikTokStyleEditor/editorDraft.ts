@@ -9,7 +9,7 @@ import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
 import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/types/create';
-import type { CaptionItem, DrawStroke, MusicChoice } from './editorData';
+import type { CaptionItem, CaptionStyleSettings, DrawStroke, MusicChoice } from './editorData';
 import type { PostPrivacySettings } from '@/lib/postPrivacy';
 
 import type { PostDetails } from './postDraftState';
@@ -58,6 +58,8 @@ export type SharedEditorDraft = {
   transition: 'none' | 'fade' | 'flash' | 'zoom';
   strokes: DrawStroke[];
   captions: CaptionItem[];
+  captionLanguage?: string;
+  captionStyle?: CaptionStyleSettings;
   adjustments?: Partial<VideoAdjustments>;
   soundCues?: TimelineSoundCue[];
   voiceover?: { uri: string; seconds: number; start?: number; sourceStart?: number; volume: number; keepsOriginal: boolean };

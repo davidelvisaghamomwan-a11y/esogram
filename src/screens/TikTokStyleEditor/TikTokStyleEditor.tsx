@@ -41,7 +41,9 @@ import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
-import { buildEditorData, type CaptionItem, type DrawStroke, type MusicChoice } from './editorData';
+import { buildEditorData, DEFAULT_CAPTION_STYLE, type CaptionItem, type CaptionStyleSettings, type DrawStroke, type MusicChoice } from './editorData';
+import { CaptionSheet } from './CaptionSheet';
+import { applyCaptionStyle, captionDefaultY, captionExportWindows, captionFontStyle, captionWords, removeFillerWords, retimeCaptionText } from './captionModel';
 import { fetchGlobalTracks, formatTrackTime, type AudioTrack } from '@/lib/globalMusic';
 import { musicSheetDetents, nearestMusicDetent, type MusicDetent } from './musicSheetLayout';
 import { editorMusicStreamUrl } from '@/lib/audioPlayback';
@@ -205,7 +207,6 @@ const DEFAULT_PHOTO_TRANSFORM: PhotoTransform = { scale: 1, x: 0, y: 0 };
 const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#5AC8FA', '#007AFF', '#5856D6', '#FF2D55'];
 /** A press at least this long is a hold: releasing it stops the recording. */
 const VOICE_HOLD_MS = 350;
-const CAPTION_BACKGROUNDS =['transparent', 'rgba(0,0,0,0.55)', 'rgba(255,255,255,0.85)', '#FF3B30', '#007AFF'];
 // Overlay layers are drawn at the export resolution (1080 px wide) so text and
 // stickers stay sharp instead of being upscaled from a small preview bitmap.
 const CAPTURE_WIDTH = 1080;
@@ -570,47 +571,140 @@ function normalisedPoint(event: GestureResponderEvent, width: number, height: nu
   return [Math.min(1, Math.max(0, locationX / width)), Math.min(1, Math.max(0, locationY / height))];
 }
 
+/** Style fields for a new caption line, before its text and timing are added. */
+function blankCaption(style: CaptionStyleSettings): Omit<CaptionItem, 'id' | 'text' | 'start' | 'end' | 'words'> {
+  return {
+    color: style.color,
+    background: style.background,
+    size: style.size,
+    position: style.position,
+    font: style.font,
+    highlight: style.highlight,
+    highlightColor: style.highlightColor,
+  };
+}
+
 /** Caption sizes are a share of the frame's width, so they scale with the preview and the export. */
 function captionFontSize(size: CaptionItem['size'], width: number) {
   return width * (size === 'S' ? 0.04 : size === 'L' ? 0.075 : 0.055);
 }
 
-/** One caption, placed at its position. Not interactive. */
-function CaptionNode({ caption, width }: { caption: CaptionItem; width: number }) {
-  const justify = caption.position === 'top' ? 'flex-start' : caption.position === 'middle' ? 'center' : 'flex-end';
+/** The visible caption box: text, outline/shadow, optional word highlight and selection border. */
+function CaptionBox({ caption, width, playhead, selected }: { caption: CaptionItem; width: number; playhead?: number; selected?: boolean }) {
+  const fontSize = Math.round(captionFontSize(caption.size, width) * (caption.scale ?? 1));
+  const words = captionWords(caption);
+  const active = playhead === undefined || !caption.highlight
+    ? -1
+    : words.findIndex((word) => playhead >= word.start && playhead < word.end);
+  const highlightColor = caption.highlightColor ?? '#25F4EE';
+  const hasShadow = !caption.background || caption.background === 'transparent';
+  return (
+    <View
+      style={{
+        maxWidth: width * 0.88,
+        backgroundColor: caption.background,
+        borderRadius: width * 0.02,
+        paddingHorizontal: width * 0.025,
+        paddingVertical: width * 0.012,
+        borderWidth: selected ? 2 : 0,
+        borderStyle: selected ? 'dashed' : 'solid',
+        borderColor: '#FFFFFF',
+      }}>
+      <Text
+        style={{
+          color: caption.color,
+          fontSize,
+          textAlign: 'center',
+          ...captionFontStyle(caption.font, width),
+          ...(hasShadow ? {
+            textShadowColor: '#000000',
+            textShadowOffset: { width: 0, height: Math.max(1, width * 0.004) },
+            textShadowRadius: Math.max(2, width * 0.012),
+          } : {}),
+        }}>
+        {caption.highlight ? words.map((word, index) => (
+          <Text key={index} style={index === active ? { color: highlightColor } : undefined}>
+            {word.text}{index < words.length - 1 ? ' ' : ''}
+          </Text>
+        )) : caption.text}
+      </Text>
+    </View>
+  );
+}
+
+/** One caption, placed at its saved position. Not interactive. */
+function CaptionNode({ caption, width, height, playhead, selected }: {
+  caption: CaptionItem; width: number; height: number; playhead?: number; selected?: boolean;
+}) {
+  const x = caption.x ?? 0.5;
+  const y = caption.y ?? captionDefaultY(caption.position);
   return (
     <View
       pointerEvents="none"
-      style={{
-        ...StyleSheet.absoluteFillObject,
-        justifyContent: justify,
+      style={[StyleSheet.absoluteFill, {
         alignItems: 'center',
-        paddingTop: caption.position === 'top' ? '12%' : 0,
-        paddingBottom: caption.position === 'bottom' ? '12%' : 0,
-        paddingHorizontal: width * 0.05,
-      }}>
-      <View style={{ backgroundColor: caption.background, borderRadius: width * 0.02, paddingHorizontal: width * 0.03, paddingVertical: width * 0.015 }}>
-        <Text
-          style={{
-            color: caption.color,
-            fontSize: captionFontSize(caption.size, width),
-            fontWeight: '700',
-            textAlign: 'center',
-          }}>
-          {caption.text}
-        </Text>
-      </View>
+        justifyContent: 'center',
+        transform: [{ translateX: (x - 0.5) * width }, { translateY: (y - 0.5) * height }],
+      }]}>
+      <CaptionBox caption={caption} width={width} playhead={playhead} selected={selected} />
+    </View>
+  );
+}
+
+/** A caption the user can tap, drag and pinch while captions are open. */
+function InteractiveCaptionNode({ caption, width, height, playhead, selected, onSelect, onTransform }: {
+  caption: CaptionItem; width: number; height: number; playhead?: number; selected?: boolean;
+  onSelect: (id: string) => void; onTransform: (id: string, patch: Partial<CaptionItem>) => void;
+}) {
+  const latest = useRef({ x: caption.x ?? 0.5, y: caption.y ?? captionDefaultY(caption.position), scale: caption.scale ?? 1 });
+  latest.current = { x: caption.x ?? 0.5, y: caption.y ?? captionDefaultY(caption.position), scale: caption.scale ?? 1 };
+  const origin = useRef({ x: 0.5, y: 0.8, scale: 1 });
+  const pan = useMemo(() => Gesture.Pan().runOnJS(true)
+    .onBegin(() => { origin.current = { ...origin.current, ...latest.current }; onSelect(caption.id); })
+    .onUpdate((event) => {
+      onTransform(caption.id, {
+        x: Math.min(0.95, Math.max(0.05, origin.current.x + event.translationX / Math.max(1, width))),
+        y: Math.min(0.95, Math.max(0.05, origin.current.y + event.translationY / Math.max(1, height))),
+      });
+    }), [caption.id, height, onSelect, onTransform, width]);
+  const pinch = useMemo(() => Gesture.Pinch().runOnJS(true)
+    .onBegin(() => { origin.current = { ...origin.current, ...latest.current }; onSelect(caption.id); })
+    .onUpdate((event) => {
+      onTransform(caption.id, { scale: Math.min(3, Math.max(0.4, origin.current.scale * event.scale)) });
+    }), [caption.id, onSelect, onTransform]);
+  const gesture = useMemo(() => Gesture.Simultaneous(pan, pinch), [pan, pinch]);
+  const x = latest.current.x;
+  const y = latest.current.y;
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[StyleSheet.absoluteFill, {
+        alignItems: 'center',
+        justifyContent: 'center',
+        transform: [{ translateX: (x - 0.5) * width }, { translateY: (y - 0.5) * height }],
+      }]}>
+      <GestureDetector gesture={gesture}>
+        <View collapsable={false}><CaptionBox caption={caption} width={width} playhead={playhead} selected={selected} /></View>
+      </GestureDetector>
     </View>
   );
 }
 
 /** The captions drawn over a frame of the given width. */
-function CaptionLayer({ captions, width }: { captions: CaptionItem[]; width: number }) {
+function CaptionLayer({ captions, width, height = width * 16 / 9, playhead, selectedId, onSelectCaption, onTransformCaption }: {
+  captions: CaptionItem[]; width: number; height?: number; playhead?: number; selectedId?: string | null;
+  onSelectCaption?: (id: string) => void; onTransformCaption?: (id: string, patch: Partial<CaptionItem>) => void;
+}) {
   if (captions.length === 0) return null;
+  const interactive = Boolean(onSelectCaption && onTransformCaption);
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {captions.map((caption) => (
-        <CaptionNode key={caption.id} caption={caption} width={width} />
+    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+      {captions.map((caption) => interactive && onSelectCaption && onTransformCaption ? (
+        <InteractiveCaptionNode key={caption.id} caption={caption} width={width} height={height} playhead={playhead}
+          selected={selectedId === caption.id} onSelect={onSelectCaption} onTransform={onTransformCaption} />
+      ) : (
+        <CaptionNode key={caption.id} caption={caption} width={width} height={height} playhead={playhead}
+          selected={selectedId === caption.id} />
       ))}
     </View>
   );
@@ -666,7 +760,7 @@ function StaticFrame({
       {layer ? <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} /> : null}
       <DrawingLayer strokes={strokes} width={width} height={height} />
       {effect ? <EffectOverlay effect={effect} rounded={0} frameWidth={width} /> : null}
-      <CaptionLayer captions={captions} width={width} />
+      <CaptionLayer captions={captions} width={width} height={height} />
       {overlayDrawOrder(texts, stickers).map(({ kind, item }) => (
         <OverlayPlacement key={item.id} x={item.x} y={item.y} rotation={item.rotation}>
           {kind === 'text' ? <TextOverlayNode item={item} frameWidth={width} frameHeight={height} /> :
@@ -822,7 +916,13 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const [trimOffset, setTrimOffset] = useState(0);
   const [captionStatus, setCaptionStatus] = useState<CaptionStatus>('idle');
   const [captionError, setCaptionError] = useState<string | null>(null);
+  const [captionProgress, setCaptionProgress] = useState(0);
+  const [captionNotice, setCaptionNotice] = useState<string | null>(null);
+  const [captionLanguage, setCaptionLanguage] = useState('auto');
+  const [captionStyle, setCaptionStyle] = useState<CaptionStyleSettings>({ ...DEFAULT_CAPTION_STYLE });
+  const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   const captionRequest = useRef<AbortController | null>(null);
+  const captionProgressTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const rotateToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const profileUsers = useProfileStore((state) => state.users);
   const [photoNode, setPhotoNode] = useState<{ node: ReactNode; width: number; height: number } | null>(null);
@@ -1146,6 +1246,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         privacySettings: normalizePostPrivacy({ ...draft.privacy, audience: draft.audience }),
       }));
       setCaptions(draft.captions);
+      setCaptionLanguage(draft.captionLanguage ?? 'auto');
+      setCaptionStyle(draft.captionStyle ? { ...DEFAULT_CAPTION_STYLE, ...draft.captionStyle } : { ...DEFAULT_CAPTION_STYLE });
       setVoiceUri(draft.voiceover?.uri ?? null);
       setVoiceStart(draft.voiceover?.start ?? 0);
       setVoiceSourceStart(draft.voiceover?.sourceStart ?? 0);
@@ -1307,6 +1409,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       : [],
     captionStatus,
     captions,
+    captionLanguage,
+    captionStyle,
     texts,
     stickers,
     filterId: filter,
@@ -1850,8 +1954,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const openCaptions = useCallback(() => {
     setPanel(null);
     setSelection(null);
+    setCaptionNotice(null);
+    setEditingCaption(null);
+    const active = captions.find((item) => playhead >= item.start && playhead < item.end) ?? captions[0] ?? null;
+    setSelectedCaptionId(active?.id ?? null);
     setCaptionsOpen(true);
-  }, []);
+  }, [captions, playhead]);
 
   const applyAutoCut = useCallback((preset: AutoCutPresetId) => {
     const sourceMs = Math.max(1_000, Math.round((clip?.sourceDuration ?? 0) * 1000));
@@ -1890,46 +1998,119 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setSelection(null);
   }, [addSticker, clip?.type, clipSeconds, clips, currentClip, setStickerSpan, speed]);
 
-  // Auto-CC: transcribes the selected video clip with the Worker and adds timed cues.
-  const generateAutoCaptions = useCallback(() => {
+  // Auto-CC: reads the original sound of each video clip and the voiceover, then adds timed lines with word timing.
+  const generateAutoCaptions = useCallback((languageOverride?: string) => {
     if (captionStatus === 'generating') return;
     captionRequest.current?.abort();
-    if (!clip || clip.type !== 'video') {
-      setCaptionStatus('idle');
-      setCaptionError(t.editor.captions.needVideo);
+    if (captionProgressTimer.current) { clearInterval(captionProgressTimer.current); captionProgressTimer.current = null; }
+    const language = languageOverride ?? captionLanguage;
+    const sources: { uri: string; duration: number; map: (start: number, end: number, words: { text: string; start: number; end: number }[]) => CaptionItem[]; label: string }[] = [];
+    clips.forEach((item, index) => {
+      if (item.type !== 'video') return;
+      const clipStart = timelineStartOf(clips, index, speed);
+      const clipEnd = clipStart + clipOutputDuration(item, speed);
+      const clipSpeed = effectiveClipSpeed(item, speed);
+      const sourceStart = item.start;
+      const sourceEnd = Math.min(item.sourceDuration, item.end);
+      const map = (t: number) => clipStart + Math.max(0, t - sourceStart) / clipSpeed;
+      sources.push({
+        uri: item.uri,
+        duration: Math.max(item.sourceDuration, sourceEnd),
+        label: 'clip',
+        map: (start, end, words) => {
+          const outStart = Math.max(clipStart, map(start));
+          const outEnd = Math.min(clipEnd, map(end));
+          if (!(outEnd > outStart)) return [];
+          const mappedWords = words
+            .map((word) => ({
+              text: word.text,
+              start: Math.max(outStart, Math.min(outEnd, map(word.start))),
+              end: Math.max(outStart, Math.min(outEnd, map(word.end))),
+            }))
+            .filter((word) => word.end > word.start);
+          return [{ ...blankCaption(captionStyle), id: 'pending', text: '', start: outStart, end: outEnd, words: mappedWords }];
+        },
+      });
+    });
+    if (voiceUri && voiceDurationSec > 0.1 && voiceSourceStart + voiceDurationSec > voiceSourceStart) {
+      const voiceFrom = Math.max(0, voiceStart);
+      const voiceTo = Math.min(totalSeconds, voiceStart + voiceDurationSec);
+      const voiceFileEnd = voiceSourceStart + voiceDurationSec;
+      const map = (t: number) => voiceFrom + (t - voiceSourceStart);
+      sources.push({
+        uri: voiceUri,
+        duration: voiceFileEnd + 0.5,
+        label: 'voiceover',
+        map: (start, end, words) => {
+          if (end <= voiceSourceStart || start >= voiceFileEnd) return [];
+          const outStart = Math.max(voiceFrom, Math.min(voiceTo, map(Math.max(start, voiceSourceStart))));
+          const outEnd = Math.min(voiceTo, Math.max(voiceFrom, map(Math.min(end, voiceFileEnd))));
+          if (!(outEnd > outStart)) return [];
+          const mappedWords = words
+            .map((word) => ({
+              text: word.text,
+              start: Math.max(outStart, Math.min(outEnd, map(Math.max(word.start, voiceSourceStart)))),
+              end: Math.max(outStart, Math.min(outEnd, map(Math.min(word.end, voiceFileEnd)))),
+            }))
+            .filter((word) => word.end > word.start);
+          return [{ ...blankCaption(captionStyle), id: 'pending', text: '', start: outStart, end: outEnd, words: mappedWords }];
+        },
+      });
+    }
+    if (!sources.length) {
+      setCaptionStatus('error');
+      setCaptionError(t.editor.captions.noSpeech);
       return;
     }
     const controller = new AbortController();
     captionRequest.current = controller;
     setCaptionError(null);
+    setCaptionNotice(null);
+    setSelectedCaptionId(null);
+    setEditingCaption(null);
     setCaptionStatus('generating');
-    const sourceStart = clip.start;
-    const sourceEnd = clip.end;
-    const sourceDuration = Math.max(clip.sourceDuration, sourceEnd);
-    const timelineStart = timelineStartOf(clips, currentClip, speed);
-    const clipSpeed = effectiveClipSpeed(clip, speed);
-    const outputEnd = timelineStart + clipOutputDuration(clip, speed);
-    void transcribeCaptions(clip.uri, sourceDuration, controller.signal)
-      .then((cues) => {
+    setCaptionProgress(5);
+    captionProgressTimer.current = setInterval(() => {
+      setCaptionProgress((value) => (value >= 92 ? value : Math.min(92, value + 3 + Math.round(Math.random() * 5))));
+    }, 400);
+    void Promise.allSettled(sources.map((source) => transcribeCaptions(source.uri, source.duration, controller.signal, language)))
+      .then((results) => {
         if (controller.signal.aborted) return;
         const items: CaptionItem[] = [];
-        for (const cue of cues) {
-          const start = timelineStart + Math.max(0, Math.max(cue.start, sourceStart) - sourceStart) / clipSpeed;
-          const end = timelineStart + Math.min(sourceEnd - sourceStart, cue.end - sourceStart) / clipSpeed;
-          if (!(end > start) || start >= outputEnd || end <= timelineStart) continue;
-          items.push({
-            id: `caption-auto-${Date.now()}-${items.length}`,
-            text: cue.text,
-            start: Math.round(start * 10) / 10,
-            end: Math.round(Math.min(outputEnd, Math.max(end, start + 0.4)) * 10) / 10,
-            color: '#FFFFFF',
-            background: 'rgba(0,0,0,0.55)',
-            size: 'M',
-            position: 'bottom',
-          });
+        const errors: unknown[] = [];
+        let detected: string | null = null;
+        results.forEach((result, sourceIndex) => {
+          if (result.status === 'rejected') { errors.push(result.reason); return; }
+          if (!detected && result.value.language && result.value.language !== 'auto') detected = result.value.language;
+          const source = sources[sourceIndex];
+          for (const cue of result.value.cues) {
+            const mapped = source.map(cue.start, cue.end, cue.words);
+            for (const entry of mapped) {
+              items.push({
+                ...entry,
+                id: `caption-auto-${Date.now()}-${items.length}`,
+                text: cue.text,
+                start: Math.round(Math.max(0, entry.start) * 100) / 100,
+                end: Math.round(Math.min(totalSeconds, Math.max(entry.start + 0.3, entry.end)) * 100) / 100,
+              });
+            }
+          }
+        });
+        if (!items.length) {
+          const speechError = errors.find((error) => error instanceof CaptionTranscribeError && error.code === 'no_speech');
+          if (errors.length && !speechError) throw errors[0];
+          throw new CaptionTranscribeError('no_speech', 'No speech was found in this clip.');
         }
-        if (!items.length) throw new CaptionTranscribeError('no_speech', 'No speech was found in this clip.');
-        setCaptions((previous) => [...previous, ...items.slice(0, 60)]);
+        items.sort((a, b) => a.start - b.start);
+        const trimmed = items.slice(0, 60).map((item) => applyCaptionStyle({
+          ...item,
+          start: Math.round(item.start * 10) / 10,
+          end: Math.round(item.end * 10) / 10,
+        }, captionStyle));
+        setCaptions(trimmed);
+        if (detected) setCaptionLanguage(detected);
+        setSelectedCaptionId(trimmed[0]?.id ?? null);
+        setCaptionProgress(100);
         setCaptionStatus('ready');
       })
       .catch((error: unknown) => {
@@ -1956,9 +2137,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         );
       })
       .finally(() => {
+        if (captionProgressTimer.current) { clearInterval(captionProgressTimer.current); captionProgressTimer.current = null; }
         if (captionRequest.current === controller) captionRequest.current = null;
       });
-  }, [captionStatus, clip, clips, currentClip, speed, t]);
+  }, [captionLanguage, captionStatus, captionStyle, clips, speed, t, totalSeconds, voiceDurationSec, voiceSourceStart, voiceStart, voiceUri]);
+
+  useEffect(() => () => { if (captionProgressTimer.current) clearInterval(captionProgressTimer.current); }, []);
 
   const previewSoundTrim = useCallback((seconds: number) => {
     const safe = Math.max(0, Math.min(30, seconds));
@@ -2501,15 +2685,18 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         });
       }
       for (const item of captionLayers) {
-        layers.push({
-          start: item.start,
-          end: item.end,
-          node: (
-            <View style={{ width: capW, height: capH }}>
-              <CaptionLayer captions={[item]} width={capW} />
-            </View>
-          ),
-        });
+        const highlightOn = item.highlight ?? captionStyle.highlight;
+        for (const window of captionExportWindows(item, highlightOn)) {
+          layers.push({
+            start: window.start,
+            end: window.end,
+            node: (
+              <View style={{ width: capW, height: capH }}>
+                <CaptionLayer captions={[item]} width={capW} height={capH} playhead={window.playhead} />
+              </View>
+            ),
+          });
+        }
       }
       for (const row of overlayDrawOrder(textLayers, stickerLayers)) {
         layers.push({
@@ -2600,7 +2787,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       };
       return media;
     },
-    [activeEffect, adjustments, captions, captureOverlay, hasVideoSizePreference, magicLook, magicPlan, slideFilters, strokes, transitionId, videoCaptureHeight, videoCaptureWidth, videoSize, videoTransform]
+    [activeEffect, adjustments, captions, captionStyle, captureOverlay, hasVideoSizePreference, magicLook, magicPlan, slideFilters, strokes, transitionId, videoCaptureHeight, videoCaptureWidth, videoSize, videoTransform]
   );
 
   /** Render a mixed carousel slide in local timeline coordinates. */
@@ -3744,47 +3931,122 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
 
   // Captions: a new one starts at the playhead and lasts two seconds (or less, near the end).
   const visibleCaptions = captions.filter(isVisible);
-  const editingItem = captions.find((item) => item.id === editingCaption);
 
   const tenth = (value: number) => Math.round(value * 10) / 10;
 
-  const addCaption = useCallback(() => {
-    const start = Math.min(Math.max(0, playhead), Math.max(0, totalSeconds - 0.5));
-    const end = Math.min(totalSeconds, start + 2);
-    const id = `caption-${Date.now()}`;
-    setCaptions((previous) => [
-      ...previous,
-      {
-        id,
-        text: '',
-        start: tenth(start),
-        end: tenth(Math.max(end, start + 0.5)),
-        color: '#FFFFFF',
-        background: 'rgba(0,0,0,0.55)',
-        size: 'M',
-        position: 'bottom',
-      },
-    ]);
-    setEditingCaption(id);
-  }, [playhead, totalSeconds]);
-
-  const updateCaption = useCallback((id: string, patch: Partial<CaptionItem>) => {
-    setCaptions((previous) => previous.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  const editCaptionText = useCallback((id: string, text: string) => {
+    setCaptions((previous) => previous.map((item) => (item.id === id ? retimeCaptionText(item, text) : item)));
   }, []);
 
   const deleteCaption = useCallback((id: string) => {
     setCaptions((previous) => previous.filter((item) => item.id !== id));
     setEditingCaption((current) => (current === id ? null : current));
+    setSelectedCaptionId((current) => (current === id ? null : current));
   }, []);
 
   // A caption left with no text is dropped when its editor closes.
   const finishCaption = useCallback(() => {
-    setCaptions((previous) => previous.filter((item) => item.id !== editingCaption || item.text.trim()));
+    const id = editingCaption;
     setEditingCaption(null);
+    if (id) setCaptions((previous) => previous.filter((item) => item.id !== id || item.text.trim()));
   }, [editingCaption]);
+
+  const selectCaptionLine = useCallback((id: string) => {
+    const item = captions.find((entry) => entry.id === id);
+    if (!item) return;
+    setSelectedCaptionId(id);
+    setEditingCaption(id);
+    seekTimeline(item.start);
+  }, [captions, seekTimeline]);
+
+  const selectCaptionFromPreview = useCallback((id: string) => {
+    setSelectedCaptionId(id);
+    setEditingCaption((current) => (current === id ? current : null));
+  }, []);
+
+  const transformCaption = useCallback((id: string, patch: Partial<CaptionItem>) => {
+    setCaptions((previous) => previous.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  }, []);
+
+  const splitCaptionLine = useCallback((id: string) => {
+    const index = captions.findIndex((item) => item.id === id);
+    const item = captions[index];
+    if (!item) return;
+    const at = useEditorStore.getState().playhead;
+    if (at <= item.start + 0.15 || at >= item.end - 0.15) {
+      setCaptionNotice('Move the playhead inside a caption line before you split it.');
+      return;
+    }
+    const words = captionWords(item);
+    const cut = words.findIndex((word) => at < word.end);
+    if (cut <= 0 || cut >= words.length) {
+      setCaptionNotice('Move the playhead inside a caption line before you split it.');
+      return;
+    }
+    const leftText = words.slice(0, cut).map((word) => word.text).join(' ');
+    const rightText = words.slice(cut).map((word) => word.text).join(' ');
+    const left: CaptionItem = {
+      ...item, id: `${item.id}-a-${Date.now()}`, text: leftText, start: item.start, end: at,
+      words: words.slice(0, cut).map((word) => ({ ...word, end: Math.min(word.end, at) })),
+    };
+    const right: CaptionItem = {
+      ...item, id: `${item.id}-b-${Date.now()}`, text: rightText, start: at, end: item.end,
+      words: words.slice(cut).map((word) => ({ ...word, start: Math.max(word.start, at) })),
+    };
+    setCaptions((previous) => [...previous.slice(0, index), left, right, ...previous.slice(index + 1)]);
+    setSelectedCaptionId(left.id);
+    setEditingCaption(null);
+    setCaptionNotice('Split caption line.');
+  }, [captions]);
+
+  const mergeCaptionNext = useCallback((id: string) => {
+    const index = captions.findIndex((item) => item.id === id);
+    const item = captions[index];
+    const next = captions[index + 1];
+    if (!item) return;
+    if (!next || next.start - item.end > 1.5) {
+      setCaptionNotice('There is no next caption line to merge.');
+      return;
+    }
+    const merged: CaptionItem = {
+      ...item,
+      text: [item.text, next.text].filter(Boolean).join(' '),
+      end: next.end,
+      words: [...captionWords(item), ...captionWords(next)],
+    };
+    setCaptions((previous) => [...previous.slice(0, index), merged, ...previous.slice(index + 2)]);
+    setSelectedCaptionId(merged.id);
+    setEditingCaption(null);
+    setCaptionNotice('Merged caption lines.');
+  }, [captions]);
+
+  const updateCaptionStyle = useCallback((patch: Partial<CaptionStyleSettings>) => {
+    const next = { ...captionStyle, ...patch };
+    setCaptionStyle(next);
+    setCaptions((previous) => previous.map((item) => applyCaptionStyle(item, next, Boolean(patch.position))));
+  }, [captionStyle]);
+
+  const changeCaptionLanguage = useCallback((code: string) => {
+    setCaptionLanguage(code);
+    setCaptionNotice(null);
+    if (captions.length > 0 || captionStatus === 'ready') generateAutoCaptions(code);
+  }, [captionStatus, captions.length, generateAutoCaptions]);
+
+  const removeFillerCaptions = useCallback(() => {
+    if (!captions.length) return;
+    const result = removeFillerWords(captions);
+    setCaptions(result.captions);
+    setEditingCaption(null);
+    setSelectedCaptionId((current) => (result.captions.some((item) => item.id === current) ? current : result.captions[0]?.id ?? null));
+    setCaptionNotice(result.removed
+      ? `Removed ${result.removed} filler word${result.removed === 1 ? '' : 's'} from the caption text. The audio is not muted in this version, so the audio stays the same.`
+      : 'No filler words were found.');
+  }, [captions]);
 
   const closeCaptions = useCallback(() => {
     finishCaption();
+    setCaptionNotice(null);
+    setSelectedCaptionId(null);
     setCaptionsOpen(false);
   }, [finishCaption]);
 
@@ -4303,6 +4565,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     if (sfxOpen) { setSfxOpen(false); return; }
     if (magicOpen) { setMagicOpen(false); return; }
     if (timelineAdjustOpen) { setTimelineAdjustOpen(false); setAdjustmentPreview(null); return; }
+    if (captionsOpen) { closeCaptions(); return; }
     if (voiceOpen) { void cancelVoice(); return; }
     if (multiTrackOpen) {
       if (panel === 'effects') { setPanel(null); return; }
@@ -4503,7 +4766,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     draftId: draft?.draftId, trayExpanded,
     clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel, autoMusic: { ...autoMusicState.current },
     videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
-    transition: transitionId, strokes, captions, musicDetent, musicScrollOffset: musicScrollOffset.current,
+    transition: transitionId, strokes, captions, captionLanguage, captionStyle, musicDetent, musicScrollOffset: musicScrollOffset.current,
     soundCues, adjustments, magicLook,
     voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, start: voiceStart, sourceStart: voiceSourceStart, keepsOriginal: keepOriginalSound } : undefined,
     cover: cover ? { ...cover, text: coverText, color: coverColor } : undefined,
@@ -4538,7 +4801,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       ? { startTime: 0, duration: musicSegmentSeconds }
       : musicSegmentSelection(historyMusic.trackDuration, historyMusic.startTime, musicSegmentSeconds)),
   };
-  const editHistory = useEditHistory({ clips, rotationDeg, videoSize, videoTransform, hasVideoSizePreference, duckingEnabled, texts, stickers, speed, music: fittedHistoryMusic, musicMuted, musicLevel: chosenMusicLevel, videoVolume: originalLevel, filters: slideFilters, effectId, template, adjustments, magicLook, autoCutPlan, captions, soundCues, voiceUri, voiceDurationSec, voiceStart, voiceSourceStart, voiceVolume, keepOriginalSound, strokes, transition: transitionId }, (snapshot) => {
+  const editHistory = useEditHistory({ clips, rotationDeg, videoSize, videoTransform, hasVideoSizePreference, duckingEnabled, texts, stickers, speed, music: fittedHistoryMusic, musicMuted, musicLevel: chosenMusicLevel, videoVolume: originalLevel, filters: slideFilters, effectId, template, adjustments, magicLook, autoCutPlan, captions, captionStyle, captionLanguage, soundCues, voiceUri, voiceDurationSec, voiceStart, voiceSourceStart, voiceVolume, keepOriginalSound, strokes, transition: transitionId }, (snapshot) => {
     const state = useEditorStore.getState();
     const timingChanged = state.clips !== snapshot.clips || state.speed !== snapshot.speed;
     if (timingChanged) {
@@ -4578,6 +4841,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setAdjustments(snapshot.adjustments);
     setMagicLook(snapshot.magicLook);
     setCaptions(snapshot.captions);
+    setCaptionStyle(snapshot.captionStyle);
+    setCaptionLanguage(snapshot.captionLanguage);
     setSoundCues(snapshot.soundCues);
     setVoiceUri(snapshot.voiceUri);
     setVoiceDurationSec(snapshot.voiceDurationSec);
@@ -4662,7 +4927,10 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         opacity: Math.max(magicMotion.flash, magicMotion.fade),
       }]} /> : null}
       <DrawingLayer strokes={liveStroke ? [...strokes, liveStroke] : strokes} width={frameWidth} height={frameHeight} />
-      <CaptionLayer captions={visibleCaptions} width={frameWidth} />
+      <CaptionLayer captions={visibleCaptions} width={frameWidth} height={frameHeight} playhead={playhead}
+        selectedId={captionsOpen ? selectedCaptionId : null}
+        onSelectCaption={captionsOpen && !busy && !postPreview ? selectCaptionFromPreview : undefined}
+        onTransformCaption={captionsOpen && !busy && !postPreview ? transformCaption : undefined} />
       {overlayDrawOrder(visibleTexts, visibleStickers).map(({ kind, item }) => {
         const selected = selection?.id === item.id;
         return (
@@ -4746,6 +5014,16 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         </View>
   );
 
+  const captionSheetElement = (
+    <CaptionSheet captions={captions} language={captionLanguage} style={captionStyle} status={captionStatus}
+      progress={captionProgress} error={captionError} notice={captionNotice} selectedId={selectedCaptionId}
+      editingId={editingCaption} busy={busy} onClose={closeCaptions} onDone={closeCaptions}
+      onGenerate={(language) => generateAutoCaptions(language)} onSelectLine={selectCaptionLine}
+      onEditText={editCaptionText} onEndEdit={finishCaption} onDeleteLine={deleteCaption}
+      onSplitLine={splitCaptionLine} onMergeNext={mergeCaptionNext} onLanguageChange={changeCaptionLanguage}
+      onStyleChange={updateCaptionStyle} onRemoveFillers={removeFillerCaptions} />
+  );
+
   if (multiTrackOpen && clip.type === 'video') {
     const openSfx = (cueId: string | null) => {
       setMagicOpen(false);
@@ -4785,10 +5063,19 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       canUndo={editHistory.canUndo} canRedo={editHistory.canRedo} onUndo={editHistory.undo} onRedo={editHistory.redo}
       onSeek={seekTimeline} onPlay={togglePlay} onTrim={trimActiveClip} onTrimInteraction={setHistoryGesture}
       onMute={() => setVideoVolume((value) => { if (value > 0) { lastOriginalVolume.current = value; return 0; } return lastOriginalVolume.current; })}
-      onBack={() => { if (magicOpen) setMagicOpen(false); else if (panel === 'effects') setPanel(null); else leaveMultiTrack(); }} onNext={() => { leaveMultiTrack(false); goNext(); }}
+      onBack={() => { if (captionsOpen) closeCaptions(); else if (magicOpen) setMagicOpen(false); else if (panel === 'effects') setPanel(null); else leaveMultiTrack(); }} onNext={() => { leaveMultiTrack(false); goNext(); }}
       onAdd={() => { returnToMultiTrack.current = true; leaveMultiTrack(); setGalleryOpen(true); }}
       onAudio={openTimelineMusic}
       onSfxClip={openSfx} selectedSfx={sfxOpen ? selectedSfx : null}
+      captions={captions} selectedCaptionId={captionsOpen ? selectedCaptionId : null}
+      onSelectCaptionClip={(id) => {
+        const item = captions.find((entry) => entry.id === id);
+        if (!item) return;
+        if (!captionsOpen) openCaptions();
+        setSelectedCaptionId(id);
+        seekTimeline(item.start);
+      }}
+      captionSheet={captionsOpen ? captionSheetElement : undefined}
       onTool={(tool) => {
         if (tool === 'sfx') { openSfx(null); return; }
         if (tool === 'magic') { setPanel(null); setMagicOpen((value) => !value); return; }
@@ -4804,10 +5091,10 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           return;
         }
         if (tool === 'adjust') { setTimelineAdjustOpen(true); return; }
+        if (tool === 'captions') { openCaptions(); return; }
         returnFromMultiTool.current = true;
         leaveMultiTrack();
         if (tool === 'text') onAddText();
-        else openCaptions();
       }}
       renderMagic={magicOpen ? (uri) => <MagicSheet uri={uri || thumbnails[clip.uri]} look={magicLook} onChange={setMagicLook}
         onClose={() => setMagicOpen(false)} onSliding={setHistoryGesture} /> : undefined}
@@ -5524,100 +5811,10 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           onDraft={() => void saveDraftAndClose()} onPost={() => void post()} progress={progress} error={error} />
       ) : null}
 
-      {/* Captions screen: a list of timed captions to add, edit or delete, and the editor for one caption. */}
+      {/* Captions sheet: generate, edit lines, style and remove filler words. */}
       {captionsOpen && step === 'edit' && !drawing ? (
-        <View style={[styles.textScreen, { bottom: storyFooterVisible ? storyFooterHeight : 0 }]}>
-          <GlassBackdrop inline />
-          <View style={styles.textScreenTop}>
-            <Text style={styles.sectionLabel}>Captions</Text>
-            <ToolButton label="Done" onPress={closeCaptions} />
-          </View>
-          {editingItem ? (
-            <ScrollView contentContainerStyle={styles.captionEditor}>
-              <TextInput
-                value={editingItem.text}
-                onChangeText={(text) => updateCaption(editingItem.id, { text })}
-                placeholder="Caption text"
-                placeholderTextColor={chrome.subtle}
-                maxLength={80}
-                multiline
-                style={styles.caption}
-              />
-              <View style={styles.trimRow}>
-                <Text style={styles.sectionLabel}>Start {editingItem.start.toFixed(1)}s</Text>
-                <ToolButton label="−" disabled={editingItem.start <= 0} onPress={() => updateCaption(editingItem.id, { start: tenth(Math.max(0, editingItem.start - 0.5)) })} />
-                <ToolButton label="+" disabled={editingItem.start + 0.5 > editingItem.end - 0.5} onPress={() => updateCaption(editingItem.id, { start: tenth(editingItem.start + 0.5) })} />
-              </View>
-              <View style={styles.trimRow}>
-                <Text style={styles.sectionLabel}>End {editingItem.end.toFixed(1)}s</Text>
-                <ToolButton label="−" disabled={editingItem.end - 0.5 < editingItem.start + 0.5} onPress={() => updateCaption(editingItem.id, { end: tenth(editingItem.end - 0.5) })} />
-                <ToolButton label="+" disabled={editingItem.end >= totalSeconds} onPress={() => updateCaption(editingItem.id, { end: tenth(Math.min(totalSeconds, editingItem.end + 0.5)) })} />
-              </View>
-              <Text style={styles.sectionLabel}>Text colour</Text>
-              <View style={styles.swatchRow}>
-                {TEXT_COLORS.map((color) => (
-                  <Pressable
-                    key={color}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Caption text colour ${color}`}
-                    accessibilityState={{ selected: editingItem.color === color }}
-                    onPress={() => updateCaption(editingItem.id, { color })}
-                    style={[styles.swatch, { backgroundColor: color }, editingItem.color === color && styles.swatchSelected]}
-                  />
-                ))}
-              </View>
-              <Text style={styles.sectionLabel}>Background</Text>
-              <View style={styles.swatchRow}>
-                {CAPTION_BACKGROUNDS.map((background) => (
-                  <Pressable
-                    key={background}
-                    accessibilityRole="button"
-                    accessibilityLabel={background === 'transparent' ? 'No background' : `Caption background ${background}`}
-                    accessibilityState={{ selected: editingItem.background === background }}
-                    onPress={() => updateCaption(editingItem.id, { background })}
-                    style={[styles.swatch, { backgroundColor: background === 'transparent' ? colors.overlayFill : background }, editingItem.background === background && styles.swatchSelected]}
-                  />
-                ))}
-              </View>
-              <View style={styles.audienceRow}>
-                {(['S', 'M', 'L'] as const).map((size) => (
-                  <Pressable key={size} accessibilityRole="button" accessibilityState={{ selected: editingItem.size === size }} onPress={() => updateCaption(editingItem.id, { size })} style={[styles.chip, editingItem.size === size && styles.chipSelected]}>
-                    <Text style={[styles.chipLabel, editingItem.size === size && styles.chipLabelSelected]}>{size === 'S' ? 'Small' : size === 'M' ? 'Medium' : 'Large'}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              <View style={styles.audienceRow}>
-                {(['top', 'middle', 'bottom'] as const).map((position) => (
-                  <Pressable key={position} accessibilityRole="button" accessibilityState={{ selected: editingItem.position === position }} onPress={() => updateCaption(editingItem.id, { position })} style={[styles.chip, editingItem.position === position && styles.chipSelected]}>
-                    <Text style={[styles.chipLabel, editingItem.position === position && styles.chipLabelSelected]}>{position[0].toUpperCase() + position.slice(1)}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              <View style={styles.trimRow}>
-                <ToolButton label="Delete" onPress={() => deleteCaption(editingItem.id)} />
-                <ToolButton label="Done" onPress={finishCaption} />
-              </View>
-            </ScrollView>
-          ) : (
-            <ScrollView contentContainerStyle={styles.captionEditor}>
-              <View style={styles.trimRow}>
-                <ToolButton label="Add caption" disabled={busy} onPress={addCaption} />
-                <ToolButton label={t.editor.captions.generate} disabled={busy || captionStatus === 'generating'} selected={captionStatus === 'generating'} onPress={generateAutoCaptions} />
-              </View>
-              {captionError ? <Text style={styles.error}>{captionError}</Text> : null}
-              {captions.length === 0 ? <Text style={styles.hint}>{t.editor.captions.empty}</Text> : null}
-              {captions.map((item) => (
-                <View key={item.id} style={styles.soundRow}>
-                  <View style={styles.soundText}>
-                    <Text style={styles.chipLabel} numberOfLines={1}>{item.text.trim() || 'Empty caption'}</Text>
-                    <Text style={styles.hint}>{item.start.toFixed(1)}s – {item.end.toFixed(1)}s</Text>
-                  </View>
-                  <ToolButton label="Edit" onPress={() => setEditingCaption(item.id)} />
-                  <ToolButton label="Delete" onPress={() => deleteCaption(item.id)} />
-                </View>
-              ))}
-            </ScrollView>
-          )}
+        <View style={[styles.captionSheetHost, { height: Math.min(screenHeight * 0.58, 640) }]}>
+          {captionSheetElement}
         </View>
       ) : null}
 
@@ -6785,6 +6982,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     recordButtonActive: { borderWidth: 4, borderColor: SOLID_WHITE },
     recordLabel: { color: colors.text, fontSize: 24 },
     captionEditor: { gap: 12, paddingBottom: 24 },
+    captionSheetHost: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 40 },
     // Dark timeline used inside the white tool sheets, so clips and the playhead stay readable.
     sheetTimeline: { height: 64, flexDirection: 'row', borderRadius: 10, overflow: 'hidden', backgroundColor: '#111111', borderWidth: 1, borderColor: '#333333' },
     sheetTimelineClip: { height: '100%', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 6, borderRightWidth: 2, borderRightColor: '#111111', backgroundColor: '#333333' },
