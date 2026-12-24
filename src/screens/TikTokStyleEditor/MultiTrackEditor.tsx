@@ -336,7 +336,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={styles.dock}
       contentContainerStyle={styles.dockContent} renderItem={({ item, index }) =>
         <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ selected: item.id === 'edit' && editMode }} hitSlop={hitSlop} onPress={() => {
-          if (item.id === 'edit') { if (!editMode) onTool(item.id); setEditMode((value) => !value); return; }
+          if (item.id === 'edit') { setEditMode((value) => !value); return; }
           setEditMode(false); onTool(item.id);
         }} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, item.id === 'edit' && editMode && styles.toolActive, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioTool]}>
           <Ionicons name={item.icon} color="#FFFFFF" size={item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx' ? 26 : 23} />
