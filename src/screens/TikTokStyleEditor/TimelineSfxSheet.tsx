@@ -4,14 +4,16 @@ import { StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { createSoundPreviewSource } from '@/lib/media/mixTimelineSoundEffects';
 import { MAX_SOUND_CUES, renderSoundEffects, TIMELINE_SOUND_EFFECTS, type TimelineSoundCue, type TimelineSoundId } from '@/lib/media/timelineSoundEffects';
+import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { EditorWhiteSheet } from './editorSheets';
 
 type Props = {
   close: () => void;
-  openMusic: () => void;
-  openVoiceover: () => void;
-  hasVoiceover: boolean;
-  canExport: boolean;
+  durationMs: number;
+  selected: string | null;
+  select: (id: string | null) => void;
+  update: (id: string, patch: Partial<Pick<TimelineSoundCue, 'startMs' | 'durationMs' | 'gain'>>) => void;
+  onSliding: (active: boolean) => void;
   cues: TimelineSoundCue[];
   addCue: (id: TimelineSoundId) => void;
   removeCue: (id: string) => void;
@@ -19,7 +21,7 @@ type Props = {
 
 const soundIds = Object.keys(TIMELINE_SOUND_EFFECTS) as TimelineSoundId[];
 
-export function TimelineSoundSheet({ close, openMusic, openVoiceover, hasVoiceover, canExport, cues, addCue, removeCue }: Props) {
+export function TimelineSfxSheet({ close, durationMs, selected, select, update, onSliding, cues, addCue, removeCue }: Props) {
   const generation = useRef(0);
   const player = useRef<{ sound?: Audio.Sound; release: () => void } | null>(null);
   const stop = useCallback(() => {
@@ -54,30 +56,39 @@ export function TimelineSoundSheet({ close, openMusic, openVoiceover, hasVoiceov
     } catch { /* An unavailable preview must not prevent adding or removing a cue. */ }
   };
 
+  const editing = cues.find((cue) => cue.id === selected);
+  const effectDuration = editing ? TIMELINE_SOUND_EFFECTS[editing.soundId].durationMs : 0;
+  const length = editing?.durationMs ?? effectDuration;
   return (
-    <EditorWhiteSheet title="Timeline sound" close={close} shareLayout>
-      <View style={styles.row}>
-        <Pressable accessibilityRole="button" onPress={openMusic} style={styles.button}><Text style={styles.label}>Music and volume</Text></Pressable>
-        <Pressable accessibilityRole="button" disabled={!canExport} onPress={openVoiceover} style={[styles.button, !canExport && styles.disabled]}>
-          <Text style={styles.label}>{hasVoiceover ? 'Edit voiceover' : 'Record voiceover'}</Text>
-        </Pressable>
-      </View>
-      <Text style={styles.heading}>Sound effects</Text>
-      <Text style={styles.note}>{canExport ? 'Add a sound at the playhead.' : 'You can preview sounds here. Add them in the Esogram mobile app.'}</Text>
+    <EditorWhiteSheet title="Sound effects" close={() => { stop(); close(); }} shareLayout>
+      <Text style={styles.note}>Add a sound at the playhead.</Text>
       {soundIds.map((id) => {
         const title = TIMELINE_SOUND_EFFECTS[id].title;
         return <View key={id} style={styles.row}>
           <Text style={styles.name}>{title}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={`Preview ${title}`} onPress={() => preview(id)} style={styles.button}><Text style={styles.label}>Preview</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Add ${title}`} disabled={!canExport || cues.length >= MAX_SOUND_CUES}
-            onPress={() => addCue(id)} style={[styles.button, (!canExport || cues.length >= MAX_SOUND_CUES) && styles.disabled]}><Text style={styles.label}>Add</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Add ${title}`} disabled={durationMs <= 0 || cues.length >= MAX_SOUND_CUES}
+            onPress={() => { stop(); addCue(id); }} style={[styles.button, (durationMs <= 0 || cues.length >= MAX_SOUND_CUES) && styles.disabled]}><Text style={styles.label}>Add</Text></Pressable>
         </View>;
       })}
-      {cues.map((cue) => <View key={cue.id} style={styles.row}>
-        <Text style={styles.name}>{TIMELINE_SOUND_EFFECTS[cue.soundId].title} · {(cue.startMs / 1000).toFixed(1)} s</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${TIMELINE_SOUND_EFFECTS[cue.soundId].title} at ${(cue.startMs / 1000).toFixed(1)} seconds`}
-          onPress={() => removeCue(cue.id)} style={styles.button}><Text style={styles.label}>Remove</Text></Pressable>
-      </View>)}
+      {cues.map((cue) => <Pressable key={cue.id} accessibilityRole="button" accessibilityState={{ selected: selected === cue.id }}
+        onPress={() => select(cue.id)} style={styles.button}>
+        <Text style={styles.label}>{TIMELINE_SOUND_EFFECTS[cue.soundId].title} · {(cue.startMs / 1000).toFixed(2)} s</Text>
+      </Pressable>)}
+      {editing ? <View>
+        <Text style={styles.heading}>{TIMELINE_SOUND_EFFECTS[editing.soundId].title}</Text>
+        <Text style={styles.note}>Start · {(editing.startMs / 1000).toFixed(2)} s</Text>
+        <CustomSlider label="SFX start" value={editing.startMs} min={0} max={Math.max(1, durationMs - length)} step={10}
+          onInteractionChange={onSliding} onChangeEnd={(startMs) => update(editing.id, { startMs })} />
+        <Text style={styles.note}>Trim · {(length / 1000).toFixed(2)} s</Text>
+        <CustomSlider label="SFX duration" value={length} min={1} max={Math.max(1, Math.min(effectDuration, durationMs - editing.startMs))} step={5}
+          onInteractionChange={onSliding} onChangeEnd={(value) => update(editing.id, { durationMs: value })} />
+        <Text style={styles.note}>Volume · {Math.round(editing.gain * 100)}%</Text>
+        <CustomSlider label="SFX volume" value={editing.gain * 100} min={0} max={100}
+          onInteractionChange={onSliding} onChangeEnd={(volume) => update(editing.id, { gain: volume / 100 })} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Delete sound effect" style={styles.button}
+          onPress={() => { removeCue(editing.id); select(null); }}><Text style={styles.label}>Delete</Text></Pressable>
+      </View> : null}
     </EditorWhiteSheet>
   );
 }

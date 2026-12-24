@@ -42,4 +42,7 @@ class VideoExportOptions : Record {
   @Field var punchZoomCentersMs: List<Double>? = null
   /** Full width of each punch-zoom window in ms. */
   @Field var punchZoomDurationMs: Double = 0.0
+  @Field var magicZoomCentersMs: List<Double>? = null
+  @Field var magicZoomStrength: Double = 0.0
+  @Field var magicDriftStrength: Double = 0.0
 }

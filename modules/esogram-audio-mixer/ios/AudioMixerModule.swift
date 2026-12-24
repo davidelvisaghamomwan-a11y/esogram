@@ -16,6 +16,8 @@ public class EsogramAudioMixerModule: Module {
       }
     }
 
+    Function("supportsMusicDucking") { true }
+
     AsyncFunction("mix") { (videoUri: URL, musicUri: URL, options: AudioMixOptions, promise: Promise) in
       Task {
         do {

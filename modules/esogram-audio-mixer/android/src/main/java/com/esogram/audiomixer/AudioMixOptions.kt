@@ -11,5 +11,12 @@ class AudioMixOptions : Record {
   @Field var sourceIsPhoto: Boolean = false
   @Field var videoDurationMs: Double = 0.0
   @Field var videoVolume: Double = 1.0
+  @Field var musicDucking: MusicDuckingWindow? = null
   @Field var musicVolume: Double = 1.0
+}
+
+class MusicDuckingWindow : Record {
+  @Field var startMs: Double = 0.0
+  @Field var endMs: Double = 0.0
+  @Field var gain: Double = 1.0
 }

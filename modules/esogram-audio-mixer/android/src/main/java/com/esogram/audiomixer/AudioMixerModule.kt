@@ -38,6 +38,8 @@ class AudioMixerModule : Module() {
       }
     }
 
+    Function("supportsMusicDucking") { true }
+
     AsyncFunction("mix") { videoUri: String, musicUri: String, options: AudioMixOptions, promise: Promise ->
       AudioMixer.mix(context, videoUri, musicUri, options, promise)
     }

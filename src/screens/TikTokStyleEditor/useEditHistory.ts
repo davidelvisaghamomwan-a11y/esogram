@@ -21,6 +21,7 @@ export type EditSnapshot = {
   videoVolume: number;
   filters: Record<string, { name: FilterName; intensity: number }>;
   effectId: string;
+  magicLook: import('./magicStyles').MagicLook;
   template: string | null;
   adjustments: VideoAdjustments;
   autoCutPlan: AutoCutPlan | null;

@@ -4,6 +4,7 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 export type AudioMixOptions = {
   /** Offset into the selected music file, in milliseconds. */
   musicStartMs: number;
+  musicDucking?: { startMs: number; endMs: number; gain: number };
   musicDelayMs?: number;
   /** Music clip length, in milliseconds. */
   musicDurationMs: number;
@@ -67,6 +68,9 @@ export type TimelineExportOptions = {
   punchZoomCentersMs?: number[];
   /** Full width of each punch-zoom window in ms. */
   punchZoomDurationMs?: number;
+  magicZoomCentersMs?: number[];
+  magicZoomStrength?: number;
+  magicDriftStrength?: number;
 };
 
 type NativeAudioMixer = {
@@ -74,6 +78,7 @@ type NativeAudioMixer = {
   cancelReelHeadPrefetch?(id: string): void;
   cacheReelHead?(id: string, url: string, headBytes: number, headers: Record<string, string>): Promise<void>;
   hasAudioTrack?(videoUri: string): Promise<boolean>;
+  supportsMusicDucking?(): boolean;
   mix(videoUri: string, musicUri: string, options: AudioMixOptions): Promise<AudioMixResult>;
   exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult>;
   supportsVideoAdjustments?(): boolean;
@@ -176,6 +181,9 @@ export default {
     }
     if (options.sourceIsPhoto && Platform.OS !== 'android') {
       throw new Error('Saving a photo with music as a video is available in the Android app.');
+    }
+    if (options.musicDucking && !NativeMixer.supportsMusicDucking?.()) {
+      throw new Error('Update the native app to export music ducking.');
     }
     return NativeMixer.mix(videoUri, musicUri, options);
   },

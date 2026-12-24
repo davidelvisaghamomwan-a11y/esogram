@@ -6,7 +6,7 @@ export const TIMELINE_SOUND_EFFECTS = {
 } as const;
 
 export type TimelineSoundId = keyof typeof TIMELINE_SOUND_EFFECTS;
-export type TimelineSoundCue = { id: string; soundId: TimelineSoundId; startMs: number; gain: number };
+export type TimelineSoundCue = { id: string; soundId: TimelineSoundId; startMs: number; gain: number; durationMs?: number };
 export const MAX_SOUND_CUES = 12;
 export const MAX_SOUND_DURATION_MS = 60_000;
 const SAMPLE_RATE = 44_100;
@@ -16,9 +16,12 @@ export function normalizeSoundCues(value: readonly TimelineSoundCue[] | undefine
   return value.filter((cue) => cue && typeof cue.id === 'string' &&
     Object.prototype.hasOwnProperty.call(TIMELINE_SOUND_EFFECTS, cue.soundId) &&
     Number.isFinite(cue.startMs) && cue.startMs >= 0 && cue.startMs < MAX_SOUND_DURATION_MS &&
-    Number.isFinite(cue.gain) && cue.gain > 0)
+    Number.isFinite(cue.gain) && cue.gain >= 0 &&
+    (cue.durationMs == null || (Number.isFinite(cue.durationMs) && cue.durationMs > 0)))
     .slice(0, MAX_SOUND_CUES)
-    .map((cue) => ({ id: cue.id, soundId: cue.soundId, startMs: Math.round(cue.startMs), gain: Math.min(1, cue.gain) }));
+    .map((cue: TimelineSoundCue) => ({ id: cue.id, soundId: cue.soundId, startMs: Math.round(cue.startMs), gain: Math.min(1, cue.gain),
+      ...(cue.durationMs != null ? { durationMs: Math.min(TIMELINE_SOUND_EFFECTS[cue.soundId].durationMs, Math.round(cue.durationMs)) } : {}),
+    }));
 }
 
 /** Preserve the source phase when a sound crosses a slide/export boundary. */
@@ -31,7 +34,7 @@ export function renderSoundEffects(
   const spans = normalizeSoundCues(cues).flatMap((cue) => {
     const effect = TIMELINE_SOUND_EFFECTS[cue.soundId];
     const from = Math.max(start, cue.startMs);
-    const to = Math.min(end, cue.startMs + effect.durationMs);
+    const to = Math.min(end, cue.startMs + Math.min(effect.durationMs, cue.durationMs ?? effect.durationMs));
     return to > from ? [{ cue, effect, from, to }] : [];
   });
   if (end <= start || (!spans.length && !ensureTrack)) return null;

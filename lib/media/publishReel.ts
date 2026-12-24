@@ -1,3 +1,4 @@
+import { musicDuckingWindow } from '@/lib/media/musicDucking';
 import { createPost, type PostAudience } from '@/lib/api';
 import { optimizeMedia, makeLowQualityVideo, makeReelVariantVideo, DEFAULT_QUALITY } from '@/lib/media';
 import { preparePostMedia } from '@/lib/media/postPhoto';
@@ -20,6 +21,7 @@ export async function publishVideoReel(input: {
   music: CreateMusic | null;
   videoVolume?: number;
   musicVolume?: number;
+  duckingEnabled?: boolean;
   /** True when the Sound button is off: the video keeps the music label but mixes no added music. */
   musicMuted?: boolean;
   audioId?: string;
@@ -101,6 +103,7 @@ export async function publishVideoReel(input: {
       videoDurationMs,
       videoVolume: input.videoVolume ?? 1,
       musicVolume: input.musicMuted ? 0 : input.musicVolume ?? 1,
+      musicDucking: input.musicMuted ? undefined : musicDuckingWindow(input.duckingEnabled ?? false, input.voiceover),
     });
     if (input.signal.aborted) throw new Error('cancelled');
     uploadInput = {

@@ -173,6 +173,15 @@ object VideoExporter {
           )
         )
       }
+      val magicCenters = options.magicZoomCentersMs.orEmpty().filter { it.isFinite() && it >= 0 }
+        .map { (it * 1000).toLong() }.toLongArray()
+      if (magicCenters.isNotEmpty() && options.magicZoomStrength > 0) {
+        compositionEffects.add(PunchZoomTransform(magicCenters, 160_000L, options.magicZoomStrength.coerceIn(0.0, 0.2).toFloat()))
+      }
+      if (options.magicDriftStrength > 0) {
+        compositionEffects.add(MagicDriftTransform(((segments.sumOf { it.endMs - it.startMs } / speed) * 1000).toLong().coerceAtLeast(1L),
+          options.magicDriftStrength.coerceIn(0.0, 0.22).toFloat()))
+      }
       // Apply to the final video frame, before adding text, stickers and watermark.
       if (detail != null && (detail.sharpen > 0.0 || detail.vignette > 0.0)) {
         compositionEffects.add(VideoDetailEffect(detail.sharpen.toFloat(), detail.vignette.toFloat()))
@@ -234,6 +243,17 @@ object VideoExporter {
   }
 
   /** Smoothly zooms the composited frame around each AutoCut punch-zoom cut time. */
+  private class MagicDriftTransform(private val durationUs: Long, private val strength: Float) : MatrixTransformation {
+    override fun configure(inputWidth: Int, inputHeight: Int): Size = Size(inputWidth, inputHeight)
+
+    override fun getMatrix(presentationTimeUs: Long): Matrix {
+      val scale = 1f + strength * (presentationTimeUs.toFloat() / durationUs).coerceIn(0f, 1f)
+      return Matrix().apply { setScale(scale, scale) }
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+  }
+
   private class PunchZoomTransform(
     private val centerTimesUs: LongArray,
     private val halfWindowUs: Long,

@@ -21,6 +21,7 @@ export type DraftAutoMusic = {
 };
 
 export type SharedEditorDraft = {
+  magicLook?: import('./magicStyles').MagicLook;
   clips: EditorClip[];
   texts: TextOverlay[];
   stickers: StickerOverlay[];

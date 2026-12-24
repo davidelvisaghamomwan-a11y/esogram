@@ -18,27 +18,30 @@ import type { MusicChoice } from './editorData';
 import { DEFAULT_TIMELINE_PIXELS_PER_SECOND, previewSize, timeAtOffset } from './multiTrackLayout';
 import { readWebFilmstrip } from './webFilmstrip';
 
-type Tool = 'edit' | 'sound' | 'voiceover' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust';
+type Tool = 'edit' | 'sound' | 'voiceover' | 'sfx' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust';
 type Props = {
   clips: EditorClip[]; currentClip: number; onSelectClip: (index: number) => void; speed: number; total: number; playhead: number; playing: boolean;
   music: MusicChoice | null; soundCues: TimelineSoundCue[]; voiceoverDuration: number; voiceoverStart: number; onVoiceoverEdit: (mode: 'move' | 'start' | 'end', delta: number) => void; muted: boolean; active: boolean;
   onSeek: (seconds: number) => void; onPlay: () => void; onMute: () => void;
   onBack: () => void; onNext: () => void; onAdd: () => void; onAudio: () => void;
+  onSfxClip: (id: string) => void;
+  selectedSfx: string | null;
   onTool: (tool: Tool) => void; onUndo: () => void; onRedo: () => void;
   canUndo: boolean; canRedo: boolean;
+  renderMagic?: (thumbnail?: string) => ReactNode;
   renderPreview: (width: number, height: number) => ReactNode;
 };
 
 const labels = {
-  en: ['Edit', 'Sound', 'Voiceover', 'Text', 'Effects', 'Magic', 'Captions', 'Adjust'],
-  es: ['Editar', 'Sonido', 'Voz en off', 'Texto', 'Efectos', 'Magia', 'Subtítulos', 'Ajustar'],
-  fr: ['Modifier', 'Son', 'Voix off', 'Texte', 'Effets', 'Magie', 'Sous-titres', 'Réglages'],
-  de: ['Bearbeiten', 'Ton', 'Voiceover', 'Text', 'Effekte', 'Magie', 'Untertitel', 'Anpassen'],
-  pt: ['Editar', 'Som', 'Narração', 'Texto', 'Efeitos', 'Mágica', 'Legendas', 'Ajustar'],
+  en: ['Edit', 'Sound', 'Voiceover', 'SFX', 'Text', 'Effects', 'Magic', 'Captions', 'Adjust'],
+  es: ['Editar', 'Sonido', 'Voz en off', 'SFX', 'Texto', 'Efectos', 'Magia', 'Subtítulos', 'Ajustar'],
+  fr: ['Modifier', 'Son', 'Voix off', 'SFX', 'Texte', 'Effets', 'Magie', 'Sous-titres', 'Réglages'],
+  de: ['Bearbeiten', 'Ton', 'Voiceover', 'SFX', 'Text', 'Effekte', 'Magie', 'Untertitel', 'Anpassen'],
+  pt: ['Editar', 'Som', 'Narração', 'SFX', 'Texto', 'Efeitos', 'Mágica', 'Legendas', 'Ajustar'],
 } as const;
 const tools: { id: Tool; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'edit', icon: 'cut-outline' }, { id: 'sound', icon: 'musical-notes-outline' },
-  { id: 'voiceover', icon: 'mic-outline' }, { id: 'text', icon: 'text-outline' }, { id: 'effects', icon: 'color-wand-outline' },
+  { id: 'voiceover', icon: 'mic-outline' }, { id: 'sfx', icon: 'volume-high-outline' }, { id: 'text', icon: 'text-outline' }, { id: 'effects', icon: 'color-wand-outline' },
   { id: 'magic', icon: 'sparkles-outline' }, { id: 'captions', icon: 'chatbox-ellipses-outline' }, { id: 'adjust', icon: 'options-outline' },
 ];
 const hitSlop = { top: 8, bottom: 8, left: 6, right: 6 };
@@ -72,7 +75,7 @@ async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string
 }
 
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onTool, onUndo, onRedo, canUndo, canRedo, renderPreview }: Props) {
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onUndo, onRedo, canUndo, canRedo, renderPreview, renderMagic }: Props) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { language } = useLanguage();
@@ -155,7 +158,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const rulerStep = pixelsPerSecond < 30 ? 5 : pixelsPerSecond < 70 ? 2 : 1;
   const ticks = Math.min(500, Math.floor(total / rulerStep) + 1);
   const timelineWidth = Math.max(1, total * pixelsPerSecond);
-  const { width: previewWidth, height: previewHeight } = previewSize(width, height, insets.top, insets.bottom, expanded, (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0));
+  const standardPreview = previewSize(width, height, insets.top, insets.bottom, expanded, (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0));
+  const magicHeight = Math.max(0, height * 0.58 - insets.top - 48);
+  const previewHeight = renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9) : standardPreview.height;
+  const previewWidth = renderMagic ? previewHeight * 9 / 16 : standardPreview.width;
   const half = trackWidth / 2;
 
   return <View style={[styles.root, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
@@ -246,9 +252,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                 {soundCues.filter((cue) => cue.startMs / 1000 < total).map((cue) => {
                   const effect = TIMELINE_SOUND_EFFECTS[cue.soundId];
                   return <Pressable key={cue.id} accessibilityRole="button" accessibilityLabel={`Edit sound effect ${effect.title}`}
-                    disabled style={[styles.extraAudio, styles.effectCue, {
+                    accessibilityState={{ selected: cue.id === selectedSfx }} onPress={() => onSfxClip(cue.id)}
+                    style={[styles.extraAudio, styles.effectCue, cue.id === selectedSfx && styles.sfxSelected, {
                       left: cue.startMs / 1000 * pixelsPerSecond,
-                      width: Math.max(18, Math.min(effect.durationMs / 1000, total - cue.startMs / 1000) * pixelsPerSecond),
+                      width: Math.max(18, Math.min((cue.durationMs ?? effect.durationMs) / 1000, total - cue.startMs / 1000) * pixelsPerSecond),
                     }]}><Ionicons name="musical-note" size={12} color="#101326" /></Pressable>;
                 })}
               </View> : null}
@@ -258,11 +265,12 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         <View pointerEvents="none" style={styles.playhead} />
       </View>
     </View>
+    {renderMagic?.(frames[clips[currentClip]?.id]?.[0])}
     <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={styles.dock}
       contentContainerStyle={styles.dockContent} renderItem={({ item, index }) =>
-        <Pressable accessibilityRole="button" accessibilityLabel={names[index]} hitSlop={hitSlop} onPress={() => onTool(item.id)} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, (item.id === 'sound' || item.id === 'voiceover') && styles.audioTool]}>
-          <Ionicons name={item.icon} color="#FFFFFF" size={item.id === 'sound' || item.id === 'voiceover' ? 26 : 23} />
-          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toolText, (item.id === 'sound' || item.id === 'voiceover') && styles.audioToolText]}>{names[index]}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={names[index]} hitSlop={hitSlop} onPress={() => onTool(item.id)} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioTool]}>
+          <Ionicons name={item.icon} color="#FFFFFF" size={item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx' ? 26 : 23} />
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toolText, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioToolText]}>{names[index]}</Text>
         </Pressable>} />
   </View>;
 }
@@ -293,6 +301,7 @@ const styles = StyleSheet.create({
   voiceEdge: { width: 9, backgroundColor: 'rgba(255,255,255,0.45)', alignSelf: 'stretch' },
   extraAudio: { height: 22, marginTop: 4, borderRadius: 5, backgroundColor: '#B5B0FF', paddingHorizontal: 3, justifyContent: 'center' },
   effectLane: { height: 26 },
+  sfxSelected: { borderColor: '#FFFFFF', borderWidth: 2 },
   effectCue: { position: 'absolute', alignItems: 'center' },
   playhead: { position: 'absolute', left: '50%', top: 20, bottom: 0, width: 2, backgroundColor: '#FFFFFF' },
   dock: { flexGrow: 0, maxHeight: 80 },

@@ -41,6 +41,9 @@ type Timeline = {
   punchZoomCentersMs?: number[];
   /** Full width of each punch-zoom window in ms. */
   punchZoomDurationMs?: number;
+  magicZoomCentersMs?: number[];
+  magicZoomStrength?: number;
+  magicDriftStrength?: number;
 };
 export type TimelineOverlay = {
   uri: string;
@@ -102,6 +105,11 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
           punchZoomDurationMs: Math.max(0, Math.min(2000, timeline.punchZoomDurationMs ?? 0)),
         }
       : {}),
+    ...(timeline.magicZoomCentersMs?.length ? {
+      magicZoomCentersMs: timeline.magicZoomCentersMs,
+      magicZoomStrength: timeline.magicZoomStrength,
+    } : {}),
+    ...(timeline.magicDriftStrength ? { magicDriftStrength: timeline.magicDriftStrength } : {}),
     overlays: overlays.flatMap((layer) => {
       const startMs = Math.round(Math.max(0, layer.start) * 1000);
       const endMs = Math.min(durationMs, Math.round(layer.end * 1000));

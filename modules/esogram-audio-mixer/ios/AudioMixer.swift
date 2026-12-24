@@ -103,7 +103,15 @@ enum AudioMixer {
     }
 
     let musicParameters = AVMutableAudioMixInputParameters(track: outputMusicTrack)
-    musicParameters.setVolume(Float(options.musicVolume.clamped01), at: .zero)
+    let gain = Float(options.musicVolume.clamped01)
+    musicParameters.setVolume(gain, at: .zero)
+    if let duck = options.musicDucking, duck.startMs.isFinite, duck.endMs.isFinite,
+       duck.gain.isFinite, duck.endMs > max(0, duck.startMs) {
+      musicParameters.setVolume(gain * Float(duck.gain.clamped01),
+        at: CMTime(seconds: max(0, duck.startMs) / 1000, preferredTimescale: 1000))
+      musicParameters.setVolume(gain,
+        at: CMTime(seconds: duck.endMs / 1000, preferredTimescale: 1000))
+    }
     audioMixInputs.append(musicParameters)
 
     let audioMix = AVMutableAudioMix()

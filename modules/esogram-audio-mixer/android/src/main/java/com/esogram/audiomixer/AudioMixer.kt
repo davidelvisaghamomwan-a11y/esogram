@@ -64,7 +64,10 @@ object AudioMixer {
       .build()
 
     val videoAudioEffects = audioEffects(options.videoVolume)
-    val musicAudioEffects = audioEffects(options.musicVolume)
+    val duck = options.musicDucking?.takeIf {
+      it.startMs.isFinite() && it.endMs.isFinite() && it.gain.isFinite() &&
+        it.endMs > max(0L, it.startMs.toLong())
+    }
 
     // The video sequence supplies the picture and original camera audio. The
     // separate audio-only sequence overlaps it, so Media3 mixes both tracks.
@@ -75,9 +78,15 @@ object AudioMixer {
       videoEditedBuilder.setEffects(Effects(videoAudioEffects, emptyList()))
     }
     val videoEdited = videoEditedBuilder.build()
-    val musicEdited = EditedMediaItem.Builder(musicItem)
+    fun musicAt(timelineMs: Long) = EditedMediaItem.Builder(
+      if (videoDurationMs - timelineMs >= clipDurationMs) musicItem else musicItem.buildUpon()
+        .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+          .setStartPositionMs(sourceStartMs)
+          .setEndPositionMs(sourceStartMs + videoDurationMs - timelineMs).build())
+        .build()
+    )
       .setRemoveVideo(true)
-      .setEffects(Effects(musicAudioEffects, emptyList()))
+      .setEffects(Effects(audioEffects(options.musicVolume, duck, timelineMs), emptyList()))
       .build()
 
     val visualSequence = if (options.sourceIsPhoto) {
@@ -85,16 +94,20 @@ object AudioMixer {
     } else {
       EditedMediaItemSequence.withAudioAndVideoFrom(listOf(videoEdited))
     }
-    val musicSequenceBuilder = if (delayMs > 0L) {
-      EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
-        .addGap(delayMs * 1000L)
-        .addItem(musicEdited)
-    } else {
-      EditedMediaItemSequence.withAudioFrom(listOf(musicEdited)).buildUpon()
+    val musicSequenceBuilder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+    if (delayMs > 0L) musicSequenceBuilder.addGap(delayMs * 1000L)
+    musicSequenceBuilder.addItem(musicAt(delayMs))
+    val loopMusic = options.loopMusic && clipDurationMs < videoDurationMs - delayMs
+    if (loopMusic && duck != null) {
+      // Gain processors are reset for each source item. Offset each repeat so
+      // the envelope follows the output timeline rather than the music loop.
+      var offsetMs = delayMs + clipDurationMs
+      while (offsetMs < videoDurationMs) {
+        musicSequenceBuilder.addItem(musicAt(offsetMs))
+        offsetMs += clipDurationMs
+      }
     }
-    val musicSequence = musicSequenceBuilder
-      .setIsLooping(options.loopMusic && clipDurationMs < videoDurationMs)
-      .build()
+    val musicSequence = musicSequenceBuilder.setIsLooping(loopMusic && duck == null).build()
     val composition = Composition.Builder(listOf(visualSequence, musicSequence)).build()
 
     val outputFile = File(context.cacheDir, "esogram-audio-mix-${System.currentTimeMillis()}.mp4")
@@ -137,9 +150,23 @@ object AudioMixer {
     }
   }
 
-  private fun audioEffects(volume: Double) = listOf(
+  private fun audioEffects(volume: Double, duck: MusicDuckingWindow? = null, timelineMs: Long = 0L) = listOf(
     ToInt16PcmAudioProcessor(),
-    GainProcessor(DefaultGainProvider.Builder(volume.coerceIn(0.0, 1.0).toFloat()).build()),
+    GainProcessor(if (duck == null) DefaultGainProvider.Builder(volume.coerceIn(0.0, 1.0).toFloat()).build()
+      else object : GainProcessor.GainProvider {
+        val gain = volume.coerceIn(0.0, 1.0).toFloat()
+
+        override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float {
+          val position = timelineMs + samplePosition * 1000.0 / sampleRate
+          return gain * (if (position >= duck.startMs && position < duck.endMs) duck.gain.coerceIn(0.0, 1.0).toFloat() else 1f)
+        }
+
+        override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long {
+          if (getGainFactorAtSamplePosition(samplePosition, sampleRate) != 1f) return C.TIME_UNSET
+          val next = kotlin.math.ceil((duck.startMs - timelineMs) * sampleRate / 1000).toLong()
+          return if (next > samplePosition && duck.gain < 1) next else C.TIME_END_OF_SOURCE
+        }
+      }),
   )
 
   private fun readDurationMs(context: Context, uri: String): Long? {
