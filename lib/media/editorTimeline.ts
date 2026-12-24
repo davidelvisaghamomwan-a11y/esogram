@@ -45,10 +45,13 @@ type Timeline = {
   magicZoomStrength?: number;
   magicDriftStrength?: number;
 };
+export type TimelineOverlayFrame = { uri: string; start: number; end: number };
 export type TimelineOverlay = {
   uri: string;
   start: number;
   end: number;
+  /** Swap between these images at their times inside one native overlay (word highlight). */
+  frames?: TimelineOverlayFrame[];
   /** Ramp the overlay in from clear to full over its window (used by transitions). */
   fadeIn?: boolean;
   /** Ramp the overlay out from full to clear over its window (used by transitions). */
@@ -110,7 +113,24 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       magicZoomStrength: timeline.magicZoomStrength,
     } : {}),
     ...(timeline.magicDriftStrength ? { magicDriftStrength: timeline.magicDriftStrength } : {}),
-    overlays: overlays.flatMap((layer) => {
+    overlays: overlays.flatMap((layer): NonNullable<TimelineExportOptions['overlays']>[number][] => {
+      if (layer.frames?.length) {
+        const frames = layer.frames.flatMap((frame) => {
+          const startMs = Math.round(Math.max(0, frame.start) * 1000);
+          const endMs = Math.min(durationMs, Math.round(frame.end * 1000));
+          return frame.uri && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+            ? [{ imageUri: frame.uri, startMs, endMs }]
+            : [];
+        });
+        if (!frames.length) return [];
+        return [{
+          imageUri: frames[0].imageUri,
+          startMs: frames[0].startMs,
+          endMs: frames[frames.length - 1].endMs,
+          frames,
+          opacity: 1,
+        }];
+      }
       const startMs = Math.round(Math.max(0, layer.start) * 1000);
       const endMs = Math.min(durationMs, Math.round(layer.end * 1000));
       if (!layer.uri || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return [];

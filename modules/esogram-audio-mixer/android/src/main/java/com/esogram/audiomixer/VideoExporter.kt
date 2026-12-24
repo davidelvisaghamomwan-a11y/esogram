@@ -17,6 +17,7 @@ import androidx.media3.common.audio.DefaultGainProvider
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.audio.ToInt16PcmAudioProcessor
+import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
@@ -82,6 +83,24 @@ object VideoExporter {
     val bitmapCache = HashMap<String, Bitmap>()
     try {
       options.overlays.orEmpty().forEach { overlay ->
+        val frames = overlay.frames.orEmpty().mapNotNull { frame ->
+          val startUs = (frame.startMs.coerceAtLeast(0.0) * 1000.0).toLong()
+          val endUs = (frame.endMs.coerceAtLeast(0.0) * 1000.0).toLong()
+          if (frame.imageUri.isBlank() || endUs <= startUs) null else Triple(frame.imageUri, startUs, endUs)
+        }
+        if (frames.isNotEmpty()) {
+          overlays.add(
+            TimedBitmapSequenceOverlay(
+              context = context,
+              frames = frames,
+              pulsePeriodUs = (overlay.pulsePeriodMs * 1000).toLong(),
+              opacity = overlay.opacity.coerceIn(0.0, 1.0).toFloat(),
+              fadeInUs = (overlay.fadeInMs.coerceAtLeast(0.0) * 1000.0).toLong(),
+              fadeOutUs = (overlay.fadeOutMs.coerceAtLeast(0.0) * 1000.0).toLong(),
+            )
+          )
+          return@forEach
+        }
         if (overlay.imageUri.isBlank()) return@forEach
         val startMs = overlay.startMs.coerceAtLeast(0.0)
         val endMs = overlay.endMs
@@ -350,7 +369,92 @@ object VideoExporter {
     }
   }
 
-  private fun decodeBitmap(context: Context, uri: String): Bitmap? {
+  /**
+   * One overlay slot that swaps between timed PNGs (for example karaoke word highlight).
+   * Only the current PNG stays in memory, so a line with many words uses one texture.
+   */
+  private class TimedBitmapSequenceOverlay(
+    private val context: Context,
+    private val frames: List<Triple<String, Long, Long>>,
+    private val pulsePeriodUs: Long,
+    private val opacity: Float,
+    private val fadeInUs: Long,
+    private val fadeOutUs: Long,
+  ) : BitmapOverlay() {
+    private var lockedBitmap: Bitmap? = null
+    private var loadedIndex = -1
+    private var videoWidth = 0
+    private var videoHeight = 0
+
+    override fun configure(videoSize: Size) {
+      videoWidth = videoSize.width
+      videoHeight = videoSize.height
+    }
+
+    private fun activeIndex(presentationTimeUs: Long): Int {
+      for (index in frames.indices) {
+        val (_, startUs, endUs) = frames[index]
+        if (presentationTimeUs >= startUs && presentationTimeUs < endUs) return index
+      }
+      return -1
+    }
+
+    @Synchronized
+    private fun bitmapFor(index: Int): Bitmap? {
+      if (index == loadedIndex && lockedBitmap != null) return lockedBitmap
+      if (index !in frames.indices) return lockedBitmap
+      val next = VideoExporter.decodeBitmap(context, frames[index].first) ?: return lockedBitmap
+      val previous = lockedBitmap
+      lockedBitmap = next
+      loadedIndex = index
+      if (previous !== next) previous?.recycle()
+      return next
+    }
+
+    @Synchronized
+    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+      val active = activeIndex(presentationTimeUs)
+      val target = if (active >= 0) active else if (loadedIndex >= 0) loadedIndex else 0
+      return bitmapFor(target)
+        ?: throw VideoFrameProcessingException("Could not read an overlay image.")
+    }
+
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+      val index = activeIndex(presentationTimeUs)
+      var alpha = if (index >= 0) opacity else 0f
+      val bitmap = lockedBitmap
+      if (index >= 0 && bitmap != null) {
+        val (_, startUs, endUs) = frames[index]
+        val elapsed = presentationTimeUs - startUs
+        val remaining = endUs - presentationTimeUs
+        if (pulsePeriodUs > 0) {
+          alpha *= (0.82 + 0.18 * kotlin.math.cos(2 * Math.PI * (elapsed % pulsePeriodUs) / pulsePeriodUs)).toFloat()
+        }
+        if (fadeInUs > 0L && elapsed < fadeInUs) {
+          alpha *= (elapsed.toFloat() / fadeInUs.toFloat()).coerceIn(0f, 1f)
+        }
+        if (fadeOutUs > 0L && remaining < fadeOutUs) {
+          alpha *= (remaining.toFloat() / fadeOutUs.toFloat()).coerceIn(0f, 1f)
+        }
+      }
+      val scaleX = if (bitmap != null && bitmap.width > 0 && videoWidth > 0) videoWidth.toFloat() / bitmap.width else 1f
+      val scaleY = if (bitmap != null && bitmap.height > 0 && videoHeight > 0) videoHeight.toFloat() / bitmap.height else 1f
+      return StaticOverlaySettings.Builder()
+        .setAlphaScale(alpha)
+        .setScale(scaleX, scaleY)
+        .build()
+    }
+
+    @Synchronized
+    override fun release() {
+      super.release()
+      loadedIndex = -1
+      lockedBitmap?.recycle()
+      lockedBitmap = null
+    }
+  }
+
+  internal fun decodeBitmap(context: Context, uri: String): Bitmap? {
     val parsed = try {
       Uri.parse(uri)
     } catch (_: Throwable) {

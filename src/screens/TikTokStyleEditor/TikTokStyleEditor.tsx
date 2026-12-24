@@ -2653,7 +2653,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       };
       makeTimelineExportPlan(timeline, []);
       // Layer order matches the live preview: filter, effect, drawing, captions, then texts and stickers in z order, then transitions.
-      const layers: { start: number; end: number; node: ReactNode; textAnimation?: string }[] = [];
+      const layers: { start: number; end: number; node?: ReactNode; textAnimation?: string; frames?: { start: number; end: number; node: ReactNode }[] }[] = [];
       for (const { layer, start, end } of filterSpans) {
         layers.push({
           start,
@@ -2688,8 +2688,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       }
       for (const item of captionLayers) {
         const highlightOn = item.highlight ?? captionStyle.highlight;
-        for (const window of captionExportWindows(item, highlightOn)) {
-          layers.push({
+        const windows = captionExportWindows(item, highlightOn);
+        // One native overlay per caption line; it swaps the word-highlight images by time.
+        layers.push({
+          start: windows[0].start,
+          end: windows[windows.length - 1].end,
+          frames: windows.map((window) => ({
             start: window.start,
             end: window.end,
             node: (
@@ -2697,8 +2701,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                 <CaptionLayer captions={[item]} width={capW} height={capH} playhead={window.playhead} />
               </View>
             ),
-          });
-        }
+          })),
+        });
       }
       for (const row of overlayDrawOrder(textLayers, stickerLayers)) {
         layers.push({
@@ -2735,12 +2739,32 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         }
       }
 
+      const totalSteps = layers.reduce((sum, layer) => sum + (layer.frames?.length ?? 1), 0);
+      let step = 0;
       for (let index = 0; index < layers.length; index += 1) {
-        if (controller.signal.aborted) throw new Error('cancelled');
-        report(Math.round((index / Math.max(1, layers.length + (transitionActive ? 1 : 0))) * 10), 'Drawing overlays');
-        const captured = await captureOverlay(layers[index].node, layers[index].start, layers[index].end, capW, capH);
         const layer = layers[index];
-        overlays.push(layer.textAnimation === 'Fade' ? { ...captured, fadeIn: true } : captured);
+        if (controller.signal.aborted) throw new Error('cancelled');
+        if (layer.frames?.length) {
+          const capturedFrames = [];
+          for (const frame of layer.frames) {
+            if (controller.signal.aborted) throw new Error('cancelled');
+            report(Math.round((step / Math.max(1, totalSteps + (transitionActive ? 1 : 0))) * 10), 'Drawing overlays');
+            step += 1;
+            const captured = await captureOverlay(frame.node, frame.start, frame.end, capW, capH);
+            capturedFrames.push({ uri: captured.uri, start: captured.start, end: captured.end });
+          }
+          overlays.push({
+            uri: capturedFrames[0].uri,
+            start: capturedFrames[0].start,
+            end: capturedFrames[capturedFrames.length - 1].end,
+            frames: capturedFrames,
+          });
+        } else if (layer.node) {
+          report(Math.round((step / Math.max(1, totalSteps + (transitionActive ? 1 : 0))) * 10), 'Drawing overlays');
+          step += 1;
+          const captured = await captureOverlay(layer.node, layer.start, layer.end, capW, capH);
+          overlays.push(layer.textAnimation === 'Fade' ? { ...captured, fadeIn: true } : captured);
+        }
         if (index === filterSpans.length + (activeEffect ? 1 : 0)) overlays.push(...magicTimedOverlays);
       }
       if (transitionActive && (transitionId === 'fade' || transitionId === 'flash')) {

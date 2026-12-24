@@ -10,11 +10,18 @@ class VideoSegmentOption : Record {
   @Field var endMs: Double = 0.0
 }
 
+class VideoOverlayFrameOption : Record {
+  @Field var imageUri: String = ""
+  @Field var startMs: Double = 0.0
+  @Field var endMs: Double = 0.0
+}
+
 class VideoOverlayOption : Record {
   @Field var pulsePeriodMs: Double = 0.0
   @Field var imageUri: String = ""
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = 0.0
+  @Field var frames: List<VideoOverlayFrameOption>? = null
   @Field var opacity: Double = 1.0
   @Field var fadeInMs: Double = 0.0
   @Field var fadeOutMs: Double = 0.0

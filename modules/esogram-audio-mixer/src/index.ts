@@ -31,10 +31,18 @@ export type VideoExportSegment = {
   still?: boolean;
 };
 
+export type VideoExportOverlayFrame = {
+  imageUri: string;
+  startMs: number;
+  endMs: number;
+};
+
 export type VideoExportOverlay = {
   imageUri: string;
   startMs: number;
   endMs: number;
+  /** Swap between these images inside one overlay instead of drawing many overlays. */
+  frames?: VideoExportOverlayFrame[];
   opacity?: number;
   /** Fade the overlay in over this many ms from its start. */
   fadeInMs?: number;
