@@ -110,7 +110,7 @@ export default function CameraSoundTrimSheet({
           </Pressable>
           <Pressable onPress={() => onDone(start, Math.max(0.5, end - start))}
             style={[styles.action, styles.done, { backgroundColor: theme.accent }]}>
-            <Text style={[styles.actionText, { color: theme.onAccent ?? '#FFFFFF' }]}>Done</Text>
+            <Text style={[styles.actionText, { color: #FFFFFF }]}>Done</Text>
           </Pressable>
         </View>
       </View>
