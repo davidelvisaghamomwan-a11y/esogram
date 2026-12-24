@@ -100,7 +100,10 @@
       [
         "expo-asset",
         {
-          "assets": ["./assets/fonts/OFL-TikTok-Sans.txt", "./assets/fonts/editor/editor_font_notices.json"]
+          "assets": [
+            "./assets/fonts/OFL-TikTok-Sans.txt",
+            "./assets/fonts/editor/editor_font_notices.json"
+          ]
         }
       ],
       "expo-web-browser",
@@ -142,7 +145,8 @@
           "cameraPermission": "Esogram uses your camera to take pictures and videos.",
           "microphonePermission": "Esogram uses your microphone to record video."
         }
-      ]
+      ],
+      "@dahab-tech/react-native-media-editor"
     ],
     "extra": {
       "facebookAppId": "1898082017853289"
