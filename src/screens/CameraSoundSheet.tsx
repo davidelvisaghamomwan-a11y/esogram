@@ -19,11 +19,12 @@ const TABS: { id: SoundTab; label: string }[] = [
   { id: 'recent', label: 'Recent' },
 ];
 
-export default function CameraSoundSheet({ selected, onClose, onSelect, onOpenSearch }: {
+export default function CameraSoundSheet({ selected, onClose, onSelect, onOpenSearch, hotResetToken }: {
   selected: string | undefined;
   onClose: () => void;
   onSelect: (track: CreateAudioPreset) => void;
   onOpenSearch: () => void;
+  hotResetToken: number;
 }) {
   const theme = useTheme();
   const [tab, setTab] = useState<SoundTab>('hot');
@@ -43,6 +44,7 @@ export default function CameraSoundSheet({ selected, onClose, onSelect, onOpenSe
 
   // TikTok-style: a row preview stops when the sheet closes or a sound is chosen.
   useEffect(() => () => useAudioPreviewStore.getState().stop(), []);
+  useEffect(() => { if (hotResetToken > 0) setTab('hot'); }, [hotResetToken]);
 
   useEffect(() => {
     if (tab === 'favorites' || tab === 'recent') {
