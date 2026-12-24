@@ -812,6 +812,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       {soundTrimOpen && audioPreset ? (
         <CameraSoundTrimSheet
           title={audioPreset.title}
+          trackId={audioPreset.id}
           previewUrl={audioPreset.streamUrl}
           trackDuration={audioPreset.trackDuration ?? 15}
           initialStart={audioPreset.trimStart ?? 0}

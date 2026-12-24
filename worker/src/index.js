@@ -2329,6 +2329,94 @@ async function musicTrackSearch(request, env) {
   return json({ tracks: await withMusicPostCounts(env, tracks) });
 }
 
+
+/* Audius precomputed waveform envelope. Cache successful envelopes per Worker isolate. */
+const audiusWaveformCache = new Map();
+
+function readWaveformNumbers(value, depth = 0) {
+  if (depth > 5 || value == null) return [];
+  if (Array.isArray(value)) {
+    if (value.length && value.every((item) => typeof item === 'number' && Number.isFinite(item))) return value;
+    if (value.length && value.every((item) => item && typeof item === 'object')) {
+      const rows = value.map((item) => Number(item.peak ?? item.amplitude ?? item.value ?? item.max ?? item.rms));
+      if (rows.some(Number.isFinite)) return rows.filter(Number.isFinite);
+    }
+    return [];
+  }
+  if (typeof value !== 'object') return [];
+  for (const key of ['peaks', 'waveform', 'samples', 'amplitudes', 'values', 'data', 'envelope']) {
+    const found = readWaveformNumbers(value[key], depth + 1);
+    if (found.length) return found;
+  }
+  return [];
+}
+
+function normalizeAudiusWaveform(raw, count = 160) {
+  const values = readWaveformNumbers(raw).map((value) => Math.abs(Number(value))).filter(Number.isFinite);
+  if (!values.length) return [];
+  const maximum = values.reduce((largest, value) => Math.max(largest, value), 0);
+  if (!(maximum > 0)) return [];
+  const peaks = [];
+  for (let index = 0; index < count; index += 1) {
+    const from = Math.floor(index * values.length / count);
+    const to = Math.max(from + 1, Math.floor((index + 1) * values.length / count));
+    let peak = 0;
+    for (let cursor = from; cursor < Math.min(values.length, to); cursor += 1) peak = Math.max(peak, values[cursor]);
+    peaks.push(Math.max(0, Math.min(1, peak / maximum)));
+  }
+  return peaks;
+}
+
+async function musicTrackWaveform(_request, env, { id }) {
+  const trackId = String(id ?? '').trim().slice(0, 180);
+  if (!trackId || trackId.startsWith('audio-original-')) {
+    return json({ trackId, available: false, peaks: [] });
+  }
+  const cached = freshAudiusEntry(audiusWaveformCache, trackId);
+  if (cached !== undefined) return json(cached);
+
+  const attempts = [
+    { base: AUDIUS_API_BASE, key: env.AUDIUS_API_KEY ?? '', appName: !env.AUDIUS_API_KEY },
+    ...AUDIUS_FALLBACK_BASES.map((base) => ({ base, key: '', appName: true })),
+  ];
+  let foundTrack = false;
+  for (const attempt of attempts) {
+    let response;
+    try {
+      response = await fetch(audiusUrl(
+        attempt.base,
+        `/tracks/${encodeURIComponent(trackId)}/waveform`,
+        {},
+        attempt.appName
+      ), {
+        headers: { Accept: 'application/json', ...(attempt.key ? { 'x-api-key': attempt.key } : {}) },
+      });
+    } catch {
+      continue;
+    }
+    if (response.status === 404) {
+      await response.body?.cancel().catch(() => {});
+      continue;
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      continue;
+    }
+    foundTrack = true;
+    const payload = await response.json().catch(() => null);
+    const peaks = normalizeAudiusWaveform(payload?.data ?? payload);
+    if (peaks.length) {
+      const result = { trackId, available: true, peaks };
+      rememberAudiusEntry(audiusWaveformCache, trackId, result, 30 * 24 * 60 * 60 * 1000);
+      return json(result);
+    }
+  }
+
+  const result = { trackId, available: false, peaks: [], reason: foundTrack ? 'waveform_unavailable' : 'not_generated' };
+  rememberAudiusEntry(audiusWaveformCache, trackId, result, 60_000);
+  return json(result);
+}
+
 async function musicArtistSearch(request, env) {
   const url = new URL(request.url);
   const query = String(url.searchParams.get('q') ?? '').trim().slice(0, 120);
@@ -13555,6 +13643,7 @@ const ROUTES = [
   ['POST', /^\/api\/music\/recommendations\/dismiss$/, autoMusicDismissed],
   ['GET', /^\/api\/music\/trending$/, musicTrending],
   ['GET', /^\/api\/music\/tracks\/search$/, musicTrackSearch],
+  ['GET', /^\/api\/music\/tracks\/(?<id>[^/]+)\/waveform$/, musicTrackWaveform],
   ['GET', /^\/api\/music\/artists\/search$/, musicArtistSearch],
   ['GET', /^\/api\/music\/tracks\/(?<id>[^/]+)\/stream$/, musicTrackStream],
   ['HEAD', /^\/api\/music\/tracks\/(?<id>[^/]+)\/stream$/, musicTrackStream],
