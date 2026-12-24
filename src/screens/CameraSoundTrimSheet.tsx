@@ -11,7 +11,6 @@ type Props = {
   previewUrl?: string;
   trackDuration: number;
   initialStart: number;
-  initialDuration: number;
   onClose: () => void;
   onDone: (trimStart: number, trimDuration: number) => void;
 };
@@ -22,13 +21,14 @@ function timeLabel(value: number): string {
 }
 
 export default function CameraSoundTrimSheet({
-  title, previewUrl, trackDuration, initialStart, initialDuration, onClose, onDone,
+  title, previewUrl, trackDuration, initialStart, onClose, onDone,
 }: Props) {
   const theme = useTheme();
   const total = Math.max(0.5, Number.isFinite(trackDuration) ? trackDuration : 0.5);
   const windowLength = Math.min(15, total);
-  const [start, setStart] = useState(Math.max(0, Math.min(initialStart, total - windowLength)));
-  const [end, setEnd] = useState(Math.min(total, Math.max(initialStart + 0.5, initialStart + Math.min(15, initialDuration))));
+  const initialStartSafe = Math.max(0, Math.min(initialStart, total - windowLength));
+  const [start, setStart] = useState(initialStartSafe);
+  const [end, setEnd] = useState(Math.min(total, initialStartSafe + windowLength));
   const [progress, setProgress] = useState(0);
   const [previewUnavailable, setPreviewUnavailable] = useState(!previewUrl);
   const soundRef = useRef<Audio.Sound | null>(null);
@@ -63,9 +63,9 @@ export default function CameraSoundTrimSheet({
     };
   }, [previewUrl]);
 
-  const changeRange = (nextStart: number, nextEnd: number) => {
-    const safeStart = Math.max(0, Math.min(nextStart, total - 0.5));
-    const safeEnd = Math.max(safeStart + 0.5, Math.min(total, nextEnd, safeStart + 15));
+  const changeRange = (nextStart: number, _nextEnd: number) => {
+    const safeStart = Math.max(0, Math.min(nextStart, total - windowLength));
+    const safeEnd = Math.min(total, safeStart + windowLength);
     setStart(safeStart);
     setEnd(safeEnd);
     setProgress(0);
@@ -97,6 +97,7 @@ export default function CameraSoundTrimSheet({
           end={end}
           tokens={{ text: theme.text, muted: theme.textMuted }}
           onChange={changeRange}
+          fixedWindow={windowLength}
           height={54}
         />
         <Text style={[styles.waveformNote, { color: theme.textMuted }]}>
@@ -108,7 +109,7 @@ export default function CameraSoundTrimSheet({
           <Pressable onPress={onClose} style={[styles.action, { borderColor: theme.border }]}>
             <Text style={[styles.actionText, { color: theme.text }]}>Cancel</Text>
           </Pressable>
-          <Pressable onPress={() => onDone(start, Math.max(0.5, end - start))}
+          <Pressable onPress={() => onDone(start, windowLength)}
             style={[styles.action, styles.done, { backgroundColor: theme.accent }]}>
             <Text style={[styles.actionText, { color: #FFFFFF }]}>Done</Text>
           </Pressable>
