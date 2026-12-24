@@ -245,9 +245,9 @@ export async function publishVideoReel(input: {
       ? {
           id: input.music.id, name: input.music.title, artist: input.music.artist, artworkUrl: null,
           startTime: input.music.trimStart ?? input.music.startTime ?? 0,
-          duration: input.music.trimDuration ?? input.music.duration ?? null,
+          duration: input.music.trimDuration ?? input.music.duration,
           trimStart: input.music.trimStart ?? input.music.startTime ?? 0,
-          trimDuration: input.music.trimDuration ?? input.music.duration ?? null,
+          trimDuration: input.music.trimDuration ?? input.music.duration,
         }
       : input.audioId
         ? { id: input.audioId, name: input.audioName ?? 'Audio', artist: input.audioArtist ?? '', artworkUrl: null }
