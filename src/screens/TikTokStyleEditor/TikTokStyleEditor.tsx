@@ -24,7 +24,6 @@ import { useFonts } from 'expo-font';
 import { getLocales } from 'expo-localization';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { BlurView } from 'expo-blur';
 import { randomUUID } from 'expo-crypto';
 import * as MediaLibrary from 'expo-media-library';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -209,6 +208,8 @@ const CAPTURE_HEIGHT = 1920;
 const PHOTO_EXPORT_WIDTH = 1080;
 /** A voiceover is at most a minute, and never longer than the video. */
 const VOICE_MAX_SECONDS = 60;
+/** Voiceover starts at 30% volume so it sits under the original sound. */
+const DEFAULT_VOICE_VOLUME = 0.3;
 type SoundTab = 'hot' | 'forYou' | 'favorites' | 'recent';
 const SOUND_TABS: { id: SoundTab; labelKey: 'hot' | 'forYou' | 'favorites' | 'recent' }[] = [
   { id: 'hot', labelKey: 'hot' },
@@ -359,7 +360,6 @@ const VIDEO_TOOL_TITLES: Record<VideoTool, string> = {
 };
 const VIDEO_SIZE_PREFERENCE = 'esogram.editor.videoSize.v1';
 
-const GLASS_TINT = 'rgba(0,0,0,0.25)';
 const GLASS_CONTROL = 'rgba(0,0,0,0.55)';
 const GLASS_LABEL = {
   color: '#FFFFFF',
@@ -380,14 +380,14 @@ const EFFECT_TILE: Record<ReelEffectItem['kind'], { color: string; icon: Ionicon
   film: { color: '#3F4A63', icon: 'film' },
 };
 
+/** Solid TikTok-dark surface behind editor panels; replaces the grey glass blur. */
 function GlassBackdrop({ inline = false }: { inline?: boolean }) {
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill} accessible={false}>
-      {Platform.OS !== 'android' || inline ? (
-        <BlurView tint="default" intensity={10} experimentalBlurMethod={inline ? 'dimezisBlurView' : 'none'} style={StyleSheet.absoluteFill} />
-      ) : null}
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: GLASS_TINT }]} />
-    </View>
+    <View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, { backgroundColor: inline ? chrome.surface : chrome.sheet }]}
+      accessible={false}
+    />
   );
 }
 
@@ -1016,7 +1016,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [voiceDurationSec, setVoiceDurationSec] = useState(0);
   const [voiceRecording, setVoiceRecording] = useState(false);
   const [voicePlaying, setVoicePlaying] = useState(false);
-  const [voiceVolume, setVoiceVolume] = useState(1);
+  const [voiceVolume, setVoiceVolume] = useState(DEFAULT_VOICE_VOLUME);
   const [keepOriginalSound, setKeepOriginalSound] = useState(true);
   const voicePress = useRef<{ startedAt: number; wasRecording: boolean; pending: Promise<void> }>({
     startedAt: 0,
@@ -1110,7 +1110,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setCaptions(draft.captions);
       setVoiceUri(draft.voiceover?.uri ?? null);
       setVoiceDurationSec(draft.voiceover?.seconds ?? 0);
-      setVoiceVolume(draft.voiceover?.volume ?? 1);
+      setVoiceVolume(draft.voiceover?.volume ?? DEFAULT_VOICE_VOLUME);
       setKeepOriginalSound(draft.voiceover?.keepsOriginal ?? true);
       if (draft.cover) {
         setCover({ uri: draft.cover.uri, kind: draft.cover.kind });
@@ -1426,7 +1426,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const pickerScrollToRestore = useRef(draft?.musicScrollOffset ?? 0);
   const musicListViewport = useRef<FlatList<AudioTrack>>(null);
   const [musicFooterHeight, setMusicFooterHeight] = useState(0);
-  const volumeSheetHeight = Math.min(screenHeight, Math.max(Math.round(screenHeight * 0.4), 230 + musicFooterInset));
+  // Tall enough for every volume row and the ducking switch above the navigation bar.
+  const volumeSheetHeight = Math.min(screenHeight, Math.max(Math.round(screenHeight * 0.52), 430 + musicFooterInset));
   useEffect(() => {
     if (!soundOpen || soundView !== 'list') {
       musicHeight.setValue(musicDetents[musicDetent]);
@@ -5373,7 +5374,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 value={editingItem.text}
                 onChangeText={(text) => updateCaption(editingItem.id, { text })}
                 placeholder="Caption text"
-                placeholderTextColor={colors.textMuted}
+                placeholderTextColor={chrome.subtle}
                 maxLength={80}
                 multiline
                 style={styles.caption}
@@ -5504,7 +5505,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           ) : null}
           <View style={styles.sliderRow}>
             <Text style={styles.sectionLabel}>Voiceover volume {Math.round(voiceVolume * 100)}</Text>
-            <CustomSlider value={voiceVolume * 100} min={0} max={100} onChangeEnd={(value) => setVoiceVolume(Math.round(value) / 100)} trackColor={colors.border} fillColor={colors.accent} thumbColor={colors.accent} />
+            <CustomSlider
+              value={voiceVolume * 100}
+              min={0}
+              max={100}
+              onChange={(value) => setVoiceVolume(Math.round(value) / 100)}
+              onChangeEnd={(value) => setVoiceVolume(Math.round(value) / 100)}
+              trackColor={chrome.surfaceRaised}
+              fillColor={chrome.primary}
+              thumbColor={chrome.primary}
+            />
           </View>
           {voiceError ? <Text style={styles.error}>{voiceError}</Text> : null}
         </View>
@@ -5547,7 +5557,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             value={coverText}
             onChangeText={setCoverText}
             placeholder="Add text on cover"
-            placeholderTextColor={colors.textMuted}
+            placeholderTextColor={chrome.subtle}
             maxLength={60}
             style={styles.caption}
           />
@@ -5589,7 +5599,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     value={mentionQuery}
                     onChangeText={setMentionQuery}
                     placeholder={t.editor.attach.mentionHint}
-                    placeholderTextColor={SHEET_MUTED}
+                    placeholderTextColor={chrome.subtle}
                     autoCorrect={false}
                     style={styles.attachInput}
                   />
@@ -5603,7 +5613,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                           onPress={() => { addAttachmentSticker('Mention', `@${name}`, '@'); setMentionQuery(''); }}
                           style={styles.attachRow}>
                           <Text style={styles.attachRowLabel}>@{name}</Text>
-                          <Ionicons name="add-circle-outline" size={22} color="#171717" />
+                          <Ionicons name="add-circle-outline" size={22} color="#FFFFFF" />
                         </Pressable>
                       ))}
                     {Object.values(profileUsers).length === 0 ? <Text style={styles.attachHint}>{t.editor.attach.mentionEmpty}</Text> : null}
@@ -5612,9 +5622,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               ) : null}
               {drawerTab === 'poll' ? (
                 <>
-                  <TextInput value={pollQuestion} onChangeText={setPollQuestion} placeholder={t.editor.attach.pollQuestion} placeholderTextColor={SHEET_MUTED} style={styles.attachInput} />
-                  <TextInput value={pollOptionA} onChangeText={setPollOptionA} placeholder={t.editor.attach.pollOptionA} placeholderTextColor={SHEET_MUTED} style={styles.attachInput} />
-                  <TextInput value={pollOptionB} onChangeText={setPollOptionB} placeholder={t.editor.attach.pollOptionB} placeholderTextColor={SHEET_MUTED} style={styles.attachInput} />
+                  <TextInput value={pollQuestion} onChangeText={setPollQuestion} placeholder={t.editor.attach.pollQuestion} placeholderTextColor={chrome.subtle} style={styles.attachInput} />
+                  <TextInput value={pollOptionA} onChangeText={setPollOptionA} placeholder={t.editor.attach.pollOptionA} placeholderTextColor={chrome.subtle} style={styles.attachInput} />
+                  <TextInput value={pollOptionB} onChangeText={setPollOptionB} placeholder={t.editor.attach.pollOptionB} placeholderTextColor={chrome.subtle} style={styles.attachInput} />
                   <ToolButton label={t.editor.attach.addPoll} disabled={busy || !pollQuestion.trim()} onPress={() => {
                     const optionA = pollOptionA.trim() || t.editor.attach.pollOptionA;
                     const optionB = pollOptionB.trim() || t.editor.attach.pollOptionB;
@@ -5627,8 +5637,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               ) : null}
               {drawerTab === 'link' ? (
                 <>
-                  <TextInput value={linkUrl} onChangeText={setLinkUrl} placeholder={t.editor.attach.linkUrl} placeholderTextColor={SHEET_MUTED} autoCapitalize="none" keyboardType="url" style={styles.attachInput} />
-                  <TextInput value={linkLabel} onChangeText={setLinkLabel} placeholder={t.editor.attach.linkLabel} placeholderTextColor={SHEET_MUTED} style={styles.attachInput} />
+                  <TextInput value={linkUrl} onChangeText={setLinkUrl} placeholder={t.editor.attach.linkUrl} placeholderTextColor={chrome.subtle} autoCapitalize="none" keyboardType="url" style={styles.attachInput} />
+                  <TextInput value={linkLabel} onChangeText={setLinkLabel} placeholder={t.editor.attach.linkLabel} placeholderTextColor={chrome.subtle} style={styles.attachInput} />
                   <ToolButton label={t.editor.attach.addLink} disabled={busy || !/^https?:\/\//i.test(linkUrl.trim())} onPress={() => {
                     addAttachmentSticker('Link', linkLabel.trim() || linkUrl.trim(), '🔗');
                     setLinkUrl('');
@@ -5880,7 +5890,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                           value={soundQuery}
                           onChangeText={setSoundQuery}
                           placeholder={t.soundPicker.searchPlaceholder}
-                          placeholderTextColor={SHEET_MUTED}
+                          placeholderTextColor={chrome.subtle}
                           autoFocus
                           autoCorrect={false}
                           returnKeyType="search"
@@ -6521,10 +6531,10 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     ratioChipLabel: { color: colors.text, fontSize: 13, fontWeight: '700' },
     ratioChipLabelSelected: { color: colors.onAccent },
     swatchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'center' },
-    swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: '#BDBDBD' },
-    swatchSelected: { borderWidth: 3, borderColor: colors.accent },
+    swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: 'rgba(255,255,255,0.35)' },
+    swatchSelected: { borderWidth: 3, borderColor: chrome.accentCyan },
     stickerSheetPosition: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 60, elevation: 60 },
-    filtersSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 12, overflow: 'hidden', borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+    filtersSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 12, overflow: 'hidden', backgroundColor: chrome.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
     tiktokFilterPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12, paddingTop: 10, backgroundColor: '#1C1C1E', borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: 'hidden', zIndex: 50, elevation: 50 },
     tiktokFilterTabScroll: { flexGrow: 0, height: 44 },
     tiktokFilterRowScroll: { flexGrow: 0 },
@@ -6609,11 +6619,11 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     soundText: { flex: 1, gap: 2 },
     soundSelected: { gap: 10, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
     voiceCenter: { alignItems: 'center', gap: 12 },
-    voiceTimer: { color: colors.text, fontSize: 28, fontWeight: '700' },
-    voiceProgressTrack: { width: '80%', height: 6, borderRadius: 3, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
-    voiceProgressFill: { height: '100%', backgroundColor: colors.accent },
-    recordButton: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' },
-    recordButtonActive: { borderWidth: 4, borderColor: colors.text },
+    voiceTimer: { color: SOLID_WHITE, fontSize: 28, fontWeight: '700' },
+    voiceProgressTrack: { width: '80%', height: 6, borderRadius: 3, backgroundColor: chrome.surfaceRaised, overflow: 'hidden' },
+    voiceProgressFill: { height: '100%', backgroundColor: chrome.primary },
+    recordButton: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, backgroundColor: chrome.primary, alignItems: 'center', justifyContent: 'center' },
+    recordButtonActive: { borderWidth: 4, borderColor: SOLID_WHITE },
     recordLabel: { color: colors.text, fontSize: 24 },
     captionEditor: { gap: 12, paddingBottom: 24 },
     // Dark timeline used inside the white tool sheets, so clips and the playhead stay readable.
@@ -6622,8 +6632,8 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     sheetTimelineLabel: { color: SOLID_WHITE, fontSize: 11, fontWeight: '600' },
     sheetTimelinePlayhead: { position: 'absolute', top: 0, bottom: 0, width: 3, backgroundColor: SOLID_WHITE },
     keepRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: TOUCH },
-    checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: colors.text, alignItems: 'center', justifyContent: 'center' },
-    checkBoxOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+    checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    checkBoxOn: { backgroundColor: chrome.primary, borderColor: chrome.primary },
     coverPreview: { alignSelf: 'center', borderRadius: radius.md, overflow: 'hidden' },
     // Shared glass bottom sheets for More, Video Size and timeline tools.
     sheetScrim: { flex: 1, justifyContent: 'flex-end' },
@@ -6633,13 +6643,13 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
     sheetTitle: { ...GLASS_LABEL, fontSize: 18, },
     sheetHint: { ...GLASS_LABEL, fontSize: 12, lineHeight: 17 },
-    sheetError: { color: '#D92D20', fontSize: 13, fontWeight: '600' },
-    sheetDone: { backgroundColor: GLASS_CONTROL, minHeight: 40, paddingHorizontal: 16, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+    sheetError: { color: '#FF6B81', fontSize: 13, fontWeight: '600' },
+    sheetDone: { backgroundColor: chrome.surfaceRaised, minHeight: 40, paddingHorizontal: 16, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
     sheetDoneLabel: { ...GLASS_LABEL, fontSize: 14, },
     sheetLabel: { ...GLASS_LABEL, fontSize: 13, },
-    sheetOption: { minHeight: 40, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: CHIP_GREY, alignItems: 'center', justifyContent: 'center' },
-    sheetOptionSelected: { backgroundColor: SOLID_BLACK },
-    sheetOptionLabel: { color: SOLID_BLACK, fontSize: 13, fontWeight: '600' },
+    sheetOption: { minHeight: 40, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: chrome.surfaceRaised, alignItems: 'center', justifyContent: 'center' },
+    sheetOptionSelected: { backgroundColor: chrome.primary },
+    sheetOptionLabel: { color: SOLID_WHITE, fontSize: 13, fontWeight: '600' },
     sheetOptionLabelSelected: { color: SOLID_WHITE },
     sheetStrip: { gap: 8, alignItems: 'center', paddingVertical: 2 },
     sheetReadoutRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 14 },
@@ -6684,26 +6694,26 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     autoCutPillLabel: { color: SOLID_WHITE, fontSize: 14, fontWeight: '700' },
     captionProgressPill: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, minHeight: 36, borderRadius: radius.pill, backgroundColor: GLASS_CONTROL, zIndex: 70, elevation: 70 },
     captionProgressText: { color: SOLID_WHITE, fontSize: 13, fontWeight: '600' },
-    attachSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 16, paddingTop: 18, gap: 10, zIndex: 72, elevation: 72 },
+    attachSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: chrome.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 16, paddingTop: 18, gap: 10, zIndex: 72, elevation: 72 },
     attachTabs: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 8, zIndex: 95, elevation: 95 },
     attachTab: { minHeight: 34, paddingHorizontal: 14, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.55)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
-    attachTabActive: { backgroundColor: SOLID_WHITE },
+    attachTabActive: { backgroundColor: chrome.primary },
     attachTabLabel: { color: SOLID_WHITE, fontSize: 13, fontWeight: '600' },
-    attachTabLabelActive: { color: SOLID_BLACK },
-    attachTitle: { color: '#171717', fontSize: 17, fontWeight: '700' },
+    attachTabLabelActive: { color: SOLID_WHITE },
+    attachTitle: { color: SOLID_WHITE, fontSize: 17, fontWeight: '700' },
     attachDone: { minWidth: TOUCH, minHeight: 40, alignItems: 'flex-end', justifyContent: 'center' },
-    attachDoneLabel: { color: '#171717', fontSize: 15, fontWeight: '700' },
-    attachInput: { minHeight: 48, borderRadius: 12, backgroundColor: '#F2F2F2', color: '#171717', paddingHorizontal: 12, fontSize: 15 },
-    attachRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E5E5E5' },
-    attachRowLabel: { color: '#171717', fontSize: 15, fontWeight: '600' },
-    attachHint: { color: SHEET_MUTED, fontSize: 13, paddingVertical: 12 },
+    attachDoneLabel: { color: SOLID_WHITE, fontSize: 15, fontWeight: '700' },
+    attachInput: { minHeight: 48, borderRadius: 12, backgroundColor: chrome.input, color: SOLID_WHITE, paddingHorizontal: 12, fontSize: 15 },
+    attachRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: chrome.hairline },
+    attachRowLabel: { color: SOLID_WHITE, fontSize: 15, fontWeight: '600' },
+    attachHint: { color: chrome.subtle, fontSize: 13, paddingVertical: 12 },
     waveformRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 44, paddingHorizontal: 4 },
     waveformBar: { width: 3, borderRadius: 2, backgroundColor: colors.danger },
     duckingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: TOUCH, paddingHorizontal: 4 },
     hiddenChrome: { display: 'none' },
     // Solid black rail pills and white glyphs stay readable over any video.
     sliderRow: { gap: 6 },
-    textScreen: { ...StyleSheet.absoluteFillObject, overflow: 'hidden', paddingTop: inset.top + 8, paddingHorizontal: 16, paddingBottom: inset.bottom + 16, justifyContent: 'space-between' },
+    textScreen: { ...StyleSheet.absoluteFillObject, overflow: 'hidden', backgroundColor: chrome.surface, paddingTop: inset.top + 8, paddingHorizontal: 16, paddingBottom: inset.bottom + 16, justifyContent: 'space-between' },
     textScreenTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     textDone: { minHeight: TOUCH, justifyContent: 'center', paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: GLASS_CONTROL },
     textOptionScroll: { flexGrow: 0 },
@@ -6713,12 +6723,12 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     glassColorDot: { borderColor: SOLID_WHITE },
     glassColorDotSelected: { borderColor: '#428BFF', borderWidth: 3, transform: [{ scale: 1.08 }] },
     colorDotSelected: { borderColor: colors.text },
-    sectionLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
-    // Solid light-grey tool pills with black text; the selected pill turns black with white text.
-    tool: { minWidth: TOUCH, minHeight: TOUCH, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: CHIP_GREY, alignItems: 'center', justifyContent: 'center' },
+    sectionLabel: { color: chrome.subtle, fontSize: 12, fontWeight: '600' },
+    // TikTok-style tool pills: dark chips with white text; the selected pill turns pink.
+    tool: { minWidth: TOUCH, minHeight: TOUCH, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: chrome.surfaceRaised, alignItems: 'center', justifyContent: 'center' },
     toolDisabled: { opacity: 0.4 },
-    toolSelected: { backgroundColor: SOLID_BLACK },
-    toolLabel: { color: SOLID_BLACK, fontSize: 14, fontWeight: '700' },
+    toolSelected: { backgroundColor: chrome.primary },
+    toolLabel: { color: SOLID_WHITE, fontSize: 14, fontWeight: '700' },
     toolLabelSelected: { color: SOLID_WHITE },
     // More sheet grid: opaque icons over glass.
     gridRow: { flexDirection: 'row', flexWrap: 'wrap', paddingBottom: 4 },
@@ -6730,18 +6740,18 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     strip: { gap: 8, alignItems: 'center' },
     filterPanel: { gap: 8 },
     trimRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-    hint: { color: colors.textMuted, fontSize: 12 },
+    hint: { color: chrome.subtle, fontSize: 12 },
     textEditRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    textField: { flex: 1, color: colors.text, minHeight: TOUCH, fontSize: 15, paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
-    caption: { color: colors.text, minHeight: 56, maxHeight: 120, fontSize: 15, padding: 12, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+    textField: { flex: 1, color: SOLID_WHITE, minHeight: TOUCH, fontSize: 15, paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: chrome.input },
+    caption: { color: SOLID_WHITE, minHeight: 56, maxHeight: 120, fontSize: 15, padding: 12, borderRadius: radius.md, backgroundColor: chrome.input },
     audienceRow: { flexDirection: 'row', gap: 8 },
     glassChip: { backgroundColor: GLASS_CONTROL, borderWidth: 1, borderColor: SOLID_WHITE },
     glassChipSelected: { backgroundColor: '#1D5DBF', borderWidth: 2 },
-    chip: { minHeight: 36, paddingHorizontal: 12, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.surfaceAlt },
-    chipSelected: { backgroundColor: colors.accent },
-    chipLabel: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
-    chipLabelSelected: { color: colors.text },
-    error: { color: colors.danger, fontSize: 13 },
+    chip: { minHeight: 36, paddingHorizontal: 12, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: chrome.surfaceRaised },
+    chipSelected: { backgroundColor: chrome.primary },
+    chipLabel: { color: '#E5E7EB', fontSize: 13, fontWeight: '600' },
+    chipLabelSelected: { color: SOLID_WHITE },
+    error: { color: '#FF6B81', fontSize: 13 },
     progressRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: TOUCH },
     captureLayer: { position: 'absolute', left: 0, top: 0, width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT, backgroundColor: 'transparent' },
     photoCaptureLayer: { position: 'absolute', left: 0, top: 0 },

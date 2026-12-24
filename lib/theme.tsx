@@ -476,7 +476,13 @@ export function useTheme(): ThemeContextValue {
 
 /** The immersive media editor uses the same dark chrome across account themes. */
 export const editorChromeColors = {
+  // TikTok-style palette: black canvas, dark surfaces, white text, pink and cyan accents.
   canvas: '#000000',
+  surface: '#121212',
+  surfaceRaised: '#2C2C2E',
+  input: '#1C1C1E',
+  accentCyan: '#25F4EE',
+  subtle: '#A1A1AA',
   dock: '#161618',
   sheet: 'rgba(20, 20, 22, 0.94)',
   hairline: 'rgba(255,255,255,0.12)',
