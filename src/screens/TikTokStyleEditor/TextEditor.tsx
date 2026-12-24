@@ -322,11 +322,19 @@ export function TextEditor({
   // Keep the editable text and cursor inside the visible picture, even when the
   // saved position is close to an edge or the text grows while typing.
   const anchorX = clamp(item.x * frameWidth, inputWidth / 2 + 4, frameWidth - inputWidth / 2 - 4);
-  const anchorY = clamp(item.y * frameHeight, measuredHeight / 2 + 4, frameHeight - measuredHeight / 2 - 4);
   const activeRowHeight = panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT;
   const fontWidth = Math.max(1, Math.floor((width - 48) / 4));
   // Align the lower margin to the pill edge, including the row's vertical inset.
   const pillsTop = screenHeight - styleBarBottom - activeRowHeight + 7;
+  // Move only the editing view above the keyboard and pills when the saved spot is
+  // covered. The saved overlay x/y is untouched, so Done restores the exact place.
+  const frameMinY = measuredHeight / 2 + 4;
+  const frameMaxY = Math.max(frameMinY, frameHeight - measuredHeight / 2 - 4);
+  const visibleMinY = Math.max(frameMinY, top + measuredHeight / 2 + 6 - frame.y);
+  const visibleMaxY = Math.min(frameMaxY, pillsTop - measuredHeight / 2 - 6 - frame.y);
+  const anchorY = visibleMaxY >= visibleMinY
+    ? clamp(item.y * frameHeight, visibleMinY, visibleMaxY)
+    : clamp(item.y * frameHeight, frameMinY, frameMaxY);
   const slider = textSliderLayout(frame.y, frameHeight, top, pillsTop);
   const trashTop = Math.max(frame.y + 12, screenHeight - styleBarBottom - activeRowHeight - TRASH_CIRCLE_SIZE - 18);
   const trashCenterX = width / 2;
@@ -435,6 +443,12 @@ export function TextEditor({
       </Pressable>
       {sheetVisible ? <View pointerEvents="none" style={styles.dim} /> : null}
       <View style={[styles.topBar, { height: top, paddingTop: topInset }]}>
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(0,0,0,0.82)', 'rgba(0,0,0,0.46)', 'rgba(0,0,0,0)']}
+          locations={[0, 0.62, 1]}
+          style={StyleSheet.absoluteFill}
+        />
         <Pressable accessibilityRole="button" accessibilityLabel="Cancel text editing" onPress={onCancel} style={styles.topBarSide}>
           <Ionicons name="chevron-back" size={24} color={chrome.text} />
         </Pressable>
@@ -570,7 +584,7 @@ export function TextEditor({
 
 const styles = StyleSheet.create({
   root: { ...StyleSheet.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' },
-  topBar: { position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0, backgroundColor: chrome.tool,
+  topBar: { position: 'absolute', zIndex: 3, top: 0, left: 0, right: 0,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingBottom: 12 },
   topBarSide: { width: TOUCH_TARGET, height: TOUCH_TARGET, justifyContent: 'center', alignItems: 'center' },
   toolbarIcons: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },

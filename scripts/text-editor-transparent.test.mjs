@@ -15,7 +15,8 @@ test('text editor overlay is transparent with only a light TikTok dim and the ph
   assert.match(textEditor, /root: \{ \.\.\.StyleSheet\.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' \}/, 'overlay root is transparent');
   assert.doesNotMatch(textEditor, /root: \{[^}]*backgroundColor: '#000000'/, 'no black page behind the editor');
   assert.match(textEditor, /dim: \{ \.\.\.StyleSheet\.absoluteFillObject, backgroundColor: 'rgba\(0,0,0,0\.16\)' \}/, 'only a light TikTok dim covers the media');
-  assert.doesNotMatch(textEditor, /rgba\(0,0,0,0\.8/, 'no opaque black sheet covers the picture');
+  assert.match(textEditor, /LinearGradient[\s\S]*rgba\(0,0,0,0\.82\)[\s\S]*rgba\(0,0,0,0\)/, 'top toolbar uses a transparent dark gradient over the video');
+  assert.doesNotMatch(textEditor, /topBar: \{[^}]*backgroundColor: chrome\.tool/, 'top toolbar no longer uses a solid grey bar');
   assert.match(textEditor, /styleRow: \{[^}]*backgroundColor: 'transparent' \}/, 'font and colour rows show the picture behind them');
   assert.match(textEditor, /fontChip: \{[^}]*backgroundColor: 'rgba\(0,0,0,0\.28\)' \}/, 'font chips use a subtle dark translucent backdrop over the picture');
   assert.match(textEditor, /selectedChip: \{ borderWidth: 2, borderColor: '#FFFFFF'/, 'active chip uses a crisp 2dp white border');
@@ -73,12 +74,12 @@ test('media keeps its full editor size and position while the keyboard, toolbar 
   assert.match(textLayout, /export function fitMediaFrame/, 'media fits the stage without cropping');
   assert.match(editor, /const textMediaReserve = storyFooterHeight \|\| 150;/, 'the picture keeps the same footer space it had before text editing');
   assert.match(editor, /const photoStageHeight = (?:filterPickerVisible \? filterStageHeight : )?textEditing\s*\n\s*\? textStageHeight/, 'photo stage stays at its real editor height');
-  assert.match(editor, /const videoStageHeight = (?:filterPickerVisible \? filterStageHeight : )?textEditing\s*\n\s*\? textStageHeight/, 'video stage stays at its real editor height');
-  assert.match(editor, /fitMediaFrame\(\{ containerWidth: textEditing \? textScreenWidth : screenWidth, containerHeight: videoStageHeight, ratio: sourceAspect && \(useSourceLandscapeFrame \|\| originalPortrait\) \? sourceAspect : videoRatioValue \}\)/, 'video frame fits the selected or original media ratio in the stage');
-  assert.match(editor, /textEditing\s*\n\s*\? \{ top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center', backgroundColor: textSheetVisible \? 'transparent' : chrome\.canvas \}/, 'video stage stays in place and restores its canvas when controls close');
+  assert.match(editor, /const videoStageHeight = Math\.max\(1, \(textEditing \? textScreenHeight : screenHeight\)/, 'video stage stays at its real editor height while typing');
+  assert.match(editor, /fitMediaFrame\(\{ containerWidth: screenWidth, containerHeight: videoStageHeight, ratio: sourceAspect && \(useSourceLandscapeFrame \|\| originalPortrait\) \? sourceAspect : videoRatioValue \}\)/, 'video frame fits the selected or original media ratio in the stage');
+  assert.match(editor, /\{ top: videoStageTop, bottom: videoStageInset \},/, 'video stage stays in place under the text editor controls');
   assert.match(editor, /textEditing && \{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto', height: textPhotoBoxHeight, backgroundColor: textSheetVisible \? 'transparent' : chrome\.canvas \}/, 'photo stage stays in place and restores its canvas when controls close');
   assert.match(editor, /stageTop: 0,\s*\n\s*stageHeight: textPhotoBoxHeight,/, 'photo editable frame matches the untouched photo');
-  assert.match(editor, /stageTop: textMediaTop,\s*\n\s*stageHeight: textStageHeight,/, 'video editable frame matches the untouched video');
+  assert.match(editor, /stageTop: videoStageTop,\s*\n\s*stageHeight: videoStageHeight,/, 'video editable frame matches the untouched video');
   assert.match(editor, /frame=\{editingMediaFrame\}/, 'editable text is placed on the visible media frame');
   assert.match(textEditor, /top: frame\.y,/, 'the editable frame uses root coordinates so text sits on the exact picture');
 });
@@ -101,7 +102,8 @@ test('typed text stays on the picture and the cursor stays inside the visible fr
   assert.match(textEditor, /frameBox: \{ position: 'absolute' \}/, 'editable layer covers the resized media');
   assert.match(textEditor, /left: anchorX,\s*\n\s*top: anchorY,/, 'text is anchored at its saved x/y on the picture');
   assert.match(textEditor, /const anchorX = clamp\(item\.x \* frameWidth/, 'x is clamped to the visible frame');
-  assert.match(textEditor, /const anchorY = clamp\(item\.y \* frameHeight/, 'low text shifts up so it and the cursor stay visible');
+  assert.match(textEditor, /const anchorY = visibleMaxY >= visibleMinY\s*\n\s*\? clamp\(item\.y \* frameHeight, visibleMinY, visibleMaxY\)/, 'low text shifts up so it and the cursor stay visible');
+  assert.match(textEditor, /const visibleMaxY = Math\.min\(frameMaxY, pillsTop - measuredHeight \/ 2 - 6 - frame\.y\)/, 'editing view stays above the keyboard and font pills');
   assert.match(textEditor, /textOverlayStyle\(item, frameWidth, frameHeight\)/, 'font size follows the displayed picture width');
   assert.match(textEditor, /cursorColor=\{CARET\}/, 'cursor keeps a visible colour');
   assert.match(textEditor, /sizeSlider: \{ position: 'absolute', right: TEXT_SLIDER_EDGE_MARGIN, width: TEXT_SLIDER_TOUCH \}/, 'size slider has a 56dp touch area');
@@ -164,6 +166,7 @@ test('text moves freely on the picture and drops into the red trash circle to de
   assert.match(textEditor, /testID="text-editor-trash"/, 'trash icon is rendered in the editor');
   assert.match(textEditor, /trashCircleHot: \{ backgroundColor: '#FF2D55', transform: \[\{ scale: 1\.12 \}\] \}/, 'trash circle turns red over the drop target');
   assert.match(editor, /const deleteTextWhileEditing = useCallback\(\(id: string\) => \{[\s\S]*?removeText\(id\);[\s\S]*?setEditingTextId\(null\);[\s\S]*?\}, \[removeText\]\);/, 'drop deletes the text and closes the editor');
+  assert.doesNotMatch(editor.slice(editor.indexOf('const onAddText'), editor.indexOf('const onPickSticker')), /setPlaying\(true\)|playAsync\(\)/, 'opening text never forces the video to play');
   const deleteBlock = editor.slice(editor.indexOf('const deleteTextWhileEditing'), editor.indexOf('const undoDeleteOverlay'));
   assert.doesNotMatch(deleteBlock, /setDeletedOverlay/, 'text editor delete is permanent and does not offer Undo');
   assert.match(editor, /onDelete=\{\(\) => deleteTextWhileEditing\(selectedText\.id\)\}/, 'the editor receives the permanent delete handler');

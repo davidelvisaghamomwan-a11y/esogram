@@ -3,7 +3,8 @@ import { Image } from 'expo-image';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FlatList, Keyboard, KeyboardAvoidingView, PanResponder, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from 'react-native';
+import { FlatList, PanResponder, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from 'react-native';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
@@ -91,12 +92,7 @@ async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
   onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic }: Props) {
   const { width, height } = useWindowDimensions();
-  const [keyboardOpen, setKeyboardOpen] = useState(false);
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
-    return () => { show.remove(); hide.remove(); };
-  }, []);
+  const keyboardPad = useKeyboardPadding();
   const insets = useSafeAreaInsets();
   const { language } = useLanguage();
   const compact = height < 450;
@@ -318,21 +314,23 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     .filter((time) => Math.abs(time / rulerSteps.major - Math.round(time / rulerSteps.major)) > 1e-6);
   const timelineWidth = Math.max(1, total * pixelsPerSecond);
   const standardPreview = previewSize(width, height, insets.top, insets.bottom, expanded, (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0));
-  const magicHeight = Math.max(0, height * 0.58 - insets.top - 48);
+  const magicHeight = Math.max(140, height * 0.58 - insets.top - 48);
   const sheetHeight = Math.max(250, Math.min(height * 0.4, 360));
-  const reservedTimeline = 164 + (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0);
-  const sheetPreviewHeight = Math.max(120, Math.min(height * 0.34, height - insets.top - insets.bottom - 20 - 40 - sheetHeight - reservedTimeline));
   const adjustPreviewHeight = Math.max(140, height * 0.55 - insets.top - 48);
-  const previewHeight = captionSheet ? (keyboardOpen ? 0 : sheetPreviewHeight)
-    : renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9)
+  const captionPreviewHeight = Math.max(180, height * 0.62 - insets.top - 8);
+  // Every open sheet keeps the preview full width edge to edge and overlays the bottom.
+  const previewHeight = captionSheet ? captionPreviewHeight
+    : renderMagic ? magicHeight
       : adjustSheetOpen ? adjustPreviewHeight
         : standardPreview.height;
-  const previewWidth = captionSheet ? previewHeight * 9 / 16 : renderMagic ? previewHeight * 9 / 16 : adjustSheetOpen ? width : standardPreview.width;
+  const previewWidth = captionSheet || renderMagic || adjustSheetOpen ? width : standardPreview.width;
+  const sheetOverlayOpen = Boolean(captionSheet || renderMagic || adjustSheetOpen);
+  const hideTimelineChrome = Boolean(adjustSheetOpen || captionSheet);
   const trimLeftX = (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX - TRIM_HANDLE_W / 2;
   const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0);
   const playheadX = playhead * pixelsPerSecond - scrollX;
 
-  return <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} enabled={Boolean(captionSheet)} style={[styles.root, { paddingTop: captionSheet ? 8 : insets.top, paddingBottom: Math.max(insets.bottom, captionSheet ? 4 : 12) + 8 }]}>
+  return <View style={[styles.root, { paddingTop: captionSheet ? 8 : insets.top, paddingBottom: Math.max(insets.bottom, captionSheet ? 4 : 12) + 8 }]}>
     {captionSheet ? null : <View style={[styles.header, compact && styles.compactBar]}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={hitSlop} onPress={onBack} style={styles.headerButton}>
         <Ionicons name="chevron-back" size={27} color="#FFFFFF" />
@@ -341,10 +339,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         <Ionicons name="arrow-forward" size={24} color="#FFFFFF" />
       </Pressable>
     </View>}
-    <View style={[styles.preview, { width: previewWidth, height: previewHeight }, adjustSheetOpen && styles.adjustPreview]}>
+    <View style={[styles.preview, { width: previewWidth, height: previewHeight }, sheetOverlayOpen && styles.adjustPreview]}>
       {previewWidth > 0 && previewHeight > 0 ? renderPreview(previewWidth, previewHeight) : null}
     </View>
-    <View style={[styles.transport, compact && styles.compactBar, captionSheet ? styles.captionTransport : undefined, adjustSheetOpen && styles.hiddenSheetContent]}>
+    <View style={[styles.transport, compact && styles.compactBar, captionSheet ? styles.captionTransport : undefined, hideTimelineChrome && styles.hiddenSheetContent]}>
       <Text style={styles.time}>{formatDuration(playhead)} / {formatDuration(total)}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={hitSlop} onPress={onPlay} style={styles.play}>
         <Ionicons name={playing ? 'pause' : 'play'} size={25} color="#FFFFFF" />
@@ -355,7 +353,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Reduce preview' : 'Expand preview'} hitSlop={hitSlop} onPress={() => setExpanded(!expanded)}><Ionicons name={expanded ? 'contract-outline' : 'expand-outline'} size={21} color="#FFFFFF" /></Pressable>
       </View>
     </View>
-    <View style={[styles.timelineRow, adjustSheetOpen && styles.hiddenSheetContent]}>
+    <View style={[styles.timelineRow, hideTimelineChrome && styles.hiddenSheetContent]}>
       <View style={styles.trackHeader}>
         <Pressable accessibilityRole="button" accessibilityLabel={muted ? 'Unmute original audio' : 'Mute original audio'} hitSlop={hitSlop} onPress={onMute}>
           <Ionicons name={muted ? 'volume-mute-outline' : 'volume-high-outline'} color="#FFFFFF" size={22} />
@@ -466,8 +464,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       </View>
     </View>
     {renderMagic?.(frames[clips[currentClip]?.id]?.[0])}
-    {captionSheet ? <View style={{ height: sheetHeight }}>{captionSheet}</View> : null}
-    {captionSheet ? null : <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={[styles.dock, adjustSheetOpen && styles.hiddenSheetContent]}
+    {captionSheet ? <View style={[styles.captionSheetOverlay, { height: sheetHeight, bottom: keyboardPad }]}>{captionSheet}</View> : null}
+    {captionSheet ? null : <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]}
       contentContainerStyle={styles.dockContent}       renderItem={({ item, index }) =>
         <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ selected: item.id === 'edit' && editMode }} hitSlop={hitSlop} onPress={() => {
           if (item.id === 'edit') {
@@ -480,7 +478,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
           <Ionicons name={item.icon} color="#FFFFFF" size={item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx' ? 26 : 23} />
           <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toolText, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioToolText]}>{names[index]}</Text>
         </Pressable>} />}
-  </KeyboardAvoidingView>;
+  </View>;
 }
 
 const styles = StyleSheet.create({
@@ -492,6 +490,7 @@ const styles = StyleSheet.create({
   preview: { alignSelf: 'center', borderRadius: 12, overflow: 'hidden', backgroundColor: '#171717' },
   adjustPreview: { alignSelf: 'stretch', borderRadius: 0 },
   hiddenSheetContent: { display: 'none' },
+  captionSheetOverlay: { position: 'absolute', left: 0, right: 0, zIndex: 50, elevation: 50 },
   transport: { height: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 },
   captionTransport: { height: 40 },
   time: { color: '#FFFFFF', fontSize: 12, fontVariant: ['tabular-nums'], flex: 1 },

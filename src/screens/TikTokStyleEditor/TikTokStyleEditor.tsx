@@ -1432,6 +1432,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const sharpenFilterId = `video-sharpen-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const { sharpen, vignette, grain } = videoDetailAdjustments(previewAdjustments);
   const baseFilterStyle = filterLookStyle(filter, filterIntensity);
+  // One stable source object so re-renders while typing do not reload the player.
+  const videoPlayerSource = useMemo(() => ({ uri: clip?.uri ?? '' }), [clip?.uri]);
   const previewLook = clip?.type === 'video' && hasVideoAdjustments(previewAdjustments)
     ? Platform.OS === 'web'
       ? { filter: `${videoAdjustmentFilterString(previewAdjustments)} ${sharpen ? `url(#${sharpenFilterId}) ` : ''}${(lookFilterStyle(basePreviewLook) as { filter: string }).filter}` } as unknown as ImageStyle
@@ -1611,21 +1613,21 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   }, [musicDetent, musicDetents, musicHeight, soundOpen, soundView]);
   const sourceAspect = clip?.width && clip?.height ? clip.width / clip.height : null;
   const landscapeVideo = sourceAspect !== null && sourceAspect > 1;
-  const useSourceLandscapeFrame = landscapeVideo && !textEditing &&
+  const useSourceLandscapeFrame = landscapeVideo &&
     videoSize === DEFAULT_VIDEO_SIZE && !hasVideoSizePreference;
   const originalPortrait = clip?.type === 'video' && isDefaultPortraitAspect(sourceAspect) &&
     videoSize === DEFAULT_VIDEO_SIZE && rotationDeg === 0;
-  const fullPortraitStage = originalPortrait && step === 'edit' && !textEditing &&
-    !soundOpen && !filterPickerVisible && !videoTool && keyboardLift === 0;
+  // Text editing, filters, stickers and sheets keep the exact main editor stage.
+  // Text editing also keeps it when the keyboard opens, so the video never shrinks.
+  const fullPortraitStage = originalPortrait && step === 'edit' &&
+    (textEditing || (!soundOpen && !videoTool && keyboardLift === 0));
   const videoStageTop = fullPortraitStage ? 0 : 56 + insetTop;
   // The editor controls and dock hide under the music sheet.
   const railLayout = editorRailLayout(screenHeight - keyboardLift, insetTop, insetBottom, storyFooterHeight, clip?.type === 'video' ? 8 : undefined);
   const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen && !templatesOpen;
-  const videoStageInset = !fullPortraitStage && (storyFooterVisible || soundOpen) ? storyFooterHeight : 0;
-  const videoStageHeight = filterPickerVisible ? filterStageHeight : textEditing
-    ? textStageHeight
-    : Math.max(1, screenHeight - (soundOpen ? 0 : keyboardLift) - videoStageTop - videoStageInset);
-  const fittedVideoFrame = fitMediaFrame({ containerWidth: textEditing ? textScreenWidth : screenWidth, containerHeight: videoStageHeight, ratio: sourceAspect && (useSourceLandscapeFrame || originalPortrait) ? sourceAspect : videoRatioValue });
+  const videoStageInset = !fullPortraitStage && (storyFooterVisible || soundOpen || textEditing) ? storyFooterHeight : 0;
+  const videoStageHeight = Math.max(1, (textEditing ? textScreenHeight : screenHeight) - (textEditing || soundOpen ? 0 : keyboardLift) - videoStageTop - videoStageInset);
+  const fittedVideoFrame = fitMediaFrame({ containerWidth: screenWidth, containerHeight: videoStageHeight, ratio: sourceAspect && (useSourceLandscapeFrame || originalPortrait) ? sourceAspect : videoRatioValue });
   const videoFrameWidth = fittedVideoFrame.width;
   const videoFrameHeight = fittedVideoFrame.height;
   const previewFrameWidth = videoFrameWidth;
@@ -1641,9 +1643,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         height: photoFrameHeight,
       })
     : placeMediaFrame({
-        screenWidth: textScreenWidth,
-        stageTop: textMediaTop,
-        stageHeight: textStageHeight,
+        screenWidth,
+        stageTop: videoStageTop,
+        stageHeight: videoStageHeight,
         width: previewFrameWidth,
         height: previewFrameHeight,
       });
@@ -2331,12 +2333,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     textEditStart.current = { id, isNew: !slot, snapshot: existing ? { ...existing } : null };
     setSelection({ kind: 'text', id });
     setEditingTextId(id);
-    // Text editing never pauses the video: keep it playing and looping behind the overlay.
-    const state = useEditorStore.getState();
-    if (state.clips[state.currentClip]?.type === 'video') {
-      setPlaying(true);
-      void videoRef.current?.playAsync().catch(() => {});
-    }
+    // Keep the exact playback state: playing stays playing, paused stays paused.
   }, [addText, animateCanvasLayout, editorFontsReady, playhead]);
 
   const startTextEdit = useCallback((item: TextOverlay) => {
@@ -2350,11 +2347,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setSelection({ kind: 'text', id: item.id });
     // Keep the exact position, size and rotation relative to the picture.
     setEditingTextId(item.id);
-    const state = useEditorStore.getState();
-    if (state.clips[state.currentClip]?.type === 'video') {
-      setPlaying(true);
-      void videoRef.current?.playAsync().catch(() => {});
-    }
+    // Keep the exact playback state: playing stays playing, paused stays paused.
   }, [animateCanvasLayout, editorFontsReady]);
 
   // One picker serves adding and replacing. A new sticker lands centre picture as a free layer;
@@ -5144,7 +5137,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           openVoiceover(true);
           return;
         }
-        if (tool === 'adjust') { setTimelineAdjustOpen(true); if (!playing) togglePlay(); return; }
+        if (tool === 'adjust') { setTimelineAdjustOpen(true); return; }
         if (tool === 'captions') { openCaptions(); return; }
         returnFromMultiTool.current = true;
         leaveMultiTrack();
@@ -5153,7 +5146,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       renderMagic={magicOpen ? (uri) => <MagicSheet uri={uri || thumbnails[clip.uri]} look={magicLook} onChange={setMagicLook}
         onClose={() => setMagicOpen(false)} onSliding={setHistoryGesture} /> : undefined}
       renderPreview={(frameWidth, frameHeight) => <>
-        {appActive ? <Video key={clip.id} ref={videoRef} source={{ uri: clip.uri }}
+        {appActive ? <Video key={clip.id} ref={videoRef} source={videoPlayerSource}
           style={[StyleSheet.absoluteFill, { transform: [
             { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
             { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
@@ -5226,10 +5219,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         <View
           style={[
             styles.videoStage,
-            textEditing
-              ? { top: textMediaTop, bottom: textMediaReserve, justifyContent: 'center', backgroundColor: textSheetVisible ? 'transparent' : chrome.canvas }
-              : filterPickerVisible ? { top: 56 + insetTop, bottom: undefined, height: filterStageHeight }
-              : { top: videoStageTop, bottom: videoStageInset },
+            { top: videoStageTop, bottom: videoStageInset },
           ]}
           pointerEvents="box-none">
           <View style={[
@@ -5253,7 +5243,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                 {appActive ? (
                   <Video
                     ref={videoRef}
-                    source={{ uri: clip.uri }}
+                    source={videoPlayerSource}
                     style={[
                       StyleSheet.absoluteFill,
                       {
