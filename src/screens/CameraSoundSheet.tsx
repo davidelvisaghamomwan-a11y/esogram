@@ -106,7 +106,7 @@ export default function CameraSoundSheet({ selected, onClose, onSelect }: {
   const chooseTrack = (track: AudioTrack) => {
     useAudioPreviewStore.getState().stop();
     useMusicStore.getState().remember(track.id, track);
-    onSelect({ id: track.id, title: track.title, artist: track.artist, streamUrl: track.previewUrl });
+    onSelect({ id: track.id, title: track.title, artist: track.artist, streamUrl: track.previewUrl ?? undefined, trackDuration: track.durationSec, trimStart: 0, trimDuration: Math.min(15, track.durationSec) });
   };
 
   const toggleBookmark = (track: AudioTrack) => {
