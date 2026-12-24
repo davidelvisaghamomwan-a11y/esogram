@@ -1,7 +1,7 @@
 import { auth } from '@/lib/firebase';
 import { readEditorCheckpoint } from '@/src/screens/TikTokStyleEditor/editorDraft';
 /** Create flow - Editor route (/create-flow/editor). Uses the TikTok-style editor. */
-import { router, Stack, useLocalSearchParams, type Href } from 'expo-router';
+import { router, Stack, type Href } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -16,8 +16,6 @@ import { useEditorStore } from '@/src/store/editorStore';
 import type { MediaAsset } from '@/src/types/create';
 
 const EMPTY_HANDOFF: EditorHandoff = {};
-const EDITOR_TEST_VIDEO_ID = 'esogram-editor-test-for-bigger-blazes';
-const EDITOR_TEST_VIDEO_URI = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
 
 function hydrateStore(handoff: EditorHandoff): void {
   const picked = handoff.assets ?? [];
@@ -28,32 +26,12 @@ function hydrateStore(handoff: EditorHandoff): void {
 }
 
 export default function CreateFlowEditorRoute() {
-  const params = useLocalSearchParams<{ testVideo?: string }>();
-  const requestSampleVideo = __DEV__ && params.testVideo === '1';
-  const testModeRef = useRef(false);
-
   // Fill the store from the handoff during the first render, so the editor
   // never draws with an empty clip list before its mount effect runs.
   const handoffRef = useRef<EditorHandoff | null>(null);
   const backHandler = useRef<(() => void) | null>(null);
   if (handoffRef.current === null) {
-    const pending = peekEditorHandoff();
-    const handoff: EditorHandoff = requestSampleVideo && !(pending.assets?.length)
-      ? {
-          assets: [{
-            id: EDITOR_TEST_VIDEO_ID,
-            uri: EDITOR_TEST_VIDEO_URI,
-            type: 'video',
-            width: 1280,
-            height: 720,
-            duration: 15,
-            filename: 'ForBiggerBlazes.mp4',
-          }],
-          type: 'reel',
-          speed: 1,
-        }
-      : pending;
-    testModeRef.current = Boolean(handoff.assets?.some((asset) => asset.id === EDITOR_TEST_VIDEO_ID));
+    const handoff = peekEditorHandoff();
     handoffRef.current = handoff;
     hydrateStore(handoff);
   }
@@ -114,7 +92,6 @@ export default function CreateFlowEditorRoute() {
             postMode={handoff.type === 'post' && handoff.storyMode !== true}
             initialAudience={handoff.audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE'}
             initialAudio={handoff.audio ?? null}
-            testMode={testModeRef.current}
             onClose={close}
             backHandler={backHandler}
             onPosted={() => router.replace('/home' as Href)}
