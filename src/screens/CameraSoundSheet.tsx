@@ -30,6 +30,7 @@ export default function CameraSoundSheet({ selected, onClose, onSelect }: {
   const [catalogue, setCatalogue] = useState<AudioTrack[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
 
   const savedIds = useMusicStore((state) => state.savedIds);
   const recentIds = useMusicStore((state) => state.recentIds);
@@ -67,7 +68,7 @@ export default function CameraSoundSheet({ selected, onClose, onSelect }: {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, tab]);
+  }, [query, reloadToken, tab]);
 
   const rows = useMemo(() => {
     const byId = new Map<string, AudioTrack>();
@@ -145,7 +146,7 @@ export default function CameraSoundSheet({ selected, onClose, onSelect }: {
       {!loading && error ? (
         <View style={styles.state}>
           <Text style={{ color: theme.textMuted, textAlign: 'center' }}>Sounds could not load. Check your connection and try again.</Text>
-          <Pressable onPress={() => setTab((current) => current)} style={styles.retry}>
+          <Pressable onPress={() => setReloadToken((value) => value + 1)} style={styles.retry}>
             <Text style={{ color: theme.accent, fontWeight: '700' }}>Retry</Text>
           </Pressable>
         </View>
