@@ -688,8 +688,12 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           <CameraTool icon="close" label="Close camera" onPress={() => navigation.goBack()} disabled={recording} />
           <View style={styles.audioChip}>
             <TouchableOpacity style={styles.audioTitle} disabled={capturing}
-              accessibilityRole="button" accessibilityLabel={audioPreset ? `Change sound: ${audioPreset.title}` : 'Add sound'}
-              onPress={() => { if (canChangeSettings()) setSoundOpen(true); }}>
+              accessibilityRole="button" accessibilityLabel={audioPreset ? `Trim sound: ${audioPreset.title}` : 'Add sound'}
+              onPress={() => {
+                if (!canChangeSettings()) return;
+                if (audioPreset) setSoundTrimOpen(true);
+                else setSoundOpen(true);
+              }}>
               <Ionicons name="musical-note" size={17} color={colors.text} />
               <Text style={styles.audioChipText} numberOfLines={1}>{audioPreset?.title || 'Add sound'}</Text>
             </TouchableOpacity>
