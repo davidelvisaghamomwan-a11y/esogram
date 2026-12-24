@@ -631,7 +631,7 @@ export default function MediaGalleryPicker({
               ) : null
             }
           />
-          {assets[0] && new Date(assets[0].creationTime).toDateString() === new Date().toDateString() ? <View pointerEvents="none" style={styles.todayBadge}><Text style={styles.todayText}>Today</Text></View> : null}
+          {assets[0]?.creationTime != null && new Date(assets[0].creationTime).toDateString() === new Date().toDateString() ? <View pointerEvents="none" style={styles.todayBadge}><Text style={styles.todayText}>Today</Text></View> : null}
           </View>
 
           {allowMultiple ? (
