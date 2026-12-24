@@ -32,8 +32,6 @@ import {
   StyleSheet,
   Text,
   View,
-  ScrollView,
-  useColorScheme,
   useWindowDimensions,
 } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
@@ -45,7 +43,6 @@ const WHITE = '#FFFFFF';
 const BLACK = '#111111';
 const MUTED = '#8E8E93';
 const CIRCLE = '#C7C7CC';
-const PINK = '#FE2C55';
 const PILL = '#F1F1F2';
 const DIVIDER = '#E5E5EA';
 const PLACEHOLDER = '#EFEFF0';
@@ -183,8 +180,6 @@ export default function MediaGalleryPicker({
 }: Props) {
   const insets = useSafeAreaInsets();
   const { width: winW } = useWindowDimensions();
-  const dark = useColorScheme() === 'dark';
-  const palette = { bg: dark ? '#000000' : WHITE, text: dark ? WHITE : BLACK, muted: dark ? '#A1A1AA' : MUTED, divider: dark ? '#292929' : DIVIDER, pill: dark ? '#262626' : PILL };
   const isWeb = Platform.OS === 'web';
   const [permission, requestPermission, getPermission] = MediaLibrary.usePermissions({
     granularPermissions: ['photo', 'video'],
@@ -413,17 +408,6 @@ export default function MediaGalleryPicker({
   };
 
   const orderOf = (id: string) => selected.findIndex((item) => item.id === id) + 1;
-  const groups = assets.reduce<{ title: string; data: MediaAsset[] }[]>((result, asset) => {
-    const date = new Date(asset.creationTime || 0);
-    const title = asset.creationTime && Number.isFinite(date.getTime()) ? date.toLocaleDateString(undefined, { month: 'long', day: 'numeric' }) : 'Earlier';
-    const last = result[result.length - 1];
-    if (last && last.title === title) last.data.push(asset); else result.push({ title, data: [asset] });
-    return result;
-  }, []);
-  const renderTile = (item: MediaAsset) => {
-    const order = orderOf(item.id);
-    return <Pressable key={item.id} style={[styles.tile, { width: tileSize, height: tileSize }]} onPress={() => multiOn ? toggleSelect(item) : finish([item])} accessibilityRole="button" accessibilityState={{ selected: order > 0 }}><Thumb uri={item.uri} type={item.type} />{item.type === 'video' ? <Text style={styles.duration}>{formatBadge(item.duration)}</Text> : null}{multiOn ? <View style={[styles.check, order > 0 ? styles.checkOn : null, order > 0 && styles.checkPink]}>{order > 0 ? <Text style={styles.checkText}>{order}</Text> : null}</View> : null}</Pressable>;
-  };
 
   /* --------------------------------- Render --------------------------------- */
 
@@ -459,7 +443,7 @@ export default function MediaGalleryPicker({
         <StatusBar style="dark" />
         <View style={[styles.topBar, { paddingTop: insets.top + 4 }]}>
           <Pressable style={styles.iconBtn} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close gallery">
-            <Ionicons name="close" size={28} color={palette.text} />
+            <Ionicons name="close" size={28} color={BLACK} />
           </Pressable>
         </View>
         <View style={styles.permWrap}>
@@ -496,15 +480,15 @@ export default function MediaGalleryPicker({
         </Pressable>
         <View style={styles.pillWrap}>
           <Pressable
-            style={[styles.pill, { backgroundColor: palette.pill }]}
+            style={styles.pill}
             onPress={() => setFoldersOpen((open) => !open)}
             accessibilityRole="button"
             accessibilityLabel={`${activeAlbum?.title ?? 'Recents'}. ${foldersOpen ? 'Close folder list' : 'Change folder'}`}>
-            <Text style={[styles.pillText, { color: palette.text }]} numberOfLines={1}>{activeAlbum?.title ?? 'Recents'}</Text>
-            <Ionicons name={foldersOpen ? 'chevron-up' : 'chevron-down'} size={18} color={palette.text} />
+            <Text style={styles.pillText} numberOfLines={1}>{activeAlbum?.title ?? 'Recents'}</Text>
+            <Ionicons name={foldersOpen ? 'chevron-up' : 'chevron-down'} size={18} color={BLACK} />
           </Pressable>
         </View>
-        {allowMultiple ? <Pressable style={[styles.headerMulti, multiSelect && styles.headerMultiOn]} onPress={toggleMultiSelect} accessibilityRole="checkbox" accessibilityState={{ checked: multiSelect }}><Text style={[styles.headerMultiText, multiSelect && styles.headerMultiTextOn]}>Select multiple</Text></Pressable> : <View style={styles.iconBtn} />}
+        <View style={styles.iconBtn} />
       </View>
 
       {permission.accessPrivileges === 'limited' ? (
@@ -560,8 +544,8 @@ export default function MediaGalleryPicker({
                   accessibilityRole="tab"
                   accessibilityState={{ selected: active }}
                   accessibilityLabel={item.label}>
-                  <Text style={[styles.tabText, { color: active ? palette.text : palette.muted }, active ? styles.tabTextActive : null]}>{item.label}</Text>
-                  <View style={[styles.tabLine, active ? styles.tabLineActive : null, active && styles.tabLinePink]} />
+                  <Text style={[styles.tabText, active ? styles.tabTextActive : null]}>{item.label}</Text>
+                  <View style={[styles.tabLine, active ? styles.tabLineActive : null]} />
                 </Pressable>
               );
             })}
@@ -573,13 +557,110 @@ export default function MediaGalleryPicker({
             </View>
           ) : null}
 
-          <ScrollView contentContainerStyle={{ paddingBottom: 8, flexGrow: 1 }} showsVerticalScrollIndicator={false} onScroll={({ nativeEvent }) => { const n = nativeEvent; if (n.contentSize.height - (n.layoutMeasurement.height + n.contentOffset.y) < 500) void loadMore(); }} scrollEventThrottle={300}>
-            {loading ? <View style={styles.empty}><ActivityIndicator color={palette.text} /></View> : null}
-            {groups.length > 0 ? groups.map((group, groupIndex) => <View key={group.title}><Text style={[styles.dateHeader, { color: palette.text }]}>{group.title}</Text><View style={styles.mediaRow}>{groupIndex === 0 && onCamera ? <Pressable style={[styles.tile, styles.cameraTile, { width: tileSize, height: tileSize }]} onPress={onCamera} accessibilityRole="button" accessibilityLabel="Open camera"><Ionicons name="camera-outline" size={34} color={palette.text} /></Pressable> : null}{group.data.map(renderTile)}</View></View>) : onCamera ? <View style={styles.mediaRow}><Pressable style={[styles.tile, styles.cameraTile, { width: tileSize, height: tileSize }]} onPress={onCamera} accessibilityRole="button" accessibilityLabel="Open camera"><Ionicons name="camera-outline" size={34} color={palette.text} /></Pressable></View> : null}
-            {!loading && assets.length === 0 ? <View style={styles.empty}><Ionicons name={error ? 'cloud-offline-outline' : 'images-outline'} size={40} color={palette.muted} /><Text style={[styles.emptyText, { color: palette.muted }]}>{error ?? (tab === 'videos' ? 'No videos found.' : tab === 'photos' ? 'No photos found.' : 'No photos or videos found.')}</Text>{error ? <Pressable style={styles.retryBtn} onPress={() => setReloadKey((value) => value + 1)}><Text style={styles.retryText}>Try again</Text></Pressable> : null}</View> : null}
-            {loadingMore ? <View style={styles.more}><ActivityIndicator color={palette.text} /></View> : null}
-          </ScrollView>
-          {allowMultiple && multiOn ? <View style={[styles.selectionFooter, { paddingBottom: bottomPad, borderTopColor: palette.divider, backgroundColor: palette.bg }]}><ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.selectedStrip}>{selected.map((item, index) => <View key={item.id} style={styles.selectedThumb}><Thumb uri={item.uri} type={item.type} /><View style={styles.selectedNumber}><Text style={styles.selectedNumberText}>{index + 1}</Text></View></View>)}</ScrollView><Pressable style={[styles.nextBtn, selected.length === 0 && styles.nextBtnDisabled]} disabled={selected.length === 0} onPress={() => finish(selected)} accessibilityRole="button" accessibilityLabel={'Next, ' + selected.length + ' selected'}><Text style={styles.nextText}>Next</Text></Pressable></View> : null}
+          <View style={styles.gridWrap}>
+          <FlatList
+            key={`${albumId}-${tab}`}
+            data={assets}
+            keyExtractor={(item) => item.id}
+            numColumns={3}
+            columnWrapperStyle={styles.gridRow}
+            ItemSeparatorComponent={GridRowGap}
+            contentContainerStyle={{ paddingBottom: allowMultiple ? 12 : bottomPad + 8, flexGrow: 1 }}
+            showsVerticalScrollIndicator={false}
+            onEndReached={() => void loadMore()}
+            onEndReachedThreshold={0.6}
+            renderItem={({ item }) => {
+              const order = orderOf(item.id);
+              const mediaLabel =
+                item.type === 'video' ? `Video, ${formatBadge(item.duration)}` : 'Photo';
+              return (
+                <Pressable
+                  style={[styles.tile, { width: tileSize, height: tileSize }]}
+                  onPress={() => (multiOn ? toggleSelect(item) : finish([item]))}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${mediaLabel}${order ? `, selected ${order}` : ''}`}
+                  accessibilityState={{ selected: order > 0 }}>
+                  <Thumb uri={item.uri} type={item.type} />
+                  {item.type === 'video' ? (
+                    <Text style={styles.duration}>{formatBadge(item.duration)}</Text>
+                  ) : null}
+                  {multiOn ? (
+                    <View style={[styles.check, order > 0 ? styles.checkOn : null]}>
+                      {order > 0 ? <Text style={styles.checkText}>{order}</Text> : null}
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            }}
+            ListEmptyComponent={
+              loading ? (
+                <View style={styles.empty}>
+                  <ActivityIndicator color={BLACK} />
+                </View>
+              ) : (
+                <View style={styles.empty}>
+                  <Ionicons
+                    name={error ? 'cloud-offline-outline' : 'images-outline'}
+                    size={40}
+                    color={MUTED}
+                  />
+                  <Text style={styles.emptyText}>
+                    {error ??
+                      (tab === 'videos'
+                        ? 'No videos found.'
+                        : tab === 'photos'
+                          ? 'No photos found.'
+                          : 'No photos or videos found.')}
+                  </Text>
+                  {error ? (
+                    <Pressable
+                      style={styles.retryBtn}
+                      onPress={() => setReloadKey((value) => value + 1)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Try again">
+                      <Text style={styles.retryText}>Try again</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              )
+            }
+            ListFooterComponent={
+              loadingMore ? (
+                <View style={styles.more}>
+                  <ActivityIndicator color={BLACK} />
+                </View>
+              ) : null
+            }
+          />
+          <View pointerEvents="none" style={styles.todayBadge}><Text style={styles.todayText}>Today</Text></View>
+          </View>
+
+          {allowMultiple ? (
+            <View style={[styles.footer, { paddingBottom: bottomPad }]}>
+              <Pressable
+                style={styles.multiToggle}
+                onPress={toggleMultiSelect}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: multiSelect }}
+                accessibilityLabel="Select multiple">
+                <Ionicons
+                  name={multiSelect ? 'checkmark-circle' : 'ellipse-outline'}
+                  size={28}
+                  color={multiSelect ? BLACK : CIRCLE}
+                />
+                <Text style={styles.multiText}>Select multiple</Text>
+              </Pressable>
+              {multiOn && selected.length > 0 ? (
+                <Pressable
+                  style={styles.nextBtn}
+                  onPress={() => finish(selected)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Next, ${selected.length} selected`}>
+                  <Text style={styles.nextText}>Next ({selected.length})</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
         </>
       )}
     </View>
@@ -631,20 +712,9 @@ const styles = StyleSheet.create({
     fontSize: 19,
     fontWeight: '700',
   },
-  headerMulti: { paddingHorizontal: 11, paddingVertical: 9, borderRadius: 18, backgroundColor: '#F1F1F2' },
-  headerMultiOn: { backgroundColor: PINK },
-  headerMultiText: { color: '#666666', fontSize: 13, fontWeight: '600' },
-  headerMultiTextOn: { color: WHITE },
-  dateHeader: { fontSize: 16, fontWeight: '700', paddingHorizontal: 12, paddingTop: 13, paddingBottom: 8 },
-  mediaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: GRID_GAP },
-  cameraTile: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#E8E8E8' },
-  selectionFooter: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth },
-  selectedStrip: { flex: 1, maxHeight: 58 },
-  selectedThumb: { width: 48, height: 48, marginRight: 7, overflow: 'hidden', borderRadius: 5, backgroundColor: '#333333' },
-  selectedNumber: { position: 'absolute', top: 2, right: 2, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: PINK, alignItems: 'center', justifyContent: 'center' },
-  selectedNumberText: { color: WHITE, fontSize: 11, fontWeight: '800' },
-  tabLinePink: { backgroundColor: PINK },
-  checkPink: { backgroundColor: PINK, borderColor: PINK },
+  gridWrap: { flex: 1 },
+  todayBadge: { position: 'absolute', top: 10, right: 20, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 22, backgroundColor: WHITE, elevation: 2 },
+  todayText: { color: BLACK, fontSize: 14, fontWeight: '700' },
   tabs: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -761,11 +831,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     marginVertical: 4,
     borderRadius: 999,
-    backgroundColor: PINK,
+    backgroundColor: BLACK,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  nextBtnDisabled: { opacity: 0.35 },
   nextText: {
     color: WHITE,
     fontSize: 15,
