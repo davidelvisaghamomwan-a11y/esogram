@@ -25,9 +25,11 @@ type Props = {
   onChange: (start: number, end: number) => void;
   /** Width of the track, measured on layout. */
   height?: number;
+  /** Keep a fixed-length window and allow dragging only its start handle. */
+  fixedWindow?: number;
 };
 
-export function TrimSlider({ duration, start, end, tokens, onChange, height = 48 }: Props) {
+export function TrimSlider({ duration, start, end, tokens, onChange, height = 48, fixedWindow }: Props) {
   const [trackWidth, setTrackWidth] = useState(0);
   // PanResponder is created once; the values it reads live in refs so a drag
   // is never interrupted by a re-render.
@@ -46,17 +48,18 @@ export function TrimSlider({ duration, start, end, tokens, onChange, height = 48
       onPanResponderMove: (_event, gesture) => {
         const perSecond = pxPerSecond();
         if (!perSecond) return;
-        const next = Math.max(0, Math.min(startRef.current + gesture.dx / perSecond, endRef.current - 1));
+        const next = Math.max(0, Math.min(startRef.current + gesture.dx / perSecond, duration - (fixedWindow ?? 1)));
         // Snap to whole seconds, the unit the timeline labels show.
-        onChange(Math.round(next), endRef.current);
+        const snapped = Math.round(next);
+        onChange(snapped, fixedWindow ? Math.min(duration, snapped + fixedWindow) : endRef.current);
       },
     })
   ).current;
 
   const endResponder = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponder: () => !fixedWindow,
+      onMoveShouldSetPanResponder: () => !fixedWindow,
       onPanResponderMove: (_event, gesture) => {
         const perSecond = pxPerSecond();
         if (!perSecond) return;
@@ -96,12 +99,14 @@ export function TrimSlider({ duration, start, end, tokens, onChange, height = 48
           </View>
         </View>
 
-        {/* End handle. */}
-        <View style={[styles.handleHit, { left: Math.max(0, right - 16) }]} {...endResponder.panHandlers}>
-          <View style={styles.handle}>
-            <View style={styles.handleGrip} />
+        {/* End handle is hidden for a fixed audio window. */}
+        {!fixedWindow ? (
+          <View style={[styles.handleHit, { left: Math.max(0, right - 16) }]} {...endResponder.panHandlers}>
+            <View style={styles.handle}>
+              <View style={styles.handleGrip} />
+            </View>
           </View>
-        </View>
+        ) : null}
       </View>
 
       <View style={styles.labels}>
