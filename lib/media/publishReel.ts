@@ -99,7 +99,7 @@ export async function publishVideoReel(input: {
     const mixed = await mixVideoAudio(optimized.media.uri, input.music.id, {
       musicStartMs,
       musicDurationMs,
-      ...(input.music.loopToFit ? { loopMusic: true } : {}),
+      ...((input.music.loopToFit || input.music.trimDuration != null) ? { loopMusic: true } : {}),
       videoDurationMs,
       videoVolume: input.videoVolume ?? 1,
       musicVolume: input.musicMuted ? 0 : input.musicVolume ?? 1,
