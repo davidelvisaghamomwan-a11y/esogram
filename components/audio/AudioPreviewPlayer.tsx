@@ -3,6 +3,7 @@
  * keeps playing while the user moves between screens.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { usePathname } from 'expo-router';
 import { useVideoPlayer } from 'expo-video';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, InteractionManager, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -10,9 +11,24 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 import { useTheme } from '@/lib/theme';
 
+/**
+ * The floating mini-player is drawn only on the feed, profile and search
+ * surfaces. Camera, Create, editor and sound-sheet routes hide it so it never
+ * covers their controls. Playback still runs while the bar is hidden, so a
+ * sound sheet preview and the chosen sound keep working.
+ */
+const MINI_PLAYER_ROOTS = ['/home', '/feed', '/profile', '/search'];
+
+export function showAudioMiniPlayer(pathname: string): boolean {
+  const path = pathname.split('?')[0].replace(/\/+$/, '') || '/';
+  return MINI_PLAYER_ROOTS.some((root) => path === root || path.startsWith(`${root}/`));
+}
+
 export function AudioPreviewPlayer() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const pathname = usePathname();
+  const showBar = showAudioMiniPlayer(pathname);
   const track = useAudioPreviewStore((state) => state.track);
   const wanted = useAudioPreviewStore((state) => state.wanted);
   const minimized = useAudioPreviewStore((state) => state.minimized);
@@ -84,7 +100,7 @@ export function AudioPreviewPlayer() {
     }
   }, [appActive, player, track?.url, wanted]);
 
-  if (!track) return null;
+  if (!track || !showBar) return null;
 
   const bottom = Math.max(insets.bottom, 10) + (minimized ? 54 : 10);
 

@@ -46,6 +46,7 @@ import { cameraModeName, cameraModes, type CameraMode } from './cameraCaptureMod
 import { findReelEffect } from '@/lib/reelEffects';
 import { Sheet } from '@/components/ui/Sheet';
 import { STORY_TEXT_LIMIT } from '@/lib/textLimits';
+import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 import EffectOverlay from '../components/reel/EffectOverlay';
 import type { FilterName, MediaAsset } from '../types/create';
 import { formatDuration } from '../utils/format';
@@ -87,7 +88,14 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   // "Use audio" sends a sound into this picker; it travels on to the editor.
   const [audioPreset, setAudioPreset] = useState<CreateAudioPreset | null>(getCreateAudioPreset);
   const [soundOpen, setSoundOpen] = useState(false);
-  useEffect(() => () => clearCreateAudioPreset(), []);
+  useEffect(() => {
+    // A preview from another screen must not run under the camera or a recording.
+    useAudioPreviewStore.getState().stop();
+    return () => {
+      useAudioPreviewStore.getState().stop();
+      clearCreateAudioPreset();
+    };
+  }, []);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [micPermission, requestMicrophonePermission] = useMicrophonePermissions();
 
@@ -685,7 +693,12 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             </TouchableOpacity>
             {audioPreset ? (
               <TouchableOpacity style={styles.removeSound} accessibilityRole="button" accessibilityLabel="Remove sound"
-                disabled={capturing} onPress={() => { if (canChangeSettings()) setAudioPreset(null); }}>
+                disabled={capturing} onPress={() => {
+                  if (!canChangeSettings()) return;
+                  useAudioPreviewStore.getState().stop();
+                  clearCreateAudioPreset();
+                  setAudioPreset(null);
+                }}>
                 <Ionicons name="close" size={20} color={colors.text} />
               </TouchableOpacity>
             ) : null}
@@ -781,8 +794,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           <CameraEffectStrip selected={effectId} onSelect={(id) => { selectEffect(id); setEffectsOpen(false); setEffectsTray(true); }} />
         </Sheet>
       ) : null}
-      {soundOpen ? <CameraSoundSheet selected={audioPreset?.id} onClose={() => setSoundOpen(false)}
-        onSelect={(track) => { setAudioPreset(track); setSoundOpen(false); }} /> : null}
+      {soundOpen ? <CameraSoundSheet selected={audioPreset?.id}
+        onClose={() => { useAudioPreviewStore.getState().stop(); setSoundOpen(false); }}
+        onSelect={(track) => { useAudioPreviewStore.getState().stop(); setAudioPreset(track); setSoundOpen(false); }} /> : null}
     </KeyboardAvoidingView>
   );
 }
