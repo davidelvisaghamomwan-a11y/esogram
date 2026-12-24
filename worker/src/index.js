@@ -149,7 +149,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS story_question_answers (id TEXT PRIMARY KEY, story_id TEXT NOT NULL, user_id TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS story_highlights (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, cover_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS story_highlight_items (highlight_id TEXT NOT NULL, story_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (highlight_id, story_id))`,
-  `CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor_id TEXT NOT NULL, type TEXT NOT NULL, post_id TEXT, comment_id TEXT, created_at TEXT NOT NULL, read_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor_id TEXT NOT NULL, type TEXT NOT NULL, post_id TEXT, comment_id TEXT, moderation_reason TEXT, moderation_content_type TEXT, created_at TEXT NOT NULL, read_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS thread_members (thread_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (thread_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, body TEXT, media_key TEXT, created_at TEXT NOT NULL)`,
@@ -392,6 +392,8 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE notifications ADD COLUMN story_id TEXT');
   await addColumn('ALTER TABLE notifications ADD COLUMN thread_id TEXT');
   await addColumn('ALTER TABLE notifications ADD COLUMN comment_id TEXT');
+  await addColumn('ALTER TABLE notifications ADD COLUMN moderation_reason TEXT');
+  await addColumn('ALTER TABLE notifications ADD COLUMN moderation_content_type TEXT');
   // Rigid notification whitelist: remove every stored notification type that
   // is not a direct action on this user's content, comment or follower list.
   // DM and call activity keeps its rows unchanged. Run once per database so a
@@ -405,7 +407,7 @@ async function initializeSchema(env) {
     try {
       await run(env, `DELETE FROM notifications WHERE lower(type) NOT IN
         ('like','like_reel','reel_like','comment','comment_reply','comment_like','follow',
-         'message','message_request_accepted','story_like','story_reply')`);
+         'message','message_request_accepted','story_like','story_reply','moderation_removed')`);
       // Existing comment rows get their comment id back by the nearest comment
       // from the same actor on the same post. New rows store it directly.
       await run(env, `UPDATE notifications SET comment_id = (
@@ -1967,7 +1969,7 @@ async function sendFcmPush(env, userId, tokens, body, data) {
  */
 const NOTIFICATION_WHITELIST = new Set(['like', 'comment', 'comment_reply', 'comment_like', 'follow', 'like_reel', 'reel_like']);
 const DM_NOTIFICATION_TYPES = new Set(['message', 'message_request_accepted', 'story_like', 'story_reply']);
-const ALLOWED_NOTIFICATION_TYPES = new Set([...NOTIFICATION_WHITELIST, ...DM_NOTIFICATION_TYPES]);
+const ALLOWED_NOTIFICATION_TYPES = new Set([...NOTIFICATION_WHITELIST, ...DM_NOTIFICATION_TYPES, 'moderation_removed']);
 
 function isAllowedNotificationType(type) {
   return ALLOWED_NOTIFICATION_TYPES.has(String(type ?? '').toLowerCase());
@@ -2011,7 +2013,9 @@ async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
     ]);
     const handle = actor?.username ? '@' + actor.username : 'Someone';
     const body =
-      type === 'story_reply'
+      type === 'moderation_removed'
+        ? 'Your content was removed. Open Activity to see why.'
+        : type === 'story_reply'
         ? handle + ' replied to your story'
         : type === 'story_like'
           ? handle + ' liked your story'
@@ -4090,7 +4094,7 @@ async function createPost(request, env) {
   return json(payload, 201);
 }
 
-async function permanentlyDeletePostMedia(env, post) {
+async function permanentlyDeletePostMedia(env, post, notice = null) {
   // Mark first: the media route immediately stops serving this post, including
   // while an R2 retry is pending. Keep the tombstone until every object is gone.
   await run(env, 'UPDATE posts SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?', now(), post.id);
@@ -4103,39 +4107,63 @@ async function permanentlyDeletePostMedia(env, post) {
     env,
     'SELECT image_key, poster_key, thumb_key, preview_key FROM post_media WHERE post_id = ?',
     post.id
-  ).catch(() => []);
+  );
   // AI character posts keep their own media keys and carousel list here.
   const aiPost = await one(
     env,
-    'SELECT media_key, media_keys, poster_key FROM ai_character_posts WHERE id = ?',
+    'SELECT media_key, media_keys, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys FROM ai_character_posts WHERE id = ?',
     post.id
-  ).catch(() => null);
-  const aiKeys = [];
-  if (aiPost?.media_key) aiKeys.push(aiPost.media_key);
-  if (aiPost?.poster_key) aiKeys.push(aiPost.poster_key);
-  try {
-    const list = JSON.parse(aiPost?.media_keys || '[]');
-    if (Array.isArray(list)) aiKeys.push(...list.filter((key) => typeof key === 'string' && key));
-  } catch { /* Older AI posts use one media_key only. */ }
+  );
+  const aiKeys = [aiPost?.media_key, aiPost?.poster_key, aiPost?.thumb_key, aiPost?.preview_key, aiPost?.low_key];
+  for (const field of ['media_keys', 'thumb_keys', 'preview_keys']) {
+    try {
+      const list = JSON.parse(aiPost?.[field] || '[]');
+      if (Array.isArray(list)) aiKeys.push(...list);
+    } catch { /* Older AI posts use single media keys only. */ }
+  }
   const owned = [
     post.image_key,
     post.poster_key,
     post.thumb_key,
     post.preview_key,
+    post.low_key,
     post.original_key,
     ...aiKeys,
     ...slides.flatMap((slide) => [slide.image_key, slide.poster_key, slide.thumb_key, slide.preview_key]),
   ].filter((key) => typeof key === 'string' && key.length > 0);
   const keys = [...new Set(owned)].filter(Boolean);
   if (keys.length) {
-    const placeholders = keys.map(() => '?').join(',');
     const shared = await all(
       env,
-      `SELECT image_key FROM posts WHERE id <> ? AND deleted_at IS NULL AND image_key IN (${placeholders})`,
+      `SELECT value AS media_key FROM json_each(?) AS candidate WHERE
+        EXISTS (SELECT 1 FROM posts p WHERE p.id <> ? AND p.deleted_at IS NULL AND candidate.value IN
+          (p.image_key, p.poster_key, p.thumb_key, p.preview_key, p.low_key, p.original_key))
+        OR EXISTS (SELECT 1 FROM post_media m JOIN posts p ON p.id = m.post_id
+          WHERE p.id <> ? AND p.deleted_at IS NULL AND candidate.value IN
+          (m.image_key, m.poster_key, m.thumb_key, m.preview_key))
+        OR EXISTS (SELECT 1 FROM ai_character_posts a WHERE a.id <> ? AND (
+          candidate.value IN (a.media_key, a.poster_key, a.thumb_key, a.preview_key, a.low_key)
+          OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.media_keys) THEN a.media_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+          OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.thumb_keys) THEN a.thumb_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+          OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.preview_keys) THEN a.preview_keys ELSE '[]' END) j WHERE j.value = candidate.value)))
+        OR EXISTS (SELECT 1 FROM ai_character_scheduled_posts a WHERE
+          candidate.value IN (a.media_key, a.poster_key, a.thumb_key, a.preview_key, a.low_key)
+          OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.media_keys) THEN a.media_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+          OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.thumb_keys) THEN a.thumb_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+          OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.preview_keys) THEN a.preview_keys ELSE '[]' END) j WHERE j.value = candidate.value))
+        OR EXISTS (SELECT 1 FROM stories s WHERE candidate.value IN (s.media_key, s.poster_key))
+        OR EXISTS (SELECT 1 FROM story_archive s WHERE s.media_key = candidate.value)
+        OR EXISTS (SELECT 1 FROM story_highlights h WHERE h.cover_key = candidate.value)
+        OR EXISTS (SELECT 1 FROM messages m WHERE candidate.value IN (m.media_key, m.story_thumb_key))
+        OR EXISTS (SELECT 1 FROM users u WHERE u.avatar_key = candidate.value)
+        OR EXISTS (SELECT 1 FROM ai_characters c WHERE c.avatar_key = candidate.value)
+        OR EXISTS (SELECT 1 FROM ads a WHERE candidate.value IN (a.media_key, a.advertiser_avatar_key))`,
+      JSON.stringify(keys),
       post.id,
-      ...keys
-    ).catch(() => []);
-    const sharedKeys = new Set(shared.map((row) => row.image_key));
+      post.id,
+      post.id
+    );
+    const sharedKeys = new Set(shared.map((row) => row.media_key));
     for (const key of sharedKeys) {
       const index = keys.indexOf(key);
       if (index >= 0) keys.splice(index, 1);
@@ -4156,7 +4184,30 @@ async function permanentlyDeletePostMedia(env, post) {
   await run(env, 'DELETE FROM post_media WHERE post_id = ?', post.id);
   await run(env, 'DELETE FROM ai_character_replies WHERE post_id = ?', post.id).catch(() => {});
   await run(env, 'DELETE FROM ai_character_posts WHERE id = ?', post.id).catch(() => {});
-  await run(env, 'DELETE FROM posts WHERE id = ?', post.id);
+  if (notice) {
+    // The notice and audit entry must survive the deleted post and commit with
+    // its removal. A failed batch leaves the tombstone available for retry.
+    const results = await env.DB.batch([
+      env.DB.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,moderation_reason,moderation_content_type,created_at)
+        SELECT ?,p.user_id,?,'moderation_removed',NULL,?,?,? FROM posts p WHERE p.id=? AND p.user_id=?`)
+        .bind(notice.id, notice.actorId, notice.reason, notice.contentType, now(), post.id, post.user_id),
+      env.DB.prepare(`INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at)
+        SELECT ?,?,p.user_id,?,?,? FROM posts p WHERE p.id=? AND p.user_id=?`)
+        .bind(crypto.randomUUID(), notice.actorId, notice.contentType + '_deleted', 'Removed ' + notice.contentType + ' ' + post.id + ': ' + notice.reason, now(), post.id, post.user_id),
+      env.DB.prepare('DELETE FROM posts WHERE id = ? AND user_id = ?').bind(post.id, post.user_id),
+    ]);
+    if (Number(results[0]?.meta?.changes ?? 0) !== 1) throw new HttpError(404, 'not_found', 'This post was already removed.');
+  } else {
+    await run(env, 'DELETE FROM posts WHERE id = ?', post.id);
+  }
+}
+
+async function moderationRemovalNotice(request, staff, user, contentType) {
+  if (!staff) return null;
+  const body = await request.json().catch(() => ({}));
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (!reason || reason.length > 500) throw new HttpError(400, 'invalid_reason', 'Enter a reason of up to 500 characters.');
+  return { id: crypto.randomUUID(), actorId: user.id, reason, contentType };
 }
 
 async function deletePost(request, env, params) {
@@ -4164,7 +4215,7 @@ async function deletePost(request, env, params) {
   // Include tombstones so a previous R2 failure can be safely retried.
   const post = await one(
     env,
-    'SELECT id, user_id, image_key, poster_key, thumb_key, preview_key, original_key FROM posts WHERE id = ?',
+    'SELECT id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, original_key FROM posts WHERE id = ?',
     params.id
   );
   if (!post) throw new HttpError(404, 'not_found', 'No such post');
@@ -4173,27 +4224,18 @@ async function deletePost(request, env, params) {
   const ownsPost = post.user_id === user.id;
   const staff = ownsPost ? false : await isStaffAccount(env, user.email);
   if (!ownsPost && !staff) throw new HttpError(403, 'forbidden', 'That post is not yours');
+  const notice = await moderationRemovalNotice(request, staff, user, 'post');
   try {
-    await permanentlyDeletePostMedia(env, post);
+    await permanentlyDeletePostMedia(env, post, notice);
   } catch (cause) {
+    if (cause instanceof HttpError) throw cause;
     console.error('Permanent post media deletion failed; tombstone retained for retry', {
       postId: post.id,
       error: String(cause?.message ?? cause),
     });
-    throw new HttpError(503, 'media_delete_failed', 'The post is hidden, but its media cleanup is pending. Please retry deletion.');
+    throw new HttpError(503, 'media_delete_failed', 'The post is hidden, but removal is incomplete. Please retry deletion.');
   }
-  if (staff) {
-    await run(
-      env,
-      'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
-      crypto.randomUUID(),
-      user.id,
-      post.user_id,
-      'post_deleted',
-      'Removed post ' + post.id,
-      now()
-    ).catch(() => {});
-  }
+  if (notice) inBackground(request, sendPush(env, post.user_id, user.id, 'moderation_removed', null, { notificationId: notice.id }));
   return json({ deleted: true, permanent: true, media_deleted: true, id: params.id });
 }
 
@@ -5613,10 +5655,11 @@ async function notifications(request, env) {
   const rows = await all(
     env,
     `SELECT n.*, u.username AS actor_username, u.avatar_key AS actor_avatar, NULL AS post_thumbnail
-       FROM notifications n JOIN users u ON u.id = n.actor_id LEFT JOIN posts p ON p.id=n.post_id
+       FROM notifications n LEFT JOIN users u ON u.id = n.actor_id LEFT JOIN posts p ON p.id=n.post_id
       WHERE n.user_id = ? AND lower(n.type) IN
         ('like','like_reel','reel_like','comment','comment_reply','comment_like','follow',
-         'message','message_request_accepted','story_like','story_reply')
+         'message','message_request_accepted','story_like','story_reply','moderation_removed')
+        AND (u.id IS NOT NULL OR n.type = 'moderation_removed')
       ORDER BY n.created_at DESC LIMIT 50`,
     user.id
   );
@@ -5636,6 +5679,8 @@ async function notifications(request, env) {
       comment_id: row.comment_id ?? null,
       story_id: story?.id ?? null,
       thread_id: row.thread_id ?? null,
+      moderation_reason: row.type === 'moderation_removed' ? row.moderation_reason : null,
+      moderation_content_type: row.type === 'moderation_removed' ? row.moderation_content_type : null,
       post_thumbnail: mediaUrl(request, story ? (story.poster_key || (story.media_type === 'IMAGE' ? story.media_key : null)) : row.post_thumbnail),
       created_at: row.created_at,
       read_at: row.read_at,
@@ -10374,20 +10419,25 @@ async function deleteReel(request, env, params) {
   const user = await requireUser(request, env);
   const row = await one(
     env,
-    "SELECT id, user_id, image_key, poster_key FROM posts WHERE id = ? AND user_id = ? AND media_type = 'video'",
-    params.id,
-    user.id
+    "SELECT id, user_id, image_key, poster_key, thumb_key, preview_key, low_key, original_key FROM posts WHERE id = ? AND media_type = 'video'",
+    params.id
   );
   if (!row) throw new HttpError(404, 'reel_not_found', 'No such reel on your account');
+  const ownsReel = row.user_id === user.id;
+  const staff = ownsReel ? false : await isStaffAccount(env, user.email);
+  if (!ownsReel && !staff) throw new HttpError(404, 'reel_not_found', 'No such reel on your account');
+  const notice = await moderationRemovalNotice(request, staff, user, 'reel');
   try {
-    await permanentlyDeletePostMedia(env, row);
+    await permanentlyDeletePostMedia(env, row, notice);
   } catch (cause) {
+    if (cause instanceof HttpError) throw cause;
     console.error('Permanent reel media deletion failed; tombstone retained for retry', {
       postId: row.id,
       error: String(cause?.message ?? cause),
     });
-    throw new HttpError(503, 'media_delete_failed', 'The reel is hidden, but its media cleanup is pending. Please retry deletion.');
+    throw new HttpError(503, 'media_delete_failed', 'The reel is hidden, but removal is incomplete. Please retry deletion.');
   }
+  if (notice) inBackground(request, sendPush(env, row.user_id, user.id, 'moderation_removed', null, { notificationId: notice.id }));
   return json({ deleted: true, permanent: true, media_deleted: true, id: params.id });
 }
 

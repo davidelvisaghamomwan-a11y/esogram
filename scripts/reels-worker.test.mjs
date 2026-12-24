@@ -2,9 +2,10 @@ import { ensurePostAudio } from '../worker/src/post-audio.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { RANKING_TABLES } from '../worker/src/ranking.js';
 
 let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8').replace(/^import .*?;\n/gm, '');
-source = `import { hasReusableEdits, parseReusableEditorTemplate } from ${JSON.stringify(new URL('../lib/media/reusableEditorTemplate.js', import.meta.url).href)};\nconst AI_CHARACTER_SCHEMA = [];\n` + source;
+source = `import { hasReusableEdits, parseReusableEditorTemplate } from ${JSON.stringify(new URL('../lib/media/reusableEditorTemplate.js', import.meta.url).href)};\nimport { getRankingProfile, rankReels } from ${JSON.stringify(new URL('../worker/src/ranking.js', import.meta.url).href)};\nconst AI_CHARACTER_SCHEMA = [];\n` + source;
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
@@ -12,6 +13,7 @@ source = source.slice(0, start) + `async function currentUser(request) { const i
 const { listReels, serveMedia, tagPermission, mapPosts, getPostAudio, streamOriginalAudio } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const db = new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
+for (const statement of RANKING_TABLES) db.exec(statement);
 db.exec(`
   ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0;
   ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0;
@@ -20,6 +22,8 @@ db.exec(`
   ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1;
   ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE posts ADD COLUMN editor_data TEXT;
+  CREATE TABLE IF NOT EXISTS user_mutes (muter_id TEXT, muted_id TEXT, mute_posts INTEGER);
+  CREATE TABLE IF NOT EXISTS user_blocks (blocker_id TEXT, blocked_id TEXT, created_at TEXT, PRIMARY KEY (blocker_id, blocked_id));
   INSERT INTO users (id, username, email, is_private, created_at) VALUES
     ('public', 'public', 'public@example.test', 0, '2026-01-01'),
     ('private', 'private', 'private@example.test', 1, '2026-01-01'),
@@ -33,7 +37,15 @@ db.exec(`
     ('blocked', 'public', 'post/public/blocked.mp4', 'video', '2026-01-01', NULL, 'blocked');
   UPDATE posts SET allow_reuse = 1 WHERE id = 'video';
 `);
-const env = { DB: { prepare(sql) { return { bind(...args) { return { all: async () => ({ results: db.prepare(sql).all(...args) }), first: async () => db.prepare(sql).get(...args) ?? null }; } }; } } };
+const env = { DB: { prepare(sql) {
+  let args = [];
+  return {
+    bind(...values) { args = values; return this; },
+    run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+    all: async () => ({ results: db.prepare(sql).all(...args) }),
+    first: async () => db.prepare(sql).get(...args) ?? null,
+  };
+} } };
 async function list(viewer) {
   const headers = viewer ? { 'x-test-user': viewer } : {};
   return (await listReels(new Request('https://local.test/api/reels?page=1&limit=5', { headers }), env)).json();
@@ -41,8 +53,9 @@ async function list(viewer) {
 const publicPage = await list();
 assert.deepEqual(publicPage.reels.map((r) => r.id), ['video']);
 assert.equal(publicPage.reels[0].video_url, 'https://local.test/media/post/public/video.mp4');
-assert.deepEqual((await list('private')).reels.map((r) => r.id), ['video', 'private-video']);
-assert.deepEqual((await list('follower')).reels.map((r) => r.id), ['video', 'private-video']);
+// Authenticated feeds are ranked; verify visibility independently of score order.
+assert.deepEqual((await list('private')).reels.map((r) => r.id).sort(), ['private-video', 'video']);
+assert.deepEqual((await list('follower')).reels.map((r) => r.id).sort(), ['private-video', 'video']);
 db.exec(`
   INSERT INTO follows (follower_id, following_id, created_at) VALUES ('follower', 'public', '2026-01-01'), ('public', 'follower', '2026-01-01');
   INSERT INTO user_settings (user_id, key, value, updated_at) VALUES ('public', 'closeFriends', '["follower"]', '2026-01-01');
@@ -51,8 +64,8 @@ db.exec(`
     ('close-video', 'public', 'post/public/close.mp4', 'video', '2026-01-06', 'approved', 'CLOSE_FRIENDS');
 `);
 assert.deepEqual((await list()).reels.map((r) => r.id), ['video'], 'restricted audiences stay hidden from guests');
-assert.deepEqual((await list('follower')).reels.map((r) => r.id), ['followers-video', 'close-video', 'video', 'private-video']);
-assert.deepEqual((await list('public')).reels.map((r) => r.id), ['followers-video', 'close-video', 'video']);
+assert.deepEqual((await list('follower')).reels.map((r) => r.id).sort(), ['close-video', 'followers-video', 'private-video', 'video']);
+assert.deepEqual((await list('public')).reels.map((r) => r.id).sort(), ['close-video', 'followers-video', 'video']);
 console.log('Reels server visibility and video URL checks passed');
 
 // Additional carousel media must stream through the same permissions as the parent.

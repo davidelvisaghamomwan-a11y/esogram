@@ -9,7 +9,7 @@ const keyboardHook = readFileSync('lib/hooks/useKeyboardHeight.ts', 'utf8');
 const storyTextComposer = readFileSync('components/story/StoryTextComposer.tsx', 'utf8');
 const reelText = readFileSync('src/screens/ReelText.tsx', 'utf8');
 const customSlider = readFileSync('components/create/editor/CustomSlider.tsx', 'utf8');
-const { computeTextEditorLayout, fitMediaFrame, placeMediaFrame, textSliderLayout, TEXT_EDITOR_ROWS_HEIGHT, TEXT_EDITOR_TOOLBAR_HEIGHT } = await import('../src/screens/TikTokStyleEditor/textEditorLayout.ts');
+const { computeTextEditorLayout, fitMediaFrame, placeMediaFrame, stableTextEditorWindow, textSliderLayout, TEXT_EDITOR_ROWS_HEIGHT, TEXT_EDITOR_TOOLBAR_HEIGHT } = await import('../src/screens/TikTokStyleEditor/textEditorLayout.ts');
 
 test('text editor overlay is transparent with only a light TikTok dim and the photo stays visible', () => {
   assert.match(textEditor, /root: \{ \.\.\.StyleSheet\.absoluteFillObject, zIndex: 20, backgroundColor: 'transparent' \}/, 'overlay root is transparent');
@@ -225,7 +225,16 @@ test('tapping the photo or dismissing the keyboard clears the editing backdrop a
   assert.match(textEditor, /const hideSheet = \(\) => \{[\s\S]*?onSheetVisibilityChange\(false\)/, 'dismissal restores the canvas');
   assert.match(textEditor, /const showSheet = \(\) => \{[\s\S]*?onSheetVisibilityChange\(true\)/, 'refocusing text restores the editing canvas');
   assert.match(textEditor, /\{sheetVisible \? <View pointerEvents="none" style=\{styles\.dim\} \/> : null\}/, 'the dim layer disappears with the controls');
-  assert.match(editor, /onSheetVisibilityChange=\{setTextSheetVisible\}/, 'canvas follows the control visibility');
+  assert.match(editor, /onSheetVisibilityChange=\{\(visible\) => \{ animateCanvasLayout\(\); setTextSheetVisible\(visible\); \}\}/, 'canvas animates with the control visibility');
+});
+
+test('keyboard hide and resize events keep the full preview until editing ends', () => {
+  const original = { width: 360, height: 800 };
+  const resized = { width: 360, height: 470 };
+  assert.deepEqual(stableTextEditorWindow(original, resized, true, false), original, 'a resize before the keyboard event cannot shrink the saved frame');
+  assert.deepEqual(stableTextEditorWindow(original, resized, true, true), original);
+  assert.deepEqual(stableTextEditorWindow(original, resized, true, false), original, 'back or photo tap keeps the original frame before Done');
+  assert.deepEqual(stableTextEditorWindow(original, { width: 800, height: 360 }, false, false), { width: 800, height: 360 }, 'window changes apply after editing');
 });
 
 test('other media text editors also lift above the keyboard', () => {

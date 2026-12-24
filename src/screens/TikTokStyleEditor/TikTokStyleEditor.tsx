@@ -141,7 +141,7 @@ import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
 import { TextEditor, type TextEditorPanel } from './TextEditor';
 import { EDITOR_TEXT_FONT_ASSETS } from './textEditorConfig';
-import { fitMediaFrame, placeMediaFrame } from './textEditorLayout';
+import { fitMediaFrame, placeMediaFrame, stableTextEditorWindow } from './textEditorLayout';
 
 type PhotoSize = PhotoRatio;
 
@@ -810,7 +810,6 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   // Keep the window size from before the keyboard opens. The text-edit photo
   // canvas is laid out with this locked height, so Gboard never resizes it.
   const lockedWindow = useRef({ width: screenWidth, height: screenHeight });
-  if (keyboardHeight === 0) lockedWindow.current = { width: screenWidth, height: screenHeight };
   const clips = useEditorStore((state) => state.clips);
   const createType = useEditorStore((state) => state.createType);
   const currentClip = useEditorStore((state) => state.currentClip);
@@ -1172,6 +1171,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const [editorFontsReady, editorFontError] = useFonts(EDITOR_TEXT_FONT_ASSETS);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const textEditing = editingTextId !== null;
+  lockedWindow.current = stableTextEditorWindow(lockedWindow.current, { width: screenWidth, height: screenHeight }, textEditing, keyboardHeight > 0);
   const [textSheetVisible, setTextSheetVisible] = useState(true);
   const [textPanel, setTextPanel] = useState<TextEditorPanel>('font');
   const lastTextColor = useRef('#FFFFFF');
@@ -1519,8 +1519,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   // Photo canvas: the whole photo by default, or the chosen shape (1:1, 4:5 or 9:16).
   // During text editing the picture keeps its exact editor size and position: the
   // keyboard, toolbar and font row sit over it and never resize or move it.
-  const textScreenWidth = keyboardHeight > 0 ? lockedWindow.current.width : screenWidth;
-  const textScreenHeight = keyboardHeight > 0 ? lockedWindow.current.height : screenHeight;
+  const textScreenWidth = textEditing ? lockedWindow.current.width : screenWidth;
+  const textScreenHeight = textEditing ? lockedWindow.current.height : screenHeight;
   const textMediaReserve = storyFooterHeight || 150;
   const textMediaTop = 56 + insetTop;
   const textPhotoBoxHeight = Math.max(1, textScreenHeight - textMediaReserve);
@@ -6499,7 +6499,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           }}
           onDone={closeTextStyles}
           onCancel={cancelTextEdit}
-          onSheetVisibilityChange={setTextSheetVisible}
+          onSheetVisibilityChange={(visible) => { animateCanvasLayout(); setTextSheetVisible(visible); }}
           onDelete={() => deleteTextWhileEditing(selectedText.id)}
         />
       ) : null}

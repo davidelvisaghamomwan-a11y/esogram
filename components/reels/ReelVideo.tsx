@@ -17,7 +17,7 @@ import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoPlayer, type VideoSource } from 'expo-video';
 import { Image as ExpoImage } from 'expo-image';
 import { useNetInfo } from '@react-native-community/netinfo';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Animated, AppState, Platform, Pressable as RNPressable, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Ionicons } from '@expo/vector-icons';
@@ -34,7 +34,7 @@ import {
   nextReelAudioSource,
   reelQualityUrl,
 } from '@/lib/media/reelPlayback';
-import { reelRecoverySource } from '@/lib/media/reelPlayerSources';
+import { markReelSourceFailed, reelRecoverySource } from '@/lib/media/reelPlayerSources';
 
 type Props = {
   reel: Reel;
@@ -122,7 +122,6 @@ export function ReelVideo(props: Props) {
 function ReelVideoPlayer({
   reel,
   active,
-  prepare = true,
   muted,
   ducked = false,
   rate = 1,
@@ -142,10 +141,6 @@ function ReelVideoPlayer({
   const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
   const netInfo = useNetInfo();
   const offline = netInfo.isConnected === false || netInfo.isInternetReachable === false;
-  const source = useMemo(() => {
-    if (!allowed || !prepare || !appActive) return null;
-    return reelRecoverySource(reel);
-  }, [allowed, appActive, prepare, reel]);
   const [shownFirstFrame, setShownFirstFrame] = useState(false);
   const [posterVisible, setPosterVisible] = useState(false);
   useEffect(() => {
@@ -245,8 +240,17 @@ function ReelVideoPlayer({
     // Ownership and play state are checked at the point each async action executes.
   }, [appActive, highUrl, player, playingActive, reel.id, reel.lowVideo, shownFirstFrame]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A brief ready event can precede another decoder error. Wait for stable
+  // playback before allowing another automatic retry, so failures stay bounded.
   useEffect(() => {
-    if (status === 'readyToPlay') autoRetryUrl.current = null;
+    if (!playingActive || !appActive || !isPlaying || status !== 'readyToPlay') return;
+    const timer = setTimeout(() => {
+      if (activeRef.current && isActiveReelPlayer(reel.id, player) && player.playing && player.status === 'readyToPlay') autoRetryUrl.current = null;
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [appActive, isPlaying, player, playingActive, reel.id, status]);
+
+  useEffect(() => {
     if (status !== 'error' || !canPlay() || autoRetryUrl.current === reel.id) return;
     autoRetryUrl.current = reel.id;
     void retry();
@@ -414,11 +418,13 @@ function ReelVideoPlayer({
     if (reel.video == null || epoch === undefined || !canPlay()) return;
     const generation = getActiveReelGeneration();
     try {
-      const lowUrl = reelQualityUrl(reel, 'low');
-      let next = reelRecoverySource(reel) ?? source;
-      if (Platform.OS !== 'web' && typeof lowUrl === 'string' && isWorkerVideo(lowUrl, API_BASE_URL)) {
+      const failedUri = getReelPlayerSourceUri(reel.id);
+      markReelSourceFailed(failedUri);
+      let next = reelRecoverySource(reel, failedUri);
+      const uri = typeof next === 'string' ? next : typeof next === 'object' && next ? next.uri : undefined;
+      if (Platform.OS !== 'web' && typeof uri === 'string' && isWorkerVideo(uri, API_BASE_URL)) {
         const token = await loadSession(true);
-        next = { uri: lowUrl, headers: token ? { Authorization: `Bearer ${token}` } : getMediaAuthHeaders(), useCaching: true } as VideoSource;
+        next = { uri, headers: token ? { Authorization: `Bearer ${token}` } : getMediaAuthHeaders(), useCaching: false } as VideoSource;
       }
       if (!next) return;
       await replaceActiveReelSource(reel.id, player, epoch, next, () => canPlay() && getActiveReelGeneration() === generation);

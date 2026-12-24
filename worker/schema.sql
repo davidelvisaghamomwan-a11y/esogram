@@ -322,6 +322,8 @@ CREATE TABLE IF NOT EXISTS notifications (
   comment_id TEXT,
   story_id TEXT,
   thread_id TEXT,
+  moderation_reason TEXT,
+  moderation_content_type TEXT,
   created_at TEXT NOT NULL,
   read_at TEXT
 );

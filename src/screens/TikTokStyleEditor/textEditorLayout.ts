@@ -3,6 +3,16 @@ export const TEXT_EDITOR_ROW_HEIGHT = 58;
 /** Font row plus colour row stay visible above the keyboard while typing. */
 export const TEXT_EDITOR_ROWS_HEIGHT = TEXT_EDITOR_ROW_HEIGHT * 2;
 
+/** Keep the pre-keyboard window until text editing ends, including hide events. */
+export function stableTextEditorWindow(
+  previous: { width: number; height: number },
+  current: { width: number; height: number },
+  editing: boolean,
+  keyboardVisible: boolean,
+): { width: number; height: number } {
+  return editing || keyboardVisible ? previous : current;
+}
+
 export type TextEditorLayout = {
   visibleHeight: number;
   top: number;

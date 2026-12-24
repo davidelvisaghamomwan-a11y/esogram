@@ -9,7 +9,7 @@
  *   POST   /api/reels/:id/save              { saved: boolean }
  *   GET    /api/reels/:id/comments          -> comment rows
  *   POST   /api/reels/:id/comments          { body }
- *   DELETE /api/reels/:id                   own reel only
+ *   DELETE /api/reels/:id                   owner or platform staff
  *
  * The Worker serves reels from the `posts` table (every row with
  * `media_type = 'video'`). When a route answers 404/405 the write is treated as
@@ -649,6 +649,6 @@ export async function sendReelReport(reelId: string, reason: string) {
   });
 }
 
-export async function deleteReelRemote(reelId: string) {
-  return write(`/api/reels/${encodeURIComponent(reelId)}`, { method: 'DELETE' });
+export async function deleteReelRemote(reelId: string, reason?: string) {
+  return write(`/api/reels/${encodeURIComponent(reelId)}`, { method: 'DELETE', ...(reason ? { body: JSON.stringify({ reason }) } : {}) });
 }

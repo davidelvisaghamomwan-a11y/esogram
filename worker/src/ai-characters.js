@@ -514,6 +514,7 @@ async function galleryDlProfilePage(env, username, HttpError = InstagramImportEr
   }
 }
 async function apifyProfilePage(env, username, deadline) {
+  if (!String(env.APIFY_TOKEN ?? '').trim()) throw new Error('Apify is not configured.');
   const items = await apifyPosts(env, username, deadline ? INITIAL_LIMIT : 100, deadline);
   if (!Array.isArray(items) || !items.length) throw new Error('Apify returned no profile media.');
   const first = items[0] ?? {};
@@ -530,6 +531,26 @@ async function apifyProfilePage(env, username, deadline) {
   };
   return { profile, posts: items, next: '', mediaItems: items, provider: 'apify' };
 }
+
+// Only expose known, actionable provider failures. Provider response bodies and
+// network errors can contain internal details that do not belong in the UI.
+function instagramProviderIssue(provider, error) {
+  const detail = String(error?.message ?? error);
+  if (provider === 'SerpApi') {
+    if (/quota|credit|out of searches|run out of/i.test(detail)) return 'SerpApi: search quota exhausted';
+    if (/not configured/i.test(detail)) return 'SerpApi: not configured';
+    return 'SerpApi: unavailable';
+  }
+  if (provider === 'Apify') {
+    if (/returned 402\b/i.test(detail)) return 'Apify: billing or usage limit';
+    if (/not configured/i.test(detail)) return 'Apify: not configured';
+    if (/no profile media|no posts/i.test(detail)) return 'Apify: no profile media returned';
+    return 'Apify: unavailable';
+  }
+  if (/not configured|returned (401|403)\b/i.test(detail)) return 'Gallery service: check configuration';
+  return 'Gallery service: unavailable';
+}
+
 async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError, deadline) {
   const requestSerpApi = async () => {
     if (!env.SERPAPI_API_KEY) throw new Error('SerpApi is not configured.');
@@ -563,25 +584,25 @@ async function serpApiPage(env, username, pageToken, HttpError = InstagramImport
     serpFailure = new Error('SerpApi API key is not configured.');
   }
 
-  const failures = [`SerpApi: ${String(serpFailure?.message ?? serpFailure).slice(0, 180)}`];
+  const failures = [instagramProviderIssue('SerpApi', serpFailure)];
   try { return await apifyProfilePage(env, username, deadline); }
-  catch (error) { failures.push(`Apify: ${String(error?.message ?? error).slice(0, 180)}`); }
+  catch (error) { failures.push(instagramProviderIssue('Apify', error)); }
   try { return await galleryDlProfilePage(env, username, HttpError, deadline); }
   catch (error) {
     if (error instanceof HttpError && error.status === 403) throw error;
-    failures.push(`gallery-dl/Instaloader: ${String(error?.message ?? error).slice(0, 180)}`);
+    failures.push(instagramProviderIssue('Gallery', error));
   }
 
   // One bounded SerpApi retry after the alternate providers have been tried.
   // Never loop indefinitely; a later scheduled sync starts a fresh rotation.
   if (env.SERPAPI_API_KEY && !deadline?.aborted) {
     try { return { ...(await requestSerpApi()), retryAfterFallback: true }; }
-    catch (error) { failures.push(`SerpApi retry: ${String(error?.message ?? error).slice(0, 180)}`); }
+    catch { /* The original SerpApi failure already appears in the summary. */ }
   }
   if (deadline?.aborted) {
     throw new HttpError(504, 'instagram_search_timeout', 'Instagram did not respond in time. Try importing this profile again.');
   }
-  throw new HttpError(502, 'instagram_search_failed', failures.join(' | ').slice(0, 700));
+  throw new HttpError(502, 'instagram_search_failed', `Could not import this Instagram profile. ${failures.join('. ')}. Check provider accounts and the gallery service, then try again.`);
 }
 async function apifyPosts(env, username, resultsLimit = 200, deadline) {
   const token = String(env.APIFY_TOKEN ?? '').trim();

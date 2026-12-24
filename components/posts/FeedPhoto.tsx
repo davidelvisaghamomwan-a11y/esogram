@@ -8,7 +8,7 @@
  * - A grey shimmer sits behind the photo until the first frame is ready, then
  *   the photo fades in (`transition`).
  * - A failed file retries itself twice with a short delay, then shows a grey
- *   placeholder and Retry. Retry remounts the image, which asks the cache again.
+ *   placeholder and Retry. Each retry bypasses the image cache.
  * - A new source clears the old error, so a refreshed feed can recover.
  * - COVER fit, so a 1:1 or 4:5 box is never letterboxed.
  */
@@ -120,7 +120,7 @@ export function FeedPhoto({
         placeholderContentFit="cover"
         style={StyleSheet.absoluteFill}
         contentFit="cover"
-        cachePolicy="memory-disk"
+        cachePolicy={attempt === 0 ? 'memory-disk' : 'none'}
         transition={200}
         accessible
         accessibilityLabel={altText || accessibilityLabel || 'Photo'}

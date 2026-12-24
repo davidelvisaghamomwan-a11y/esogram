@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 type Props = {
   visible: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   title?: string;
   subtitle?: string;
   children: ReactNode;
@@ -26,10 +27,10 @@ type Props = {
   scroll?: boolean;
 };
 
-export function ReelSheet({ visible, onClose, title, subtitle, children, scroll = true }: Props) {
+export function ReelSheet({ visible, onClose, onDismiss, title, subtitle, children, scroll = true }: Props) {
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} onDismiss={onDismiss}>
       <View style={styles.root}>
         <Pressable
           style={styles.backdrop}

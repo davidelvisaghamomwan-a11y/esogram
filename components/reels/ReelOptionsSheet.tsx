@@ -16,7 +16,9 @@ type Props = {
   saved: boolean;
   following: boolean;
   isOwn: boolean;
+  canModerate: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   onSave: () => void;
   onNotInterested: () => void;
   onInterested?: () => void;
@@ -46,7 +48,9 @@ export function ReelOptionsSheet({
   saved,
   following,
   isOwn,
+  canModerate,
   onClose,
+  onDismiss,
   onSave,
   onNotInterested,
   onInterested,
@@ -72,6 +76,7 @@ export function ReelOptionsSheet({
     <ReelSheet
       visible={visible}
       onClose={onClose}
+      onDismiss={onDismiss}
       title={`@${reel.username}`}
       subtitle={reelTimeAgo(reel.createdAt)}>
 
@@ -153,6 +158,14 @@ export function ReelOptionsSheet({
             label="Report"
             onPress={onReport}
           />
+          {canModerate ? (
+            <ReelSheetRow
+              icon={<Ionicons name="trash-outline" size={21} color="#FF3040" />}
+              label="Delete reel as moderator"
+              destructive
+              onPress={onDelete}
+            />
+          ) : null}
           <ReelSheetRow
             icon={<Ionicons name="link-outline" size={21} color="#FFFFFF" />}
             label="Copy link"

@@ -17,6 +17,7 @@ export type NotificationKind =
   | 'comment'
   | 'comment_reply'
   | 'comment_like'
+  | 'moderation_removed'
   | 'follow'
   | 'follow_request'
   | 'follow_accepted'
@@ -178,6 +179,8 @@ export type NotificationRow = {
   comment_id?: string | null;
   story_id?: string | null;
   thread_id?: string | null;
+  moderation_reason?: string | null;
+  moderation_content_type?: string | null;
   post_thumbnail?: string | null;
   created_at: string;
   read_at?: string | null;
@@ -191,6 +194,7 @@ const SERVER_KIND: Record<string, NotificationKind> = {
   comment: 'comment',
   comment_reply: 'comment_reply',
   comment_like: 'comment_like',
+  moderation_removed: 'moderation_removed',
   follow: 'follow',
   story_like: 'story_like',
   story_reply: 'story_reply',
@@ -206,6 +210,7 @@ export const ALLOWED_NOTIFICATION_KINDS: NotificationKind[] = [
   'comment',
   'comment_reply',
   'comment_like',
+  'moderation_removed',
   'follow',
   'dm',
   'story_like',
@@ -222,6 +227,7 @@ const SERVER_TEXT: Partial<Record<NotificationKind, string>> = {
   comment: 'commented on your post',
   comment_reply: 'replied to your comment',
   comment_like: 'liked your comment',
+  moderation_removed: 'Your post was removed',
   follow: 'started following you',
   story_like: 'liked your story',
   story_reply: 'replied to your story',
@@ -236,16 +242,17 @@ export function notificationFromRow(row: NotificationRow): AppNotification | nul
   return {
     id: String(row.id),
     kind,
-    actor: row.actor?.username || undefined,
-    actorAvatar: row.actor?.avatar_url ?? undefined,
-    text: SERVER_TEXT[kind] ?? 'sent you an update',
+    actor: kind === 'moderation_removed' ? undefined : row.actor?.username || undefined,
+    actorAvatar: kind === 'moderation_removed' ? undefined : row.actor?.avatar_url ?? undefined,
+    text: kind === 'moderation_removed' && row.moderation_content_type === 'reel' ? 'Your reel was removed' : SERVER_TEXT[kind] ?? 'sent you an update',
+    detail: kind === 'moderation_removed' ? row.moderation_reason ?? undefined : undefined,
     at: row.created_at,
     read: Boolean(row.read_at),
     postId: row.post_id ?? undefined,
     commentId: row.comment_id ?? undefined,
     storyId: row.story_id ?? undefined,
     threadId: row.thread_id ?? undefined,
-    thumbnail: row.actor?.avatar_url ?? undefined,
+    thumbnail: kind === 'moderation_removed' ? undefined : row.actor?.avatar_url ?? undefined,
   };
 }
 

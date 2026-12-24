@@ -69,11 +69,13 @@ export function ScreenHeader({
 export function Sheet({
   visible,
   onClose,
+  onDismiss,
   title,
   children,
 }: {
   visible: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   title?: string;
   children: ReactNode;
 }) {
@@ -97,7 +99,7 @@ export function Sheet({
   }, []);
   const bottomPadding = keyboardHeight > 0 ? keyboardHeight + 12 : insets.bottom + 12;
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} onDismiss={onDismiss}>
       <View style={styles.sheetRoot}>
         <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityLabel="Close" />
         <View

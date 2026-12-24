@@ -31,11 +31,14 @@ import { useProfileStore } from '@/store/profileStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedStore } from '@/store/feedStore';
-import { loadHomeFeed, type FeedComment } from '@/lib/feed';
+import { isFeedApiConfigured, loadHomeFeed, type FeedComment } from '@/lib/feed';
+import { fetchPostById } from '@/lib/api';
 import { orderPhotoPosts } from '@/lib/exploreViewer';
-import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
+import { archivePostEverywhere, deleteModeratedPostOptimistically, deletePostOptimistically } from '@/lib/postRemoval';
 import { showDeleteError } from '@/utils/deleteError';
+import { useModalTransition } from '@/lib/useModalTransition';
 import { FeedPhotoDetail } from '@/components/posts/FeedPhotoDetail';
+import { ModerationDeleteDialog } from '@/components/posts/ModerationDeleteDialog';
 import { ExplorePhotoViewer } from '@/components/explore/ExplorePhotoViewer';
 import { ZoomablePhoto } from '@/components/posts/ZoomablePhoto';
 import { usePrivateStore } from '@/store/privateStore';
@@ -102,6 +105,8 @@ export default function PostDetailScreen() {
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [moderationOpen, setModerationOpen] = useState(false);
+  const moderationTransition = useModalTransition();
   // The Worker answers whether this account is the administrator or a moderator.
   const staffAccess = useStaffStore((state) => state.hasAccess);
   const checkStaff = useStaffStore((state) => state.check);
@@ -121,14 +126,17 @@ export default function PostDetailScreen() {
     [],
   );
 
-  // Cold start on a shared link: page 1 of the feed fills the cache.
+  // A shared post may be anywhere in the feed, so fetch its id directly.
   useEffect(() => {
     if (post || cachedVideo || !postId) return;
     let alive = true;
     setFeedLoading(true);
-    void loadHomeFeed(null, 20)
-      .then((page) => {
-        if (alive) page.posts.forEach(rememberPost);
+    const lookup = isFeedApiConfigured
+      ? fetchPostById(postId)
+      : loadHomeFeed(null, 20).then((page) => page.posts.find((item) => item.id === postId) ?? null);
+    void lookup
+      .then((found) => {
+        if (alive && found && found.id === postId) rememberPost(found);
       })
       .catch(() => {})
       .finally(() => {
@@ -137,7 +145,7 @@ export default function PostDetailScreen() {
     return () => {
       alive = false;
     };
-  }, [cachedVideo, post, postId, rememberPost]);
+  }, [cachedVideo, me, post, postId, rememberPost]);
 
   // A Search/Explore photo opens the viewer at that post before any other
   // branch, so a grid photo always pages through the grid's photos.
@@ -289,22 +297,7 @@ export default function PostDetailScreen() {
 
   /** The administrator and moderators can delete any post, without archive. */
   const deleteAsStaff = () => {
-    setMoreOpen(false);
-    Alert.alert(
-      'Delete this post?',
-      `@${post.username}\u2019s post will be removed for everyone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void deletePostOptimistically(post.id).then((deleted) => { if (!deleted) showDeleteError('post'); });
-            goBack('/home');
-          },
-        },
-      ]
-    );
+    moderationTransition.afterClose(() => setMoreOpen(false), () => setModerationOpen(true));
   };
 
   const deleteOwnPost = () => {
@@ -492,7 +485,18 @@ export default function PostDetailScreen() {
         onClose={() => setCommentsOpen(false)}
       />
 
-      <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title="Post options">
+      <ModerationDeleteDialog
+        visible={moderationOpen}
+        username={post.username}
+        onClose={() => setModerationOpen(false)}
+        onDelete={async (reason) => {
+          const deleted = await deleteModeratedPostOptimistically(post.id, reason);
+          if (deleted) goBack('/home');
+          else showDeleteError('post');
+          return deleted;
+        }}
+      />
+      <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} onDismiss={moderationTransition.onDismiss} title="Post options">
         {post.username === me ? (
           <ListRow
             title="Delete post"

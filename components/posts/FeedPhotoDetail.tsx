@@ -1,10 +1,8 @@
 /**
  * Full detail for a photo card that came from the feed.
  *
- * The feed API is paginated and there is no GET /posts/:id yet, so a
- * `/post/:postId` link reads the card that the feed cached in
- * `feedVideoStore.cachedPosts`. This screen shows the same card (header,
- * carousel, tags, actions, caption).
+ * A `/post/:postId` link uses the cached or directly fetched feed card. This
+ * screen shows the same card (header, carousel, tags, actions, caption).
  */
 import { Ionicons } from '@expo/vector-icons';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';

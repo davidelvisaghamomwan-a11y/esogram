@@ -15,11 +15,11 @@ function load(path, mocks) {
 }
 
 const requests = new Map();
-const deferred = (id) => new Promise((resolve, reject) => requests.set(id, { resolve, reject }));
+const deferred = (id, reason) => new Promise((resolve, reject) => requests.set(id, { resolve, reject, reason }));
 const feed = createStore((set) => ({ pendingDeleteIds: [], posts: [{ id: 'one' }, { id: 'two' }], hiddenIds: [],
   removePost: (id) => set((state) => ({ posts: state.posts.filter((post) => post.id !== id), hiddenIds: [...state.hiddenIds, id] })) }));
 const profile = createStore(() => ({ posts: [{ id: 'one' }, { id: 'two' }], savedPostIds: ['one', 'two'], archivePosts: [{ id: 'one' }, { id: 'two' }] }));
-const { deletePostOptimistically } = load('lib/postRemoval.ts', {
+const { deletePostOptimistically, deleteModeratedPostOptimistically } = load('lib/postRemoval.ts', {
   '@/lib/api': { deletePost: deferred }, '@/store/feedStore': { useFeedStore: feed }, '@/store/profileStore': { useProfileStore: profile },
 });
 const { useHighlightDeletionStore: highlights } = load('store/highlightDeletionStore.ts', {
@@ -58,6 +58,10 @@ const { useFilterStore: filters } = load('store/filterStore.ts', {
   const customCalls = [];
   assert.equal(await deletePostOptimistically('two', async (id) => { customCalls.push(id); }), true);
   assert.deepEqual(customCalls, ['two'], 'staff AI removal uses the supplied remover');
+  const moderated = deleteModeratedPostOptimistically('one', 'Community rules');
+  assert.equal(requests.get('one').reason, 'Community rules');
+  requests.get('one').resolve();
+  assert.equal(await moderated, true);
 
   const failing = highlights.getState().remove('failed-highlight');
   assert.deepEqual(highlights.getState().hiddenIds, ['failed-highlight']);

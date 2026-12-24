@@ -8,7 +8,7 @@ import { Avatar } from '@/components/Avatar';
 import { TaggedPeopleSheet } from './TaggedPeopleSheet';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
+import { archivePostEverywhere, deleteModeratedPostOptimistically, deletePostOptimistically } from '@/lib/postRemoval';
 import { showDeleteError } from '@/utils/deleteError';
 import type { FeedPost } from '@/lib/feed';
 import { normalizePostPrivacy, postPrivacyLabels, type PostPrivacySettings } from '@/lib/postPrivacy';
@@ -23,6 +23,7 @@ import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { useStaffStore } from '@/store/staffStore';
+import { useModalTransition } from '@/lib/useModalTransition';
 import { useTagStore } from '@/store/tagStore';
 import { useTagHideStore } from '@/store/tagHideStore';
 import { fetchPostTags, removeMeFromTag } from '@/lib/tagApi';
@@ -43,6 +44,7 @@ import { PostHeader } from './PostHeader';
 import { PostLikes } from './PostLikes';
 import { PostMedia } from './PostMedia';
 import { PostOptionsModal } from './PostOptionsModal';
+import { ModerationDeleteDialog } from './ModerationDeleteDialog';
 import { PostShareSheet } from './PostShareSheet';
 import { PostTimestamp } from './PostTimestamp';
 import { CommentsSheet } from '@/components/profile/CommentsSheet';
@@ -134,6 +136,8 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
     : post.comments;
 
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [moderationOpen, setModerationOpen] = useState(false);
+  const moderationTransition = useModalTransition();
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [privacy, setPrivacy] = useState<PostPrivacySettings>(() => normalizePostPrivacy({
     audience: (post.audience === 'friends' ? 'FRIENDS' : post.audience === 'subscribers' ? 'SUBSCRIBERS' : post.audience === 'only_me' ? 'ONLY_ME' : post.audience === 'close_friends' ? 'CLOSE_FRIENDS' : 'EVERYONE') as PostAudience,
@@ -392,23 +396,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
 
   /** Staff delete: no archive, no device copy. The post is gone for everyone. */
   const moderatorDelete = () => {
-    setOptionsOpen(false);
-    Alert.alert(
-      'Delete this post?',
-      `@${post.author.username}\u2019s post will be removed for everyone.`,
-      [
-        { text: labels.cancel, style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            const deleted = await deletePostOptimistically(post.id);
-            if (deleted) showToast('Post deleted by moderator');
-            else showDeleteError('post');
-          },
-        },
-      ]
-    );
+    moderationTransition.afterClose(() => setOptionsOpen(false), () => setModerationOpen(true));
   };
 
   const confirmDelete = () => {
@@ -580,8 +568,20 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         today={labels.today}
       />
 
+      <ModerationDeleteDialog
+        visible={moderationOpen}
+        username={post.author.username}
+        onClose={() => setModerationOpen(false)}
+        onDelete={async (reason) => {
+          const deleted = await deleteModeratedPostOptimistically(post.id, reason);
+          if (deleted) showToast('Post deleted by moderator');
+          else showDeleteError('post');
+          return deleted;
+        }}
+      />
       <PostOptionsModal
         visible={optionsOpen}
+        onDismiss={moderationTransition.onDismiss}
         isOwn={isOwn}
         following={following}
         labels={labels}
