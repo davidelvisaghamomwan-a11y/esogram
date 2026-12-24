@@ -11,6 +11,7 @@ type Props = {
   following: boolean;
   labels: PostLabels;
   onClose: () => void;
+  onDismiss?: () => void;
   onReport: () => void;
   onUnfollow: () => void;
   /** Mute or unmute the author from this post. */
@@ -53,6 +54,7 @@ export function PostOptionsModal({
   following,
   labels,
   onClose,
+  onDismiss,
   onReport,
   onUnfollow,
   onMute,
@@ -78,7 +80,7 @@ export function PostOptionsModal({
   const { safeBottom, contentMax } = useLayout();
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} onDismiss={onDismiss}>
       <Pressable style={[styles.backdrop, { backgroundColor: theme.scrim }]} onPress={onClose}>
         <Pressable
           style={[

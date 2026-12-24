@@ -11,7 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { aiCharacterRoutes, runAiCharacterSocialActivity } from '../worker/src/ai-characters.js';
 
 let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8').replace(/^import .*?;\n/gm, '');
-source = `import { queueAiCommentReply } from ${JSON.stringify(new URL('../worker/src/ai-comments.js', import.meta.url).href)};\nconst AI_CHARACTER_SCHEMA = [];\n` + source;
+source = `import { queueAiCommentReply } from ${JSON.stringify(new URL('../worker/src/ai-comments.js', import.meta.url).href)};\nimport { recordRankingSignal } from ${JSON.stringify(new URL('../worker/src/ranking.js', import.meta.url).href)};\nconst AI_CHARACTER_SCHEMA = [];\n` + source;
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);

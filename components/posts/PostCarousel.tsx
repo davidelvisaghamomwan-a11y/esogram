@@ -123,7 +123,7 @@ export function PostCarousel({
                   style={{ width, height }}
                   accessibilityRole="button"
                   accessibilityLabel={post.author.isAi ? "Photo in a carousel. Tap to like" : "Photo in a carousel. Tap for tags, double tap to like"}>
-                  <FeedPhoto source={item.url} altText={item.altText} />
+                  <FeedPhoto source={item.url} placeholder={item.thumbnail} altText={item.altText} />
                 </RNPressable>
               )}
             </View>

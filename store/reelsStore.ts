@@ -85,7 +85,7 @@ export type ReelsState = {
   toggleMuted: () => void;
   markViewed: (reelId: string) => void;
   hideReel: (reelId: string) => void;
-  removeReel: (reelId: string) => Promise<boolean>;
+  removeReel: (reelId: string, reason?: string) => Promise<boolean>;
   showToast: (text: string, savedReelId?: string) => void;
   clearToast: () => void;
 };
@@ -451,7 +451,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
       };
     }),
 
-  removeReel: async (reelId) => {
+  removeReel: async (reelId, reason) => {
     const state = get();
     const index = state.reels.findIndex((reel) => reel.id === reelId);
     const reel = state.reels[index];
@@ -466,7 +466,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
     }));
     let deleted = false;
     try {
-      const result = await deleteReelRemote(reelId);
+      const result = await deleteReelRemote(reelId, reason);
       deleted = result === 'stored' || (result === 'unsupported' && localOnly);
     } catch {
       deleted = false;

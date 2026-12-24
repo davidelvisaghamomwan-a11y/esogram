@@ -304,7 +304,7 @@ The Create/Publish form also sends optional `title` (one line, up to 100 charact
 Post, Reel, and carousel captions accept up to 2,000 Unicode grapheme clusters, with up to five hashtags and 20 mentions. The Worker rejects invalid submissions with an actionable 400 response and preserves existing stored captions. Comments accept up to 2,200 grapheme clusters. The shared counter uses `unicode-segmenter` in both the app and Worker.
 
 <!-- /coderabbit-ai-generated:v1 -->
-| DELETE | `/api/posts/:id` | the author, or the administrator and any platform moderator (403 `forbidden` for anyone else). A staff delete also writes a `post_deleted` line to `moderation_audit`. Hides the post, deletes its photo/video, poster, 320 px thumbnail, 1080 px preview and retained original objects from R2, removes dependent likes, saves, comments, notifications and moderation records, then permanently deletes the D1 post row. A key that another live post still uses is left in place. If R2 cleanup fails, the hidden tombstone remains and the same request can be retried. |
+| DELETE | `/api/posts/:id` | The author, administrator or platform moderator (403 `forbidden` for anyone else). Staff deleting someone else's post must supply JSON `{ reason }` with 1–500 characters. The owner receives a `moderation_removed` Activity notification with that reason; the notification, audit entry and final post deletion commit together. Media cleanup retains shared keys. If cleanup fails, the hidden tombstone remains for retry. Older clients must update to provide a reason for staff removals. |
 | DELETE | `/api/me/posts` | Authenticated account only. Permanently deletes all of the caller's posts and associated R2 media; returns `{ success, deleted, permanent, media_deleted }`. Retries finish any earlier media cleanup that failed. |
 
 One pipeline: pick (`expo-image-picker`) → `validateMedia` → `uploadMedia` → `createPost`.
@@ -1372,7 +1372,7 @@ private accounts (owner or follower only).
 | GET | `/api/reels/:id/comments` | — | Canonical `CommentRow[]` (AI and human, with `parent_id`) |
 | POST | `/api/reels/:id/comments` | `{ body, parent_id? }` | New comment, `201` |
 | POST | `/api/reels/:id/report` | `{ reason, details? }` | `{ ok: true }`; writes `platform_reports` |
-| DELETE | `/api/reels/:id` | — | `{ deleted: true }`; own reel only, soft delete |
+| DELETE | `/api/reels/:id` | Staff removing another account's reel provide `{ reason }` (1–500 characters). | Permanently removes the reel and its unshared media. The author receives an Activity notification with the reason; notification, audit and final deletion commit together. Owners can delete without a reason. |
 
 `ReelRow`: `id, user_id, username, display_name, is_private, avatar_url,
 is_verified, video_url, poster_url, caption, audio_id, audio_name, audio_artist,

@@ -28,7 +28,7 @@ for (const table of ['ai_characters', 'ai_character_posts', 'ai_character_replie
 // The AI routes also mirror characters, posts and replies into the normal
 // app tables; initialize those tables and the existing user migrations.
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
-db.exec("ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'; ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0; ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1");
+db.exec("ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'; ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0; ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1; ALTER TABLE stories ADD COLUMN poster_key TEXT");
 class HttpError extends Error {
   constructor(status, code, message) {
     super(message);

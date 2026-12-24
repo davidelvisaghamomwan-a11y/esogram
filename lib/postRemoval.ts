@@ -78,6 +78,10 @@ export async function deletePostOptimistically(
   }
 }
 
+export function deleteModeratedPostOptimistically(postId: string, reason: string): Promise<boolean> {
+  return deletePostOptimistically(postId, (id) => deletePost(id, reason));
+}
+
 /**
  * A restored post is live again: the "not interested" mark that kept it out of
  * the feed is cleared, so the next feed load shows it.

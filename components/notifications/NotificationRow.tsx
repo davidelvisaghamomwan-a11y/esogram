@@ -197,11 +197,11 @@ export function NotificationRow({
       );
     }
 
-    if (notification.kind === 'system' || notification.kind === 'memory') {
+    if (notification.kind === 'system' || notification.kind === 'memory' || notification.kind === 'moderation_removed') {
       return (
         <View style={[styles.systemIcon, { backgroundColor: palette.greyButton }]}>
           <Ionicons
-            name={notification.kind === 'system' ? 'shield-checkmark-outline' : 'sparkles-outline'}
+            name={notification.kind === 'system' || notification.kind === 'moderation_removed' ? 'shield-checkmark-outline' : 'sparkles-outline'}
             size={22}
             color={palette.secondary}
           />
@@ -258,7 +258,7 @@ export function NotificationRow({
           ]}
           accessibilityRole="button"
           accessibilityLabel={
-            notification.actor ? `${notification.actor} ${notification.text}` : notification.text
+            `${notification.actor ? `${notification.actor} ` : ''}${notification.text}${notification.detail ? `. ${notification.detail}` : ''}`
           }>
           {actorUsername ? (
             <EsogramAvatar
@@ -269,7 +269,7 @@ export function NotificationRow({
           ) : (
             <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: palette.greyButton }]}>
               <Ionicons
-                name={notification.kind === 'system' ? 'shield-checkmark-outline' : 'sparkles-outline'}
+                name={notification.kind === 'system' || notification.kind === 'moderation_removed' ? 'shield-checkmark-outline' : 'sparkles-outline'}
                 size={22}
                 color={palette.secondary}
               />
@@ -299,7 +299,7 @@ export function NotificationRow({
               </Text>
             </Text>
             {notification.detail ? (
-              <Text style={[styles.detail, { color: palette.secondary }]} numberOfLines={2}>
+              <Text style={[styles.detail, { color: palette.secondary }]} numberOfLines={notification.kind === 'moderation_removed' ? undefined : 2}>
                 {notification.detail}
               </Text>
             ) : null}

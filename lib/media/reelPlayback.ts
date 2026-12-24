@@ -19,7 +19,7 @@ export function reelQualityUrl(
   quality: 'low' | 'high',
 ): string | number | undefined {
   if (!reel) return undefined;
-  if (quality === 'low') return reel.lowVideo ?? reel.video;
+  if (quality === 'low') return reel.lowVideo === '' ? reel.video : (reel.lowVideo ?? reel.video);
   return reel.video;
 }
 
@@ -28,7 +28,9 @@ export function hasDistinctHighReel(reel: ReelSourceShape | undefined): boolean 
   return Boolean(
     reel &&
       typeof reel.video === 'string' &&
+      reel.video.length > 0 &&
       typeof reel.lowVideo === 'string' &&
+      reel.lowVideo.length > 0 &&
       reel.video !== reel.lowVideo,
   );
 }

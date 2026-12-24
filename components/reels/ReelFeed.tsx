@@ -19,7 +19,6 @@ import { useNetInfo } from '@react-native-community/netinfo';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   BackHandler,
   FlatList,
   Modal,
@@ -45,14 +44,18 @@ import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useLocationStore } from '@/store/locationStore';
 import { findLocationByName } from '@/lib/mockLocations';
 import { useReelsStore } from '@/store/reelsStore';
+import { useStaffStore } from '@/store/staffStore';
 import { Image as ExpoImage } from 'expo-image';
 import { showDeleteError } from '@/utils/deleteError';
+import { confirm } from '@/utils/confirm';
 import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 import { reelFromFeedPost, type Reel } from '@/lib/reels';
 import { normalizePostPrivacy, postPrivacyLabels, type PostPrivacySettings } from '@/lib/postPrivacy';
 import { updatePostPrivacy, type PostAudience } from '@/lib/api';
 import { PostPrivacySheet } from '@/components/posts/PostPrivacySheet';
+import { ModerationDeleteDialog } from '@/components/posts/ModerationDeleteDialog';
+import { useModalTransition } from '@/lib/useModalTransition';
 import { orderReels } from '@/lib/exploreViewer';
 import { cacheVideo, cancelAllVideoDownloads, hydrateVideoCache } from '@/lib/videoCache';
 import { REEL_PLAYER_POOL_SIZE, watchedReelCacheUrl } from '@/lib/media/reelPlayback';
@@ -150,6 +153,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const markViewed = useReelsStore((state) => state.markViewed);
   const hideReel = useReelsStore((state) => state.hideReel);
   const removeReel = useReelsStore((state) => state.removeReel);
+  const mergeReels = useReelsStore((state) => state.mergeReels);
+  const hiddenIds = useReelsStore((state) => state.hiddenIds);
+  const pendingDeleteIds = useReelsStore((state) => state.pendingDeleteIds);
   const showToast = useReelsStore((state) => state.showToast);
 
   const downloadReel = useCallback(async (reel: Reel) => {
@@ -195,6 +201,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const [prefetch] = useState(createReelPrefetchQueue);
 
   const me = useProfileStore((state) => state.me);
+  const canModerate = useStaffStore((state) => state.hasAccess) === true;
+  const checkStaff = useStaffStore((state) => state.check);
   const followingMap = useProfileStore((state) => state.following);
   const followUser = useFollowStore((state) => state.followUser);
   const unfollowUser = useFollowStore((state) => state.unfollowUser);
@@ -203,8 +211,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const cachedPosts = useFeedVideoStore((state) => state.cachedPosts);
   const cachedPost = cachedPosts[initialReelId ?? ''];
   const initialReel = useMemo(
-    () => cachedPost?.media.some((media) => media.type === 'video') ? reelFromFeedPost(cachedPost) : null,
-    [cachedPost]
+    () => cachedPost && !hiddenIds.includes(cachedPost.id) && !pendingDeleteIds.includes(cachedPost.id)
+      && cachedPost.media.some((media) => media.type === 'video') ? reelFromFeedPost(cachedPost) : null,
+    [cachedPost, hiddenIds, pendingDeleteIds]
   );
   const profileUsers = useProfileStore((state) => state.users);
   const blockedUsers = useProfileStore((state) => state.blocked);
@@ -253,6 +262,11 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   ]);
 
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [moderationReel, setModerationReel] = useState<Reel | null>(null);
+  const moderationTransition = useModalTransition();
+  useEffect(() => {
+    if (sheet === 'options') void checkStaff();
+  }, [checkStaff, sheet]);
   const [privacyReelId, setPrivacyReelId] = useState<string | null>(null);
   const [reelPrivacy, setReelPrivacy] = useState<PostPrivacySettings>(() => normalizePostPrivacy(null));
   const changeReelPrivacy = (reelId: string, patch: Partial<PostPrivacySettings>) => {
@@ -677,18 +691,16 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     );
   };
 
-  const deleteCurrent = (reel: Reel) => {
+  const deleteCurrent = async (reel: Reel) => {
+    if (reel.username !== me) {
+      moderationTransition.afterClose(() => setSheet(null), () => setModerationReel(reel));
+      return;
+    }
     setSheet(null);
-    Alert.alert('Delete reel?', 'This reel will be removed from your profile and from Reels.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => { void removeReel(reel.id).then((deleted) => {
-          if (!deleted) showDeleteError('reel');
-        }); },
-      },
-    ]);
+    if (!await confirm({ title: 'Delete reel?', message: 'This reel will be removed from your profile and from Reels.', confirmLabel: 'Delete', destructive: true })) return;
+    // A reel opened from the feed can still be in the cache only.
+    mergeReels([reel]);
+    if (!await removeReel(reel.id)) showDeleteError('reel');
   };
 
   const openAudio = (reel: Reel) => {
@@ -1093,6 +1105,20 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         />
       ) : null}
 
+      {moderationReel ? (
+        <ModerationDeleteDialog
+          visible
+          kind="reel"
+          username={moderationReel.username}
+          onClose={() => setModerationReel(null)}
+          onDelete={async (reason) => {
+            mergeReels([moderationReel]);
+            const deleted = await removeReel(moderationReel.id, reason);
+            if (!deleted) showDeleteError('reel');
+            return deleted;
+          }}
+        />
+      ) : null}
       {currentReel ? (
         <>
           <ReelShareSheet
@@ -1102,10 +1128,12 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
           />
           <ReelOptionsSheet
             visible={sheet === 'options'}
+            onDismiss={moderationTransition.onDismiss}
             reel={currentReel}
             saved={savedIds.includes(currentReel.id) || currentReel.savedByMe}
             following={isFollowing(currentReel)}
             isOwn={currentReel.username === me}
+            canModerate={canModerate}
             onClose={() => setSheet(null)}
             onSave={() => {
               haptic();
@@ -1148,7 +1176,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               hideReel(currentReel.id);
               showToast('Reel archived');
             }}
-            onDelete={() => deleteCurrent(currentReel)}
+            onDelete={() => void deleteCurrent(currentReel)}
             muted={muted}
             onToggleMute={() => {
               toggleMuted();

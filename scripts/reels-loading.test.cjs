@@ -13,9 +13,12 @@ function loadModule(path, mocks) {
 }
 class ApiError extends Error { constructor(status) { super('request failed'); this.status = status; } }
 let response;
+const apiCalls = [];
 const reelLib = loadModule('lib/reels.ts', {
-  './api': { ApiError, mediaUrl: (key) => key ? `https://example.test/media/${key}` : '', apiRequest: async () => { if (response instanceof Error) throw response; return response; } },
+  './api': { ApiError, mediaUrl: (key) => key ? `https://example.test/media/${key}` : '', apiRequest: async (path, init) => { apiCalls.push({ path, init }); if (response instanceof Error) throw response; return response; } },
   './config': { isApiConfigured: true },
+  './postPrivacy': { postPrivacyLabels: () => [] },
+  './postDescription': { postDescription: (caption) => caption ?? '' },
 });
 let currentUser = 'alice';
 const profile = () => ({ me: currentUser, following: {}, reels: [], users: {}, likedReels: {}, comments: {} });
@@ -31,6 +34,7 @@ const mocks = {
   '@/store/feedStore': { useFeedStore: feed },
   '@/lib/postRemoval': { removePostEverywhere: (id) => removedPosts.push(id) },
   '@/lib/restrictedActions': { guardRestrictedAction: () => true },
+  '@/lib/commentApi': { likeCommentRequest: async () => {} },
 };
 const { useReelsStore: store } = loadModule('store/reelsStore.ts', mocks);
 (async () => {
@@ -114,5 +118,12 @@ const { useReelsStore: store } = loadModule('store/reelsStore.ts', mocks);
   await store.getState().load();
   assert.equal(store.getState().status, 'ready', 'the next load runs for the new account');
   assert.equal(store.getState().reels[0].id, 'carol-reel');
+  const cachedReel = reelLib.reelFromFeedPost({ id: 'cached', author: { username: 'another', avatar: '' }, media: [{ type: 'video', url: 'https://example.test/cached' }], caption: '', createdAt: '', likes: 0, comments: [], likedByMe: false, savedByMe: false });
+  store.getState().mergeReels([cachedReel]);
+  response = {};
+  assert.equal(await store.getState().removeReel('cached', 'Community rules'), true, 'a cached reel can be deleted');
+  assert.deepEqual(JSON.parse(apiCalls.at(-1).init.body), { reason: 'Community rules' }, 'moderation reason reaches the API');
+  store.getState().mergeReels([cachedReel]);
+  assert.equal(store.getState().reels.some(reel => reel.id === 'cached'), false, 'a deleted cached reel cannot be merged again');
   console.log('Reel loading and account isolation checks passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

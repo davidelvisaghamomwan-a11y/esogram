@@ -90,6 +90,18 @@ export function getCachedVideoUriSync(url: string): string | null {
   return uriOf(memory[url]) ?? null;
 }
 
+/** Forget a file that the player could not decode, without deleting shared files. */
+export async function forgetCachedVideoUri(uri: string): Promise<void> {
+  await hydrateVideoCache();
+  let changed = false;
+  for (const [url, record] of Object.entries(memory)) {
+    if (uriOf(record) !== uri) continue;
+    delete memory[url];
+    changed = true;
+  }
+  if (changed) await writeMap(memory);
+}
+
 /** Checks the disk and returns the local file for this URL, if it exists. */
 export async function getCachedVideoUri(url: string): Promise<string | null> {
   if (Platform.OS === 'web' || !url || !isRemote(url)) return null;

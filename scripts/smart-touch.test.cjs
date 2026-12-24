@@ -437,7 +437,7 @@ for (const path of [
 // ---- 6. Speed rules --------------------------------------------------------
 const suggested = read('components/feed/SuggestedReels.tsx');
 assert.ok(/export const SuggestedReels = memo\(function SuggestedReels/.test(suggested), 'Home suggested reels row is memoized');
-assert.ok(read('components/posts/FeedPhoto.tsx').includes('cachePolicy="memory-disk"'), 'feed photos use disk+memory cache');
+assert.ok(read('components/posts/FeedPhoto.tsx').includes("attempt === 0 ? 'memory-disk' : 'none'"), 'feed photos use disk+memory cache on the first attempt');
 assert.ok(read('components/posts/PostVideoPlayer.tsx').includes('cachePolicy="memory-disk"'), 'feed video posters are cached');
 assert.ok(reelVideo.includes('cachePolicy="memory-disk"'), 'reel media is cached');
 assert.ok(read('components/dm/Composer.tsx').includes('SmartPressable'), 'Messages controls use the shared pressable');

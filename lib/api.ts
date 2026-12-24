@@ -1538,10 +1538,10 @@ export async function fetchComments(postId: string): Promise<FeedComment[]> {
  * Permanently deletes a post and its media. The Worker can retain a hidden
  * row for retry if storage cleanup fails; a successful response confirms removal.
  */
-export async function deletePost(postId: string): Promise<void> {
+export async function deletePost(postId: string, reason?: string): Promise<void> {
   if (!isApiConfigured) return;
   const result = await apiRequest<{ deleted: boolean; permanent: boolean; media_deleted: boolean; id: string }>(
-    `/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE' }
+    `/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE', ...(reason ? { body: JSON.stringify({ reason }) } : {}) }
   );
   if (result?.deleted !== true || result.permanent !== true || result.media_deleted !== true || result.id !== postId) {
     throw new ApiError('The server did not confirm permanent deletion.', 502, 'delete_unconfirmed');

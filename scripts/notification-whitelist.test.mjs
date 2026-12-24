@@ -14,7 +14,7 @@ const claimFixture = `async function requestClaims(request) {
 }
 const requireClaims = requestClaims;`;
 const fixtures = `\n${claimFixture}\n\nexport { ensureSchema, initializeSchema, addComment, likeComment, likePost, setFollow, createPost,
-  notifications, notify, requestContexts };\nexport function useTestFcmAccessToken() {
+  notifications, notify, deletePost, deleteReel, requestContexts };\nexport function useTestFcmAccessToken() {
   fcmAccessToken = { value: 'test', expires: Date.now() + 3600000 };
 }\n`;
 const srcUrl = new URL('../worker/src/', import.meta.url);
@@ -276,7 +276,10 @@ test('Rigid notification whitelist: matrix, no self/duplicate notifications, pus
   assert.equal(listedLike.comment_id, aOnB.id);
 
   // 15. Existing notifications not matching the whitelist are deleted; old comment ids are backfilled.
-  const bCommentCreated = db.prepare('SELECT created_at FROM comments WHERE id=?').get(bOnA.id).created_at;
+  // Give the target comment a unique timestamp so the nearest-match test does
+  // not depend on random UUID ordering when several comments share a second.
+  const bCommentCreated = '2001-01-01T00:00:00.000Z';
+  db.prepare('UPDATE comments SET created_at=? WHERE id=?').run(bCommentCreated, bOnA.id);
   db.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) VALUES
     ('legacy-tag','a','b','tag','post-a','2026-01-01'),
     ('legacy-caption','a','b','caption_mention','post-a','2026-01-01'),
@@ -337,4 +340,39 @@ test('Rigid notification whitelist: matrix, no self/duplicate notifications, pus
     assert.equal(settingsUi.includes(removed), false, `${removed} toggle is removed`);
   }
   assert.ok(settingsUi.includes('title="Direct messages"'), 'DM toggle stays unchanged');
+
+  // Staff removals carry the reason in a durable Activity row and a generic push.
+  db.exec(`UPDATE users SET email='moderator@example.test' WHERE id='b';
+    INSERT INTO platform_moderators (id,email,user_id,added_by,created_at) VALUES ('mod','moderator@example.test','b','c','2026-01-01');
+    INSERT INTO posts (id,user_id,image_key,media_type,created_at) VALUES
+      ('remove-photo','a','post/a/remove.jpg','image','2026-01-02'),
+      ('remove-reel','a','post/a/remove.mp4','video','2026-01-02'),
+      ('remove-own','a','post/a/own.jpg','image','2026-01-02');`);
+  await assert.rejects(call('deletePost', 'b', { method: 'DELETE', params: { id: 'remove-photo' }, body: {} }), { status: 400, code: 'invalid_reason' });
+  assert.ok(db.prepare('SELECT id FROM posts WHERE id=?').get('remove-photo'));
+  for (const [handler, id] of [['deletePost', 'remove-photo'], ['deleteReel', 'remove-reel']]) {
+    const result = await call(handler, 'b', { method: 'DELETE', params: { id }, body: { reason: 'Violates our community rules' } });
+    assert.equal((await result.json()).deleted, true);
+  }
+  await flush();
+  const notices = (await (await call('notifications', 'a')).json()).filter(row => row.type === 'moderation_removed');
+  assert.equal(notices.length, 2);
+  assert.deepEqual(notices.map(row => row.moderation_content_type).sort(), ['post', 'reel']);
+  for (const notice of notices) {
+    assert.equal(notice.moderation_reason, 'Violates our community rules');
+    assert.equal(notice.post_id, null, 'notice must not link to the deleted post');
+    const mapped = notificationData.notificationFromRow(notice);
+    assert.equal(mapped.detail, 'Violates our community rules');
+    assert.equal(mapped.actor, undefined);
+    assert.equal(deepLinks.routeForNotification(mapped), '/notifications');
+  }
+  assert.equal(deliveriesOf('moderation_removed').length, 2);
+  assert.equal(deepLinks.routeForPushData(deliveriesOf('moderation_removed')[0].data), '/notifications');
+  await call('deletePost', 'a', { method: 'DELETE', params: { id: 'remove-own' } });
+  assert.equal(rowsFor('a').filter(row => row.type === 'moderation_removed').length, 2, 'own deletion sends no moderation notice');
+  db.prepare("DELETE FROM notification_migration_markers WHERE name='notification_whitelist_v1'").run();
+  await worker.initializeSchema(env);
+  assert.equal(rowsFor('a').filter(row => row.type === 'moderation_removed').length, 2, 'legacy cleanup retains removal notices');
+  db.prepare("UPDATE notifications SET actor_id='deleted-staff' WHERE type='moderation_removed'").run();
+  assert.equal((await (await call('notifications', 'a')).json()).filter(row => row.type === 'moderation_removed').length, 2, 'notices survive moderator account removal');
 });

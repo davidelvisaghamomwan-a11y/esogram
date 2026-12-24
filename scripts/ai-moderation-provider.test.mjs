@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { scanMediaWithSightengine } from '../worker/src/ai-moderation.js';
+import { captionIssue, characterCount, mentionsIn, STORY_TEXT_LIMIT } from '../lib/textLimits.js';
 
 const env = { AI_MODERATION_ENABLED: 'true', SIGHTENGINE_API_USER: 'synthetic-user', SIGHTENGINE_API_SECRET: 'synthetic-secret' };
 const media = { bytes: new Uint8Array([1, 2, 3]), mimeType: 'video/mp4', fileName: 'clip.mp4' };
@@ -65,9 +66,9 @@ try {
   const createStart = source.indexOf('async function createPost(');
   const createEnd = source.indexOf('async function permanentlyDeletePostMedia(', createStart);
   assert.ok(createStart >= 0 && createEnd > createStart);
-  const create = new Function('requireUser', 'postHashtags', 'inspectR2Media', 'HttpError',
+  const create = new Function('requireUser', 'postHashtags', 'inspectR2Media', 'HttpError', 'captionIssue',
     editorHelpers + source.slice(createStart, createEnd) + '\nreturn createPost;')(
-    async () => ({ id: 'synthetic-user' }), () => [], inspect, HttpError
+    async () => ({ id: 'synthetic-user' }), () => [], inspect, HttpError, captionIssue
   );
   response = { status: 'failure', error: { code: 1, message: 'synthetic-secret' } };
   const request = new Request('https://fixture.test/api/posts', { method: 'POST', body: JSON.stringify({
@@ -85,10 +86,10 @@ try {
     prepare: () => ({ bind: () => ({}) }),
     batch: async () => { batches++; },
   };
-  const publish = new Function('requireUser', 'postHashtags', 'inspectR2Media', 'HttpError',
+  const publish = new Function('requireUser', 'postHashtags', 'inspectR2Media', 'HttpError', 'captionIssue', 'characterCount',
     'combineModerationResults', 'now', 'captionMentionTargets', 'saveAiModerationItem', 'postPayload', 'json', 'POST_AUDIENCES',
     editorHelpers + source.slice(createStart, createEnd) + '\nreturn createPost;')(
-    async () => ({ id: 'synthetic-user' }), () => [], inspect, HttpError, combine,
+    async () => ({ id: 'synthetic-user' }), () => [], inspect, HttpError, captionIssue, characterCount, combine,
     () => '2026-01-01T00:00:00.000Z', async () => [], async () => null,
     async (_request, _env, id) => ({ id }), (payload, status) => ({ payload, status }),
     new Set(['EVERYONE', 'FOLLOWERS_ONLY', 'CLOSE_FRIENDS'])
@@ -109,11 +110,11 @@ try {
   assert.ok(storyStart >= 0 && storyEnd > storyStart);
   let stories = 0;
   fixture.DB.prepare = () => ({ bind: () => ({ run: async () => { stories++; } }) });
-  const createStory = new Function('requireUser', 'STORY_MEDIA_TYPES', 'STORY_AUDIENCES', 'HttpError',
+  const createStory = new Function('requireUser', 'STORY_MEDIA_TYPES', 'STORY_AUDIENCES', 'HttpError', 'characterCount', 'STORY_TEXT_LIMIT', 'mentionsIn',
     'captionMentionTargets', 'now', 'inspectR2Media', 'one', 'saveAiModerationItem', 'mapStoryRow', 'json',
     source.slice(storyStart, storyEnd) + '\nreturn createStory;')(
     async () => ({ id: 'synthetic-user', username: 'synthetic' }), new Set(['IMAGE', 'VIDEO', 'TEXT', 'BOOMERANG']),
-    new Set(['EVERYONE', 'CLOSE_FRIENDS']), HttpError, async () => [],
+    new Set(['EVERYONE', 'CLOSE_FRIENDS']), HttpError, characterCount, STORY_TEXT_LIMIT, mentionsIn, async () => [],
     () => '2026-01-01T00:00:00.000Z', inspect, async () => null, async () => null,
     (_request, row) => row, (payload, status) => ({ payload, status })
   );

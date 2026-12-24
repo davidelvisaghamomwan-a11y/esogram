@@ -13,10 +13,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppHeader } from '@/components/ui/AppHeader';
 import { ListRow } from '@/components/ui/ListRow';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
+import { ModerationDeleteDialog } from '@/components/posts/ModerationDeleteDialog';
 import { SPACE } from '@/lib/design';
 import { loadHomeFeed } from '@/lib/feed';
 import { openPostEditor } from '@/lib/postEdit';
-import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
+import { archivePostEverywhere, deleteModeratedPostOptimistically, deletePostOptimistically } from '@/lib/postRemoval';
 import { sendRankingSignal } from '@/lib/rankingApi';
 import { useTheme } from '@/lib/theme';
 import { type } from '@/lib/typography';
@@ -39,6 +40,7 @@ export default function PostOptionsScreen() {
   const rememberPost = useFeedVideoStore((state) => state.rememberPost);
   const [loading, setLoading] = useState(!post);
   const [blockOpen, setBlockOpen] = useState(false);
+  const [moderationOpen, setModerationOpen] = useState(false);
 
   const me = useProfileStore((state) => state.me);
   const followingMap = useProfileStore((state) => state.following);
@@ -218,7 +220,7 @@ export default function PostOptionsScreen() {
                 title="Delete post as moderator"
                 icon="trash-outline"
                 destructive
-                onPress={confirmDelete}
+                onPress={() => setModerationOpen(true)}
               />
             ) : null}
             {following ? (
@@ -264,6 +266,17 @@ export default function PostOptionsScreen() {
         <ListRow title="Cancel" onPress={() => goBack('/home')} divider={false} />
       </ScrollView>
 
+      <ModerationDeleteDialog
+        visible={moderationOpen}
+        username={author}
+        onClose={() => setModerationOpen(false)}
+        onDelete={async (reason) => {
+          const deleted = await deleteModeratedPostOptimistically(post.id, reason);
+          if (deleted) goBack('/home');
+          else showDeleteError('post');
+          return deleted;
+        }}
+      />
       <BlockConfirmSheet
         visible={blockOpen}
         username={author}
