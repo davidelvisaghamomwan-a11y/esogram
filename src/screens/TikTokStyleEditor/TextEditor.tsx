@@ -217,6 +217,7 @@ export function TextEditor({
   const [draggingText, setDraggingText] = useState(false);
   const [overTrash, setOverTrash] = useState(false);
   const [inputHeight, setInputHeight] = useState(0);
+  const [textBoxWidth, setTextBoxWidth] = useState(0);
   const currentFont = item.font === 'Comic' ? 'Comic Sans' : item.font;
   const backgroundMode = textBackgroundMode(item);
   const value = clampTextSize(TEXT_SIZE_BASE * (item.scale ?? 1));
@@ -317,7 +318,10 @@ export function TextEditor({
   const top = topInset + TEXT_EDITOR_TOOLBAR_HEIGHT;
   const frameWidth = Math.max(1, frame.width);
   const frameHeight = Math.max(1, frame.height);
-  const inputWidth = Math.max(48, frameWidth * 0.86);
+  const maxInputWidth = Math.max(48, frameWidth * 0.86);
+  // The input box matches the natural text box width of the saved overlay, so a
+  // right or left aligned text stays at the same place when Done closes the keyboard.
+  const inputWidth = clamp(textBoxWidth > 0 ? textBoxWidth + 4 : 48, 48, maxInputWidth);
   const measuredHeight = Math.min(inputHeight || 40, Math.max(32, frameHeight - 8));
   // Keep the editable text and cursor inside the visible picture, even when the
   // saved position is close to an edge or the text grows while typing.
@@ -483,6 +487,16 @@ export function TextEditor({
             width: frameWidth,
             height: frameHeight,
           }]}>
+          <View pointerEvents="none" style={styles.measureLayer} accessible={false} importantForAccessibility="no-hide-descendants">
+            <Text
+              onLayout={({ nativeEvent: { layout } }) => {
+                const next = Math.ceil(layout.width);
+                if (next !== textBoxWidth) setTextBoxWidth(next);
+              }}
+              style={[textOverlayStyle(item, frameWidth, frameHeight), { maxWidth: maxInputWidth }]}>
+              {item.text || ' '}
+            </Text>
+          </View>
           <GestureDetector gesture={transformGesture}>
             <Animated.View
               onLayout={({ nativeEvent: { layout } }) => {
@@ -602,6 +616,7 @@ const styles = StyleSheet.create({
   dim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.16)' },
   stage: { ...StyleSheet.absoluteFillObject, zIndex: 2 },
   frameBox: { position: 'absolute' },
+  measureLayer: { position: 'absolute', left: 0, top: 0, opacity: 0 },
   inputAnchor: { position: 'absolute', alignItems: 'center' },
   input: { color: '#FFFFFF', minWidth: 48, minHeight: 34, padding: 0, textAlign: 'center', includeFontPadding: false,
     ...(Platform.OS === 'web' ? ({ caretColor: CARET } as TextStyle) : {}) },
