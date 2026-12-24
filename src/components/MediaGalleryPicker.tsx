@@ -737,7 +737,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   tabLine: {
-    width: '46%',
+    width: '80%',
     height: 3,
     borderRadius: 2,
     backgroundColor: 'transparent',
