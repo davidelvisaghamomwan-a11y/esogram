@@ -38,6 +38,7 @@ type Props = {
   canUndo: boolean; canRedo: boolean;
   captions?: CaptionItem[]; selectedCaptionId?: string | null; onSelectCaptionClip?: (id: string) => void;
   captionSheet?: ReactNode;
+  adjustSheetOpen?: boolean;
   renderMagic?: (thumbnail?: string) => ReactNode;
   renderPreview: (width: number, height: number) => ReactNode;
 };
@@ -88,7 +89,7 @@ async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string
 }
 
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, renderPreview, renderMagic }: Props) {
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic }: Props) {
   const { width, height } = useWindowDimensions();
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   useEffect(() => {
@@ -321,8 +322,12 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const sheetHeight = Math.max(250, Math.min(height * 0.4, 360));
   const reservedTimeline = 164 + (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0);
   const sheetPreviewHeight = Math.max(120, Math.min(height * 0.34, height - insets.top - insets.bottom - 20 - 40 - sheetHeight - reservedTimeline));
-  const previewHeight = captionSheet ? (keyboardOpen ? 0 : sheetPreviewHeight) : renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9) : standardPreview.height;
-  const previewWidth = captionSheet ? previewHeight * 9 / 16 : renderMagic ? previewHeight * 9 / 16 : standardPreview.width;
+  const adjustPreviewCap = Math.max(160, height * 0.55 - insets.top - 60);
+  const previewHeight = captionSheet ? (keyboardOpen ? 0 : sheetPreviewHeight)
+    : renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9)
+      : adjustSheetOpen ? Math.min(adjustPreviewCap, (width - 24) * 16 / 9)
+        : standardPreview.height;
+  const previewWidth = captionSheet ? previewHeight * 9 / 16 : (renderMagic || adjustSheetOpen) ? previewHeight * 9 / 16 : standardPreview.width;
   const trimLeftX = (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX - TRIM_HANDLE_W / 2;
   const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0);
   const playheadX = playhead * pixelsPerSecond - scrollX;

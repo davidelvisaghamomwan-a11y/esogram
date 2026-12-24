@@ -8,6 +8,8 @@ class VideoSegmentOption : Record {
   @Field var sourceUri: String? = null
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = 0.0
+  @Field var colorMatrix: List<Double>? = null
+  @Field var detail: VideoDetailOptions? = null
 }
 
 class VideoOverlayFrameOption : Record {
@@ -30,6 +32,7 @@ class VideoOverlayOption : Record {
 class VideoDetailOptions : Record {
   @Field var sharpen: Double = 0.0
   @Field var vignette: Double = 0.0
+  @Field var grain: Double = 0.0
 }
 
 class VideoExportOptions : Record {

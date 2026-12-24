@@ -25,10 +25,20 @@ export type AudioMixResult = {
   durationMs: number;
 };
 
+export type VideoDetailOptions = {
+  sharpen: number;
+  vignette: number;
+  grain?: number;
+};
+
 export type VideoExportSegment = {
   startMs: number;
   endMs: number;
   still?: boolean;
+  sourceUri?: string;
+  /** Column-major RGBA matrix for this segment. */
+  colorMatrix?: number[];
+  detail?: VideoDetailOptions;
 };
 
 export type VideoExportOverlayFrame = {
@@ -199,11 +209,11 @@ export default {
     if (!NativeMixer?.exportTimeline) {
       throw new Error('Timeline export needs a new Esogram Android app build.');
     }
-    if (options.colorMatrix && !supportsVideoAdjustments()) {
+    if ((options.colorMatrix || options.segments.some((segment) => segment.colorMatrix)) && !supportsVideoAdjustments()) {
       throw new Error('Exporting video adjustments needs a new Esogram Android app build.');
     }
-    if (options.detail && !supportsVideoDetailAdjustments()) {
-      throw new Error('Exporting Sharpen or Vignette needs the latest Esogram Android app.');
+    if ((options.detail || options.segments.some((segment) => segment.detail)) && !supportsVideoDetailAdjustments()) {
+      throw new Error('Exporting Sharpen, Vignette or Grain needs the latest Esogram Android app.');
     }
     return NativeMixer.exportTimeline(options);
   },

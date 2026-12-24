@@ -78,7 +78,14 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs - startMs < 50) {
       throw new Error('A clip has an invalid trim range.');
     }
-    return { sourceUri: clip.uri, startMs, endMs };
+    const adjustments = clip.adjustments ?? timeline.adjustments;
+    const colorMatrix = videoAdjustmentMatrix(adjustments);
+    const detail = videoDetailAdjustments(adjustments);
+    return {
+      sourceUri: clip.uri, startMs, endMs,
+      ...(colorMatrix ? { colorMatrix } : {}),
+      ...(detail.sharpen || detail.vignette || detail.grain ? { detail } : {}),
+    };
   });
   const durationMs = Math.round(segments.reduce((sum, clip) => sum + clip.endMs - clip.startMs, 0) / speed);
   const ratio = VIDEO_SIZE_VALUES[timeline.videoSize ?? DEFAULT_VIDEO_SIZE] ?? VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE];
@@ -91,12 +98,8 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
   const limit = (scale - 1) / 2;
   const clampOffset = (value: number | undefined) =>
     Number.isFinite(value) ? Math.max(-limit, Math.min(limit, value as number)) : 0;
-  const colorMatrix = videoAdjustmentMatrix(timeline.adjustments);
-  const detail = videoDetailAdjustments(timeline.adjustments);
   const options: TimelineExportOptions = {
     segments, width, height, speed,
-    ...(colorMatrix ? { colorMatrix } : {}),
-    ...(detail.sharpen || detail.vignette ? { detail } : {}),
     maxFrameRate: exportSettings.frameRate,
     cameraVolume: Math.max(0, Math.min(1, timeline.cameraVolume / 100)),
     videoScale: scale,

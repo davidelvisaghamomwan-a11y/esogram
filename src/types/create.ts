@@ -1,4 +1,5 @@
 /** Shared types for the Create flow: gallery -> camera -> editor -> export. */
+import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 
 export type MediaKind = 'photo' | 'video';
 
@@ -60,6 +61,10 @@ export type EditorClip = {
   height?: number;
   start: number;
   end: number;
+  /** Per-clip colour adjustments used by the preview and the export. */
+  adjustments?: Partial<VideoAdjustments>;
+  /** Video quality Enhance switch state for this clip. */
+  enhance?: boolean;
 };
 
 export type TextFont = import('@/src/screens/TikTokStyleEditor/textEditorConfig').EditorTextFont | 'Modern' | 'Bold' | 'Comic';

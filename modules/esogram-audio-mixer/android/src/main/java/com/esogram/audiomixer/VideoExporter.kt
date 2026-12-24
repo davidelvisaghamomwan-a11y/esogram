@@ -65,17 +65,16 @@ object VideoExporter {
     }
 
     val colorMatrix = options.colorMatrix
-    if (colorMatrix != null && (colorMatrix.size != 16 || colorMatrix.any { !it.isFinite() || it !in -8.0..8.0 })) {
+    val detail = options.detail
+    fun validMatrix(matrix: List<Double>?) = matrix == null || (matrix.size == 16 && matrix.all { it.isFinite() && it in -8.0..8.0 })
+    fun validDetail(value: VideoDetailOptions?) = value == null || (value.sharpen.isFinite() && value.sharpen in -0.5..0.5 &&
+      value.vignette.isFinite() && value.vignette in -0.7..0.7 && value.grain.isFinite() && value.grain in 0.0..0.5)
+    if (!validMatrix(colorMatrix) || segments.any { !validMatrix(it.colorMatrix) }) {
       promise.reject("ERR_VIDEO_EXPORT", "Invalid video adjustment matrix.", null)
       return
     }
-    val colorEffect = colorMatrix?.map { it.toFloat() }?.toFloatArray()?.let { matrix ->
-      RgbMatrix { _, _ -> matrix }
-    }
-
-    val detail = options.detail
-    if (detail != null && (detail.sharpen !in 0.0..0.5 || detail.vignette !in 0.0..0.7)) {
-      promise.reject("ERR_VIDEO_EXPORT", "Invalid Sharpen or Vignette value.", null)
+    if (!validDetail(detail) || segments.any { !validDetail(it.detail) }) {
+      promise.reject("ERR_VIDEO_EXPORT", "Invalid Sharpen, Vignette or Grain value.", null)
       return
     }
 
@@ -141,7 +140,10 @@ object VideoExporter {
           )
         val mediaItem = mediaBuilder.build()
         val effects = mutableListOf<Effect>()
-        colorEffect?.let { effects.add(it) }
+        val segmentMatrix = segment.colorMatrix ?: colorMatrix
+        segmentMatrix?.map { it.toFloat() }?.toFloatArray()?.let { matrix ->
+          effects.add(RgbMatrix { _, _ -> matrix })
+        }
         if (options.width > 0 && options.height > 0) {
           // Fit with crop fills the chosen frame shape and keeps every subject's
           // aspect ratio: the video is never stretched.
@@ -157,6 +159,10 @@ object VideoExporter {
         }
         if (options.maxFrameRate in 1..60) {
           effects.add(FrameDropEffect.createDefaultFrameDropEffect(options.maxFrameRate.toFloat()))
+        }
+        val segmentDetail = segment.detail ?: detail
+        if (segmentDetail != null && (segmentDetail.sharpen != 0.0 || segmentDetail.vignette != 0.0 || segmentDetail.grain > 0.0)) {
+          effects.add(VideoDetailEffect(segmentDetail.sharpen.toFloat(), segmentDetail.vignette.toFloat(), segmentDetail.grain.toFloat()))
         }
         val audio: List<AudioProcessor> = if (options.cameraVolume >= 1.0) emptyList() else listOf(
           ToInt16PcmAudioProcessor(),
@@ -200,10 +206,6 @@ object VideoExporter {
       if (options.magicDriftStrength > 0) {
         compositionEffects.add(MagicDriftTransform(((segments.sumOf { it.endMs - it.startMs } / speed) * 1000).toLong().coerceAtLeast(1L),
           options.magicDriftStrength.coerceIn(0.0, 0.22).toFloat()))
-      }
-      // Apply to the final video frame, before adding text, stickers and watermark.
-      if (detail != null && (detail.sharpen > 0.0 || detail.vignette > 0.0)) {
-        compositionEffects.add(VideoDetailEffect(detail.sharpen.toFloat(), detail.vignette.toFloat()))
       }
       if (overlays.isNotEmpty()) compositionEffects.add(OverlayEffect(overlays))
       if (compositionEffects.isNotEmpty()) {

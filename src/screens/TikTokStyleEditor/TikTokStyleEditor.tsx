@@ -57,7 +57,7 @@ import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import AudioMixer, { probeVideoAudio, supportsVideoAdjustments, supportsVideoDetailAdjustments } from '@esogram/audio-mixer';
+import AudioMixer, { probeVideoAudio, supportsVideoAdjustments } from '@esogram/audio-mixer';
 import { musicSegmentSelection, photoMusicSelection, photoMusicStorySeconds, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { uploadMessageFile, uploadStoryMedia, validateMedia } from '@/lib/uploads';
@@ -111,9 +111,9 @@ import { TemplateSelector, type EditorSheetMode, type TemplatePreset } from './t
 
 import { FisheyeView } from './FisheyeView';
 import { ShareEditorSheet } from './ShareEditorSheet';
-import { VideoSharpenFilter, VideoVignette } from './VideoDetailPreview';
+import { VideoGrain, VideoSharpenFilter, VideoVignette } from './VideoDetailPreview';
 import { TimelineAdjustSheet } from './TimelineAdjustSheet';
-import { adjustmentFactors, hasVideoAdjustments, normalizeVideoAdjustments, videoDetailAdjustments, type VideoAdjustments } from '@/lib/media/videoAdjustments';
+import { hasVideoAdjustments, normalizeVideoAdjustments, videoAdjustmentFilterArray, videoAdjustmentFilterString, videoDetailAdjustments, type VideoAdjustments } from '@/lib/media/videoAdjustments';
 import { MultiTrackEditor } from './MultiTrackEditor';
 import { AutoCutSheet } from './AutoCutSheet';
 import { useTimelineAudioPreview } from './useTimelineAudioPreview';
@@ -1314,6 +1314,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const mediaReady = Boolean(clip && mediaState.key === mediaKey && mediaState.status === 'ready' && (editorFontsReady || texts.length === 0));
   const filter = clip ? slideFilters[clip.id]?.name ?? 'Normal' : 'Normal';
   const filterIntensity = clip ? slideFilters[clip.id]?.intensity ?? 100 : 100;
+  const selectedClipAdjustments = normalizeVideoAdjustments(clip?.adjustments ?? adjustments);
   const photoRatio = clip ? photoRatios[clip.id] ?? 'original' : 'original';
   const setFilter = (name: FilterName) => {
     if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name, intensity: filterIntensity } }));
@@ -1427,13 +1428,18 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const slide = clip?.type === 'photo' ? photoSlideSpan(clips, currentClip, speed) : null;
   const layer = filterLayer(filter, filterIntensity);
   const basePreviewLook = filterLook(filter, filterIntensity);
-  const previewAdjustments = adjustmentPreview ?? adjustments;
+  const previewAdjustments = adjustmentPreview ?? selectedClipAdjustments;
   const sharpenFilterId = `video-sharpen-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const { sharpen, vignette } = videoDetailAdjustments(previewAdjustments);
-  const adjustmentLook = adjustmentFactors(previewAdjustments);
-  const previewLook = Platform.OS === 'web' && clip?.type === 'video' && hasVideoAdjustments(previewAdjustments)
-    ? { filter: `brightness(${adjustmentLook.brightness}) contrast(${adjustmentLook.contrast}) saturate(${adjustmentLook.saturation}) ${sharpen ? `url(#${sharpenFilterId}) ` : ''}${(lookFilterStyle(basePreviewLook) as { filter: string }).filter}` } as unknown as ImageStyle
-    : filterLookStyle(filter, filterIntensity);
+  const { sharpen, vignette, grain } = videoDetailAdjustments(previewAdjustments);
+  const baseFilterStyle = filterLookStyle(filter, filterIntensity);
+  const previewLook = clip?.type === 'video' && hasVideoAdjustments(previewAdjustments)
+    ? Platform.OS === 'web'
+      ? { filter: `${videoAdjustmentFilterString(previewAdjustments)} ${sharpen ? `url(#${sharpenFilterId}) ` : ''}${(lookFilterStyle(basePreviewLook) as { filter: string }).filter}` } as unknown as ImageStyle
+      : { filter: [
+          ...(((baseFilterStyle as unknown as { filter?: unknown[] }).filter) ?? []),
+          ...videoAdjustmentFilterArray(previewAdjustments),
+        ] } as unknown as ImageStyle
+    : baseFilterStyle;
   const filterRowRef = useRef<ScrollView>(null);
   const filterTabRowRef = useRef<ScrollView>(null);
   const filterSections = useRef<Partial<Record<FilterTab | 'Trending', FilterRailSection>>>({});
@@ -2597,7 +2603,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         captionLayers.length > 0 ||
         activeEffect !== null || (!slideSpan && magicPlan.active) ||
         filterSpans.length > 0 ||
-        hasVideoAdjustments(adjustments) ||
+        exportClips.some((item) => hasVideoAdjustments(item.adjustments ?? adjustments)) ||
         strokes.length > 0 ||
         autoCut ||
         exportClips.length > 1 ||
@@ -5072,7 +5078,29 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       setTimelineMusic(true);
     };
     const closeAdjust = () => { setAdjustmentPreview(null); setTimelineAdjustOpen(false); };
-    return <View style={{ flex: 1 }}><MultiTrackEditor clips={clips} currentClip={currentClip}
+    const commitClipAdjustments = (next: VideoAdjustments, enhance?: boolean) => {
+      if (!clip) return;
+      const normalized = normalizeVideoAdjustments(next);
+      useEditorStore.setState((state) => ({ clips: state.clips.map((item) => item.id === clip.id
+        ? { ...item, adjustments: normalized, ...(enhance === undefined ? {} : { enhance }) }
+        : item) }));
+      setAdjustmentPreview(null);
+    };
+    const applyAdjustmentsToAll = (next: VideoAdjustments) => {
+      const normalized = normalizeVideoAdjustments(next);
+      useEditorStore.setState((state) => ({ clips: state.clips.map((item) => item.type === 'video'
+        ? { ...item, adjustments: normalized }
+        : item) }));
+      setAdjustments(normalized);
+      setAdjustmentPreview(null);
+    };
+    const selectClipFilter = (name: FilterName) => {
+      if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name, intensity: previous[clip.id]?.intensity ?? 100 } }));
+    };
+    const changeClipFilterIntensity = (intensity: number) => {
+      if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name: previous[clip.id]?.name ?? 'Normal', intensity: Math.max(0, Math.min(100, Math.round(intensity))) } }));
+    };
+    return <View style={{ flex: 1 }}><MultiTrackEditor clips={clips} currentClip={currentClip} adjustSheetOpen={timelineAdjustOpen}
       onSelectClip={(index) => {
         if (index !== currentClip) seekTimeline(timelineStartOf(clips, index, speed));
       }} speed={speed} total={totalSeconds} playhead={playhead} playing={playing}
@@ -5116,7 +5144,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           openVoiceover(true);
           return;
         }
-        if (tool === 'adjust') { setTimelineAdjustOpen(true); return; }
+        if (tool === 'adjust') { setTimelineAdjustOpen(true); if (!playing) togglePlay(); return; }
         if (tool === 'captions') { openCaptions(); return; }
         returnFromMultiTool.current = true;
         leaveMultiTrack();
@@ -5146,6 +5174,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           onPlaybackStatusUpdate={onPlaybackStatus} /> : null}
         <VideoSharpenFilter id={sharpenFilterId} strength={sharpen} />
         <VideoVignette strength={vignette} />
+        <VideoGrain amount={grain} />
         {overlayLayers(frameWidth, frameHeight)}
         {magicOpen ? <>
           <Pressable accessibilityRole="button" accessibilityLabel="Close Magic" onPress={() => setMagicOpen(false)} style={StyleSheet.absoluteFill} />
@@ -5180,10 +5209,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           return { ...cue, startMs, durationMs, gain: clampNumber(patch.gain ?? cue.gain, 0, 1) };
         }))}
         removeCue={(id) => setSoundCues((current) => current.filter((cue) => cue.id !== id))} /> : null}
-      {timelineAdjustOpen && appActive ? <TimelineAdjustSheet value={adjustments} sourceUri={clip.uri}
-        positionMs={Math.round(Math.min(clip.end - 0.01, Math.max(clip.start, sourceAtTimeline(clips, playhead, speed).source)) * 1000)}
-        canExport={supportsVideoAdjustments()} canExportDetail={supportsVideoDetailAdjustments()} onPreview={setAdjustmentPreview}
-        onCommit={(value) => { setAdjustments(value); closeAdjust(); }} close={closeAdjust} /> : null}
+      {timelineAdjustOpen && appActive && clip ? <TimelineAdjustSheet
+        value={selectedClipAdjustments} thumbnailUri={thumbnails[clip.uri]}
+        filter={filter} filterIntensity={filterIntensity} enhance={Boolean(clip.enhance)}
+        onPreview={setAdjustmentPreview} onCommit={commitClipAdjustments} onApplyAll={applyAdjustmentsToAll}
+        onSelectFilter={selectClipFilter} onChangeFilterIntensity={changeClipFilterIntensity}
+        onFilterInteractionChange={setHistoryGesture} close={closeAdjust} /> : null}
     </View>;
   }
 
@@ -5270,6 +5301,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
             </GestureDetector>
             <VideoSharpenFilter id={sharpenFilterId} strength={sharpen} />
             <VideoVignette strength={vignette} />
+            <VideoGrain amount={grain} />
             {overlayLayers(previewFrameWidth, previewFrameHeight)}
             {transitionAlpha > 0 && (transitionId === 'fade' || transitionId === 'flash') ? (
               <View
