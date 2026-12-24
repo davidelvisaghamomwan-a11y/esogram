@@ -174,7 +174,6 @@ export default function MediaGalleryPicker({
   maxSelect = 10,
   onClose,
   onPick,
-  onCamera,
   onChooseFiles,
   validate,
 }: Props) {
@@ -632,7 +631,7 @@ export default function MediaGalleryPicker({
               ) : null
             }
           />
-          <View pointerEvents="none" style={styles.todayBadge}><Text style={styles.todayText}>Today</Text></View>
+          {assets[0] && new Date(assets[0].creationTime).toDateString() === new Date().toDateString() ? <View pointerEvents="none" style={styles.todayBadge}><Text style={styles.todayText}>Today</Text></View> : null}
           </View>
 
           {allowMultiple ? (
