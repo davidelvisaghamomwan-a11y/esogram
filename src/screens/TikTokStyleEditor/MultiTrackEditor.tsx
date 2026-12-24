@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FlatList, PanResponder, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from 'react-native';
+import { FlatList, Keyboard, KeyboardAvoidingView, PanResponder, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewProps } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
@@ -80,6 +80,12 @@ async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
   onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, renderPreview, renderMagic }: Props) {
   const { width, height } = useWindowDimensions();
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const insets = useSafeAreaInsets();
   const { language } = useLanguage();
   const compact = height < 450;
@@ -231,13 +237,13 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const sheetHeight = Math.max(250, Math.min(height * 0.4, 360));
   const reservedTimeline = 164 + (soundCues.length ? 26 : 0) + (voiceoverDuration > 0 ? 26 : 0);
   const sheetPreviewHeight = Math.max(120, Math.min(height * 0.34, height - insets.top - insets.bottom - 20 - 40 - sheetHeight - reservedTimeline));
-  const previewHeight = captionSheet ? sheetPreviewHeight : renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9) : standardPreview.height;
+  const previewHeight = captionSheet ? (keyboardOpen ? 0 : sheetPreviewHeight) : renderMagic ? Math.min(magicHeight, (width - 24) * 16 / 9) : standardPreview.height;
   const previewWidth = captionSheet ? previewHeight * 9 / 16 : renderMagic ? previewHeight * 9 / 16 : standardPreview.width;
   const half = trackWidth / 2;
   const trimLeftX = half + (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX - TRIM_HANDLE_W / 2;
   const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0);
 
-  return <View style={[styles.root, { paddingTop: captionSheet ? 8 : insets.top, paddingBottom: Math.max(insets.bottom, captionSheet ? 4 : 12) + 8 }]}>
+  return <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} enabled={Boolean(captionSheet)} style={[styles.root, { paddingTop: captionSheet ? 8 : insets.top, paddingBottom: Math.max(insets.bottom, captionSheet ? 4 : 12) + 8 }]}>
     {captionSheet ? null : <View style={[styles.header, compact && styles.compactBar]}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={hitSlop} onPress={onBack} style={styles.headerButton}>
         <Ionicons name="chevron-back" size={27} color="#FFFFFF" />
@@ -368,7 +374,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     {renderMagic?.(frames[clips[currentClip]?.id]?.[0])}
     {captionSheet ? <View style={{ height: sheetHeight }}>{captionSheet}</View> : null}
     {captionSheet ? null : <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={styles.dock}
-      contentContainerStyle={styles.dockContent} renderItem={({ item, index }) =>
+      contentContainerStyle={styles.dockContent}       renderItem={({ item, index }) =>
         <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ selected: item.id === 'edit' && editMode }} hitSlop={hitSlop} onPress={() => {
           if (item.id === 'edit') {
             if (!editMode) setScrollX(scrollXRef.current);
@@ -380,7 +386,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
           <Ionicons name={item.icon} color="#FFFFFF" size={item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx' ? 26 : 23} />
           <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toolText, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioToolText]}>{names[index]}</Text>
         </Pressable>} />}
-  </View>;
+  </KeyboardAvoidingView>;
 }
 
 const styles = StyleSheet.create({

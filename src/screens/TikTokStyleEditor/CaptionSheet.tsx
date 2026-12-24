@@ -66,8 +66,7 @@ export function CaptionSheet({
       { text: 'Split at playhead', onPress: () => onSplitLine(item.id) },
       { text: 'Merge with next line', onPress: () => onMergeNext(item.id) },
       { text: 'Delete line', style: 'destructive', onPress: () => onDeleteLine(item.id) },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+    ], { cancelable: true });
   };
 
   const pickLanguage = (code: string) => {
