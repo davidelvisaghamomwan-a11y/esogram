@@ -28,6 +28,9 @@ type RelatedVideo = {
   posterUrl?: string;
   thumbnailUrl?: string;
   imageUrl?: string;
+  thumbnail_url?: string;
+  poster_url?: string;
+  image_url?: string;
   caption?: string;
   title?: string;
 };
@@ -156,7 +159,7 @@ export default function CameraSoundSearchPage({ visible, onClose, onDiscover, on
           <Pressable onPress={onClose} style={styles.headerIcon} accessibilityRole="button" accessibilityLabel="Close sound search">
             <Ionicons name="close" size={27} color="#171717" />
           </Pressable>
-          <Text style={styles.headerTitle}>Sounds</Text>
+          <View style={styles.headerHeading}><Text style={styles.headerTitle}>Sounds</Text><Ionicons name="chevron-down" size={15} color="#171717" /></View>
           <View style={styles.headerIcon} />
         </View>
 
@@ -252,7 +255,7 @@ export default function CameraSoundSearchPage({ visible, onClose, onDiscover, on
                   <Text style={styles.sectionTitle}>Videos with related sounds</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.videoStrip}>
                     {videoRows.map((video) => {
-                      const uri = video.thumbnailUrl ?? video.posterUrl ?? video.thumbnail ?? video.imageUrl;
+                      const uri = video.thumbnailUrl ?? video.posterUrl ?? video.thumbnail ?? video.imageUrl ?? video.thumbnail_url ?? video.poster_url ?? video.image_url;
                       return (
                         <View key={video.id} style={styles.videoCard}>
                           {uri ? <Image source={{ uri }} style={styles.videoThumb} contentFit="cover" /> : <View style={[styles.videoThumb, styles.videoPlaceholder]}><Ionicons name="play" size={22} color="#FFFFFF" /></View>}
@@ -291,6 +294,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   header: { height: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10 },
   headerIcon: { width: 42, height: 44, alignItems: 'center', justifyContent: 'center' },
+  headerHeading: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   headerTitle: { color: '#171717', fontSize: 18, fontWeight: '800' },
   searchRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10, paddingTop: 8, paddingBottom: 13 },
   searchField: { flex: 1, minHeight: 42, borderRadius: 10, backgroundColor: '#F1F1F2', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 11 },
