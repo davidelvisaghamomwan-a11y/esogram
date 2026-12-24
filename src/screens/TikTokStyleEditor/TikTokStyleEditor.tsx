@@ -3000,9 +3000,16 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                   id: music.id,
                   title: music.title,
                   artist: music.artist,
-                  ...(music.loopToFit
-                    ? { startTime: 0, duration: PHOTO_MUSIC_MAX_SECONDS, loopToFit: true }
-                    : photoMusicSelection(music.trackDuration, music.startTime)),
+                  ...(music.trimDuration != null
+                    ? {
+                        startTime: music.trimStart ?? music.startTime,
+                        duration: music.trimDuration,
+                        trimStart: music.trimStart ?? music.startTime,
+                        trimDuration: music.trimDuration,
+                      }
+                    : music.loopToFit
+                      ? { startTime: 0, duration: PHOTO_MUSIC_MAX_SECONDS, loopToFit: true }
+                      : photoMusicSelection(music.trackDuration, music.startTime)),
                   trackDuration: music.trackDuration,
                 }
               : null,
