@@ -19,9 +19,12 @@ export type MusicChoice = {
   title: string;
   artist: string;
   startTime: number;
-  /** Selected music clip length in seconds: the video length, or 15 s at most for a photo. */
+  /** Selected music clip length in seconds. */
   duration?: number;
   trackDuration?: number;
+  /** Explicit selected source range, in seconds. */
+  trimStart?: number;
+  trimDuration?: number;
   /** Start at zero and repeat the selected song until the media ends. */
   loopToFit?: boolean;
   /** Direct stream URL for original audio attached from an audio page. */
