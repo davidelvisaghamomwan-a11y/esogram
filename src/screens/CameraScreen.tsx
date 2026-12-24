@@ -42,6 +42,7 @@ import { lookFilterStyle } from '../utils/filters';
 import CameraFilterPicker from './CameraFilterPicker';
 import CameraSoundSheet from './CameraSoundSheet';
 import CameraSoundTrimSheet from './CameraSoundTrimSheet';
+import CameraSoundSearchPage from './CameraSoundSearchPage';
 import { CameraEffectCarousel, CameraEffectStrip } from './CameraEffects';
 import { cameraModeName, cameraModes, type CameraMode } from './cameraCaptureModes';
 import { findReelEffect } from '@/lib/reelEffects';
@@ -89,6 +90,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   // "Use audio" sends a sound into this picker; it travels on to the editor.
   const [audioPreset, setAudioPreset] = useState<CreateAudioPreset | null>(getCreateAudioPreset);
   const [soundOpen, setSoundOpen] = useState(false);
+  const [soundSearchOpen, setSoundSearchOpen] = useState(false);
   const [soundTrimOpen, setSoundTrimOpen] = useState(false);
   useEffect(() => {
     // A preview from another screen must not run under the camera or a recording.
@@ -192,6 +194,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       setFiltersOpen(false);
       setEffectsOpen(false);
       setSoundOpen(false);
+      setSoundSearchOpen(false);
       captureGeneration.current += 1;
       pendingPhotoRef.current = false;
       pendingVideoRef.current = false;
@@ -808,7 +811,19 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       ) : null}
       {soundOpen ? <CameraSoundSheet selected={audioPreset?.id}
         onClose={() => { useAudioPreviewStore.getState().stop(); setSoundOpen(false); }}
-        onSelect={(track) => { useAudioPreviewStore.getState().stop(); setAudioPreset(track); setSoundOpen(false); }} /> : null}
+        onOpenSearch={() => setSoundSearchOpen(true)}
+        onSelect={(track) => { useAudioPreviewStore.getState().stop(); setAudioPreset(track); setSoundOpen(false); setSoundSearchOpen(false); }} /> : null}
+      <CameraSoundSearchPage
+        visible={soundSearchOpen}
+        onClose={() => setSoundSearchOpen(false)}
+        onDiscover={() => setSoundSearchOpen(false)}
+        onSelect={(track) => {
+          useAudioPreviewStore.getState().stop();
+          setAudioPreset(track);
+          setSoundSearchOpen(false);
+          setSoundOpen(false);
+        }}
+      />
       {soundTrimOpen && audioPreset ? (
         <CameraSoundTrimSheet
           title={audioPreset.title}
