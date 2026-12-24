@@ -146,3 +146,13 @@ for (const link_url of ['javascript:alert(1)', 'https://user:pass@example.test/'
 }
 await assert.rejects(api.createPost(req('/api/posts', 'owner', 'POST', { ...payload, title: 'a\nb' }), env), { code: 'invalid_title' });
 console.log('post details publication tests passed');
+
+const untitledVideo = await api.createPost(req('/api/posts', 'owner', 'POST', {
+  image_key: 'post/owner/video.mp4', media_type: 'video', title: '', caption: 'A video description #hello',
+}), env);
+assert.equal(untitledVideo.status, 201);
+const untitledVideoPost = await untitledVideo.json();
+assert.equal(untitledVideoPost.title, null);
+assert.equal(untitledVideoPost.caption, 'A video description #hello');
+assert.equal(untitledVideoPost.media_type, 'video');
+console.log('untitled video post accepted');

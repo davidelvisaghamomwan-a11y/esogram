@@ -18,7 +18,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import * as Clipboard from 'expo-clipboard';
 import { generatePostLink, generateReelLink } from '@/utils/deepLink';
-import { DEFAULT_POST_DETAILS, draftAudience, postCaption, type PostDetails, type PostDraftState } from './postDraftState';
+import { draftAudience, restorePostDetails, type PostDetails, type PostDraftState } from './postDraftState';
 import { ActivityIndicator, Alert, Animated, AppState, Easing, Image as NativeImage, InteractionManager, Keyboard, FlatList, LayoutAnimation, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, UIManager, View, useWindowDimensions, type GestureResponderEvent, type ImageStyle } from 'react-native';
 import { track } from '@/lib/diagnostics';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
@@ -95,6 +95,8 @@ import { autoCutPunchStrength, buildAutoCutPlan, buildTemplateAutoCutPlan, type 
 import { buildEditorDraft, draftPublishMetadata } from './unifiedDraft';
 import { CaptionTranscribeError, transcribeCaptions } from './captionTranscribe';
 import MediaGalleryPicker from '@/src/components/MediaGalleryPicker';
+import { removeDraft, useDraftOwner } from './DraftPill';
+import { useNotificationStore } from '@/store/notificationStore';
 import { saveSharedEditorDraft, writeEditorCheckpoint, type DraftAutoMusic, type SharedEditorDraft } from './editorDraft';
 import { clipResumePosition, shouldReleaseEditorMedia } from '@/lib/editorResume';
 import { EditorDock, EditorIcon, EDITOR_PINK } from './editorChrome';
@@ -310,6 +312,7 @@ function MusicArtwork({
 export type TikTokStyleEditorProps = {
   assets: MediaAsset[];
   draft?: SharedEditorDraft;
+  openDrafts: () => void;
   /** Speed chosen on the camera (0.5, 1 or 2). Used only when the timeline starts. */
   initialSpeed?: number;
   /** Story mode starts with the story framing. */
@@ -694,7 +697,7 @@ function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted, backHandler }: TikTokStyleEditorProps) {
+export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted: exitAfterPost, backHandler }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const { t, language } = useLanguage();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
@@ -775,7 +778,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [videoTransform, setVideoTransform] = useState<PhotoTransform>(DEFAULT_PHOTO_TRANSFORM);
   const [videoSizeOpen, setVideoSizeOpen] = useState(false);
   const [videoTool, setVideoTool] = useState<VideoTool | null>(null);
-  const [multiTrackOpen, setMultiTrackOpen] = useState(false);
+  const resumeTimeline = Boolean(draft?.draftId && !storyMode && draft.clips.every(c => c.type === 'video'));
+  const [multiTrackOpen, setMultiTrackOpen] = useState(resumeTimeline);
+  const { owner, username } = useDraftOwner();
+  const [exitSheet, setExitSheet] = useState(false);
+  const savingDraft = useRef(false);
+  const onPosted = useCallback(async () => {
+    if (draft?.draftId) {
+      try { await removeDraft(owner, username, draft.draftId); }
+      catch { useNotificationStore.getState().flash('Published, but the draft could not be removed.'); }
+    }
+    exitAfterPost();
+  }, [owner, username, draft?.draftId, exitAfterPost]);
   const [timelineMusic, setTimelineMusic] = useState(false);
   const [timelineClipOpen, setTimelineClipOpen] = useState(false);
   const [magicLook, setMagicLook] = useState(draft?.magicLook ?? NO_MAGIC);
@@ -788,7 +802,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [clipToolError, setClipToolError] = useState<string | null>(null);
   const [soundCues, setSoundCues] = useState<TimelineSoundCue[]>(() => normalizeSoundCues(draft?.soundCues));
   const [historyReady, setHistoryReady] = useState(false);
-  const [timelineHistoryStarted, setTimelineHistoryStarted] = useState(false);
+  const [timelineHistoryStarted, setTimelineHistoryStarted] = useState(resumeTimeline);
   const [historyGesture, setHistoryGesture] = useState(false);
   const returnToMultiTrack = useRef(false);
   const returnFromMultiTool = useRef(false);
@@ -817,7 +831,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [photoRatios, setPhotoRatios] = useState<Record<string, PhotoSize>>({});
   const [photoTransforms, setPhotoTransforms] = useState<Record<string, PhotoTransform>>({});
   const [photoPinching, setPhotoPinching] = useState(false);
-  const [playing, setPlaying] = useState(true);
+  const [playing, setPlaying] = useState(!resumeTimeline);
   const playingRef = useRef(playing);
   useEffect(() => { playingRef.current = playing; }, [playing]);
   const [appActive, setAppActive] = useState(() => !shouldReleaseEditorMedia(AppState.currentState));
@@ -856,7 +870,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const deleteToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Media is projected from the timeline so its order and edits have one owner.
   const [details, setDetails] = useState(() => ({
-    ...DEFAULT_POST_DETAILS, ...draft?.postDetails,
+    ...restorePostDetails(draft?.postDetails),
     description: draft?.caption ?? '',
     place: draft?.postLocation ?? null,
     privacySettings: normalizePostPrivacy({ ...draft?.privacy, audience: draft?.audience ?? initialAudience }),
@@ -948,7 +962,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const closeTemplates = useCallback(() => setTemplatesOpen(false), []);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [photoCropOpen, setPhotoCropOpen] = useState(false);
-  const [trayExpanded, setTrayExpanded] = useState(true);
+  const [trayExpanded, setTrayExpanded] = useState(draft?.trayExpanded ?? true);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const avatar = useProfileStore((state) => state.users[state.me]?.avatar);
   const templateBaseline = useRef<{
@@ -1129,7 +1143,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setEffectId(draft.effectId);
       setStrokes(draft.strokes);
       setDetails((previous) => ({
-        ...previous, ...DEFAULT_POST_DETAILS, ...draft.postDetails, description: draft.caption,
+        ...previous, ...restorePostDetails(draft.postDetails), description: draft.caption,
         place: draft.postLocation ?? null,
         privacySettings: normalizePostPrivacy({ ...draft.privacy, audience: draft.audience }),
       }));
@@ -2664,7 +2678,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, []);
 
   const post = useCallback(async (unlockClean?: (files: string[]) => void) => {
-    const publishedCaption = postCaption(postDetails.title, caption);
+    const publishedCaption = caption.trim();
     if (!picked.length || busy || abortRef.current || captionIssue(publishedCaption)) return;
     if (useEditorStore.getState().clips.length > 10 && useEditorStore.getState().clips.some(({ type }) => type === 'photo')) {
       setError('Choose up to 10 photos and videos for a post.');
@@ -2679,7 +2693,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setProgress({ value: 0, label: 'Preparing' });
     try {
       const state = useEditorStore.getState();
-      const metadata = { title: postDetails.title.trim(), linkUrl: postDetails.linkUrl,
+      const metadata = { title: '', linkUrl: postDetails.linkUrl,
         highQualityUpload: postDetails.moreOptions.highQualityUpload };
       const finishPost = async (id: string | undefined, files: string[], reel: boolean) => {
         if (controller.signal.aborted || !mountedRef.current) return;
@@ -2703,7 +2717,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         setProgress(null);
         clearCheckpoint();
         if (mountedRef.current && appActiveRef.current && !controller.signal.aborted) {
-          if (unlockClean) unlockClean(files); else onPosted();
+          if (unlockClean) unlockClean(files); else await onPosted();
         }
         if (warnings.length) Alert.alert('Post submitted', warnings.join(' '));
       };
@@ -4190,7 +4204,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setProgress(null);
       clearCheckpoint();
       if (mountedRef.current && appActiveRef.current && !controller.signal.aborted) {
-        if (unlockClean) unlockClean([preparedMedia.uri]); else onPosted();
+        if (unlockClean) unlockClean([preparedMedia.uri]); else await onPosted();
       }
     } catch (cause) {
       if (controller.signal.aborted || !mountedRef.current) return;
@@ -4260,26 +4274,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   };
 
   const saveDraftAndClose = async () => {
+    if (savingDraft.current || !latestDraftRef.current) return;
+    savingDraft.current = true;
+    setExitSheet(false);
     setProgress({ value: 0, label: 'Saving draft' });
     try {
-      const owner = useProfileStore.getState().me;
-      await saveSharedEditorDraft(owner, {
-        clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel, autoMusic: { ...autoMusicState.current },
-        videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
-        transition: transitionId, strokes, captions,
-        soundCues, adjustments, magicLook,
-        voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, start: voiceStart, sourceStart: voiceSourceStart, keepsOriginal: keepOriginalSound } : undefined,
-        cover: cover ? { ...cover, text: coverText, color: coverColor } : undefined,
-        autoCutPlan,
-        rotationDeg,
-        duckingEnabled,
-        coverTimeMs,
-      });
+      const snapshot = latestDraftRef.current;
+      const legacy = draft?.draftId?.includes(':');
+      await saveSharedEditorDraft(owner, { ...snapshot, draftId: legacy ? undefined : snapshot.draftId }, username);
+      if (legacy && draft?.draftId) await removeDraft(owner, username, draft.draftId);
       clearCheckpoint();
+      useNotificationStore.setState({ toast: { id: randomUUID(), text: 'Draft saved', route: '/create/drafts' } });
       onClose();
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Draft could not be saved.');
     } finally {
+      savingDraft.current = false;
       setProgress(null);
     }
   };
@@ -4291,6 +4301,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   };
 
   const requestClose = () => {
+    if (savingDraft.current) return;
+    if (exitSheet) { setExitSheet(false); return; }
     if (sfxOpen) { setSfxOpen(false); return; }
     if (magicOpen) { setMagicOpen(false); return; }
     if (timelineAdjustOpen) { setTimelineAdjustOpen(false); setAdjustmentPreview(null); return; }
@@ -4317,8 +4329,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     }
     if (textEditing) { cancelTextEdit(); return; }
     if (closeCanvasSheet()) return;
-    clearCheckpoint();
-    onClose();
+    setExitSheet(true);
   };
   useEffect(() => {
     if (!backHandler) return;
@@ -4493,6 +4504,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   };
 
   latestDraftRef.current = {
+    draftId: draft?.draftId, trayExpanded,
     clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel, autoMusic: { ...autoMusicState.current },
     videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
     transition: transitionId, strokes, captions, musicDetent, musicScrollOffset: musicScrollOffset.current,
@@ -5563,9 +5575,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           </View>
       ) : null}
 
-      {postPreview && (caption.trim() || postDetails.title.trim() || postDetails.linkUrl) ? (
+      {postPreview && (caption.trim() || postDetails.linkUrl) ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: insetBottom + 16, zIndex: 5 }}>
-          <Text style={styles.sectionLabel} numberOfLines={4}>{postCaption(postDetails.title, caption)}</Text>
+          <Text style={styles.sectionLabel} numberOfLines={4}>{caption.trim()}</Text>
           {postDetails.linkUrl ? <Text style={styles.hint} numberOfLines={1}>{postDetails.linkUrl}</Text> : null}
         </View>
       ) : null}
@@ -6337,7 +6349,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
       {storyFooterVisible && !dragging && panel !== 'stickers' && !filterPickerVisible ? (
-        !autoCutOpen ? <EditorDock clips={clips} thumbnails={thumbnails} current={currentClip}
+        !autoCutOpen ? <EditorDock onDrafts={() => { pauseVideo(); openDrafts(); }} clips={clips} thumbnails={thumbnails} current={currentClip}
           expanded={clip.type === 'video' ? videoTool === 'trim' : trayExpanded} busy={busy}
           trayToggle={clip.type === 'photo' || videoTool === 'trim'}
           showTray={clip.type === 'photo' || videoTool === 'trim'}
@@ -6374,6 +6386,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <Text style={styles.filterName}>{progress?.label} {Math.round(progress?.value ?? 0)}%</Text></View> : null}
         </EditorDock> : null
       ) : null}
+
+      {exitSheet && <EditorWhiteSheet title="Save your edits?" close={() => setExitSheet(false)}>
+        <Pressable accessibilityRole="button" style={styles.textButton} onPress={() => void saveDraftAndClose()}>
+          <Text style={{ fontSize: 17, fontWeight: '700' }}>Save draft</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" style={styles.textButton} onPress={() => { clearCheckpoint(); onClose(); }}>
+          <Text style={{ fontSize: 17, color: EDITOR_PINK }}>Discard</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" style={styles.textButton} onPress={() => setExitSheet(false)}>
+          <Text style={{ fontSize: 17 }}>Cancel</Text>
+        </Pressable>
+      </EditorWhiteSheet>}
 
       {confirmation ? (
         <SwipeSheet styles={styles} bottomInset={storyFooterHeight} closeLabel="Keep editing" onClose={() => setConfirmation(null)}>

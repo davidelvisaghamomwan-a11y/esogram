@@ -10110,7 +10110,7 @@ async function aiHostChat(request, env) {
 /* Reels: video posts in the same `posts` table                              */
 /* -------------------------------------------------------------------------- */
 
-const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.low_key, p.poster_key, p.caption, p.audience, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.audio_track_id, p.editor_data, p.hide_from_feed, u.is_ai,
+const REEL_SELECT = `SELECT p.id, p.user_id, p.media_type, p.image_key, p.low_key, p.poster_key, p.caption, p.title, p.audience, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.audio_track_id, p.editor_data, p.hide_from_feed, u.is_ai,
          p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.music_muted,
          p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
@@ -10146,6 +10146,7 @@ function mapReel(request, row, taggedUsers = [], commentPreview = null) {
     low_url: mediaUrl(request, row.low_key),
     poster_url: mediaUrl(request, row.poster_key ?? row.image_key),
     caption: row.caption ?? '',
+    title: row.title ?? null,
     media_type: row.media_type ?? 'video',
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
     audio_id: audioId,
@@ -10573,7 +10574,7 @@ async function listAudioReels(request, env, params) {
   const limit = Math.max(1, Math.min(30, Number(url.searchParams.get('limit') ?? AUDIO_PAGE_SIZE) || AUDIO_PAGE_SIZE));
   const rows = await all(
     env,
-    `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.audio_track_id,
+    `SELECT p.id, p.user_id, p.media_type, p.image_key, p.poster_key, p.caption, p.title, p.audio_track_id,
             p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.music_muted,
             p.created_at, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
             COALESCE(p.moderation_status, 'approved') AS moderation_status,

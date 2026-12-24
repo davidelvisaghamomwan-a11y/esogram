@@ -26,6 +26,7 @@ import { abortable } from './abortable';
 
 import { API_BASE_URL as API_BASE, MEDIA_CDN_URL, isApiConfigured as isFeedApiConfigured } from './config';
 import { postPrivacyLabels } from './postPrivacy';
+import { postDescription } from './postDescription';
 import { loadSession } from './session';
 import { getMediaAuthHeaders, setMediaAuthToken } from './media-auth';
 
@@ -415,7 +416,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     privacyLabels: postPrivacyLabels({ contentDisclosure: row.content_disclosure, aiGenerated: row.ai_generated }),
     subscriberPreviewSeconds: Math.max(0, Number(row.subscriber_preview_seconds ?? 0) || 0),
     allowDownloads: row.allow_downloads === undefined || row.allow_downloads === null ? true : Boolean(row.allow_downloads),
-    caption: row.caption ?? '',
+    caption: postDescription(row.caption, row.title),
     title: row.title ?? undefined,
     linkUrl: row.link_url ?? null,
     hasEditorTemplate: row.has_editor_template === true,

@@ -7,6 +7,7 @@
  * The intermediate values live here, not in route params, so going Back never
  * loses the caption, the filters or the tags. Only drafts are written to disk.
  */
+import { auth } from '@/lib/firebase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { ensureLaunchCleanup } from '@/lib/launchCleanup';
@@ -95,6 +96,7 @@ export type CreateAudience = 'Everyone' | 'Friends' | 'Subscribers' | 'Only you'
 export type MediaEdit = { filter: string; adjustments: Adjustments };
 
 export type CreateDraft = {
+  ownerId?: string;
   id: string;
   createdAt: string;
   kind: CreateKind;
@@ -354,6 +356,7 @@ export const useCreateStore = create<CreateState>()((set, get) => ({
     const state = get();
     const id = `draft-${Date.now()}`;
     const draft: CreateDraft = {
+      ownerId: auth?.currentUser?.uid,
       id,
       createdAt: new Date().toISOString(),
       kind: state.kind,

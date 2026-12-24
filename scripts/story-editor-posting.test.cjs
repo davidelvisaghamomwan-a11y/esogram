@@ -94,9 +94,9 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
       setNotice: () => {}, setProgress: () => {}, setCapture: () => {}, setPhotoNode: () => {},
       picked: [clip], useEditorStore: { getState: () => state }, mentionsIn: () => [],
       autoCutPlan: null, editorDraft: null, draftPublishMetadata: (value) => value,
-      voiceover: type === 'video' ? { uri: 'file:///voice.m4a', durationMs: 2500, volume: 0.7 } : null,
+      voiceover: type === 'video' ? { uri: 'file:///voice.m4a', startMs: 0, sourceStartMs: 0, durationMs: 2500, volume: 0.7 } : null,
       keepOriginalSound: false,
-      soundCues: type === 'video' ? [{ id: 'cue', soundId: 'pop', startMs: 1300, gain: 0.7 }] : [],
+      previewSoundCues: type === 'video' ? [{ id: 'cue', soundId: 'pop', startMs: 1300, gain: 0.7 }] : [],
       AudioMixer: { mix: async (uri, voiceUri, options) => {
         calls.mixes.push(['voice', uri, voiceUri, options]);
         return { uri: 'file:///voiced.mp4' };

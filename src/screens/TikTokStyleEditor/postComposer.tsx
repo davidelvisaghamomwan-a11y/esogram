@@ -11,7 +11,7 @@ import type { Location } from '@/lib/mockLocations';
 import type { PostPrivacySettings } from '@/lib/postPrivacy';
 import { EDITOR_PINK } from './editorChrome';
 import { EditorSlidePreview, EditorWhiteSheet } from './editorSheets';
-import { parsePostLink, postCaption, type PostDetails, type PostDraftState, type ShareTarget } from './postDraftState';
+import { parsePostLink, type PostDetails, type PostDraftState, type ShareTarget } from './postDraftState';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
 type Choice = { value: PostAudience; label: string };
@@ -50,7 +50,7 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
   const [searchState, setSearchState] = useState<'loading' | 'ready' | 'failed'>('ready');
   const [nearbyMessage, setNearbyMessage] = useState('');
   const busy = Boolean(progress);
-  const invalidCaption = captionIssue(postCaption(draft.title, caption));
+  const invalidCaption = captionIssue(caption.trim());
   const [insertionError, setInsertionError] = useState<string | null>(null);
   useEffect(() => {
     backHandler.current = () => {
@@ -167,11 +167,8 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
             </View>
           ))}
         </ScrollView>
-        <TextInput accessibilityLabel="Post title" value={draft.title}
-          onChangeText={(value) => onDetails({ title: limitTextEdit(draft.title, value.replace(/[\r\n]/g, ' '), 100) })}
-          placeholder="Add a catchy title" placeholderTextColor="#828282" style={styles.titleInput} editable={!busy} />
         <TextInput accessibilityLabel="Post description" value={caption} onChangeText={editDescription}
-          placeholder="Writing a long description can help get 3x more views on average." placeholderTextColor="#828282"
+          placeholder="Describe your post # @" placeholderTextColor="#828282"
           multiline style={[styles.description, { minHeight: height * 0.20 }]} editable={!busy} />
         <View style={styles.tools}>
           <Pressable accessibilityRole="button" accessibilityLabel="Find hashtags" disabled={busy} style={styles.smallTool}
@@ -393,7 +390,6 @@ const styles = StyleSheet.create({
   coverLabel: { position: 'absolute', left: 6, top: 5, color: '#fff', fontWeight: '800', textShadowColor: '#222', textShadowRadius: 4 },
   add: { backgroundColor: '#f2f2f2', width: 100, height: 100, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   overlay: { zIndex: 10 },
-  titleInput: { minHeight: 48, color: '#171717', fontWeight: '700', fontSize: 17, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#ddd' },
   rowHint: { maxWidth: '45%' },
   description: { color: '#171717', paddingVertical: 10, fontSize: 16, textAlignVertical: 'top' },
   tools: { flexDirection: 'row', gap: 8, paddingBottom: 8 },

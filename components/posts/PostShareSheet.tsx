@@ -13,6 +13,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useMemo } from 'react';
 import { Linking, Share } from 'react-native';
 import type { FeedPost } from '@/lib/feed';
+import { postDescriptionFirstLine } from '@/lib/postDescription';
 import { ShareSheet, type SharePerson } from '@/components/share/ShareSheet';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
@@ -44,8 +45,9 @@ export function PostShareSheet({
   const threads = useDmStore((state) => state.threads);
 
   const link = generatePostLink(post.id);
-  const message = post.caption
-    ? `${post.author.username} on Esogram: ${post.caption}\n${link}`
+  const description = postDescriptionFirstLine(post.caption);
+  const message = description
+    ? `${post.author.username} on Esogram: ${description}\n${link}`
     : `${post.author.username} on Esogram\n${link}`;
 
   const people = useMemo<SharePerson[]>(() => {

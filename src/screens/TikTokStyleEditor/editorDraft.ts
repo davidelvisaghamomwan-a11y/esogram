@@ -1,5 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { copyDraftMedia } from '@/lib/media/copyDraftMedia';
+import * as FileSystem from 'expo-file-system/legacy';
+import { randomUUID } from 'expo-crypto';
+import { Platform } from 'react-native';
 import type { PostAudience } from '@/lib/api';
 import type { Location } from '@/lib/mockLocations';
 import type { VideoSize, VideoTransform } from '@/lib/media/editorTimeline';
@@ -21,6 +23,9 @@ export type DraftAutoMusic = {
 };
 
 export type SharedEditorDraft = {
+  draftId?: string;
+  updatedAt?: number;
+  trayExpanded?: boolean;
   magicLook?: import('./magicStyles').MagicLook;
   clips: EditorClip[];
   texts: TextOverlay[];
@@ -66,7 +71,7 @@ export type SharedEditorDraft = {
 /** Small JSON state only; inline bitmaps make Android state bundles and drafts huge. */
 export const SHARED_DRAFT_MAX_CHARS = 512_000;
 
-function key(owner: string) {
+function legacyKey(owner: string) {
   return `esogram.shared-editor-draft.v1.${encodeURIComponent(owner)}`;
 }
 
@@ -75,35 +80,12 @@ function inlineBitmap(uri: string | undefined): boolean {
 }
 
 /** Reject inline pictures and oversized payloads before writing the draft. */
-export function assertSmallDraftPayload(payload: string, mediaUris: Array<string | undefined>): void {
+export function assertSmallDraftPayload(payload: string, mediaUris: (string | undefined)[]): void {
   if (mediaUris.some(inlineBitmap)) {
     throw new Error('Draft media must be a file, not an inline bitmap.');
   }
   if (payload.length > SHARED_DRAFT_MAX_CHARS) {
     throw new Error('Draft state is too large to save safely.');
-  }
-}
-
-/** Keep source files in app storage; cache URIs can disappear after a restart. */
-export async function saveSharedEditorDraft(owner: string, draft: SharedEditorDraft) {
-  if (!owner || !draft.clips.length) throw new Error('Sign in and choose media before saving a draft.');
-  const clips = await Promise.all(draft.clips.map(async (clip) => ({ ...clip, uri: await copyDraftMedia(clip.uri, clip.type) })));
-  const voiceover = draft.voiceover && { ...draft.voiceover, uri: await copyDraftMedia(draft.voiceover.uri, 'video') };
-  const cover = draft.cover && { ...draft.cover, uri: await copyDraftMedia(draft.cover.uri, 'photo') };
-  const payload = JSON.stringify({ ...draft, clips, voiceover, cover });
-  assertSmallDraftPayload(payload, [...clips.map((clip) => clip.uri), voiceover?.uri, cover?.uri]);
-  await AsyncStorage.setItem(key(owner), payload);
-}
-
-export async function loadSharedEditorDraft(owner: string): Promise<SharedEditorDraft | null> {
-  if (!owner) return null;
-  try {
-    const raw = await AsyncStorage.getItem(key(owner));
-    if (!raw) return null;
-    const draft = JSON.parse(raw) as SharedEditorDraft;
-    return Array.isArray(draft.clips) && draft.clips.length > 0 ? draft : null;
-  } catch {
-    return null;
   }
 }
 
@@ -129,4 +111,150 @@ export async function readEditorCheckpoint(uid: string): Promise<SharedEditorDra
   } catch {
     return null;
   }
+}
+
+const prefix = (owner: string) => `esogram.projects.v2.${encodeURIComponent(owner).replace(/\./g, "%2E")}.`;
+const storageKey = (owner: string, id: string) => prefix(owner) + id;
+const web = Platform.OS === 'web';
+const cacheName = 'esogram-project-files-v2';
+const missing = 'Draft media is missing. Restore the file or delete this draft.';
+const listeners = new Set<() => void>();
+export function subscribeDrafts(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+const changed = () => listeners.forEach((notify) => notify());
+
+export type Project = SharedEditorDraft & { draftId: string; updatedAt: number; folder?: string };
+function folderFor(id: string) {
+  if (web) return `${window.location.origin}/esogram-projects/${id}${id ? "/" : ""}`;
+  if (!FileSystem.documentDirectory) throw new Error('Private storage is unavailable.');
+  return `${FileSystem.documentDirectory}projects/${id}${id ? "/" : ""}`;
+}
+
+async function removeFolder(folder?: string) {
+  if (!folder) return;
+  const root = folderFor('');
+  if (!folder.startsWith(root) || !/^[a-f0-9-]{36}\/$/i.test(folder.slice(root.length))) return;
+  if (!web) return FileSystem.deleteAsync(folder, { idempotent: true });
+  const cache = await caches.open(cacheName);
+  for (const request of await cache.keys()) if (request.url.startsWith(folder)) await cache.delete(request);
+}
+
+async function readProject(key: string): Promise<Project | null> {
+  const raw = await AsyncStorage.getItem(key);
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw);
+    return Array.isArray(value?.clips) && value.clips.length ? value : null;
+  } catch { return null; }
+}
+
+export async function listProjects(owner: string, username: string) {
+  if (!owner) return [];
+  const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(prefix(owner)));
+  const items = (await Promise.all(keys.map(readProject))).filter((item): item is Project => !!item);
+  const legacy = username && await readProject(legacyKey(username));
+  if (legacy) items.push({ ...legacy, draftId: 'legacy', updatedAt: 0 });
+  return items.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+async function mapFiles(draft: SharedEditorDraft, convert: (uri: string, ext: string) => Promise<string>) {
+  const clips = await Promise.all(draft.clips.map(async (clip) => ({
+    ...clip, uri: await convert(clip.uri, clip.type === 'video' ? 'mp4' : 'jpg'),
+  })));
+  const voiceover = draft.voiceover && { ...draft.voiceover, uri: await convert(draft.voiceover.uri, 'm4a') };
+  const cover = draft.cover && { ...draft.cover, uri: await convert(draft.cover.uri, 'jpg') };
+  return { ...draft, clips, voiceover, cover };
+}
+
+export async function draftMediaUri(uri: string) {
+  if (!uri) throw new Error(missing);
+  if (web && uri.startsWith(folderFor(''))) {
+    const response = await (await caches.open(cacheName)).match(uri);
+    if (!response) throw new Error(missing);
+    return URL.createObjectURL(await response.blob());
+  }
+  if (!web && uri.startsWith('file:') && !(await FileSystem.getInfoAsync(uri)).exists) throw new Error(missing);
+  return uri;
+}
+
+const draftUrls = new WeakMap<SharedEditorDraft, string[]>();
+export function releaseDraftMedia(draft?: SharedEditorDraft) {
+  if (!draft) return;
+  draftUrls.get(draft)?.forEach(url => URL.revokeObjectURL(url));
+  draftUrls.delete(draft);
+}
+
+export async function loadSharedEditorDraft(project: Project) {
+  const files = new Map<string, Promise<string>>();
+  const urls: string[] = [];
+  const resolve = async (uri: string) => {
+    const result = await draftMediaUri(uri);
+    if (web && result !== uri) urls.push(result);
+    return result;
+  };
+  const draft = await mapFiles(project, uri => {
+    if (!files.has(uri)) files.set(uri, resolve(uri));
+    return files.get(uri)!;
+  }).catch(async error => {
+    await Promise.allSettled(files.values());
+    urls.forEach(url => URL.revokeObjectURL(url));
+    throw error;
+  });
+  if (urls.length) draftUrls.set(draft, urls);
+  if (draft.clips.every((clip) => clip.type === 'video')) {
+    draft.currentClip = 0;
+    draft.playhead = 0;
+  }
+  return draft;
+}
+
+// Write a new generation first. A failed copy must leave the last save usable.
+export async function saveSharedEditorDraft(owner: string, draft: SharedEditorDraft, username: string) {
+  if (!owner || !draft.clips.length) throw new Error('Sign in and choose media before saving a draft.');
+  const id = draft.draftId && draft.draftId !== 'legacy' ? draft.draftId : randomUUID();
+  const key = storageKey(owner, id);
+  const previous = await readProject(key);
+  const folder = folderFor(randomUUID());
+  const copies = new Map<string, Promise<string>>();
+  const copy = async (uri: string, fallback: string) => {
+    if (!web && /^https?:\/\//i.test(uri)) return uri;
+    const ext = uri.split('?')[0].match(/\.(mp4|mov|webm|jpg|jpeg|png|gif|heic|heif|webp|m4a|wav)$/i)?.[1] ?? fallback;
+    const target = folder + randomUUID() + '.' + ext;
+    if (web) {
+      const cache = await caches.open(cacheName);
+      const response = uri.startsWith(folderFor('')) ? await cache.match(uri) : await fetch(uri);
+      if (!response?.ok) throw new Error(missing);
+      await cache.put(target, response);
+    } else {
+      await FileSystem.copyAsync({ from: uri, to: target });
+    }
+    return target;
+  };
+  try {
+    if (!web) await FileSystem.makeDirectoryAsync(folder, { intermediates: true });
+    const stored = await mapFiles(draft, (uri, ext) => {
+      if (!copies.has(uri)) copies.set(uri, copy(uri, ext));
+      return copies.get(uri)!;
+    });
+    const payload = JSON.stringify({ ...stored, draftId: id, folder, updatedAt: Date.now() });
+    assertSmallDraftPayload(payload, [...stored.clips.map(c => c.uri), stored.cover?.uri, stored.voiceover?.uri]);
+    await AsyncStorage.setItem(key, payload);
+  } catch (error) {
+    await Promise.allSettled(copies.values());
+    await removeFolder(folder).catch(() => {});
+    throw error;
+  }
+  if (draft.draftId === 'legacy') await AsyncStorage.removeItem(legacyKey(username));
+  changed();
+  await removeFolder(previous?.folder).catch(() => {});
+}
+
+export async function deleteProject(owner: string, username: string, id: string) {
+  const key = id === 'legacy' ? legacyKey(username) : storageKey(owner, id);
+  const project = await readProject(key);
+  await AsyncStorage.removeItem(key);
+  changed();
+  await removeFolder(project?.folder).catch(() => {});
 }

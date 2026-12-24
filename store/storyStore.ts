@@ -963,6 +963,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   addDraft: async (draft) => {
     const row: StoryDraft = {
       ...draft,
+      ownerId: auth?.currentUser?.uid,
       id: `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       createdAt: new Date().toISOString(),
     };

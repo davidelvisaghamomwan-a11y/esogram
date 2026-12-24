@@ -201,6 +201,7 @@ export type Story = {
 };
 
 export type StoryDraft = {
+  ownerId?: string;
   id: string;
   uri: string;
   kind: StoryKind;

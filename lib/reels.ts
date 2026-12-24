@@ -21,6 +21,7 @@ import { ApiError, apiRequest, mediaUrl } from './api';
 import { isApiConfigured } from './config';
 import type { FeedPost, MediaSource, PostRow } from './feed';
 import { postPrivacyLabels } from './postPrivacy';
+import { postDescription } from './postDescription';
 import type { ProfileReel } from './profileData';
 
 /** How many reels the first load and every "load more" asks for. */
@@ -367,6 +368,7 @@ type ReelRow = {
   low_url?: string | null;
   poster_url?: string | null;
   caption?: string | null;
+  title?: string | null;
   has_editor_template?: boolean;
   has_music?: number | boolean | null;
   audio_id?: string | null;
@@ -442,7 +444,7 @@ export function mapReelRow(row: ReelRow): Reel {
     typeof row.effects === 'string'
       ? row.effects.split(',').map((item) => item.trim()).filter(Boolean)
       : row.effects ?? [];
-  const caption = row.caption ?? '';
+  const caption = postDescription(row.caption, row.title);
   const tagPins = normalizeTagPins(row.tagged_users);
   const audioId = row.audio_id ?? `audio-original-${row.username}`;
   const hasMusic =
@@ -522,7 +524,7 @@ export function reelFromPostRow(row: PostRow): Reel {
     video_url: row.image_url || mediaUrl(row.image_key),
     low_url: row.low_url || mediaUrl(row.low_key),
     poster_url: row.poster_url || mediaUrl(row.poster_key),
-    caption: row.caption,
+    caption: row.caption, title: row.title,
     has_editor_template: row.has_editor_template,
     audio_id: row.audio?.id,
     audio_name: row.audio?.name,

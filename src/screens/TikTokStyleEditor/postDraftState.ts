@@ -22,6 +22,11 @@ export const DEFAULT_POST_DETAILS: PostDetails = {
   title: '', linkUrl: null, moreOptions: { saveToDevice: false, highQualityUpload: false }, shareTo: null,
 };
 
+/** Ignore the retired title while keeping other settings from older drafts. */
+export function restorePostDetails(details?: Partial<PostDetails>): PostDetails {
+  return { ...DEFAULT_POST_DETAILS, ...details, title: '' };
+}
+
 export function draftAudience(audience: PostAudience): PostPrivacy {
   return audience.toLowerCase() as PostPrivacy;
 }
@@ -33,8 +38,4 @@ export function parsePostLink(value: string): string | null {
     return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password && url.href.length <= 2048
       ? url.href : null;
   } catch { return null; }
-}
-
-export function postCaption(title: string, description: string): string {
-  return [title.trim(), description.trim()].filter(Boolean).join('\n\n');
 }

@@ -16,6 +16,7 @@ import { Share } from 'react-native';
 import { generateReelLink } from '@/utils/deepLink';
 import { go } from '@/utils/navigation';
 import type { Reel } from '@/lib/reels';
+import { postDescriptionFirstLine } from '@/lib/postDescription';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 
@@ -27,8 +28,9 @@ export function useReelShare(reel: Reel | undefined) {
   const [notice, setNotice] = useState('');
 
   const link = reel ? generateReelLink(reel.id) : '';
+  const description = reel ? postDescriptionFirstLine(reel.caption) : '';
   const message = reel
-    ? `${reel.username} on Esogram: ${reel.caption || 'Watch this reel'}\n${link}`
+    ? `${reel.username} on Esogram: ${description || 'Watch this reel'}\n${link}`
     : link;
 
   const flash = (text: string) => {
