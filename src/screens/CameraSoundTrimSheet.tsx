@@ -168,7 +168,7 @@ export default function CameraSoundTrimSheet({
           <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Cancel trim">
             <Text style={[styles.headerAction, { color: theme.text }]}>Cancel</Text>
           </Pressable>
-          <Text style={[styles.headerTime, { color: theme.text }]}>{timeLabel(start)} / {timeLabel(total)}</Text>
+          <View style={styles.headerClock}><Text style={[styles.headerTime, { color: theme.text }]}>{timeLabel(start)} / {timeLabel(total)}</Text></View>
           <Pressable onPress={handleDone} hitSlop={10} accessibilityRole="button" accessibilityLabel="Done trimming">
             <Text style={[styles.headerAction, { color: theme.accent }]}>Done</Text>
           </Pressable>
@@ -223,7 +223,7 @@ export default function CameraSoundTrimSheet({
                   key={index}
                   style={{
                     width: BAR_WIDTH,
-                    height: 8 + ((index * 7) % 18),
+                    height: 12,
                     marginRight: BAR_GAP,
                     borderRadius: 2,
                     backgroundColor: theme.borderStrong,
@@ -241,7 +241,7 @@ export default function CameraSoundTrimSheet({
         </View>
 
         <Text style={[styles.selectedLabel, { color: theme.text }]}>
-          {timeLabel(windowLength)} selected
+          {Math.round(windowLength)}s selected
         </Text>
 
         {waveformPeaks.length ? null : (
@@ -275,7 +275,8 @@ const styles = StyleSheet.create({
   content: { gap: 16, paddingBottom: 20 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
   headerAction: { fontSize: 15, fontWeight: '700' },
-  headerTime: { fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  headerClock: { flex: 2, alignItems: 'center' },
+  headerTime: { fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'], textAlign: 'center' },
   trackTitle: { fontSize: 15, fontWeight: '700', textAlign: 'center' },
   previewRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   waveformViewport: { width: '100%', height: 64, overflow: 'hidden', borderRadius: 10, justifyContent: 'center' },
