@@ -91,6 +91,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [audioPreset, setAudioPreset] = useState<CreateAudioPreset | null>(getCreateAudioPreset);
   const [soundOpen, setSoundOpen] = useState(false);
   const [soundSearchOpen, setSoundSearchOpen] = useState(false);
+  const [soundHotResetToken, setSoundHotResetToken] = useState(0);
   const [soundTrimOpen, setSoundTrimOpen] = useState(false);
   useEffect(() => {
     // A preview from another screen must not run under the camera or a recording.
@@ -812,11 +813,12 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       {soundOpen ? <CameraSoundSheet selected={audioPreset?.id}
         onClose={() => { useAudioPreviewStore.getState().stop(); setSoundOpen(false); }}
         onOpenSearch={() => setSoundSearchOpen(true)}
+        hotResetToken={soundHotResetToken}
         onSelect={(track) => { useAudioPreviewStore.getState().stop(); setAudioPreset(track); setSoundOpen(false); setSoundSearchOpen(false); }} /> : null}
       <CameraSoundSearchPage
         visible={soundSearchOpen}
         onClose={() => setSoundSearchOpen(false)}
-        onDiscover={() => setSoundSearchOpen(false)}
+        onDiscover={() => { setSoundHotResetToken((value) => value + 1); setSoundSearchOpen(false); }}
         onSelect={(track) => {
           useAudioPreviewStore.getState().stop();
           setAudioPreset(track);
