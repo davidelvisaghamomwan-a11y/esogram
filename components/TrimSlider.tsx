@@ -51,7 +51,8 @@ export function TrimSlider({ duration, start, end, tokens, onChange, height = 48
       onPanResponderMove: (_event, gesture) => {
         const perSecond = pxPerSecond();
         if (!perSecond) return;
-        const next = Math.max(0, Math.min(startOriginRef.current + gesture.dx / perSecond, duration - (fixedWindow ?? 1)));
+        const maxStart = fixedWindow ? duration - fixedWindow : endRef.current - 1;
+        const next = Math.max(0, Math.min(startOriginRef.current + gesture.dx / perSecond, maxStart));
         // Snap to whole seconds, the unit the timeline labels show.
         const snapped = Math.round(next);
         onChange(snapped, fixedWindow ? Math.min(duration, snapped + fixedWindow) : endRef.current);
