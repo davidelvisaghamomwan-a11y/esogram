@@ -151,6 +151,14 @@ CREATE TABLE IF NOT EXISTS likes (
   created_at TEXT NOT NULL,
   PRIMARY KEY (post_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS reposts (
+  post_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (post_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_reposts_user ON reposts (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reposts_post ON reposts (post_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS post_tags (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, tagged_by TEXT NOT NULL, x REAL NOT NULL DEFAULT 0.5, y REAL NOT NULL DEFAULT 0.5, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, tag_time REAL NOT NULL DEFAULT 0, tag_track TEXT, UNIQUE(post_id, user_id));
 CREATE INDEX IF NOT EXISTS idx_post_tags_post ON post_tags (post_id);

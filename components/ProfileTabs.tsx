@@ -12,7 +12,7 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { selectionHaptic } from '@/lib/haptics';
 import { useTheme } from '@/lib/theme';
 
-export type ProfileTabKey = 'posts' | 'reels' | 'tagged';
+export type ProfileTabKey = 'posts' | 'reels' | 'tagged' | 'reposts';
 
 const TABS: {
   key: ProfileTabKey;
@@ -22,6 +22,7 @@ const TABS: {
   { key: 'posts', label: 'Photos', icon: 'grid-outline' },
   { key: 'reels', label: 'Reels', icon: 'film-outline' },
   { key: 'tagged', label: 'Tagged', icon: 'person-circle-outline' },
+  { key: 'reposts', label: 'Reposts', icon: 'repeat' },
 ];
 
 export function ProfileTabs({
