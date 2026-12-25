@@ -30,6 +30,7 @@ import {
   signIn,
   signInWithGoogleIdToken,
   beginGoogleRedirectSignIn,
+  beginFacebookRedirectSignIn,
   completeGoogleRedirectSignIn,
   signInWithFacebookAccessToken,
   signOut,
@@ -185,9 +186,11 @@ export default function App() {
         // A temporary network/server failure must not erase the saved Firebase session.
         // A 403 disabled/suspended account is not temporary: open the reason page.
         if (!active) return;
-        openDisabledPage(err, 'this account');
+        if (openDisabledPage(err, 'this account')) return;
         if (err instanceof ApiError && err.code === 'two_factor_required') {
           setTwoFactorPrompt(true);
+        } else if (err instanceof ApiError && err.code !== 'session_required' && err.code !== 'no_api') {
+          setError(err.message);
         }
       } finally {
         if (active) setCheckingSession(false);
@@ -254,6 +257,23 @@ export default function App() {
   const onFacebookLoginPress = async () => {
     if (busy || googleBusy || facebookBusy) return;
     setError('');
+    if (Platform.OS === 'web') {
+      if (!isFirebaseConfigured) {
+        setError(t.login.notConfigured);
+        return;
+      }
+      setFacebookBusy(true);
+      try {
+        await beginFacebookRedirectSignIn();
+      } catch (err) {
+        if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
+        if (openDisabledPage(err, identifier.trim() || 'this account')) return;
+        setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
+      } finally {
+        setFacebookBusy(false);
+      }
+      return;
+    }
     if (!isFacebookConfigured) {
       setError('Facebook sign-in is not configured yet. Add the Facebook App ID to the Esogram Android build configuration.');
       return;
@@ -281,7 +301,14 @@ export default function App() {
         });
       }
     } catch (err) {
+      if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
       if (openDisabledPage(err, identifier.trim() || 'this account')) return;
+      if (err instanceof ApiError && err.code === 'two_factor_required') {
+        setError('');
+        setTwoFactorCode('');
+        setTwoFactorPrompt(true);
+        return;
+      }
       setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
     } finally {
       setFacebookBusy(false);

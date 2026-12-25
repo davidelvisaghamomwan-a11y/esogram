@@ -21,6 +21,12 @@ export const isFirebaseConfigured = Boolean(
     FIREBASE_CONFIG.appId
 );
 
+/** Public Meta Facebook Login app ID (never put the App Secret in client code). */
+export const FACEBOOK_APP_ID =
+  (import.meta.env.VITE_FACEBOOK_APP_ID as string | undefined)?.trim() || '1898082017853289';
+
+export const isFacebookConfigured = FACEBOOK_APP_ID.length > 0;
+
 export const DEFAULT_PROFILE_USERNAME = 'davidaghmomwan';
 
 export const HIDDEN_POST_IDS = new Set<string>([

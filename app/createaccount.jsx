@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -17,13 +18,24 @@ import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { type } from '@/lib/typography';
 import { LanguageMenu } from '@/components/LanguageMenu';
-import { ApiError, checkUsernameAvailability, isApiConfigured, signUp, signInWithFacebookAccessToken } from '@/lib/api';
+import {
+  ApiError,
+  beginFacebookRedirectSignIn,
+  checkUsernameAvailability,
+  completeGoogleRedirectSignIn,
+  isApiConfigured,
+  signInWithFacebookAccessToken,
+  signUp,
+} from '@/lib/api';
 import { isFacebookConfigured, isFirebaseConfigured } from '@/lib/config';
 import {
   facebookAccessTokenFromResult,
   facebookAuthErrorMessage,
   useFacebookAuthRequest,
 } from '@/lib/facebookAuth';
+import { isAccountDisabledError } from '@/lib/disabledApi';
+import { suspendedInfoFromError } from '@/lib/suspendedApi';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { dobProblem, isoFromParts, partsFromISO } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
@@ -58,6 +70,39 @@ const Createaccount = () => {
   const [checkingUsername, setCheckingUsername] = useState(false);
   // The rule answers as you type, before any request goes out.
   const handleProblem = username.length ? usernameError(normalizeUsername(username)) : null;
+
+  // Complete a Firebase web OAuth redirect (e.g. Facebook) when returning to /createaccount.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !isApiConfigured || !isFirebaseConfigured) return;
+    let active = true;
+    void (async () => {
+      try {
+        const redirected = await completeGoogleRedirectSignIn();
+        if (!active || !redirected) return;
+        if (redirected.profile) {
+          await useAccountDeleteStore.getState().reset();
+          router.replace('/home');
+        } else {
+          router.replace({ pathname: '/finish-signup', params: { name: redirected.displayName } });
+        }
+      } catch (err) {
+        if (!active) return;
+        if (isAccountDisabledError(err)) {
+          useSuspendedStore.getState().setSuspended(suspendedInfoFromError(err, 'this account'));
+          router.replace('/account/suspended');
+          return;
+        }
+        if (err instanceof ApiError && err.code === 'two_factor_required') {
+          router.replace('/');
+          return;
+        }
+        setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // A good name is checked shortly after typing stops, so the field can answer
   // "Available" without a submit.
@@ -157,6 +202,27 @@ const Createaccount = () => {
   const handleFacebookLogin = async () => {
     if (busy || facebookBusy) return;
     setError('');
+    if (Platform.OS === 'web') {
+      if (!isFirebaseConfigured) {
+        setError(t.login.notConfigured);
+        return;
+      }
+      setFacebookBusy(true);
+      try {
+        await beginFacebookRedirectSignIn();
+      } catch (err) {
+        if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
+        if (isAccountDisabledError(err)) {
+          useSuspendedStore.getState().setSuspended(suspendedInfoFromError(err, 'this account'));
+          router.replace('/account/suspended');
+          return;
+        }
+        setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
+      } finally {
+        setFacebookBusy(false);
+      }
+      return;
+    }
     if (!isFacebookConfigured) {
       setError('Facebook sign-in is not configured. Check the Facebook App ID in the build configuration.');
       return;
@@ -174,12 +240,22 @@ const Createaccount = () => {
       if (!accessToken) return;
       const signedIn = await signInWithFacebookAccessToken(accessToken);
       if (signedIn.profile) {
+        await useAccountDeleteStore.getState().reset();
         router.replace('/home');
       } else {
         router.replace({ pathname: '/finish-signup', params: { name: signedIn.displayName } });
       }
     } catch (err) {
       if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
+      if (isAccountDisabledError(err)) {
+        useSuspendedStore.getState().setSuspended(suspendedInfoFromError(err, 'this account'));
+        router.replace('/account/suspended');
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'two_factor_required') {
+        router.replace('/');
+        return;
+      }
       setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
     } finally {
       setFacebookBusy(false);

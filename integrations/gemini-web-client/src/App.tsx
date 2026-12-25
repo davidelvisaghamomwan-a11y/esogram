@@ -21,6 +21,8 @@ import { ReelsView } from './components/ReelsView';
 import { StoriesTray } from './components/StoriesTray';
 import { StoryViewer } from './components/StoryViewer';
 import { VerifiedBadge } from './components/VerifiedBadge';
+import logoMarkBlack from './assets/images/logo-mark-black.png';
+import logoMarkWhite from './assets/images/logo-mark-white.png';
 import {
   buildShareUrl,
   fetchHomeFeed,
@@ -28,9 +30,18 @@ import {
   fetchSuggestions,
   groupStoriesByUser,
   isTruthyFlag,
+  setPostLiked,
+  setPostSaved,
+  setUserFollowing,
 } from './lib/api';
 import { DEFAULT_PROFILE_USERNAME } from './lib/config';
-import { loadStoredSession, type WebAuthSession } from './lib/firebaseAuth';
+import {
+  completeFacebookRedirectSignIn,
+  loadStoredSession,
+  refreshWebSession,
+  subscribeWebAuth,
+  type WebAuthSession,
+} from './lib/firebaseAuth';
 import type { EsogramPost, EsogramStory, EsogramUserSummary, NavTab } from './lib/types';
 
 type OpenPostState = {
@@ -234,6 +245,44 @@ export default function App() {
       });
   }, []);
 
+  const authUid = authSession?.uid ?? null;
+  const authUsername = authSession?.username ?? null;
+  const isSignedIn = Boolean(authSession && authSession.username);
+
+  useEffect(() => {
+    const unsubscribe = subscribeWebAuth((next) => {
+      setAuthSession(next);
+    });
+    let cancelled = false;
+    void (async () => {
+      try {
+        const fbResult = await completeFacebookRedirectSignIn();
+        if (cancelled) return;
+        if (fbResult) {
+          setAuthSession(fbResult.session);
+          if (fbResult.needsProfile) {
+            setAuthAction('finish your profile');
+          } else {
+            showToast('Signed in with Facebook');
+          }
+          return;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          showToast(err instanceof Error ? err.message : 'Facebook sign-in failed.');
+        }
+      }
+      const stored = loadStoredSession();
+      if (stored && (!stored.expiresAt || stored.expiresAt - Date.now() < 120_000 || !stored.sessionToken)) {
+        refreshWebSession(stored).catch(() => {});
+      }
+    })();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [showToast]);
+
   useEffect(() => {
     const controller = new AbortController();
     loadHome(controller.signal);
@@ -249,7 +298,7 @@ export default function App() {
     });
 
     return () => controller.abort();
-  }, [loadHome]);
+  }, [loadHome, authUid]);
 
   const loadMoreHome = () => {
     if (!nextCursor || loadingMore) return;
@@ -323,9 +372,92 @@ export default function App() {
     [showToast]
   );
 
-  const logoSrc = darkMode
-    ? '/src/assets/images/logo-mark-white.png'
-    : '/src/assets/images/logo-mark-black.png';
+  const handlePostUpdated = useCallback((updated: EsogramPost) => {
+    setPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    setOpenPost((prev) =>
+      prev && prev.id === updated.id ? { ...prev, initialPost: updated } : prev
+    );
+  }, []);
+
+  const handleToggleLikePost = useCallback(
+    async (post: EsogramPost) => {
+      if (!authSession) {
+        setAuthAction('like posts');
+        return;
+      }
+      if (!authSession.username) {
+        setAuthAction('finish your profile');
+        return;
+      }
+      const nextLiked = !isTruthyFlag(post.liked_by_me);
+      const delta = nextLiked ? 1 : -1;
+      const optimistic: EsogramPost = {
+        ...post,
+        liked_by_me: nextLiked,
+        like_count: Math.max(0, Number(post.like_count ?? 0) + delta),
+      };
+      handlePostUpdated(optimistic);
+      try {
+        await setPostLiked(post.id, nextLiked);
+      } catch (err) {
+        handlePostUpdated(post);
+        showToast(err instanceof Error ? err.message : 'Could not update like');
+      }
+    },
+    [authSession, handlePostUpdated, showToast]
+  );
+
+  const handleToggleSavePost = useCallback(
+    async (post: EsogramPost) => {
+      if (!authSession) {
+        setAuthAction('save posts');
+        return;
+      }
+      if (!authSession.username) {
+        setAuthAction('finish your profile');
+        return;
+      }
+      const nextSaved = !isTruthyFlag(post.saved_by_me);
+      const optimistic: EsogramPost = { ...post, saved_by_me: nextSaved };
+      handlePostUpdated(optimistic);
+      try {
+        await setPostSaved(post.id, nextSaved);
+        showToast(nextSaved ? 'Saved' : 'Removed from saved');
+      } catch (err) {
+        handlePostUpdated(post);
+        showToast(err instanceof Error ? err.message : 'Could not save post');
+      }
+    },
+    [authSession, handlePostUpdated, showToast]
+  );
+
+  const handleToggleFollowSuggestion = useCallback(
+    async (user: EsogramUserSummary) => {
+      if (!authSession) {
+        setAuthAction(`follow @${user.username}`);
+        return;
+      }
+      if (!authSession.username) {
+        setAuthAction('finish your profile');
+        return;
+      }
+      const nextFollowing = !isTruthyFlag(user.is_following);
+      setSuggestedUsers((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, is_following: nextFollowing } : u))
+      );
+      try {
+        await setUserFollowing(user.id, nextFollowing);
+      } catch (err) {
+        setSuggestedUsers((prev) =>
+          prev.map((u) => (u.id === user.id ? { ...u, is_following: !nextFollowing } : u))
+        );
+        showToast(err instanceof Error ? err.message : 'Could not update follow');
+      }
+    },
+    [authSession, showToast]
+  );
+
+  const logoSrc = darkMode ? logoMarkWhite : logoMarkBlack;
 
   const navItems: Array<{ id: NavTab; label: string; icon: typeof Home }> = [
     { id: 'home', label: 'Home', icon: Home },
@@ -361,7 +493,7 @@ export default function App() {
                   key={id}
                   type="button"
                   onClick={() => {
-                    if (id === 'profile') setProfileUsername(DEFAULT_PROFILE_USERNAME);
+                    if (id === 'profile') setProfileUsername(authUsername || DEFAULT_PROFILE_USERNAME);
                     setTab(id);
                   }}
                   className={`w-full flex items-center gap-4 px-3 py-3 rounded-lg transition-colors cursor-pointer ${
@@ -492,6 +624,8 @@ export default function App() {
                         onLocationClick={openLocationSearch}
                         onOpenAudio={handleOpenAudio}
                         onAuthAction={(label) => setAuthAction(label)}
+                        onToggleLike={(p) => void handleToggleLikePost(p)}
+                        onToggleSave={(p) => void handleToggleSavePost(p)}
                         onShare={handleShare}
                       />
                     ))}
@@ -549,10 +683,14 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setAuthAction(`follow @${u.username}`)}
-                          className="text-xs font-semibold text-[var(--accent)] hover:opacity-75 shrink-0 cursor-pointer"
+                          onClick={() => void handleToggleFollowSuggestion(u)}
+                          className={`text-xs font-semibold hover:opacity-75 shrink-0 cursor-pointer ${
+                            isTruthyFlag(u.is_following)
+                              ? 'text-[var(--text-muted)]'
+                              : 'text-[var(--accent)]'
+                          }`}
                         >
-                          Follow
+                          {isTruthyFlag(u.is_following) ? 'Following' : 'Follow'}
                         </button>
                       </div>
                     ))}
@@ -607,11 +745,14 @@ export default function App() {
 
         {tab === 'reels' && (
           <ReelsView
+            isSignedIn={isSignedIn}
+            authUid={authUid}
             onOpenUser={openUserProfile}
             onHashtagClick={openHashtag}
             onOpenAudio={handleOpenAudio}
             onOpenReelDetail={(p) => setOpenPost({ id: p.id, initialPost: p, isReel: true })}
             onAuthAction={(label) => setAuthAction(label)}
+            onNotify={showToast}
             onShare={handleShare}
           />
         )}
@@ -619,10 +760,13 @@ export default function App() {
         {tab === 'profile' && (
           <ProfileView
             username={profileUsername}
+            currentUsername={authUsername}
+            authUid={authUid}
             onOpenPostById={(id, initialPost) => setOpenPost({ id, initialPost })}
             onOpenUser={openUserProfile}
             onHashtagClick={openHashtag}
             onAuthAction={(label) => setAuthAction(label)}
+            onNotify={showToast}
           />
         )}
       </main>
@@ -639,7 +783,7 @@ export default function App() {
               key={id}
               type="button"
               onClick={() => {
-                if (id === 'profile') setProfileUsername(DEFAULT_PROFILE_USERNAME);
+                if (id === 'profile') setProfileUsername(authUsername || DEFAULT_PROFILE_USERNAME);
                 setTab(id);
               }}
               aria-label={label}
@@ -668,12 +812,16 @@ export default function App() {
           postId={openPost.id}
           initialPost={openPost.initialPost}
           isReel={openPost.isReel}
+          isSignedIn={isSignedIn}
+          currentUsername={authUsername}
           onClose={() => setOpenPost(null)}
           onOpenUser={openUserProfile}
           onHashtagClick={openHashtag}
           onLocationClick={openLocationSearch}
           onOpenAudio={handleOpenAudio}
           onAuthAction={(label) => setAuthAction(label)}
+          onPostUpdated={handlePostUpdated}
+          onNotify={showToast}
           onShare={handleShare}
         />
       )}

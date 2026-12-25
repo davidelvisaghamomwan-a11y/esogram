@@ -276,6 +276,12 @@ function firebaseError(err: unknown): ApiError {
       return new ApiError('Too many tries. Wait a moment.', 429, code);
     case 'auth/network-request-failed':
       return new ApiError('Could not reach Firebase', 503, code);
+    case 'auth/account-exists-with-different-credential':
+      return new ApiError(
+        'An account already exists with this email using a different sign-in method. Sign in with your email and password or Google instead.',
+        409,
+        code
+      );
     case 'auth/operation-not-allowed':
     case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
       return new ApiError('Email sign-in is off in the Firebase project', 503, code);
@@ -295,12 +301,12 @@ function authInstance() {
   return auth;
 }
 
-/** Resolve the Esogram profile after Firebase has authenticated the Google user. */
-async function resolveGoogleProfile(user: User): Promise<{ profile: UserProfile | null; displayName: string }> {
+/** Resolve the Esogram profile after Firebase has authenticated an OAuth user (Google or Facebook). */
+async function resolveOAuthProfile(user: User): Promise<{ profile: UserProfile | null; displayName: string }> {
   try {
     const data = await apiRequest<AuthResponse>('/api/me');
     const profile = mapProfile(data.user);
-    // The Google account already has a picture: keep it on the profile.
+    // Keep the provider's picture on the profile when none has been uploaded yet.
     if (!profile.avatar && user.photoURL) {
       if (await syncProviderPhoto()) {
         const fresh = await apiRequest<AuthResponse>('/api/me').catch(() => null);
@@ -324,7 +330,7 @@ export async function signInWithGoogleIdToken(
   try {
     const credential = GoogleAuthProvider.credential(idToken);
     const result = await signInWithCredential(instance, credential);
-    return await resolveGoogleProfile(result.user);
+    return await resolveOAuthProfile(result.user);
   } catch (err) {
     throw firebaseError(err);
   }
@@ -344,24 +350,62 @@ export async function beginGoogleRedirectSignIn(): Promise<void> {
   }
 }
 
-/** Completes a Google redirect after the browser returns to Esogram. */
+/** Starts a full-page Facebook redirect on web using Firebase's registered OAuth handler. */
+export async function beginFacebookRedirectSignIn(): Promise<void> {
+  const instance = authInstance();
+  const provider = new FacebookAuthProvider();
+  provider.addScope('public_profile');
+  provider.addScope('email');
+  try {
+    await signInWithRedirect(instance, provider);
+  } catch (err) {
+    const firebaseCode = (err as { code?: string })?.code ?? '';
+    if (firebaseCode === 'auth/operation-not-allowed') {
+      throw new ApiError(
+        'Facebook sign-in is disabled in Firebase Authentication. In Firebase Console, open Authentication → Sign-in method → Facebook, enable it, and save the Facebook App ID and App Secret.',
+        503,
+        'facebook_provider_disabled'
+      );
+    }
+    throw firebaseError(err);
+  }
+}
+
+/** Completes a Google or Facebook redirect after the browser returns to Esogram. */
 export async function completeGoogleRedirectSignIn(): Promise<{ profile: UserProfile | null; displayName: string } | null> {
   const instance = authInstance();
   try {
     const result = await getRedirectResult(instance);
     if (!result) return null;
-    return await resolveGoogleProfile(result.user);
+    return await resolveOAuthProfile(result.user);
   } catch (err) {
+    const firebaseCode = (err as { code?: string })?.code ?? '';
+    if (firebaseCode === 'auth/operation-not-allowed') {
+      throw new ApiError(
+        'This sign-in provider is disabled in Firebase Authentication.',
+        503,
+        'auth/operation-not-allowed'
+      );
+    }
+    if (firebaseCode === 'auth/invalid-credential' || firebaseCode === 'auth/invalid-oauth-client-id') {
+      throw new ApiError(
+        'Firebase rejected the sign-in credential. Check the provider App ID and App Secret in Firebase Authentication.',
+        401,
+        'auth/invalid-credential'
+      );
+    }
     throw firebaseError(err);
   }
 }
+
+export const completeOAuthRedirectSignIn = completeGoogleRedirectSignIn;
 
 /** Browser Google sign-in uses Firebase's registered OAuth callback. */
 export async function signInWithGooglePopup(): Promise<{ profile: UserProfile | null; displayName: string }> {
   const instance = authInstance();
   try {
     const result = await openGooglePopup(instance);
-    return await resolveGoogleProfile(result.user);
+    return await resolveOAuthProfile(result.user);
   } catch (err) {
     if ((err as { code?: string })?.code === 'auth/operation-not-allowed') {
       throw new ApiError('Google sign-in is not enabled in Firebase.', 503, 'auth/operation-not-allowed');
@@ -375,27 +419,12 @@ export async function signInWithFacebookAccessToken(
   accessToken: string
 ): Promise<{ profile: UserProfile | null; displayName: string }> {
   const instance = authInstance();
-  if (!accessToken) throw new ApiError('Facebook did not return an access token.', 401, 'facebook_token_missing');
+  const cleanToken = accessToken.trim();
+  if (!cleanToken) throw new ApiError('Facebook did not return an access token.', 401, 'facebook_token_missing');
   try {
-    const credential = FacebookAuthProvider.credential(accessToken);
+    const credential = FacebookAuthProvider.credential(cleanToken);
     const result = await signInWithCredential(instance, credential);
-    try {
-      const data = await apiRequest<AuthResponse>('/api/me');
-      const profile = mapProfile(data.user);
-      // The Facebook account already has a picture: keep it on the profile.
-      if (!profile.avatar && result.user.photoURL) {
-        if (await syncProviderPhoto()) {
-          const fresh = await apiRequest<AuthResponse>('/api/me').catch(() => null);
-          if (fresh) return { profile: mapProfile(fresh.user), displayName: result.user.displayName ?? '' };
-        }
-      }
-      return { profile, displayName: result.user.displayName ?? '' };
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'profile_missing') {
-        return { profile: null, displayName: result.user.displayName ?? '' };
-      }
-      throw err;
-    }
+    return await resolveOAuthProfile(result.user);
   } catch (err) {
     const firebaseCode = (err as { code?: string })?.code ?? '';
     if (firebaseCode === 'auth/operation-not-allowed') {

@@ -1,4 +1,5 @@
 import { API_BASE_URL, HIDDEN_POST_IDS } from './config';
+import { getAuthHeaders, saveStoredSession } from './firebaseAuth';
 import type {
   EsogramAudioDetail,
   EsogramComment,
@@ -12,24 +13,70 @@ import type {
   StoryGroup,
 } from './types';
 
-async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+export class WebApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'WebApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function apiRequest<T>(
+  path: string,
+  options: {
+    method?: string;
+    body?: Record<string, unknown>;
+    signal?: AbortSignal;
+    requireAuth?: boolean;
+  } = {},
+  retried = false
+): Promise<T> {
+  const authHeaders = await getAuthHeaders(retried);
+  if (options.requireAuth && !authHeaders.Authorization) {
+    throw new WebApiError('Please sign in to continue.', 401, 'session_required');
+  }
   const url = `${API_BASE_URL}${path}`;
   const res = await fetch(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    signal,
+    method: options.method || 'GET',
+    headers: {
+      Accept: 'application/json',
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...authHeaders,
+    },
+    ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+    signal: options.signal,
   });
+
+  if (res.status === 401 && !retried && authHeaders.Authorization) {
+    return apiRequest<T>(path, options, true);
+  }
+
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
+    let code: string | undefined;
     try {
-      const body = await res.json();
+      const body = (await res.json()) as { error?: { message?: string; code?: string } };
       if (body?.error?.message) message = body.error.message;
+      if (body?.error?.code) code = body.error.code;
     } catch {
       // ignore non-JSON body
     }
-    throw new Error(message);
+    if (code === 'session_revoked' || (options.requireAuth && res.status === 401)) {
+      saveStoredSession(null);
+    }
+    throw new WebApiError(message, res.status, code);
   }
+
+  if (res.status === 204) return {} as T;
   return res.json() as Promise<T>;
+}
+
+function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return apiRequest<T>(path, { method: 'GET', signal });
 }
 
 export function resolveMediaUrl(url: string | null | undefined): string {
@@ -281,6 +328,15 @@ export async function fetchTaggedPosts(username: string, signal?: AbortSignal): 
   return list.filter((p) => !HIDDEN_POST_IDS.has(p.id));
 }
 
+export async function fetchSavedPosts(signal?: AbortSignal): Promise<EsogramPost[]> {
+  const data = await apiRequest<{ posts?: EsogramPost[] }>('/api/saved?limit=100', {
+    method: 'GET',
+    signal,
+    requireAuth: true,
+  });
+  return Array.isArray(data.posts) ? data.posts.filter((p) => !HIDDEN_POST_IDS.has(p.id)) : [];
+}
+
 export async function fetchFollowList(
   username: string,
   kind: 'followers' | 'following',
@@ -307,12 +363,23 @@ export async function fetchComments(
   isReel = false,
   signal?: AbortSignal
 ): Promise<EsogramComment[]> {
-  const path = isReel
-    ? `/api/reels/${encodeURIComponent(id)}/comments`
-    : `/api/posts/${encodeURIComponent(id)}/comments`;
-  const data = await apiGet<EsogramComment[] | { comments?: EsogramComment[] }>(path, signal);
-  if (Array.isArray(data)) return data;
-  return Array.isArray(data.comments) ? data.comments : [];
+  const read = async (resource: 'posts' | 'reels') => {
+    const data = await apiGet<EsogramComment[] | { comments?: EsogramComment[] }>(
+      `/api/${resource}/${encodeURIComponent(id)}/comments`,
+      signal
+    );
+    if (Array.isArray(data)) return data;
+    return Array.isArray(data.comments) ? data.comments : [];
+  };
+  if (!isReel) return read('posts');
+  try {
+    return await read('reels');
+  } catch (err) {
+    if (err instanceof WebApiError && (err.status === 404 || err.status === 405)) {
+      return read('posts');
+    }
+    throw err;
+  }
 }
 
 export async function fetchAudioDetail(
@@ -339,4 +406,84 @@ export async function fetchAudioDetail(
       ? reelsRes.reels.filter((r) => !HIDDEN_POST_IDS.has(r.id))
       : [],
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Authenticated mutations                                                    */
+/* -------------------------------------------------------------------------- */
+
+export async function setPostLiked(postId: string, liked: boolean): Promise<void> {
+  await apiRequest(`/api/posts/${encodeURIComponent(postId)}/like`, {
+    method: 'POST',
+    body: { liked },
+    requireAuth: true,
+  });
+}
+
+export async function setPostSaved(postId: string, saved: boolean): Promise<void> {
+  await apiRequest(`/api/posts/${encodeURIComponent(postId)}/save`, {
+    method: 'POST',
+    body: { saved },
+    requireAuth: true,
+  });
+}
+
+export async function setUserFollowing(userId: string, following: boolean): Promise<void> {
+  await apiRequest(`/api/users/${encodeURIComponent(userId)}/follow`, {
+    method: 'POST',
+    body: { following },
+    requireAuth: true,
+  });
+}
+
+export async function createComment(
+  postId: string,
+  body: string,
+  isReel = false,
+  parentId?: string | null
+): Promise<EsogramComment> {
+  const resource = isReel ? 'reels' : 'posts';
+  try {
+    return await apiRequest<EsogramComment>(
+      `/api/${resource}/${encodeURIComponent(postId)}/comments`,
+      {
+        method: 'POST',
+        body: {
+          body: body.trim(),
+          ...(parentId ? { parent_id: parentId } : {}),
+        },
+        requireAuth: true,
+      }
+    );
+  } catch (err) {
+    if (isReel && err instanceof WebApiError && (err.status === 404 || err.status === 405)) {
+      return apiRequest<EsogramComment>(
+        `/api/posts/${encodeURIComponent(postId)}/comments`,
+        {
+          method: 'POST',
+          body: {
+            body: body.trim(),
+            ...(parentId ? { parent_id: parentId } : {}),
+          },
+          requireAuth: true,
+        }
+      );
+    }
+    throw err;
+  }
+}
+
+export async function likeComment(commentId: string, liked: boolean): Promise<void> {
+  await apiRequest(`/api/comments/${encodeURIComponent(commentId)}/like`, {
+    method: 'POST',
+    body: { liked },
+    requireAuth: true,
+  });
+}
+
+export async function deleteComment(commentId: string): Promise<void> {
+  await apiRequest(`/api/comments/${encodeURIComponent(commentId)}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
 }

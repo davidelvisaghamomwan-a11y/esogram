@@ -98,6 +98,8 @@ type PostCardProps = {
   onLocationClick?: (location: string) => void;
   onOpenAudio?: (audioId: string, name?: string | null, artist?: string | null) => void;
   onAuthAction: (actionLabel: string) => void;
+  onToggleLike?: (post: EsogramPost) => void;
+  onToggleSave?: (post: EsogramPost) => void;
   onShare: (post: EsogramPost) => void;
 };
 
@@ -109,6 +111,8 @@ export function PostCard({
   onLocationClick,
   onOpenAudio,
   onAuthAction,
+  onToggleLike,
+  onToggleSave,
   onShare,
 }: PostCardProps) {
   const allSlides = getPostSlides(post);
@@ -371,8 +375,9 @@ export function PostCard({
         <div className="flex items-center gap-4">
           <button
             type="button"
-            onClick={() => onAuthAction('like posts')}
-            aria-label="Like"
+            onClick={() => (onToggleLike ? onToggleLike(post) : onAuthAction('like posts'))}
+            aria-label={liked ? 'Unlike' : 'Like'}
+            aria-pressed={liked}
             className="hover:opacity-60 transition-opacity cursor-pointer"
           >
             <Heart
@@ -399,8 +404,9 @@ export function PostCard({
         </div>
         <button
           type="button"
-          onClick={() => onAuthAction('save posts')}
-          aria-label="Save"
+          onClick={() => (onToggleSave ? onToggleSave(post) : onAuthAction('save posts'))}
+          aria-label={saved ? 'Remove from saved' : 'Save'}
+          aria-pressed={saved}
           className="hover:opacity-60 transition-opacity cursor-pointer"
         >
           <Bookmark

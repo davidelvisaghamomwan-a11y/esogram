@@ -29,12 +29,20 @@ export function useFacebookAuthRequest() {
 /** Reads the access token from a successful Facebook auth response. */
 export function facebookAccessTokenFromResult(result: AuthSession.AuthSessionResult): string | null {
   if (result.type !== 'success') return null;
-  return result.authentication?.accessToken ?? result.params?.access_token ?? null;
+  const raw = result.authentication?.accessToken ?? result.params?.access_token ?? '';
+  const token = raw.trim();
+  return token.length > 0 ? token : null;
 }
 
 /** Reads a readable message from a failed Facebook auth response. */
 export function facebookAuthErrorMessage(result: AuthSession.AuthSessionResult): string | null {
   if (result.type !== 'error') return null;
   const params = result.params as Record<string, string | undefined> | undefined;
-  return params?.error_description ?? result.error?.message ?? 'Facebook sign-in failed.';
+  return (
+    params?.error_description ??
+    params?.error_message ??
+    result.error?.message ??
+    (params?.error_reason ? `Facebook sign-in failed (${params.error_reason}).` : null) ??
+    'Facebook sign-in failed.'
+  );
 }

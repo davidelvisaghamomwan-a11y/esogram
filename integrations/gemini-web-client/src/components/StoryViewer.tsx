@@ -17,7 +17,16 @@ import {
   normalizeExternalUrl,
   resolveMediaUrl,
 } from '../lib/api';
-import type { StoryGroup } from '../lib/types';
+import type { EsogramStory, StoryGroup } from '../lib/types';
+
+function isAiCharacterStory(story?: EsogramStory | null): boolean {
+  if (!story) return false;
+  if (story.is_ai) return true;
+  const urls = [story.media_url, story.thumbnail_url, story.avatar_url];
+  return urls.some(
+    (u) => typeof u === 'string' && /\/media\/ai-(character|scheduled)\//i.test(u)
+  );
+}
 
 type StoryViewerProps = {
   groups: StoryGroup[];
@@ -46,6 +55,7 @@ export function StoryViewer({
   const mediaUrl = resolveMediaUrl(story?.media_url);
   const posterUrl = resolveMediaUrl(story?.thumbnail_url);
   const safeLink = normalizeExternalUrl(story?.link_url);
+  const displayCaption = story && !isAiCharacterStory(story) ? story.caption : null;
   const isVideo = isVideoMedia(story?.media_type, mediaUrl);
   const durationMs = Math.min(Math.max((story?.duration ?? 6) * 1000, 4000), 18000);
 
@@ -238,14 +248,14 @@ export function StoryViewer({
             <img
               key={story.id}
               src={mediaUrl}
-              alt={story.caption || `${group.username}'s story`}
+              alt={displayCaption || `${group.username}'s story`}
               onError={() => setMediaFailed(true)}
               className="w-full h-full object-contain"
             />
           ) : (
             <div className="px-6 text-center text-white space-y-2">
               <p className="text-lg font-semibold">
-                {story.caption || `@${group.username}'s story`}
+                {displayCaption || `@${group.username}'s story`}
               </p>
               {mediaFailed && (
                 <p className="text-xs text-white/60">Media unavailable</p>
@@ -277,9 +287,9 @@ export function StoryViewer({
         </div>
 
         {/* Bottom caption / link */}
-        {(story.caption || safeLink) && (
+        {(displayCaption || safeLink) && (
           <div className="absolute bottom-0 inset-x-0 z-20 p-4 bg-gradient-to-t from-black/80 via-black/40 to-transparent text-white space-y-2">
-            {story.caption && !mediaFailed && <p className="text-sm leading-snug">{story.caption}</p>}
+            {displayCaption && !mediaFailed && <p className="text-sm leading-snug">{displayCaption}</p>}
             {safeLink && (
               <a
                 href={safeLink}

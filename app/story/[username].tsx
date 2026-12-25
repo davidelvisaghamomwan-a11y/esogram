@@ -924,7 +924,21 @@ export default function StoryViewerScreen() {
           </View>
         ) : null}
 
-        {story.caption ? <Text style={styles.caption}>{story.caption}</Text> : null}
+        {(() => {
+          if (!story.caption) return null;
+          const mediaPaths = [
+            typeof story.image === 'string' ? story.image : '',
+            typeof story.video === 'string' ? story.video : '',
+            typeof story.avatarUrl === 'string' ? story.avatarUrl : '',
+          ];
+          const rawStory = story as { isAi?: boolean; is_ai?: number | boolean | null };
+          const rawUser = user as { isAi?: boolean; is_ai?: number | boolean | null } | undefined;
+          const isAiStory =
+            Boolean(rawStory.isAi || rawStory.is_ai || rawUser?.isAi || rawUser?.is_ai) ||
+            mediaPaths.some((url) => /\/media\/ai-(character|scheduled)\//i.test(url));
+          if (isAiStory) return null;
+          return <Text style={styles.caption}>{story.caption}</Text>;
+        })()}
       </KeyboardAvoidingView>
 
       {/* Bottom-center toast above the reply pill: never blocks story taps on success. */}

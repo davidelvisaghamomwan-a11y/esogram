@@ -18,6 +18,8 @@ import {
   isTruthyFlag,
   resolveMediaUrl,
   resolvePosterUrl,
+  setPostLiked,
+  setPostSaved,
 } from '../lib/api';
 import type { EsogramPost, EsogramReel } from '../lib/types';
 
@@ -54,7 +56,8 @@ type ReelSlideProps = {
   onHashtagClick: (tag: string) => void;
   onOpenAudio?: (audioId: string, name?: string | null, artist?: string | null) => void;
   onOpenComments: (reel: EsogramReel) => void;
-  onAuthAction: (actionLabel: string) => void;
+  onToggleLike: (reel: EsogramReel) => void;
+  onToggleSave: (reel: EsogramReel) => void;
   onShare: (reel: EsogramReel) => void;
 };
 
@@ -66,7 +69,8 @@ function ReelSlide({
   onHashtagClick,
   onOpenAudio,
   onOpenComments,
-  onAuthAction,
+  onToggleLike,
+  onToggleSave,
   onShare,
 }: ReelSlideProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -245,7 +249,8 @@ function ReelSlide({
         <div className="absolute right-3 bottom-16 sm:bottom-6 z-20 flex flex-col items-center gap-4 text-white">
           <button
             type="button"
-            onClick={() => onAuthAction('like reels')}
+            onClick={() => onToggleLike(reel)}
+            aria-label={isTruthyFlag(reel.liked_by_me) ? 'Unlike reel' : 'Like reel'}
             className="flex flex-col items-center gap-1 cursor-pointer hover:opacity-80"
           >
             <Heart
@@ -268,7 +273,8 @@ function ReelSlide({
 
           <button
             type="button"
-            onClick={() => onAuthAction('save reels')}
+            onClick={() => onToggleSave(reel)}
+            aria-label={isTruthyFlag(reel.saved_by_me) ? 'Unsave reel' : 'Save reel'}
             className="flex flex-col items-center gap-1 cursor-pointer hover:opacity-80"
           >
             <Bookmark
@@ -295,20 +301,26 @@ function ReelSlide({
 }
 
 type ReelsViewProps = {
+  isSignedIn?: boolean;
+  authUid?: string | null;
   onOpenUser: (username: string) => void;
   onHashtagClick: (tag: string) => void;
   onOpenAudio?: (audioId: string, name?: string | null, artist?: string | null) => void;
   onOpenReelDetail: (post: EsogramPost) => void;
   onAuthAction: (actionLabel: string) => void;
+  onNotify?: (message: string) => void;
   onShare: (post: EsogramPost, isReel?: boolean) => void;
 };
 
 export function ReelsView({
+  isSignedIn = false,
+  authUid = null,
   onOpenUser,
   onHashtagClick,
   onOpenAudio,
   onOpenReelDetail,
   onAuthAction,
+  onNotify,
   onShare,
 }: ReelsViewProps) {
   const [reels, setReels] = useState<EsogramReel[]>([]);
@@ -335,7 +347,70 @@ export function ReelsView({
         setLoading(false);
       });
     return () => controller.abort();
-  }, []);
+  }, [authUid]);
+
+  const handleToggleLike = useCallback(
+    async (reel: EsogramReel) => {
+      if (!isSignedIn) {
+        onAuthAction('like reels');
+        return;
+      }
+      const nextLiked = !isTruthyFlag(reel.liked_by_me);
+      const delta = nextLiked ? 1 : -1;
+      setReels((prev) =>
+        prev.map((r) =>
+          r.id === reel.id
+            ? { ...r, liked_by_me: nextLiked, likes: Math.max(0, Number(r.likes ?? 0) + delta) }
+            : r
+        )
+      );
+      try {
+        await setPostLiked(reel.id, nextLiked);
+      } catch (err) {
+        setReels((prev) =>
+          prev.map((r) =>
+            r.id === reel.id
+              ? { ...r, liked_by_me: !nextLiked, likes: Math.max(0, Number(r.likes ?? 0) - delta) }
+              : r
+          )
+        );
+        onNotify?.(err instanceof Error ? err.message : 'Could not update like');
+      }
+    },
+    [isSignedIn, onAuthAction, onNotify]
+  );
+
+  const handleToggleSave = useCallback(
+    async (reel: EsogramReel) => {
+      if (!isSignedIn) {
+        onAuthAction('save reels');
+        return;
+      }
+      const nextSaved = !isTruthyFlag(reel.saved_by_me);
+      const delta = nextSaved ? 1 : -1;
+      setReels((prev) =>
+        prev.map((r) =>
+          r.id === reel.id
+            ? { ...r, saved_by_me: nextSaved, saves: Math.max(0, Number(r.saves ?? 0) + delta) }
+            : r
+        )
+      );
+      try {
+        await setPostSaved(reel.id, nextSaved);
+        onNotify?.(nextSaved ? 'Saved' : 'Removed from saved');
+      } catch (err) {
+        setReels((prev) =>
+          prev.map((r) =>
+            r.id === reel.id
+              ? { ...r, saved_by_me: !nextSaved, saves: Math.max(0, Number(r.saves ?? 0) - delta) }
+              : r
+          )
+        );
+        onNotify?.(err instanceof Error ? err.message : 'Could not save reel');
+      }
+    },
+    [isSignedIn, onAuthAction, onNotify]
+  );
 
   const loadMore = useCallback(() => {
     if (!nextCursor || loadingMore) return;
@@ -400,7 +475,8 @@ export function ReelsView({
           onHashtagClick={onHashtagClick}
           onOpenAudio={onOpenAudio}
           onOpenComments={(r) => onOpenReelDetail(reelToPost(r))}
-          onAuthAction={onAuthAction}
+          onToggleLike={handleToggleLike}
+          onToggleSave={handleToggleSave}
           onShare={(r) => onShare(reelToPost(r), true)}
         />
       ))}

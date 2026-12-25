@@ -1,14 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Bookmark,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
   Heart,
+  Loader2,
   MapPin,
   MessageCircle,
   Music2,
   Send,
+  Trash2,
   X,
 } from 'lucide-react';
 import { Avatar } from './Avatar';
@@ -16,12 +18,17 @@ import { CaptionText } from './CaptionText';
 import { VerifiedBadge } from './VerifiedBadge';
 import { getPostSlides } from './PostCard';
 import {
+  createComment,
+  deleteComment,
   fetchComments,
   fetchPostDetail,
   formatCount,
   formatRelativeTime,
   isTruthyFlag,
+  likeComment,
   normalizeExternalUrl,
+  setPostLiked,
+  setPostSaved,
 } from '../lib/api';
 import type { EsogramComment, EsogramPost } from '../lib/types';
 
@@ -29,12 +36,16 @@ type PostDetailModalProps = {
   postId: string;
   initialPost?: EsogramPost | null;
   isReel?: boolean;
+  isSignedIn?: boolean;
+  currentUsername?: string | null;
   onClose: () => void;
   onOpenUser: (username: string) => void;
   onHashtagClick: (tag: string) => void;
   onLocationClick?: (location: string) => void;
   onOpenAudio?: (audioId: string, name?: string | null, artist?: string | null) => void;
   onAuthAction: (actionLabel: string) => void;
+  onPostUpdated?: (post: EsogramPost) => void;
+  onNotify?: (message: string) => void;
   onShare: (post: EsogramPost, isReel?: boolean) => void;
 };
 
@@ -42,22 +53,29 @@ export function PostDetailModal({
   postId,
   initialPost = null,
   isReel = false,
+  isSignedIn = false,
+  currentUsername = null,
   onClose,
   onOpenUser,
   onHashtagClick,
   onLocationClick,
   onOpenAudio,
   onAuthAction,
+  onPostUpdated,
+  onNotify,
   onShare,
 }: PostDetailModalProps) {
   const [post, setPost] = useState<EsogramPost | null>(initialPost);
   const [loadingPost, setLoadingPost] = useState(!initialPost);
   const [comments, setComments] = useState<EsogramComment[]>([]);
   const [loadingComments, setLoadingComments] = useState(true);
+  const [commentText, setCommentText] = useState('');
+  const [submittingComment, setSubmittingComment] = useState(false);
   const [slideIdx, setSlideIdx] = useState(0);
   const [candidateIdx, setCandidateIdx] = useState(0);
   const [mediaFailed, setMediaFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const commentInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setSlideIdx(0);
@@ -73,7 +91,7 @@ export function PostDetailModal({
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
-    if (!initialPost) {
+    if (!initialPost || initialPost.id !== postId) {
       setLoadingPost(true);
       fetchPostDetail(postId, controller.signal)
         .then((p) => {
@@ -104,7 +122,14 @@ export function PostDetailModal({
       });
 
     return () => controller.abort();
-  }, [postId, initialPost, isReel]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [postId, isReel]);
+
+  useEffect(() => {
+    if (initialPost && initialPost.id === postId) {
+      setPost(initialPost);
+    }
+  }, [initialPost, postId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -123,6 +148,117 @@ export function PostDetailModal({
       setCandidateIdx((i) => i + 1);
     } else {
       setMediaFailed(true);
+    }
+  };
+
+  const handleToggleLike = async () => {
+    if (!post) return;
+    if (!isSignedIn) {
+      onAuthAction('like posts');
+      return;
+    }
+    const nextLiked = !isTruthyFlag(post.liked_by_me);
+    const delta = nextLiked ? 1 : -1;
+    const optimistic: EsogramPost = {
+      ...post,
+      liked_by_me: nextLiked,
+      like_count: Math.max(0, Number(post.like_count ?? 0) + delta),
+    };
+    setPost(optimistic);
+    onPostUpdated?.(optimistic);
+    try {
+      await setPostLiked(post.id, nextLiked);
+    } catch (err) {
+      setPost(post);
+      onPostUpdated?.(post);
+      onNotify?.(err instanceof Error ? err.message : 'Could not update like');
+    }
+  };
+
+  const handleToggleSave = async () => {
+    if (!post) return;
+    if (!isSignedIn) {
+      onAuthAction('save posts');
+      return;
+    }
+    const nextSaved = !isTruthyFlag(post.saved_by_me);
+    const optimistic: EsogramPost = { ...post, saved_by_me: nextSaved };
+    setPost(optimistic);
+    onPostUpdated?.(optimistic);
+    try {
+      await setPostSaved(post.id, nextSaved);
+      onNotify?.(nextSaved ? 'Saved' : 'Removed from saved');
+    } catch (err) {
+      setPost(post);
+      onPostUpdated?.(post);
+      onNotify?.(err instanceof Error ? err.message : 'Could not save post');
+    }
+  };
+
+  const handleSubmitComment = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!post || submittingComment) return;
+    if (!isSignedIn) {
+      onAuthAction('comment on posts');
+      return;
+    }
+    const body = commentText.trim();
+    if (!body) return;
+    setSubmittingComment(true);
+    try {
+      const created = await createComment(post.id, body, isReel);
+      setComments((prev) => [...prev, created]);
+      setCommentText('');
+      const updated: EsogramPost = { ...post, comments: Number(post.comments ?? 0) + 1 };
+      setPost(updated);
+      onPostUpdated?.(updated);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Could not post comment');
+    } finally {
+      setSubmittingComment(false);
+    }
+  };
+
+  const handleToggleCommentLike = async (comment: EsogramComment) => {
+    if (!isSignedIn) {
+      onAuthAction('like comments');
+      return;
+    }
+    const nextLiked = !isTruthyFlag(comment.liked_by_me);
+    const delta = nextLiked ? 1 : -1;
+    setComments((prev) =>
+      prev.map((c) =>
+        c.id === comment.id
+          ? {
+              ...c,
+              liked_by_me: nextLiked,
+              like_count: Math.max(0, Number(c.like_count ?? c.likes ?? 0) + delta),
+            }
+          : c
+      )
+    );
+    try {
+      await likeComment(comment.id, nextLiked);
+    } catch {
+      setComments((prev) => prev.map((c) => (c.id === comment.id ? comment : c)));
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!post || !isSignedIn) return;
+    const prev = comments;
+    setComments((list) => list.filter((c) => c.id !== commentId));
+    try {
+      await deleteComment(commentId);
+      const updated: EsogramPost = {
+        ...post,
+        comments: Math.max(0, Number(post.comments ?? 0) - 1),
+      };
+      setPost(updated);
+      onPostUpdated?.(updated);
+    } catch (err) {
+      setComments(prev);
+      onNotify?.(err instanceof Error ? err.message : 'Could not delete comment');
     }
   };
 
@@ -409,9 +545,33 @@ export function PostDetailModal({
                       />
                       <div className="text-[11px] text-[var(--text-muted)] mt-1 flex items-center gap-3">
                         <span>{formatRelativeTime(c.created_at)}</span>
-                        {Number(c.like_count ?? c.likes ?? 0) > 0 && (
-                          <span>{formatCount(c.like_count ?? c.likes)} likes</span>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleCommentLike(c)}
+                          className={`inline-flex items-center gap-1 cursor-pointer hover:text-[var(--text)] ${
+                            isTruthyFlag(c.liked_by_me) ? 'text-[var(--heart)] font-semibold' : ''
+                          }`}
+                        >
+                          <Heart
+                            size={11}
+                            className={isTruthyFlag(c.liked_by_me) ? 'fill-[var(--heart)]' : ''}
+                          />
+                          {Number(c.like_count ?? c.likes ?? 0) > 0
+                            ? `${formatCount(c.like_count ?? c.likes)}`
+                            : 'Like'}
+                        </button>
+                        {currentUsername &&
+                          c.username &&
+                          c.username.toLowerCase() === currentUsername.toLowerCase() && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteComment(c.id)}
+                              aria-label="Delete comment"
+                              className="inline-flex items-center gap-0.5 hover:text-[var(--danger)] cursor-pointer"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          )}
                       </div>
                     </div>
                   </div>
@@ -420,22 +580,32 @@ export function PostDetailModal({
             )}
           </div>
 
-          {/* Footer actions */}
+          {/* Footer actions + comment composer */}
           {post && (
-            <div className="border-t border-[var(--border)] px-4 py-3 space-y-2 shrink-0">
+            <div className="border-t border-[var(--border)] px-4 py-3 space-y-2.5 shrink-0">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-4">
                   <button
                     type="button"
-                    onClick={() => onAuthAction('like posts')}
-                    aria-label="Like"
+                    onClick={() => void handleToggleLike()}
+                    aria-label={isTruthyFlag(post.liked_by_me) ? 'Unlike' : 'Like'}
                     className="cursor-pointer hover:opacity-60"
                   >
-                    <Heart size={22} className="text-[var(--text)]" />
+                    <Heart
+                      size={22}
+                      className={
+                        isTruthyFlag(post.liked_by_me)
+                          ? 'fill-[var(--heart)] text-[var(--heart)]'
+                          : 'text-[var(--text)]'
+                      }
+                    />
                   </button>
                   <button
                     type="button"
-                    onClick={() => onAuthAction('comment on posts')}
+                    onClick={() => {
+                      if (!isSignedIn) onAuthAction('comment on posts');
+                      else commentInputRef.current?.focus();
+                    }}
                     aria-label="Comment"
                     className="cursor-pointer hover:opacity-60"
                   >
@@ -452,11 +622,18 @@ export function PostDetailModal({
                 </div>
                 <button
                   type="button"
-                  onClick={() => onAuthAction('save posts')}
-                  aria-label="Save"
+                  onClick={() => void handleToggleSave()}
+                  aria-label={isTruthyFlag(post.saved_by_me) ? 'Unsave' : 'Save'}
                   className="cursor-pointer hover:opacity-60"
                 >
-                  <Bookmark size={21} className="text-[var(--text)]" />
+                  <Bookmark
+                    size={21}
+                    className={
+                      isTruthyFlag(post.saved_by_me)
+                        ? 'fill-[var(--text)] text-[var(--text)]'
+                        : 'text-[var(--text)]'
+                    }
+                  />
                 </button>
               </div>
               <div className="flex items-center justify-between text-xs">
@@ -470,6 +647,28 @@ export function PostDetailModal({
                   {formatRelativeTime(post.created_at)}
                 </span>
               </div>
+
+              <form onSubmit={handleSubmitComment} className="flex items-center gap-2 pt-1.5 border-t border-[var(--border)]">
+                <input
+                  ref={commentInputRef}
+                  type="text"
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  onFocus={() => {
+                    if (!isSignedIn) onAuthAction('comment on posts');
+                  }}
+                  placeholder={isSignedIn ? 'Add a comment…' : 'Sign in to add a comment…'}
+                  maxLength={500}
+                  className="flex-1 bg-transparent text-xs text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none py-1.5"
+                />
+                <button
+                  type="submit"
+                  disabled={submittingComment || !commentText.trim()}
+                  className="text-xs font-semibold text-[var(--accent)] disabled:opacity-40 cursor-pointer px-1 inline-flex items-center gap-1"
+                >
+                  {submittingComment ? <Loader2 size={13} className="animate-spin" /> : 'Post'}
+                </button>
+              </form>
             </div>
           )}
         </div>

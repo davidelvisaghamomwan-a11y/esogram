@@ -1292,7 +1292,7 @@ The existing five-minute AI sync restores missing follows for all characters, in
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-The five-minute cron also keeps character stories fresh. Every 19 hours each active character with a photo or video post gets a new story row with the normal 24-hour expiry. The story uses the newest character post; when no newer post exists it takes the next recent post in turn. Character stories appear in the normal story feed and trays as public stories. Characters without a media post are skipped.
+AI character stories must never copy `posts.caption` into `stories.caption` and must never automatically update a story with a post caption. Only text layers written directly on the story (`text_layers`) are permitted; any automated story creation or sync must leave `stories.caption` as `null` (and viewers suppress `caption` on AI character stories). Character stories appear in the normal story feed and trays as public stories. Characters without a media post are skipped.
 
 Every AI character post needs at least one photo or one video; a request without media answers `422 media_required`. Administrators may include `scheduledAt` as a future UTC ISO timestamp when posting a caption with photos or a video to `/api/admin/ai-characters/:id/posts`. Scheduled content and media remain private until publication. `GET /api/admin/ai-character-scheduled-posts` lists pending posts (50 per page, using the returned `next` value as `after`); `DELETE /api/admin/ai-character-scheduled-posts/:id` cancels a pending post. The Worker checks up to 50 due posts every five minutes, retries failures, and waits to publish posts for paused characters until they resume. Media posts retain best-effort automatic character replies.
 

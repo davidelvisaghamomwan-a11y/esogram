@@ -72,6 +72,7 @@ export type EsogramStory = {
   created_at?: string | null;
   expires_at?: string | null;
   seen?: boolean | number | null;
+  is_ai?: boolean | number | null;
   reaction_count?: number | null;
   viewer_count?: number | null;
 };
@@ -166,6 +167,7 @@ export type EsogramProfilePostItem = {
 
 export type EsogramComment = {
   id: string;
+  user_id?: string | null;
   username?: string | null;
   display_name?: string | null;
   avatar_url?: string | null;
@@ -175,6 +177,7 @@ export type EsogramComment = {
   content?: string | null;
   like_count?: number | null;
   likes?: number | null;
+  liked_by_me?: boolean | number | null;
   created_at?: string | null;
 };
 

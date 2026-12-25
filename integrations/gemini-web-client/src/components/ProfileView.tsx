@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Grid3X3, Layers, Play, Tag, X } from 'lucide-react';
+import { Bookmark, Grid3X3, Layers, Play, Tag, X } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { CaptionText } from './CaptionText';
 import { VerifiedBadge } from './VerifiedBadge';
 import {
   fetchFollowList,
+  fetchSavedPosts,
   fetchTaggedPosts,
   fetchUserPosts,
   fetchUserProfile,
@@ -12,6 +13,7 @@ import {
   isTruthyFlag,
   isVideoMedia,
   resolveMediaUrl,
+  setUserFollowing,
 } from '../lib/api';
 import type {
   EsogramPost,
@@ -22,32 +24,45 @@ import type {
 
 type ProfileViewProps = {
   username: string;
+  currentUsername?: string | null;
+  authUid?: string | null;
   onOpenPostById: (postId: string, initialPost?: EsogramPost | null) => void;
   onOpenUser: (username: string) => void;
   onHashtagClick: (tag: string) => void;
   onAuthAction: (actionLabel: string) => void;
+  onNotify?: (message: string) => void;
 };
 
 export function ProfileView({
   username,
+  currentUsername = null,
+  authUid = null,
   onOpenPostById,
   onOpenUser,
   onHashtagClick,
   onAuthAction,
+  onNotify,
 }: ProfileViewProps) {
   const [profile, setProfile] = useState<EsogramProfile | null>(null);
   const [posts, setPosts] = useState<EsogramProfilePostItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [tagged, setTagged] = useState<EsogramPost[]>([]);
-  const [tab, setTab] = useState<'posts' | 'tagged'>('posts');
+  const [savedPosts, setSavedPosts] = useState<EsogramPost[]>([]);
+  const [loadingSaved, setLoadingSaved] = useState(false);
+  const [tab, setTab] = useState<'posts' | 'tagged' | 'saved'>('posts');
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [followModal, setFollowModal] = useState<'followers' | 'following' | null>(null);
   const [followUsers, setFollowUsers] = useState<EsogramUserSummary[]>([]);
   const [loadingFollow, setLoadingFollow] = useState(false);
   const [brokenPostIds, setBrokenPostIds] = useState<Set<string>>(() => new Set());
+
+  const isOwnProfile = Boolean(
+    currentUsername && profile && currentUsername.toLowerCase() === profile.username.toLowerCase()
+  );
 
   const markPostBroken = (id: string) => {
     setBrokenPostIds((prev) => {
@@ -84,7 +99,50 @@ export function ProfileView({
       });
 
     return () => controller.abort();
-  }, [username]);
+  }, [username, authUid]);
+
+  useEffect(() => {
+    if (tab !== 'saved' || !isOwnProfile || !authUid) return;
+    const controller = new AbortController();
+    setLoadingSaved(true);
+    fetchSavedPosts(controller.signal)
+      .then((list) => {
+        setSavedPosts(list);
+        setLoadingSaved(false);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setSavedPosts([]);
+          setLoadingSaved(false);
+        }
+      });
+    return () => controller.abort();
+  }, [tab, isOwnProfile, authUid]);
+
+  const handleToggleFollow = async () => {
+    if (!profile || followBusy) return;
+    if (!authUid) {
+      onAuthAction(`follow @${profile.username}`);
+      return;
+    }
+    const nextFollowing = !isTruthyFlag(profile.isFollowing);
+    const delta = nextFollowing ? 1 : -1;
+    const previous = profile;
+    setProfile({
+      ...profile,
+      isFollowing: nextFollowing,
+      followersCount: Math.max(0, Number(profile.followersCount ?? 0) + delta),
+    });
+    setFollowBusy(true);
+    try {
+      await setUserFollowing(profile.id, nextFollowing);
+    } catch (err) {
+      setProfile(previous);
+      onNotify?.(err instanceof Error ? err.message : 'Could not update follow status');
+    } finally {
+      setFollowBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!followModal) return;
@@ -193,13 +251,20 @@ export function ProfileView({
               {profile.username}
               {isTruthyFlag(profile.isVerified) ? <VerifiedBadge size={17} /> : null}
             </h1>
-            <button
-              type="button"
-              onClick={() => onAuthAction(`follow @${profile.username}`)}
-              className="px-4 py-1.5 rounded-lg text-sm font-semibold bg-[var(--accent)] text-white hover:opacity-90 cursor-pointer"
-            >
-              Follow
-            </button>
+            {!isOwnProfile && (
+              <button
+                type="button"
+                onClick={() => void handleToggleFollow()}
+                disabled={followBusy}
+                className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-opacity cursor-pointer disabled:opacity-60 ${
+                  isTruthyFlag(profile.isFollowing)
+                    ? 'bg-[var(--surface-alt)] text-[var(--text)] border border-[var(--border)] hover:opacity-80'
+                    : 'bg-[var(--accent)] text-white hover:opacity-90'
+                }`}
+              >
+                {isTruthyFlag(profile.isFollowing) ? 'Following' : 'Follow'}
+              </button>
+            )}
           </div>
 
           {/* Desktop stats */}
@@ -275,6 +340,20 @@ export function ProfileView({
           <Tag size={14} />
           Tagged
         </button>
+        {isOwnProfile && (
+          <button
+            type="button"
+            onClick={() => setTab('saved')}
+            className={`flex items-center gap-1.5 py-3 text-xs font-semibold uppercase tracking-wider border-t -mt-px cursor-pointer ${
+              tab === 'saved'
+                ? 'border-[var(--text)] text-[var(--text)]'
+                : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text)]'
+            }`}
+          >
+            <Bookmark size={14} />
+            Saved
+          </button>
+        )}
       </div>
 
       {/* Grid */}
@@ -330,6 +409,57 @@ export function ProfileView({
               </div>
             )}
           </>
+        )
+      ) : tab === 'saved' ? (
+        loadingSaved ? (
+          <div className="grid grid-cols-3 gap-0.5 sm:gap-1 mt-0.5">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div key={idx} className="aspect-square skeleton-shimmer" />
+            ))}
+          </div>
+        ) : savedPosts.length === 0 ? (
+          <div className="py-16 text-center text-sm text-[var(--text-muted)]">
+            No saved posts yet.
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-0.5 sm:gap-1 mt-0.5">
+            {savedPosts
+              .filter(
+                (post) =>
+                  !brokenPostIds.has(post.id) &&
+                  Boolean(resolveMediaUrl(post.thumb_url || post.poster_url || post.image_url))
+              )
+              .map((post) => {
+                const thumb = resolveMediaUrl(post.thumb_url || post.poster_url || post.image_url);
+                return (
+                  <button
+                    key={post.id}
+                    type="button"
+                    onClick={() => onOpenPostById(post.id, post)}
+                    className="relative aspect-square bg-[var(--skeleton)] overflow-hidden group cursor-pointer block"
+                  >
+                    {!isVideoMedia(undefined, thumb) ? (
+                      <img
+                        src={thumb}
+                        alt={post.caption || post.username}
+                        loading="lazy"
+                        onError={() => markPostBroken(post.id)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <video
+                        src={thumb}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        onError={() => markPostBroken(post.id)}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+          </div>
         )
       ) : tagged.length === 0 ? (
         <div className="py-16 text-center text-sm text-[var(--text-muted)]">
