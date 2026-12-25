@@ -1,9 +1,25 @@
+import json
 import os
+import subprocess
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from http.cookiejar import MozillaCookieJar
 from unittest.mock import patch
 
-from app import normalize_records, extract_with_fallback, parse_gallery_dl_output, cookie_values, gallery_dl_records, write_cookie_file
+import app
+from app import (
+    ProviderError,
+    cookie_values,
+    extract_stories_with_fallback,
+    extract_with_fallback,
+    gallery_dl_records,
+    normalize_records,
+    parse_gallery_dl_output,
+    redact_text,
+    write_cookie_file,
+)
 
 
 class NormalizeGalleryDlTests(unittest.TestCase):
@@ -48,6 +64,21 @@ class NormalizeGalleryDlTests(unittest.TestCase):
         ])
         self.assertEqual(posts, [])
 
+    def test_accepts_cdninstagram_media_and_rejects_instagram_page_links(self):
+        posts = normalize_records([
+            {
+                "post_shortcode": "CDN1", "post_url": "https://www.instagram.com/reel/CDN1/",
+                "url": "https://scontent-fra3-1.cdninstagram.com/v/t51/clip.mp4", "extension": "mp4",
+            },
+            {
+                "post_shortcode": "BAD1", "post_url": "https://www.instagram.com/p/BAD1/",
+                "url": "https://www.instagram.com/p/BAD1/",
+            },
+        ])
+        self.assertEqual([post["shortCode"] for post in posts], ["CDN1"])
+        self.assertEqual(posts[0]["videoUrl"], "https://scontent-fra3-1.cdninstagram.com/v/t51/clip.mp4")
+        self.assertEqual(posts[0]["productType"], "clips")
+
 
 
     def test_parses_pretty_gallery_dl_message_array(self):
@@ -63,8 +94,9 @@ class NormalizeGalleryDlTests(unittest.TestCase):
                 "description": "two slides", "display_url": "https://cdn.example/two.jpg", "video_url": None, "extension": "jpg",
             }],
         ], indent=2)
-        records, queued = parse_gallery_dl_output(output)
+        records, queued, errors = parse_gallery_dl_output(output)
         self.assertFalse(queued)
+        self.assertEqual(errors, [])
         self.assertEqual(len(records), 2)
         posts = normalize_records(records)
         self.assertEqual(len(posts), 1)
@@ -77,16 +109,53 @@ class NormalizeGalleryDlTests(unittest.TestCase):
             json.dumps([3, "https://cdn.example/a.jpg", {"post_shortcode": "LINE1", "display_url": "https://cdn.example/a.jpg"}]),
             json.dumps([3, "https://cdn.example/b.jpg", {"post_shortcode": "LINE1", "display_url": "https://cdn.example/b.jpg"}]),
         ])
-        records, _ = parse_gallery_dl_output(output)
+        records, _, _ = parse_gallery_dl_output(output)
         posts = normalize_records(records)
         self.assertEqual(len(posts), 1)
         self.assertEqual(len(posts[0]["images"]), 2)
 
-    def test_detects_instagram_login_wall_queue(self):
+    def test_parses_multiple_concatenated_json_documents(self):
+        import json as _json
+        first = _json.dumps([
+            [2, {"post_shortcode": "DOC1", "post_url": "https://www.instagram.com/p/DOC1/"}],
+            [3, "https://scontent.cdninstagram.com/a.jpg", {"post_shortcode": "DOC1", "post_url": "https://www.instagram.com/p/DOC1/", "display_url": "https://scontent.cdninstagram.com/a.jpg"}],
+        ], indent=2)
+        second = _json.dumps([
+            [3, "https://scontent.cdninstagram.com/b.mp4", {"post_shortcode": "DOC2", "post_url": "https://www.instagram.com/reel/DOC2/", "video_url": "https://scontent.cdninstagram.com/b.mp4"}],
+        ], indent=2)
+        records, _, errors = parse_gallery_dl_output(first + "\n" + second)
+        self.assertEqual(errors, [])
+        posts = normalize_records(records)
+        self.assertEqual(sorted(post["shortCode"] for post in posts), ["DOC1", "DOC2"])
+
+    def test_parses_info_metadata_record(self):
+        output = json.dumps([[2, {"username": "nasa", "full_name": "NASA", "follower_count": 5}]])
+        records, _, errors = parse_gallery_dl_output(output)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(app.profile_from_records("nasa", records)["full_name"], "NASA")
+
+    def test_queue_messages_are_not_login_walls(self):
         output = '[[6, "https://www.instagram.com/nasa/posts/", {"category": "instagram", "subcategory": "user"}]]'
-        records, queued = parse_gallery_dl_output(output)
+        records, queued, errors = parse_gallery_dl_output(output)
         self.assertEqual(records, [])
         self.assertTrue(queued)
+        self.assertEqual(errors, [])
+
+    def test_detects_real_login_wall_error_message(self):
+        output = json.dumps([[-1, {
+            "error": "AbortExtraction",
+            "message": "HTTP redirect to login page (https://www.instagram.com/accounts/login/)",
+        }]])
+        records, queued, errors = parse_gallery_dl_output(output)
+        self.assertEqual(records, [])
+        self.assertFalse(queued)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("login page", errors[0])
+
+    def test_malformed_output_is_ignored(self):
+        records, queued, errors = parse_gallery_dl_output("not json at all")
+        self.assertEqual((records, queued, errors), ([], False, []))
 
     def test_video_keeps_poster_image(self):
         posts = normalize_records([{
@@ -99,10 +168,28 @@ class NormalizeGalleryDlTests(unittest.TestCase):
         self.assertEqual(posts[0]["productType"], "clips")
 
     def test_cookie_env_accepts_header_and_json(self):
-        with patch.dict("os.environ", {"GALLERY_DL_COOKIES": "sessionid=abc; csrftoken=xyz"}, clear=False):
+        with patch.dict("os.environ", {"GALLERY_DL_COOKIES": "sessionid=abc; csrftoken=xyz"}, clear=True):
             self.assertEqual(cookie_values(), {"sessionid": "abc", "csrftoken": "xyz"})
-        with patch.dict("os.environ", {"GALLERY_DL_COOKIES": '[{"name":"sessionid","value":"abc"}]'}, clear=False):
+        with patch.dict("os.environ", {"GALLERY_DL_COOKIES": '[{"name":"sessionid","value":"abc"}]'}, clear=True):
             self.assertEqual(cookie_values(), {"sessionid": "abc"})
+        with patch.dict("os.environ", {"GALLERY_DL_COOKIES": '{"sessionid":"abc","csrftoken":"xyz"}'}, clear=True):
+            self.assertEqual(cookie_values(), {"sessionid": "abc", "csrftoken": "xyz"})
+        with patch.dict("os.environ", {"GALLERY_DL_COOKIE": "Cookie: sessionid=abc; csrftoken=xyz"}, clear=True):
+            self.assertEqual(cookie_values(), {"sessionid": "abc", "csrftoken": "xyz"})
+        with patch.dict("os.environ", {
+            "GALLERY_DL_COOKIES": ".instagram.com\tTRUE\t/\tTRUE\t1799999999\tsessionid\tabc\n",
+        }, clear=True):
+            self.assertEqual(cookie_values(), {"sessionid": "abc"})
+
+    def test_redact_text_hides_cookie_and_token_values(self):
+        with patch.dict("os.environ", {
+            "GALLERY_DL_COOKIES": "sessionid=super-secret-session; csrftoken=csrf-secret",
+            "GALLERY_DL_TOKEN": "service-token-secret",
+        }, clear=True):
+            cleaned = redact_text("sessionid=super-secret-session token=service-token-secret csrftoken=csrf-secret")
+            self.assertNotIn("super-secret-session", cleaned)
+            self.assertNotIn("service-token-secret", cleaned)
+            self.assertNotIn("csrf-secret", cleaned)
 
     def test_cookie_file_is_not_dropped_as_session_cookie(self):
         # Expiry 0 marks a session cookie, which MozillaCookieJar.load() drops
@@ -120,9 +207,47 @@ class NormalizeGalleryDlTests(unittest.TestCase):
     def test_login_wall_raises_clear_error(self, run):
         run.return_value.returncode = 0
         run.return_value.stderr = ""
-        run.return_value.stdout = '[[6, "https://www.instagram.com/nasa/posts/", {"category": "instagram"}]]'
-        with self.assertRaisesRegex(RuntimeError, "login wall"):
+        run.return_value.stdout = json.dumps([[-1, {
+            "error": "AbortExtraction",
+            "message": "HTTP redirect to login page (https://www.instagram.com/accounts/login/)",
+        }]])
+        with self.assertRaisesRegex(ProviderError, "login wall") as caught:
             gallery_dl_records("nasa", 3)
+        self.assertEqual(caught.exception.status, 502)
+        self.assertEqual(caught.exception.code, "instagram_auth_failed")
+
+    @patch("app.subprocess.run")
+    def test_queue_only_output_returns_empty_not_login_wall(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stderr = ""
+        run.return_value.stdout = '[[6, "https://www.instagram.com/nasa/posts/", {"category": "instagram"}]]'
+        self.assertEqual(gallery_dl_records("nasa", 3), [])
+
+    @patch("app.subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="gallery-dl", timeout=1))
+    def test_gallery_dl_timeout_maps_to_504(self, _run):
+        with self.assertRaises(ProviderError) as caught:
+            gallery_dl_records("nasa", 3)
+        self.assertEqual(caught.exception.status, 504)
+        self.assertEqual(caught.exception.code, "instagram_timeout")
+
+    @patch("app.instaloader_records")
+    @patch("app.gallery_dl_records", return_value=[])
+    def test_empty_gallery_result_falls_back_to_instaloader(self, _gallery, instaloader):
+        instaloader.return_value = [{
+            "post_shortcode": "FALLBACK1",
+            "post_url": "https://www.instagram.com/p/FALLBACK1/",
+            "_files": [{"display_url": "https://scontent.cdninstagram.com/fallback.jpg"}],
+        }]
+        items, provider = extract_with_fallback("public_profile", 10)
+        self.assertEqual(provider, "instaloader")
+        self.assertEqual(items[0]["shortCode"], "FALLBACK1")
+
+    @patch("app.instaloader_records", return_value=[])
+    @patch("app.gallery_dl_records", return_value=[])
+    def test_empty_results_are_a_successful_empty_answer(self, _gallery, _instaloader):
+        items, provider = extract_with_fallback("public_profile", 10)
+        self.assertEqual(items, [])
+        self.assertEqual(provider, "gallery-dl")
 
     @patch("app.instaloader_records")
     @patch("app.gallery_dl_records", side_effect=RuntimeError("gallery blocked"))
@@ -176,6 +301,9 @@ class NormalizeGalleryDlTests(unittest.TestCase):
         command = run.call_args[0][0]
         self.assertIn("extractor.instagram.include=posts,reels", command)
         self.assertIn("extractor.instagram.videos=true", command)
+        self.assertTrue(any("sleep-request=" in item for item in command))
+        self.assertTrue(any(item.endswith("/nasa/posts/") for item in command))
+        self.assertTrue(any(item.endswith("/nasa/reels/") for item in command))
 
 
 class _FakeCookies:
@@ -317,11 +445,158 @@ class StoryHighlightTests(unittest.TestCase):
 
     @patch("app.gallery_dl_stories")
     def test_story_fallback_reports_provider(self, gallery):
-        from app import extract_stories_with_fallback
         gallery.return_value = [{"storyId": "1", "mediaType": "IMAGE", "imageUrl": "https://cdn.example/s.jpg"}]
         items, provider = extract_stories_with_fallback("nasa", 5)
         self.assertEqual(provider, "gallery-dl")
         self.assertEqual(items[0]["storyId"], "1")
+
+
+class _EndpointServer:
+    def __init__(self):
+        from http.server import ThreadingHTTPServer
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.port = self.server.server_address[1]
+
+    def post(self, path, body=None, token="test-token", raw=None):
+        data = raw if raw is not None else json.dumps(body).encode()
+        headers = {"content-type": "application/json"}
+        if token is not None:
+            headers["authorization"] = f"Bearer {token}"
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}", data=data, method="POST", headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, json.loads(response.read().decode())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read().decode())
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+_SAMPLE_POST = {
+    "shortCode": "CDN1", "id": "1", "type": "Image", "productType": "image",
+    "caption": "hello", "timestamp": "2026-12-20T10:00:00Z",
+    "url": "https://www.instagram.com/p/CDN1/",
+    "displayUrl": "https://scontent.cdninstagram.com/a.jpg",
+    "images": ["https://scontent.cdninstagram.com/a.jpg"],
+    "childPosts": [{"type": "image", "displayUrl": "https://scontent.cdninstagram.com/a.jpg"}],
+}
+_SAMPLE_STORY = {
+    "storyId": "123", "username": "nasa", "mediaType": "IMAGE",
+    "imageUrl": "https://scontent.cdninstagram.com/story.jpg",
+    "posterUrl": "https://scontent.cdninstagram.com/story.jpg",
+    "takenAt": "2026-12-25T10:00:00Z", "expiresAt": "2026-12-26T10:00:00Z",
+}
+
+
+class EndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.env = patch.dict("os.environ", {"GALLERY_DL_TOKEN": "test-token"}, clear=True)
+        self.env.start()
+        self.server = _EndpointServer()
+
+    def tearDown(self):
+        self.server.close()
+        self.env.stop()
+
+    def test_profile_success_returns_profile_and_posts(self):
+        profile_rows = [{
+            "username": "nasa", "full_name": "NASA", "biography": "Space",
+            "profile_pic_url": "https://scontent.cdninstagram.com/pic.jpg",
+            "follower_count": 42, "following_count": 3, "is_verified": True,
+        }]
+        with patch("app.extract_with_fallback", return_value=([_SAMPLE_POST], "gallery-dl")), \
+             patch("app.gallery_dl_info", return_value=profile_rows):
+            status, payload = self.server.post("/profile", {"username": "nasa", "limit": 5})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["provider"], "gallery-dl")
+        self.assertEqual(payload["posts"][0]["shortCode"], "CDN1")
+        self.assertEqual(payload["profile"]["full_name"], "NASA")
+        self.assertEqual(payload["profile"]["followers"], 42)
+        self.assertEqual(payload["profile"]["profile_pic_url"], "https://scontent.cdninstagram.com/pic.jpg")
+
+    def test_stories_success_returns_story_list(self):
+        with patch("app.extract_stories_with_fallback", return_value=([_SAMPLE_STORY], "gallery-dl")):
+            status, payload = self.server.post("/stories", {"username": "nasa"})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["provider"], "gallery-dl")
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["stories"][0]["storyId"], "123")
+
+    def test_authentication_failure_returns_structured_error(self):
+        with patch("app.gallery_dl_records", side_effect=RuntimeError("HTTP redirect to login page")), \
+             patch("app.instaloader_records", side_effect=RuntimeError("Redirected to login page")):
+            status, payload = self.server.post("/profile", {"username": "nasa"})
+        self.assertEqual(status, 502)
+        self.assertEqual(payload["code"], "instagram_auth_failed")
+        self.assertIn("login wall", payload["error"])
+
+    def test_bad_or_missing_bearer_token_returns_401(self):
+        status, payload = self.server.post("/profile", {"username": "nasa"}, token=None)
+        self.assertEqual(status, 401)
+        self.assertEqual(payload["code"], "unauthorized")
+        status, payload = self.server.post("/profile", {"username": "nasa"}, token="wrong")
+        self.assertEqual(status, 401)
+
+    def test_rate_limit_returns_429(self):
+        with patch("app.gallery_dl_records", side_effect=RuntimeError("429 Too Many Requests")), \
+             patch("app.instaloader_records", side_effect=RuntimeError("429 Too Many Requests")):
+            status, payload = self.server.post("/profile", {"username": "nasa"})
+        self.assertEqual(status, 429)
+        self.assertEqual(payload["code"], "instagram_rate_limited")
+        self.assertIn("rate limit", payload["error"])
+
+    def test_empty_extraction_returns_200_with_empty_lists(self):
+        with patch("app.extract_with_fallback", return_value=([], "gallery-dl")), \
+             patch("app.gallery_dl_info", return_value=[]):
+            status, payload = self.server.post("/profile", {"username": "nasa"})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["posts"], [])
+        self.assertEqual(payload["count"], 0)
+        self.assertEqual(payload["provider"], "gallery-dl")
+        self.assertEqual(payload["profile"]["username"], "nasa")
+        with patch("app.extract_stories_with_fallback", return_value=([], "gallery-dl")):
+            status, payload = self.server.post("/stories", {"username": "nasa"})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["stories"], [])
+        self.assertEqual(payload["count"], 0)
+
+    def test_timeout_returns_504(self):
+        timeout = ProviderError("instagram_timeout", "gallery-dl: extraction timed out.", 504)
+        with patch("app.gallery_dl_records", side_effect=timeout), \
+             patch("app.instaloader_records", side_effect=timeout):
+            status, payload = self.server.post("/profile", {"username": "nasa"})
+        self.assertEqual(status, 504)
+        self.assertEqual(payload["code"], "instagram_timeout")
+
+    def test_private_profile_returns_403(self):
+        private = ProviderError("instagram_profile_private", "instaloader: profile is private.", 403)
+        with patch("app.gallery_dl_records", side_effect=private), \
+             patch("app.instaloader_records", side_effect=private):
+            status, payload = self.server.post("/profile", {"username": "private_user"})
+        self.assertEqual(status, 403)
+        self.assertEqual(payload["code"], "instagram_profile_private")
+
+    def test_malformed_json_and_invalid_username_return_400(self):
+        status, payload = self.server.post("/profile", raw=b"{bad json")
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["code"], "invalid_json")
+        status, payload = self.server.post("/profile", {"username": "../etc/passwd"})
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["code"], "invalid_request")
+
+    def test_error_response_redacts_cookie_values(self):
+        with patch.dict("os.environ", {"GALLERY_DL_COOKIES": "sessionid=very-secret-cookie; csrftoken=csrf-secret"}, clear=False):
+            error = ProviderError("instagram_provider_failed", "provider failed with sessionid=very-secret-cookie", 502)
+            with patch("app.extract_with_fallback", side_effect=error):
+                status, payload = self.server.post("/profile", {"username": "nasa"})
+        self.assertEqual(status, 502)
+        self.assertNotIn("very-secret-cookie", payload["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -79,10 +79,19 @@ globalThis.fetch = async (url, init = {}) => {
     calls.galleryProfile += 1;
     const body = JSON.parse(init.body);
     assert.equal(init.headers.authorization, 'Bearer token');
-    assert.equal(body.username, 'sample_public');
+    assert.match(body.username, /^[a-z0-9._]+$/);
     assert.ok(body.limit <= 30, 'profile limit is bounded for speed');
     if (providerScenario === 'failure' || providerScenario === 'unknown') {
       return Response.json({ error: 'internal detail should stay private' }, { status: 502 });
+    }
+    if (providerScenario === 'render502') {
+      return Response.json({ error: 'gallery-dl: Instagram login wall (session rejected or expired).', code: 'instagram_auth_failed' }, { status: 502 });
+    }
+    if (providerScenario === 'renderprivate') {
+      return Response.json({ error: 'Only public Instagram profiles can be imported.', code: 'instagram_profile_private' }, { status: 403 });
+    }
+    if (providerScenario === 'renderbad') {
+      return new Response('not json', { status: 200, headers: { 'content-type': 'text/html' } });
     }
     return Response.json({
       profile: { username: 'sample_public', full_name: 'Sample Public', profile_pic_url: 'https://cdn.test/avatar.jpg', followers: 12, following: 3, is_verified: false, is_private: providerScenario === 'private' },
@@ -213,6 +222,31 @@ try {
   assert.equal(second.imported, 0, 'repeat import does not duplicate posts');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_character_posts').get().n, 3);
   await Promise.all(background);
+
+  const callsBeforeErrors = { ...calls };
+  providerScenario = 'render502';
+  const renderFailed = await call('POST', 'admin/ai-characters/import-instagram', {
+    profileUrl: '@render_fail_user', ownershipConfirmed: true, resumeExisting: true,
+  });
+  assert.equal(renderFailed.status, 502);
+  assert.equal(renderFailed.error, 'instagram_search_failed');
+  assert.match(renderFailed.message, /Gallery service: Instagram login wall/);
+  assert.doesNotMatch(renderFailed.message, /Bearer token/);
+  assert.equal(calls.galleryProfile, callsBeforeErrors.galleryProfile + 1, 'Render 502 is preserved as a gallery failure');
+
+  providerScenario = 'renderprivate';
+  const renderPrivate = await call('POST', 'admin/ai-characters/import-instagram', {
+    profileUrl: '@render_private_user', ownershipConfirmed: true, resumeExisting: true,
+  });
+  assert.equal(renderPrivate.status, 403);
+  assert.equal(renderPrivate.error, 'instagram_profile_private');
+
+  providerScenario = 'renderbad';
+  const renderMalformed = await call('POST', 'admin/ai-characters/import-instagram', {
+    profileUrl: '@render_bad_user', ownershipConfirmed: true, resumeExisting: true,
+  });
+  assert.equal(renderMalformed.status, 502);
+  assert.match(renderMalformed.message, /Gallery service: invalid response/);
   console.log('Instagram provider fallback, media save, and duplicate guard checks passed');
 } finally {
   globalThis.fetch = originalFetch;

@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import re
@@ -15,6 +16,18 @@ SHORTCODE_RE = re.compile(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)")
 VIDEO_EXTENSIONS = {"mp4", "mov", "m4v", "webm", "mkv"}
 ISO_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _INSTALOADER_PROFILE_CACHE = {}
+_GALLERY_PROFILE_HINT_CACHE = {}
+COOKIE_ENV_VARS = ("GALLERY_DL_COOKIES", "GALLERY_DL_COOKIE")
+
+
+class ProviderError(RuntimeError):
+    """Structured extraction failure with an HTTP status and stable code."""
+
+    def __init__(self, code, message, status=502):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
 
 
 def iso_utc(value):
@@ -53,12 +66,18 @@ def iso_utc(value):
     return dt.strftime(ISO_FORMAT)
 
 
+def _is_instagram_page_host(host):
+    """True only for instagram.com page hosts, not *.cdninstagram.com media CDNs."""
+    host = (host or "").strip().lower().rstrip(".")
+    return host == "instagram.com" or host.endswith(".instagram.com")
+
+
 def _public_media_url(value):
     """Only direct http(s) media URLs; Instagram permalinks are metadata."""
     if not isinstance(value, str) or not value.startswith(("https://", "http://")):
         return None
     host = (urlparse(value).hostname or "").lower()
-    if not host or host.endswith("instagram.com"):
+    if not host or _is_instagram_page_host(host):
         return None
     return value
 
@@ -72,78 +91,177 @@ def first_value(row, *keys):
 
 
 def _extract_message_records(payload):
-    """Turn gallery-dl's message tuples into metadata records plus a queue flag."""
+    """Turn gallery-dl message tuples into metadata records.
+
+    Returns (records, queued, errors). Type 6 messages announce queued sub-jobs
+    and are normal. Errors arrive as [-1, {"error": ..., "message": ...}].
+    Media metadata may be [2, {...}] or [3, url, {...}].
+    """
     records = []
     queued = False
+    errors = []
+    if isinstance(payload, list) and payload and isinstance(payload[0], int):
+        payload = [payload]
     items = payload if isinstance(payload, list) else [payload]
     for item in items:
         if isinstance(item, dict):
             records.append(item)
             continue
-        if not isinstance(item, list) or len(item) < 3 or not isinstance(item[2], dict):
+        if not isinstance(item, list) or not item:
             continue
-        msg_type, url, metadata = item[0], item[1], dict(item[2])
-        if msg_type == 6 and isinstance(url, str) and "instagram.com" in url:
+        msg_type = item[0] if isinstance(item[0], int) else None
+        if msg_type == -1:
+            detail = item[1] if len(item) > 1 and isinstance(item[1], dict) else {}
+            message = detail.get("message") or detail.get("error") or "gallery-dl extraction failed."
+            errors.append(str(message))
+            continue
+        if msg_type == 6:
             queued = True
             continue
-        if msg_type != 3 or not isinstance(url, str) or not url.startswith(("http://", "https://")):
+        metadata = next((entry for entry in item[1:] if isinstance(entry, dict)), None)
+        if metadata is None:
             continue
-        # Message.Url carries the direct media URL as the second tuple value.
-        # Gallery-dl metadata itself uses display_url/video_url fields.
-        metadata.setdefault("url", url)
-        records.append(metadata)
-    return records, queued
+        # [2, metadata] is a metadata-only record (e.g. /info/). [2, "", metadata]
+        # is a header message, not a media record.
+        if msg_type == 2 and any(isinstance(entry, str) for entry in item[1:]):
+            continue
+        url = next((entry for entry in item[1:] if isinstance(entry, str) and entry.startswith(("http://", "https://"))), None)
+        record = dict(metadata)
+        if url:
+            record.setdefault("url", url)
+        records.append(record)
+    return records, queued, errors
 
 
 def parse_gallery_dl_output(stdout):
-    """Parse gallery-dl --dump-json output (pretty JSON array or JSON lines)."""
+    """Parse gallery-dl --dump-json output.
+
+    Handles pretty JSON arrays, JSON lines, and multiple concatenated JSON
+    documents (gallery-dl prints one document per URL).
+    """
     text = (stdout or "").strip()
     if not text:
-        return [], False
-    try:
-        payload = json.loads(text)
-        return _extract_message_records(payload)
-    except json.JSONDecodeError:
-        pass
+        return [], False, []
     records = []
     queued = False
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
+    errors = []
+    decoder = json.JSONDecoder()
+    index = 0
+    while index < len(text):
+        while index < len(text) and text[index].isspace():
+            index += 1
+        if index >= len(text):
+            break
         try:
-            payload = json.loads(line)
+            payload, end = decoder.raw_decode(text, index)
         except json.JSONDecodeError:
+            newline = text.find("\n", index)
+            if newline == -1:
+                break
+            index = newline + 1
             continue
-        found, is_queue = _extract_message_records(payload)
+        found, is_queue, found_errors = _extract_message_records(payload)
         records.extend(found)
         queued = queued or is_queue
-    return records, queued
+        errors.extend(found_errors)
+        index = end
+    return records, queued, errors
 
 
 def cookie_values():
-    """Optional authorized Instagram session cookies from GALLERY_DL_COOKIES."""
-    raw = os.environ.get("GALLERY_DL_COOKIES", "").strip()
+    """Optional authorized Instagram session cookies.
+
+    Accepts a Cookie header string, a JSON object/array, or Netscape cookie
+    lines. GALLERY_DL_COOKIES is preferred; GALLERY_DL_COOKIE is also supported.
+    Values are never logged.
+    """
+    raw = ""
+    for name in COOKIE_ENV_VARS:
+        candidate = os.environ.get(name, "").strip()
+        if candidate:
+            raw = candidate
+            break
     if not raw:
         return {}
     cookies = {}
+    if raw.lower().startswith("cookie:"):
+        raw = raw.split(":", 1)[1].strip()
     try:
         parsed = json.loads(raw)
         if isinstance(parsed, dict):
-            return {str(k): str(v) for k, v in parsed.items() if k and v is not None}
+            source = parsed.get("cookies") if isinstance(parsed.get("cookies"), (dict, list)) else parsed
+            if isinstance(source, list):
+                parsed = source
+            elif isinstance(source, dict):
+                return {str(k).strip(): str(v).strip() for k, v in source.items() if str(k).strip() and v is not None}
         if isinstance(parsed, list):
             for item in parsed:
                 if isinstance(item, dict) and item.get("name"):
-                    cookies[str(item["name"])] = str(item.get("value", ""))
+                    value = item.get("value", "")
+                    name = str(item["name"]).strip()
+                    if name:
+                        cookies[name] = str(value if value is not None else "").strip()
             return cookies
     except json.JSONDecodeError:
         pass
-    for part in raw.split(";"):
+    if "\t" in raw:
+        for line in raw.splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 7 and parts[5].strip():
+                cookies[parts[5].strip()] = parts[6].strip()
+        if cookies:
+            return cookies
+    for part in raw.replace("\n", ";").split(";"):
         if "=" in part:
             name, value = part.split("=", 1)
-            if name.strip():
-                cookies[name.strip()] = value.strip()
+            name = name.strip()
+            if name:
+                cookies[name] = value.strip().strip('"')
     return cookies
+
+
+def redact_text(value):
+    """Remove Instagram cookies, session IDs and tokens from diagnostic text."""
+    text = str(value)
+    for cookie_value in cookie_values().values():
+        if cookie_value and len(cookie_value) >= 4:
+            text = text.replace(cookie_value, "[redacted]")
+    token = os.environ.get("GALLERY_DL_TOKEN", "").strip()
+    if token:
+        text = text.replace(token, "[redacted]")
+    text = re.sub(r"(?i)\b(sessionid|csrftoken|ds_user_id|authorization|api_key|token)\s*[=:]\s*[^\s;|,}]+", r"\1=[redacted]", text)
+    text = re.sub(r"(?i)\bBearer\s+\S+", "Bearer [redacted]", text)
+    return text
+
+
+def classify_provider_error(provider, detail):
+    """Map provider failure text to a structured ProviderError."""
+    lowered = str(detail or "").lower()
+    if ("redirect to login" in lowered or "redirected to login" in lowered
+            or "login wall" in lowered or "login required" in lowered
+            or "login_required" in lowered or "checkpoint" in lowered
+            or "challenge_required" in lowered or "please log in" in lowered
+            or "logged out" in lowered):
+        return ProviderError("instagram_auth_failed", f"{provider}: Instagram login wall (session rejected or expired).", 502)
+    if "429" in lowered or "rate limit" in lowered or "too many requests" in lowered:
+        return ProviderError("instagram_rate_limited", f"{provider}: Instagram rate limit reached (429).", 429)
+    if ("only public instagram profiles" in lowered or "profile is private" in lowered
+            or "private profile" in lowered or "account is private" in lowered
+            or "is_private" in lowered):
+        return ProviderError("instagram_profile_private", f"{provider}: profile is private.", 403)
+    if "timeout" in lowered or "timed out" in lowered:
+        return ProviderError("instagram_timeout", f"{provider}: extraction timed out.", 504)
+    if ("profile not found" in lowered or "user not found" in lowered
+            or "not found" in lowered or "does not exist" in lowered or "no user" in lowered):
+        return ProviderError("instagram_profile_not_found", f"{provider}: profile was not found.", 404)
+    if "401" in lowered or "unauthorized" in lowered:
+        return ProviderError("instagram_auth_failed", f"{provider}: Instagram rejected the session (401).", 502)
+    if "403" in lowered or "forbidden" in lowered:
+        return ProviderError("instagram_access_denied", f"{provider}: Instagram denied access (403).", 403)
+    cleaned = redact_text(str(detail or "")).strip().replace("\n", " ")[:220]
+    return ProviderError("instagram_provider_failed", f"{provider}: {cleaned or 'extraction failed.'}", 502)
 
 
 def write_cookie_file():
@@ -155,9 +273,21 @@ def write_cookie_file():
     # Expiry 0 marks a session cookie, and MozillaCookieJar.load() drops those by
     # default (discard=True). A one-year expiry keeps the cookies loadable.
     expires = int(time.time()) + 31536000
+    wrote = False
     for name, value in cookies.items():
-        handle.write(f".instagram.com\tTRUE\t/\tTRUE\t{expires}\t{name}\t{value}\n")
+        clean_name = re.sub(r"[\t\r\n]", "", str(name))
+        clean_value = re.sub(r"[\t\r\n]", "", str(value))
+        if not clean_name:
+            continue
+        handle.write(f".instagram.com\tTRUE\t/\tTRUE\t{expires}\t{clean_name}\t{clean_value}\n")
+        wrote = True
     handle.close()
+    if not wrote:
+        try:
+            os.unlink(handle.name)
+        except OSError:
+            pass
+        return None
     return handle.name
 
 
@@ -198,7 +328,8 @@ def normalize_records(records):
             parsed_media_url = urlparse(media_url)
             # gallery-dl can place the Instagram post permalink in "url";
             # it is not a downloadable media file and must never be imported.
-            if (parsed_media_url.hostname or "").lower().endswith("instagram.com"):
+            # Media files live on *.cdninstagram.com, which is allowed here.
+            if _is_instagram_page_host(parsed_media_url.hostname):
                 continue
             extension = str(first_value(media, "extension", "file_extension") or parsed_media_url.path.rsplit(".", 1)[-1]).lower()
             media_type = str(first_value(media, "post_type", "media_type", "type") or "").lower()
@@ -212,7 +343,7 @@ def normalize_records(records):
                         poster_host = (urlparse(poster_url).hostname or "").lower()
                     except ValueError:
                         poster_host = ""
-                    if poster_host and not poster_host.endswith("instagram.com") and poster_url not in post["images"]:
+                    if poster_host and not _is_instagram_page_host(poster_host) and poster_url not in post["images"]:
                         post["images"].append(poster_url)
                 post["childPosts"].append({"type": "video", "videoUrl": media_url})
             elif media_url not in post["images"]:
@@ -235,47 +366,71 @@ def normalize_records(records):
         output.append(post)
     return output
 
-def gallery_dl_records(username, limit):
-    if not USERNAME_RE.fullmatch(username):
-        raise ValueError("Invalid Instagram username.")
-    url = f"https://www.instagram.com/{username}/"
-    # --post-range keeps large profiles bounded. --dump-json prints metadata
-    # only, so extraction does not download media into the container.
-    command = ["gallery-dl", "--dump-json", "--post-range", f"1-{limit}", url]
+def _gallery_dl_base_command():
+    command = ["gallery-dl"]
+    cookie_file = write_cookie_file()
+    if cookie_file:
+        command += ["--cookies", cookie_file]
     config = os.environ.get("GALLERY_DL_CONFIG", "").strip()
     if config:
-        command[1:1] = ["--config", config]
+        command += ["--config", config]
     else:
-        # Without a custom config, include feed posts and Reels together.
-        command[4:4] = [
+        # gallery-dl's default 6-12s request delay makes 30 posts exceed the
+        # Worker deadline. Keep a small polite delay so extraction completes.
+        delay = os.environ.get("GALLERY_DL_REQUEST_DELAY", "1-2").strip()
+        if delay:
+            command += ["-o", f"extractor.instagram.sleep-request={delay}"]
+    return command, cookie_file
+
+
+def _remove_cookie_file(cookie_file):
+    if cookie_file:
+        try:
+            os.unlink(cookie_file)
+        except OSError:
+            pass
+
+
+def _run_gallery_dl(command, timeout, cookie_file):
+    try:
+        return subprocess.run(
+            command, capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        raise ProviderError("instagram_timeout", "gallery-dl: extraction timed out.", 504)
+    finally:
+        _remove_cookie_file(cookie_file)
+
+
+def _gallery_dl_result_records(result):
+    records, queued, errors = parse_gallery_dl_output(result.stdout)
+    if errors and not records:
+        raise classify_provider_error("gallery-dl", " ".join(errors))
+    if result.returncode != 0 and not records:
+        detail = ((result.stderr or "")[-500:]
+                  or "gallery-dl could not extract this profile.")
+        raise classify_provider_error("gallery-dl", detail)
+    return records, queued
+
+
+def gallery_dl_records(username, limit):
+    if not USERNAME_RE.fullmatch(username):
+        raise ProviderError("invalid_request", "Invalid Instagram username.", 400)
+    base = f"https://www.instagram.com/{username}"
+    # Explicit posts/reels URLs avoid gallery-dl 1.32 only queuing the bare
+    # profile URL under --dump-json. --post-range keeps large profiles bounded.
+    command, cookie_file = _gallery_dl_base_command()
+    command += ["--dump-json", "--post-range", f"1-{limit}"]
+    config = os.environ.get("GALLERY_DL_CONFIG", "").strip()
+    if not config:
+        command += [
             "-o", "extractor.instagram.include=posts,reels",
             "-o", "extractor.instagram.videos=true",
         ]
-    cookie_file = write_cookie_file()
-    if cookie_file:
-        command[1:1] = ["--cookies", cookie_file]
-    try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=int(os.environ.get("GALLERY_DL_TIMEOUT_SECONDS", "150")),
-            check=False,
-        )
-    finally:
-        if cookie_file:
-            try:
-                os.unlink(cookie_file)
-            except OSError:
-                pass
-    records, queued = parse_gallery_dl_output(result.stdout)
-    if not records:
-        if queued:
-            raise RuntimeError(
-                "Instagram returned a login wall. Add authorized GALLERY_DL_COOKIES for this account."
-            )
-        detail = (result.stderr or "gallery-dl could not read this public profile.")[-800:]
-        raise RuntimeError(detail)
+    command += [f"{base}/posts/", f"{base}/reels/"]
+    result = _run_gallery_dl(command, int(os.environ.get("GALLERY_DL_TIMEOUT_SECONDS", "150")), cookie_file)
+    records, _queued = _gallery_dl_result_records(result)
+    if records:
+        _GALLERY_PROFILE_HINT_CACHE[username.lower()] = records[:20]
     return records
 
 
@@ -286,8 +441,14 @@ def instaloader_loader():
     loader = instaloader.Instaloader(quiet=True, download_pictures=False,
         download_videos=False, download_video_thumbnails=False,
         save_metadata=False, compress_json=False)
-    for name, value in cookie_values().items():
-        loader.context._session.cookies.set(name, value, domain=".instagram.com", path="/")
+    cookies = cookie_values()
+    if cookies:
+        if cookies.get("csrftoken") and hasattr(loader.context, "load_session"):
+            # load_session also sets the X-CSRFToken header Instaloader expects.
+            loader.context.load_session("esogram", cookies)
+        else:
+            for name, value in cookies.items():
+                loader.context._session.cookies.set(name, value, domain=".instagram.com", path="/")
     return loader
 
 
@@ -353,21 +514,50 @@ def instaloader_records(username, limit):
     return posts
 
 
-def extract_with_fallback(username, limit):
+def _extract_with_providers(prefix, providers):
+    """Try every provider until one returns media; preserve empty successes."""
     failures = []
-    for provider, fetch in (
-        ("gallery-dl", gallery_dl_records),
-        ("instaloader", instaloader_records),
-    ):
+    empty_provider = None
+    for provider, fetch in providers:
         try:
-            records = fetch(username, limit)
-            items = normalize_records(records)
-            if items:
-                return items, provider
-            failures.append(f"{provider}: returned no usable media")
+            items = fetch()
+        except ProviderError as error:
+            failures.append(error)
+            continue
         except Exception as error:
-            failures.append(f"{provider}: {str(error)[:220]}")
-    raise RuntimeError("All extraction providers failed. " + " | ".join(failures))
+            failures.append(classify_provider_error(provider, str(error)[:300]))
+            continue
+        if items:
+            return items, provider
+        if empty_provider is None:
+            empty_provider = provider
+    if empty_provider is not None:
+        return [], empty_provider
+    codes = [failure.code for failure in failures]
+    status = 502
+    code = "instagram_provider_failed"
+    for candidate_code, candidate_status in (
+        ("instagram_profile_private", 403),
+        ("instagram_profile_not_found", 404),
+        ("instagram_rate_limited", 429),
+        ("instagram_timeout", 504),
+        ("instagram_auth_failed", 502),
+    ):
+        if candidate_code in codes:
+            code, status = candidate_code, candidate_status
+            break
+    summary = " | ".join(failure.message for failure in failures) or "extraction failed."
+    raise ProviderError(code, f"{prefix}. {summary}", status)
+
+
+def extract_with_fallback(username, limit):
+    return _extract_with_providers(
+        "All extraction providers failed",
+        (
+            ("gallery-dl", lambda: normalize_records(gallery_dl_records(username, limit))[:limit]),
+            ("instaloader", lambda: normalize_records(instaloader_records(username, limit))[:limit]),
+        ),
+    )
 
 
 def instaloader_profile(username):
@@ -381,35 +571,10 @@ def instaloader_profile(username):
 
 
 def gallery_dl_dump(url, timeout_env="GALLERY_DL_TIMEOUT_SECONDS", timeout_default="150"):
-    command = ["gallery-dl", "--dump-json", url]
-    config = os.environ.get("GALLERY_DL_CONFIG", "").strip()
-    if config:
-        command[1:1] = ["--config", config]
-    cookie_file = write_cookie_file()
-    if cookie_file:
-        command[1:1] = ["--cookies", cookie_file]
-    try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=int(os.environ.get(timeout_env, timeout_default)),
-            check=False,
-        )
-    finally:
-        if cookie_file:
-            try:
-                os.unlink(cookie_file)
-            except OSError:
-                pass
-    records, queued = parse_gallery_dl_output(result.stdout)
-    if not records:
-        if queued:
-            raise RuntimeError(
-                "Instagram returned a login wall. Add authorized GALLERY_DL_COOKIES for this account."
-            )
-        detail = (result.stderr or "gallery-dl could not read this public profile.")[-800:]
-        raise RuntimeError(detail)
+    command, cookie_file = _gallery_dl_base_command()
+    command += ["--dump-json", url]
+    result = _run_gallery_dl(command, int(os.environ.get(timeout_env, timeout_default)), cookie_file)
+    records, _queued = _gallery_dl_result_records(result)
     return records
 
 
@@ -485,7 +650,7 @@ def normalize_stories(records, username):
 
 def gallery_dl_stories(username, limit):
     if not USERNAME_RE.fullmatch(username):
-        raise ValueError("Invalid Instagram username.")
+        raise ProviderError("invalid_request", "Invalid Instagram username.", 400)
     url = f"https://www.instagram.com/stories/{username}/"
     records = gallery_dl_dump(url, "GALLERY_DL_STORIES_TIMEOUT_SECONDS", "90")
     return normalize_stories(records, username)[:limit]
@@ -525,19 +690,13 @@ def instaloader_stories(username, limit):
 
 
 def extract_stories_with_fallback(username, limit):
-    failures = []
-    for provider, fetch in (
-        ("gallery-dl", gallery_dl_stories),
-        ("instaloader", instaloader_stories),
-    ):
-        try:
-            items = fetch(username, limit)
-            if items:
-                return items, provider
-            failures.append(f"{provider}: returned no active stories")
-        except Exception as error:
-            failures.append(f"{provider}: {str(error)[:220]}")
-    raise RuntimeError("All story providers failed. " + " | ".join(failures))
+    return _extract_with_providers(
+        "All story providers failed",
+        (
+            ("gallery-dl", lambda: gallery_dl_stories(username, limit)),
+            ("instaloader", lambda: instaloader_stories(username, limit)),
+        ),
+    )
 
 
 def _highlight_id(row):
@@ -636,7 +795,7 @@ def normalize_highlight_records(records, username):
 
 def gallery_dl_highlights(username):
     if not USERNAME_RE.fullmatch(username):
-        raise ValueError("Invalid Instagram username.")
+        raise ProviderError("invalid_request", "Invalid Instagram username.", 400)
     url = f"https://www.instagram.com/{username}/highlights/"
     records = gallery_dl_dump(url, "GALLERY_DL_STORIES_TIMEOUT_SECONDS", "120")
     return normalize_highlight_records(records, username)
@@ -691,49 +850,30 @@ def instaloader_highlights(username):
 
 
 def extract_highlights_with_fallback(username):
-    failures = []
-    for provider, fetch in (
-        ("gallery-dl", gallery_dl_highlights),
-        ("instaloader", instaloader_highlights),
-    ):
-        try:
-            highlights = fetch(username)
-            if highlights:
-                return highlights, provider
-            failures.append(f"{provider}: returned no highlights")
-        except Exception as error:
-            failures.append(f"{provider}: {str(error)[:220]}")
-    raise RuntimeError("All highlight providers failed. " + " | ".join(failures))
+    return _extract_with_providers(
+        "All highlight providers failed",
+        (
+            ("gallery-dl", lambda: gallery_dl_highlights(username)),
+            ("instaloader", lambda: instaloader_highlights(username)),
+        ),
+    )
 
 
 def extract(username, limit):
-    return normalize_records(gallery_dl_records(username, limit))
+    return normalize_records(gallery_dl_records(username, limit))[:limit]
 
 
 def gallery_dl_info(username):
+    if not USERNAME_RE.fullmatch(username):
+        raise ProviderError("invalid_request", "Invalid Instagram username.", 400)
     url = f"https://www.instagram.com/{username}/info/"
-    command = ["gallery-dl", "--dump-json", url]
-    config = os.environ.get("GALLERY_DL_CONFIG", "").strip()
-    if config:
-        command[1:1] = ["--config", config]
-    cookie_file = write_cookie_file()
-    if cookie_file:
-        command[1:1] = ["--cookies", cookie_file]
+    command, cookie_file = _gallery_dl_base_command()
+    command += ["--dump-json", url]
+    result = _run_gallery_dl(command, int(os.environ.get("GALLERY_DL_PROFILE_TIMEOUT_SECONDS", "20")), cookie_file)
     try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=int(os.environ.get("GALLERY_DL_PROFILE_TIMEOUT_SECONDS", "20")),
-            check=False,
-        )
-    finally:
-        if cookie_file:
-            try:
-                os.unlink(cookie_file)
-            except OSError:
-                pass
-    rows, _ = parse_gallery_dl_output(result.stdout)
+        rows, _queued = _gallery_dl_result_records(result)
+    except ProviderError:
+        return []
     return rows
 
 
@@ -751,14 +891,27 @@ def profile_from_records(username, records):
                     return value
         return None
 
+    profile_pic = _public_media_url(owner_value(
+        "profile_pic_url_hd", "profile_pic_url", "owner_profile_picture", "profile_picture"))
+    if not profile_pic:
+        for row in records:
+            if not isinstance(row, dict):
+                continue
+            hd = row.get("hd_profile_pic_url_info")
+            if isinstance(hd, dict):
+                profile_pic = _public_media_url(hd.get("url"))
+                if profile_pic:
+                    break
+    followers = owner_value("follower_count", "followers", "followers_count", "count_followed", "owner_followers")
+    following = owner_value("following_count", "following", "count_follow", "owner_following")
     return {
         "username": username,
         "full_name": owner_value("full_name", "fullname", "owner_fullname", "owner_full_name", "fullName") or username,
         "biography": owner_value("biography", "owner_biography", "bio") or "",
-        "profile_pic_url": owner_value("profile_pic_url_hd", "profile_pic_url", "owner_profile_picture", "profile_picture"),
+        "profile_pic_url": profile_pic,
         "external_url": owner_value("external_url", "owner_external_url", "externalUrl"),
-        "followers": owner_value("follower_count", "followers", "followers_count", "count_followed", "owner_followers"),
-        "following": owner_value("following_count", "following", "count_follow", "owner_following"),
+        "followers": int(followers) if str(followers or "").isdigit() else (followers or 0),
+        "following": int(following) if str(following or "").isdigit() else (following or 0),
         "is_verified": bool(owner_value("is_verified", "verified", "owner_verified") or False),
         "is_private": bool(owner_value("is_private", "is_private_account") or False),
     }
@@ -796,24 +949,38 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         request_path = urlparse(self.path).path
         if request_path not in ("/extract", "/profile", "/stories", "/highlights"):
-            self.send_json(404, {"error": "not_found"})
+            self.send_json(404, {"error": "not_found", "code": "not_found"})
             return
         expected = os.environ.get("GALLERY_DL_TOKEN", "")
         supplied = self.headers.get("authorization", "")
-        if not expected or supplied != f"Bearer {expected}":
-            self.send_json(401, {"error": "unauthorized"})
+        if not expected or not hmac.compare_digest(supplied, f"Bearer {expected}"):
+            self.send_json(401, {"error": "unauthorized", "code": "unauthorized"})
             return
         try:
-            size = int(self.headers.get("content-length", "0"))
+            try:
+                size = int(self.headers.get("content-length", "0"))
+            except (TypeError, ValueError):
+                size = 0
             if size < 2 or size > 4096:
-                self.send_json(400, {"error": "invalid_request"})
+                self.send_json(400, {"error": "Invalid request body.", "code": "invalid_request"})
                 return
-            body = json.loads(self.rfile.read(size))
+            try:
+                body = json.loads(self.rfile.read(size))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self.send_json(400, {"error": "Request body must be valid JSON.", "code": "invalid_json"})
+                return
+            if not isinstance(body, dict):
+                self.send_json(400, {"error": "Send a JSON object.", "code": "invalid_request"})
+                return
             username = str(body.get("username", "")).strip().lstrip("@")
             if not USERNAME_RE.fullmatch(username):
-                self.send_json(400, {"error": "Invalid Instagram username."})
+                self.send_json(400, {"error": "Invalid Instagram username.", "code": "invalid_request"})
                 return
-            limit = max(1, min(200, int(body.get("limit", 100))))
+            try:
+                limit = max(1, min(200, int(body.get("limit", 100))))
+            except (TypeError, ValueError):
+                self.send_json(400, {"error": "Invalid limit.", "code": "invalid_request"})
+                return
             if request_path == "/stories":
                 items, provider = extract_stories_with_fallback(username, min(limit, 50))
                 self.send_json(200, {"stories": items, "count": len(items), "provider": provider})
@@ -825,7 +992,10 @@ class Handler(BaseHTTPRequestHandler):
             items, provider = extract_with_fallback(username, limit)
             if request_path == "/profile":
                 if provider == "instaloader":
-                    profile = instaloader_profile(username)
+                    try:
+                        profile = instaloader_profile(username)
+                    except Exception:
+                        profile = profile_from_records(username, [])
                 else:
                     # The profile metadata call is a best-effort enrichment. A
                     # slow /info/ request must not discard already extracted posts.
@@ -833,16 +1003,27 @@ class Handler(BaseHTTPRequestHandler):
                         info_records = gallery_dl_info(username)
                     except Exception:
                         info_records = []
+                    if not info_records:
+                        info_records = _GALLERY_PROFILE_HINT_CACHE.pop(username.lower(), [])
                     profile = profile_from_records(username, info_records)
-                self.send_json(200, {"profile": profile, "posts": items, "provider": provider})
+                if profile.get("is_private"):
+                    self.send_json(403, {"error": "Only public Instagram profiles can be imported.", "code": "instagram_profile_private"})
+                    return
+                self.send_json(200, {"profile": profile, "posts": items, "count": len(items), "provider": provider})
             else:
                 self.send_json(200, {"items": items, "count": len(items), "provider": provider})
+        except ProviderError as error:
+            message = redact_text(error.message)[:800]
+            sys.stderr.write("extraction error code=%s status=%s\n" % (error.code, error.status))
+            self.send_json(error.status, {"error": message, "code": error.code})
         except subprocess.TimeoutExpired:
-            self.send_json(504, {"error": "extract_timeout"})
+            self.send_json(504, {"error": "gallery-dl: extraction timed out.", "code": "instagram_timeout"})
         except (ValueError, TypeError, json.JSONDecodeError) as error:
-            self.send_json(400, {"error": str(error)[:200]})
+            self.send_json(400, {"error": redact_text(str(error))[:200], "code": "invalid_request"})
         except Exception as error:
-            self.send_json(502, {"error": str(error)[:800]})
+            sys.stderr.write("unexpected extraction error type=%s detail=%s\n" % (
+                type(error).__name__, redact_text(str(error))[:200].replace("\n", " ")))
+            self.send_json(500, {"error": "Extractor failed unexpectedly.", "code": "internal_error"})
 
     def log_message(self, fmt, *args):
         # Do not log request bodies, tokens, or Instagram cookie material.

@@ -525,9 +525,18 @@ async function galleryDlProfilePage(env, username, HttpError = InstagramImportEr
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
       const detail = typeof payload?.error === 'string' ? payload.error.trim() : '';
-      throw new Error(`gallery-dl profile service returned ${response.status}${detail ? `: ${detail}` : '.'}`);
+      const code = typeof payload?.code === 'string' ? payload.code.trim() : '';
+      if (code === 'instagram_profile_private' || /instagram_profile_private|only public instagram profiles|profile is private/i.test(`${code} ${detail}`)) {
+        throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
+      }
+      if (response.status === 404 || code === 'instagram_profile_not_found') {
+        throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found.');
+      }
+      throw new Error(`gallery-dl profile service returned ${response.status}${code ? ` (${code})` : ''}${detail ? `: ${detail}` : '.'}`);
     }
-    if (!payload?.profile?.username || !Array.isArray(payload.posts)) throw new Error('gallery-dl returned an invalid profile response.');
+    if (!payload || typeof payload !== 'object' || !payload?.profile?.username || !Array.isArray(payload.posts)) {
+      throw new Error('gallery-dl returned an invalid profile response.');
+    }
     if (payload.profile.is_private === true) throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
     return { profile: payload.profile, posts: payload.posts, next: '', mediaItems: payload.posts, provider: payload.provider || 'gallery-dl' };
   } catch (error) {
@@ -579,14 +588,17 @@ function instagramProviderIssue(provider, error) {
 // Gallery service failures the Studio can act on: login wall, configuration,
 // private profile, timeout, otherwise a generic unavailable label.
 function galleryIssueLabel(detail) {
-  if (/login wall|GALLERY_DL_COOKIES/i.test(detail)) {
+  if (/login wall|login required|session rejected|GALLERY_DL_COOKIES|instagram_auth_failed/i.test(detail)) {
     return 'Gallery service: Instagram login wall. Add authorized GALLERY_DL_COOKIES to the gallery-dl service.';
   }
+  if (/rate limit|too many requests|\b429\b/i.test(detail)) return 'Gallery service: Instagram rate limit reached';
+  if (/not found|\b404\b/i.test(detail)) return 'Gallery service: profile not found';
   if (/not configured|returned (401|403)\b/i.test(detail)) return 'Gallery service: check configuration';
   if (/instagram_profile_private|only public instagram profiles|profile is private|\bprivate profile\b/i.test(detail)) {
     return 'Gallery service: profile is private';
   }
   if (/timeout|timed out/i.test(detail)) return 'Gallery service: timed out';
+  if (/invalid (profile|media|story|highlight)|malformed|unexpected response/i.test(detail)) return 'Gallery service: invalid response';
   return 'Gallery service: unavailable';
 }
 
@@ -659,7 +671,7 @@ async function serpApiPage(env, username, pageToken, HttpError = InstagramImport
   const tryGallery = async () => {
     try { return await galleryDlProfilePage(env, username, HttpError, deadline); }
     catch (error) {
-      if (error instanceof HttpError && error.status === 403) throw error;
+      if (error instanceof HttpError && [403, 404].includes(error.status)) throw error;
       failures.push(instagramProviderIssue('Gallery', error));
       return null;
     }
@@ -733,7 +745,8 @@ async function galleryDlPosts(env, username, resultsLimit = 200, deadline) {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = typeof payload?.error === 'string' ? payload.error.trim() : '';
-    throw new Error(`gallery-dl extract service returned ${response.status}${detail ? `: ${detail}` : '.'}`);
+    const code = typeof payload?.code === 'string' ? payload.code.trim() : '';
+    throw new Error(`gallery-dl extract service returned ${response.status}${code ? ` (${code})` : ''}${detail ? `: ${detail}` : '.'}`);
   }
   const items = Array.isArray(payload) ? payload : payload?.items;
   if (!Array.isArray(items)) throw new Error('gallery-dl service returned an invalid media list.');
@@ -758,7 +771,8 @@ async function galleryDlStories(env, username, resultsLimit = 25, deadline) {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = typeof payload?.error === 'string' ? payload.error.trim() : '';
-    throw new Error(`gallery-dl stories service returned ${response.status}${detail ? `: ${detail}` : '.'}`);
+    const code = typeof payload?.code === 'string' ? payload.code.trim() : '';
+    throw new Error(`gallery-dl stories service returned ${response.status}${code ? ` (${code})` : ''}${detail ? `: ${detail}` : '.'}`);
   }
   const items = Array.isArray(payload) ? payload : payload?.stories ?? payload?.items;
   if (!Array.isArray(items)) throw new Error('gallery-dl stories service returned an invalid story list.');
@@ -1087,7 +1101,7 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
     const apifyByShortcode = new Map();
     let apifyFailed = false;
     if (fresh.length) {
-      let items = ['apify', 'gallery-dl', 'instaloader'].includes(first.provider) && Array.isArray(first.mediaItems) ? first.mediaItems : null;
+      let items = ['apify', 'gallery-dl', 'instaloader'].includes(first.provider) && Array.isArray(first.mediaItems) && first.mediaItems.length ? first.mediaItems : null;
       if (!items && String(env.APIFY_TOKEN ?? '').trim()) {
         try { items = await apifyPosts(env, username, 30); }
         catch { apifyFailed = true; }
@@ -2432,12 +2446,14 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       await mirrorUser(env, character);
       const jobId = id();
       let apifyKey = null;
-      let galleryDlUsed = first.provider === 'gallery-dl';
-      let apifyUsed = first.provider === 'apify';
-      let instaloaderUsed = first.provider === 'instaloader';
+      const firstMedia = Array.isArray(first.mediaItems) ? first.mediaItems : [];
+      const emptyProviderResult = ['gallery-dl', 'instaloader', 'apify'].includes(first.provider) && !firstMedia.length;
+      let galleryDlUsed = first.provider === 'gallery-dl' && firstMedia.length > 0;
+      let apifyUsed = first.provider === 'apify' && firstMedia.length > 0;
+      let instaloaderUsed = first.provider === 'instaloader' && firstMedia.length > 0;
       const fallbackProviderUsed = galleryDlUsed || instaloaderUsed;
-      let resolverError = null;
-      if ((fallbackProviderUsed || apifyUsed) && Array.isArray(first.mediaItems) && first.mediaItems.length) {
+      let resolverError = emptyProviderResult ? 'Instagram returned no public media for this profile.' : null;
+      if ((fallbackProviderUsed || apifyUsed) && firstMedia.length) {
         apifyKey = `ai-character-import/${jobId}/gallery-dl.json`;
         await env.FILES.put(apifyKey, JSON.stringify(first.mediaItems), { httpMetadata: { contentType: 'application/json' } });
       }
