@@ -104,7 +104,7 @@ export function toPickedMedia(asset: ImagePicker.ImagePickerAsset, kind: MediaKi
 }
 
 /** Checks type, byte size and video length. `null` means the file is fine. */
-export function validateMedia(media: PickedMedia): MediaIssue | null {
+export function validateMedia(media: PickedMedia, options: { allowLongVideo?: boolean } = {}): MediaIssue | null {
   const allowed: readonly string[] =
     media.kind === 'video' ? UPLOAD_LIMITS.videoTypes : UPLOAD_LIMITS.imageTypes;
   if (!allowed.includes(media.mimeType)) return 'unsupportedType';
@@ -113,7 +113,7 @@ export function validateMedia(media: PickedMedia): MediaIssue | null {
     media.kind === 'video' ? UPLOAD_LIMITS.videoBytes : UPLOAD_LIMITS.imageBytes;
   if (media.fileSize !== null && media.fileSize > maxBytes) return 'tooLarge';
 
-  if (media.kind === 'video' && media.durationMs !== null && media.durationMs > UPLOAD_LIMITS.videoMs) {
+  if (!options.allowLongVideo && media.kind === 'video' && media.durationMs !== null && media.durationMs > UPLOAD_LIMITS.videoMs) {
     return 'tooLong';
   }
   return null;

@@ -3062,6 +3062,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       const coverUri = cover ? await captureCoverVideo(<CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />) : null;
       let renderedUri = exported.uri;
       const result = await publishVideoReel({
+        allowLongVideo: true,
         media: exported,
         cover: coverUri,
         ...metadata,

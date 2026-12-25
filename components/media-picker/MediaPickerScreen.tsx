@@ -443,7 +443,7 @@ export function MediaPickerScreen({ kind }: Props) {
       // Browser files: photos and videos can be selected together. Videos alone
       // open Reels; photos with one or more videos become a mixed slideshow.
       const files = result.assets.map((asset) => toPickedMedia(asset, asset.type === 'video' ? 'video' : 'image'));
-      const invalid = files.map(validateMedia).find(Boolean);
+      const invalid = files.map((file) => validateMedia(file, { allowLongVideo: isPost })).find(Boolean);
       if (invalid) {
         setError(invalid === 'tooLong' ? 'Choose videos that are 60 seconds or shorter.'
           : invalid === 'tooLarge' ? 'Choose photos under 8 MB and videos under 60 MB.'
@@ -1107,7 +1107,7 @@ export function MediaPickerScreen({ kind }: Props) {
             width={contentWidth}
             selectedIds={selected.map((item) => item.id)}
             tokens={tokens}
-            maxSeconds={limit}
+            maxSeconds={isPost ? Number.MAX_SAFE_INTEGER : limit}
             storyMode={kind === 'story'}
             emptyLabel={tab === 'video' ? 'No videos yet' : tab === 'photo' ? 'No photos yet' : 'No media yet'}
             onEndReached={() => void loadMore()}

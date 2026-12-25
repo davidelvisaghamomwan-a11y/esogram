@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { useTheme } from '@/lib/theme';
 import { storyLocationPath } from '@/lib/storyLocation';
+import { storyPlaybackDuration } from '@/lib/storyPlayback';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
@@ -301,19 +302,8 @@ export default function StoryViewerScreen() {
     setProgress(0);
   }, [story?.id]);
 
-  // A photo without music holds 5 s. A photo with music holds its selected clip
-  // for up to 15 s (the full song when it is shorter). A video holds 15 s at
-  // most (a longer clip moves on, as on Instagram), a boomerang 3 s. Pausing
-  // freezes the bar, and the bar always matches the time before the next story.
-  const photoMusicMs = story?.music
-    ? Math.min(15_000, Math.max(1_000, (Number(story.music.duration) || 15) * 1000))
-    : 5_000;
-  const barMs =
-    story?.kind === 'video'
-      ? Math.min(15_000, Math.max(1_000, story.durationMs || 15_000))
-      : story?.kind === 'boomerang'
-        ? 3_000
-        : photoMusicMs;
+  // Keep playback and the progress bar in step with the saved Story duration.
+  const barMs = storyPlaybackDuration(story);
 
   useEffect(() => {
     if (!focused || !story || !canViewStory || paused || moreOpen || viewersOpen || shareOpen) return;

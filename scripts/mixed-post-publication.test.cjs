@@ -17,7 +17,7 @@ test('publishing a mixed carousel preserves order, edited video, and its poster'
     } },
     '@/lib/media/postPhoto': { preparePostMedia: async (asset) => ({ ...asset, kind: asset.type }) },
     '@/lib/media/photoMusic': { photoMusicSelection: () => ({ startTime: 0, duration: 15 }) },
-    '@/lib/uploads': { isUploadApiConfigured: true, validateMedia: () => null, uploadMedia: async (asset) => {
+    '@/lib/uploads': { isUploadApiConfigured: true, validateMedia: (asset, options) => asset.durationMs > 60000 && !options?.allowLongVideo ? 'tooLong' : null, uploadMedia: async (asset) => {
       uploads.push(asset.uri);
       return { key: asset.uri, url: asset.uri };
     } },
@@ -37,7 +37,7 @@ test('publishing a mixed carousel preserves order, edited video, and its poster'
   }, mod.exports);
   const media = [
     { uri: 'photo-one', type: 'image' },
-    { uri: 'edited-video', type: 'video', editedExport: true },
+    { uri: 'edited-video', type: 'video', durationMs: 72000, editedExport: true },
     { uri: 'photo-two', type: 'image' },
   ];
   const result = await mod.exports.publishSinglePhotoPost({ media, caption: 'hello', tags: [], location: null,

@@ -95,7 +95,7 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
   const prepared = [];
   for (let index = 0; index < mediaList.length; index += 1) {
     const picked = await preparePostMedia(mediaList[index]);
-    const invalid = validateMedia(picked);
+    const invalid = validateMedia(picked, { allowLongVideo: true });
     if (invalid) {
       throw new Error(
         invalid === 'tooLong'

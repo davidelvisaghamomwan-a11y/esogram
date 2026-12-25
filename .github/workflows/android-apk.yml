@@ -68,7 +68,7 @@ jobs:
       - name: Test Story auto-cut
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
-          node --test scripts/story-auto-cut.test.cjs
+          node --test scripts/story-auto-cut.test.cjs scripts/story-playback-duration.test.cjs scripts/story-editor-posting.test.cjs scripts/reel-publishing.test.cjs scripts/mixed-post-publication.test.cjs
       - name: Verify expo-video Media3 1.9.0 patch
         run: |
           node --test scripts/android/patch-expo-video-media3.test.mjs
