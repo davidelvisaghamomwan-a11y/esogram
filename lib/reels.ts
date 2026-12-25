@@ -471,7 +471,7 @@ export function mapReelRow(row: ReelRow): Reel {
     sensitive: Boolean(row.sensitive),
     video: row.video_url ?? undefined,
     lowVideo: row.low_url ?? undefined,
-    poster: reelPoster(row.poster_url ?? '', row.video_url ?? undefined),
+    poster: safeReelPoster(row.poster_url ?? '', row.video_url ?? undefined),
     caption,
     hasEditorTemplate: row.has_editor_template === true,
     tags: (caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)),
