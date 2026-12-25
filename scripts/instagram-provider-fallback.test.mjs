@@ -139,10 +139,12 @@ try {
   assert.equal(failed.status, 502);
   assert.equal(failed.error, 'instagram_search_failed');
   assert.equal(failed.message, 'Could not import this Instagram profile. SerpApi: search quota exhausted. Apify: billing or usage limit. Gallery service: unavailable. Check provider accounts and the gallery service, then try again.');
-  assert.equal(calls.serp, 2, 'SerpApi still gets one bounded retry');
+  // A SerpApi quota error is never retried, so SerpApi is called exactly once.
+  assert.equal(calls.serp, 1, 'SerpApi quota failure is not retried');
   providerScenario = 'unknown';
   const unknown = await call('POST', 'admin/ai-characters/import-instagram', importBody);
-  assert.match(unknown.message, /SerpApi: unavailable\. Apify: unavailable\. Gallery service: unavailable/);
+  // Provider cooldowns set by the quota and billing failures above are still active.
+  assert.match(unknown.message, /SerpApi: search quota exhausted\. Gallery service: unavailable\. Apify: billing or usage limit \(cooldown active\)/);
   assert.doesNotMatch(unknown.message, /internal detail/);
   providerScenario = 'private';
   const privateProfile = await call('POST', 'admin/ai-characters/import-instagram', importBody);
@@ -151,7 +153,7 @@ try {
   const configured = { SERPAPI_API_KEY: env.SERPAPI_API_KEY, APIFY_TOKEN: env.APIFY_TOKEN, GALLERY_DL_URL: env.GALLERY_DL_URL, GALLERY_DL_TOKEN: env.GALLERY_DL_TOKEN };
   delete env.SERPAPI_API_KEY; delete env.APIFY_TOKEN; delete env.GALLERY_DL_URL; delete env.GALLERY_DL_TOKEN;
   const missing = await call('POST', 'admin/ai-characters/import-instagram', importBody);
-  assert.match(missing.message, /SerpApi: not configured\. Apify: not configured\. Gallery service: check configuration/);
+  assert.match(missing.message, /SerpApi: not configured\. Gallery service: check configuration\. Apify: billing or usage limit \(cooldown active\)/);
   Object.assign(env, configured);
   providerScenario = 'success';
   Object.keys(calls).forEach((key) => { calls[key] = 0; });
@@ -163,8 +165,10 @@ try {
   assert.equal(start.resolver.galleryDl, true);
   assert.equal(start.resolver.serpApi, false);
   assert.equal(start.resolver.apify, false);
-  assert.equal(calls.serp, 1, 'no extra SerpApi retry after gallery-dl succeeds');
-  assert.ok(calls.apify >= 1, 'Apify tried before gallery-dl');
+  // SerpApi and Apify are both in cooldown from the quota and billing failures, so
+  // neither is called and gallery-dl serves the import on its own.
+  assert.equal(calls.serp, 0, 'SerpApi is skipped while its quota cooldown is active');
+  assert.equal(calls.apify, 0, 'Apify is skipped while its billing cooldown is active');
   assert.equal(calls.galleryProfile, 1, 'gallery-dl profile result is reused, not extracted twice');
   assert.equal(calls.galleryExtract, 0);
   assert.equal(background.length, 1, 'Highlights start without delaying the import response');
