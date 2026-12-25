@@ -92,6 +92,12 @@ export function isVideoMedia(mediaType?: string | null, url?: string | null): bo
   return false;
 }
 
+export function resolvePosterUrl(url: string | null | undefined): string {
+  const resolved = resolveMediaUrl(url);
+  if (!resolved || isVideoMedia(null, resolved)) return '';
+  return resolved;
+}
+
 export function buildShareUrl(postId: string, isReel = false): string {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
