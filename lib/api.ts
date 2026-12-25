@@ -642,7 +642,19 @@ export async function sendVerificationEmail(): Promise<void> {
   const user = instance.currentUser;
   if (!user) throw new ApiError('Sign in again first', 401, 'sign_in_required');
   try {
-    await sendEmailVerification(user);
+    const actionCodeSettings = {
+      url: 'https://esogram.com/verify-email',
+      handleCodeInApp: true,
+      android: {
+        packageName: 'com.esogram.app',
+        installApp: true,
+        minimumVersion: '1',
+      },
+      ...(process.env.EXPO_PUBLIC_IOS_BUNDLE_ID
+        ? { iOS: { bundleId: process.env.EXPO_PUBLIC_IOS_BUNDLE_ID } }
+        : {}),
+    };
+    await sendEmailVerification(user, actionCodeSettings);
   } catch (err) {
     throw firebaseError(err);
   }

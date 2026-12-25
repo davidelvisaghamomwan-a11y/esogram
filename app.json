@@ -22,7 +22,10 @@
         ]
       },
       "associatedDomains": [
-        "applinks:esogram.app"
+        "applinks:esogram.app",
+        "applinks:esogram.com",
+        "applinks:www.esogram.com",
+        "applinks:esogram-fa6c6.firebaseapp.com"
       ]
     },
     "android": {
@@ -58,6 +61,10 @@
             {
               "scheme": "https",
               "host": "www.esogram.com"
+            },
+            {
+              "scheme": "https",
+              "host": "esogram-fa6c6.firebaseapp.com"
             }
           ],
           "category": [
@@ -104,7 +111,10 @@
       [
         "expo-asset",
         {
-          "assets": ["./assets/fonts/OFL-TikTok-Sans.txt", "./assets/fonts/editor/editor_font_notices.json"]
+          "assets": [
+            "./assets/fonts/OFL-TikTok-Sans.txt",
+            "./assets/fonts/editor/editor_font_notices.json"
+          ]
         }
       ],
       "expo-web-browser",
