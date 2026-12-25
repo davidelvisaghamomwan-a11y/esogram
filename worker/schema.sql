@@ -197,7 +197,9 @@ CREATE TABLE IF NOT EXISTS stories (
   moderation_status TEXT NOT NULL DEFAULT 'approved',
   save_to_archive INTEGER NOT NULL DEFAULT 1,
   -- Sound button off: the added music stays silent while its label and level remain.
-  music_muted INTEGER NOT NULL DEFAULT 0
+  music_muted INTEGER NOT NULL DEFAULT 0,
+  source TEXT,
+  source_story_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS story_archive (
@@ -1093,7 +1095,8 @@ CREATE TABLE IF NOT EXISTS ai_characters (
     instagram_highlights_checked_at TEXT, instagram_highlights_next_at TEXT, instagram_highlights_last_status TEXT,
     instagram_highlights_last_error TEXT, instagram_highlights_last_new INTEGER NOT NULL DEFAULT 0,
     instagram_highlights_fail_count INTEGER NOT NULL DEFAULT 0, instagram_highlights_removed_pre2026 INTEGER NOT NULL DEFAULT 0,
-    instagram_highlights_lock TEXT, instagram_highlights_lock_until TEXT
+    instagram_highlights_lock TEXT, instagram_highlights_lock_until TEXT,
+    instagram_stories_checked_at TEXT, instagram_stories_last_error TEXT
   );
 CREATE TABLE IF NOT EXISTS ai_character_instagram_seen (
     character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE, shortcode TEXT NOT NULL,
