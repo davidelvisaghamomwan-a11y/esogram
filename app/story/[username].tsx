@@ -52,6 +52,8 @@ import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { STORY } from '@/lib/storyTheme';
 import { storyTimeAgo, type Story } from '@/lib/storyData';
 import { showDeleteError } from '@/utils/deleteError';
+import { ModerationDeleteDialog } from '@/components/posts/ModerationDeleteDialog';
+import { useStaffStore } from '@/store/staffStore';
 import { isApiConfigured } from '@/lib/config';
 import { firstUnseenStory, liveStories } from '@/lib/storyNavigation';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
@@ -101,6 +103,8 @@ export default function StoryViewerScreen() {
   const toggleLike = useStoryStore((state) => state.toggleLike);
   const deleteStory = useStoryStore((state) => state.deleteStory);
   const archiveStory = useStoryStore((state) => state.archiveStory);
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
 
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
@@ -122,6 +126,7 @@ export default function StoryViewerScreen() {
   const owner = viewing ?? direct?.username ?? raw;
   const stories = useMemo(() => liveStories(storiesByUser[owner] ?? []), [storiesByUser, owner]);
   const isMine = owner === me;
+  const canModerate = staffAccess === true && !isMine;
   const user = owner === me ? users[me] : users[owner];
   // Poppins Bold for the handle; the system bold is the fallback.
   const brandFontReady = useBrandFont();
@@ -181,6 +186,7 @@ export default function StoryViewerScreen() {
   const heartScale = useRef(new Animated.Value(1)).current;
   const replyAttempt = useRef<{ key: string; id: string } | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [moderationOpen, setModerationOpen] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
   const [viewersTab, setViewersTab] = useState<ViewerTab>('viewers');
   const [shareOpen, setShareOpen] = useState(false);
@@ -207,6 +213,11 @@ export default function StoryViewerScreen() {
   const sendingReply = useRef(false);
   const aiTimers = useRef<ReturnType<typeof setInterval>[]>([]);
   const alive = useRef(true);
+
+  // Ask the Worker once for staff rights when the options sheet opens.
+  useEffect(() => {
+    if (moreOpen) void checkStaff();
+  }, [moreOpen, checkStaff]);
 
   // Leaving the viewer stops any reply-typing watch that is still running.
   useEffect(() => {
@@ -1038,6 +1049,16 @@ export default function StoryViewerScreen() {
                   go(`/report/story/${owner}`);
                 }}
               />
+              {canModerate ? (
+                <SheetRow
+                  icon="trash-outline"
+                  label="Delete story as moderator"
+                  onPress={() => {
+                    setMoreOpen(false);
+                    setModerationOpen(true);
+                  }}
+                />
+              ) : null}
               <SheetRow
                 icon="person-outline"
                 label="View profile"
@@ -1074,6 +1095,21 @@ export default function StoryViewerScreen() {
           </Pressable>
         </View>
       </Modal>
+
+      {moderationOpen && story ? (
+        <ModerationDeleteDialog
+          visible
+          kind="story"
+          username={owner}
+          onClose={() => setModerationOpen(false)}
+          onDelete={async (reason) => {
+            const deleted = await deleteStory(story.id, reason);
+            if (!deleted) { showDeleteError('story'); return false; }
+            close();
+            return true;
+          }}
+        />
+      ) : null}
 
       {/* Send the story to a chat: the plane button. */}
       <Modal visible={shareOpen} transparent animationType="slide" onRequestClose={() => setShareOpen(false)}>

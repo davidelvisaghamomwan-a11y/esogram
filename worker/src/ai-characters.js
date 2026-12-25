@@ -2076,7 +2076,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       return json({ character: characterUrl(request, { ...character, avatar_key: key }) }, 201);
     })],
     ['DELETE', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)$/, async (request, env, params) => {
-      const admin = await requirePlatformAdmin(request, env);
+      const admin = await requireAdmin(request, env);
       const character = await one(env, 'SELECT id, handle, name, avatar_key FROM ai_characters WHERE id=?', params.id);
       if (!character) throw missing();
       const posts = await all(env, 'SELECT id, media_key, media_keys, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys FROM ai_character_posts WHERE character_id=?', params.id);

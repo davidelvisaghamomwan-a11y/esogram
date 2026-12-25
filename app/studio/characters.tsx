@@ -778,7 +778,7 @@ export default function AiCharactersScreen() {
                     setPostsRevision((value) => value + 1);
                     setNotice(`${character.name} is now ${character.active ? 'paused' : 'active'}.`);
                   }))}
-                  {isAdmin ? button('Delete profile', () => deleteProfile(character), false, false, true) : null}
+                  {isStaff ? button('Delete profile', () => deleteProfile(character), false, false, true) : null}
                 </View>
               </View>
             ))}

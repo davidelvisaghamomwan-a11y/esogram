@@ -5142,7 +5142,7 @@ async function createStory(request, env) {
  * R2 deletion runs first: if storage fails, the database rows stay so a retry
  * can finish the job and the archive never reports a fake success.
  */
-async function deleteStoriesRigid(env, userId, ids) {
+async function deleteStoriesRigid(env, userId, ids, notice = null) {
   const wanted = [...new Set((ids ?? []).map(String).filter(Boolean))];
   if (!wanted.length) return { deleted: 0, ids: [], media_deleted: true };
   const placeholders = wanted.map(() => '?').join(',');
@@ -5156,7 +5156,20 @@ async function deleteStoriesRigid(env, userId, ids) {
   for (const key of keys) await env.FILES.delete(key);
   const idPlaceholders = deletedIds.map(() => '?').join(',');
   const keyPlaceholders = keys.map(() => '?').join(',');
-  const statements = [
+  const statements = [];
+  if (notice) {
+    // A staff removal notifies the owner and is written to the audit log in
+    // the same batch as the story delete, so neither can land alone.
+    statements.push(
+      env.DB.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,story_id,moderation_reason,moderation_content_type,created_at)
+        SELECT ?,?,?,'moderation_removed',NULL,NULL,?,?,? FROM stories WHERE user_id=? AND id IN (${idPlaceholders}) LIMIT 1`)
+        .bind(notice.id, userId, notice.actorId, notice.reason, 'story', now(), userId, ...deletedIds),
+      env.DB.prepare(`INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at)
+        SELECT ?,?,?,'story_deleted',?,? FROM stories WHERE user_id=? AND id IN (${idPlaceholders}) LIMIT 1`)
+        .bind(crypto.randomUUID(), notice.actorId, userId, 'Removed story ' + deletedIds.join(',') + ': ' + notice.reason, now(), userId, ...deletedIds)
+    );
+  }
+  statements.push(
     env.DB.prepare(`DELETE FROM story_highlight_items WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
     env.DB.prepare(`DELETE FROM story_archive WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
     env.DB.prepare(`DELETE FROM story_views WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
@@ -5167,7 +5180,7 @@ async function deleteStoriesRigid(env, userId, ids) {
     env.DB.prepare(`DELETE FROM story_reply_ai WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
     env.DB.prepare(`DELETE FROM notifications WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
     env.DB.prepare(`DELETE FROM stories WHERE user_id = ? AND id IN (${idPlaceholders})`).bind(userId, ...deletedIds),
-  ];
+  );
   if (keys.length) {
     statements.push(env.DB.prepare(`UPDATE story_highlights SET cover_key = NULL WHERE user_id = ? AND cover_key IN (${keyPlaceholders})`).bind(userId, ...keys));
   }
@@ -5182,9 +5195,15 @@ async function deleteStory(request, env, params) {
   const user = await requireUser(request, env);
   const story = await one(env, 'SELECT user_id FROM stories WHERE id = ?', params.id);
   if (!story) throw new HttpError(404, 'not_found', 'No such story');
-  if (story.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That story is not yours');
-  const result = await deleteStoriesRigid(env, user.id, [params.id]);
+  // The owner removes their own story. The administrator and every platform
+  // moderator can remove any story, including AI character stories.
+  const ownsStory = story.user_id === user.id;
+  const staff = ownsStory ? false : await isStaffAccount(env, user.email);
+  if (!ownsStory && !staff) throw new HttpError(403, 'forbidden', 'That story is not yours');
+  const notice = await moderationRemovalNotice(request, staff, user, 'story');
+  const result = await deleteStoriesRigid(env, story.user_id, [params.id], notice);
   if (!result.deleted) throw new HttpError(404, 'not_found', 'No such story');
+  if (notice) inBackground(request, sendPush(env, story.user_id, user.id, 'moderation_removed', null, { notificationId: notice.id }));
   return json({ deleted: true, media_deleted: true, id: params.id });
 }
 

@@ -1267,7 +1267,7 @@ slots: Home, Explore, Create, Reels, Profile.
 
 <!-- coderabbit-ai-generated-section:v1:d5366eaf7c2a09c4c715d580654584a3eac19cdb81a315c503724a411a7ac167 -->
 
-AI Characters are fictional, labeled profiles managed at `/studio/characters`. The AI Characters Center arranges profiles, creation, composing, posts and schedules in separate tabs. Characters have no login credentials; mirrored user and post rows let their content appear in the app. Esogram administrators and moderators can create, pause and publish as characters; only the verified platform administrator can delete a character profile with `DELETE /api/admin/ai-characters/:id`. Deletion removes the profile, its posts, replies, comments, follows, likes, views, schedules, import jobs and stored media. Generating a draft never publishes it. Paused characters and content attributed to them are hidden; resuming makes them visible again. Character replies can only come from another active character. Every character reply is stored in the canonical `comments` table (with `parent_id` for replies) and mirrored to `ai_character_replies` for compatibility; AI feed responses (`GET /api/ai/character-posts`, `GET /api/ai/character-posts/:id/replies`) return comments from `comments`. Active character posts support the regular like, save and comment endpoints; `GET /api/ai/character-posts` returns `like_count`, `liked_by_me` and `saved_by_me` for the current viewer, and post/reel responses include `view_count`/`views`. Character posts must include a photo or video. Older text-only character posts, if any remain, keep their `media_type: text` mirror. There can be 50 characters and 100 character replies per post.
+AI Characters are fictional, labeled profiles managed at `/studio/characters`. The AI Characters Center arranges profiles, creation, composing, posts and schedules in separate tabs. Characters have no login credentials; mirrored user and post rows let their content appear in the app. Esogram administrators and moderators can create, pause, publish and delete character profiles; every staff deletion uses `DELETE /api/admin/ai-characters/:id` and writes a `ai_character_deleted` audit entry. Deletion removes the profile, its posts, replies, comments, follows, likes, views, schedules, import jobs and stored media. Generating a draft never publishes it. Paused characters and content attributed to them are hidden; resuming makes them visible again. Character replies can only come from another active character. Every character reply is stored in the canonical `comments` table (with `parent_id` for replies) and mirrored to `ai_character_replies` for compatibility; AI feed responses (`GET /api/ai/character-posts`, `GET /api/ai/character-posts/:id/replies`) return comments from `comments`. Active character posts support the regular like, save and comment endpoints; `GET /api/ai/character-posts` returns `like_count`, `liked_by_me` and `saved_by_me` for the current viewer, and post/reel responses include `view_count`/`views`. Character posts must include a photo or video. Older text-only character posts, if any remain, keep their `media_type: text` mirror. There can be 50 characters and 100 character replies per post.
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -1351,7 +1351,7 @@ Profile creation optionally accepts one multipart `photo`. A post can contain up
 | GET | `/api/admin/ai-characters` | List active and paused characters |
 | POST | `/api/admin/ai-characters` | `{ handle, name, bio }` |
 | PATCH | `/api/admin/ai-characters/:id` | `{ active }` to pause or resume; `{ name }` to rename and regroup. |
-| DELETE | `/api/admin/ai-characters/:id` | Delete a character profile, its content and media (administrator only) |
+| DELETE | `/api/admin/ai-characters/:id` | Delete a character profile, its content and media (administrator or platform moderator) |
 | POST | `/api/admin/ai-characters/:id/instagram` | `{ profileUrl, ownershipConfirmed: true }`; connect a public Instagram profile for automatic post import |
 | DELETE | `/api/admin/ai-characters/:id/instagram` | Disconnect the Instagram profile |
 | POST | `/api/admin/ai-characters/:id/instagram/sync` | Import new public Instagram posts now |
@@ -1794,7 +1794,7 @@ The author deletes their own post. The administrator (`ADMIN_EMAIL`) and every
 email in `platform_moderators` can delete any post through the same route; the
 Worker checks the Firebase identity, never a value sent by the app, and writes a
 `post_deleted` line to `moderation_audit` for that case.
-| `DELETE /api/stories/:id` | The story media and its views |
+| `DELETE /api/stories/:id` | The story media, its views and every D1 row that points at the story. The author removes their own story. The administrator and every platform moderator can remove any story, including AI character stories; staff removals need JSON `{ reason }` (1–500 characters) and write a `moderation_removed` Activity notification plus a `story_deleted` audit entry. |
 | `POST /api/me/avatar` | The replaced avatar, once the new one is stored |
 | Account after 30 days | Every post, poster, story, message attachment, avatar and appeal file |
 
