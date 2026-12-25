@@ -172,7 +172,13 @@ function readTargets() {
     WHERE p.id IN (${ids})`);
   const byId = new Map(rows.map((row) => [row.id, row]));
   const hasPostMedia = d1("SELECT name FROM sqlite_master WHERE type='table' AND name='post_media'").length > 0;
-  return { allTargets, byId, hasPostMedia };
+  const hasAiPosts = d1("SELECT name FROM sqlite_master WHERE type='table' AND name='ai_character_posts'").length > 0;
+  const aiById = new Map();
+  if (hasAiPosts) {
+    const aiRows = d1(`SELECT id, media_key, media_keys, poster_key FROM ai_character_posts WHERE id IN (${ids})`);
+    for (const aiRow of aiRows) aiById.set(aiRow.id, aiRow);
+  }
+  return { allTargets, byId, hasPostMedia, aiById };
 }
 
 function reportRows(allTargets, byId) {
@@ -193,7 +199,7 @@ function reportRows(allTargets, byId) {
   summary('');
 }
 
-function processTarget(target, row, hasPostMedia, dir) {
+function processTarget(target, row, hasPostMedia, aiRow, dir) {
   const id = target.id;
   const videoKey = row.image_key || '';
   const posterKey = row.poster_key || '';
@@ -238,7 +244,9 @@ function processTarget(target, row, hasPostMedia, dir) {
   }
 
   if (!videoKey) throw new Error('image_key is empty');
-  if (!/^post\//.test(videoKey)) throw new Error('image_key is outside the post/ prefix');
+  if (!videoKey.startsWith('post/') && !videoKey.startsWith('ai-character/')) {
+    throw new Error('image_key is outside the post/ and ai-character/ prefixes');
+  }
 
   const videoState = r2Download(videoKey, videoFile);
   if (videoState === 'missing') throw new Error(`video object is missing in R2: ${videoKey}`);
@@ -256,16 +264,20 @@ function processTarget(target, row, hasPostMedia, dir) {
         return;
       }
     }
-    const newPosterKey = `${stem}-poster.jpg`;
+    const newPosterKey = videoKey.startsWith('ai-character/') ? `${stem}-poster` : `${stem}-poster.jpg`;
+    const aiNote = aiRow ? ' and ai_character_posts.poster_key' : '';
     if (dryRun) {
-      summary(`${id}: poster is ${posterState === 'none' ? 'not set' : 'missing in R2'}. DRY RUN: would extract the first frame, upload it to ${newPosterKey}, and set poster_key.`);
+      summary(`${id}: poster is ${posterState === 'none' ? 'not set' : 'missing in R2'}. DRY RUN: would extract the first frame, upload it to ${newPosterKey}, and set posts.poster_key${aiNote}.`);
       return;
     }
     const posterFile = path.join(dir, 'poster.jpg');
     extractFirstFrame(videoFile, posterFile);
     r2Put(newPosterKey, posterFile, 'image/jpeg');
     d1(`UPDATE posts SET poster_key = ${sqlString(newPosterKey)} WHERE id = ${sqlString(id)} AND user_id = ${sqlString(row.user_id)}`);
-    summary(`${id}: first frame uploaded to ${newPosterKey}; posts.poster_key updated.`);
+    if (aiRow) {
+      d1(`UPDATE ai_character_posts SET poster_key = ${sqlString(newPosterKey)} WHERE id = ${sqlString(id)} AND COALESCE(poster_key, '') = ''`);
+    }
+    summary(`${id}: first frame uploaded to ${newPosterKey}; posts.poster_key${aiNote} updated.`);
     return;
   }
 
@@ -282,8 +294,9 @@ function processTarget(target, row, hasPostMedia, dir) {
     const backupKey = `${stem}-original-backup${ext || '.mp4'}`;
     let newKey = `${stem}-h264.mp4`;
     if (newKey === videoKey) newKey = `${stem}-h264-transcoded${ext || '.mp4'}`;
+    const aiNote = aiRow ? ' and ai_character_posts.media_key' : '';
     if (dryRun) {
-      summary(`${id}: codec is ${codec}. DRY RUN: would back up the original to ${backupKey}, transcode to H.264 (libx264, yuv420p, +faststart, AAC) at ${newKey}, and update posts.image_key.`);
+      summary(`${id}: codec is ${codec}. DRY RUN: would back up the original to ${backupKey}, transcode to H.264 (libx264, yuv420p, +faststart, AAC) at ${newKey}, and update posts.image_key${aiNote}.`);
       return;
     }
     const backupType = ext.toLowerCase() === '.webm' ? 'video/webm' : 'video/mp4';
@@ -295,7 +308,22 @@ function processTarget(target, row, hasPostMedia, dir) {
     if (hasPostMedia) {
       d1(`UPDATE post_media SET image_key = ${sqlString(newKey)} WHERE post_id = ${sqlString(id)} AND image_key = ${sqlString(videoKey)}`);
     }
-    summary(`${id}: original backed up to ${backupKey}; H.264 copy uploaded to ${newKey}; posts.image_key updated.`);
+    if (aiRow) {
+      let nextMediaKeys = null;
+      if (aiRow.media_keys) {
+        try {
+          const parsed = JSON.parse(aiRow.media_keys);
+          if (Array.isArray(parsed) && parsed.includes(videoKey)) {
+            nextMediaKeys = JSON.stringify(parsed.map((key) => (key === videoKey ? newKey : key)));
+          }
+        } catch {
+          nextMediaKeys = null;
+        }
+      }
+      const mediaKeysSql = nextMediaKeys ? `, media_keys = ${sqlString(nextMediaKeys)}` : '';
+      d1(`UPDATE ai_character_posts SET media_key = ${sqlString(newKey)}${mediaKeysSql} WHERE id = ${sqlString(id)}`);
+    }
+    summary(`${id}: original backed up to ${backupKey}; H.264 copy uploaded to ${newKey}; posts.image_key${aiNote} updated.`);
   }
 }
 
@@ -313,7 +341,7 @@ function writeStepSummary() {
 function main() {
   try {
     checkTools();
-    const { allTargets, byId, hasPostMedia } = readTargets();
+    const { allTargets, byId, hasPostMedia, aiById } = readTargets();
     reportRows(allTargets, byId);
 
     for (const target of allTargets) {
@@ -327,7 +355,7 @@ function main() {
       }
       const dir = mkdtempSync(path.join(tmpdir(), 'esogram-reel-repair-'));
       try {
-        processTarget(target, row, hasPostMedia, dir);
+        processTarget(target, row, hasPostMedia, aiById.get(target.id) || null, dir);
       } catch (error) {
         fail(target.id, error instanceof Error ? error.message : String(error));
       } finally {
