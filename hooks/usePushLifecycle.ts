@@ -14,6 +14,7 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { routeForPushData } from '@/utils/notificationDeepLink';
 import { RESUME_DEFER_MS, RESUME_MIN_REFRESH_GAP_MS, RESUME_PUSH_REREGISTER_MS, shouldRunResumeWork } from '@/lib/resumeOptimizer';
 import { markResumePhase } from '@/lib/resumeTiming';
+import { createPushRegistrationRetry } from '@/lib/pushRegistrationRetry';
 
 type PushData = Record<string, unknown>;
 
@@ -35,6 +36,7 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
     let resumeTimer: ReturnType<typeof setTimeout> | null = null;
     let inFlight = false;
     let retryAfter = false;
+    let registrationFailed = false;
     let needsPermissionPrompt = false;
     let subscription: { remove(): void } | undefined;
     let receiveSubscription: { remove(): void } | undefined;
@@ -48,13 +50,28 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
       void dm.syncThreads();
       if (dm.activeThreadId) void dm.loadMessages(dm.activeThreadId);
     };
+    const retry = createPushRegistrationRetry(() => { void register(); },
+      () => active && AppState.currentState === 'active' && !!activeOwner && instance.currentUser?.uid === activeOwner);
     const register = async () => {
       if (!active || !activeOwner || instance.currentUser?.uid !== activeOwner) return;
       if (inFlight) { retryAfter = true; return; }
       inFlight = true;
+      const uid = activeOwner;
       const prompt = needsPermissionPrompt;
       needsPermissionPrompt = false;
-      try { await registerForPushToken(prompt); }
+      try {
+        const token = await registerForPushToken(prompt);
+        if (active && activeOwner === uid && instance.currentUser?.uid === uid) {
+          registrationFailed = !token;
+          if (token) { retry.reset(); lastRegisterAt = Date.now(); }
+          else retry.failed();
+        }
+      } catch {
+        if (active && activeOwner === uid && instance.currentUser?.uid === uid) {
+          registrationFailed = true;
+          retry.failed();
+        }
+      }
       finally {
         inFlight = false;
         if (retryAfter) { retryAfter = false; void register(); }
@@ -71,6 +88,7 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
       if (!active) return;
       const previous = activeOwner;
       activeOwner = user?.uid ?? null;
+      if (previous !== activeOwner) { retry.reset(); registrationFailed = false; lastRegisterAt = 0; }
       setOwner(activeOwner);
       if (previous && previous !== activeOwner) {
         setPending([]);
@@ -80,7 +98,6 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
       if (!user) return;
       needsPermissionPrompt = true;
       lastRefreshAt = Date.now();
-      lastRegisterAt = Date.now();
       void register();
       refresh();
       // Register the background sync job for every signed-in user, even before
@@ -117,6 +134,7 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
     const state = AppState.addEventListener('change', (next) => {
       if (next === 'background') {
         clearResumeTimer();
+        retry.pause();
         return;
       }
       if (next !== 'active') return;
@@ -131,8 +149,7 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
           markResumePhase('pushRefreshStart');
           refresh();
         }
-        if (shouldRunResumeWork(lastRegisterAt, now, RESUME_PUSH_REREGISTER_MS)) {
-          lastRegisterAt = now;
+        if (registrationFailed || shouldRunResumeWork(lastRegisterAt, now, RESUME_PUSH_REREGISTER_MS)) {
           void register();
         }
       }, RESUME_DEFER_MS);
@@ -141,6 +158,7 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
       active = false;
       clearResumeTimer();
       registerOnEntry.current = null;
+      retry.reset();
       stopAuth();
       stopFcm();
       state.remove();

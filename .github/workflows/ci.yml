@@ -54,7 +54,7 @@ jobs:
       - name: AI character generation and scheduling tests
         run: node scripts/ai-characters.test.mjs && node scripts/ai-characters-social.test.mjs && node scripts/ai-character-automation.test.mjs && node scripts/comment-unification.test.mjs && node scripts/profile-post-count.test.mjs
       - name: Android push and notification routing
-        run: node --test scripts/android-push.test.mjs scripts/tag-notifications.test.cjs
+        run: node --test scripts/android-push.test.mjs scripts/tag-notifications.test.cjs scripts/push-registration-retry.test.cjs
       - name: Auto music ranking and editor checks
         run: node --test scripts/auto-music-ranking.test.mjs scripts/auto-music-pill.test.mjs scripts/music-picker-autoplay.test.mjs
       - name: Worker JavaScript syntax
