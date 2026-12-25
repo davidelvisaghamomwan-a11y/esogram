@@ -1,12 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const script = resolve('scripts/gemini-sync-preflight.mjs');
 const origin = 'https://github.com/davidelvisaghamomwan-a11y/esogram.git';
+
+test('Expo exclusions are preserved and the Vite client has its own CI check', () => {
+  const config = JSON.parse(readFileSync('tsconfig.json', 'utf8'));
+  for (const path of ['node_modules', 'babel.config.js', 'metro.config.js', 'jest.config.js', 'android', 'ios', 'integrations/gemini-web-client']) {
+    assert.ok(config.exclude.includes(path), `missing exclusion: ${path}`);
+  }
+  const workflow = readFileSync('.github/workflows/gemini-sync-check.yml', 'utf8');
+  assert.match(workflow, /working-directory: integrations\/gemini-web-client/);
+  assert.match(workflow, /npm ci --legacy-peer-deps/);
+  assert.match(workflow, /npm run lint\s+npm run build/);
+});
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), 'esogram-sync-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
