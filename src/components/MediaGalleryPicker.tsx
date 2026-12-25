@@ -1,3 +1,4 @@
+import { storyDuration } from '@/lib/media/storyCut';
 /**
  * MediaGalleryPicker — TikTok-style gallery picker, December 2026.
  *
@@ -63,6 +64,7 @@ type AlbumRow = {
 type Props = {
   /** Shows the "Select multiple" option. When false, a tap picks one item. */
   allowMultiple?: boolean;
+  storyMode?: boolean;
   maxSelect?: number;
   onClose: () => void;
   onPick: (assets: MediaAsset[]) => void;
@@ -171,6 +173,7 @@ function GridRowGap() {
 
 export default function MediaGalleryPicker({
   allowMultiple = true,
+  storyMode = false,
   maxSelect = 10,
   onClose,
   onPick,
@@ -570,8 +573,8 @@ export default function MediaGalleryPicker({
             onEndReachedThreshold={0.6}
             renderItem={({ item }) => {
               const order = orderOf(item.id);
-              const mediaLabel =
-                item.type === 'video' ? `Video, ${formatBadge(item.duration)}` : 'Photo';
+              const badge = storyMode ? (item.type === 'photo' ? '15s' : formatBadge(storyDuration(item.type, item.duration))) : item.type === 'video' ? formatBadge(item.duration) : null;
+              const mediaLabel = `${item.type === 'video' ? 'Video' : 'Photo'}${badge ? `, ${badge}` : ''}`;
               return (
                 <Pressable
                   style={[styles.tile, { width: tileSize, height: tileSize }]}
@@ -580,8 +583,8 @@ export default function MediaGalleryPicker({
                   accessibilityLabel={`${mediaLabel}${order ? `, selected ${order}` : ''}`}
                   accessibilityState={{ selected: order > 0 }}>
                   <Thumb uri={item.uri} type={item.type} />
-                  {item.type === 'video' ? (
-                    <Text style={styles.duration}>{formatBadge(item.duration)}</Text>
+                  {badge ? (
+                    <Text style={styles.duration}>{badge}</Text>
                   ) : null}
                   {multiOn ? (
                     <View style={[styles.check, order > 0 ? styles.checkOn : null]}>

@@ -41,6 +41,10 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
+      - name: Test Story auto-cut
+        run: |
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
+          node --test scripts/story-auto-cut.test.cjs
       - name: TypeScript
         run: npx tsc --noEmit
       - name: ESLint

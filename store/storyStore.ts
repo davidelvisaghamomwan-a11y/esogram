@@ -194,13 +194,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
     row.music && typeof row.music === 'object'
       ? (row.music as { trackId?: string; title?: string; artist?: string; startTime?: number; startAt?: number; duration?: number })
       : null;
-  const savedDuration = Math.max(1, Number(row.duration ?? 5) || 5);
-  const musicSeconds = Number(music?.duration);
-  // A photo with music stays for its selected clip, never more than 15 s.
-  const durationSeconds =
-    kind === 'photo' && Number.isFinite(musicSeconds) && musicSeconds > 0
-      ? Math.max(1, Math.min(15, musicSeconds))
-      : savedDuration;
+  const durationSeconds = Math.max(1, Number(row.duration ?? 5) || 5);
   return {
     id: row.id,
     remoteId: row.id,
@@ -295,7 +289,7 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
      * R2 slot. Step 2: PUT the photo to that URL. The Worker only sees the
      * key, so the bytes never travel through the JSON body.
      */
-    const slot = await getUploadUrl(`story-${story.id}.${extension}`, contentType);
+    const slot = isVideo ? null : await getUploadUrl(`story-${story.id}.${extension}`, contentType);
     if (slot) {
       try {
         const bytes = await (await fetch(source)).blob();
@@ -317,7 +311,10 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
           fileSize: null,
           durationMs: story.durationMs ?? null,
         });
-        if (!uploaded.mocked) mediaKey = uploaded.key;
+        if (!uploaded.mocked) {
+          mediaKey = uploaded.key;
+          if (isVideo) mediaUrl = uploaded.url;
+        }
       } catch {
         return null;
       }
@@ -457,6 +454,7 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     music_volume: story.musicVolume,
     music_muted: story.musicMuted === true,
   });
+  if (created?.id && isVideo && mediaUrl) story.video = mediaUrl;
   return created?.id ? created : null;
 }
 

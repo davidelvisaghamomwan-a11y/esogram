@@ -58,8 +58,10 @@ import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import AudioMixer, { probeVideoAudio, supportsVideoAdjustments } from '@esogram/audio-mixer';
-import { musicSegmentSelection, photoMusicSelection, photoMusicStorySeconds, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
+import { musicSegmentSelection, photoMusicSelection, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
+import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
+import { exportStoryCut } from '@/lib/media/exportStoryCut';
 import { uploadMessageFile, uploadStoryMedia, validateMedia } from '@/lib/uploads';
 import { fetchThreads, postThreadMedia, type ThreadRow } from '@/lib/dmApi';
 import { createStory } from '@/lib/storyApi';
@@ -810,12 +812,17 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   // Keep the window size from before the keyboard opens. The text-edit photo
   // canvas is laid out with this locked height, so Gboard never resizes it.
   const lockedWindow = useRef({ width: screenWidth, height: screenHeight });
-  const clips = useEditorStore((state) => state.clips);
+  const [storySelected, setStorySelected] = useState(storyMode);
+  const originalClips = useEditorStore((state) => state.clips);
+  const clips = useMemo(() => storySelected ? originalClips.map(storyClip) : originalClips, [originalClips, storySelected]);
   const createType = useEditorStore((state) => state.createType);
   const currentClip = useEditorStore((state) => state.currentClip);
-  const trimStart = useEditorStore((state) => state.trimStart);
-  const trimEnd = useEditorStore((state) => state.trimEnd);
-  const speed = useEditorStore((state) => state.speed);
+  const originalTrimStart = useEditorStore((state) => state.trimStart);
+  const originalTrimEnd = useEditorStore((state) => state.trimEnd);
+  const originalSpeed = useEditorStore((state) => state.speed);
+  const trimStart = storySelected ? 0 : originalTrimStart;
+  const trimEnd = storySelected ? clips[currentClip]?.end ?? 0 : originalTrimEnd;
+  const speed = storySelected ? 1 : originalSpeed;
   const playhead = useEditorStore((state) => state.playhead);
   const texts = useEditorStore((state) => state.texts);
   const stickers = useEditorStore((state) => state.stickers);
@@ -1340,7 +1347,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clips]);
   const photoMode = clips.length > 0 && clips.every((item) => item.type === 'photo');
-  const mixedPost = !storyMode && createType === 'post' && clips.some((item) => item.type === 'video');
+  const mixedPost = !storySelected && createType === 'post' && clips.some((item) => item.type === 'video');
   const totalSeconds = timelineDuration(clips, speed);
   const magicCuts = useMemo(() => clips.slice(1).map((_, i) => timelineStartOf(clips, i + 1, speed)), [clips, speed]);
   const magicPlan = useMemo(() => buildMagicPlan(magicLook, totalSeconds, magicCuts), [magicLook, totalSeconds, magicCuts]);
@@ -1852,12 +1859,17 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     (status: AVPlaybackStatus) => {
       if (!status.isLoaded || timelineSeekInFlight.current || pendingTimelineSeek.current) return;
       const state = useEditorStore.getState();
+      if (storySelected && status.durationMillis && state.clips[currentClip]?.sourceDuration <= 1 && status.durationMillis > 1000) {
+        const duration = status.durationMillis / 1000;
+        useEditorStore.setState({ clips: state.clips.map((item, index) => index === currentClip ? { ...item, sourceDuration: duration, end: duration } : item), trimEnd: duration });
+        return;
+      }
       // Ignore late status events from the clip that was just left.
       if (state.currentClip !== currentClip) return;
       const position = (status.positionMillis ?? 0) / 1000;
       // AutoCut preview: seek and loop through the active segment schedule without
       // touching the source file. The sheet and playback stay live.
-      const plan = state.autoCutPlan;
+      const plan = storySelected ? null : state.autoCutPlan;
       if (plan && plan.presetId !== 'original' && plan.segments.length > 0 && clip?.type === 'video') {
         const posMs = Math.round(position * 1000);
         const active = plan.segments.find((segment) => posMs >= segment.startMs && posMs < segment.endMs);
@@ -1871,13 +1883,13 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
               shouldPlay: playingRef.current,
               rate: next.playbackRate,
             }).catch(() => {});
-            setPlayhead(timelineStartOf(state.clips, state.currentClip, state.speed) + Math.max(0, next.startMs / 1000 - trimStart) / effectiveClipSpeed(state.clips[state.currentClip], state.speed));
+            setPlayhead(timelineStartOf(clips, state.currentClip, speed) + Math.max(0, next.startMs / 1000 - trimStart) / effectiveClipSpeed(clips[state.currentClip], speed));
             return;
           }
         }
         if (active) {
-          const base = timelineStartOf(state.clips, state.currentClip, state.speed);
-          setPlayhead(base + Math.max(0, position - trimStart) / effectiveClipSpeed(state.clips[state.currentClip], state.speed));
+          const base = timelineStartOf(clips, state.currentClip, speed);
+          setPlayhead(base + Math.max(0, position - trimStart) / effectiveClipSpeed(clips[state.currentClip], speed));
           return;
         }
       }
@@ -1886,17 +1898,17 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         if (mixedPost) {
           setPlaying(true);
           setPlaybackCycle((value) => value + 1);
-          setPlayhead(timelineStartOf(state.clips, state.currentClip, state.speed));
+          setPlayhead(timelineStartOf(clips, state.currentClip, speed));
           void videoRef.current?.setStatusAsync({ positionMillis: trimStart * 1000, shouldPlay: true }).catch(() => {});
           return;
         }
-        const nextIndex = state.currentClip + 1 < state.clips.length ? state.currentClip + 1 : 0;
+        const nextIndex = state.currentClip + 1 < clips.length ? state.currentClip + 1 : 0;
         if (nextIndex !== state.currentClip) {
           // Play through the timeline: move to the next clip (or back to the first at the end).
           state.setCurrentClip(nextIndex);
           setPlaying(true);
           if (nextIndex === 0) setPlaybackCycle((value) => value + 1);
-          const next = state.clips[nextIndex];
+          const next = clips[nextIndex];
           if (next?.type === 'video') {
             const target = Math.max(0, next.start) * 1000;
             void videoRef.current?.setPositionAsync(target).catch(() => {});
@@ -1909,15 +1921,15 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         }
         setPlaying(true);
         setPlaybackCycle((value) => value + 1);
-        setPlayhead(timelineStartOf(state.clips, state.currentClip, state.speed));
+        setPlayhead(timelineStartOf(clips, state.currentClip, speed));
         void videoRef.current?.setStatusAsync({ positionMillis: trimStart * 1000, shouldPlay: true }).catch(() => {});
         return;
       }
       // Loading, buffering and loop seeks can report isPlaying=false without a pause request.
-      const base = timelineStartOf(state.clips, state.currentClip, state.speed);
-      setPlayhead(base + Math.max(0, position - trimStart) / effectiveClipSpeed(state.clips[state.currentClip], state.speed));
+      const base = timelineStartOf(clips, state.currentClip, speed);
+      setPlayhead(base + Math.max(0, position - trimStart) / effectiveClipSpeed(clips[state.currentClip], speed));
     },
-    [clip?.type, currentClip, mixedPost, setPlayhead, trimEnd, trimStart]
+    [clip?.type, clips, currentClip, mixedPost, setPlayhead, speed, storySelected, trimEnd, trimStart]
   );
 
   const togglePlay = useCallback(() => {
@@ -2561,7 +2573,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       controller: AbortController,
       report: (value: number, label: string) => void,
       watermark = false,
-      slideSpan?: { start: number; end: number }
+      slideSpan?: { start: number; end: number },
+      storyReleases?: (() => void)[]
     ): Promise<CreateMedia> => {
       const original = state.clips[0];
       // AutoCut is applied on export: trim the active clip to the plan window and
@@ -2598,7 +2611,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       const ratio = VIDEO_SIZE_VALUES[videoSize];
       const cropToSelectedSize = hasVideoSizePreference &&
         (sourceWidth <= 0 || sourceHeight <= 0 || Math.abs(sourceWidth - sourceHeight * ratio) > 1);
-      const edited =
+      const hasVisualEdits =
         watermark ||
         Boolean(original.initialMuted) ||
         cropToSelectedSize ||
@@ -2614,8 +2627,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         exportSpeed !== 1 ||
         videoSize !== DEFAULT_VIDEO_SIZE ||
         transformMoved ||
-        transitionActive ||
-        exportClips.some((item) => item.start > 0.01 || item.end < item.sourceDuration - 0.01);
+        transitionActive;
+      const edited = hasVisualEdits || exportClips.some((item) => item.start > 0.01 || item.end < item.sourceDuration - 0.01);
       let media: CreateMedia = {
         uri: original.uri,
         type: 'video',
@@ -2624,6 +2637,11 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         duration: original.sourceDuration,
       };
       if (!edited) return media;
+      if (storyReleases && !hasVisualEdits && original.start === 0 && original.end === STORY_VIDEO_SECONDS) {
+        const cut = await exportStoryCut(original.uri, original.end, controller.signal);
+        storyReleases.push(cut.release);
+        return { ...media, uri: cut.uri, duration: cut.durationSec, mimeType: cut.mimeType, editedExport: true };
+      }
       // Punch-zoom transitions peak at each AutoCut cut boundary in output time.
       const autoCutIndex = autoCut && activeClip ? exportClips.findIndex((item) => item.id === activeClip.id) : -1;
       const punchZoomCentersMs: number[] = [];
@@ -2831,6 +2849,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     state: ReturnType<typeof useEditorStore.getState>, index: number,
     controller: AbortController, report: (value: number, label: string) => void,
     watermark = false,
+    storyReleases?: (() => void)[],
   ): Promise<{ media: CreateMedia; span: { start: number; end: number } }> => {
     const slideClip = state.clips[index];
     const span = mixedSlideSpan(state.clips, index, state.speed);
@@ -2852,7 +2871,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       };
       media = await exportEditedVideo(localState, controller, (value) => {
         report(Math.round((index / state.clips.length) * 70 + value / state.clips.length), 'Drawing video');
-      }, watermark, span);
+      }, watermark, span, storyReleases);
     }
     const voiceOnSlide = Boolean(voiceover && span.start * 1000 < voiceover.startMs + voiceover.durationMs && span.end * 1000 > voiceover.startMs);
     if (voiceover && voiceOnSlide) {
@@ -2869,18 +2888,19 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       if (controller.signal.aborted) throw new Error('cancelled');
       media = { ...media, uri: mixed.uri, type: 'video', duration: mixed.durationMs / 1000, editedExport: true };
     }
-    if (soundCues.length) {
+    const cues = storyReleases ? previewSoundCues : soundCues;
+    if (cues.length) {
       const mixed = await mixTimelineSoundEffects({
         uri: media.uri, still: media.type === 'image',
         durationMs: Math.max(1, Math.round((span.end - span.start) * 1000)),
         offsetMs: Math.round(span.start * 1000), cameraGain: voiceOnSlide ? 1 : voiceover && !keepOriginalSound ? 0 : videoVolume,
         ensureGain: media.type === 'video' && !voiceOnSlide && (videoVolume !== 1 || Boolean(voiceover && !keepOriginalSound)),
-        cues: soundCues, signal: controller.signal,
+        cues, signal: controller.signal,
       });
       if (mixed) media = { ...media, uri: mixed.uri, type: 'video', duration: mixed.durationMs / 1000, editedExport: true };
     }
     return { media, span };
-  }, [captureEditedPhoto, exportEditedVideo, keepOriginalSound, photoRatioForClip, soundCues, videoVolume, voiceover]);
+  }, [captureEditedPhoto, exportEditedVideo, keepOriginalSound, photoRatioForClip, previewSoundCues, soundCues, videoVolume, voiceover]);
 
   const saveFilesToDevice = useCallback(async (files: string[]) => {
     if (!files.length) return;
@@ -4362,6 +4382,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   }, [duckingEnabled, busy, captureOverlay, publishKey, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, renderMixedSlide, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover, soundCues, previewSoundCues]);
 
   // Story posts the edited current photo, or the edited video, with its music and mix levels.
+  const postedStoryClips = useRef(new Set<string>());
   const postStory = useCallback(async (targetAudience: 'EVERYONE' | 'CLOSE_FRIENDS', unlockClean?: (files: string[]) => void) => {
     if (abortRef.current || !appActiveRef.current) return;
     setError(null);
@@ -4380,145 +4401,119 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     const controller = new AbortController();
     abortRef.current = controller;
     setProgress({ value: 5, label: 'Preparing story' });
+    const releases: (() => void)[] = [];
+    const publishedFiles: string[] = [];
     try {
-      const state = useEditorStore.getState();
-      const allPhotos = state.clips.every((item) => item.type === 'photo');
-      let mediaType: 'IMAGE' | 'VIDEO' = allPhotos ? 'IMAGE' : 'VIDEO';
-      let preparedMedia: Awaited<ReturnType<typeof preparePostMedia>>;
-      let storyDuration = 5;
-      let storyQuality = DEFAULT_QUALITY;
-      let storyVideoVolume = videoVolume;
-      if (allPhotos) {
-        const index = Math.max(0, Math.min(state.clips.length - 1, state.currentClip));
-        const slideClip = state.clips[index];
-        const span = photoSlideSpan(state.clips, index, state.speed);
-        if (!slideClip || !span) throw new Error('Choose a photo to post to your story.');
-        setProgress({ value: 10, label: 'Drawing photo' });
-        const frame = photoFrameForClip(slideClip);
-        const exportWidth = PHOTO_EXPORT_WIDTH;
-        const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / frame.ratio);
-        const uri = await captureEditedPhoto(slideClip, span, state, exportWidth, exportHeight);
-        preparedMedia = await preparePostMedia({ uri, type: 'image', width: exportWidth, height: exportHeight, duration: 0 });
-        storyDuration = music ? (music.loopToFit ? PHOTO_MUSIC_MAX_SECONDS : photoMusicStorySeconds(music.trackDuration, music.startTime)) : 5;
-      } else {
-        const exported = await exportEditedVideo(state, controller, (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); });
+      const original = useEditorStore.getState();
+      const state = { ...original, clips: original.clips.map(storyClip), speed: 1, autoCutPlan: null };
+      for (const [index, item] of state.clips.entries()) {
+        if (postedStoryClips.current.has(item.id)) continue;
+        if (controller.signal.aborted) throw new Error('Cancelled.');
+        const storyDuration = item.end;
+        const { media: rendered } = await renderMixedSlide(state, index, controller, (value, label) => {
+          if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label });
+        }, false, releases);
+        if (rendered.type === 'video' && !(Math.abs((rendered.duration ?? 0) - storyDuration) <= 0.1)) {
+          throw new Error('The exported video does not match the Story duration.');
+        }
+        const media = rendered.type === 'video' ? { ...rendered, duration: storyDuration } : rendered;
+        const mediaType = media.type === 'image' ? 'IMAGE' : 'VIDEO';
+        const storyVideoVolume = voiceover || previewSoundCues.length ? 1 : videoVolume;
+        const preparedMedia = await preparePostMedia(media);
+        publishedFiles.push(preparedMedia.uri);
+        const invalid = validateMedia(preparedMedia);
+        if (invalid) {
+          throw new Error(
+            invalid === 'tooLong' ? 'Videos must be 60 seconds or shorter.' : invalid === 'tooLarge' ? 'Choose a file under 8 MB / 60 MB.' : 'This file is not supported.'
+          );
+        }
+        setProgress({ value: 40, label: 'Uploading story' });
+        const optimized = await optimizeMedia(preparedMedia, media.editedExport ? 'original' : DEFAULT_QUALITY, { signal: controller.signal });
+        const uploaded = await uploadStoryMedia(optimized.media, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        let storyMedia = exported;
-        const durationMs = Math.max(1, Math.round((exported.duration ?? 15) * 1000));
-        if (voiceover && voiceover.startMs < durationMs) {
-          const voiced = await AudioMixer.mix(exported.uri, voiceover.uri, {
-            musicStartMs: voiceover.sourceStartMs, musicDelayMs: voiceover.startMs, musicDurationMs: Math.max(1, Math.min(voiceover.durationMs, durationMs - voiceover.startMs)),
-            videoDurationMs: durationMs, videoVolume: keepOriginalSound ? videoVolume : 0, musicVolume: voiceover.volume,
-          });
-          if (controller.signal.aborted) throw new Error('Cancelled.');
-          storyMedia = { ...storyMedia, uri: voiced.uri, editedExport: true };
-          storyVideoVolume = 1;
-        }
-        if (previewSoundCues.length) {
-          const mixed = await mixTimelineSoundEffects({
-            uri: storyMedia.uri, durationMs, cameraGain: storyVideoVolume, cues: previewSoundCues, signal: controller.signal,
-          });
-          if (mixed) {
-            storyMedia = { ...storyMedia, uri: mixed.uri, editedExport: true };
-            storyVideoVolume = 1;
-          }
-        }
-        preparedMedia = await preparePostMedia(storyMedia);
-        if (storyMedia.editedExport) storyQuality = 'original';
-        mediaType = 'VIDEO';
-        storyDuration = Math.max(1, Math.min(15, Math.round(exported.duration ?? 15)));
-      }
-      const invalid = validateMedia(preparedMedia);
-      if (invalid) {
-        throw new Error(
-          invalid === 'tooLong' ? 'Videos must be 60 seconds or shorter.' : invalid === 'tooLarge' ? 'Choose a file under 8 MB / 60 MB.' : 'This file is not supported.'
-        );
-      }
-      setProgress({ value: 40, label: 'Uploading story' });
-      const optimized = await optimizeMedia(preparedMedia, storyQuality, { signal: controller.signal });
-      const uploaded = await uploadStoryMedia(optimized.media, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      setProgress({ value: 90, label: 'Publishing story' });
-      const photoMusic = music && allPhotos ? photoMusicSelection(music.trackDuration, music.startTime) : null;
-      const musicStart = music ? (photoMusic ? photoMusic.startTime : Math.max(0, music.startTime)) : 0;
-      const storyMusic = music
-        ? {
-            trackId: music.id,
-            title: music.title,
-            artist: music.artist,
-            startAt: musicStart,
-            startTime: musicStart,
-            duration: music.loopToFit ? storyDuration : photoMusic
-              ? photoMusic.duration
-              : Math.max(1, Math.min(15, Math.max(1, (music.trackDuration ?? 15) - musicStart))),
-          }
-        : null;
-      const row = await createStory({
-        mention_usernames: mentionUsernames,
-        media_type: mediaType,
-        media_key: uploaded.key,
-        media_url: uploaded.url,
-        duration: storyDuration,
-        audience: targetAudience,
-        video_volume: storyVideoVolume,
-        music_volume: musicVolume,
-        music_muted: musicMuted,
-        music: storyMusic,
-        auto_cut_plan: autoCutPlan ?? null,
-        editor_draft: editorDraft ? draftPublishMetadata(editorDraft) : null,
-      }, controller.signal);
-      if (controller.signal.aborted || !mountedRef.current) return;
-      if (!row || row.moderation?.status === 'blocked' || (unlockClean && row.moderation?.status === 'review')) throw new Error('Could not post your story.');
-      // Put the new story in the local ring at once, so Home shows it in the
-      // tray as soon as the editor closes. The server row takes over on sync.
-      const username = useProfileStore.getState().me;
-      if (username && row.moderation?.status !== 'review') {
-        const storyKind: 'photo' | 'video' = allPhotos ? 'photo' : 'video';
-        const localMusic = storyMusic
+        setProgress({ value: 90, label: 'Publishing story' });
+        const photoMusic = music && mediaType === 'IMAGE' ? photoMusicSelection(music.trackDuration, music.startTime) : null;
+        const musicStart = music ? (photoMusic ? photoMusic.startTime : Math.max(0, music.startTime)) : 0;
+        const storyMusic = music
           ? {
-              id: storyMusic.trackId,
-              title: storyMusic.title,
-              artist: storyMusic.artist,
-              startTime: storyMusic.startAt,
-              duration: storyMusic.duration,
+              trackId: music.id,
+              title: music.title,
+              artist: music.artist,
+              startAt: musicStart,
+              startTime: musicStart,
+              duration: music.loopToFit ? storyDuration : photoMusic
+                ? photoMusic.duration
+                : Math.max(1, Math.min(15, Math.max(1, (music.trackDuration ?? 15) - musicStart))),
             }
-          : undefined;
-        useStoryStore.getState().receiveStory({
-          id: `story-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          remoteId: row.id,
-          username,
-          kind: storyKind,
-          image: storyKind === 'photo' ? uploaded.url : undefined,
-          video: storyKind === 'video' ? uploaded.url : undefined,
-          durationMs: Math.max(1000, storyDuration * 1000),
-          createdAt: new Date().toISOString(),
-          audience: targetAudience === 'CLOSE_FRIENDS' ? 'close_friends' : 'everyone',
-          stickers: [],
-          likes: 0,
-          replies: 0,
-          viewers: [],
-          music: localMusic,
-          videoVolume: storyVideoVolume,
-          musicVolume,
-          musicMuted,
-        });
+          : null;
+        const row = await createStory({
+          mention_usernames: mentionUsernames,
+          media_type: mediaType,
+          media_key: uploaded.key,
+          media_url: uploaded.url,
+          duration: storyDuration,
+          audience: targetAudience,
+          video_volume: storyVideoVolume,
+          music_volume: musicVolume,
+          music_muted: musicMuted,
+          music: storyMusic,
+          editor_draft: editorDraft ? draftPublishMetadata(editorDraft) : null,
+        }, controller.signal);
+        if (controller.signal.aborted || !mountedRef.current) return;
+        if (!row || row.moderation?.status === 'blocked' || (unlockClean && row.moderation?.status === 'review')) throw new Error('Could not post your story.');
+        postedStoryClips.current.add(item.id);
+        // Put the new story in the local ring at once, so Home shows it in the
+        // tray as soon as the editor closes. The server row takes over on sync.
+        const username = useProfileStore.getState().me;
+        if (username && row.moderation?.status !== 'review') {
+          const storyKind: 'photo' | 'video' = mediaType === 'IMAGE' ? 'photo' : 'video';
+          const localMusic = storyMusic
+            ? {
+                id: storyMusic.trackId,
+                title: storyMusic.title,
+                artist: storyMusic.artist,
+                startTime: storyMusic.startAt,
+                duration: storyMusic.duration,
+              }
+            : undefined;
+          useStoryStore.getState().receiveStory({
+            id: `story-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            remoteId: row.id,
+            username,
+            kind: storyKind,
+            image: storyKind === 'photo' ? uploaded.url : undefined,
+            video: storyKind === 'video' ? uploaded.url : undefined,
+            durationMs: Math.max(1000, storyDuration * 1000),
+            createdAt: new Date().toISOString(),
+            audience: targetAudience === 'CLOSE_FRIENDS' ? 'close_friends' : 'everyone',
+            stickers: [],
+            likes: 0,
+            replies: 0,
+            viewers: [],
+            music: localMusic,
+            videoVolume: storyVideoVolume,
+            musicVolume,
+            musicMuted,
+          });
+        }
       }
       setProgress(null);
       clearCheckpoint();
       if (mountedRef.current && appActiveRef.current && !controller.signal.aborted) {
-        if (unlockClean) unlockClean([preparedMedia.uri]); else await onPosted();
+        if (unlockClean) unlockClean(publishedFiles); else await onPosted();
       }
     } catch (cause) {
       if (controller.signal.aborted || !mountedRef.current) return;
       setProgress(null);
       setError(cause instanceof Error ? cause.message : 'Could not post your story.');
     } finally {
+      if (!unlockClean) releases.forEach((release) => release());
       if (abortRef.current === controller) {
         abortRef.current = null;
         if (mountedRef.current) { setCapture(null); setPhotoNode(null); }
       }
     }
-  }, [clearCheckpoint, captureEditedPhoto, exportEditedVideo, music, musicMuted, musicVolume, onPosted, photoFrameForClip, picked, videoVolume, autoCutPlan, editorDraft, voiceover, keepOriginalSound, previewSoundCues]);
+  }, [clearCheckpoint, editorDraft, music, musicMuted, musicVolume, onPosted, picked, previewSoundCues.length, renderMixedSlide, videoVolume, voiceover]);
 
   const exportWithWatermark = (options: { animated: true; source: 'share_sheet' }) => {
     track('editor_watermark_export', options);
@@ -4803,12 +4798,13 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setPanel(null);
     setSelection(null);
     pauseVideo();
+    setStorySelected(false);
     setStep('post');
   };
 
   latestDraftRef.current = {
     draftId: draft?.draftId, trayExpanded,
-    clips, currentClip, speed, storyMode, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel, autoMusic: { ...autoMusicState.current },
+    clips: originalClips, currentClip, speed: originalSpeed, storyMode: storySelected, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel, autoMusic: { ...autoMusicState.current },
     videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId,
     transition: transitionId, strokes, captions, captionLanguage, captionStyle, musicDetent, musicScrollOffset: musicScrollOffset.current,
     soundCues, adjustments, magicLook,
@@ -4845,7 +4841,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       ? { startTime: 0, duration: musicSegmentSeconds }
       : musicSegmentSelection(historyMusic.trackDuration, historyMusic.startTime, musicSegmentSeconds)),
   };
-  const editHistory = useEditHistory({ clips, rotationDeg, videoSize, videoTransform, hasVideoSizePreference, duckingEnabled, texts, stickers, speed, music: fittedHistoryMusic, musicMuted, musicLevel: chosenMusicLevel, videoVolume: originalLevel, filters: slideFilters, effectId, template, adjustments, magicLook, autoCutPlan, captions, captionStyle, captionLanguage, soundCues, voiceUri, voiceDurationSec, voiceStart, voiceSourceStart, voiceVolume, keepOriginalSound, strokes, transition: transitionId }, (snapshot) => {
+  const editHistory = useEditHistory({ clips: originalClips, rotationDeg, videoSize, videoTransform, hasVideoSizePreference, duckingEnabled, texts, stickers, speed: originalSpeed, music: fittedHistoryMusic, musicMuted, musicLevel: chosenMusicLevel, videoVolume: originalLevel, filters: slideFilters, effectId, template, adjustments, magicLook, autoCutPlan, captions, captionStyle, captionLanguage, soundCues, voiceUri, voiceDurationSec, voiceStart, voiceSourceStart, voiceVolume, keepOriginalSound, strokes, transition: transitionId }, (snapshot) => {
     const state = useEditorStore.getState();
     const timingChanged = state.clips !== snapshot.clips || state.speed !== snapshot.speed;
     if (timingChanged) {
@@ -5622,7 +5618,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         <Modal visible statusBarTranslucent animationType="slide" onRequestClose={() => { setGalleryOpen(false); if (returnToMultiTrack.current) { returnToMultiTrack.current = false; setMultiTrackOpen(true); } }}>
           <MediaGalleryPicker maxSelect={Math.max(1, (step === 'post' ? 10 : 20) - clips.length)}
             onClose={() => { setGalleryOpen(false); if (returnToMultiTrack.current) { returnToMultiTrack.current = false; setMultiTrackOpen(true); } }}
-            validate={(selected) => returnToMultiTrack.current ? (selected.every((item) => item.type === 'video') ? null : 'Choose videos for this timeline.') : (!storyMode && createType === 'post') || selected.every((item) => item.type === clip.type) ? null :
+            validate={(selected) => returnToMultiTrack.current ? (selected.every((item) => item.type === 'video') ? null : 'Choose videos for this timeline.') : (storySelected || (!storyMode && createType === 'post')) || selected.every((item) => item.type === clip.type) ? null :
               clip.type === 'photo' ? 'Choose photos for this carousel.' : 'Choose videos for this timeline.'}
             onPick={(selected) => {
               if (returnToMultiTrack.current) {
@@ -5630,7 +5626,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                 const state = useEditorStore.getState();
                 resumePositionRef.current = state.clips[state.currentClip]?.start ?? null;
                 resumeWasPlayingRef.current = false;
-              } else useEditorStore.getState().appendMedia(selected, { allowMixed: !storyMode && createType === 'post' });
+              } else useEditorStore.getState().appendMedia(selected, { allowMixed: storySelected || (!storyMode && createType === 'post') });
               setSelection(null);
               setGalleryOpen(false);
               if (returnToMultiTrack.current) { returnToMultiTrack.current = false; setMultiTrackOpen(true); }
@@ -6557,9 +6553,10 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       ) : null}
       {storyFooterVisible && !dragging && panel !== 'stickers' && !filterPickerVisible ? (
         !autoCutOpen ? <EditorDock onDrafts={() => { pauseVideo(); openDrafts(); }} clips={clips} thumbnails={thumbnails} current={currentClip}
-          expanded={clip.type === 'video' ? videoTool === 'trim' : trayExpanded} busy={busy}
-          trayToggle={clip.type === 'photo' || videoTool === 'trim'}
-          showTray={clip.type === 'photo' || videoTool === 'trim'}
+          expanded={!storySelected && clip.type === 'video' ? videoTool === 'trim' : trayExpanded} busy={busy}
+          trayToggle={storySelected || clip.type === 'photo' || videoTool === 'trim'}
+          storySelected={storySelected}
+          showTray={storySelected || clip.type === 'photo' || videoTool === 'trim'}
           disabled={!mediaReady} avatar={avatar} transparent={fullPortraitStage} bottom={insetBottom} onLayout={setStoryFooterHeight}
           collapseSheet={templatesOpen}
           onToggle={() => {
@@ -6575,9 +6572,17 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
               setError('Choose Everyone or Close friends before sharing a Story.');
               return;
             }
+            if (!storySelected) {
+              pauseVideo();
+              void videoRef.current?.setPositionAsync(0).catch(() => {});
+              setPlayhead(0);
+              setStorySelected(true);
+              return;
+            }
             void postStory(storyAudience);
           }} onNext={goNext}>
-          {clip.type === 'video' && !busy ? (
+          {storySelected && storyCutNotice(clip.type, clip.sourceDuration) ? <Text accessibilityLiveRegion="polite" style={styles.filterName}>{storyCutNotice(clip.type, clip.sourceDuration)}</Text> : null}
+          {clip.type === 'video' && !busy && !storySelected ? (
             <Pressable accessibilityRole="button" accessibilityLabel={t.editor.autocut.pill}
               accessibilityState={{ selected: Boolean(autoCutPlan) }}
               onPress={openAutoCut} style={[styles.autoCutPill, autoCutPlan && styles.autoCutPillActive]}>

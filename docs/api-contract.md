@@ -220,7 +220,15 @@ Legacy AI replies stored only in `ai_character_replies` are copied into `comment
 
 Needs: D1 `comments`, `notifications`; R2 not required for text comments.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d8f3695da6d3f992c6f3f3af95289a2bf7719a4094aaf6240602c79647bf499c -->
+
 ### Stories (viewer client built — `lib/storyApi.ts`, `lib/storyViewersApi.ts`)
+
+Story `duration` is in seconds. The Worker caps video and boomerang at 60 seconds and images and text at 15 seconds. The composer exports the first 60 seconds of longer videos before upload and displays photos for 15 seconds. These rules apply per item; Post still uses the original timeline.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 | Method | Path | Notes |
 | --- | --- | --- |

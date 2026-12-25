@@ -5068,7 +5068,7 @@ async function createStory(request, env) {
     mediaKey,
     mediaType,
     posterKey,
-    Math.max(1, Math.min(15, Number(body.duration ?? 5) || 5)),
+    Math.max(1, Math.min(mediaType === 'VIDEO' || mediaType === 'BOOMERANG' ? 60 : 15, Number(body.duration ?? 5) || 5)),
     String(body.filter_id ?? body.filterId ?? '').slice(0, 40) || null,
     Number(body.filter_intensity ?? body.filterIntensity ?? 1) || 1,
     musicTrackId,

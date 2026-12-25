@@ -40,8 +40,8 @@ export default function CreateFlowGalleryRoute() {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images', 'videos'],
-        allowsMultipleSelection: mode !== 'story',
-        selectionLimit: mode === 'story' ? 1 : 10,
+        allowsMultipleSelection: true,
+        selectionLimit: 10,
         quality: 1,
       });
       if (result.canceled || !result.assets?.length) return;
@@ -64,7 +64,8 @@ export default function CreateFlowGalleryRoute() {
   if (Platform.OS === 'web') {
     return (
       <MediaGalleryPicker
-        allowMultiple={mode !== 'story'}
+        allowMultiple
+        storyMode={mode === 'story'}
         maxSelect={10}
         onClose={close}
         onPick={openPicked}
@@ -75,7 +76,8 @@ export default function CreateFlowGalleryRoute() {
 
   return (
     <MediaGalleryPicker
-      allowMultiple={mode !== 'story'}
+      allowMultiple
+      storyMode={mode === 'story'}
       maxSelect={10}
       onClose={close}
       onPick={openPicked}
