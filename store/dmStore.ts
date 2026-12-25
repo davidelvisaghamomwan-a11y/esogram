@@ -20,7 +20,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ensureLaunchCleanup } from '@/lib/launchCleanup';
 import { AppState, Platform } from 'react-native';
 import { create } from 'zustand';
-import { saveThreadPrefs, sendVoiceNote } from '@/lib/chatApi';
+import {
+  acceptMessageRequest,
+  declineMessageRequest,
+  fetchMessageRequests,
+  saveThreadPrefs,
+  sendVoiceNote,
+} from '@/lib/chatApi';
 import {
   DEFAULT_DM_SETTINGS,
   type DmMessage,
@@ -41,10 +47,42 @@ import { isApiConfigured } from '@/lib/config';
 import { generatePostLink, generateReelLink } from '@/utils/deepLink';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 
+/**
+ * The Worker id for a thread, when it already has one. Device-created chats
+ * (`dm-...`) get their real id on the first send or when threads sync.
+ */
+function workerThreadId(threadId: string): string | null {
+  const thread = useDmStore.getState().threads.find((item) => item.id === threadId);
+  if (!thread) return threadId.startsWith('dm-') ? null : threadId;
+  if (thread.serverId) return thread.serverId;
+  return threadId.startsWith('dm-') ? null : threadId;
+}
+
+/** Finds or creates the Worker thread, then remembers its id on the local chat. */
+async function resolveWorkerThreadId(threadId: string): Promise<string | null> {
+  const existing = workerThreadId(threadId);
+  if (existing) return existing;
+  const thread = useDmStore.getState().threads.find((item) => item.id === threadId);
+  if (!thread || !isApiConfigured) return null;
+  const peer = thread.kind === 'direct' ? thread.members.find((member) => member !== me()) : undefined;
+  const peerId = peer ? useProfileStore.getState().users[peer]?.id : undefined;
+  if (!peerId) return null;
+  const serverId = await openThread(peerId);
+  if (!serverId) return null;
+  useDmStore.setState((state) => ({
+    threads: state.threads.map((item) =>
+      item.id === threadId ? { ...item, serverId } : item
+    ),
+  }));
+  return serverId;
+}
+
 async function publishVoice(message: DmMessage) {
   try {
     if (!message.media) throw new Error('Missing recording');
-    const saved = await sendVoiceNote(message.threadId, {
+    const target = await resolveWorkerThreadId(message.threadId);
+    if (!target) throw new Error('No chat with this account');
+    const saved = await sendVoiceNote(target, {
       uri: message.media, duration: message.durationMs ?? 0, requestId: message.id, caption: message.text,
     });
     useDmStore.setState((state) => {
@@ -139,6 +177,8 @@ export type DmState = {
   forward: (messageId: string, fromThreadId: string, toThreadIds: string[]) => void;
 
   ensureThreadWith: (username: string) => string | null;
+  /** Opens the Worker thread with one person, or creates it first. */
+  openChatWith: (username: string) => Promise<string | null>;
   createGroup: (title: string, members: string[], avatar?: string) => string;
   renameGroup: (threadId: string, title: string) => void;
   setGroupAvatar: (threadId: string, avatar: string) => void;
@@ -289,28 +329,62 @@ export const useDmStore = create<DmState>()((set, get) => ({
   // and pin choices; a thread the Worker no longer returns stays until deleted.
   syncThreads: async () => {
     const owner = auth?.currentUser?.uid;
-    const pending = fetchThreads();
+    const pendingThreads = fetchThreads();
+    const pendingRequests = fetchMessageRequests();
     const cached = freshSection((await readBackgroundContent())?.threads);
-    if (cached && owner && auth?.currentUser?.uid === owner) applyThreads(cached, true);
-    const rows = await pending;
-    if (rows && auth?.currentUser?.uid === owner) applyThreads(rows, false);
+    if (cached && owner && auth?.currentUser?.uid === owner) applyThreads(cached, true, null);
+    const [rows, requestResult] = await Promise.all([pendingThreads, pendingRequests]);
+    const requests = requestResult?.requests ?? null;
+    if (rows && auth?.currentUser?.uid === owner) applyThreads(rows, false, requests);
+    else if (requests && auth?.currentUser?.uid === owner) applyThreads([], false, requests);
 
-    function applyThreads(rows: NonNullable<Awaited<ReturnType<typeof fetchThreads>>>, fromCache: boolean) {
+    function applyThreads(
+      rows: NonNullable<Awaited<ReturnType<typeof fetchThreads>>>,
+      fromCache: boolean,
+      requestRows: { id: string; threadId: string; status: string; createdAt: string; from?: { username?: string; avatarUrl?: string } }[] | null
+    ) {
       const handle = me();
       set((state) => {
         const threads = [...state.threads];
+        const latestRequest = new Map<string, { id: string; status: string; createdAt: string; username?: string; avatarUrl?: string }>();
+        for (const req of requestRows ?? []) {
+          const previous = latestRequest.get(req.threadId);
+          if (!previous || req.createdAt > previous.createdAt) {
+            latestRequest.set(req.threadId, {
+              id: req.id, status: req.status, createdAt: req.createdAt,
+              username: req.from?.username, avatarUrl: req.from?.avatarUrl,
+            });
+          }
+        }
         for (const row of rows) {
           const peer = row.peer?.username;
           if (!peer || peer === handle) continue;
           const at = row.last_message_at ?? row.created_at;
-          const index = threads.findIndex((item) => item.id === row.id);
+          let index = threads.findIndex((item) => item.id === row.id || item.serverId === row.id);
+          // Reuse a device-created chat for the same person, so one chat does not
+          // split into two rows after the first message reaches the Worker.
+          if (index < 0 && !fromCache) {
+            index = threads.findIndex((item) =>
+              item.kind === 'direct' && item.id.startsWith('dm-') && !item.serverId &&
+              item.members.includes(handle) && item.members.includes(peer)
+            );
+          }
+          const listedRequest = row.request?.id
+            ? {
+                id: row.request.id,
+                status: row.request.status,
+                createdAt: row.created_at,
+                username: latestRequest.get(row.id)?.username,
+              }
+            : null;
+          const request = listedRequest ?? latestRequest.get(row.id);
           if (!fromCache) backgroundThreads.delete(row.id);
           const lastKind = row.last_kind ?? 'text';
           const action = row.last_story_action
             ?? (lastKind === 'story_reply' ? (String(row.last_message ?? '').trim() === '❤️' ? 'like' : 'reply') : undefined);
           const previewMessage: DmMessage = {
             id: `preview-${row.id}`,
-            threadId: row.id,
+            threadId: index >= 0 ? threads[index].id : row.id,
             senderId: row.last_sender ?? '',
             kind: lastKind === 'story_reply' || lastKind === 'story_mention' ? 'story' : 'text',
             text: row.last_message ?? undefined,
@@ -325,16 +399,29 @@ export const useDmStore = create<DmState>()((set, get) => ({
           const lastPreviewLike = action === 'like';
           if (index >= 0) {
             if (fromCache) continue;
+            const pending = request ? request.status === 'pending' : undefined;
             threads[index] = {
-              ...threads[index], lastActivity: at,
-              unread: state.activeThreadId === row.id ? 0 : row.unread_count ?? threads[index].unread,
+              ...threads[index],
+              serverId: row.id,
+              lastActivity: at,
+              unread: state.activeThreadId === threads[index].id ? 0 : row.unread_count ?? threads[index].unread,
               lastPreview, lastPreviewLike,
+              ...(pending !== undefined ? {
+                request: pending,
+                hiddenRequest: pending ? threads[index].hiddenRequest : false,
+                spam: pending ? threads[index].spam : false,
+                spamReason: pending ? threads[index].spamReason : undefined,
+              } : {}),
+              ...(request ? { requestId: pending ? request.id : undefined } : {}),
             };
             continue;
           }
           if (fromCache) backgroundThreads.add(row.id);
+          const pending = request ? request.status === 'pending' : false;
           threads.push({
             id: row.id,
+            serverId: row.id,
+            requestId: pending ? request?.id : undefined,
             kind: 'direct',
             members: [handle, peer],
             createdAt: row.created_at,
@@ -343,13 +430,37 @@ export const useDmStore = create<DmState>()((set, get) => ({
             pinned: false,
             muted: false,
             archived: false,
-            request: false,
+            request: pending,
             hiddenRequest: false,
             blocked: false,
             theme: 'default',
             lastPreview,
             lastPreviewLike,
           });
+        }
+        // A pending request may exist before its thread has a message row.
+        if (!fromCache) {
+          for (const [threadId, req] of latestRequest) {
+            if (req.status !== 'pending' || !req.username || req.username === handle) continue;
+            if (threads.some((item) => item.id === threadId || item.serverId === threadId)) continue;
+            threads.push({
+              id: threadId,
+              serverId: threadId,
+              requestId: req.id,
+              kind: 'direct',
+              members: [handle, req.username],
+              createdAt: req.createdAt,
+              lastActivity: req.createdAt,
+              unread: 0,
+              pinned: false,
+              muted: false,
+              archived: false,
+              request: true,
+              hiddenRequest: false,
+              blocked: false,
+              theme: 'default',
+            });
+          }
         }
         return { threads: sortThreads(threads) };
       });
@@ -358,8 +469,11 @@ export const useDmStore = create<DmState>()((set, get) => ({
 
   loadMessages: async (threadId) => {
     const owner = auth?.currentUser?.uid;
-    const pending = fetchThreadMessages(threadId);
-    const cached = freshSection((await readBackgroundContent())?.messages)?.[threadId];
+    // A device-created chat has no Worker id until its first message is sent.
+    const target = workerThreadId(threadId);
+    if (!target) return;
+    const pending = fetchThreadMessages(target);
+    const cached = freshSection((await readBackgroundContent())?.messages)?.[target];
     if (cached && owner && auth?.currentUser?.uid === owner && !(get().messages[threadId]?.length)) {
       backgroundMessages.set(threadId, new Set(cached.map((message) => message.id)));
       applyMessages(cached);
@@ -368,7 +482,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
     if (!rows || auth?.currentUser?.uid !== owner) return;
     backgroundMessages.delete(threadId);
     if (get().activeThreadId === threadId && (Platform.OS === 'web' || AppState.currentState === 'active')) {
-      void markThreadRead(threadId, rows.filter((row) => !row.is_mine).map((row) => row.id)).then(async (read) => {
+      void markThreadRead(target, rows.filter((row) => !row.is_mine).map((row) => row.id)).then(async (read) => {
         if (!read || auth?.currentUser?.uid !== owner) return;
         await dismissReadPushNotifications({ threadId });
         if (auth?.currentUser?.uid === owner) void useNotificationStore.getState().refresh();
@@ -484,16 +598,14 @@ export const useDmStore = create<DmState>()((set, get) => ({
         const extension = message.kind === 'video' ? 'mp4' : 'jpg';
         const mime = message.kind === 'video' ? 'video/mp4' : 'image/jpeg';
         const fileName = `dm-${id}.${extension}`;
-        void uploadMessageFile(uri, fileName, mime)
-          .then(async (uploaded) => {
-            const saved = await postThreadMedia(threadId, uploaded.key, message.kind as 'photo' | 'video', message.durationMs, message.text, message.id);
-            if (!saved) {
-              settle('failed');
-              return;
-            }
-            settle('sent', { id: saved.id, text: saved.body ?? message.text, media: saved.media_url ?? uploaded.url, createdAt: saved.created_at });
-          })
-          .catch(() => settle('failed'));
+        void (async () => {
+          const target = await resolveWorkerThreadId(threadId);
+          if (!target) { settle('failed'); return; }
+          const uploaded = await uploadMessageFile(uri, fileName, mime);
+          const saved = await postThreadMedia(target, uploaded.key, message.kind as 'photo' | 'video', message.durationMs, message.text, message.id);
+          if (!saved) { settle('failed'); return; }
+          settle('sent', { id: saved.id, text: saved.body ?? message.text, media: saved.media_url ?? uploaded.url, createdAt: saved.created_at });
+        })().catch(() => settle('failed'));
       }
     } else if ((message.kind === 'post' && message.postId) || (message.kind === 'reel' && message.reelId)) {
       const kind = message.kind;
@@ -503,11 +615,9 @@ export const useDmStore = create<DmState>()((set, get) => ({
         // A local rich card remains a card; other devices receive its link.
         const owner = auth?.currentUser?.uid;
         const profile = useProfileStore.getState();
-        const peer = thread.kind === 'direct' ? thread.members.find((member) => member !== profile.me) : undefined;
-        const peerId = peer ? profile.users[peer]?.id : undefined;
         const localThread = threadId.startsWith('dm-');
         void (async () => {
-          const target = localThread && peerId ? await openThread(peerId) : localThread ? null : threadId;
+          const target = await resolveWorkerThreadId(threadId);
           if (!target || auth?.currentUser?.uid !== owner || useProfileStore.getState().me !== profile.me) return false;
           return postThreadMessage(target, link, { id: sharedId, kind, messageId: id });
         })().then((saved) => {
@@ -517,11 +627,14 @@ export const useDmStore = create<DmState>()((set, get) => ({
       }
     } else if (message.kind === 'text' && message.text) {
       // A message is not delivered until the Worker confirms its D1 write.
-      // Previously this branch marked text as sent without making a request,
-      // so it disappeared on the recipient's device and after a reload.
-      void postThreadMessage(threadId, message.text).then((saved) => {
+      // Resolve local chats to the real Worker thread first.
+      const text = message.text;
+      void (async () => {
+        const target = await resolveWorkerThreadId(threadId);
+        if (!target) { settle('failed'); return; }
+        const saved = await postThreadMessage(target, text, undefined, message.id);
         settle(saved ? 'sent' : 'failed');
-      });
+      })().catch(() => settle('failed'));
     } else {
       // Rich cards need their own server representation; never report them as
       // delivered when only a local device row exists.
@@ -531,12 +644,14 @@ export const useDmStore = create<DmState>()((set, get) => ({
   },
 
   receive: (threadId, payload) => {
-    const thread = get().threads.find((item) => item.id === threadId);
+    const thread = get().threads.find((item) => item.id === threadId || item.serverId === threadId);
     if (!thread) return;
+    // A local chat keeps its route id, so remap a Worker id from realtime.
+    const localThreadId = thread.id;
     const id = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const message: DmMessage = {
       id,
-      threadId,
+      threadId: localThreadId,
       senderId: payload.senderId,
       kind: payload.kind,
       text: payload.text,
@@ -564,11 +679,11 @@ export const useDmStore = create<DmState>()((set, get) => ({
       const hidden = state.settings.hiddenWords.some((word) =>
         (message.text ?? '').toLowerCase().includes(word.toLowerCase())
       );
-      const active = state.activeThreadId === threadId;
+      const active = state.activeThreadId === localThreadId;
       return {
-        messages: { ...state.messages, [threadId]: [...(state.messages[threadId] ?? []), message] },
+        messages: { ...state.messages, [localThreadId]: [...(state.messages[localThreadId] ?? []), message] },
         threads: state.threads.map((item) =>
-          item.id === threadId
+          item.id === localThreadId
             ? {
                 ...item,
                 lastActivity: message.createdAt,
@@ -600,7 +715,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
         (payload.text ?? '').toLowerCase().includes(word.toLowerCase())
       )
     ) {
-      void notifyRequest(payload.senderId, threadId);
+      void notifyRequest(payload.senderId, localThreadId);
     }
   },
 
@@ -635,25 +750,36 @@ export const useDmStore = create<DmState>()((set, get) => ({
       if (!isLocal) { settle('failed'); return; }
       const extension = target.kind === 'video' ? 'mp4' : 'jpg';
       const mime = target.kind === 'video' ? 'video/mp4' : 'image/jpeg';
-      void uploadMessageFile(uri, `dm-${messageId}.${extension}`, mime)
-        .then(async (uploaded) => {
-          const saved = await postThreadMedia(threadId, uploaded.key, target.kind as 'photo' | 'video', target.durationMs, target.text, target.id);
-          if (!saved) { settle('failed'); return; }
-          settle('sent');
-          set((state) => ({
-            messages: {
-              ...state.messages,
-              [threadId]: (state.messages[threadId] ?? []).map((item) =>
-                item.id === messageId ? { ...item, id: saved.id, text: saved.body ?? target.text, media: saved.media_url ?? uploaded.url, createdAt: saved.created_at } : item
-              ),
-            },
-          }));
-        })
-        .catch(() => settle('failed'));
+      void (async () => {
+        const workerId = await resolveWorkerThreadId(threadId);
+        if (!workerId) { settle('failed'); return; }
+        const uploaded = await uploadMessageFile(uri, `dm-${messageId}.${extension}`, mime);
+        const saved = await postThreadMedia(workerId, uploaded.key, target.kind as 'photo' | 'video', target.durationMs, target.text, target.id);
+        if (!saved) { settle('failed'); return; }
+        settle('sent');
+        set((state) => ({
+          messages: {
+            ...state.messages,
+            [threadId]: (state.messages[threadId] ?? []).map((item) =>
+              item.id === messageId ? { ...item, id: saved.id, text: saved.body ?? target.text, media: saved.media_url ?? uploaded.url, createdAt: saved.created_at } : item
+            ),
+          },
+        }));
+      })().catch(() => settle('failed'));
       return;
     }
     if (target.text) {
-      void postThreadMessage(threadId, target.text).then((ok) => settle(ok ? 'sent' : 'failed'));
+      if (target.kind === 'post' || target.kind === 'reel') {
+        settle('failed');
+        return;
+      }
+      const text = target.text;
+      void (async () => {
+        const workerId = await resolveWorkerThreadId(threadId);
+        if (!workerId) { settle('failed'); return; }
+        const ok = await postThreadMessage(workerId, text, undefined, target.id);
+        settle(ok ? 'sent' : 'failed');
+      })().catch(() => settle('failed'));
       return;
     }
     settle('failed');
@@ -696,7 +822,9 @@ export const useDmStore = create<DmState>()((set, get) => ({
     }),
 
   syncThreadTyping: async (threadId) => {
-    const usernames = await fetchThreadTyping(threadId);
+    const target = workerThreadId(threadId);
+    if (!target) return; // local chats have no Worker thread: fetchThreadTyping(threadId)
+    const usernames = await fetchThreadTyping(target);
     if (usernames === null) return;
     set((state) => {
       const current = state.typing[threadId] ?? [];
@@ -838,6 +966,51 @@ export const useDmStore = create<DmState>()((set, get) => ({
     }
   },
 
+  openChatWith: async (username) => {
+    const handle = me();
+    if (!username || username === handle) return null;
+    const profile = useProfileStore.getState();
+    if (!profile.users[username] || profile.blocked.includes(username)) return null;
+    const peerId = profile.users[username]?.id;
+    const existing = findDirect(get().threads, handle, username);
+    if (existing) {
+      if (existing.serverId || !existing.id.startsWith('dm-') || !isApiConfigured || !peerId) return existing.id;
+      const serverId = await openThread(peerId);
+      if (serverId) {
+        set((state) => ({
+          threads: state.threads.map((item) =>
+            item.id === existing.id ? { ...item, serverId } : item
+          ),
+        }));
+      }
+      return existing.id;
+    }
+    if (isApiConfigured && peerId) {
+      const serverId = await openThread(peerId);
+      if (serverId) {
+        const thread: DmThread = {
+          id: serverId,
+          serverId,
+          kind: 'direct',
+          members: [handle, username],
+          createdAt: nowIso(),
+          lastActivity: nowIso(),
+          unread: 0,
+          pinned: false,
+          muted: false,
+          archived: false,
+          request: isUnknownSender(username),
+          hiddenRequest: false,
+          blocked: false,
+          theme: 'default',
+        };
+        set((state) => ({ threads: [thread, ...state.threads], messages: { ...state.messages, [serverId]: [] } }));
+        return serverId;
+      }
+    }
+    return get().ensureThreadWith(username);
+  },
+
   ensureThreadWith: (username) => {
     const handle = me();
     if (!username || username === handle) return null;
@@ -935,19 +1108,49 @@ export const useDmStore = create<DmState>()((set, get) => ({
       };
     }),
 
-  acceptRequest: (threadId) =>
+  acceptRequest: (threadId) => {
+    const target = get().threads.find((item) => item.id === threadId);
     set((state) => ({
       threads: state.threads.map((item) =>
         item.id === threadId
-          ? { ...item, request: false, hiddenRequest: false, spam: false, spamReason: 'none', unread: 0 }
+          ? { ...item, request: false, requestId: undefined, hiddenRequest: false, spam: false, spamReason: 'none', unread: 0 }
           : item
       ),
-    })),
+      messages: {
+        ...state.messages,
+        [threadId]: (state.messages[threadId] ?? []).filter((row) =>
+          !(row.status === 'failed' && row.text === 'I accepted your message request.')
+        ),
+      },
+    }));
+    if (!target || !isApiConfigured) return;
+    void (async () => {
+      let requestId = target.requestId;
+      const workerId = target.serverId ?? (target.id.startsWith('dm-') ? null : target.id);
+      if (!requestId && workerId) {
+        const listed = await fetchMessageRequests();
+        requestId = listed?.requests.find((item) => item.threadId === workerId && item.status === 'pending')?.id;
+      }
+      if (requestId) await acceptMessageRequest(requestId);
+    })().catch(() => {});
+  },
 
-  declineRequest: (threadId) =>
+  declineRequest: (threadId) => {
+    const target = get().threads.find((item) => item.id === threadId);
     set((state) => ({
       threads: state.threads.filter((item) => item.id !== threadId),
-    })),
+    }));
+    if (!target || !isApiConfigured) return;
+    void (async () => {
+      let requestId = target.requestId;
+      const workerId = target.serverId ?? (target.id.startsWith('dm-') ? null : target.id);
+      if (!requestId && workerId) {
+        const listed = await fetchMessageRequests();
+        requestId = listed?.requests.find((item) => item.threadId === workerId && item.status === 'pending')?.id;
+      }
+      if (requestId) await declineMessageRequest(requestId);
+    })().catch(() => {});
+  },
 
   hideRequest: (threadId) =>
     set((state) => ({
@@ -1264,7 +1467,7 @@ function persistedFields(state: DmState): Record<string, unknown> {
   const {
     send, receive, retry, markRead, markSeenBy, setActiveThread, setTyping, syncThreadTyping, armDisappearing, purgeVanished, toggleReaction,
     deleteMessage, unsendMessage, editMessage, toggleStar, togglePinMessage, forward,
-    ensureThreadWith, createGroup, renameGroup, setGroupAvatar, addMembers, removeMember,
+    ensureThreadWith, openChatWith, createGroup, renameGroup, setGroupAvatar, addMembers, removeMember,
     leaveGroup, acceptRequest, declineRequest, hideRequest, unhideRequest, markRequestSpam, unspamRequest, togglePinThread,
     pinThread, unpinThread, muteThreadFor, unmuteThread, archiveChat, unarchiveChat, clearExpiredMutes,
     unpinAll, unarchiveAll, unmuteAll,
@@ -1302,9 +1505,20 @@ async function hydrate() {
     } catch {
       // Keep drafts from the main snapshot if the small key is unreadable.
     }
+    // Older builds added a failed "I accepted your message request." bubble.
+    // Drop that automatic note when its send failed; it was never user text.
+    const savedMessages = saved.messages && typeof saved.messages === 'object'
+      ? Object.fromEntries(Object.entries(saved.messages).map(([id, rows]) => [
+          id,
+          Array.isArray(rows)
+            ? rows.filter((row) => !(row && row.status === 'failed' && row.text === 'I accepted your message request.'))
+            : rows,
+        ]))
+      : saved.messages;
     useDmStore.setState((state) => ({
       ...state,
       ...saved,
+      messages: { ...(savedMessages ?? {}), ...state.messages },
       // Live text typed while the disk read was in flight wins over old text.
       drafts: { ...(saved.drafts ?? {}), ...dedicated, ...state.drafts },
       activeThreadId: null,

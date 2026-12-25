@@ -1946,7 +1946,9 @@ pending request for them.
 
 Table: `thread_prefs`. Three pins at most (`409 pinned_limit`). An archived chat
 leaves `GET /api/threads`; `GET /api/threads` now also carries `pinned`, `muted`,
-`theme_id`, `wallpaper_id` and `quick_emoji`.
+`theme_id`, `wallpaper_id`, `quick_emoji` and the latest message request as
+`request: { id, status, from_id }` (or `null`), so both sides see when a request
+is pending or accepted.
 
 ## Polls in chat
 

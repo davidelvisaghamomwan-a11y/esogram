@@ -30,6 +30,8 @@ export type ThreadRow = {
   last_sender?: string | null;
   last_message_at: string | null;
   unread_count?: number;
+  /** Latest message request state for this thread, when one exists. */
+  request?: { id: string; status: string; from_id?: string | null } | null;
   peer: { username?: string | null; avatar_url?: string | null } | null;
 };
 
@@ -100,11 +102,23 @@ export async function fetchThreadTyping(threadId: string): Promise<string[] | nu
 }
 
 /** Persists text-only messages in D1. */
-export async function postThreadMessage(threadId: string, body: string, shared?: { id: string; kind: 'post' | 'reel'; messageId: string }): Promise<boolean> {
+export async function postThreadMessage(
+  threadId: string,
+  body: string,
+  shared?: { id: string; kind: 'post' | 'reel'; messageId: string },
+  clientMessageId?: string
+): Promise<boolean> {
   try {
     await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ body, ...(shared ? { shared_post: { id: shared.id, kind: shared.kind }, client_message_id: shared.messageId } : {}) }),
+      body: JSON.stringify({
+        body,
+        ...(shared
+          ? { shared_post: { id: shared.id, kind: shared.kind }, client_message_id: shared.messageId }
+          : clientMessageId
+            ? { client_message_id: clientMessageId }
+            : {}),
+      }),
     });
     return true;
   } catch {

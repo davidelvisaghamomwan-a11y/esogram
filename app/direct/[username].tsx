@@ -29,8 +29,7 @@ export default function DirectUserScreen() {
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const blocked = useProfileStore((state) => state.blocked);
-  const ensureThreadWith = useDmStore((state) => state.ensureThreadWith);
-  const threads = useDmStore((state) => state.threads);
+  const openChatWith = useDmStore((state) => state.openChatWith);
   const [threadId, setThreadId] = useState<string | null>(null);
 
   // The resolver runs in an effect: creating a thread writes to the store, and
@@ -41,19 +40,18 @@ export default function DirectUserScreen() {
       return;
     }
     // Load the Worker threads first, so a chat that already exists is reused
-    // instead of a second, device-only copy.
+    // and the new chat gets its real Worker thread id.
     let alive = true;
-    void useDmStore.getState().syncThreads().then(() => {
-      if (alive) setThreadId(ensureThreadWith(username));
-    });
+    void useDmStore.getState().syncThreads()
+      .then(() => openChatWith(username))
+      .then((id) => { if (alive) setThreadId(id); })
+      .catch(() => { if (alive) setThreadId(null); });
     return () => {
       alive = false;
     };
-  }, [blocked, ensureThreadWith, me, username, users]);
+  }, [blocked, me, openChatWith, username, users]);
 
   if (threadId) {
-    // A request opens its preview, where Accept is the next step.
-    const request = threads.find((thread) => thread.id === threadId)?.request;
     const query = params.noteReply
       ? `?noteReply=${encodeURIComponent(params.noteReply)}&noteId=${encodeURIComponent(params.noteId ?? '')}&noteUser=${encodeURIComponent(username)}`
       : params.callReply
@@ -61,9 +59,7 @@ export default function DirectUserScreen() {
         : '';
     return (
       <Redirect
-        href={
-          ((request ? `/direct/requests/${threadId}` : `/direct/t/${threadId}`) + query) as Href
-        }
+        href={(('/direct/t/' + threadId + query) as Href)}
       />
     );
   }

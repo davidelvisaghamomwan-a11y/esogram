@@ -177,8 +177,8 @@ export function MessageBubble({
   const textColor = neutral ? otherText : ownText;
   // Bubble: 75% on a phone, 70% on a large phone or tablet.
   const maxWidth = Math.round(Math.min(width * (width > 430 ? 0.7 : 0.75), 520));
-  const radius = 20;
-  const tailRadius = 4;
+  const radius = 22;
+  const tailRadius = 6;
 
   const timeLabel = clockTime(message.createdAt);
 
@@ -474,7 +474,6 @@ export function MessageBubble({
                   {message.editedAt ? 'Edited · ' : ''}
                   {timeLabel}
                   {mine && message.status === 'sending' ? ' · Sending' : ''}
-                  {mine && message.status !== 'sending' && !seenBy ? ' · Sent' : ''}
                 </Text>
               )
             ) : null}

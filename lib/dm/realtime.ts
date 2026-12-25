@@ -49,26 +49,32 @@ export function startDmRealtime(): () => void {
     auth: { userId: useProfileStore.getState().me },
   });
 
+  // Worker events carry the Worker thread id. A chat first created on this
+  // device may still use its local route id, so map it before updating state.
+  const localThreadId = (threadId: string) =>
+    useDmStore.getState().threads.find((item) => item.id === threadId || item.serverId === threadId)?.id ?? threadId;
+
   const handleMessage = (payload: RemoteMessage) => {
     const store = useDmStore.getState();
     if (!payload?.threadId || !payload.senderId) return;
-    store.receive(payload.threadId, payload);
-    store.setTyping(payload.threadId, payload.senderId, false);
-    if (store.activeThreadId !== payload.threadId) {
-      const thread = store.threads.find((item) => item.id === payload.threadId);
+    const threadId = localThreadId(payload.threadId);
+    store.receive(threadId, payload);
+    store.setTyping(threadId, payload.senderId, false);
+    if (store.activeThreadId !== threadId) {
+      const thread = store.threads.find((item) => item.id === threadId);
       const name = thread?.nickname || thread?.title || payload.senderId;
-      void notifyDm(name, payload.text || 'Sent you a message', payload.threadId);
+      void notifyDm(name, payload.text || 'Sent you a message', threadId);
     }
   };
 
   const handleRead = (payload: { threadId: string; username: string }) => {
     if (!payload?.threadId) return;
-    useDmStore.getState().markSeenBy(payload.threadId, payload.username);
+    useDmStore.getState().markSeenBy(localThreadId(payload.threadId), payload.username);
   };
 
   const handleTyping = (payload: { threadId: string; username: string; typing: boolean }) => {
     if (!payload?.threadId || !payload.username) return;
-    useDmStore.getState().setTyping(payload.threadId, payload.username, Boolean(payload.typing));
+    useDmStore.getState().setTyping(localThreadId(payload.threadId), payload.username, Boolean(payload.typing));
   };
 
   const handlePresence = (payload: { username: string; online: boolean }) => {
@@ -137,5 +143,10 @@ export function emitDmEvent(event: string, payload: Record<string, unknown>) {
 
 /** Tells the server the user is typing, so the other phone can show it. */
 export function emitTyping(threadId: string, typing: boolean) {
-  emitDmEvent('dm:typing', { threadId, username: useProfileStore.getState().me, typing });
+  const thread = useDmStore.getState().threads.find((item) => item.id === threadId);
+  emitDmEvent('dm:typing', {
+    threadId: thread?.serverId ?? threadId,
+    username: useProfileStore.getState().me,
+    typing,
+  });
 }
