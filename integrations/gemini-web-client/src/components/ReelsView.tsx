@@ -1,0 +1,355 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Bookmark,
+  Heart,
+  MessageCircle,
+  Music2,
+  Play,
+  Send,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { Avatar } from './Avatar';
+import { CaptionText } from './CaptionText';
+import { AiBadge, VerifiedBadge } from './VerifiedBadge';
+import { fetchReels, formatCount, isTruthyFlag, resolveMediaUrl } from '../lib/api';
+import type { EsogramPost, EsogramReel } from '../lib/types';
+
+function reelToPost(reel: EsogramReel): EsogramPost {
+  return {
+    id: reel.id,
+    user_id: reel.user_id,
+    username: reel.username,
+    avatar_url: reel.avatar_url,
+    is_verified: reel.is_verified,
+    ai_generated: reel.ai_generated,
+    image_url: reel.video_url || reel.low_url,
+    poster_url: reel.poster_url,
+    media_type: 'video',
+    caption: reel.caption || reel.title,
+    created_at: reel.created_at,
+    like_count: reel.likes,
+    view_count: reel.views,
+    comments: reel.comments,
+    liked_by_me: reel.liked_by_me,
+    saved_by_me: reel.saved_by_me,
+    audio: reel.audio_name
+      ? { id: reel.audio_id, name: reel.audio_name, artist: reel.audio_artist }
+      : null,
+  };
+}
+
+type ReelSlideProps = {
+  reel: EsogramReel;
+  muted: boolean;
+  onToggleMute: () => void;
+  onOpenUser: (username: string) => void;
+  onHashtagClick: (tag: string) => void;
+  onOpenAudio?: (audioId: string, name?: string | null, artist?: string | null) => void;
+  onOpenComments: (reel: EsogramReel) => void;
+  onAuthAction: (actionLabel: string) => void;
+  onShare: (reel: EsogramReel) => void;
+};
+
+function ReelSlide({
+  reel,
+  muted,
+  onToggleMute,
+  onOpenUser,
+  onHashtagClick,
+  onOpenAudio,
+  onOpenComments,
+  onAuthAction,
+  onShare,
+}: ReelSlideProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+
+  const videoSrc = resolveMediaUrl(reel.video_url || reel.low_url);
+  const posterSrc = resolveMediaUrl(reel.poster_url);
+  const musicText = [reel.audio_name, reel.audio_artist].filter(Boolean).join(' · ');
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        const v = videoRef.current;
+        if (!v) return;
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+          v.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+        } else {
+          v.pause();
+          setPlaying(false);
+        }
+      },
+      { threshold: [0.3, 0.6] }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.muted = muted;
+  }, [muted]);
+
+  const togglePlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      v.play().then(() => setPlaying(true)).catch(() => {});
+    } else {
+      v.pause();
+      setPlaying(false);
+    }
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className="snap-center snap-always h-full w-full flex items-center justify-center py-0 sm:py-3"
+    >
+      <div className="relative h-full w-full sm:w-auto sm:aspect-[9/16] sm:max-w-[420px] sm:rounded-xl overflow-hidden bg-black shadow-2xl">
+        <video
+          ref={videoRef}
+          src={videoSrc}
+          poster={posterSrc || undefined}
+          playsInline
+          loop
+          muted={muted}
+          preload="metadata"
+          onClick={togglePlay}
+          className="w-full h-full object-cover cursor-pointer"
+        />
+
+        {!playing && (
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label="Play reel"
+            className="absolute inset-0 m-auto w-16 h-16 rounded-full bg-black/50 text-white flex items-center justify-center cursor-pointer"
+          >
+            <Play size={28} className="fill-white ml-1" />
+          </button>
+        )}
+
+        {/* Top mute control */}
+        <button
+          type="button"
+          onClick={onToggleMute}
+          aria-label={muted ? 'Unmute reels' : 'Mute reels'}
+          className="absolute top-4 right-4 z-20 p-2 rounded-full bg-black/55 text-white hover:bg-black/75 cursor-pointer"
+        >
+          {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+        </button>
+
+        {/* Bottom gradient + creator info */}
+        <div className="absolute bottom-0 inset-x-0 z-10 p-4 pr-16 bg-gradient-to-t from-black/85 via-black/40 to-transparent text-white space-y-2">
+          <button
+            type="button"
+            onClick={() => onOpenUser(reel.username)}
+            className="flex items-center gap-2.5 text-left cursor-pointer"
+          >
+            <Avatar src={reel.avatar_url} username={reel.username} size={34} />
+            <span className="font-semibold text-sm flex items-center gap-1">
+              {reel.username}
+              {isTruthyFlag(reel.is_verified) ? <VerifiedBadge size={13} /> : null}
+            </span>
+            {isTruthyFlag(reel.ai_generated) ? <AiBadge /> : null}
+          </button>
+
+          {(reel.caption || reel.title) && (
+            <p className="text-[13px] leading-snug text-white/95 line-clamp-3">
+              <CaptionText
+                text={reel.caption || reel.title}
+                onUserClick={onOpenUser}
+                onHashtagClick={onHashtagClick}
+              />
+            </p>
+          )}
+
+          {musicText &&
+            (reel.audio_id && onOpenAudio ? (
+              <button
+                type="button"
+                onClick={() => onOpenAudio(reel.audio_id!, reel.audio_name, reel.audio_artist)}
+                className="inline-flex items-center gap-1.5 text-xs text-white/90 bg-white/15 hover:bg-white/25 backdrop-blur-sm px-2.5 py-1 rounded-full max-w-full truncate cursor-pointer"
+              >
+                <Music2 size={12} className="shrink-0" />
+                <span className="truncate">{musicText}</span>
+              </button>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 text-xs text-white/85 bg-white/15 backdrop-blur-sm px-2.5 py-1 rounded-full max-w-full truncate">
+                <Music2 size={12} className="shrink-0" />
+                <span className="truncate">{musicText}</span>
+              </div>
+            ))}
+        </div>
+
+        {/* Right action rail */}
+        <div className="absolute right-3 bottom-16 sm:bottom-6 z-20 flex flex-col items-center gap-4 text-white">
+          <button
+            type="button"
+            onClick={() => onAuthAction('like reels')}
+            className="flex flex-col items-center gap-1 cursor-pointer hover:opacity-80"
+          >
+            <Heart
+              size={26}
+              className={isTruthyFlag(reel.liked_by_me) ? 'fill-[#FF3040] text-[#FF3040]' : ''}
+            />
+            <span className="text-[11px] font-medium tabular-nums">{formatCount(reel.likes)}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenComments(reel)}
+            className="flex flex-col items-center gap-1 cursor-pointer hover:opacity-80"
+          >
+            <MessageCircle size={25} />
+            <span className="text-[11px] font-medium tabular-nums">
+              {formatCount(reel.comments)}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onAuthAction('save reels')}
+            className="flex flex-col items-center gap-1 cursor-pointer hover:opacity-80"
+          >
+            <Bookmark
+              size={24}
+              className={isTruthyFlag(reel.saved_by_me) ? 'fill-white' : ''}
+            />
+            <span className="text-[11px] font-medium tabular-nums">{formatCount(reel.saves)}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onShare(reel)}
+            className="flex flex-col items-center gap-1 cursor-pointer hover:opacity-80"
+          >
+            <Send size={22} />
+            <span className="text-[11px] font-medium tabular-nums">
+              {Number(reel.views ?? 0) > 0 ? formatCount(reel.views) : 'Share'}
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type ReelsViewProps = {
+  onOpenUser: (username: string) => void;
+  onHashtagClick: (tag: string) => void;
+  onOpenAudio?: (audioId: string, name?: string | null, artist?: string | null) => void;
+  onOpenReelDetail: (post: EsogramPost) => void;
+  onAuthAction: (actionLabel: string) => void;
+  onShare: (post: EsogramPost, isReel?: boolean) => void;
+};
+
+export function ReelsView({
+  onOpenUser,
+  onHashtagClick,
+  onOpenAudio,
+  onOpenReelDetail,
+  onAuthAction,
+  onShare,
+}: ReelsViewProps) {
+  const [reels, setReels] = useState<EsogramReel[]>([]);
+  const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    fetchReels(1, 8, controller.signal)
+      .then((res) => {
+        setReels(res.reels);
+        setNextCursor(res.nextCursor);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : 'Failed to load Reels');
+        setLoading(false);
+      });
+    return () => controller.abort();
+  }, []);
+
+  const loadMore = useCallback(() => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    fetchReels(nextCursor, 8)
+      .then((res) => {
+        setReels((prev) => {
+          const seen = new Set(prev.map((r) => r.id));
+          return [...prev, ...res.reels.filter((r) => !seen.has(r.id))];
+        });
+        setNextCursor(res.nextCursor);
+        setLoadingMore(false);
+      })
+      .catch(() => setLoadingMore(false));
+  }, [nextCursor, loadingMore]);
+
+  const handleScroll = () => {
+    const el = scrollerRef.current;
+    if (!el || !nextCursor || loadingMore) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight * 1.5) {
+      loadMore();
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="h-[calc(100dvh-56px)] md:h-[100dvh] flex items-center justify-center bg-[var(--bg)]">
+        <div className="w-full max-w-[380px] h-[82vh] rounded-xl skeleton-shimmer" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="h-[calc(100dvh-56px)] md:h-[100dvh] flex items-center justify-center text-sm text-[var(--text-muted)] px-6 text-center">
+        {error}
+      </div>
+    );
+  }
+
+  if (reels.length === 0) {
+    return (
+      <div className="h-[calc(100dvh-56px)] md:h-[100dvh] flex items-center justify-center text-sm text-[var(--text-muted)]">
+        No reels available yet.
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={scrollerRef}
+      onScroll={handleScroll}
+      className="h-[calc(100dvh-56px)] md:h-[100dvh] overflow-y-scroll snap-y snap-mandatory no-scrollbar bg-black sm:bg-[var(--bg)]"
+    >
+      {reels.map((reel) => (
+        <ReelSlide
+          key={reel.id}
+          reel={reel}
+          muted={muted}
+          onToggleMute={() => setMuted((m) => !m)}
+          onOpenUser={onOpenUser}
+          onHashtagClick={onHashtagClick}
+          onOpenAudio={onOpenAudio}
+          onOpenComments={(r) => onOpenReelDetail(reelToPost(r))}
+          onAuthAction={onAuthAction}
+          onShare={(r) => onShare(reelToPost(r), true)}
+        />
+      ))}
+    </div>
+  );
+}

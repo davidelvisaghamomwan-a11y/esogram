@@ -1,0 +1,118 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #ffffff;
+  --surface: #fafafa;
+  --elevated: #ffffff;
+  --surface-alt: #f2f2f2;
+  --border: #dbdbdb;
+  --border-strong: #b8b8b8;
+  --text: #121212;
+  --text-muted: #737373;
+  --accent: #0095f6;
+  --accent-hover: #1877f2;
+  --accent-soft: #e8f4fe;
+  --danger: #ed4956;
+  --heart: #ff3040;
+  --skeleton: #efefef;
+  --search-bg: #efefef;
+  --grad-pink: #e1306c;
+  --grad-orange: #f77737;
+  --grad-purple: #833ab4;
+}
+
+.dark {
+  --bg: #000000;
+  --surface: #121212;
+  --elevated: #1e1e1e;
+  --surface-alt: #1a1a1a;
+  --border: #262626;
+  --border-strong: #3a3a3a;
+  --text: #f5f5f5;
+  --text-muted: #a8a8a8;
+  --accent: #0095f6;
+  --accent-hover: #4da3ff;
+  --accent-soft: #12293f;
+  --danger: #ff453a;
+  --heart: #ff3040;
+  --skeleton: #1e1e1e;
+  --search-bg: #262626;
+  --grad-pink: #e1306c;
+  --grad-orange: #f77737;
+  --grad-purple: #833ab4;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: 'DM Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-brand {
+  font-family: 'Poppins', 'DM Sans', system-ui, sans-serif;
+}
+
+.esogram-gradient-ring {
+  background: linear-gradient(
+    45deg,
+    #feda75 0%,
+    var(--grad-orange) 24%,
+    var(--grad-pink) 58%,
+    var(--grad-purple) 100%
+  );
+}
+
+.esogram-gradient-bg {
+  background: linear-gradient(135deg, var(--grad-purple) 0%, var(--grad-pink) 52%, var(--grad-orange) 100%);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes story-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.animate-story-progress {
+  transform-origin: left center;
+  animation-name: story-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, var(--skeleton) 25%, var(--surface-alt) 50%, var(--skeleton) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-story-progress,
+  .skeleton-shimmer {
+    animation-duration: 1ms !important;
+  }
+}
