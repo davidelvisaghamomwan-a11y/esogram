@@ -412,12 +412,7 @@ def _gallery_dl_result_records(result):
     return records, queued
 
 
-def gallery_dl_records(username, limit):
-    if not USERNAME_RE.fullmatch(username):
-        raise ProviderError("invalid_request", "Invalid Instagram username.", 400)
-    base = f"https://www.instagram.com/{username}"
-    # Explicit posts/reels URLs avoid gallery-dl 1.32 only queuing the bare
-    # profile URL under --dump-json. --post-range keeps large profiles bounded.
+def _gallery_dl_profile_command(username, limit, tab):
     command, cookie_file = _gallery_dl_base_command()
     command += ["--dump-json", "--post-range", f"1-{limit}"]
     config = os.environ.get("GALLERY_DL_CONFIG", "").strip()
@@ -426,9 +421,24 @@ def gallery_dl_records(username, limit):
             "-o", "extractor.instagram.include=posts,reels",
             "-o", "extractor.instagram.videos=true",
         ]
-    command += [f"{base}/posts/", f"{base}/reels/"]
-    result = _run_gallery_dl(command, int(os.environ.get("GALLERY_DL_TIMEOUT_SECONDS", "150")), cookie_file)
+    command += [f"https://www.instagram.com/{username}/{tab}/"]
+    return command, cookie_file
+
+
+def gallery_dl_records(username, limit):
+    if not USERNAME_RE.fullmatch(username):
+        raise ProviderError("invalid_request", "Invalid Instagram username.", 400)
+    # Explicit tab URLs avoid gallery-dl 1.32 only queuing the bare profile URL
+    # under --dump-json. The posts grid already includes Reels, so query the
+    # reels tab only when posts returned nothing (Reels-only profiles).
+    timeout = int(os.environ.get("GALLERY_DL_TIMEOUT_SECONDS", "150"))
+    command, cookie_file = _gallery_dl_profile_command(username, limit, "posts")
+    result = _run_gallery_dl(command, timeout, cookie_file)
     records, _queued = _gallery_dl_result_records(result)
+    if not records:
+        command, cookie_file = _gallery_dl_profile_command(username, limit, "reels")
+        result = _run_gallery_dl(command, timeout, cookie_file)
+        records, _queued = _gallery_dl_result_records(result)
     if records:
         _GALLERY_PROFILE_HINT_CACHE[username.lower()] = records[:20]
     return records

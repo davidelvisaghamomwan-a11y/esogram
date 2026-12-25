@@ -303,7 +303,24 @@ class NormalizeGalleryDlTests(unittest.TestCase):
         self.assertIn("extractor.instagram.videos=true", command)
         self.assertTrue(any("sleep-request=" in item for item in command))
         self.assertTrue(any(item.endswith("/nasa/posts/") for item in command))
-        self.assertTrue(any(item.endswith("/nasa/reels/") for item in command))
+        self.assertFalse(any(item.endswith("/nasa/reels/") for item in command))
+
+    @patch("app.subprocess.run")
+    def test_reels_tab_runs_only_when_posts_are_empty(self, run):
+        empty = subprocess.CompletedProcess([], 0, stdout="[]", stderr="")
+        reels = subprocess.CompletedProcess([], 0, stdout=json.dumps([
+            [3, "https://scontent.cdninstagram.com/r.mp4", {
+                "post_shortcode": "REELONLY", "post_url": "https://www.instagram.com/reel/REELONLY/",
+                "video_url": "https://scontent.cdninstagram.com/r.mp4",
+            }],
+        ]), stderr="")
+        run.side_effect = [empty, reels]
+        with patch.dict("os.environ", {}, clear=True):
+            records = gallery_dl_records("nasa", 3)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(run.call_count, 2)
+        self.assertTrue(any(item.endswith("/nasa/posts/") for item in run.call_args_list[0][0][0]))
+        self.assertTrue(any(item.endswith("/nasa/reels/") for item in run.call_args_list[1][0][0]))
 
 
 class _FakeCookies:
