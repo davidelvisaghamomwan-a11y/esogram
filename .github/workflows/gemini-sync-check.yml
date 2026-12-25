@@ -1,0 +1,24 @@
+name: Esogram sync preflight
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test sync safeguards
+        run: node --test scripts/gemini-sync-preflight.test.mjs
+      - name: Check canonical branch and environment files
+        run: node scripts/gemini-sync-preflight.mjs --ci
