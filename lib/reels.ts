@@ -262,7 +262,8 @@ export function parseAudioName(
 /** A missing poster must not make the image loader download the video. */
 function reelPoster(poster: MediaSource, video?: number | string): MediaSource {
   const posterUri = typeof poster === 'object' ? poster.uri : poster;
-  return video != null && posterUri === video ? '' : poster;
+  const isVideoUrl = typeof posterUri === 'string' && /\\.(mp4|mov|webm|m3u8)(?:[?#]|$)/i.test(posterUri);
+  return isVideoUrl || (video != null && posterUri === video) ? '' : poster;
 }
 
 export function mapProfileReel(
