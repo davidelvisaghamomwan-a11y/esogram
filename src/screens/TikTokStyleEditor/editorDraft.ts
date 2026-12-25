@@ -14,7 +14,7 @@ import type { PostPrivacySettings } from '@/lib/postPrivacy';
 
 import type { PostDetails } from './postDraftState';
 
-type PhotoRatio = 'original' | 'freeform' | '1:1' | '3:4' | '4:5' | '9:16';
+type PhotoRatio = 'original' | 'freeform' | '1:1' | '3:4' | '4:5' | '9:16' | '4:3' | '16:9';
 export type DraftAutoMusic = {
   evaluated: boolean;
   userHasSelectedAudio: boolean;
