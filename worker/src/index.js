@@ -421,6 +421,24 @@ async function initializeSchema(env) {
       await run(env, "INSERT OR REPLACE INTO notification_migration_markers (name, completed_at) VALUES ('notification_whitelist_v1', ?)", now());
     } catch { /* Retry the cleanup on the next isolate if D1 is briefly busy. */ }
   }
+  // The old classifier marked fully clothed photos sensitive when the pose
+  // score (very_suggestive) was high. That score no longer decides sensitivity,
+  // so clear only those unreviewed post flags once. Explicit-content flags stay.
+  const suggestiveMigration = await one(
+    env,
+    "SELECT 1 AS done FROM notification_migration_markers WHERE name = 'sensitive_suggestive_cleanup_v1'"
+  ).catch(() => null);
+  if (!suggestiveMigration?.done) {
+    try {
+      await run(env, `UPDATE posts SET moderation_status='approved'
+        WHERE moderation_status='sensitive' AND EXISTS (
+          SELECT 1 FROM ai_moderation_items i
+          WHERE i.content_type='post' AND i.content_id=posts.id
+            AND i.status='review' AND i.category='very_suggestive'
+        )`);
+      await run(env, "INSERT OR REPLACE INTO notification_migration_markers (name, completed_at) VALUES ('sensitive_suggestive_cleanup_v1', ?)", now());
+    } catch { /* Retry the cleanup on the next isolate if D1 is briefly busy. */ }
+  }
   await addColumn('ALTER TABLE push_tokens ADD COLUMN session_id TEXT');
   await run(env, 'CREATE INDEX IF NOT EXISTS idx_push_tokens_token ON push_tokens (token)');
   await run(env, 'CREATE INDEX IF NOT EXISTS idx_push_tokens_session ON push_tokens (session_id)');

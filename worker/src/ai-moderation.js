@@ -33,10 +33,12 @@ function decide(nudityObjects) {
   const erotica = max('erotica');
   const verySuggestive = max('very_suggestive');
   const suggestive = max('suggestive');
-  const score = Math.max(sexualActivity, sexualDisplay, erotica, verySuggestive, suggestive);
+  // Suggestive and very_suggestive describe clothing and pose. Normal fashion
+  // photos often score high there, so only explicit nudity or sexual signals
+  // can mark a photo sensitive or blocked.
+  const score = Math.max(sexualActivity, sexualDisplay, erotica);
 
-  const categoryScores = [['sexual_activity', sexualActivity], ['sexual_display', sexualDisplay], ['erotica', erotica], ['very_suggestive', verySuggestive], ['suggestive', suggestive]].sort((a, b) => b[1] - a[1]);
-  const category = categoryScores[0][1] >= 0.01 ? categoryScores[0][0] : 'none';
+  const categoryScores = [['sexual_activity', sexualActivity], ['sexual_display', sexualDisplay], ['erotica', erotica]].sort((a, b) => b[1] - a[1]);
 
   // Explicit sexual activity/display is blocked at high confidence. Borderline
   // or contextual cases are held for a human moderator instead of auto-banned.
@@ -46,11 +48,11 @@ function decide(nudityObjects) {
   } else if (
     sexualActivity >= 0.45 ||
     sexualDisplay >= 0.50 ||
-    erotica >= 0.65 ||
-    verySuggestive >= 0.82
+    erotica >= 0.65
   ) {
     decision = 'review';
   }
+  const category = decision === 'approved' ? 'none' : categoryScores[0][1] >= 0.01 ? categoryScores[0][0] : 'none';
   return {
     decision,
     category,
