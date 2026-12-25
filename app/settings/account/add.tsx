@@ -45,7 +45,7 @@ export default function AddAccountScreen() {
           title="Log in to an existing account"
           subtitle="Use the email or username and the password."
           icon="log-in-outline"
-          onPress={() => go('/login')}
+          onPress={() => go('/login?add=1')}
         />
         <SettingsRow
           title="Create a new account"

@@ -21,6 +21,7 @@ import { LanguageMenu } from '@/components/LanguageMenu';
 import { EsogramLogo } from '@/components/EsogramLogo';
 import {
   ApiError,
+  type UserProfile,
   createProfileForSignedInAccount,
   isApiConfigured,
   isEmailVerified,
@@ -51,6 +52,7 @@ import { isAccountDisabledError } from '@/lib/disabledApi';
 import { suspendedInfoFromError } from '@/lib/suspendedApi';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import { restoreDeletedAccountSession } from '@/lib/deletedActions';
+import { useAccountStore } from '@/store/accountStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { confirm } from '@/utils/confirm';
@@ -74,9 +76,11 @@ export default function App() {
     username?: string;
     reactivate?: string;
     cancelDeletion?: string;
+    add?: string;
   }>();
   const reactivateMode = params.reactivate === '1';
   const cancelDeletionMode = params.cancelDeletion === '1';
+  const addMode = params.add === '1';
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -142,6 +146,12 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const restoreSession = async () => {
+      // Add account keeps the current session and shows the login form so a
+      // second account can sign in on this device.
+      if (addMode) {
+        if (active) setCheckingSession(false);
+        return;
+      }
       if (!isApiConfigured || !isFirebaseConfigured) {
         if (active) setCheckingSession(false);
         return;
@@ -202,7 +212,7 @@ export default function App() {
     };
     // openDisabledPage only calls stable store methods and router.replace.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router, reactivateMode, cancelDeletionMode]);
+  }, [router, reactivateMode, cancelDeletionMode, addMode]);
 
   const onGoogleLoginPress = async () => {
     if (busy || googleBusy || facebookBusy) return;
@@ -383,6 +393,21 @@ export default function App() {
     router.replace('/feed');
   };
 
+  /** Keeps the signed-in profile in the device account list for Add account. */
+  const rememberAccount = async (profile: UserProfile): Promise<boolean> => {
+    const store = useAccountStore.getState();
+    const existing = store.accounts.find(
+      (account) => account.username.toLowerCase() === profile.username.toLowerCase()
+    );
+    if (existing) return store.switchAccount(existing.id);
+    return store.addAccount({
+      username: profile.username,
+      name: profile.displayName || profile.username,
+      avatar: typeof profile.avatar === 'string' ? profile.avatar : '',
+      email: profile.email ?? '',
+    });
+  };
+
   const onLoginPress = async () => {
     if (busy) return;
     setError('');
@@ -427,10 +452,18 @@ export default function App() {
 
     setBusy(true);
     try {
-      await signIn(identifier.trim(), password);
+      const profile = await signIn(identifier.trim(), password);
       if (reactivateMode || cancelDeletionMode) {
         await finishDeletionLogin();
         return;
+      }
+      if (addMode) {
+        const added = await rememberAccount(profile);
+        if (!added) {
+          await signOut().catch(() => {});
+          setError('This device cannot add another account. Remove one in Switch account first.');
+          return;
+        }
       }
       router.replace('/home');
     } catch (err) {
@@ -486,6 +519,14 @@ export default function App() {
       if (!profile) {
         setError('Signed in, but this account has no profile yet.');
         return;
+      }
+      if (addMode) {
+        const added = await rememberAccount(profile);
+        if (!added) {
+          await signOut().catch(() => {});
+          setError('This device cannot add another account. Remove one in Switch account first.');
+          return;
+        }
       }
       router.replace('/home');
     } catch (err) {
