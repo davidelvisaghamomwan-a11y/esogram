@@ -17,15 +17,28 @@ export function useEmailVerificationHandler(): void {
     const handleUrl = async (url: string | null) => {
       if (!url || !active) return;
 
-      let parsed: URL;
-      try {
-        parsed = new URL(url);
-      } catch {
-        return;
+      // Firebase Hosting links can wrap the original action URL in a
+      // `link` or `deep_link_id` query parameter. Unwrap those safely.
+      const pending = [url];
+      const visited = new Set<string>();
+      let mode: string | null = null;
+      let code: string | null = null;
+      while (pending.length && visited.size < 6 && !code) {
+        const candidate = pending.shift()!;
+        if (visited.has(candidate)) continue;
+        visited.add(candidate);
+        try {
+          const parsed = new URL(candidate);
+          mode = parsed.searchParams.get('mode') ?? mode;
+          code = parsed.searchParams.get('oobCode') ?? code;
+          for (const key of ['link', 'deep_link_id', 'continueUrl']) {
+            const nested = parsed.searchParams.get(key);
+            if (nested && !visited.has(nested)) pending.push(nested);
+          }
+        } catch {
+          // A malformed wrapper is ignored; another nested candidate may work.
+        }
       }
-
-      const mode = parsed.searchParams.get('mode');
-      const code = parsed.searchParams.get('oobCode');
       if (mode !== 'verifyEmail' || !code || handledCodes.current.has(code)) return;
 
       handledCodes.current.add(code);
