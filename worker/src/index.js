@@ -8103,6 +8103,23 @@ async function createSubscriptionPortalRoute(request, env) {
 }
 async function subscriptionStatusRoute(request, env) {
   const user = await requireUser(request, env);
+  // Staff accounts are different from normal users: they hold an active
+  // premium membership automatically, so they do not need Stripe checkout.
+  if (await isStaffAccount(env, user.email)) {
+    return json({ subscription: {
+      plan: 'staff',
+      status: 'active',
+      current_period_start: user.created_at ?? null,
+      current_period_end: null,
+      cancel_at_period_end: 0,
+      canceled_at: null,
+      trial_end: null,
+      risk_status: 'clear',
+      updated_at: now(),
+      has_billing_customer: false,
+      staff: true,
+    } });
+  }
   return getSubscriptionStatus(request, env, user);
 }
 

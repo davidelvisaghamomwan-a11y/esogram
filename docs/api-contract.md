@@ -383,7 +383,7 @@ until Stripe Connect onboarding and payout configuration are completed.
 | --- | --- | --- |
 | POST | `/api/billing/subscription-checkout` | Authenticated body `{ plan: 'monthly' | 'yearly' }`; creates a Stripe Checkout subscription session using Worker recurring Price IDs. |
 | POST | `/api/billing/portal` | Authenticated; opens Stripe Customer Portal for payment method updates, cancellation and invoices. |
-| GET | `/api/billing/subscription` | Authenticated current subscription state from D1. |
+| GET | `/api/billing/subscription` | Authenticated current subscription state from D1. Staff accounts (the administrator and platform moderators) always return an active `staff` subscription automatically, with no Stripe checkout or billing customer needed. |
 | POST | `/api/billing/stripe-webhook` | Signature-verified Stripe lifecycle endpoint with event idempotency. |
 
 Worker configuration: `STRIPE_PREMIUM_MONTHLY_PRICE_ID`, `STRIPE_PREMIUM_YEARLY_PRICE_ID`, `STRIPE_SECRET_KEY` (test key for the current integration), and `STRIPE_WEBHOOK_SECRET`. Configure recurring Price IDs in Stripe before enabling checkout. Webhook events include subscription created/updated/deleted, invoice paid/payment failed, charge disputes/refunds and early fraud warnings. Subscription entitlement is never granted by the return page; verified webhook state is authoritative.

@@ -54,8 +54,10 @@ export default function SubscriptionScreen() {
           <Text style={[s.section,{color:theme.text}]}>Current subscription</Text>
           <Text style={[s.status,{color:active?theme.accent:theme.textMuted}]}>{subscription?.status?.replace(/_/g,' ').toUpperCase()??'NO ACTIVE SUBSCRIPTION'}</Text>
           {subscription ? <>
-            <Text style={[s.detail,{color:theme.textMuted}]}>Plan: {subscription.plan}</Text>
-            <Text style={[s.detail,{color:theme.textMuted}]}>Current period ends: {prettyDate(subscription.current_period_end)}</Text>
+            {subscription.staff ? <Text style={[s.detail,{color:theme.textMuted}]}>Staff membership is active automatically.</Text> : <>
+              <Text style={[s.detail,{color:theme.textMuted}]}>Plan: {subscription.plan}</Text>
+              <Text style={[s.detail,{color:theme.textMuted}]}>Current period ends: {prettyDate(subscription.current_period_end)}</Text>
+            </>}
             {subscription.cancel_at_period_end ? <Text style={[s.detail,{color:theme.danger}]}>Cancellation is scheduled for the end of this period.</Text>:null}
             {subscription.risk_status==='review' ? <Text style={[s.detail,{color:theme.danger}]}>A payment risk event needs billing review.</Text>:null}
           </>:<Text style={[s.detail,{color:theme.textMuted}]}>You have not subscribed yet.</Text>}
