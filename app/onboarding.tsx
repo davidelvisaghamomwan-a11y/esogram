@@ -30,7 +30,7 @@ import {
   saveOnboardingPreferences,
   type OnboardingCreator,
 } from '@/lib/rankingApi';
-import { useFollowStore } from '@/store/followStore';
+import { followRemote } from '@/lib/followApi';
 
 type Step = 'interests' | 'people';
 
@@ -38,12 +38,13 @@ export default function OnboardingScreen() {
   const theme = useTheme();
   const { gutter, width } = useLayout();
   const { language } = useLanguage();
-  const followUser = useFollowStore((state) => state.followUser);
 
   const [step, setStep] = useState<Step>('interests');
   const [selected, setSelected] = useState<string[]>([]);
   const [creators, setCreators] = useState<OnboardingCreator[]>([]);
   const [followed, setFollowed] = useState<Record<string, boolean>>({});
+  const [requested, setRequested] = useState<Record<string, boolean>>({});
+  const [following, setFollowing] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -107,10 +108,27 @@ export default function OnboardingScreen() {
     }
   };
 
-  const follow = (creator: OnboardingCreator) => {
-    const result = followUser(creator.username);
-    if (result !== 'none') {
-      setFollowed((current) => ({ ...current, [creator.username]: true }));
+  const follow = async (creator: OnboardingCreator) => {
+    const username = creator.username;
+    if (!username || followed[username] || requested[username] || following[username]) return;
+    setError('');
+    setFollowing((current) => ({ ...current, [username]: true }));
+    try {
+      const result = await followRemote(username);
+      if (!result.ok) throw new Error('follow_failed');
+      if (result.requested) {
+        setRequested((current) => ({ ...current, [username]: true }));
+      } else {
+        setFollowed((current) => ({ ...current, [username]: true }));
+      }
+    } catch {
+      setError(`Could not follow @${username}. Check your connection and try again.`);
+    } finally {
+      setFollowing((current) => {
+        const next = { ...current };
+        delete next[username];
+        return next;
+      });
     }
   };
 
@@ -130,6 +148,7 @@ export default function OnboardingScreen() {
         <Text style={[styles.intro, { color: theme.textMuted, paddingHorizontal: gutter }]}>
           Based on your interests and popular creators in your country and language. Follow a few or skip.
         </Text>
+        {error ? <Text style={[type.caption, { color: theme.danger, paddingHorizontal: gutter, paddingBottom: 8 }]}>{error}</Text> : null}
         <ScrollView contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: 32 }}>
           {loading ? (
             <View style={styles.loading}><ActivityIndicator color={theme.accent} /></View>
@@ -138,6 +157,8 @@ export default function OnboardingScreen() {
           ) : (
             creators.map((creator) => {
               const isFollowed = Boolean(followed[creator.username]);
+              const isRequested = Boolean(requested[creator.username]);
+              const isSending = Boolean(following[creator.username]);
               return (
                 <View key={creator.id || creator.username} style={[styles.personRow, { borderBottomColor: theme.border }]}>
                   <Image source={{ uri: creator.avatarUrl || undefined }} style={[styles.avatar, { backgroundColor: theme.surface }]} />
@@ -147,12 +168,12 @@ export default function OnboardingScreen() {
                     {creator.reasonOverride ? <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={1}>{creator.reasonOverride}</Text> : null}
                   </View>
                   <Pressable
-                    onPress={() => follow(creator)}
-                    disabled={isFollowed}
+                    onPress={() => void follow(creator)}
+                    disabled={isFollowed || isRequested || isSending}
                     accessibilityRole="button"
-                    accessibilityLabel={isFollowed ? `Following ${creator.username}` : `Follow ${creator.username}`}
-                    style={[styles.followButton, { backgroundColor: isFollowed ? theme.surface : theme.accent, borderColor: theme.border }]}>
-                    <Text style={[type.bodyStrong, { color: isFollowed ? theme.text : theme.background }]}>{isFollowed ? 'Following' : 'Follow'}</Text>
+                    accessibilityLabel={isFollowed ? `Following ${creator.username}` : isRequested ? `Requested ${creator.username}` : `Follow ${creator.username}`}
+                    style={[styles.followButton, { backgroundColor: isFollowed || isRequested ? theme.surface : theme.accent, borderColor: theme.border, opacity: isSending ? 0.7 : 1 }]}>
+                    <Text style={[type.bodyStrong, { color: isFollowed || isRequested ? theme.text : theme.background }]}>{isRequested ? 'Requested' : isFollowed ? 'Following' : isSending ? 'Following…' : 'Follow'}</Text>
                   </Pressable>
                 </View>
               );
