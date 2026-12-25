@@ -75,6 +75,44 @@ export function videoAdjustmentMatrix(input?: Partial<Record<AdjustmentKey, numb
   ];
 }
 
+/** The brightness, contrast and saturation used by an editor filter preview. */
+export type VideoFilterLook = { brightness: number; contrast: number; saturation: number };
+
+/** Convert the preview's rounded filter values to a column-major Media3 matrix. */
+export function videoFilterMatrix(look?: VideoFilterLook): number[] | undefined {
+  if (!look) return undefined;
+  const round = (value: number) => Math.round(value * 1000) / 1000;
+  if (![look.brightness, look.contrast, look.saturation].every(Number.isFinite)) {
+    throw new Error('Invalid video filter.');
+  }
+  const brightness = round(look.brightness);
+  const contrast = round(look.contrast);
+  const saturation = round(look.saturation);
+  if (brightness === 1 && contrast === 1 && saturation === 1) return undefined;
+  const weights = [0.2126, 0.7152, 0.0722];
+  const multiplier = brightness * contrast;
+  const bias = (1 - contrast) / 2;
+  return [
+    ...weights.flatMap((weight, column) => [
+      ...weights.map((_, row) => multiplier * ((row === column ? saturation : 0) + weight * (1 - saturation))),
+      0,
+    ]),
+    bias, bias, bias, 1,
+  ];
+}
+
+/** Apply the filter first, then the existing per-clip adjustments. */
+export function combineVideoColorMatrices(filter?: number[], adjustments?: number[]): number[] | undefined {
+  if (!filter) return adjustments;
+  if (!adjustments) return filter;
+  return Array.from({ length: 16 }, (_, index) => {
+    const row = index % 4;
+    const column = Math.floor(index / 4);
+    return Array.from({ length: 4 }, (_, k) => adjustments[k * 4 + row] * filter[column * 4 + k])
+      .reduce((sum, value) => sum + value, 0);
+  });
+}
+
 /** Extra shader controls: signed sharpness, vignette and added grain. */
 export function videoDetailAdjustments(input?: Partial<Record<AdjustmentKey, number>>) {
   const value = normalizeVideoAdjustments(input);

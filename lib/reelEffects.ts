@@ -21,6 +21,9 @@ export type ReelEffectKind =
   | 'prism'
   | 'aurora';
 
+/** The reference's Four effect is enabled in the editor only when supported. */
+export const FOUR_EFFECT: ReelEffectItem = { id: 'four', name: 'Four', kind: 'normal' };
+
 export type ReelEffectItem = {
   id: string;
   name: string;
@@ -50,6 +53,7 @@ export const REEL_EFFECTS: ReelEffectItem[] = [
 /** Effect lookup for the preview overlay. */
 export function findReelEffect(id: string | null | undefined): ReelEffectItem | null {
   if (!id) return null;
+  if (id === FOUR_EFFECT.id) return FOUR_EFFECT;
   return REEL_EFFECTS.find((item) => item.id === id) ?? null;
 }
 

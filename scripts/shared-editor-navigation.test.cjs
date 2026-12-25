@@ -9,12 +9,22 @@ const js = ts.transpileModule(read('src/navigation/createFlow.ts'), {
 }).outputText;
 const calls = [];
 let postingAllowed = true;
+const curveGuard = { exports: {} };
+new Function('module', 'exports', ts.transpileModule(read('lib/media/curveAvailability.ts'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText)(curveGuard, curveGuard.exports);
+const voiceGuard = { exports: {} };
+new Function('module', 'exports', ts.transpileModule(read('lib/media/voiceEffectAvailability.ts'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText)(voiceGuard, voiceGuard.exports);
 const mod = { exports: {} };
 new Function('require', 'module', 'exports', js)((id) => {
   if (id === 'expo-router') return { router: {
     push: (route) => calls.push(['push', route]), replace: (route) => calls.push(['replace', route]),
   } };
   if (id === '@/lib/restrictedActions') return { guardRestrictedAction: () => postingAllowed };
+  if (id === '@/lib/media/curveAvailability') return curveGuard.exports;
+  if (id === '@/lib/media/voiceEffectAvailability') return voiceGuard.exports;
   throw Error(`Unexpected import ${id}`);
 }, mod, mod.exports);
 const nav = mod.exports;
@@ -38,6 +48,45 @@ test('Post, Story, and Reel all open the shared editor with their selected media
   assert.deepEqual(calls.pop(), ['push', '/create-flow/editor']);
   assert.deepEqual(nav.peekEditorHandoff().assets, [video]);
   assert.equal(nav.peekEditorHandoff().type, 'reel');
+});
+
+test('a saved project is handed to the editor with its identity and edits intact', () => {
+  const draft = { draftId: 'saved-project', currentClip: 1, playhead: 7, caption: 'kept', speed: 1, storyMode: true,
+    clips: [{ id: 'c1', uri: 'file:///1.mp4', type: 'video', sourceDuration: 8, start: 1, end: 6 },
+      { id: 'c2', uri: 'file:///2.mp4', type: 'video', sourceDuration: 10, start: 2, end: 7 }] };
+  assert.equal(nav.resumeSharedEditorDraft(draft, { replace: true }), true);
+  assert.deepEqual(calls.pop(), ['replace', '/create-flow/editor']);
+  assert.equal(nav.peekEditorHandoff().draft, draft);
+  assert.equal(nav.peekEditorHandoff().draft.draftId, 'saved-project');
+  assert.equal(nav.peekEditorHandoff().draft.playhead, 7);
+  assert.equal(nav.peekEditorHandoff().storyMode, true);
+});
+
+test('an unsupported Curve draft is preserved and never handed to the editor', () => {
+  const draft = { draftId: 'curve', speed: 1, clips: [
+    { id: 'c', uri: 'file:///c.mp4', type: 'video', sourceDuration: 8, start: 0, end: 8,
+      speedCurve: [{ source: 0, rate: 1 }, { source: 1, rate: 2 }] },
+  ] };
+  const previous = nav.peekEditorHandoff();
+  const serialized = JSON.stringify(draft);
+  calls.length = 0;
+  assert.throws(() => nav.resumeSharedEditorDraft(draft), /Speed Curve edits are not available/);
+  assert.equal(nav.peekEditorHandoff(), previous);
+  assert.deepEqual(calls, []);
+  assert.equal(JSON.stringify(draft), serialized);
+  assert.throws(() => nav.handoffFromSharedDraft({ ...draft, clips: [{ ...draft.clips[0], speedCurve: null }] }), /not available/);
+});
+
+test('an unsupported voice draft remains intact and is not opened', () => {
+  const draft = { draftId: 'voice', speed: 1, clips: [{ id: 'c', uri: 'file:///c.mp4', type: 'video', sourceDuration: 8, start: 0, end: 8, voicePitch: 1.5 }] };
+  const previous = nav.peekEditorHandoff();
+  const serialized = JSON.stringify(draft);
+  calls.length = 0;
+  assert.throws(() => nav.resumeSharedEditorDraft(draft), /Voice effects are not available/);
+  assert.equal(nav.peekEditorHandoff(), previous);
+  assert.deepEqual(calls, []);
+  assert.equal(JSON.stringify(draft), serialized);
+  assert.throws(() => nav.handoffFromSharedDraft({ ...draft, clips: [{ ...draft.clips[0], voicePitch: null }] }), /not available/);
 });
 
 test('camera photo without a direct flag and audio presets still reach the shared editor', () => {

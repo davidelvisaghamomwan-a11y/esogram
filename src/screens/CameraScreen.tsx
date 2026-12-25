@@ -1,4 +1,3 @@
-import { DraftPill } from './TikTokStyleEditor/DraftPill';
 import { Ionicons } from '@expo/vector-icons';
 import {
   CameraView,
@@ -9,17 +8,24 @@ import {
 } from 'expo-camera';
 import { Image } from 'expo-image';
 import { Asset } from 'expo-asset';
+import { Video, ResizeMode } from 'expo-av';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
+import { deleteAsync } from 'expo-file-system/legacy';
+import { createPhotoBackgroundSession, type PhotoBackgroundSession } from '@/lib/media/greenScreenPhoto';
+import { supportsPersonPhotoTransform, type PersonTransform } from '@esogram/audio-mixer';
 import { getGalleryAssets } from '@/src/lib/galleryLibrary';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   AppState,
+  BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
+  Modal,
+  PanResponder,
   ScrollView,
   Platform,
   StyleSheet,
@@ -28,10 +34,12 @@ import {
   useWindowDimensions,
   View,
   type ViewStyle,
+  type GestureResponderEvent,
 } from 'react-native';
 import { track } from '@/lib/diagnostics';
 import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { lightHaptic } from '@/lib/haptics';
+import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MediaGalleryPicker from '../components/MediaGalleryPicker';
 import type { RootStackScreenProps } from '../navigation/types';
@@ -43,10 +51,13 @@ import CameraFilterPicker from './CameraFilterPicker';
 import CameraSoundSheet from './CameraSoundSheet';
 import CameraSoundTrimSheet from './CameraSoundTrimSheet';
 import CameraSoundSearchPage from './CameraSoundSearchPage';
+import PhotoBackgroundReview from './PhotoBackgroundReview';
 import { CameraEffectCarousel, CameraEffectStrip } from './CameraEffects';
+import { cameraZoom, recordedVideoDuration, remainingCameraSeconds } from './cameraRecording';
 import { cameraModeName, cameraModes, type CameraMode } from './cameraCaptureModes';
 import { findReelEffect } from '@/lib/reelEffects';
 import { Sheet } from '@/components/ui/Sheet';
+import { useTheme } from '@/lib/theme';
 import { STORY_TEXT_LIMIT } from '@/lib/textLimits';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 import EffectOverlay from '../components/reel/EffectOverlay';
@@ -54,6 +65,8 @@ import type { FilterName, MediaAsset } from '../types/create';
 import { formatDuration } from '../utils/format';
 
 type CaptureMode = 'picture' | 'video';
+const CAMERA_SPEEDS = [0.3, 0.5, 1, 2, 3] as const;
+type CameraSpeed = typeof CAMERA_SPEEDS[number];
 const MIN_RECORD_SECONDS = 1;
 const REEL_MAX_SECONDS = 180; // 3 minutes in 2026
 const SHORT_MAX_SECONDS = 60;
@@ -87,6 +100,7 @@ function RecordingRing({ progress }: { progress: number }) {
 
 export default function CameraScreen({ navigation, route }: RootStackScreenProps<'Camera'>) {
   const insets = useSafeAreaInsets();
+  const theme = useTheme();
   // "Use audio" sends a sound into this picker; it travels on to the editor.
   const [audioPreset, setAudioPreset] = useState<CreateAudioPreset | null>(getCreateAudioPreset);
   const [soundOpen, setSoundOpen] = useState(false);
@@ -109,7 +123,12 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [captureMode, setCaptureMode] = useState<CaptureMode>('picture');
   const [text, setText] = useState('');
   const [preparingText, setPreparingText] = useState(false);
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
+  const [photoBackground, setPhotoBackground] = useState<string | null>(null);
+  const [photoReview, setPhotoReview] = useState<MediaAsset | null>(null);
   const [effectId, setEffectId] = useState('normal');
+  const [effectStrength, setEffectStrength] = useState(100);
+  const [effectStrengthOpen, setEffectStrengthOpen] = useState(false);
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [effectsTray, setEffectsTray] = useState(true);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -117,15 +136,18 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [grid, setGrid] = useState(false);
   const { height, width } = useWindowDimensions();
   const [facing, setFacing] = useState<CameraType>('back');
-  const [flash, setFlash] = useState<FlashMode>('off');
+  const [photoFlash, setPhotoFlash] = useState<FlashMode>('off');
+  const [videoLight, setVideoLight] = useState(false);
   const [timer, setTimer] = useState<0 | 3 | 10>(0);
-  const [speed, setSpeed] = useState<0.5 | 1 | 2>(1);
-  const [logMode, setLogMode] = useState(false);
+  const [speed, setSpeed] = useState<CameraSpeed>(1);
+  const [speedOpen, setSpeedOpen] = useState(false);
   const [filter, setFilter] = useState<FilterName>('Normal');
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [recordedClips, setRecordedClips] = useState<MediaAsset[]>([]);
+  const [reviewIndex, setReviewIndex] = useState<number | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [galleryUri, setGalleryUri] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -133,6 +155,29 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [appActive, setAppActive] = useState(true);
 
   const cameraRef = useRef<CameraView>(null);
+  const photoReviewRef = useRef<MediaAsset | null>(null);
+  const photoReviewSessionRef = useRef<PhotoBackgroundSession | null>(null);
+  const clipsRef = useRef<MediaAsset[]>([]);
+  const zoomRef = useRef(0);
+  const shutterStart = useRef<{ y: number; zoom: number } | null>(null);
+  const pinch = useRef<{ distance: number; zoom: number } | null>(null);
+  const pinchResponder = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (event) => event.nativeEvent.touches.length === 2,
+    onPanResponderGrant: (event) => {
+      const [a, b] = event.nativeEvent.touches;
+      if (a && b) pinch.current = { distance: Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY), zoom: zoomRef.current };
+    },
+    onPanResponderMove: (event) => {
+      const [a, b] = event.nativeEvent.touches;
+      if (!a || !b || !pinch.current) return;
+      const distance = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+      const next = cameraZoom(pinch.current.zoom, distance - pinch.current.distance, 400);
+      zoomRef.current = next;
+      setZoom(next);
+    },
+    onPanResponderRelease: () => { pinch.current = null; },
+    onPanResponderTerminate: () => { pinch.current = null; },
+  })).current;
   const startedAt = useRef(0);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recordTimer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -151,11 +196,13 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const captureGeneration = useRef(0);
 
   const isVideo = captureMode === 'video';
+  const rearLight = (Platform.OS === 'android' || Platform.OS === 'ios') && facing === 'back';
   const maxSeconds = route.params?.mode === 'reel' ? REEL_MAX_SECONDS : SHORT_MAX_SECONDS;
   const recordLimit = typeof mode === 'number' ? mode : maxSeconds;
+  const recordedSeconds = recordLimit - remainingCameraSeconds(recordedClips, recordLimit);
   const compact = height - insets.top - insets.bottom < 630;
   const activeEffect = effectId === 'normal' ? null : findReelEffect(effectId);
-  const capturing = recording || countdown !== null;
+  const capturing = recording || countdown !== null || preparingPhoto;
   const textMode = mode === 'text';
   const filterPreset = FILTER_PRESETS.find((preset) => preset.name === filter);
   const captureFilter = filter === 'Normal' ? undefined : filter;
@@ -172,8 +219,33 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       if (recordTimer.current) clearInterval(recordTimer.current);
       if (countdownTimer.current) clearInterval(countdownTimer.current);
       if (recordingRef.current) camera?.stopRecording();
+      const abandoned = photoReviewRef.current;
+      photoReviewRef.current = null;
+      const session = photoReviewSessionRef.current;
+      photoReviewSessionRef.current = null;
+      if (session) void session.dispose();
+      if (abandoned) void deleteAsync(abandoned.uri, { idempotent: true }).catch(() => {});
     };
   }, []);
+
+  const discardPhotoReview = () => {
+    const abandoned = photoReviewRef.current;
+    photoReviewRef.current = null;
+    const session = photoReviewSessionRef.current;
+    photoReviewSessionRef.current = null;
+    if (session) void session.dispose();
+    setPhotoReview(null);
+    if (abandoned) void deleteAsync(abandoned.uri, { idempotent: true }).catch(() => {});
+  };
+
+  useEffect(() => {
+    if (!photoReview) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      discardPhotoReview();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [photoReview]);
 
   // Background: stop timers, hold-to-record and the camera preview so the
   // hardware is released. Return: reopen the camera once, asynchronously, with
@@ -306,35 +378,89 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     });
   };
 
+  const keepPhotoReview = () => {
+    const asset = photoReviewRef.current;
+    if (!asset) return;
+    photoReviewRef.current = null;
+    const session = photoReviewSessionRef.current;
+    photoReviewSessionRef.current = null;
+    if (session) void session.dispose();
+    setGalleryUri(asset.uri);
+    openEditorWithAsset(asset);
+  };
+
+  const adjustPhotoReview = async (transform: PersonTransform): Promise<boolean> => {
+    const session = photoReviewSessionRef.current;
+    const previous = photoReviewRef.current;
+    if (!session || !previous) return false;
+    const generation = captureGeneration.current;
+    const result = await session.render(transform);
+    if (!mountedRef.current || generation !== captureGeneration.current || photoReviewSessionRef.current !== session || photoReviewRef.current !== previous) {
+      await deleteAsync(result.uri, { idempotent: true }).catch(() => {});
+      return false;
+    }
+    const next = { ...previous, uri: result.uri, width: result.width, height: result.height };
+    photoReviewRef.current = next;
+    setPhotoReview(next);
+    void deleteAsync(previous.uri, { idempotent: true }).catch(() => {});
+    return true;
+  };
+
   /* ------------------------------- Photo ---------------------------------- */
 
   const takePhoto = async () => {
     if (!cameraRef.current || busyRef.current) return;
     busyRef.current = true;
     const generation = captureGeneration.current;
+    let session: PhotoBackgroundSession | null = null;
     try {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.9 });
       if (generation !== captureGeneration.current) return;
       if (photo?.uri && mountedRef.current) {
-        setGalleryUri(photo.uri);
+        let result = { uri: photo.uri, width: photo.width || 1080, height: photo.height || 1920 };
+        if (photoBackground) {
+          setPreparingPhoto(true);
+          session = await createPhotoBackgroundSession(photo.uri, photoBackground);
+          if (generation !== captureGeneration.current || !mountedRef.current) return;
+          result = await session.render();
+          if (generation !== captureGeneration.current || !mountedRef.current) {
+            await deleteAsync(result.uri, { idempotent: true }).catch(() => {});
+            return;
+          }
+        }
         setHint(null);
-        openEditorWithAsset({
+        const asset: MediaAsset = {
           id: `camera-${Date.now()}`,
-          uri: photo.uri,
+          uri: result.uri,
           type: 'photo',
-          width: photo.width || 1080,
-          height: photo.height || 1920,
+          width: result.width,
+          height: result.height,
           duration: 0,
           creationTime: Date.now(),
-          isLog: logMode,
           initialFilter: captureFilter,
           initialEffectId: activeEffect?.id,
-        });
+          initialEffectStrength: activeEffect ? effectStrength : undefined,
+        };
+        if (photoBackground) {
+          // The review owns this temporary composite until it is kept or discarded.
+          photoReviewRef.current = asset;
+          photoReviewSessionRef.current = session;
+          session = null;
+          cameraReadyRef.current = false;
+          setPhotoReview(asset);
+        } else {
+          setGalleryUri(result.uri);
+          openEditorWithAsset(asset);
+        }
       }
     } catch {
-      if (mountedRef.current) Alert.alert('Camera', 'Could not take the photo. Try again.');
+      if (mountedRef.current && generation === captureGeneration.current) Alert.alert('Camera', photoBackground
+        ? 'Could not add the photo background. Try again or remove it.'
+        : 'Could not take the photo. Try again.');
     } finally {
+      if (session) void session.dispose();
       busyRef.current = false;
+      if (mountedRef.current) setPreparingPhoto(false);
     }
   };
 
@@ -346,9 +472,12 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       setHint('Microphone permission is needed to record video.');
       return;
     }
-    const limit = recordLimit;
+    const isSequence = typeof mode === 'number';
+    if (isSequence && clipsRef.current.length >= 20) { setHint('You can record up to 20 clips.'); return; }
+    const used = isSequence ? recordLimit - remainingCameraSeconds(clipsRef.current, recordLimit) : 0;
+    const limit = isSequence ? remainingCameraSeconds(clipsRef.current, recordLimit) : recordLimit;
+    if (limit < MIN_RECORD_SECONDS) { setHint('Recording limit reached. Review or remove a clip.'); return; }
     const generation = captureGeneration.current;
-    const log = logMode;
     recordingRef.current = true;
     setRecording(true);
     setRecordSeconds(0);
@@ -357,36 +486,50 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
 
     recordTimer.current = setInterval(() => {
       const elapsed = (Date.now() - startedAt.current) / 1000;
-      setRecordSeconds(Math.min(limit, elapsed));
+      setRecordSeconds(Math.min(recordLimit, used + elapsed));
       if (elapsed >= limit) cameraRef.current?.stopRecording();
     }, 100);
 
     try {
-      const video = await cameraRef.current.recordAsync({ maxDuration: limit });
+      const video = await cameraRef.current.recordAsync({ maxDuration: Math.floor(limit) });
       const elapsed = (Date.now() - startedAt.current) / 1000;
+      if (recordTimer.current) {
+        clearInterval(recordTimer.current);
+        recordTimer.current = null;
+      }
       if (generation !== captureGeneration.current) return;
       if (video?.uri && mountedRef.current) {
-        if (elapsed < MIN_RECORD_SECONDS) {
+        const measured = await recordedVideoDuration(video.uri, elapsed);
+        if (generation !== captureGeneration.current || !mountedRef.current) return;
+        if (measured < MIN_RECORD_SECONDS) {
           Alert.alert('Too short', 'Record at least one second of video.');
         } else {
           setGalleryUri(video.uri);
           setHint(null);
-          openEditorWithAsset({
-            id: `camera-${Date.now()}`,
+          const asset: MediaAsset = {
+            id: `camera-${Date.now()}-${clipsRef.current.length}`,
             uri: video.uri,
             type: 'video',
-            duration: Math.min(elapsed, limit),
+            duration: measured,
+            ...(measured > limit ? { trim: { start: 0, end: limit } } : {}),
             width: 1080,
             height: 1920,
             creationTime: Date.now(),
-            isLog: log,
             initialFilter: captureFilter,
             initialEffectId: activeEffect?.id,
-          }, speed);
+            initialEffectStrength: activeEffect ? effectStrength : undefined,
+            initialSpeed: isSequence ? speed : undefined,
+          };
+          if (isSequence) {
+            clipsRef.current = [...clipsRef.current, asset];
+            setRecordedClips(clipsRef.current);
+          } else {
+            openEditorWithAsset(asset, speed);
+          }
         }
       }
     } catch {
-      // Recording was cancelled or the camera was busy.
+      if (mountedRef.current) setHint('Could not record the video. Try again.');
     } finally {
       recordingRef.current = false;
       if (recordTimer.current) {
@@ -424,12 +567,17 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
 
   const chooseMode = (next: CameraMode) => {
     if (!canChangeSettings()) return;
+    if (clipsRef.current.length && (typeof next !== 'number' || remainingCameraSeconds(clipsRef.current, next) < 0.01)) {
+      setHint('Finish or remove your clips before changing mode.');
+      return;
+    }
     if (typeof next === 'number' && Platform.OS === 'web') {
       setHint('Video recording is available in the mobile app. You can upload a video here.');
       return;
     }
     pendingPhotoRef.current = false;
     pendingVideoRef.current = false;
+    if (next !== 'photo' && photoBackground) setPhotoBackground(null);
     setMode(next);
     if (next === 'text') cameraReadyRef.current = false;
     else Keyboard.dismiss();
@@ -456,13 +604,18 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     }
   };
 
-  const onCapturePressIn = () => {
+  const onCapturePressIn = (event: GestureResponderEvent) => {
+    shutterStart.current = { y: event.nativeEvent.pageY, zoom: zoomRef.current };
     longPressRef.current = false;
-    if (mode !== 'photo' || Platform.OS === 'web' || !canChangeSettings()) return;
+    if ((mode !== 'photo' && typeof mode !== 'number') || Platform.OS === 'web' || !canChangeSettings()) return;
     holdRef.current = true;
     holdTimer.current = setTimeout(() => {
       if (!holdRef.current) return;
       longPressRef.current = true;
+      if (mode === 'photo' && photoBackground) {
+        setHint('Remove the photo background to record a video.');
+        return;
+      }
       if (captureModeRef.current === 'video') {
         runCountdown(() => { if (holdRef.current) void startRecording(); });
       } else {
@@ -473,7 +626,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   };
 
   const onCapturePressOut = () => {
-    if (mode !== 'photo') return;
+    shutterStart.current = null;
+    if (mode !== 'photo' && typeof mode !== 'number') return;
     holdRef.current = false;
     pendingVideoRef.current = false;
     if (holdTimer.current) {
@@ -486,17 +640,25 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       cameraRef.current?.stopRecording();
     } else {
       cancelCountdown();
-      switchCaptureMode('picture');
+      if (mode === 'photo') switchCaptureMode('picture');
     }
+  };
+
+  const onShutterMove = (event: GestureResponderEvent) => {
+    if (!holdRef.current || !recordingRef.current || !shutterStart.current) return;
+    const next = cameraZoom(shutterStart.current.zoom, shutterStart.current.y - event.nativeEvent.pageY, 300);
+    zoomRef.current = next;
+    setZoom(next);
   };
 
   const onCapturePress = () => {
     if (mode === 'text') { void openTextEditor(); return; }
+    if (longPressRef.current || Date.now() - lastReleaseRef.current < 500) return;
     if (typeof mode === 'number' && recordingRef.current) {
       cameraRef.current?.stopRecording();
       return;
     }
-    if (!canChangeSettings() || longPressRef.current || Date.now() - lastReleaseRef.current < 500) return;
+    if (!canChangeSettings()) return;
     if (typeof mode === 'number') {
       if (!cameraReadyRef.current) { setHint('Camera is getting ready.'); return; }
       lightHaptic();
@@ -544,6 +706,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
 
   /** Picks photos or videos. Multi-select can add up to 10 photos to the editor. */
   const openGallery = async () => {
+    if (clipsRef.current.length) { setHint('Finish or remove your recorded clips first.'); return; }
     if (Platform.OS !== 'web') {
       setPickerOpen(true);
       return;
@@ -577,6 +740,14 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
 
   /* ------------------------------- Render --------------------------------- */
 
+  if (photoReview) {
+    return <PhotoBackgroundReview uri={photoReview.uri}
+      hasEditorEffects={Boolean(photoReview.initialFilter || photoReview.initialEffectId)}
+      onRetake={discardPhotoReview}
+      onAdjust={supportsPersonPhotoTransform() ? adjustPhotoReview : undefined}
+      onContinue={keepPhotoReview} />;
+  }
+
   if (!cameraPermission) {
     return (
       <View style={[styles.root, styles.center]}>
@@ -601,7 +772,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     return (
       <View style={[styles.root, styles.center]}>
         <Ionicons name="camera-outline" size={52} color={colors.text} />
-        <DraftPill />
         <Text style={styles.permTitle}>Allow Esogram to use your camera</Text>
         <Text style={styles.permText}>The camera takes your photos and videos. The microphone records sound for video.</Text>
         <TouchableOpacity style={styles.permBtn} onPress={() => void ask()}>
@@ -631,16 +801,35 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     : typeof mode === 'number' ? 'Start recording' : 'Take a photo, or hold to record a video';
   const openFilters = () => { if (canChangeSettings()) setFiltersOpen(true); };
   const openEffects = () => { if (canChangeSettings()) setEffectsOpen(true); };
-  const selectEffect = (id: string) => { if (canChangeSettings()) setEffectId(id); };
+  const choosePhotoBackground = async () => {
+    if (!canChangeSettings()) return;
+    try {
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'], quality: 1, allowsMultipleSelection: false,
+      });
+      if (!picked.canceled && picked.assets?.[0]?.uri && mountedRef.current) {
+        setPhotoBackground(picked.assets[0].uri);
+      }
+    } catch {
+      if (mountedRef.current) setHint('Could not choose a photo. Try again.');
+    }
+  };
+  const selectEffect = (id: string) => {
+    if (!canChangeSettings()) return;
+    if (clipsRef.current.length) { setHint('Finish your clips before changing effects.'); return; }
+    setEffectId(id);
+    if (id === 'normal') setEffectStrengthOpen(false);
+  };
   const shutter = (
     <TouchableOpacity style={[styles.capture, compact && styles.captureCompact]}
       disabled={preparingText || (textMode && !text.trim())}
       onPress={onCapturePress} onPressIn={onCapturePressIn} onPressOut={onCapturePressOut}
+      onTouchMove={onShutterMove} pressRetentionOffset={{ top: 300, bottom: 100, left: 100, right: 100 }}
       accessibilityRole="button" accessibilityLabel={shutterLabel}>
       {recording ? <View style={styles.captureStop} /> : textMode
         ? <Ionicons name="arrow-forward" size={29} color={colors.text} />
         : activeEffect
-          ? <View style={styles.shutterEffect}><EffectOverlay effect={activeEffect} rounded={34} frameWidth={64} />
+          ? <View style={styles.shutterEffect}><EffectOverlay effect={activeEffect} rounded={34} frameWidth={64} strength={effectStrength} />
             <Ionicons name={typeof mode === 'number' ? 'videocam' : 'camera'} size={24} color={colors.text} /></View>
           : <View style={[styles.captureInner, typeof mode === 'number' && styles.captureVideo]} />}
     </TouchableOpacity>
@@ -649,20 +838,20 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' && textMode ? 'padding' : undefined}
       style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom + 6 }]}>
-      <View style={styles.canvas}>
+      <View style={styles.canvas} {...(Platform.OS !== 'web' ? pinchResponder.panHandlers : {})}>
         {!textMode ? (
           <>
             <View pointerEvents="none" style={[StyleSheet.absoluteFill, captureFilter && lookFilterStyle(filterLook(filter, 100)) as unknown as ViewStyle]}>
               <CameraView ref={cameraRef} active={appActive}
                 style={StyleSheet.absoluteFill} facing={facing}
-                flash={isVideo ? 'off' : flash}
-                enableTorch={isVideo && flash === 'on' && facing === 'back'}
+                flash={!isVideo && rearLight ? photoFlash : 'off'}
+                enableTorch={isVideo && rearLight && videoLight}
                 zoom={zoom} mode={captureMode} onCameraReady={onCameraReady} mirror={facing === 'front'} />
             </View>
             {filterPreset && filterPreset.opacity > 0 ? (
               <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
             ) : null}
-            {activeEffect ? <EffectOverlay effect={activeEffect} frameWidth={width} /> : null}
+            {activeEffect ? <EffectOverlay effect={activeEffect} frameWidth={width} strength={effectStrength} /> : null}
             {grid ? (
               <View pointerEvents="none" style={StyleSheet.absoluteFill}>
                 {(['33.33%', '66.66%'] as const).map((position) => (
@@ -689,6 +878,21 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           </View>
         )}
 
+        {activeEffect && effectStrengthOpen && !textMode && !capturing && recordedClips.length === 0 ? (
+          <View style={styles.effectStrengthControl}>
+            <Text style={styles.effectStrengthLabel}>Strength</Text>
+            <View style={styles.effectStrengthSlider}>
+              <CustomSlider label="Camera effect strength" value={effectStrength} min={0} max={100}
+                onChange={(value) => { if (canChangeSettings() && !clipsRef.current.length) setEffectStrength(value); }}
+                onChangeEnd={(value) => { if (canChangeSettings() && !clipsRef.current.length) setEffectStrength(value); }} />
+            </View>
+            <Text style={styles.effectStrengthLabel}>{effectStrength}%</Text>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close effect strength"
+              onPress={() => setEffectStrengthOpen(false)} style={styles.effectStrengthClose}>
+              <Ionicons name="close" size={20} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+        ) : null}
         <View style={styles.top}>
           <CameraTool icon="close" label="Close camera" onPress={() => navigation.goBack()} disabled={recording} />
           <View style={styles.audioChip}>
@@ -721,31 +925,52 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             ) : null}
           </View>
           {!textMode ? <CameraTool icon="sync-outline" label="Flip camera" disabled={capturing}
-            onPress={() => { if (canChangeSettings()) { setZoom(0); setFacing((current) => current === 'back' ? 'front' : 'back'); } }} />
+            onPress={() => { if (canChangeSettings()) { zoomRef.current = 0; setZoom(0); setFacing((current) => current === 'back' ? 'front' : 'back'); } }} />
             : <View style={styles.tool} />}
         </View>
 
         {!textMode && !capturing ? (
           <ScrollView style={[styles.toolRail, { bottom: compact ? 110 : 135 }]}
             contentContainerStyle={styles.railContent} showsVerticalScrollIndicator={false}>
-            <CameraTool icon={flash === 'off' ? 'flash-off-outline' : 'flash-outline'} label={`Flash ${flash}`}
-              selected={flash !== 'off'} onPress={() => setFlash((current) => current === 'off' ? 'auto' : current === 'auto' ? 'on' : 'off')} />
+            {rearLight ? (typeof mode === 'number' ? (
+              <CameraTool icon={videoLight ? 'flashlight' : 'flashlight-outline'}
+                label={videoLight ? 'Video light on' : 'Video light off'} selected={videoLight}
+                onPress={() => { if (canChangeSettings()) setVideoLight((value) => !value); }} />
+            ) : (
+              <CameraTool icon={photoFlash === 'off' ? 'flash-off-outline' : 'flash-outline'}
+                label={`Photo flash ${photoFlash}`} selected={photoFlash !== 'off'}
+                badge={photoFlash === 'auto' ? 'AUTO' : undefined}
+                onPress={() => { if (canChangeSettings()) setPhotoFlash((current) => current === 'off' ? 'auto' : current === 'auto' ? 'on' : 'off'); }} />
+            )) : null}
             <CameraTool icon="timer-outline" label={timer ? `Timer ${timer} seconds` : 'Timer off'}
               selected={timer > 0} badge={timer ? `${timer}s` : undefined}
               onPress={() => setTimer((current) => current === 0 ? 3 : current === 3 ? 10 : 0)} />
-            <CameraTool icon="grid-outline" label="Framing grid" selected={grid} onPress={() => setGrid((value) => !value)} />
-            {Platform.OS !== 'web' ? <CameraTool icon={zoom ? 'contract-outline' : 'expand-outline'}
-              label={zoom ? 'Zoom out' : 'Zoom in'} selected={zoom > 0} onPress={() => setZoom((value) => value ? 0 : 0.12)} /> : null}
+            {activeEffect && recordedClips.length === 0 ? (
+              <CameraTool icon="options-outline" label="Adjust effect strength" selected={effectStrengthOpen}
+                onPress={() => { if (canChangeSettings()) setEffectStrengthOpen((value) => !value); }} />
+            ) : null}
+            {Platform.OS === 'android' && mode === 'photo' ? (
+              <CameraTool icon="image-outline" label={photoBackground ? 'Change photo background' : 'Choose photo background'}
+                selected={Boolean(photoBackground)} onPress={() => void choosePhotoBackground()} />
+            ) : null}
+            {Platform.OS === 'android' && mode === 'photo' && photoBackground ? (
+              <CameraTool icon="close-circle-outline" label="Remove photo background"
+                onPress={() => setPhotoBackground(null)} />
+            ) : null}
+            {!storyMode && Platform.OS !== 'web' ? (
+              <CameraTool icon="speedometer-outline" label={`Recording speed, ${speed}×`} badge={`${speed}×`}
+                selected={speed !== 1} onPress={() => { if (canChangeSettings()) setSpeedOpen(true); }} />
+            ) : null}
             <CameraTool icon="color-filter-outline" label="Camera filters" selected={Boolean(captureFilter)}
               onPress={openFilters} />
-            <CameraTool icon="sparkles-outline" label="Show effect carousel" selected={effectsTray}
-              onPress={() => setEffectsTray((value) => !value)} />
             <CameraTool icon={toolsOpen ? 'chevron-up' : 'chevron-down'} label={toolsOpen ? 'Fewer camera tools' : 'More camera tools'}
               selected={toolsOpen} onPress={() => setToolsOpen((value) => !value)} />
             {toolsOpen ? <>
-              <CameraTool icon="speedometer-outline" label={`Speed ${speed}x`} badge={`${speed}x`} selected={speed !== 1}
-                onPress={() => setSpeed((current) => current === 0.5 ? 1 : current === 1 ? 2 : 0.5)} />
-              <CameraTool icon="film-outline" label="Log video mode" badge="LOG" selected={logMode} onPress={() => setLogMode((value) => !value)} />
+              <CameraTool icon="grid-outline" label="Framing grid" selected={grid} onPress={() => setGrid((value) => !value)} />
+              {Platform.OS !== 'web' ? <CameraTool icon={zoom ? 'contract-outline' : 'expand-outline'}
+                label={zoom ? 'Zoom out' : 'Zoom in'} selected={zoom > 0} onPress={() => { const next = zoomRef.current ? 0 : 0.12; zoomRef.current = next; setZoom(next); }} /> : null}
+              <CameraTool icon="sparkles-outline" label={effectsTray ? 'Hide effect carousel' : 'Show effect carousel'} selected={effectsTray}
+                onPress={() => setEffectsTray((value) => !value)} />
             </> : null}
           </ScrollView>
         ) : null}
@@ -762,7 +987,34 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           </View>
         ) : null}
         {hint ? <View pointerEvents="none" style={styles.hintPill}><Text style={styles.hintText}>{hint}</Text></View> : null}
+        {photoBackground && mode === 'photo' && !capturing ? (
+          <View pointerEvents="none" style={styles.backgroundNotice}>
+            <Text style={styles.hintText}>Background added after taking a photo</Text>
+          </View>
+        ) : null}
+        {preparingPhoto ? (
+          <View style={styles.countdownWrap} pointerEvents="auto" accessibilityLabel="Preparing photo background">
+            <ActivityIndicator size="large" color={colors.text} />
+          </View>
+        ) : null}
 
+        {recordedClips.length > 0 && !capturing ? (
+          <View style={styles.recordedActions}>
+            <TouchableOpacity style={styles.recordedButton} accessibilityRole="button" accessibilityLabel="Delete last recorded clip"
+              onPress={() => { clipsRef.current = clipsRef.current.slice(0, -1); setRecordedClips(clipsRef.current); }}>
+              <Ionicons name="trash-outline" size={24} color={colors.text} />
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.recordedButton, styles.reviewButton]} accessibilityRole="button" accessibilityLabel={`Review ${recordedClips.length} recorded clips`}
+              onPress={() => setReviewIndex(recordedClips.length - 1)}>
+              <Ionicons name="play-circle-outline" size={22} color={colors.text} />
+              <Text style={styles.recordedLabel}>{recordedClips.length} · {formatDuration(recordedSeconds)}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.recordedButton, styles.continueButton]} accessibilityRole="button" accessibilityLabel="Continue to editor"
+              onPress={() => navigation.replace('Editor', { assets: clipsRef.current, type: 'reel', speed: 1, direct: true, storyMode, audio: audioPreset })}>
+              <Ionicons name="checkmark" size={25} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+        ) : null}
         <View style={styles.bottom}>
           {!capturing ? (
             <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false}
@@ -778,7 +1030,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             </ScrollView>
           ) : null}
           <View style={[styles.captureRow, compact && styles.captureRowCompact]}>
-            {recording ? <RecordingRing progress={recordSeconds / recordLimit} /> : null}
+            {recording || recordedClips.length > 0 ? <RecordingRing progress={(recording ? recordSeconds : recordedSeconds) / recordLimit} /> : null}
             <CameraEffectCarousel selected={effectId} onSelect={selectEffect} narrow={width < 340}
               showEffects={!capturing && !textMode && effectsTray}>
               {shutter}
@@ -787,7 +1039,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         </View>
       </View>
 
-      {!capturing && <DraftPill />}
       <View style={styles.footer}>
         <TouchableOpacity style={styles.galleryThumb} onPress={() => { if (canChangeSettings()) void openGallery(); }}
           disabled={capturing} accessibilityRole="button" accessibilityLabel="Open gallery">
@@ -805,10 +1056,55 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           <Ionicons name="close" size={22} color="#181818" />
         </TouchableOpacity>
       </View>
+      {speedOpen ? (
+        <Sheet visible onClose={() => setSpeedOpen(false)} title="Recording speed"
+          description={mode === 'photo' ? 'Applies when you hold the shutter to record video.' : 'Applies to the next clip you record.'}>
+          <View style={styles.speedOptions}>
+            {CAMERA_SPEEDS.map((choice) => (
+              <TouchableOpacity key={choice} style={[styles.speedOption, { borderColor: speed === choice ? theme.text : theme.border }]}
+                accessibilityRole="button" accessibilityLabel={choice === 1 ? '1×, normal speed' : `${choice}× speed`}
+                accessibilityState={{ selected: speed === choice }} onPress={() => { setSpeed(choice); setSpeedOpen(false); }}>
+                <Text style={[styles.speedLabel, { color: theme.text }]}>{choice}×</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </Sheet>
+      ) : null}
+      <Modal visible={reviewIndex !== null} animationType="slide" onRequestClose={() => setReviewIndex(null)}>
+        <View style={styles.reviewScreen}>
+          {reviewIndex !== null && recordedClips[reviewIndex] ? (
+            <View style={[StyleSheet.absoluteFill, recordedClips[reviewIndex].initialFilter
+              ? lookFilterStyle(filterLook(recordedClips[reviewIndex].initialFilter, 100)) as unknown as ViewStyle : null]}>
+              <Video key={recordedClips[reviewIndex].id} source={{ uri: recordedClips[reviewIndex].uri }} style={StyleSheet.absoluteFill}
+                resizeMode={ResizeMode.CONTAIN} rate={recordedClips[reviewIndex].initialSpeed ?? 1} shouldPlay={appActive} isLooping useNativeControls />
+              {recordedClips[reviewIndex].initialEffectId && findReelEffect(recordedClips[reviewIndex].initialEffectId!)
+                ? <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                    <EffectOverlay effect={findReelEffect(recordedClips[reviewIndex].initialEffectId!)!} frameWidth={width}
+                      strength={recordedClips[reviewIndex].initialEffectStrength} />
+                  </View> : null}
+            </View>
+          ) : null}
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close recorded clip review" style={[styles.reviewClose, styles.recordedButton]} onPress={() => setReviewIndex(null)}>
+            <Text style={styles.recordedLabel}>Done</Text>
+          </TouchableOpacity>
+          {reviewIndex !== null ? <View style={styles.reviewNavigation}>
+            <TouchableOpacity style={styles.recordedButton} accessibilityRole="button" accessibilityLabel="Previous recorded clip" disabled={reviewIndex === 0}
+              onPress={() => setReviewIndex(Math.max(0, reviewIndex - 1))}><Text style={styles.recordedLabel}>Previous</Text></TouchableOpacity>
+            <Text style={styles.recordedLabel}>{reviewIndex + 1} / {recordedClips.length}</Text>
+            <TouchableOpacity style={styles.recordedButton} accessibilityRole="button" accessibilityLabel="Next recorded clip" disabled={reviewIndex >= recordedClips.length - 1}
+              onPress={() => setReviewIndex(Math.min(recordedClips.length - 1, reviewIndex + 1))}><Text style={styles.recordedLabel}>Next</Text></TouchableOpacity>
+          </View> : null}
+        </View>
+      </Modal>
       {filtersOpen ? <CameraFilterPicker selected={filter} onSelect={setFilter} onClose={() => setFiltersOpen(false)} /> : null}
       {effectsOpen ? (
         <Sheet visible onClose={() => setEffectsOpen(false)} title="All effects">
-          <CameraEffectStrip selected={effectId} onSelect={(id) => { selectEffect(id); setEffectsOpen(false); setEffectsTray(true); }} />
+          <CameraEffectStrip selected={effectId} onSelect={(id) => { selectEffect(id); setEffectsOpen(false); setEffectsTray(true); }}
+            onPhotoBackground={Platform.OS === 'android' && mode === 'photo' ? () => {
+              setEffectsOpen(false);
+              void choosePhotoBackground();
+            } : undefined}
+            photoBackgroundSelected={Boolean(photoBackground)} />
         </Sheet>
       ) : null}
       {soundOpen ? <CameraSoundSheet selected={audioPreset?.id}
@@ -949,6 +1245,23 @@ const styles = StyleSheet.create({
   captureStop: { width: 28, height: 28, borderRadius: 6, backgroundColor: colors.danger },
   ring: { position: 'absolute', width: 88, height: 88, alignItems: 'center', justifyContent: 'center' },
   ringSlot: { position: 'absolute', width: 88, height: 88, alignItems: 'center' },
+  effectStrengthControl: { position: 'absolute', top: 65, left: 12, right: 60, minHeight: TOUCH,
+    flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 10, borderRadius: radius.md, backgroundColor: colors.overlaySurface },
+  effectStrengthLabel: { color: colors.text, fontSize: 12, fontWeight: '700' },
+  effectStrengthSlider: { flex: 1 },
+  effectStrengthClose: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
+  recordedActions: { position: 'absolute', bottom: 170, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 12, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.7)' },
+  recordedButton: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
+  backgroundNotice: { position: 'absolute', top: 70, alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.overlaySurface },
+  reviewButton: { flexDirection: 'row' },
+  continueButton: { backgroundColor: colors.danger, borderRadius: radius.pill },
+  recordedLabel: { color: colors.text, fontSize: 14, fontWeight: '700', paddingHorizontal: 8, paddingVertical: 8 },
+  speedOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' },
+  speedOption: { borderWidth: 1, borderRadius: radius.pill, minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
+  speedLabel: { fontWeight: '700', fontSize: 15 },
+  reviewScreen: { flex: 1, backgroundColor: '#000000' },
+  reviewClose: { position: 'absolute', top: 45, right: 15, backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 12 },
+  reviewNavigation: { position: 'absolute', bottom: 90, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 12 },
   ringDot: { width: 3, height: 5, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.28)' },
   ringDotOn: { backgroundColor: colors.danger },
   footer: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingTop: 8, paddingHorizontal: 16 },

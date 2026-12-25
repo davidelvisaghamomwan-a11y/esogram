@@ -62,6 +62,7 @@ export type EditorDraftOverlays = {
 export type EditorDraftEffects = {
   filterId: string;
   motionEffectId: string;
+  motionEffectStrength?: number;
 };
 
 export type EditorDraftPrivacy = {
@@ -106,6 +107,7 @@ export type BuildEditorDraftInput = {
   stickers: StickerOverlay[];
   filterId: string;
   motionEffectId: string;
+  motionEffectStrength?: number;
   audience: PostAudience;
   allowComments: boolean;
   allowRemix: boolean;
@@ -160,6 +162,7 @@ export function buildEditorDraft(input: BuildEditorDraftInput): EditorDraft {
     effects: {
       filterId: input.filterId,
       motionEffectId: input.motionEffectId,
+      motionEffectStrength: input.motionEffectStrength,
     },
     privacy: {
       audience: input.audience,
@@ -183,6 +186,10 @@ export function draftPublishMetadata(draft: EditorDraft): Record<string, unknown
         start_ms: Math.round(segment.start * 1000),
         end_ms: Math.round(segment.end * 1000),
         type: segment.type,
+        ...(segment.effect !== undefined ? { effect: segment.effect ? {
+          id: segment.effect.id, strength: segment.effect.strength,
+          start_ms: Math.round(segment.effect.start * 1000), end_ms: Math.round(segment.effect.end * 1000),
+        } : null } : {}),
       })),
       active_segment_id: draft.timeline.activeSegmentId,
       auto_cut_plan: draft.timeline.autoCutPlan ?? null,

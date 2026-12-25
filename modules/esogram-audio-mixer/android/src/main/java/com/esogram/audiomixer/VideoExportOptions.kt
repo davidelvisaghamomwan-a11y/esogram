@@ -3,11 +3,21 @@ package com.esogram.audiomixer
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
 
+class VideoSpeedChangeOption : Record {
+  /** Milliseconds from the beginning of the clipped source. */
+  @Field var offsetMs: Double = 0.0
+  @Field var speed: Double = 1.0
+}
+
 class VideoSegmentOption : Record {
   @Field var still: Boolean = false
   @Field var sourceUri: String? = null
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = 0.0
+  @Field var playbackSpeed: Double? = null
+  @Field var speedCurve: List<VideoSpeedChangeOption>? = null
+  @Field var voicePitch: Double? = null
+  @Field var backgroundImageUri: String? = null
   @Field var colorMatrix: List<Double>? = null
   @Field var detail: VideoDetailOptions? = null
 }
@@ -35,6 +45,13 @@ class VideoDetailOptions : Record {
   @Field var grain: Double = 0.0
 }
 
+/** A Four effect window in the finished timeline, expressed in milliseconds. */
+class FourEffectWindow : Record {
+  @Field var startMs: Double = 0.0
+  @Field var endMs: Double = 0.0
+  @Field var strength: Double = 1.0
+}
+
 class VideoExportOptions : Record {
   @Field var segments: List<VideoSegmentOption>? = null
   @Field var overlays: List<VideoOverlayOption>? = null
@@ -55,4 +72,5 @@ class VideoExportOptions : Record {
   @Field var magicZoomCentersMs: List<Double>? = null
   @Field var magicZoomStrength: Double = 0.0
   @Field var magicDriftStrength: Double = 0.0
+  @Field var fourEffectWindows: List<FourEffectWindow>? = null
 }

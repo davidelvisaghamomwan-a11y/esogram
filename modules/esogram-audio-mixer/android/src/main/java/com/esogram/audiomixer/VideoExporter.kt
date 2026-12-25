@@ -58,10 +58,28 @@ object VideoExporter {
     val speed = options.speed
     if (segments.isEmpty() || !speed.isFinite() || speed !in 0.25..4.0 ||
       segments.any { it.startMs < 0.0 || !it.startMs.isFinite() || !it.endMs.isFinite() ||
-        it.endMs - it.startMs <= 10.0 || (it.sourceUri ?: videoUri).isNullOrBlank() }
+        it.endMs - it.startMs <= 10.0 || (it.sourceUri ?: videoUri).isNullOrBlank() ||
+        (it.playbackSpeed ?: speed) !in 0.25..4.0 ||
+        (it.voicePitch != null && (it.still || !it.voicePitch!!.isFinite() || it.voicePitch!! !in 0.5..2.0)) ||
+        (it.backgroundImageUri != null && (it.still ||
+          Uri.parse(it.backgroundImageUri).scheme !in listOf("file", "content"))) }
     ) {
       promise.reject("ERR_VIDEO_EXPORT", "Choose valid video clips to export.", null)
       return
+    }
+    val speedCurves = try {
+      segments.map { segment ->
+        segment.speedCurve?.let { changes ->
+          require(!segment.still && segment.playbackSpeed == null)
+          CurveSpeedProvider(changes, segment.endMs - segment.startMs)
+        }
+      }
+    } catch (_: IllegalArgumentException) {
+      promise.reject("ERR_VIDEO_EXPORT", "Invalid speed curve.", null)
+      return
+    }
+    val outputDurationMs = segments.indices.sumOf { index ->
+      speedCurves[index]?.outputDurationMs ?: ((segments[index].endMs - segments[index].startMs) / (segments[index].playbackSpeed ?: speed))
     }
 
     val colorMatrix = options.colorMatrix
@@ -75,6 +93,12 @@ object VideoExporter {
     }
     if (!validDetail(detail) || segments.any { !validDetail(it.detail) }) {
       promise.reject("ERR_VIDEO_EXPORT", "Invalid Sharpen, Vignette or Grain value.", null)
+      return
+    }
+    val fourWindows = options.fourEffectWindows.orEmpty()
+    if (fourWindows.any { !it.startMs.isFinite() || !it.endMs.isFinite() || !it.strength.isFinite() ||
+        it.startMs < 0 || it.endMs <= it.startMs || it.endMs > outputDurationMs + 1.0 || it.strength !in 0.0..1.0 }) {
+      promise.reject("ERR_VIDEO_EXPORT", "Invalid Four effect timing.", null)
       return
     }
 
@@ -128,7 +152,7 @@ object VideoExporter {
 
     val composition: Composition
     try {
-      val editedItems = segments.map { segment ->
+      val editedItems = segments.mapIndexed { index, segment ->
         val mediaBuilder = MediaItem.Builder()
           .setUri(Uri.parse(segment.sourceUri ?: requireNotNull(videoUri)))
         if (segment.still) mediaBuilder.setImageDurationMs((segment.endMs - segment.startMs).toLong())
@@ -157,6 +181,9 @@ object VideoExporter {
             effects.add(FrameTransform(scale.toFloat(), offsetX.toFloat(), offsetY.toFloat()))
           }
         }
+        segment.backgroundImageUri?.let { background ->
+          effects.add(PersonBackgroundVideoEffect(context.applicationContext, background))
+        }
         if (options.maxFrameRate in 1..60) {
           effects.add(FrameDropEffect.createDefaultFrameDropEffect(options.maxFrameRate.toFloat()))
         }
@@ -164,14 +191,19 @@ object VideoExporter {
         if (segmentDetail != null && (segmentDetail.sharpen != 0.0 || segmentDetail.vignette != 0.0 || segmentDetail.grain > 0.0)) {
           effects.add(VideoDetailEffect(segmentDetail.sharpen.toFloat(), segmentDetail.vignette.toFloat(), segmentDetail.grain.toFloat()))
         }
-        val audio: List<AudioProcessor> = if (options.cameraVolume >= 1.0) emptyList() else listOf(
-          ToInt16PcmAudioProcessor(),
-          GainProcessor(DefaultGainProvider.Builder(options.cameraVolume.coerceIn(0.0, 1.0).toFloat()).build()),
-        )
+        val audio = mutableListOf<AudioProcessor>()
+        val applyGain = !(options.cameraVolume >= 1.0)
+        if (segment.voicePitch != null || applyGain) audio.add(ToInt16PcmAudioProcessor())
+        segment.voicePitch?.let { pitch -> audio.add(voicePitchProcessor(pitch)) }
+        if (applyGain) {
+          audio.add(GainProcessor(DefaultGainProvider.Builder(options.cameraVolume.coerceIn(0.0, 1.0).toFloat()).build()))
+        }
         val builder = EditedMediaItem.Builder(mediaItem).setEffects(Effects(audio, effects))
         if (segment.still) builder.setFrameRate(30)
-        if (speed != 1.0) builder.setSpeed(object : SpeedProvider {
-          override fun getSpeed(timeUs: Long): Float = speed.toFloat()
+        val clipSpeed = segment.playbackSpeed ?: speed
+        if (speedCurves[index] != null) builder.setSpeed(requireNotNull(speedCurves[index]))
+        else if (clipSpeed != 1.0) builder.setSpeed(object : SpeedProvider {
+          override fun getSpeed(timeUs: Long): Float = clipSpeed.toFloat()
           override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
         })
         builder.build()
@@ -204,9 +236,10 @@ object VideoExporter {
         compositionEffects.add(PunchZoomTransform(magicCenters, 160_000L, options.magicZoomStrength.coerceIn(0.0, 0.2).toFloat()))
       }
       if (options.magicDriftStrength > 0) {
-        compositionEffects.add(MagicDriftTransform(((segments.sumOf { it.endMs - it.startMs } / speed) * 1000).toLong().coerceAtLeast(1L),
+        compositionEffects.add(MagicDriftTransform((outputDurationMs * 1000).toLong().coerceAtLeast(1L),
           options.magicDriftStrength.coerceIn(0.0, 0.22).toFloat()))
       }
+      if (fourWindows.isNotEmpty()) compositionEffects.add(FourVideoEffect(fourWindows))
       if (overlays.isNotEmpty()) compositionEffects.add(OverlayEffect(overlays))
       if (compositionEffects.isNotEmpty()) {
         builder.setEffects(Effects(emptyList<AudioProcessor>(), compositionEffects))
@@ -217,7 +250,7 @@ object VideoExporter {
       promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not prepare the timeline.", error)
       return
     }
-    val expectedDurationMs = (segments.sumOf { it.endMs - it.startMs } / speed).toLong()
+    val expectedDurationMs = outputDurationMs.toLong()
     val outputFile = File(context.cacheDir, "esogram-video-export-${UUID.randomUUID()}.mp4")
 
     // Media3 Transformer must be created and started on the main looper.

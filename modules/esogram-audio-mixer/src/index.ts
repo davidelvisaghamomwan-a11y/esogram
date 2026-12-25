@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import type { VideoPlayer } from 'expo-video';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
 export type AudioMixOptions = {
@@ -36,6 +37,12 @@ export type VideoExportSegment = {
   endMs: number;
   still?: boolean;
   sourceUri?: string;
+  /** Speed changes at offsets from the start of this clipped source. */
+  speedCurve?: { offsetMs: number; speed: number }[];
+  /** Pitch multiplier for this video's original audio; native capability gated. */
+  voicePitch?: number;
+  /** Local photo used behind the person; supported only by updated Android builds. */
+  backgroundImageUri?: string;
   /** Column-major RGBA matrix for this segment. */
   colorMatrix?: number[];
   detail?: VideoDetailOptions;
@@ -70,7 +77,7 @@ export type TimelineExportOptions = {
   /** Column-major RGBA matrix applied before timeline overlays. */
   colorMatrix?: number[];
   detail?: { sharpen: number; vignette: number };
-  segments: (VideoExportSegment & { sourceUri: string })[];
+  segments: (VideoExportSegment & { sourceUri: string; playbackSpeed?: number })[];
   overlays: VideoExportOverlay[];
   speed: number;
   width: number;
@@ -89,6 +96,8 @@ export type TimelineExportOptions = {
   magicZoomCentersMs?: number[];
   magicZoomStrength?: number;
   magicDriftStrength?: number;
+  /** Four effect windows in output time. Strength is between zero and one. */
+  fourEffectWindows?: { startMs: number; endMs: number; strength: number }[];
 };
 
 type NativeAudioMixer = {
@@ -101,8 +110,60 @@ type NativeAudioMixer = {
   exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult>;
   supportsVideoAdjustments?(): boolean;
   supportsVideoDetailAdjustments?(): boolean;
+  supportsSegmentPlaybackSpeed?(): boolean;
+  supportsSpeedCurve?(): boolean;
+  supportsVoicePitch?(): boolean;
+  supportsFourEffect?(): boolean;
+  setFourEffectPreview?(player: VideoPlayer, strength: number): Promise<void>;
+  supportsVideoBackground?(): boolean;
+  createPersonMask?(imageUri: string): Promise<PersonMaskResult>;
+  compositePersonPhoto?(foreground: string, background: string, mask: string): Promise<PersonMaskResult>;
+  compositePersonPhotoWithTransform?(foreground: string, background: string, mask: string, scale: number, x: number, y: number): Promise<PersonMaskResult>;
   exportTimeline?(options: TimelineExportOptions): Promise<AudioMixResult>;
 };
+
+/** An alpha PNG in app cache. The caller owns and must delete the file. */
+export type PersonMaskResult = { uri: string; width: number; height: number };
+export type PersonTransform = { scale: number; x: number; y: number };
+
+export function supportsPersonPhotoTransform(): boolean {
+  return Platform.OS === 'android' && typeof NativeMixer?.compositePersonPhotoWithTransform === 'function';
+}
+
+/** Native building block for background replacement; the source file is never modified. */
+export async function createPersonMask(imageUri: string): Promise<PersonMaskResult> {
+  if (Platform.OS !== 'android' || !NativeMixer?.createPersonMask) {
+    throw new Error('Person masking requires an updated Android app.');
+  }
+  if (!/^(file|content):\/\//.test(imageUri)) {
+    throw new Error('Choose an image from your device.');
+  }
+  return NativeMixer.createPersonMask(imageUri);
+}
+
+/** Compose a local photo and mask into a new cached image. */
+export async function compositePersonPhoto(foreground: string, background: string, mask: string): Promise<PersonMaskResult> {
+  if (Platform.OS !== 'android' || !NativeMixer?.compositePersonPhoto) {
+    throw new Error('Photo backgrounds require an updated Android app.');
+  }
+  if (![foreground, background, mask].every((uri) => /^(file|content):\/\//.test(uri))) {
+    throw new Error('Choose images from your device.');
+  }
+  return NativeMixer.compositePersonPhoto(foreground, background, mask);
+}
+
+/** Reposition the person while leaving the source and background untouched. */
+export async function compositePersonPhotoWithTransform(foreground: string, background: string, mask: string, transform: PersonTransform): Promise<PersonMaskResult> {
+  if (!supportsPersonPhotoTransform() || !NativeMixer?.compositePersonPhotoWithTransform) {
+    throw new Error('Adjusting a photo background requires an updated Android app.');
+  }
+  if (![foreground, background, mask].every((uri) => /^(file|content):\/\//.test(uri))) throw new Error('Choose images from your device.');
+  if (!Number.isFinite(transform.scale) || transform.scale < 0.5 || transform.scale > 1.5 ||
+      !Number.isFinite(transform.x) || Math.abs(transform.x) > 0.5 || !Number.isFinite(transform.y) || Math.abs(transform.y) > 0.5) {
+    throw new Error('Invalid person position.');
+  }
+  return NativeMixer.compositePersonPhotoWithTransform(foreground, background, mask, transform.scale, transform.x, transform.y);
+}
 
 /**
  * Optional on purpose: an app build that does not include this native module
@@ -178,12 +239,59 @@ export function supportsVideoAdjustments(): boolean {
   return NativeMixer?.supportsVideoAdjustments?.() === true;
 }
 
+export function supportsFourEffect(): boolean {
+  return NativeMixer?.supportsFourEffect?.() === true && typeof NativeMixer?.setFourEffectPreview === 'function';
+}
+
+/** Apply to a dedicated preview player; the capability is gated until device verification. */
+export async function setFourEffectPreview(player: VideoPlayer, strength: number): Promise<void> {
+  if (!Number.isFinite(strength) || strength < 0 || strength > 1) throw new Error('Invalid Four effect strength.');
+  if (!supportsFourEffect() || !NativeMixer?.setFourEffectPreview) throw new Error('Four effect preview is not available in this build.');
+  await NativeMixer.setFourEffectPreview(player, strength);
+}
+
 export function supportsVideoDetailAdjustments(): boolean {
   return NativeMixer?.supportsVideoDetailAdjustments?.() === true;
 }
 
 export function isAudioMixerAvailable(): boolean {
   return NativeMixer != null;
+}
+
+function validateSpeedCurves(segments: VideoExportSegment[]): void {
+  const withCurves = segments.filter((segment) => segment.speedCurve !== undefined);
+  if (!withCurves.length) return;
+  if (!NativeMixer?.supportsSpeedCurve?.()) throw new Error('Speed curve export is not available in this app build.');
+  if (withCurves.some((segment) => {
+    const curve = segment.speedCurve!;
+    const playbackSpeed = (segment as VideoExportSegment & { playbackSpeed?: number }).playbackSpeed;
+    const duration = segment.endMs - segment.startMs;
+    return segment.still || playbackSpeed !== undefined || !Number.isFinite(duration) || duration <= 0 ||
+      !Array.isArray(curve) || !curve.length || curve.length > 20000 || curve[0]?.offsetMs !== 0 ||
+      curve.some((point, index) => !point || !Number.isSafeInteger(point.offsetMs) || point.offsetMs < 0 || point.offsetMs >= duration ||
+        !Number.isFinite(point.speed) || point.speed < 0.25 || point.speed > 4 || (index > 0 && point.offsetMs <= curve[index - 1].offsetMs));
+  })) throw new Error('Invalid speed curve.');
+}
+
+function validateVideoBackground(segments: VideoExportSegment[]): void {
+  if (!segments.some((segment) => segment.backgroundImageUri !== undefined)) return;
+  if (!NativeMixer?.supportsVideoBackground?.()) {
+    throw new Error('Video backgrounds are not available in this build yet.');
+  }
+  if (segments.some((segment) => segment.backgroundImageUri !== undefined &&
+      (segment.still || !/^(file|content):\/\//.test(segment.backgroundImageUri)))) {
+    throw new Error('Choose a local photo as the video background.');
+  }
+}
+
+function validateVoicePitch(segments: VideoExportSegment[]): void {
+  const altered = segments.filter((segment) => segment.voicePitch !== undefined);
+  if (!altered.length) return;
+  if (!NativeMixer?.supportsVoicePitch?.()) throw new Error('Voice effect export is not available in this app build.');
+  if (altered.some((segment) => segment.still || typeof segment.voicePitch !== 'number' ||
+      !Number.isFinite(segment.voicePitch) || segment.voicePitch < 0.5 || segment.voicePitch > 2)) {
+    throw new Error('Invalid voice effect pitch.');
+  }
 }
 
 export default {
@@ -209,6 +317,21 @@ export default {
     if (!NativeMixer?.exportTimeline) {
       throw new Error('Timeline export needs a new Esogram Android app build.');
     }
+    validateSpeedCurves(options.segments);
+    validateVoicePitch(options.segments);
+    validateVideoBackground(options.segments);
+    if (options.fourEffectWindows?.length && !NativeMixer.supportsFourEffect?.()) {
+      throw new Error('Update Esogram to export the Four effect.');
+    }
+    if (options.fourEffectWindows?.some(({ startMs, endMs, strength }) =>
+      !Number.isFinite(startMs) || !Number.isFinite(endMs) || !Number.isFinite(strength) ||
+      startMs < 0 || endMs <= startMs || strength < 0 || strength > 1)) {
+      throw new Error('Invalid Four effect timing.');
+    }
+    if (options.segments.some((segment) => segment.playbackSpeed !== undefined && segment.playbackSpeed !== options.speed) &&
+        !NativeMixer.supportsSegmentPlaybackSpeed?.()) {
+      throw new Error('Update Esogram to save or post a video with individual clip speeds.');
+    }
     if ((options.colorMatrix || options.segments.some((segment) => segment.colorMatrix)) && !supportsVideoAdjustments()) {
       throw new Error('Exporting video adjustments needs a new Esogram Android app build.');
     }
@@ -226,6 +349,9 @@ export default {
         'Video export needs the latest Esogram app build. Update the app and try again.',
       );
     }
+    validateSpeedCurves(options.segments);
+    validateVoicePitch(options.segments);
+    validateVideoBackground(options.segments);
     return NativeMixer.exportVideo(videoUri, options);
   },
 } satisfies NativeAudioMixer;

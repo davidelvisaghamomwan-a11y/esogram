@@ -2,8 +2,11 @@ import AudioMixer, { isTimelineExportAvailable, type TimelineExportOptions } fro
 import { deleteAsync } from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import type { AudioTrack, EditorClip, ExportSettings } from '@/src/types/create';
-import { videoAdjustmentMatrix, videoDetailAdjustments, type VideoAdjustments } from './videoAdjustments';
+import { combineVideoColorMatrices, videoAdjustmentMatrix, videoDetailAdjustments, videoFilterMatrix, type VideoAdjustments, type VideoFilterLook } from './videoAdjustments';
 import { mixVideoAudio } from './mixVideoAudio';
+import { resolvePlaybackSpeed } from './playbackSpeed';
+import { makeSpeedCurveExportSchedule, speedCurveBoundsMs } from './speedCurveExport';
+import type { SpeedCurvePoint } from './speedCurve';
 
 export type VideoSize = '1:1' | '3:4' | '4:5' | '9:16' | '16:9';
 export const DEFAULT_VIDEO_SIZE: VideoSize = '9:16';
@@ -27,6 +30,10 @@ export type VideoTransform = { scale: number; x: number; y: number };
 
 type Timeline = {
   clips: EditorClip[];
+  /** Optional source-time curves keyed by clip ID; native support is capability gated. */
+  speedCurves?: Record<string, readonly SpeedCurvePoint[]>;
+  /** Original-audio pitch factors keyed by clip ID; native support is capability gated. */
+  voicePitches?: Record<string, number>;
   speed: number;
   cameraVolume: number;
   musicVolume: number;
@@ -35,6 +42,8 @@ type Timeline = {
   /** Chosen video frame shape. Defaults to 9:16. */
   videoSize?: VideoSize;
   adjustments?: Partial<VideoAdjustments>;
+  /** Filter preview tone by clip ID, applied before the clip's adjustments. */
+  filterLooks?: Record<string, VideoFilterLook>;
   /** Video zoom and position inside the frame. */
   videoTransform?: VideoTransform | null;
   /** Output timeline times (ms) where a punch-zoom transition peaks. */
@@ -44,6 +53,8 @@ type Timeline = {
   magicZoomCentersMs?: number[];
   magicZoomStrength?: number;
   magicDriftStrength?: number;
+  /** Four effect windows in output seconds. */
+  fourEffectWindows?: { start: number; end: number; strength: number }[];
 };
 export type TimelineOverlayFrame = { uri: string; start: number; end: number };
 export type TimelineOverlay = {
@@ -69,25 +80,59 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
   const { clips, speed, exportSettings } = timeline;
   if (!clips.length) throw new Error('Choose a video clip first.');
   if (!Number.isFinite(speed) || speed < 0.25 || speed > 4) throw new Error('Choose a supported playback speed.');
+  for (const id of Object.keys(timeline.speedCurves ?? {})) {
+    if (clips.filter((clip) => clip.id === id).length !== 1) throw new Error('A speed curve clip is missing or duplicated.');
+  }
+  for (const id of Object.keys(timeline.voicePitches ?? {})) {
+    if (!id || clips.filter((clip) => clip.id === id).length !== 1) throw new Error('A voice effect clip is missing or duplicated.');
+  }
+  let totalDurationMs = 0;
   const segments = clips.map((clip) => {
     if (clip.type !== 'video' || !/^(file|content):\/\//.test(clip.uri) || !Number.isFinite(clip.sourceDuration)) {
       throw new Error('Replace missing or unsupported clips with videos from your phone.');
     }
-    const startMs = Math.round(Math.max(0, clip.start) * 1000);
-    const endMs = Math.round(Math.min(clip.sourceDuration, clip.end) * 1000);
+    const hasMappedCurve = timeline.speedCurves && Object.prototype.hasOwnProperty.call(timeline.speedCurves, clip.id);
+    const hasClipCurve = clip.speedCurve !== undefined;
+    if (hasClipCurve && (!clip.id || clips.filter((item) => item.id === clip.id).length !== 1)) throw new Error('A speed curve clip is missing or duplicated.');
+    if (hasMappedCurve && hasClipCurve) throw new Error('A speed curve has conflicting sources.');
+    const curvePoints = hasMappedCurve ? timeline.speedCurves?.[clip.id] : clip.speedCurve;
+    if ((hasMappedCurve || hasClipCurve) && !Array.isArray(curvePoints)) throw new Error('Invalid speed curve.');
+    const hasMappedPitch = timeline.voicePitches && Object.prototype.hasOwnProperty.call(timeline.voicePitches, clip.id);
+    const hasClipPitch = clip.voicePitch !== undefined;
+    if (hasClipPitch && (!clip.id || clips.filter((item) => item.id === clip.id).length !== 1)) throw new Error('A voice effect clip is missing or duplicated.');
+    if (hasMappedPitch && hasClipPitch) throw new Error('A voice effect has conflicting sources.');
+    const hasVoicePitch = hasMappedPitch || hasClipPitch;
+    const voicePitch = hasMappedPitch ? timeline.voicePitches?.[clip.id] : clip.voicePitch;
+    if (hasVoicePitch && (typeof voicePitch !== 'number' || !Number.isFinite(voicePitch) || voicePitch < 0.5 || voicePitch > 2)) {
+      throw new Error('Invalid voice effect pitch.');
+    }
+    const bounds = curvePoints ? speedCurveBoundsMs(clip.sourceDuration, clip.start, clip.end) : {
+      startMs: Math.round(Math.max(0, clip.start) * 1000), endMs: Math.round(Math.min(clip.sourceDuration, clip.end) * 1000),
+    };
+    const { startMs, endMs } = bounds;
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs - startMs < 50) {
       throw new Error('A clip has an invalid trim range.');
     }
+    const playbackSpeed = resolvePlaybackSpeed(speed, clip.initialSpeed, clip.editSpeed);
+    const curve = curvePoints ? makeSpeedCurveExportSchedule(curvePoints, clip.sourceDuration, startMs, endMs,
+      speed * (clip.initialSpeed ?? 1) * (clip.editSpeed ?? 1)) : null;
+    totalDurationMs += curve ? curve.durationMs : (endMs - startMs) / playbackSpeed;
     const adjustments = clip.adjustments ?? timeline.adjustments;
-    const colorMatrix = videoAdjustmentMatrix(adjustments);
+    const filterMatrix = videoFilterMatrix(timeline.filterLooks?.[clip.id]);
+    const colorMatrix = combineVideoColorMatrices(filterMatrix, videoAdjustmentMatrix(adjustments));
+    if (filterMatrix && colorMatrix?.some((value) => !Number.isFinite(value) || Math.abs(value) > 8)) {
+      throw new Error('This filter and adjustment combination is too strong to export. Reduce an adjustment and try again.');
+    }
     const detail = videoDetailAdjustments(adjustments);
     return {
       sourceUri: clip.uri, startMs, endMs,
+      ...(curve ? { speedCurve: curve.changes } : playbackSpeed !== speed ? { playbackSpeed } : {}),
+      ...(hasVoicePitch ? { voicePitch } : {}),
       ...(colorMatrix ? { colorMatrix } : {}),
       ...(detail.sharpen || detail.vignette || detail.grain ? { detail } : {}),
     };
   });
-  const durationMs = Math.round(segments.reduce((sum, clip) => sum + clip.endMs - clip.startMs, 0) / speed);
+  const durationMs = Math.round(totalDurationMs);
   const ratio = VIDEO_SIZE_VALUES[timeline.videoSize ?? DEFAULT_VIDEO_SIZE] ?? VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE];
   const requestedWidth = exportSettings.resolution === '4K' ? 2160 : 1080;
   // Keep 16:9 exact while giving the encoder even dimensions on both axes.
@@ -116,6 +161,11 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       magicZoomStrength: timeline.magicZoomStrength,
     } : {}),
     ...(timeline.magicDriftStrength ? { magicDriftStrength: timeline.magicDriftStrength } : {}),
+    ...(timeline.fourEffectWindows?.length ? {
+      fourEffectWindows: timeline.fourEffectWindows.map(({ start, end, strength }) => ({
+        startMs: Math.round(start * 1000), endMs: Math.round(end * 1000), strength: strength / 100,
+      })),
+    } : {}),
     overlays: overlays.flatMap((layer): NonNullable<TimelineExportOptions['overlays']>[number][] => {
       if (layer.frames?.length) {
         const frames = layer.frames.flatMap((frame) => {

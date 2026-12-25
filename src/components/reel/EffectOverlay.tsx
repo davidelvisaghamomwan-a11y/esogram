@@ -15,12 +15,14 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { StyleSheet, View } from 'react-native';
 import { findReelEffect, type ReelEffect } from '@/lib/reelEffects';
 import { editorEffectColors } from '@/lib/theme';
+import { normalizeEffectStrength } from '@/lib/media/effectStrength';
 
 type Props = {
   effect: ReelEffect | { id: string; name: string } | null;
   rounded?: number;
   /** Frame width in pixels. Fixed-size decals scale with it, so preview and 1080 px export match. */
   frameWidth?: number;
+  strength?: number;
 };
 
 const SPARKLES: { top: string; left: string; size: number; color: string; icon: 'sparkles' | 'star' | 'star-outline' }[] = [
@@ -51,14 +53,14 @@ const CONFETTI = Array.from({ length: 28 }, (_, index) => ({
 
 const EFFECT_REFERENCE_WIDTH = 360;
 
-export default function EffectOverlay({ effect, rounded = 0, frameWidth = EFFECT_REFERENCE_WIDTH }: Props) {
+export default function EffectOverlay({ effect, rounded = 0, frameWidth = EFFECT_REFERENCE_WIDTH, strength = 100 }: Props) {
   const item = findReelEffect(effect?.id);
   const kind = item?.kind ?? 'normal';
   if (kind === 'normal') return null;
   const s = Math.max(0.25, frameWidth / EFFECT_REFERENCE_WIDTH);
 
   return (
-    <View style={[StyleSheet.absoluteFill, styles.wrap, { borderRadius: rounded }]} pointerEvents="none">
+    <View style={[StyleSheet.absoluteFill, styles.wrap, { borderRadius: rounded, opacity: normalizeEffectStrength(strength) / 100 }]} pointerEvents="none">
       {kind === 'sparkle' ? (
         <>
           <LinearGradient
