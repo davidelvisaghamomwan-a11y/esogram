@@ -145,30 +145,33 @@ function transcodeH264(input, output) {
   if (probeCodec(output) !== 'h264') throw new Error('ffmpeg output is not H.264');
 }
 
-/** Confirms the live Worker serves a key with the expected content type. */
+/**
+ * Confirms the live Worker serves a key with the expected content type.
+ * D1 and R2 can take a moment to show a new write, so try a few times.
+ */
 async function verifyWorkerType(url, expectedType) {
-  let response;
-  try {
-    response = await fetch(url, { headers: { range: 'bytes=0-1023' } });
-  } catch {
-    throw new Error(`Worker check failed for ${url}: network error`);
+  let lastError = 'no response';
+  for (let attempt = 1; attempt <= 10; attempt += 1) {
+    try {
+      const response = await fetch(url, { headers: { range: 'bytes=0-1023' } });
+      const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      await response.body?.cancel?.().catch(() => {});
+      if ((response.ok || response.status === 206) && type === expectedType) {
+        return { type, url };
+      }
+      lastError = response.ok || response.status === 206
+        ? `content-type ${type || 'missing'}`
+        : `HTTP ${response.status}`;
+    } catch {
+      lastError = 'network error';
+    }
+    if (attempt < 10) await new Promise((resolve) => setTimeout(resolve, 3000));
   }
-  const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-  await response.body?.cancel?.().catch(() => {});
-  if (!response.ok && response.status !== 206) {
-    throw new Error(`Worker returned HTTP ${response.status} for ${url}`);
-  }
-  if (type !== expectedType) {
-    throw new Error(`Worker served ${type || 'no content-type'} instead of ${expectedType} for ${url}`);
-  }
-  return { type, url };
+  throw new Error(`Worker check failed for ${url}: ${lastError} instead of ${expectedType}`);
 }
 
-function servedUrl(id, key, kind) {
-  if (key.startsWith('ai-character/')) {
-    return `${WORKER_ORIGIN}/api/ai/character-media/${kind}/${encodeURIComponent(id)}`;
-  }
-  return `${WORKER_ORIGIN}/media/${key}`;
+function servedUrl(key) {
+  return `${WORKER_ORIGIN}/media/${String(key).replace(/^\/+/, '')}`;
 }
 
 function keyParts(imageKey) {
@@ -305,7 +308,7 @@ async function processTarget(target, row, hasPostMedia, aiRow, dir) {
     if (aiRow) {
       d1(`UPDATE ai_character_posts SET poster_key = ${sqlString(newPosterKey)} WHERE id = ${sqlString(id)} AND COALESCE(poster_key, '') = ''`);
     }
-    const served = await verifyWorkerType(servedUrl(id, videoKey, 'poster'), 'image/jpeg');
+    const served = await verifyWorkerType(servedUrl(newPosterKey), 'image/jpeg');
     summary(`${id}: first frame uploaded to ${newPosterKey}; posts.poster_key${aiNote} updated. Worker serves it with content-type ${served.type} at ${served.url}.`);
     return;
   }
@@ -352,7 +355,7 @@ async function processTarget(target, row, hasPostMedia, aiRow, dir) {
       const mediaKeysSql = nextMediaKeys ? `, media_keys = ${sqlString(nextMediaKeys)}` : '';
       d1(`UPDATE ai_character_posts SET media_key = ${sqlString(newKey)}${mediaKeysSql} WHERE id = ${sqlString(id)}`);
     }
-    const served = await verifyWorkerType(servedUrl(id, videoKey, 'post'), 'video/mp4');
+    const served = await verifyWorkerType(servedUrl(newKey), 'video/mp4');
     summary(`${id}: original backed up to ${backupKey}; H.264 copy uploaded to ${newKey}; posts.image_key${aiNote} updated. Worker serves it with content-type ${served.type} at ${served.url}.`);
   }
 }
