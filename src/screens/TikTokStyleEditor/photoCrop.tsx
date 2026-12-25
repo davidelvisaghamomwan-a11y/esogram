@@ -6,6 +6,7 @@ import {
   Modal,
   PanResponder,
   StyleSheet,
+  ScrollView,
   Text,
   View,
   useWindowDimensions,
@@ -28,11 +29,13 @@ import {
 const MIN_FRAME = 80;
 /** Invisible grab area (dp) around each corner bracket and edge tick. */
 const HANDLE_TOUCH = 48;
-export type PhotoRatio = 'original' | 'freeform' | '3:4' | '9:16' | '1:1' | '4:5';
+export type PhotoRatio = 'original' | 'freeform' | '3:4' | '9:16' | '1:1' | '4:3' | '16:9' | '4:5';
 const RATIO_VALUES: Record<Exclude<PhotoRatio, 'original' | 'freeform'>, number> = {
   '3:4': 3 / 4,
   '9:16': 9 / 16,
   '1:1': 1,
+  '4:3': 4 / 3,
+  '16:9': 16 / 9,
   // Older drafts can still carry 4:5. It is not in the crop row.
   '4:5': 4 / 5,
 };
@@ -53,6 +56,8 @@ const OPTIONS: { id: PhotoRatio; label: string }[] = [
   { id: '3:4', label: '3:4' },
   { id: '9:16', label: '9:16' },
   { id: '1:1', label: '1:1' },
+  { id: '4:3', label: '4:3' },
+  { id: '16:9', label: '16:9' },
 ];
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -91,7 +96,7 @@ function RatioIcon({ id }: { id: PhotoRatio }) {
       </View>
     );
   }
-  const size = id === '1:1' ? { width: 26, height: 26 } : id === '3:4' ? { width: 21, height: 28 } : { width: 16, height: 28 };
+  const size = id === '1:1' ? { width: 26, height: 26 } : id === '3:4' ? { width: 21, height: 28 } : id === '4:3' ? { width: 28, height: 21 } : id === '16:9' ? { width: 32, height: 18 } : { width: 16, height: 28 };
   return <View style={[styles.iconRect, size]} />;
 }
 
@@ -652,8 +657,20 @@ export function EditorPhotoCrop({
                 </Animated.View>
               </View>
 
-              {/* Frame: thick white L corners + edge ticks, no border, no grid */}
+              {/* Dim everything outside the selected crop rectangle. */}
+              <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                <View style={[styles.cropShade, { left: 0, top: 0, right: 0, height: frame.y }]} />
+                <View style={[styles.cropShade, { left: 0, top: frame.y + frame.h, right: 0, bottom: 0 }]} />
+                <View style={[styles.cropShade, { left: 0, top: frame.y, width: frame.x, height: frame.h }]} />
+                <View style={[styles.cropShade, { left: frame.x + frame.w, top: frame.y, right: 0, height: frame.h }]} />
+              </View>
+
+              {/* Rule-of-thirds grid and draggable frame handles. */}
               <View pointerEvents="box-none" style={{ position: 'absolute', left: frame.x, top: frame.y, width: frame.w, height: frame.h }}>
+                <View pointerEvents="none" style={[styles.gridLineVertical, { left: '33.333%' }]} />
+                <View pointerEvents="none" style={[styles.gridLineVertical, { left: '66.666%' }]} />
+                <View pointerEvents="none" style={[styles.gridLineHorizontal, { top: '33.333%' }]} />
+                <View pointerEvents="none" style={[styles.gridLineHorizontal, { top: '66.666%' }]} />
                 <View pointerEvents="none" style={[styles.lCorner, styles.lTL]} />
                 <View pointerEvents="none" style={[styles.lCorner, styles.lTR]} />
                 <View pointerEvents="none" style={[styles.lCorner, styles.lBL]} />
@@ -701,7 +718,7 @@ export function EditorPhotoCrop({
         ) : null}
 
         {/* Bottom ratio row: icon above label */}
-        <View style={styles.ratioRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.ratioRow}>
           {OPTIONS.map((item) => {
             const active = ratio === item.id;
             return (
@@ -719,7 +736,7 @@ export function EditorPhotoCrop({
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
 
         <View style={styles.bottomBar}>
           <Pressable accessibilityRole="button" accessibilityLabel="Cancel crop" onPress={onClose} style={styles.bottomButton}>
@@ -755,6 +772,9 @@ const styles = StyleSheet.create({
   rotateBox: { width: 20, height: 20, borderWidth: 2, borderColor: WHITE, borderRadius: 3 },
   rotateArrow: { position: 'absolute', right: -3, top: -9, color: WHITE, fontSize: 20, fontWeight: '700' },
   stage: { flex: 1, marginVertical: 6 },
+  cropShade: { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.62)' },
+  gridLineVertical: { position: 'absolute', top: 0, bottom: 0, width: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.72)' },
+  gridLineHorizontal: { position: 'absolute', left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.72)' },
   lCorner: { position: 'absolute', width: 24, height: 24, borderColor: WHITE },
   lTL: { left: 0, top: 0, borderTopWidth: 4, borderLeftWidth: 4 },
   lTR: { right: 0, top: 0, borderTopWidth: 4, borderRightWidth: 4 },
@@ -773,8 +793,8 @@ const styles = StyleSheet.create({
   sliderCentre: { position: 'absolute', alignSelf: 'center', width: 24, height: 36, alignItems: 'center', justifyContent: 'center' },
   sliderCentreMark: { width: 2, height: 14, backgroundColor: 'rgba(255,255,255,0.7)' },
   sliderThumb: { position: 'absolute', width: 14, height: 14, borderRadius: 7, marginLeft: -7, backgroundColor: WHITE },
-  ratioRow: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'flex-start', paddingTop: 8 },
-  ratioItem: { alignItems: 'center', minWidth: 58, gap: 6 },
+  ratioRow: { flexDirection: 'row', alignItems: 'flex-start', paddingTop: 8, paddingHorizontal: 2, gap: 8 },
+  ratioItem: { alignItems: 'center', width: 58, gap: 6 },
   ratioIconSlot: { width: 52, height: 48, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   ratioIconSlotActive: { backgroundColor: '#333333' },
   ratioLabel: { color: WHITE, fontSize: 13, fontWeight: '500' },
