@@ -21,6 +21,7 @@ import {
   isTruthyFlag,
   isVideoMedia,
   resolveMediaUrl,
+  resolvePosterUrl,
 } from '../lib/api';
 import type { EsogramPost } from '../lib/types';
 
@@ -45,7 +46,7 @@ function dedupeUrls(list: Array<string | null | undefined>): string[] {
 }
 
 export function getPostSlides(post: EsogramPost): MediaSlide[] {
-  const primaryPoster = resolveMediaUrl(post.poster_url || post.thumb_url);
+  const primaryPoster = resolvePosterUrl(post.poster_url || post.thumb_url);
   const topCandidates = dedupeUrls([
     post.image_url,
     post.low_url,
@@ -75,7 +76,7 @@ export function getPostSlides(post: EsogramPost): MediaSlide[] {
       const candidates =
         i === 0 ? dedupeUrls([...usableUrls, ...topCandidates]) : usableUrls;
       if (candidates.length === 0) continue;
-      const poster = resolveMediaUrl(s.poster_url || s.thumb_url) || (i === 0 ? primaryPoster : '');
+      const poster = resolvePosterUrl(s.poster_url || s.thumb_url) || (i === 0 ? primaryPoster : '');
       slides.push({
         url: candidates[0],
         candidates,
