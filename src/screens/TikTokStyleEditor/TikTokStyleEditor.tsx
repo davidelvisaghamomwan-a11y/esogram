@@ -186,6 +186,8 @@ const PHOTO_RATIOS: { id: Exclude<PhotoSize, 'original' | 'freeform'>; value: nu
   { id: '3:4', value: 3 / 4 },
   { id: '4:5', value: 4 / 5 },
   { id: '9:16', value: 9 / 16 },
+  { id: '4:3', value: 4 / 3 },
+  { id: '16:9', value: 16 / 9 },
 ];
 /** Photo zoom and position inside its frame. x and y are shares of the frame size. */
 type PhotoTransform = { scale: number; x: number; y: number; rotation?: number; flipX?: boolean; angle?: number; aspect?: number };
