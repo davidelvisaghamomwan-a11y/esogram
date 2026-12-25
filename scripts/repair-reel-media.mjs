@@ -22,6 +22,7 @@ const DATABASE = process.env.D1_DATABASE || 'Esogram';
 const WRANGLER = process.env.WRANGLER_BIN || 'wrangler';
 const FFMPEG = process.env.FFMPEG_BIN || 'ffmpeg';
 const FFPROBE = process.env.FFPROBE_BIN || 'ffprobe';
+const WORKER_ORIGIN = (process.env.WORKER_ORIGIN || 'https://esogram-api.davidelvisaghamomwan.workers.dev').replace(/\/+$/, '');
 
 let dryRun = true;
 if (process.env.DRY_RUN !== undefined) {
@@ -141,6 +142,33 @@ function transcodeH264(input, output) {
   ], { encoding: 'utf8', timeout: 60 * 60 * 1000 });
   if (result.status !== 0) throw new Error('ffmpeg transcode to H.264 failed');
   if (!existsSync(output) || statSync(output).size === 0) throw new Error('ffmpeg produced an empty video');
+  if (probeCodec(output) !== 'h264') throw new Error('ffmpeg output is not H.264');
+}
+
+/** Confirms the live Worker serves a key with the expected content type. */
+async function verifyWorkerType(url, expectedType) {
+  let response;
+  try {
+    response = await fetch(url, { headers: { range: 'bytes=0-1023' } });
+  } catch {
+    throw new Error(`Worker check failed for ${url}: network error`);
+  }
+  const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  await response.body?.cancel?.().catch(() => {});
+  if (!response.ok && response.status !== 206) {
+    throw new Error(`Worker returned HTTP ${response.status} for ${url}`);
+  }
+  if (type !== expectedType) {
+    throw new Error(`Worker served ${type || 'no content-type'} instead of ${expectedType} for ${url}`);
+  }
+  return { type, url };
+}
+
+function servedUrl(id, key, kind) {
+  if (key.startsWith('ai-character/')) {
+    return `${WORKER_ORIGIN}/api/ai/character-media/${kind}/${encodeURIComponent(id)}`;
+  }
+  return `${WORKER_ORIGIN}/media/${key}`;
 }
 
 function keyParts(imageKey) {
@@ -199,7 +227,7 @@ function reportRows(allTargets, byId) {
   summary('');
 }
 
-function processTarget(target, row, hasPostMedia, aiRow, dir) {
+async function processTarget(target, row, hasPostMedia, aiRow, dir) {
   const id = target.id;
   const videoKey = row.image_key || '';
   const posterKey = row.poster_key || '';
@@ -277,7 +305,8 @@ function processTarget(target, row, hasPostMedia, aiRow, dir) {
     if (aiRow) {
       d1(`UPDATE ai_character_posts SET poster_key = ${sqlString(newPosterKey)} WHERE id = ${sqlString(id)} AND COALESCE(poster_key, '') = ''`);
     }
-    summary(`${id}: first frame uploaded to ${newPosterKey}; posts.poster_key${aiNote} updated.`);
+    const served = await verifyWorkerType(servedUrl(id, videoKey, 'poster'), 'image/jpeg');
+    summary(`${id}: first frame uploaded to ${newPosterKey}; posts.poster_key${aiNote} updated. Worker serves it with content-type ${served.type} at ${served.url}.`);
     return;
   }
 
@@ -323,7 +352,8 @@ function processTarget(target, row, hasPostMedia, aiRow, dir) {
       const mediaKeysSql = nextMediaKeys ? `, media_keys = ${sqlString(nextMediaKeys)}` : '';
       d1(`UPDATE ai_character_posts SET media_key = ${sqlString(newKey)}${mediaKeysSql} WHERE id = ${sqlString(id)}`);
     }
-    summary(`${id}: original backed up to ${backupKey}; H.264 copy uploaded to ${newKey}; posts.image_key${aiNote} updated.`);
+    const served = await verifyWorkerType(servedUrl(id, videoKey, 'post'), 'video/mp4');
+    summary(`${id}: original backed up to ${backupKey}; H.264 copy uploaded to ${newKey}; posts.image_key${aiNote} updated. Worker serves it with content-type ${served.type} at ${served.url}.`);
   }
 }
 
@@ -338,7 +368,7 @@ function writeStepSummary() {
   }
 }
 
-function main() {
+async function main() {
   try {
     checkTools();
     const { allTargets, byId, hasPostMedia, aiById } = readTargets();
@@ -355,7 +385,7 @@ function main() {
       }
       const dir = mkdtempSync(path.join(tmpdir(), 'esogram-reel-repair-'));
       try {
-        processTarget(target, row, hasPostMedia, aiById.get(target.id) || null, dir);
+        await processTarget(target, row, hasPostMedia, aiById.get(target.id) || null, dir);
       } catch (error) {
         fail(target.id, error instanceof Error ? error.message : String(error));
       } finally {
