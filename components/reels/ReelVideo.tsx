@@ -26,7 +26,7 @@ import { toImageSource } from '@/lib/feed';
 import { API_BASE_URL } from '@/lib/config';
 import { getMediaAuthHeaders } from '@/lib/media-auth';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
-import type { Reel } from '@/lib/reels';
+import { safeReelPoster, type Reel } from '@/lib/reels';
 import { cacheVideo, cancelCacheVideo, getVerifiedCachedVideoUri, getCachedVideoUriSync } from '@/lib/videoCache';
 import { getActiveReelGeneration, getReelPlayer, getReelPlayerEpoch, getReelPlayerSourceUri, isActiveReelPlayer, registerReelSoundtrack, replaceActiveReelSource, setActiveReelMuted } from '@/lib/media/reelPlayerPool';
 import {
@@ -78,7 +78,7 @@ export function ReelVideo(props: Props) {
     return (
       <View style={StyleSheet.absoluteFill}>
         <ExpoImage
-          source={toImageSource(reel.poster)}
+          source={toImageSource(safeReelPoster(reel.poster, reel.video))}
           style={StyleSheet.absoluteFill}
           contentFit="cover"
           cachePolicy="memory-disk"
@@ -105,7 +105,7 @@ export function ReelVideo(props: Props) {
     return (
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
         <ExpoImage
-          source={toImageSource(reel.poster)}
+          source={toImageSource(safeReelPoster(reel.poster, reel.video))}
           style={StyleSheet.absoluteFill}
           contentFit="cover"
           cachePolicy="memory-disk"
@@ -487,7 +487,7 @@ function ReelVideoPlayer({
       {!shownFirstFrame ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <ExpoImage
-            source={toImageSource(reel.poster)}
+            source={toImageSource(safeReelPoster(reel.poster, reel.video))}
             onLoad={() => setPosterVisible(true)}
             onError={() => setPosterVisible(false)}
             style={StyleSheet.absoluteFill}

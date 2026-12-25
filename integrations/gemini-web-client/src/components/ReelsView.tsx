@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { CaptionText } from './CaptionText';
-import { AiBadge, VerifiedBadge } from './VerifiedBadge';
+import { VerifiedBadge } from './VerifiedBadge';
 import {
   fetchReels,
   formatCount,
@@ -211,7 +211,6 @@ function ReelSlide({
               {reel.username}
               {isTruthyFlag(reel.is_verified) ? <VerifiedBadge size={13} /> : null}
             </span>
-            {isTruthyFlag(reel.ai_generated) ? <AiBadge /> : null}
           </button>
 
           {(reel.caption || reel.title) && (
