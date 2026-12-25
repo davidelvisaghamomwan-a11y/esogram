@@ -39,6 +39,7 @@ import { useSuspendedStore } from '@/store/suspendedStore';
 import { dobProblem, isoFromParts, partsFromISO } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { captureActiveAccountAuth, rememberAccountProfile } from '@/store/accountStore';
 // The rule lives in one place, so every username field agrees.
 import { USERNAME_AVAILABLE, USERNAME_TAKEN, normalizeUsername, usernameError } from '@/lib/username';
 
@@ -164,9 +165,11 @@ const Createaccount = () => {
 
     setBusy(true);
     try {
+      await captureActiveAccountAuth();
       // Email, date of birth and gender go to register together. The Worker
       // refuses the account when the birthday is missing or under 13.
-      await signUp(handle, password, fullName, address, birthDate, gender);
+      const profile = await signUp(handle, password, fullName, address, birthDate, gender);
+      await rememberAccountProfile(profile).catch(() => false);
       await useAccountDeleteStore.getState().reset();
       router.replace({ pathname: '/verify-email', params: { email: address } });
     } catch (err) {
@@ -233,6 +236,7 @@ const Createaccount = () => {
     }
     setFacebookBusy(true);
     try {
+      await captureActiveAccountAuth();
       const result = await promptFacebook();
       const resultError = facebookAuthErrorMessage(result);
       if (resultError) throw new Error(resultError);
@@ -240,6 +244,7 @@ const Createaccount = () => {
       if (!accessToken) return;
       const signedIn = await signInWithFacebookAccessToken(accessToken);
       if (signedIn.profile) {
+        await rememberAccountProfile(signedIn.profile).catch(() => false);
         await useAccountDeleteStore.getState().reset();
         router.replace('/home');
       } else {

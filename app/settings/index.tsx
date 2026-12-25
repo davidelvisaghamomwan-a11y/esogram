@@ -125,16 +125,19 @@ export default function SettingsMainScreen() {
     });
     if (!ok) return;
     await useAccountStore.getState().logout();
+    const nextAccount = useAccountStore.getState().active();
     // Firebase keeps its own session in AsyncStorage; signOut clears it.
     await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
-    // The 2FA key and saved-login token must not survive a logout.
-    await clearSecureTokens();
-    await signOut().catch(() => {});
+    if (!nextAccount) {
+      // The 2FA key and saved-login token must not survive the last logout.
+      await clearSecureTokens();
+      await signOut().catch(() => {});
+    }
     // The badge belongs to the signed-in account.
     useNotificationStore.setState({ toast: null });
     show(`Logged out of @${me}`);
-    if (remaining.length > 0) {
-      goReplace(`/profile/${remaining[0].username}`);
+    if (nextAccount) {
+      goReplace(`/profile/${nextAccount.username}`);
       return;
     }
     goReplace('/login');

@@ -4,7 +4,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { auth } from '@/lib/firebase';
-import { confirmEmailCode, sendEmailConfirmationCode, signOut } from '@/lib/api';
+import { confirmEmailCode, fetchSessionUser, sendEmailConfirmationCode, signOut } from '@/lib/api';
+import { rememberAccountProfile } from '@/store/accountStore';
 
 export default function VerifyEmailScreen() {
   const theme = useTheme();
@@ -25,6 +26,8 @@ export default function VerifyEmailScreen() {
     setBusy(true);
     try {
       await confirmEmailCode(email, code);
+      const profile = await fetchSessionUser().catch(() => null);
+      if (profile) await rememberAccountProfile(profile).catch(() => false);
       router.replace('/onboarding' as never);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not confirm the code.');

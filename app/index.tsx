@@ -52,7 +52,7 @@ import { isAccountDisabledError } from '@/lib/disabledApi';
 import { suspendedInfoFromError } from '@/lib/suspendedApi';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import { restoreDeletedAccountSession } from '@/lib/deletedActions';
-import { useAccountStore } from '@/store/accountStore';
+import { captureActiveAccountAuth, rememberAccountProfile } from '@/store/accountStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { confirm } from '@/utils/confirm';
@@ -234,6 +234,7 @@ export default function App() {
     }
     setGoogleBusy(true);
     try {
+      await captureActiveAccountAuth();
       let signedIn: Awaited<ReturnType<typeof signInWithGoogleIdToken>>;
       if (Platform.OS === 'web') {
         // Full-page redirect avoids blocked or orphaned Firebase popups on
@@ -253,6 +254,7 @@ export default function App() {
         signedIn = await signInWithGoogleIdToken(outcome.idToken);
       }
       if (signedIn.profile) {
+        await rememberAccountProfile(signedIn.profile).catch(() => false);
         router.replace('/home');
       } else {
         // A new Google account has no username and no date of birth. Both are
@@ -301,6 +303,7 @@ export default function App() {
     }
     setFacebookBusy(true);
     try {
+      await captureActiveAccountAuth();
       const result = await promptFacebook();
       const resultError = facebookAuthErrorMessage(result);
       if (resultError) throw new Error(resultError);
@@ -308,6 +311,7 @@ export default function App() {
       if (!accessToken) return;
       const signedIn = await signInWithFacebookAccessToken(accessToken);
       if (signedIn.profile) {
+        await rememberAccountProfile(signedIn.profile).catch(() => false);
         router.replace('/home');
       } else {
         // A new Facebook account has no username and no date of birth. Both are
@@ -400,21 +404,6 @@ export default function App() {
     router.replace('/feed');
   };
 
-  /** Keeps the signed-in profile in the device account list for Add account. */
-  const rememberAccount = async (profile: UserProfile): Promise<boolean> => {
-    const store = useAccountStore.getState();
-    const existing = store.accounts.find(
-      (account) => account.username.toLowerCase() === profile.username.toLowerCase()
-    );
-    if (existing) return store.switchAccount(existing.id);
-    return store.addAccount({
-      username: profile.username,
-      name: profile.displayName || profile.username,
-      avatar: typeof profile.avatar === 'string' ? profile.avatar : '',
-      email: profile.email ?? '',
-    });
-  };
-
   const onLoginPress = async () => {
     if (busy) return;
     setError('');
@@ -459,18 +448,18 @@ export default function App() {
 
     setBusy(true);
     try {
+      await captureActiveAccountAuth();
       const profile = await signIn(identifier.trim(), password);
       if (reactivateMode || cancelDeletionMode) {
         await finishDeletionLogin();
         return;
       }
-      if (addMode) {
-        const added = await rememberAccount(profile);
-        if (!added) {
-          await signOut().catch(() => {});
-          setError('This device cannot add another account. Remove one in Switch account first.');
-          return;
-        }
+      // Every successful login keeps its own real Firebase session for Switch account.
+      const remembered = await rememberAccountProfile(profile);
+      if (!remembered && addMode) {
+        await signOut().catch(() => {});
+        setError('This device cannot add another account. Remove one in Switch account first.');
+        return;
       }
       router.replace('/home');
     } catch (err) {
@@ -527,13 +516,11 @@ export default function App() {
         setError('Signed in, but this account has no profile yet.');
         return;
       }
-      if (addMode) {
-        const added = await rememberAccount(profile);
-        if (!added) {
-          await signOut().catch(() => {});
-          setError('This device cannot add another account. Remove one in Switch account first.');
-          return;
-        }
+      const remembered = await rememberAccountProfile(profile);
+      if (!remembered && addMode) {
+        await signOut().catch(() => {});
+        setError('This device cannot add another account. Remove one in Switch account first.');
+        return;
       }
       router.replace('/home');
     } catch (err) {

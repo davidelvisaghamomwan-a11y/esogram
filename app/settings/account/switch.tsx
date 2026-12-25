@@ -47,7 +47,7 @@ export default function SwitchAccountScreen() {
     }
     const ok = await switchAccount(id);
     if (!ok) {
-      show('That account could not be opened.');
+      show(`@${username} has no saved login. Log in to this account again to restore it.`);
       return;
     }
     show(`Switched to @${username}`);

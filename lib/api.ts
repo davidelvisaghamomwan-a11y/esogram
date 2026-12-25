@@ -571,9 +571,8 @@ export async function signUp(
     if (data.user.gender !== gender) {
       throw new ApiError('Could not save your gender. Try again.', 500, 'profile_save_failed');
     }
-    // Send the confirmation code through the Worker mail service. A mail
-    // failure must not roll back the new account; the confirm screen can resend.
-    await sendEmailConfirmationCode(email).catch(() => {});
+    // The confirm screen sends the 6-digit code when the user taps the button.
+    // Sending here too would hit the resend limit on the first tap.
     return mapProfile(data.user);
   } catch (err) {
     // A retry after a lost response finds the row already there: that is success.

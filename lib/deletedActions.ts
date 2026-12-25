@@ -24,6 +24,8 @@ export async function endDeletedAccountSession(info: DeletedInfo): Promise<void>
     await accounts.logout().catch(() => {});
   }
   await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
+  // Another saved account may have taken over: keep its real login intact.
+  if (useAccountStore.getState().active()) return;
   await clearSecureTokens().catch(() => {});
   await signOut().catch(() => {});
 }

@@ -19,6 +19,14 @@ import {
   ensureAccountToken,
   readAccountToken,
 } from '@/lib/accountTokens';
+import {
+  activateAccountAuth,
+  captureActiveAuthIfMissing,
+  clearFirebaseAuthState,
+  deleteAccountAuth,
+  findAccountForCurrentFirebaseUid,
+  saveCurrentAuthForAccount,
+} from '@/lib/accountAuth';
 import { useProfileStore } from '@/store/profileStore';
 
 const STORAGE_KEY = 'instaclone.accounts.v1';
@@ -122,8 +130,10 @@ export const useAccountStore = create<AccountState>((set, get) => ({
       // A corrupt blob starts with no account.
     }
 
-    // Every account needs a keychain token.
+    // Every account needs a keychain token and its own real login snapshot.
     await Promise.all(data.accounts.map((account) => ensureAccountToken(account.id)));
+    const activeBeforeReady = data.accounts.find((account) => account.id === data.activeId);
+    if (activeBeforeReady) await captureActiveAuthIfMissing(activeBeforeReady.id).catch(() => false);
 
     set({ ...data, status: 'ready' });
     // Persist the migration so legacy demo accounts do not return on next launch.
@@ -160,6 +170,8 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     };
 
     await ensureAccountToken(account.id);
+    // The login that just finished is this new account's own real session.
+    await saveCurrentAuthForAccount(account.id).catch(() => false);
     const accounts = [...state.accounts, account];
     set({ accounts, activeId: account.id });
     save({ accounts, activeId: account.id });
@@ -174,7 +186,24 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     const state = get();
     const account = state.accounts.find((item) => item.id === id);
     if (!account) return false;
-    // Reading the token here proves the keychain entry exists for this account.
+    const previousId = state.activeId;
+    if (previousId && previousId !== id) {
+      // Keep the latest tokens of the account we are leaving.
+      const ownerId = await findAccountForCurrentFirebaseUid(
+        state.accounts.map((item) => item.id),
+        previousId
+      );
+      if (ownerId) await saveCurrentAuthForAccount(ownerId).catch(() => false);
+    }
+    // Change the real Firebase login and its Worker session first. If the
+    // saved account has no usable login, do not pretend the switch worked.
+    const activated = await activateAccountAuth(account.id);
+    if (!activated) {
+      if (previousId && previousId !== id) {
+        await activateAccountAuth(previousId).catch(() => false);
+      }
+      return false;
+    }
     await ensureAccountToken(account.id);
     set({ activeId: id });
     save({ accounts: state.accounts, activeId: id });
@@ -187,19 +216,31 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     const state = get();
     const remaining = state.accounts.filter((account) => account.id !== id);
     await deleteAccountToken(id);
+    await deleteAccountAuth(id);
 
     if (remaining.length === 0) {
       set({ accounts: [], activeId: '' });
       save({ accounts: [], activeId: '' });
+      await clearFirebaseAuthState();
       return;
     }
 
     if (state.activeId === id) {
-      const next = remaining[0];
-      set({ accounts: remaining, activeId: next.id });
-      save({ accounts: remaining, activeId: next.id });
-      if (useProfileStore.getState().users[next.username]) {
-        useProfileStore.getState().replaceMe(next.username);
+      let next: AccountRecord | undefined;
+      for (const candidate of remaining) {
+        if (await activateAccountAuth(candidate.id)) {
+          next = candidate;
+          break;
+        }
+      }
+      set({ accounts: remaining, activeId: next?.id ?? '' });
+      save({ accounts: remaining, activeId: next?.id ?? '' });
+      if (next) {
+        if (useProfileStore.getState().users[next.username]) {
+          useProfileStore.getState().replaceMe(next.username);
+        }
+      } else {
+        await clearFirebaseAuthState();
       }
       return;
     }
@@ -209,17 +250,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
   },
 
   deactivateActive: async () => {
-    const state = get();
-    const active = state.active();
-    if (!active) return;
-    const remaining = state.accounts.filter((account) => account.id !== active.id);
-    await deleteAccountToken(active.id);
-    const next = remaining[0];
-    set({ accounts: remaining, activeId: next?.id ?? '' });
-    save({ accounts: remaining, activeId: next?.id ?? '' });
-    if (next && useProfileStore.getState().users[next.username]) {
-      useProfileStore.getState().replaceMe(next.username);
-    }
+    await get().logout();
   },
 
   logout: async () => {
@@ -228,12 +259,25 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     if (!active) return;
     const remaining = state.accounts.filter((account) => account.id !== active.id);
     await deleteAccountToken(active.id);
-    const next = remaining[0];
-    set({ accounts: remaining, activeId: next?.id ?? '' });
-    save({ accounts: remaining, activeId: next?.id ?? '' });
-    if (next && useProfileStore.getState().users[next.username]) {
-      useProfileStore.getState().replaceMe(next.username);
+    await deleteAccountAuth(active.id);
+    let next: AccountRecord | undefined;
+    for (const candidate of remaining) {
+      if (await activateAccountAuth(candidate.id)) {
+        next = candidate;
+        break;
+      }
     }
+    if (next) {
+      set({ accounts: remaining, activeId: next.id });
+      save({ accounts: remaining, activeId: next.id });
+      if (useProfileStore.getState().users[next.username]) {
+        useProfileStore.getState().replaceMe(next.username);
+      }
+      return;
+    }
+    set({ accounts: remaining, activeId: '' });
+    save({ accounts: remaining, activeId: '' });
+    await clearFirebaseAuthState();
   },
 
   updateActive: (patch) => {
@@ -257,11 +301,47 @@ export const useAccountStore = create<AccountState>((set, get) => ({
 
   clearAll: async () => {
     const ids = get().accounts.map((account) => account.id);
-    await Promise.all(ids.map((id) => deleteAccountToken(id)));
+    await Promise.all(ids.map(async (id) => {
+      await deleteAccountToken(id);
+      await deleteAccountAuth(id);
+    }));
     set({ accounts: [], activeId: '' });
     await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    await clearFirebaseAuthState();
   },
 }));
+
+/** Saves the active account's latest Firebase tokens before a new login starts. */
+export async function captureActiveAccountAuth(): Promise<void> {
+  const active = useAccountStore.getState().active();
+  if (active) await saveCurrentAuthForAccount(active.id).catch(() => false);
+}
+
+/** Adds the current real login to the saved account list, or switches to it. */
+export async function rememberAccountProfile(profile: {
+  username: string;
+  displayName?: string | null;
+  avatar?: unknown;
+  email?: string | null;
+}): Promise<boolean> {
+  const username = String(profile.username ?? '').trim().toLowerCase();
+  if (!username) return false;
+  const store = useAccountStore.getState();
+  const existing = store.accounts.find(
+    (account) => account.username.toLowerCase() === username
+  );
+  if (existing) {
+    // A fresh login for an existing saved account replaces its old snapshot.
+    await saveCurrentAuthForAccount(existing.id).catch(() => false);
+    return store.switchAccount(existing.id);
+  }
+  return store.addAccount({
+    username,
+    name: profile.displayName || username,
+    avatar: typeof profile.avatar === 'string' ? profile.avatar : '',
+    email: profile.email ?? '',
+  });
+}
 
 /* Hydrate once on the client. A server render has no AsyncStorage. */
 if (typeof window !== 'undefined') {

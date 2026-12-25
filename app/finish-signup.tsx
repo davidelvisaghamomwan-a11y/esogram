@@ -39,6 +39,7 @@ import { dobProblem, isoFromParts, partsFromISO, type DobParts } from '@/lib/dob
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 import { PrimaryButton, ScreenHeader, SectionLabel, useNotice, Notice } from '@/components/profile/ui';
 import { USERNAME_HELPER, USERNAME_TAKEN, normalizeUsername, usernameError } from '@/lib/username';
+import { rememberAccountProfile } from '@/store/accountStore';
 
 
 
@@ -140,7 +141,8 @@ export default function FinishSignupScreen() {
 
       // The Worker checks the 13+ rule and stores birthday and gender with
       // the new profile. No row is made for anyone below 13.
-      await createProfileForSignedInAccount(handle, fullName, birthDate, gender);
+      const profile = await createProfileForSignedInAccount(handle, fullName, birthDate, gender);
+      await rememberAccountProfile(profile).catch(() => false);
 
       await fetchSessionUser().catch(() => null);
       show('Profile created');
