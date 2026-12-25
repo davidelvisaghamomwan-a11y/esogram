@@ -352,13 +352,24 @@ export function ProfileView({
                   onClick={() => onOpenPostById(post.id, post)}
                   className="relative aspect-square bg-[var(--skeleton)] overflow-hidden group cursor-pointer block"
                 >
-                  <img
-                    src={thumb}
-                    alt={post.caption || post.username}
-                    loading="lazy"
-                    onError={() => markPostBroken(post.id)}
-                    className="w-full h-full object-cover"
-                  />
+                  {!isVideoMedia(undefined, thumb) ? (
+                    <img
+                      src={thumb}
+                      alt={post.caption || post.username}
+                      loading="lazy"
+                      onError={() => markPostBroken(post.id)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <video
+                      src={thumb}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      onError={() => markPostBroken(post.id)}
+                      className="w-full h-full object-cover"
+                    />
+                  )}
                 </button>
               );
             })}

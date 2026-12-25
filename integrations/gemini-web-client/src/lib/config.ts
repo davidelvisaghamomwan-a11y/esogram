@@ -25,4 +25,5 @@ export const DEFAULT_PROFILE_USERNAME = 'davidaghmomwan';
 
 export const HIDDEN_POST_IDS = new Set<string>([
   'editor-878cfaec-45f2-4d5b-b4aa-e8f13580517e',
+  'c1f6882a-adc9-4d59-8d99-d40f30ae8fae',
 ]);
