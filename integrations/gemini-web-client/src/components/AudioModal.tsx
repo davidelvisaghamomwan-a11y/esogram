@@ -5,6 +5,7 @@ import {
   formatCount,
   getAudioStreamUrl,
   resolveMediaUrl,
+  resolvePosterUrl,
 } from '../lib/api';
 import type { EsogramAudioDetail, EsogramPost, EsogramReel } from '../lib/types';
 
@@ -25,7 +26,7 @@ function audioReelToPost(reel: EsogramReel): EsogramPost {
     is_verified: reel.is_verified,
     ai_generated: reel.ai_generated,
     image_url: reel.video_url || reel.low_url,
-    poster_url: reel.poster_url,
+    poster_url: resolvePosterUrl(reel.poster_url) || null,
     media_type: 'video',
     caption: reel.caption || reel.title,
     created_at: reel.created_at,
@@ -175,7 +176,7 @@ export function AudioModal({
           ) : (
             <div className="grid grid-cols-3 gap-1">
               {reels.map((r) => {
-                const poster = resolveMediaUrl(r.poster_url);
+                const poster = resolvePosterUrl(r.poster_url);
                 return (
                   <button
                     key={r.id}
