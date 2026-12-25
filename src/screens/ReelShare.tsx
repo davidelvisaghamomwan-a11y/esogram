@@ -400,6 +400,7 @@ export default function ReelShare() {
         })),
         locationId: store.location?.id,
         audience: AUDIENCE_VALUE[audience],
+        allowComments: !reelAdvanced.commentsOff,
         hideFromFeed: store.settings.hideFromFeed,
         allowDownloads: reelAdvanced.allowDownloads,
         signal: abort.signal,

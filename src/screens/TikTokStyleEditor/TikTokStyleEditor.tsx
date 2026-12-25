@@ -1006,7 +1006,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       setDetails((previous) => ({ ...previous, privacySettings: normalizePostPrivacy({
         ...previous.privacySettings,
         audience: saved.audience,
-        allowComments: saved.allowComments,
+        allowComments: true,
         allowReuse: saved.allowReuse,
       }) }));
     });

@@ -482,6 +482,7 @@ export default function CreateCaptionScreen() {
               track: tag.track ?? [],
             })),
             audience: AUDIENCE_VALUE[audience],
+            allowComments: !settings.disableComments,
             hideFromFeed: settings.hideFromFeed,
             signal: abort.signal,
             onProgress: (value, label) => { setProgress(value); setUploadLabel(label); },
@@ -671,6 +672,7 @@ export default function CreateCaptionScreen() {
           videoVolume,
           musicVolume,
           audience: AUDIENCE_VALUE[audience],
+          allowComments: !settings.disableComments,
           // The Add Music screen stores the selected track in createStore.
           // Use that selection for photo posts and reels instead of relying only
           // on optional deep-link parameters (which are absent in the normal flow).
