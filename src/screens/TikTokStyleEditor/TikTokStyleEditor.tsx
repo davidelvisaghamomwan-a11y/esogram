@@ -3050,18 +3050,20 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       const mixed = await AudioMixer.mix(media.uri, voiceover.uri, {
         sourceIsPhoto: media.type === 'image', videoDurationMs: durationMs,
         musicStartMs: voiceover.sourceStartMs + sourceOffsetMs, musicDelayMs: delayMs, musicDurationMs: voiceDurationMs,
-        videoVolume: keepOriginalSound ? (soundCues.length ? videoVolume : 1) : 0, musicVolume: voiceover.volume,
+        videoVolume: keepOriginalSound ? videoVolume : 0, musicVolume: voiceover.volume,
       });
       if (controller.signal.aborted) throw new Error('cancelled');
       media = { ...media, uri: mixed.uri, type: 'video', duration: mixed.durationMs / 1000, editedExport: true };
     }
     const cues = storyReleases ? previewSoundCues : soundCues;
-    if (cues.length) {
+    const applyOriginalGain = media.type === 'video' && !voiceOnSlide &&
+      (videoVolume !== 1 || Boolean(voiceover && !keepOriginalSound));
+    if (cues.length || (voiceover && applyOriginalGain)) {
       const mixed = await mixTimelineSoundEffects({
         uri: media.uri, still: media.type === 'image',
         durationMs: Math.max(1, Math.round((span.end - span.start) * 1000)),
         offsetMs: Math.round(span.start * 1000), cameraGain: voiceOnSlide ? 1 : voiceover && !keepOriginalSound ? 0 : videoVolume,
-        ensureGain: media.type === 'video' && !voiceOnSlide && (videoVolume !== 1 || Boolean(voiceover && !keepOriginalSound)),
+        ensureGain: applyOriginalGain,
         cues, signal: controller.signal,
       });
       if (mixed) media = { ...media, uri: mixed.uri, type: 'video', duration: mixed.durationMs / 1000, editedExport: true };
@@ -3207,7 +3209,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                 }
               : null,
           ...attachedAudio,
-          videoVolume: soundCues.length ? 1 : videoVolume,
+          videoVolume: soundCues.length || voiceover ? 1 : videoVolume,
           musicVolume,
           musicMuted,
           audience: PHOTO_AUDIENCE[audience],
