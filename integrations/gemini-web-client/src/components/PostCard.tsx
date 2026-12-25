@@ -21,6 +21,7 @@ import {
   isTruthyFlag,
   isVideoMedia,
   resolveMediaUrl,
+  resolvePosterUrl,
 } from '../lib/api';
 import type { EsogramPost } from '../lib/types';
 
@@ -45,7 +46,7 @@ function dedupeUrls(list: Array<string | null | undefined>): string[] {
 }
 
 export function getPostSlides(post: EsogramPost): MediaSlide[] {
-  const primaryPoster = resolveMediaUrl(post.poster_url || post.thumb_url);
+  const primaryPoster = resolvePosterUrl(post.poster_url || post.thumb_url);
   const topCandidates = dedupeUrls([
     post.image_url,
     post.low_url,
@@ -75,7 +76,7 @@ export function getPostSlides(post: EsogramPost): MediaSlide[] {
       const candidates =
         i === 0 ? dedupeUrls([...usableUrls, ...topCandidates]) : usableUrls;
       if (candidates.length === 0) continue;
-      const poster = resolveMediaUrl(s.poster_url || s.thumb_url) || (i === 0 ? primaryPoster : '');
+      const poster = resolvePosterUrl(s.poster_url || s.thumb_url) || (i === 0 ? primaryPoster : '');
       slides.push({
         url: candidates[0],
         candidates,
@@ -124,7 +125,8 @@ export function PostCard({
   const activeSlide = slides[safeSlideIdx];
   const activeMediaUrl = activeSlide?.candidates[candidateIdx] || activeSlide?.url || '';
   const isVerified = isTruthyFlag(post.is_verified);
-  const isAi = isTruthyFlag(post.is_ai) || isTruthyFlag(post.ai_generated);
+  const isAiCharacter = isTruthyFlag(post.is_ai);
+  const isAiGenerated = isTruthyFlag(post.ai_generated);
   const liked = isTruthyFlag(post.liked_by_me);
   const saved = isTruthyFlag(post.saved_by_me);
   const audioLabel = post.audio?.title || post.audio?.name || '';
@@ -212,7 +214,7 @@ export function PostCard({
                 {post.username}
               </button>
               {isVerified ? <VerifiedBadge size={13} /> : null}
-              {isAi ? (
+              {isAiGenerated && !isAiCharacter ? (
                 <span className="ml-1 text-[10px] font-medium text-[var(--text-muted)] border border-[var(--border)] rounded px-1 py-px leading-tight shrink-0">
                   AI
                 </span>
