@@ -2101,7 +2101,13 @@ Reels clients may request the first 640 KiB of `low_url` with a single byte rang
 
 Signed-in `GET /api/home?view=for_you` and `GET /api/reels` score eligible posts for that account and return them in descending score order. Home gives recency 4% of its base score; Reels gives it 3% and gives more weight to watch behavior. Existing audience and account visibility rules apply before scoring. Guests and other Home views keep their existing order.
 
-`POST /api/ranking/signal` accepts signed-in viewing and feedback events, including impressions, playback seconds and completion, skips, photo dwell, carousel swipes, link copies, profile taps, and interest feedback. The Worker records committed likes, saves, comments, and explicit Direct post or reel shares from their write routes. Direct ranking stores the sender and post, without message text or recipient. `POST /api/threads/:id/messages` accepts optional `shared_post: { id, kind }` when the text is the matching Esogram post or reel link. A share is counted only after the message is saved. Client viewing signals are best effort.
+`POST /api/ranking/signal` accepts signed-in viewing and feedback events, including impressions, playback seconds and completion, rewatches, skips, photo dwell, carousel swipes, link copies, profile taps, audio taps, and interest feedback. The Worker records committed likes, saves, comments, and explicit Direct post or reel shares from their write routes. Direct ranking stores the sender and post, without message text or recipient. `POST /api/threads/:id/messages` accepts optional `shared_post: { id, kind }` when the text is the matching Esogram post or reel link. A share is counted only after the message is saved. Client viewing signals are best effort.
+
+#### Reels For You ranking model
+1. **Interaction & retention weights (highest priority)**: completion rate (85%+ = full completion), loop/rewatch count, fast skips (< 2.5s without engaging), and high-intent actions normalized per view (`share` 5.0 > `save` 4.0 > `comment` 3.0 > `like` 1.5; follower count is not a direct factor).
+2. **Affinity profile (14-day half-life)**: decays creator, audio/sound, and hashtag scores based on watch behavior, profile/audio taps, `interested` (+6), and `not_interested` (-8 + hidden).
+3. **Cold-start & recency**: unseen low-view reels (< 100 views) receive a test-audience boost; recency decays gently (~3% base share, 72h half-life).
+4. **Diversity re-ranking**: suppresses hidden reels, prevents back-to-back reels from the same creator or same audio track, caps any creator to 2 appearances per 6-reel window, and reserves ~1 in 5 slots for unseen exploration candidates.
 
 
 <!-- /coderabbit-ai-generated:v1 -->

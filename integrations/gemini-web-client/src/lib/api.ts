@@ -256,9 +256,16 @@ export async function fetchReels(
     reels?: EsogramReel[];
     next_cursor?: number | null;
   }>(`/api/reels?${qs.toString()}`, signal);
+  const rawCursor = (data as { next_cursor?: number | string | null }).next_cursor;
+  const parsedCursor =
+    typeof rawCursor === 'number'
+      ? rawCursor
+      : typeof rawCursor === 'string' && rawCursor.trim()
+        ? Number(rawCursor)
+        : NaN;
   return {
     reels: Array.isArray(data.reels) ? data.reels.filter((r) => !HIDDEN_POST_IDS.has(r.id)) : [],
-    nextCursor: typeof data.next_cursor === 'number' ? data.next_cursor : null,
+    nextCursor: Number.isFinite(parsedCursor) && parsedCursor > 0 ? parsedCursor : null,
   };
 }
 
@@ -485,5 +492,40 @@ export async function deleteComment(commentId: string): Promise<void> {
   await apiRequest(`/api/comments/${encodeURIComponent(commentId)}`, {
     method: 'DELETE',
     requireAuth: true,
+  });
+}
+
+/**
+ * Best-effort ranking telemetry sent to the Worker when signed in.
+ * Matches `POST /api/ranking/signal` from docs/api-contract.md.
+ */
+export function sendRankingSignal(payload: {
+  postId: string;
+  creatorId?: string | null;
+  signal: string;
+  value?: number;
+  durationS?: number;
+  completionRate?: number;
+  rewatchCount?: number;
+  skipped?: boolean;
+}): void {
+  void apiRequest('/api/ranking/signal', {
+    method: 'POST',
+    body: {
+      post_id: payload.postId,
+      postId: payload.postId,
+      ...(payload.creatorId ? { creator_id: payload.creatorId, creatorId: payload.creatorId } : {}),
+      signal: payload.signal,
+      ...(typeof payload.value === 'number' ? { value: payload.value } : {}),
+      ...(typeof payload.durationS === 'number' ? { duration_s: payload.durationS } : {}),
+      ...(typeof payload.completionRate === 'number'
+        ? { completion_rate: payload.completionRate }
+        : {}),
+      ...(typeof payload.rewatchCount === 'number' ? { rewatch_count: payload.rewatchCount } : {}),
+      ...(typeof payload.skipped === 'boolean' ? { skipped: payload.skipped } : {}),
+    },
+    requireAuth: true,
+  }).catch(() => {
+    // Ranking signals are strictly best-effort and must never interrupt playback.
   });
 }
