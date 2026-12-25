@@ -49,6 +49,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { useLayout } from '@/lib/layout';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
+import { requestHomePostFocus } from '@/lib/postFocus';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useCreateStore } from '@/store/createStore';
 import { useLocationStore } from '@/store/locationStore';
@@ -126,7 +127,7 @@ export default function PostCaption() {
     setPublishing(true);
     setPostingLabel('Posting...');
     try {
-      await publishSinglePhotoPost({
+      const result = await publishSinglePhotoPost({
         media: mediaItems,
         caption: state.caption,
         tags: state.tags,
@@ -139,6 +140,7 @@ export default function PostCaption() {
       clearCreate();
       void useExploreStore.getState().refresh();
       useFeedStore.getState().showToast('Your post was shared');
+      requestHomePostFocus(result.id);
       router.replace('/home' as never);
     } catch (error) {
       setPublishing(false);

@@ -13,6 +13,7 @@ import {
   type EditorHandoff,
 } from '@/src/navigation/createFlow';
 import TikTokStyleEditor from '@/src/screens/TikTokStyleEditor/TikTokStyleEditor';
+import { requestHomePostFocus } from '@/lib/postFocus';
 import { useEditorStore } from '@/src/store/editorStore';
 import type { MediaAsset } from '@/src/types/create';
 
@@ -101,7 +102,10 @@ export default function CreateFlowEditorRoute() {
             initialAudio={handoff.audio ?? null}
             onClose={close}
             backHandler={backHandler}
-            onPosted={() => router.replace('/home' as Href)}
+            onPosted={(postId) => {
+              requestHomePostFocus(postId);
+              router.replace('/home' as Href);
+            }}
           />
           {draftsOpen && <Modal visible animationType="slide" onRequestClose={() => setDraftsOpen(false)}>
             <DraftList embedded close={() => setDraftsOpen(false)} resume={draft => {
