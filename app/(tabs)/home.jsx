@@ -267,6 +267,10 @@ const Home = () => {
       );
       const latest = visible[visible.length - 1];
       if (!latest) continue;
+      // The ring queue uses the first unseen story's time, so an older unseen
+      // story stays ahead of a newer one. All-seen rings use their oldest story.
+      const firstUnseen = visible.find((story) => !seenStories[story.id] && !(story.remoteId && seenStories[story.remoteId]));
+      const orderAnchor = firstUnseen ?? visible[0];
       latestByUser.set(username, {
         id: latest.id,
         author: {
@@ -275,7 +279,7 @@ const Home = () => {
           avatar: users[username]?.avatar ?? latest.image ?? '',
         },
         image: latest.image,
-        createdAt: latest.createdAt,
+        createdAt: orderAnchor.createdAt,
         expiresAt: new Date(new Date(latest.createdAt).getTime() + 86_400_000).toISOString(),
         seen: visible.every((story) => Boolean(seenStories[story.id] || (story.remoteId && seenStories[story.remoteId]))),
         isMine: username === me,

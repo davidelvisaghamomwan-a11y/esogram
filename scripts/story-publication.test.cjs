@@ -28,6 +28,7 @@ const mockApi = {
 };
 const mocks = {
   '@/lib/firebase': { auth: null },
+  '@/lib/launchCleanup': { ensureLaunchCleanup: async () => {} },
   '@/lib/backgroundContentCache': { readBackgroundContent: async () => null, freshSection: () => undefined },
   '@react-native-async-storage/async-storage': { __esModule: true, default: storage },
   zustand: { create: (init) => createStore(init) },
