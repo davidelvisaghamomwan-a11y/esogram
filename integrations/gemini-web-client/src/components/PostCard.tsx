@@ -125,8 +125,7 @@ export function PostCard({
   const activeSlide = slides[safeSlideIdx];
   const activeMediaUrl = activeSlide?.candidates[candidateIdx] || activeSlide?.url || '';
   const isVerified = isTruthyFlag(post.is_verified);
-  const isAiCharacter = isTruthyFlag(post.is_ai);
-  const isAiGenerated = isTruthyFlag(post.ai_generated);
+  const isAi = isTruthyFlag(post.is_ai) || isTruthyFlag(post.ai_generated);
   const liked = isTruthyFlag(post.liked_by_me);
   const saved = isTruthyFlag(post.saved_by_me);
   const audioLabel = post.audio?.title || post.audio?.name || '';
@@ -214,7 +213,7 @@ export function PostCard({
                 {post.username}
               </button>
               {isVerified ? <VerifiedBadge size={13} /> : null}
-              {isAiGenerated && !isAiCharacter ? (
+              {isAi ? (
                 <span className="ml-1 text-[10px] font-medium text-[var(--text-muted)] border border-[var(--border)] rounded px-1 py-px leading-tight shrink-0">
                   AI
                 </span>
