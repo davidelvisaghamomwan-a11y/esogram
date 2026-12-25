@@ -63,6 +63,7 @@ import { cancelBackgroundSync } from "@/lib/backgroundContentSync";
 import { markResumeActive, markResumeBackground, markResumeFrame } from "@/lib/resumeTiming";
 import { resumeBackgroundBucket } from "@/lib/resumeState";
 import { ensureLaunchCleanup } from "@/lib/launchCleanup";
+import { useEmailVerificationHandler } from '@/hooks/useEmailVerificationHandler';
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
@@ -615,6 +616,7 @@ function RootNavigator() {
   }, []);
 
   useDeepLinks();
+  useEmailVerificationHandler();
 
   /*
    * Suspension guard. A temporary or permanent suspension blocks every normal
