@@ -21,6 +21,8 @@ assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 15000, music: { 
 assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 5000 }), 5000);
 assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: 12000 }), 12000);
 assert.equal(storyPlaybackDuration({ kind: 'boomerang', durationMs: 3000 }), 3000);
+assert.equal(storyPlaybackDuration({ kind: 'boomerang', durationMs: 15000 }), 3000);
+assert.equal(storyPlaybackDuration({ kind: 'photo', music: { duration: 7 } }), 7000);
 assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: 90000 }), 60000);
 assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: NaN }), 15000);
 const { validateMedia } = load('lib/uploads.ts', {
