@@ -1,7 +1,9 @@
+import os
 import unittest
+from http.cookiejar import MozillaCookieJar
 from unittest.mock import patch
 
-from app import normalize_records, extract_with_fallback, parse_gallery_dl_output, cookie_values, gallery_dl_records
+from app import normalize_records, extract_with_fallback, parse_gallery_dl_output, cookie_values, gallery_dl_records, write_cookie_file
 
 
 class NormalizeGalleryDlTests(unittest.TestCase):
@@ -101,6 +103,18 @@ class NormalizeGalleryDlTests(unittest.TestCase):
             self.assertEqual(cookie_values(), {"sessionid": "abc", "csrftoken": "xyz"})
         with patch.dict("os.environ", {"GALLERY_DL_COOKIES": '[{"name":"sessionid","value":"abc"}]'}, clear=False):
             self.assertEqual(cookie_values(), {"sessionid": "abc"})
+
+    def test_cookie_file_is_not_dropped_as_session_cookie(self):
+        # Expiry 0 marks a session cookie, which MozillaCookieJar.load() drops
+        # unless ignore_discard is set. Load with the default flags.
+        with patch.dict("os.environ", {"GALLERY_DL_COOKIES": "sessionid=abc; csrftoken=xyz"}, clear=False):
+            path = write_cookie_file()
+        try:
+            jar = MozillaCookieJar()
+            jar.load(path)
+            self.assertEqual(sorted(cookie.name for cookie in jar), ["csrftoken", "sessionid"])
+        finally:
+            os.unlink(path)
 
     @patch("app.subprocess.run")
     def test_login_wall_raises_clear_error(self, run):

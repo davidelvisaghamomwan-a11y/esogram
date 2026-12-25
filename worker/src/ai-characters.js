@@ -571,6 +571,14 @@ function instagramProviderIssue(provider, error) {
     if (/no profile media|no posts/i.test(detail)) return 'Apify: no profile media returned';
     return 'Apify: unavailable';
   }
+  const label = galleryIssueLabel(detail);
+  const reason = instaloaderReason(detail);
+  return reason ? `${label} (${reason})` : label;
+}
+
+// Gallery service failures the Studio can act on: login wall, configuration,
+// private profile, timeout, otherwise a generic unavailable label.
+function galleryIssueLabel(detail) {
   if (/login wall|GALLERY_DL_COOKIES/i.test(detail)) {
     return 'Gallery service: Instagram login wall. Add authorized GALLERY_DL_COOKIES to the gallery-dl service.';
   }
@@ -578,6 +586,19 @@ function instagramProviderIssue(provider, error) {
   if (/private/i.test(detail)) return 'Gallery service: profile is private';
   if (/timeout|timed out/i.test(detail)) return 'Gallery service: timed out';
   return 'Gallery service: unavailable';
+}
+
+// The gallery service joins each provider's error as "gallery-dl: ... | instaloader: ...".
+// Keep the instaloader slice so Instagram's own reason (checkpoint, 429 rate limit,
+// expired cookie) reaches AI Character Studio. Cookie and token values are redacted.
+function instaloaderReason(detail) {
+  const match = /instaloader:\s*([^|]+)/i.exec(detail);
+  if (!match) return '';
+  const cleaned = match[1]
+    .replace(/\b(sessionid|csrftoken|ds_user_id|token|authorization)\s*[=:]\s*\S+/gi, '$1=[redacted]')
+    .trim()
+    .slice(0, 160);
+  return cleaned ? `instaloader: ${cleaned}` : '';
 }
 
 async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError, deadline) {

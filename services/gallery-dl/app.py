@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -151,8 +152,11 @@ def write_cookie_file():
         return None
     handle = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8")
     handle.write("# Netscape HTTP Cookie File\n")
+    # Expiry 0 marks a session cookie, and MozillaCookieJar.load() drops those by
+    # default (discard=True). A one-year expiry keeps the cookies loadable.
+    expires = int(time.time()) + 31536000
     for name, value in cookies.items():
-        handle.write(f".instagram.com\tTRUE\t/\tTRUE\t0\t{name}\t{value}\n")
+        handle.write(f".instagram.com\tTRUE\t/\tTRUE\t{expires}\t{name}\t{value}\n")
     handle.close()
     return handle.name
 
