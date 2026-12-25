@@ -174,7 +174,6 @@ export default function MediaGalleryPicker({
   maxSelect = 10,
   onClose,
   onPick,
-  onCamera,
   onChooseFiles,
   validate,
 }: Props) {
@@ -488,11 +487,7 @@ export default function MediaGalleryPicker({
             <Ionicons name={foldersOpen ? 'chevron-up' : 'chevron-down'} size={18} color={BLACK} />
           </Pressable>
         </View>
-        {onCamera ? (
-          <Pressable style={styles.iconBtn} onPress={onCamera} accessibilityRole="button" accessibilityLabel="Open camera">
-            <Ionicons name="camera-outline" size={27} color={BLACK} />
-          </Pressable>
-        ) : <View style={styles.iconBtn} />}
+        <View style={styles.iconBtn} />
       </View>
 
       {permission.accessPrivileges === 'limited' ? (
@@ -561,6 +556,7 @@ export default function MediaGalleryPicker({
             </View>
           ) : null}
 
+          <View style={styles.gridWrap}>
           <FlatList
             key={`${albumId}-${tab}`}
             data={assets}
@@ -635,6 +631,8 @@ export default function MediaGalleryPicker({
               ) : null
             }
           />
+          {assets[0]?.creationTime != null && new Date(assets[0].creationTime).toDateString() === new Date().toDateString() ? <View pointerEvents="none" style={styles.todayBadge}><Text style={styles.todayText}>Today</Text></View> : null}
+          </View>
 
           {allowMultiple ? (
             <View style={[styles.footer, { paddingBottom: bottomPad }]}>
@@ -713,6 +711,9 @@ const styles = StyleSheet.create({
     fontSize: 19,
     fontWeight: '700',
   },
+  gridWrap: { flex: 1 },
+  todayBadge: { position: 'absolute', top: 10, right: 20, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 22, backgroundColor: WHITE, elevation: 2 },
+  todayText: { color: BLACK, fontSize: 14, fontWeight: '700' },
   tabs: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -736,7 +737,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   tabLine: {
-    width: '46%',
+    width: '80%',
     height: 3,
     borderRadius: 2,
     backgroundColor: 'transparent',
