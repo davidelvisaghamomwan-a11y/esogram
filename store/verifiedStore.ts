@@ -50,6 +50,8 @@ type VerifiedData = {
   /** The text sent with an appeal, kept for the record. */
   appeal: string;
   isVerified: boolean;
+  /** Staff accounts (administrator and platform moderators) are verified automatically. */
+  isStaff: boolean;
   /** meta for a paid badge, legacy for the free route or seed data. */
   verifiedType: VerifiedType;
   /** ISO time the badge started. Null while not verified. */
@@ -90,6 +92,7 @@ function defaults(): VerifiedData {
     rejectionReason: '',
     appeal: '',
     isVerified: false,
+    isStaff: false,
     verifiedType: 'none',
     verifiedAt: null,
     subscriptionEnd: null,
@@ -156,6 +159,7 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
           saved.isVerified && (saved.subscription || saved.verifiedType === 'legacy')
         );
         data.receipts = Array.isArray(saved.receipts) ? saved.receipts : [];
+        data.isStaff = Boolean(saved.isStaff);
         data.verifiedType = data.isVerified
           ? saved.verifiedType ?? (saved.subscription ? 'meta' : 'legacy')
           : 'none';
@@ -175,6 +179,8 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
   },
 
   requestVerification: async (request) => {
+    // Staff accounts are verified automatically; never overwrite that state.
+    if (get().isStaff) return { offline: false };
     const now = new Date().toISOString();
     const next: VerifiedRequest = { ...request, submittedAt: now, updatedAt: now };
     set({
@@ -209,6 +215,8 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
   },
 
   subscribe: async (plan, method, last4) => {
+    // Staff accounts already hold automatic verification and membership.
+    if (get().isStaff) return { offline: false };
     const now = new Date();
     const subscription: VerifiedSubscription = {
       plan,
@@ -246,6 +254,7 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
   },
 
   cancelSubscription: () => {
+    if (get().isStaff) return;
     set({
       status: 'none',
       subscription: null,
@@ -282,15 +291,32 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
     const next = data?.status;
     if (next === 'pending' || next === 'approved' || next === 'rejected' || next === 'none') {
       const serverVerified = data?.is_verified === true || data?.staff === true;
-      if (next === 'approved' && serverVerified && !get().subscription) {
+      const staff = data?.staff === true;
+      if (staff) {
         const verifiedAt = typeof data?.verified_at === 'string' ? data.verified_at : new Date().toISOString();
-        set({ status: 'approved', isVerified: true, verifiedType: data?.staff === true ? 'legacy' : 'meta', verifiedAt, subscriptionEnd: null });
+        set({
+          status: 'approved',
+          isVerified: true,
+          isStaff: true,
+          verifiedType: 'legacy',
+          verifiedAt,
+          subscription: null,
+          subscriptionEnd: null,
+          request: null,
+          receipts: [],
+          rejectionReason: '',
+          appeal: '',
+        });
+        syncProfile(true);
+      } else if (next === 'approved' && serverVerified && !get().subscription) {
+        const verifiedAt = typeof data?.verified_at === 'string' ? data.verified_at : new Date().toISOString();
+        set({ status: 'approved', isVerified: true, isStaff: false, verifiedType: 'meta', verifiedAt, subscriptionEnd: null });
         syncProfile(true);
       } else {
         const subscription = get().subscription;
         set({
-          status: next, isVerified: serverVerified,
-          verifiedType: serverVerified ? (data?.staff === true ? 'legacy' : 'meta') : 'none',
+          status: next, isVerified: serverVerified, isStaff: false,
+          verifiedType: serverVerified ? 'meta' : 'none',
           verifiedAt: serverVerified ? get().verifiedAt ?? new Date().toISOString() : null,
           ...(next === 'rejected' || next === 'pending' || next === 'none' ? { subscription: next === 'none' ? null : subscription } : {}),
         });

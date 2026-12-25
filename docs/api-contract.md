@@ -1736,8 +1736,8 @@ Tables: `user_blocks`, `user_mutes`.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/verified/status` | `{ status, request, subscription }`; status is `none`, `pending`, `approved` or `rejected` |
-| POST | `/api/verified/request` | body `{ full_name, known_as, category, audience, links }`; one open request per account |
-| POST | `/api/verified/subscribe` | body `{ plan, payment_method, last4 }` |
+| POST | `/api/verified/request` | body `{ full_name, known_as, category, audience, links }`; one open request per account; staff accounts get 409 `staff_verified` because they are verified automatically |
+| POST | `/api/verified/subscribe` | body `{ plan, payment_method, last4 }`; staff accounts get 409 `staff_verified` because verification and Premium are automatic |
 | POST | `/api/verified/cancel` | marks the subscription cancelled |
 | POST | `/api/verified/payment` | changes the payment method, no new charge |
 | POST | `/api/verified/appeal` | body `{ text }`; returns the request to `pending` |
@@ -1748,7 +1748,7 @@ Tables: `verified_requests`, `verified_subscriptions`.
 `platform_moderators` get the tick with no request and no payment:
 
 - `users.is_verified` is set to `1` the first time the account makes a request.
-- `GET /api/verified/status` answers `{ status: "approved", staff: true }`.
+- `GET /api/verified/status` answers `{ status: "approved", staff: true, is_verified: true }`. Staff accounts are verified automatically on sign-in, do not need a request or post, and cannot start a verification subscription or cancel the staff badge.
 - Adding a moderator sets the flag at once; removing the moderator clears it.
 - Every profile row carries `is_verified` (`0` or `1`).
 

@@ -25,6 +25,7 @@ export default function VerifiedProfileScreen() {
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const storeVerified = useVerifiedStore((state) => state.isVerified);
+  const storeStaff = useVerifiedStore((state) => state.isStaff);
   const storeType = useVerifiedStore((state) => state.verifiedType);
   const storeSince = useVerifiedStore((state) => state.verifiedAt);
   const storeEnd = useVerifiedStore((state) => state.subscriptionEnd);
@@ -55,7 +56,7 @@ export default function VerifiedProfileScreen() {
             <Text style={styles.heroKicker}>VERIFIED ACCOUNT</Text>
             <Text style={styles.heroTitle}>@{badge.username}</Text>
             <Text style={styles.heroBody}>
-              {badge.verifiedType === 'meta' ? 'Esogram Verified subscription' : 'Verified account'}
+              {isMe && storeStaff ? 'Staff account · verified automatically' : badge.verifiedType === 'meta' ? 'Esogram Verified subscription' : 'Verified account'}
             </Text>
           </BlueGradient>
 
@@ -63,7 +64,7 @@ export default function VerifiedProfileScreen() {
             <Row label="Account" value={account?.displayName ?? `@${username}`} />
             <Row
               label="Badge type"
-              value={badge.verifiedType === 'meta' ? 'Esogram Verified' : 'Legacy verified'}
+              value={isMe && storeStaff ? 'Staff account' : badge.verifiedType === 'meta' ? 'Esogram Verified' : 'Legacy verified'}
             />
             {badge.verifiedAt ? (
               <Row label="Verified on" value={formatVerifiedDate(badge.verifiedAt)} />
@@ -80,9 +81,9 @@ export default function VerifiedProfileScreen() {
             />
             {isMe ? (
               <VerifiedButton
-                label="Manage subscription"
+                label={storeStaff ? 'View staff membership' : 'Manage subscription'}
                 variant="secondary"
-                onPress={() => go('/settings/verified/status')}
+                onPress={() => go(storeStaff ? '/settings/subscription' : '/settings/verified/status')}
               />
             ) : (
               <VerifiedButton

@@ -8095,6 +8095,9 @@ async function createCoinCheckoutRoute(request, env) {
 
 async function createSubscriptionCheckoutRoute(request, env) {
   const user = await requireUser(request, env);
+  if (await isStaffAccount(env, user.email)) {
+    return json({ error: { code: 'staff_membership_active', message: 'Staff membership is active automatically.' } }, 409);
+  }
   return createSubscriptionCheckout(request, env, user);
 }
 async function createSubscriptionPortalRoute(request, env) {
@@ -12157,6 +12160,10 @@ async function moderateVerifiedRequest(request, env, params) {
 
 async function verifiedRequest(request, env) {
   const user = await requireUser(request, env);
+  if (await isStaffAccount(env, user.email)) {
+    await run(env, 'UPDATE users SET is_verified = 1 WHERE id = ?', user.id);
+    throw new HttpError(409, 'staff_verified', 'Staff accounts are verified automatically.');
+  }
   const body = await request.json().catch(() => ({}));
   const fullName = String(body.full_name ?? '').trim();
   if (!fullName) throw new HttpError(400, 'missing_name', 'Enter your full name');
@@ -12188,6 +12195,10 @@ async function verifiedRequest(request, env) {
 
 async function verifiedSubscribe(request, env) {
   const user = await requireUser(request, env);
+  if (await isStaffAccount(env, user.email)) {
+    await run(env, 'UPDATE users SET is_verified = 1 WHERE id = ?', user.id);
+    throw new HttpError(409, 'staff_verified', 'Staff accounts are verified automatically.');
+  }
   const body = await request.json().catch(() => ({}));
   const plan = String(body.plan ?? 'monthly');
   const method = String(body.payment_method ?? '');
@@ -12210,6 +12221,9 @@ async function verifiedSubscribe(request, env) {
 
 async function verifiedCancel(request, env) {
   const user = await requireUser(request, env);
+  if (await isStaffAccount(env, user.email)) {
+    throw new HttpError(409, 'staff_verified', 'Staff verification is automatic and cannot be cancelled.');
+  }
   await run(
     env,
     "UPDATE verified_subscriptions SET status = 'cancelled', cancelled_at = ? WHERE user_id = ?",
