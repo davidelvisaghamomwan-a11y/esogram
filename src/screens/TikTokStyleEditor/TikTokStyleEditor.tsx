@@ -4579,7 +4579,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     try {
       const snapshot = latestDraftRef.current;
       const legacy = draft?.draftId?.includes(':');
-      await saveSharedEditorDraft(owner, { ...snapshot, draftId: legacy ? undefined : snapshot.draftId }, username);
+      await saveSharedEditorDraft(owner, { ...snapshot, playhead: useEditorStore.getState().playhead, draftId: legacy ? undefined : snapshot.draftId }, username);
       if (legacy && draft?.draftId) await removeDraft(owner, username, draft.draftId);
       clearCheckpoint();
       useNotificationStore.setState({ toast: { id: randomUUID(), text: 'Draft saved', route: '/create/drafts' } });

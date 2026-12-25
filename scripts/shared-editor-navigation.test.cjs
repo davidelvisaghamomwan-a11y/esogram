@@ -40,6 +40,18 @@ test('Post, Story, and Reel all open the shared editor with their selected media
   assert.equal(nav.peekEditorHandoff().type, 'reel');
 });
 
+test('a saved project is handed to the editor with its identity and edits intact', () => {
+  const draft = { draftId: 'saved-project', currentClip: 1, playhead: 7, caption: 'kept', speed: 1, storyMode: true,
+    clips: [{ id: 'c1', uri: 'file:///1.mp4', type: 'video', sourceDuration: 8, start: 1, end: 6 },
+      { id: 'c2', uri: 'file:///2.mp4', type: 'video', sourceDuration: 10, start: 2, end: 7 }] };
+  assert.equal(nav.resumeSharedEditorDraft(draft, { replace: true }), true);
+  assert.deepEqual(calls.pop(), ['replace', '/create-flow/editor']);
+  assert.equal(nav.peekEditorHandoff().draft, draft);
+  assert.equal(nav.peekEditorHandoff().draft.draftId, 'saved-project');
+  assert.equal(nav.peekEditorHandoff().draft.playhead, 7);
+  assert.equal(nav.peekEditorHandoff().storyMode, true);
+});
+
 test('camera photo without a direct flag and audio presets still reach the shared editor', () => {
   calls.length = 0;
   const music = { id: 'test-audio', title: 'Track', artist: 'Artist' };

@@ -205,10 +205,6 @@ export async function loadSharedEditorDraft(project: Project) {
     throw error;
   });
   if (urls.length) draftUrls.set(draft, urls);
-  if (draft.clips.every((clip) => clip.type === 'video')) {
-    draft.currentClip = 0;
-    draft.playhead = 0;
-  }
   return draft;
 }
 

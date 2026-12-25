@@ -1,4 +1,4 @@
-import { DraftPill } from './TikTokStyleEditor/DraftPill';
+import { go } from '@/utils/navigation';
 import { Ionicons } from '@expo/vector-icons';
 import {
   CameraView,
@@ -601,7 +601,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     return (
       <View style={[styles.root, styles.center]}>
         <Ionicons name="camera-outline" size={52} color={colors.text} />
-        <DraftPill />
         <Text style={styles.permTitle}>Allow Esogram to use your camera</Text>
         <Text style={styles.permText}>The camera takes your photos and videos. The microphone records sound for video.</Text>
         <TouchableOpacity style={styles.permBtn} onPress={() => void ask()}>
@@ -622,6 +621,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         onClose={() => setPickerOpen(false)}
         onCamera={() => setPickerOpen(false)}
         onPick={applyPickedAssets}
+        onOpenDrafts={() => go('/create/drafts')}
         validate={validatePick}
       />
     );
@@ -787,7 +787,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         </View>
       </View>
 
-      {!capturing && <DraftPill />}
       <View style={styles.footer}>
         <TouchableOpacity style={styles.galleryThumb} onPress={() => { if (canChangeSettings()) void openGallery(); }}
           disabled={capturing} accessibilityRole="button" accessibilityLabel="Open gallery">

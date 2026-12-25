@@ -12,6 +12,7 @@ import { useMemo } from 'react';
 import MediaGalleryPicker from '@/src/components/MediaGalleryPicker';
 import { cameraPath, createRouterNavigation, getCreateAudioPreset, parseCreateMode } from '@/src/navigation/createFlow';
 import * as ImagePicker from 'expo-image-picker';
+import { go } from '@/utils/navigation';
 import type { MediaAsset } from '@/src/types/create';
 
 export default function CreateFlowGalleryRoute() {
@@ -81,6 +82,7 @@ export default function CreateFlowGalleryRoute() {
       maxSelect={10}
       onClose={close}
       onPick={openPicked}
+      onOpenDrafts={() => go('/create/drafts')}
       onCamera={() => router.push(cameraPath(mode) as Href)}
     />
   );
