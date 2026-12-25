@@ -12,6 +12,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -27,6 +28,7 @@ import {
   type NotificationSettingsState,
 } from '@/lib/notificationData';
 import { registerForPushToken, showTestNotification } from '@/lib/notificationApi';
+import { registerBrowserPushToken } from '@/lib/browserPush';
 import { useNotificationStore } from '@/store/notificationStore';
 import { go, goBack } from '@/utils/navigation';
 
@@ -304,13 +306,17 @@ export default function NotificationsSettingsScreen() {
         <ListRow
           icon="phone-portrait-outline"
           title="Register this device for push"
-          subtitle="Saves the Expo push token to POST /api/me/push-token."
+          subtitle="Saves the push token to POST /api/me/push-token so alerts arrive even when closed."
           onPress={async () => {
-            const token = await registerForPushToken();
+            const token = Platform.OS === 'web'
+              ? await registerBrowserPushToken(true)
+              : await registerForPushToken();
             show(
               token
                 ? `Push token saved: ${token.slice(0, 18)}…`
-                : 'No push token here. Expo Go and the web cannot register one.'
+                : Platform.OS === 'web'
+                  ? 'Allow browser notifications and configure EXPO_PUBLIC_FIREBASE_VAPID_KEY to enable web push.'
+                  : 'No push token here. Expo Go cannot register a remote push token.'
             );
           }}
         />

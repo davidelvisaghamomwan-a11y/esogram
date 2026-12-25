@@ -892,17 +892,25 @@ deleted live leaves its translation rows; add a delete step if that matters.
 | POST | `/api/threads/:id/read` | Records the viewer's reads and clears the thread's Activity entries when no unread messages remain. With read receipts off, these reads are private and are never returned to the sender. |
 
 The Worker sends visible notifications immediately after saving the event, using
-FCM HTTP v1 for native Android tokens and the Expo Push service for Expo tokens.
+FCM HTTP v1 for native Android tokens (and Web Push / FCM web tokens when
+`platform` is `"web"`) and the Expo Push service for Expo tokens. Native mobile
+builds register a headless background handler in `index.js` (`lib/backgroundPush.ts`)
+and create Android channels (`default`, `messages`, `calls`) before app mount so
+notifications arrive even when the app is closed or swiped away. On Web,
+`public/firebase-messaging-sw.js` handles incoming background push events and
+deep-link clicks when all tabs are closed.
+
 Android uses the matching `google-services.json` and the Worker secret
 `FCM_SERVICE_ACCOUNT_JSON`. The Firebase project is `esogram-fa6c6`, and the
 Android application ID is `com.esogram.app`. Credentials and requirements for
-the iOS APNs path are separate.
+the iOS APNs path are separate; iOS declares `"remote-notification"` in
+`UIBackgroundModes`.
 
 Push data includes `type`, `id`, and a symbolic `screen` (for example `chat`,
 `post`, `comments`, or `profile`). Published payloads also keep the existing
 `threadId`, `postId`, and `username` fields for earlier clients. `eventId`,
 when present, identifies the Activity row. The Android channels are
-`messages` and `default`.
+`messages`, `calls`, and `default`.
 
 Firebase handles authentication and push transport; D1 and R2 still store the
 application's data. See [Android phone verification](android-push.md).

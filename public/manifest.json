@@ -1,0 +1,17 @@
+{
+  "name": "Esogram",
+  "short_name": "Esogram",
+  "description": "Esogram — photos, stories, reels, and direct messages.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "/assets/images/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

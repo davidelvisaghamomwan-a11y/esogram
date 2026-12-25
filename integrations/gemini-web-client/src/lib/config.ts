@@ -14,6 +14,9 @@ export const FIREBASE_CONFIG = {
     (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined)?.trim() ?? '',
 };
 
+export const FIREBASE_VAPID_KEY =
+  (import.meta.env.VITE_FIREBASE_VAPID_KEY as string | undefined)?.trim() ?? '';
+
 export const isFirebaseConfigured = Boolean(
   FIREBASE_CONFIG.apiKey &&
     FIREBASE_CONFIG.authDomain &&

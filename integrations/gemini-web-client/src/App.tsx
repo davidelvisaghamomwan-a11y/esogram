@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   Compass,
   Film,
   Hash,
@@ -42,6 +43,11 @@ import {
   subscribeWebAuth,
   type WebAuthSession,
 } from './lib/firebaseAuth';
+import {
+  enableWebPushNotifications,
+  getWebPushPermissionState,
+  type WebPushStatus,
+} from './lib/webPush';
 import type { EsogramPost, EsogramStory, EsogramUserSummary, NavTab } from './lib/types';
 
 type OpenPostState = {
@@ -164,6 +170,7 @@ export default function App() {
   const [openAudio, setOpenAudio] = useState<OpenAudioState | null>(initialRoute.audio);
   const [authAction, setAuthAction] = useState<string | null | undefined>(undefined);
   const [authSession, setAuthSession] = useState<WebAuthSession | null>(() => loadStoredSession());
+  const [pushStatus, setPushStatus] = useState<WebPushStatus>(() => getWebPushPermissionState());
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -299,6 +306,31 @@ export default function App() {
 
     return () => controller.abort();
   }, [loadHome, authUid]);
+
+  useEffect(() => {
+    if (!authUid) return;
+    if (getWebPushPermissionState() === 'granted') {
+      void enableWebPushNotifications(false).then((res) => setPushStatus(res.status));
+    }
+  }, [authUid]);
+
+  const handleEnableNotifications = useCallback(async () => {
+    if (!authSession) {
+      setAuthAction('enable push notifications');
+      return;
+    }
+    const res = await enableWebPushNotifications(true);
+    setPushStatus(res.status);
+    if (res.status === 'unsupported') {
+      showToast('This browser does not support background push notifications.');
+    } else if (res.status === 'denied') {
+      showToast('Notifications are blocked in your browser site settings.');
+    } else if (res.registered) {
+      showToast('Push notifications enabled — alerts arrive even when closed.');
+    } else {
+      showToast('Browser permission granted. Add VITE_FIREBASE_VAPID_KEY to sync device push.');
+    }
+  }, [authSession, showToast]);
 
   const loadMoreHome = () => {
     if (!nextCursor || loadingMore) return;
@@ -515,6 +547,18 @@ export default function App() {
         </div>
 
         <div className="space-y-1">
+          {pushStatus !== 'unsupported' && (
+            <button
+              type="button"
+              onClick={() => void handleEnableNotifications()}
+              className="w-full flex items-center gap-4 px-3 py-3 rounded-lg text-[var(--text)] hover:bg-[var(--surface-alt)]/70 cursor-pointer"
+            >
+              <Bell size={22} className="shrink-0" />
+              <span className="hidden xl:inline text-[15px] truncate">
+                {pushStatus === 'granted' ? 'Notifications on' : 'Enable alerts'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setAuthAction(null)}
@@ -550,6 +594,16 @@ export default function App() {
             <span className="font-brand text-lg font-semibold tracking-tight">Esogram</span>
           </button>
           <div className="flex items-center gap-1">
+            {pushStatus !== 'unsupported' && (
+              <button
+                type="button"
+                onClick={() => void handleEnableNotifications()}
+                aria-label="Enable push notifications"
+                className="p-2 rounded-full hover:bg-[var(--surface-alt)] cursor-pointer"
+              >
+                <Bell size={18} />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setAuthAction(null)}
