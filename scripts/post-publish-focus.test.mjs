@@ -51,10 +51,18 @@ test('picture and reel publish screens send Home the new post id', () => {
   assert.doesNotMatch(oldCaption, /goReplace\('\/reels'\)/);
 });
 
-test('Home puts the requested post first and scrolls to it', () => {
+test('Home puts the requested post first and scrolls to it once', () => {
   const home = fs.readFileSync('app/(tabs)/home.jsx', 'utf8');
   assert.match(home, /peekHomePostFocus\(\) && feedView !== 'forYou'[\s\S]*?setFeedView\('forYou'\)/);
   assert.match(home, /const focusId = takeHomePostFocus\(\);/);
-  assert.match(home, /if \(focusId\) \{[\s\S]*?if \(target\) nextPosts = \[target, \.\.\.nextPosts\.filter\(\(post\) => post\.id !== focusId\)\]/);
+  assert.equal((home.match(/takeHomePostFocus\(\)/g) ?? []).length, 1, 'focus is consumed in one place');
+  assert.match(home, /if \(focusId\) \{[\s\S]*?void loadFirstPage\(\);/);
+  assert.match(home, /fetchPostById\(focusId\)/);
+  assert.match(home, /const isOwnPost = Boolean\(target && target\.author\?\.username === me\);/);
+  assert.match(home, /if \(target && isOwnPost && isVisible\) \{[\s\S]*?nextPosts = \[target, \.\.\.nextPosts\.filter\(\(post\) => post\.id !== focusId\)\]/);
+  assert.match(home, /focusTargetRef\.current = null;\n\s+if \(!target \|\| !isOwnPost \|\| !isVisible\)/);
+  assert.doesNotMatch(home, /setTimeout\([\s\S]{0,160}350\)/, 'focus is not left active for a timer window');
+  assert.match(home, /setFocusTargetId\(\(current\) => \(current === focusTargetId \? null : current\)\)/);
+  assert.match(home, /feedGeneration\.current \+= 1;[\s\S]{0,300}focusTargetRef\.current = null;[\s\S]{0,80}setFocusTargetId\(null\);/);
   assert.match(home, /listRef\.current\?\.scrollToIndex\(\{ index, animated: false, viewPosition: 0 \}\)/);
 });

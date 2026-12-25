@@ -56,6 +56,7 @@ import { useReelsStore } from '@/store/reelsStore';
 import { WebHomeAside } from '@/components/feed/WebHomeAside';
 import { useSuggestedStore } from '@/store/suggestedStore';
 import {
+  fetchPostById,
   fetchSessionUser,
   fetchLiveSessions,
   submitPlatformReport,
@@ -472,11 +473,29 @@ const Home = () => {
       const safeStories = Array.isArray(page?.stories) ? page.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : [];
       const filtered = safePosts.filter((post) => !hiddenPostIds.includes(post.id));
       let nextPosts = filtered;
-      const focusId = focusTargetRef.current;
+      const focusId = feedView === 'forYou' ? focusTargetRef.current : null;
+      let appliedFocus = false;
       if (focusId) {
-        const target = nextPosts.find((post) => post.id === focusId)
+        let target = nextPosts.find((post) => post.id === focusId)
           ?? useFeedStore.getState().posts.find((post) => post.id === focusId);
-        if (target) nextPosts = [target, ...nextPosts.filter((post) => post.id !== focusId)];
+        // The ranked first page can be full without the new post. Load that
+        // one post by id, so a real just-published post still comes first.
+        if (!target && isFeedApiConfigured) {
+          target = await fetchPostById(focusId).catch(() => null);
+          if (!isCurrent()) return;
+        }
+        const isOwnPost = Boolean(target && target.author?.username === me);
+        const isVisible = Boolean(target) && !hiddenPostIds.includes(focusId) && !pendingDeleteIds.includes(focusId);
+        if (target && isOwnPost && isVisible) {
+          nextPosts = [target, ...nextPosts.filter((post) => post.id !== focusId)];
+          appliedFocus = true;
+        }
+        // Consume the focus once, whether the post exists or not. A missing
+        // post never leaves an old focus for a later Home visit.
+        focusTargetRef.current = null;
+        if (!target || !isOwnPost || !isVisible) {
+          setFocusTargetId((current) => (current === focusId ? null : current));
+        }
       }
       if (!page.error) {
         const previous = postsOnScreen.current;
@@ -484,14 +503,14 @@ const Home = () => {
         const previousIds = new Set(previous.map((post) => post.id));
         const anchor = nextPosts.findIndex((post) => post.id === currentViewportPost.current);
         const incoming = anchor > 0 ? nextPosts.slice(0, anchor).filter((post) => !previousIds.has(post.id)).length : 0;
-        if (!forceLatest && !focusId && Platform.OS !== 'web' && visibleIndex > 0 && incoming > 0) {
+        if (!forceLatest && !appliedFocus && Platform.OS !== 'web' && visibleIndex > 0 && incoming > 0) {
           queuedHome.current = nextPosts;
           setNewHomeCount(incoming);
         } else {
           queuedHome.current = null;
           setNewHomeCount(0);
           setPosts(nextPosts);
-          if (forceLatest) scrollHomeToTop();
+          if (forceLatest || appliedFocus) scrollHomeToTop();
         }
       } else {
         setPosts((current) => current.length ? current : nextPosts);
@@ -513,7 +532,7 @@ const Home = () => {
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [feedView, hiddenPostIds, me, suggestionOwnerId, scrollHomeToTop, showNote]);
+  }, [feedView, hiddenPostIds, me, pendingDeleteIds, suggestionOwnerId, scrollHomeToTop, showNote]);
 
   // Refresh Home sections in place after a long background pause. The loaded
   // feed and scroll position stay visible while fresh data arrives.
@@ -549,11 +568,19 @@ const Home = () => {
       if (focusId) {
         focusTargetRef.current = focusId;
         setFocusTargetId(focusId);
+        homeScrollOffset.current = 0;
+        queuedHome.current = null;
+        setNewHomeCount(0);
         const stored = useFeedStore.getState().posts.find((post) => post.id === focusId);
-        if (stored) setPosts((current) => [stored, ...current.filter((post) => post.id !== focusId)]);
+        if (stored && stored.author?.username === me) {
+          setPosts((current) => [stored, ...current.filter((post) => post.id !== focusId)]);
+        }
       }
-      let request = null;
-      if (shouldPreserveHomeFeed()) {
+      if (focusId) {
+        // A new own post opens on For You at the top. This page load consumes
+        // the focus; later Home visits use the normal For You order.
+        void loadFirstPage();
+      } else if (shouldPreserveHomeFeed()) {
         // Back from a suggested reel: keep the loaded posts and the scroll
         // position. Only the suggested reels get a new order.
         setSuggestedRefresh((value) => value + 1);
@@ -568,25 +595,19 @@ const Home = () => {
       } else {
         const coldStart = coldStartRefresh.current;
         coldStartRefresh.current = false;
-        request = loadFirstPage(coldStart && !focusId ? { forceLatest: true } : undefined);
-      }
-      if (focusId) {
-        void Promise.resolve(request).finally(() => {
-          if (focusTargetRef.current !== focusId) return;
-          const stored = useFeedStore.getState().posts.find((post) => post.id === focusId);
-          if (stored) setPosts((current) => [stored, ...current.filter((post) => post.id !== focusId)]);
-          setTimeout(() => {
-            if (focusTargetRef.current !== focusId) return;
-            focusTargetRef.current = null;
-            setFocusTargetId(null);
-          }, 350);
-        });
+        void loadFirstPage(coldStart ? { forceLatest: true } : undefined);
       }
       return () => {
         homeFocused.current = false;
         feedGeneration.current += 1;
+        // Leave before the new post is applied: do not pin it on the next visit.
+        setTimeout(() => {
+          if (homeFocused.current) return;
+          focusTargetRef.current = null;
+          setFocusTargetId(null);
+        }, 0);
       };
-    }, [feedView, feedViewReady, loadFirstPage, refreshHomeSections, setFeedView])
+    }, [feedView, feedViewReady, loadFirstPage, me, refreshHomeSections, setFeedView])
   );
 
   // Track background time while Home is mounted. Only a pause of 60 seconds
@@ -1036,13 +1057,19 @@ const Home = () => {
   }, [feedPosts, posts, aiPosts, aiAuthors, hiddenPostIds, pendingDeleteIds, blockedUsers, mutedPosts, goneAccounts, publicStatuses, feedView, me, followingList, followerList, favoriteAccounts]);
   useEffect(() => {
     if (!focusTargetId) return;
+    if (feedView !== 'forYou') {
+      setFocusTargetId(null);
+      return;
+    }
     const index = feedItems.findIndex((row) => row.type === 'post' && row.post.id === focusTargetId);
     if (index < 0) return;
     const timer = setTimeout(() => {
       listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
+      homeScrollOffset.current = 0;
+      setFocusTargetId((current) => (current === focusTargetId ? null : current));
     }, 60);
     return () => clearTimeout(timer);
-  }, [focusTargetId, feedItems]);
+  }, [focusTargetId, feedItems, feedView]);
   const cachedPhotos = feedView === 'forYou' && startupPreview?.owner === suggestionOwnerId
     ? (startupPreview?.photos ?? []).filter(({ id, username }) =>
         !hiddenPostIds.includes(id) && !pendingDeleteIds.includes(id) && !blockedUsers.includes(username) &&
