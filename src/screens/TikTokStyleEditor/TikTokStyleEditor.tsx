@@ -1183,6 +1183,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const voiceStartedAt = useRef(0);
   const voiceRecordingRef = useRef(false);
   const voicePlayer = useRef<Audio.Sound | null>(null);
+  const voicePlaybackRequest = useRef(0);
+  const voicePlaybackPending = useRef(false);
   const [editorFontsReady, editorFontError] = useFonts(EDITOR_TEXT_FONT_ASSETS);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const textEditing = editingTextId !== null;
@@ -3912,16 +3914,14 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const voiceCap = Math.max(0, Math.min(VOICE_MAX_SECONDS, totalSeconds - voiceRecordPosition.current));
 
   const stopVoicePlayback = useCallback(async () => {
+    voicePlaybackRequest.current += 1;
+    voicePlaybackPending.current = false;
     const sound = voicePlayer.current;
     voicePlayer.current = null;
     setVoicePlaying(false);
     if (sound) {
-      try {
-        await sound.stopAsync();
-        await sound.unloadAsync();
-      } catch {
-        // The sound was already released.
-      }
+      try { await sound.stopAsync(); } catch { /* It may already be stopped. */ }
+      try { await sound.unloadAsync(); } catch { /* It may already be released. */ }
     }
   }, []);
 
@@ -4098,27 +4098,40 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   useEffect(() => () => inFlightResumeRef.current?.cancel(), []);
 
   const togglePlayVoice = useCallback(async () => {
-    if (voicePlaying) {
+    if (voicePlaying || voicePlaybackPending.current || voicePlayer.current) {
       await stopVoicePlayback();
       return;
     }
     if (!voiceUri || !appActiveRef.current) return;
+    const request = ++voicePlaybackRequest.current;
+    voicePlaybackPending.current = true;
     const epoch = previewEpoch.current;
+    const isCurrent = () => mountedRef.current && appActiveRef.current &&
+      epoch === previewEpoch.current && request === voicePlaybackRequest.current;
     setVoiceError(null);
     try {
       await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
-      const { sound } = await Audio.Sound.createAsync({ uri: voiceUri }, { positionMillis: voiceSourceStart * 1000, shouldPlay: true, volume: voiceVolume });
-      if (!mountedRef.current || !appActiveRef.current || epoch !== previewEpoch.current) {
+      if (!isCurrent()) return;
+      const { sound } = await Audio.Sound.createAsync({ uri: voiceUri }, { positionMillis: voiceSourceStart * 1000, shouldPlay: false, volume: voiceVolume });
+      if (!isCurrent()) {
         await sound.unloadAsync().catch(() => {});
         return;
       }
       voicePlayer.current = sound;
-      setVoicePlaying(true);
       sound.setOnPlaybackStatusUpdate((status) => {
-        if (status.isLoaded && (status.didJustFinish || status.positionMillis >= (voiceSourceStart + voiceDurationSec) * 1000)) void stopVoicePlayback();
+        if (isCurrent() && voicePlayer.current === sound && status.isLoaded &&
+          (status.didJustFinish || status.positionMillis >= (voiceSourceStart + voiceDurationSec) * 1000)) void stopVoicePlayback();
       });
+      if (!isCurrent() || voicePlayer.current !== sound) return;
+      await sound.playAsync();
+      if (isCurrent() && voicePlayer.current === sound) setVoicePlaying(true);
     } catch {
-      if (mountedRef.current && appActiveRef.current && epoch === previewEpoch.current) setVoiceError('Could not play the recording.');
+      if (isCurrent()) {
+        setVoiceError('Could not play the recording.');
+        await stopVoicePlayback();
+      }
+    } finally {
+      if (request === voicePlaybackRequest.current) voicePlaybackPending.current = false;
     }
   }, [stopVoicePlayback, voiceDurationSec, voicePlaying, voiceSourceStart, voiceUri, voiceVolume]);
 
@@ -4131,17 +4144,19 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
 
   const closeVoice = useCallback(async () => {
     if (voiceStartPending.current) voiceRequest.current += 1;
+    const playbackStop = stopVoicePlayback();
     await stopVoice();
-    await stopVoicePlayback();
+    await playbackStop;
     setVoiceOpen(false);
   }, [stopVoice, stopVoicePlayback]);
 
   // Cancel drops anything recorded since the screen opened; Save keeps it.
   const cancelVoice = useCallback(async () => {
     voiceRequest.current += 1;
+    const playbackStop = stopVoicePlayback();
     await stopVoice();
     voiceRequest.current += 1;
-    await stopVoicePlayback();
+    await playbackStop;
     const snapshot = voiceSnapshot.current;
     setVoiceUri(snapshot.uri);
     setVoiceStart(snapshot.start);

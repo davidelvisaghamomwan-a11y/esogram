@@ -57,3 +57,19 @@ test('Done keeps the updated setting and canvas entry resets the recording posit
   assert.equal(editor.state.keepOriginalSound, false);
   assert.equal(editor.state.open, false);
 });
+
+for (const action of ['cancel', 'done']) {
+  test(`${action} stops preview immediately while recorder cleanup is pending`, async () => {
+    const editor = makeEditor(true);
+    editor.open(true);
+    let finish;
+    let previewStops = 0;
+    editor.context.stopVoice = () => new Promise((resolve) => { finish = resolve; });
+    editor.context.stopVoicePlayback = async () => { previewStops++; };
+    const closing = editor[action]();
+    assert.equal(previewStops, 1);
+    finish();
+    await closing;
+    assert.equal(editor.state.open, false);
+  });
+}
