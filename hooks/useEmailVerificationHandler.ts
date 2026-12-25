@@ -45,9 +45,10 @@ export function useEmailVerificationHandler(): void {
       try {
         if (!auth) throw new Error('Firebase is not configured on this device.');
         await applyActionCode(auth, code);
-        if (auth.currentUser) {
-          await reload(auth.currentUser);
-          await auth.currentUser.getIdToken(true);
+        const currentUser = auth.currentUser;
+        if (currentUser) {
+          await reload(currentUser);
+          await currentUser.getIdToken(true);
         }
         if (active) router.replace('/email-verified' as never);
       } catch (error) {
