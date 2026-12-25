@@ -1755,8 +1755,10 @@ Tables: `verified_requests`, `verified_subscriptions`.
 ## Contact verification
 
 A phone number is proved with a 6-digit code. The Worker sends the code and
-keeps only its hash. Email verification goes through Firebase: the app calls
-`sendEmailVerificationLink` in `lib/api.ts`.
+keeps only its hash. Email confirmation at sign-up also uses a 6-digit code from
+`POST /api/verify/email/send` (Resend), and `POST /api/verify/email/check` marks
+`users.email_verified = 1`. The app accepts an unverified Firebase password
+token for these routes and for sign-in once the Worker email flag is `1`.
 
 | Method | Path | Body |
 | --- | --- | --- |

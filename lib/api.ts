@@ -478,13 +478,16 @@ export async function signIn(email: string, password: string): Promise<UserProfi
     // create a second identity and route the user into the wrong profile flow.
     throw firebaseError(err);
   }
-  if (credential.user.providerData.some((provider) => provider.providerId === 'password') && !credential.user.emailVerified) {
-    // Keep the Firebase session so the verification screen can resend the link
-    // and refresh the user after the email link is opened.
-    throw new ApiError('Verify your email address before signing in.', 403, 'email_not_verified');
-  }
+  const firebaseUnverified =
+    credential.user.providerData.some((provider) => provider.providerId === 'password') &&
+    !credential.user.emailVerified;
   try {
     const data = await apiRequest<AuthResponse>('/api/me');
+    // The Worker sends the confirmation code through Resend. A Firebase token
+    // can stay unverified after that code is confirmed, so trust the Worker.
+    if (firebaseUnverified && Number(data.user.email_verified ?? 0) !== 1) {
+      throw new ApiError('Verify your email address before signing in.', 403, 'email_not_verified');
+    }
     return mapProfile(data.user);
   } catch (err) {
     if (err instanceof ApiError && err.code === 'profile_missing') {
@@ -557,9 +560,6 @@ export async function signUp(
   }
   try {
     await updateProfile(credential.user, { displayName: displayName.trim() });
-    // Old D1 accounts are linked by email, so a verified address is useful from
-    // the start. A failure here must not stop the sign-up itself.
-    await sendEmailVerification(credential.user);
     const data = await apiRequest<AuthResponse>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({ username, display_name: displayName ?? username, birthday, gender }),
@@ -571,6 +571,9 @@ export async function signUp(
     if (data.user.gender !== gender) {
       throw new ApiError('Could not save your gender. Try again.', 500, 'profile_save_failed');
     }
+    // Send the confirmation code through the Worker mail service. A mail
+    // failure must not roll back the new account; the confirm screen can resend.
+    await sendEmailConfirmationCode(email).catch(() => {});
     return mapProfile(data.user);
   } catch (err) {
     // A retry after a lost response finds the row already there: that is success.
@@ -643,6 +646,31 @@ export async function sendVerificationEmail(): Promise<void> {
   } catch (err) {
     throw firebaseError(err);
   }
+}
+
+/** Sends a 6-digit confirmation code through the Worker mail service. */
+export async function sendEmailConfirmationCode(email: string): Promise<void> {
+  const target = email.trim().toLowerCase();
+  if (!target) throw new ApiError('Enter your email address.', 400, 'missing_email');
+  await apiRequest<{ sent: boolean; target: string }>(
+    '/api/verify/email/send',
+    { method: 'POST', body: JSON.stringify({ email: target }) },
+    20000,
+    false,
+    true
+  );
+}
+
+/** Confirms the account email with the 6-digit code from the Worker email. */
+export async function confirmEmailCode(email: string, code: string): Promise<void> {
+  const target = email.trim().toLowerCase();
+  await apiRequest<{ verified: boolean; target: string }>(
+    '/api/verify/email/check',
+    { method: 'POST', body: JSON.stringify({ email: target, code: code.trim() }) },
+    20000,
+    false,
+    true
+  );
 }
 
 /** Re-reads the Firebase user, so `emailVerified` reflects the clicked link. */

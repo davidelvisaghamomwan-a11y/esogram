@@ -184,7 +184,14 @@ export default function App() {
             const needsEmailVerification =
               auth.currentUser.providerData.some((provider) => provider.providerId === 'password') &&
               !auth.currentUser.emailVerified;
-            router.replace(needsEmailVerification ? '/verify-email' : '/home');
+            if (!needsEmailVerification) {
+              router.replace('/home');
+              return;
+            }
+            // The Worker confirms the email by code, so its flag is the truth.
+            const profile = await fetchSessionUser().catch(() => null);
+            if (!active) return;
+            router.replace(profile?.emailVerified ? '/home' : '/verify-email');
             return;
           }
         }
