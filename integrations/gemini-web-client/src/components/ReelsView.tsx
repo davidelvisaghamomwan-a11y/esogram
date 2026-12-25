@@ -11,8 +11,14 @@ import {
 } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { CaptionText } from './CaptionText';
-import { AiBadge, VerifiedBadge } from './VerifiedBadge';
-import { fetchReels, formatCount, isTruthyFlag, resolveMediaUrl } from '../lib/api';
+import { VerifiedBadge } from './VerifiedBadge';
+import {
+  fetchReels,
+  formatCount,
+  isTruthyFlag,
+  resolveMediaUrl,
+  resolvePosterUrl,
+} from '../lib/api';
 import type { EsogramPost, EsogramReel } from '../lib/types';
 
 function reelToPost(reel: EsogramReel): EsogramPost {
@@ -24,7 +30,8 @@ function reelToPost(reel: EsogramReel): EsogramPost {
     is_verified: reel.is_verified,
     ai_generated: reel.ai_generated,
     image_url: reel.video_url || reel.low_url,
-    poster_url: reel.poster_url,
+    low_url: reel.low_url,
+    poster_url: resolvePosterUrl(reel.poster_url) || null,
     media_type: 'video',
     caption: reel.caption || reel.title,
     created_at: reel.created_at,
@@ -65,14 +72,26 @@ function ReelSlide({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
 
-  const videoSrc = resolveMediaUrl(reel.video_url || reel.low_url);
-  const posterSrc = resolveMediaUrl(reel.poster_url);
+  const candidates = [reel.video_url, reel.low_url]
+    .map((u) => resolveMediaUrl(u))
+    .filter((u, i, arr): u is string => Boolean(u) && arr.indexOf(u) === i);
+  const videoSrc = candidates[candidateIdx] || '';
+  const posterSrc = resolvePosterUrl(reel.poster_url);
   const musicText = [reel.audio_name, reel.audio_artist].filter(Boolean).join(' · ');
 
   useEffect(() => {
+    setCandidateIdx(0);
+    setVideoFailed(false);
+    setRetryCount(0);
+  }, [reel.id]);
+
+  useEffect(() => {
     const el = containerRef.current;
-    if (!el) return;
+    if (!el || videoFailed || !videoSrc) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
         const v = videoRef.current;
@@ -88,7 +107,7 @@ function ReelSlide({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [videoFailed, videoSrc, retryCount]);
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.muted = muted;
@@ -96,13 +115,29 @@ function ReelSlide({
 
   const togglePlay = () => {
     const v = videoRef.current;
-    if (!v) return;
+    if (!v || videoFailed) return;
     if (v.paused) {
-      v.play().then(() => setPlaying(true)).catch(() => {});
+      v.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
     } else {
       v.pause();
       setPlaying(false);
     }
+  };
+
+  const handleVideoError = () => {
+    if (candidateIdx + 1 < candidates.length) {
+      setCandidateIdx((i) => i + 1);
+      setPlaying(false);
+      return;
+    }
+    setPlaying(false);
+    setVideoFailed(true);
+  };
+
+  const handleRetry = () => {
+    setCandidateIdx(0);
+    setVideoFailed(false);
+    setRetryCount((c) => c + 1);
   };
 
   return (
@@ -111,19 +146,39 @@ function ReelSlide({
       className="snap-center snap-always h-full w-full flex items-center justify-center py-0 sm:py-3"
     >
       <div className="relative h-full w-full sm:w-auto sm:aspect-[9/16] sm:max-w-[420px] sm:rounded-xl overflow-hidden bg-black shadow-2xl">
-        <video
-          ref={videoRef}
-          src={videoSrc}
-          poster={posterSrc || undefined}
-          playsInline
-          loop
-          muted={muted}
-          preload="metadata"
-          onClick={togglePlay}
-          className="w-full h-full object-cover cursor-pointer"
-        />
+        {!videoFailed && videoSrc ? (
+          <video
+            key={`${videoSrc}-${retryCount}`}
+            ref={videoRef}
+            src={videoSrc}
+            poster={posterSrc || undefined}
+            playsInline
+            loop
+            muted={muted}
+            preload="metadata"
+            onClick={togglePlay}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onError={handleVideoError}
+            className="w-full h-full object-cover cursor-pointer"
+          />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center gap-3 px-6 text-center text-white/80">
+            <p className="text-sm font-medium">This video couldn&apos;t be played.</p>
+            <p className="text-xs text-white/55">
+              It may be unavailable or encoded in a format your browser doesn&apos;t support.
+            </p>
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="px-4 py-1.5 rounded-full text-xs font-semibold bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
-        {!playing && (
+        {!playing && !videoFailed && videoSrc && (
           <button
             type="button"
             onClick={togglePlay}
@@ -156,7 +211,6 @@ function ReelSlide({
               {reel.username}
               {isTruthyFlag(reel.is_verified) ? <VerifiedBadge size={13} /> : null}
             </span>
-            {isTruthyFlag(reel.ai_generated) ? <AiBadge /> : null}
           </button>
 
           {(reel.caption || reel.title) && (
