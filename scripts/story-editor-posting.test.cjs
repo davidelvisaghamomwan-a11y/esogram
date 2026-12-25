@@ -65,7 +65,10 @@ const editor = fs.readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.
 const start = editor.indexOf('  const postStory = useCallback(');
 const end = editor.indexOf('\n  const exportWithWatermark =', start);
 assert.ok(start >= 0 && end > start);
-const publisherSource = ts.transpileModule(`${editor.slice(start, end)}\nreturn postStory;`, {
+const renderStart = editor.indexOf('  const renderMixedSlide = useCallback(');
+const renderEnd = editor.indexOf('\n  const saveFilesToDevice =', renderStart);
+assert.ok(renderStart >= 0 && renderEnd > renderStart);
+const publisherSource = ts.transpileModule(`${editor.slice(renderStart, renderEnd)}\n${editor.slice(start, end)}\nreturn postStory;`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const musicModule = { exports: {} };
@@ -86,28 +89,32 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
     { type: 'photo', music: { id: 'track', title: 'Song', artist: 'Artist', startTime: 4, trackDuration: 60 } },
     { type: 'video', music: null },
   ]) {
-    const clip = { id: type, type };
+    const clip = { id: type, type, sourceDuration: type === 'video' ? 5 : 3, start: 0, end: type === 'video' ? 5 : 3 };
     const state = { clips: [clip], currentClip: 0, speed: 1, texts: [] };
     const calls = { errors: [], posted: 0, payload: null, cleanFiles: [], mixes: [] };
     const dependencies = {
       useCallback: (fn) => fn, setError: (error) => { if (error) calls.errors.push(error); },
       setNotice: () => {}, setProgress: () => {}, setCapture: () => {}, setPhotoNode: () => {},
+      postedStoryClips: { current: new Set() },
       picked: [clip], useEditorStore: { getState: () => state }, mentionsIn: () => [],
+      storyClip: (item) => ({ ...item, start: 0, end: item.type === 'photo' ? 15 : item.sourceDuration }),
       autoCutPlan: null, editorDraft: null, draftPublishMetadata: (value) => value,
       voiceover: type === 'video' ? { uri: 'file:///voice.m4a', startMs: 0, sourceStartMs: 0, durationMs: 2500, volume: 0.7 } : null,
       keepOriginalSound: false,
       previewSoundCues: type === 'video' ? [{ id: 'cue', soundId: 'pop', startMs: 1300, gain: 0.7 }] : [],
       AudioMixer: { mix: async (uri, voiceUri, options) => {
         calls.mixes.push(['voice', uri, voiceUri, options]);
-        return { uri: 'file:///voiced.mp4' };
+        return { uri: 'file:///voiced.mp4', durationMs: options.videoDurationMs };
       } },
       mixTimelineSoundEffects: async (options) => {
         calls.mixes.push(['effects', options]);
-        return { uri: 'file:///mixed.mp4' };
+        return { uri: 'file:///mixed.mp4', durationMs: options.durationMs };
       },
       clearCheckpoint: () => {}, mountedRef: { current: true }, appActiveRef: { current: true },
       abortRef: { current: null }, DEFAULT_QUALITY: 'original', PHOTO_EXPORT_WIDTH: 1080,
       photoSlideSpan: () => ({ start: 0, end: 5 }), photoFrameForClip: () => ({ ratio: 1 }),
+      photoRatioForClip: () => 1, mixedSlideSpan: (clips, index) => ({ start: 0, end: clips[index].end }),
+      effectiveClipSpeed: () => 1, localSlideLayers: (layers) => layers, soundCues: [],
       captureEditedPhoto: async () => 'file:///photo.jpg',
       exportEditedVideo: async () => ({ uri: 'file:///video.mp4', type: 'video', duration: 5 }),
       preparePostMedia: async (media) => ({ uri: media.uri, kind: media.type, fileName: 'editor-media', mimeType: media.type === 'image' ? 'image/jpeg' : 'video/mp4' }),
@@ -133,6 +140,7 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
     assert.equal(uploadKinds.at(-1), 'story', `${type} upload uses the story namespace`);
     assert.equal(calls.payload.media_key, 'story/owner/editor-media');
     assert.equal(calls.payload.media_type, type === 'photo' ? 'IMAGE' : 'VIDEO');
+    assert.equal(calls.payload.duration, type === 'photo' ? 15 : 5);
     if (type === 'video') {
       assert.deepEqual(calls.mixes.map(([kind]) => kind), ['voice', 'effects']);
       assert.equal(calls.mixes[0][3].videoVolume, 0, 'muted original audio does not mute the voiceover');

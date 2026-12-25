@@ -17,6 +17,7 @@ import { memo } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AssetThumb } from '@/components/media-picker/AssetThumb';
 import { formatDuration, withinLimit, type PickerAsset } from '@/lib/mediaPickerData';
+import { storyDuration } from '@/lib/media/storyCut';
 import { PICKER_LAYOUT, type PickerTokens } from '@/lib/mediaPickerTheme';
 
 type Props = {
@@ -29,6 +30,7 @@ type Props = {
   selectedIds: string[];
   tokens: PickerTokens;
   maxSeconds: number;
+  storyMode?: boolean;
   emptyLabel: string;
   onSelect: (asset: PickerAsset, index: number) => void;
   onLongPress?: (asset: PickerAsset) => void;
@@ -55,6 +57,7 @@ function MediaGrid({
   selectedIds,
   tokens,
   maxSeconds,
+  storyMode = false,
   emptyLabel,
   onSelect,
   onLongPress,
@@ -118,7 +121,7 @@ function MediaGrid({
           </Pressable>
         );
         const order = selectedIds.indexOf(item.id);
-        const tooLong = !withinLimit(item, maxSeconds);
+        const tooLong = !storyMode && !withinLimit(item, maxSeconds);
         return (
           <Pressable
             onPress={() => (tooLong ? onTooLong(item) : onSelect(item, index))}
@@ -138,10 +141,10 @@ function MediaGrid({
                     <Ionicons name="play" size={14} color="#FFFFFF" />
                   </View>
                   <Text style={styles.duration} numberOfLines={1}>
-                    {tooLong ? 'Too long' : formatDuration(item.duration)}
+                    {tooLong ? 'Too long' : formatDuration(storyMode ? storyDuration(item.type, item.duration) : item.duration)}
                   </Text>
                 </>
-              ) : null}
+              ) : storyMode ? <Text style={styles.duration}>15s</Text> : null}
 
               {/* Selected: blue border + numbered circle; else a hollow circle. */}
               {order >= 0 ? (

@@ -19,6 +19,7 @@ let generatedPoster = null;
 let produceVariants = false;
 const picked = { uri: 'local-video', kind: 'video', fileName: 'video.mp4', mimeType: 'video/mp4', width: 720, height: 1280, fileSize: 1024, durationMs: 5000 };
 const mocks = {
+  '@/lib/media/musicDucking': { musicDuckingWindow: () => undefined },
   '@/lib/api': { createPost: async (input) => { calls.push(['create', input]); return { row: { id: 'server-id' }, mocked: false }; } },
   '@/lib/media': { DEFAULT_QUALITY: 'balanced', makeReelVariantVideo: async (media, quality) => {
     if (!produceVariants) return null;
@@ -30,7 +31,7 @@ const mocks = {
   '@/lib/media/mixVideoAudio': { mixVideoAudio: async (uri, trackId, options) => { calls.push(['mix', uri, trackId, options]); return { uri: 'mixed-video', durationMs: options.videoDurationMs }; } },
   '@esogram/audio-mixer': { __esModule: true, default: { mix: async (uri, voiceUri, options) => { calls.push(['voice-mix', uri, voiceUri, options]); return { uri: 'voiced-video', durationMs: options.videoDurationMs }; } } },
   '@/lib/uploads': {
-    validateMedia: (media) => media.durationMs > 60000 ? 'tooLong' : null,
+    validateMedia: (media, options) => media.durationMs > 60000 && !options?.allowLongVideo ? 'tooLong' : null,
     uploadMedia: async (media) => { calls.push(['upload', media.uri]); if (failUpload === true || failUpload === media.uri) throw new Error('network error'); return { key: `post/user/${media.fileName}`, url: `https://local.test/${media.fileName}`, mocked: false }; },
   },
 };
@@ -90,5 +91,8 @@ const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1
   assert.ok(!calls.some((c) => c[0] === 'upload' || c[0] === 'create'));
   picked.durationMs = 61000;
   await assert.rejects(() => publishVideoReel(base), /60 seconds/);
+  calls = [];
+  await publishVideoReel({ ...base, allowLongVideo: true, music: null });
+  assert.ok(calls.some(([type, uri]) => type === 'upload' && uri === 'local-video'), 'the full video reaches upload');
   console.log('Reel video publication checks passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

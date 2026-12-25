@@ -36,7 +36,7 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, ra
 }
 
 export function EditorDock({ onDrafts, clips, thumbnails, current, expanded, collapseSheet, busy, disabled = false, avatar, bottom, onToggle, onAdd,
-  onSelect, onDelete, onStory, onNext, onLayout, children, trayToggle = true, showTray = true, transparent = false }: {
+  onSelect, onDelete, onStory, onNext, onLayout, children, trayToggle = true, showTray = true, transparent = false, storySelected = false }: {
   onDrafts: () => void;
   clips: EditorClip[];
   thumbnails: Record<string, string>;
@@ -61,6 +61,7 @@ export function EditorDock({ onDrafts, clips, thumbnails, current, expanded, col
   /** False hides the clip strip and add tile even when expanded. */
   showTray?: boolean;
   transparent?: boolean;
+  storySelected?: boolean;
 }) {
   const locked = busy || disabled;
   return (
@@ -76,14 +77,17 @@ export function EditorDock({ onDrafts, clips, thumbnails, current, expanded, col
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.slides}>
           {clips.map((clip, index) => {
             const uri = clip.type === 'photo' ? clip.uri : thumbnails[clip.uri];
+            const seconds = Math.ceil(clip.end);
+            const badge = storySelected ? (clip.type === 'photo' ? '15s' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`) : null;
             return (
-              <Pressable key={clip.id} accessibilityRole="button" accessibilityLabel={`Slide ${index + 1}`}
+              <Pressable key={clip.id} accessibilityRole="button" accessibilityLabel={`Slide ${index + 1}${badge ? `, ${badge}` : ''}`}
                 accessibilityState={{ selected: current === index }} disabled={busy}
                 onPress={() => onSelect(index)} onLongPress={clips.length > 1 ? () => onDelete(index) : undefined}
                 style={[styles.thumb, current === index && styles.thumbSelected]}>
                 {uri ? <Image source={{ uri }} contentFit="cover" style={StyleSheet.absoluteFill} /> : (
                   <Ionicons name="videocam-outline" size={22} color="#FFFFFF" />
                 )}
+                {badge ? <Text style={styles.badge}>{badge}</Text> : null}
               </Pressable>
             );
           })}
@@ -124,6 +128,7 @@ const styles = StyleSheet.create({
   toggle: { alignItems: 'center' },
   slides: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 8, paddingHorizontal: 6 },
   thumb: { width: TOUCH_TARGET, height: TOUCH_TARGET, borderRadius: 10, backgroundColor: chrome.control, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: 2, borderColor: 'transparent' },
+  badge: { position: 'absolute', bottom: 0, right: 1, color: chrome.text, backgroundColor: chrome.control, fontSize: 10 },
   thumbSelected: { borderColor: '#FFFFFF' },
   actions: { flexDirection: 'row', gap: 8, paddingTop: 7 },
   publish: { flex: 1, borderRadius: 32, minHeight: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 },

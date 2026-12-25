@@ -220,7 +220,15 @@ Legacy AI replies stored only in `ai_character_replies` are copied into `comment
 
 Needs: D1 `comments`, `notifications`; R2 not required for text comments.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d8f3695da6d3f992c6f3f3af95289a2bf7719a4094aaf6240602c79647bf499c -->
+
 ### Stories (viewer client built — `lib/storyApi.ts`, `lib/storyViewersApi.ts`)
+
+Story `duration` is in seconds. The Worker caps video and boomerang at 60 seconds and images and text at 15 seconds. The composer exports the first 60 seconds of longer videos before upload and displays photos for 15 seconds. These rules apply per item; Post still uses the original timeline.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 | Method | Path | Notes |
 | --- | --- | --- |
@@ -308,9 +316,13 @@ Post, Reel, and carousel captions accept up to 2,000 Unicode grapheme clusters, 
 | DELETE | `/api/me/posts` | Authenticated account only. Permanently deletes all of the caller's posts and associated R2 media; returns `{ success, deleted, permanent, media_deleted }`. Retries finish any earlier media cleanup that failed. |
 
 One pipeline: pick (`expo-image-picker`) → `validateMedia` → `uploadMedia` → `createPost`.
-Limits live in `UPLOAD_LIMITS` (`lib/uploads.ts`) and the Worker must enforce the same ones:
-images ≤ 8 MB (jpeg, png, webp, gif), videos ≤ 60 MB and 60 s (mp4, quicktime, webm).
-The client check is a fast path only, never the security boundary.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:612b7aff6918821051b8dcf54530c9a397c143c1b42641c42b027e3f30fea0c4 -->
+
+Images are limited to 8 MB and videos to 60 MB (MP4, QuickTime or WebM). The shared Post editor can upload the full video within the byte limit; the client retains the 60-second limit for Story and older Reel flows. The Worker enforces MIME type and byte limits. It does not inspect media duration, so the client duration check is not a security boundary.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Offline (`EXPO_PUBLIC_API_URL` unset) `uploadMedia` returns
 `{ key: 'local/<name>', url: <device uri>, mocked: true }`, the post is composed locally and
@@ -1517,11 +1529,13 @@ Story publishing accepts `save_to_archive` (default true, including existing row
 
 Video stories now upload a poster frame taken 0.5–1 second into the clip and send its `poster_key` with the story. Existing archived videos without a poster are backfilled by `node scripts/backfill-story-posters.mjs --remote`, which reads each R2 video, extracts the frame with ffmpeg, stores the JPEG in R2, and updates `stories.poster_key` in D1. The archive UI falls back to the client-side video first frame when a poster is missing or fails, and shows a grey retry tile when media cannot load.
 
-POST body: `media_type` (IMAGE/VIDEO/TEXT/BOOMERANG), `media_key` (not needed
-for TEXT), `duration` 1-15, `filter_id`, `filter_intensity`, `music` (trackId,
-startAt, duration, title, artist, coverUrl — `music_start_at` and `music_duration`
-keep the selected clip in D1; a photo story with music uses that clip length, up to
-15 seconds and the full song when shorter, as its `duration`)
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:43ee6d5b37b3df229c6fd3b2f38602891e20cd87a0362e6fdfa4a89026926c0f -->
+
+POST body: `media_type` (IMAGE/VIDEO/TEXT/BOOMERANG), `media_key` (not needed for TEXT), `duration` (1–60 seconds for video and boomerang; 1–15 for image and text), `filter_id`, `filter_intensity`, and `music` (trackId, startAt, duration, title, artist, coverUrl). Music start and duration are saved separately from the Story display duration.
+
+<!-- /coderabbit-ai-generated:v1 -->
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:94eb23e9aaba0389b8251ea03ebfff11370890287e33793a020a88d4e0910262 -->

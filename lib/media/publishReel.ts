@@ -12,6 +12,8 @@ import type { AutoCutPlan } from '@/lib/media/autoCut';
 
 /** Upload a video and publish its server-owned post before reporting success. */
 export async function publishVideoReel(input: {
+  /** The shared Post editor can publish the full source video. */
+  allowLongVideo?: boolean;
   media: CreateMedia;
   cover: string | null;
   caption: string;
@@ -64,7 +66,7 @@ export async function publishVideoReel(input: {
   onPublish: () => void;
 }) {
   const picked = await preparePostMedia(input.media);
-  const issue = validateMedia(picked);
+  const issue = validateMedia(picked, { allowLongVideo: input.allowLongVideo });
   if (issue) throw new Error(issue === 'tooLong' ? 'Videos must be 60 seconds or shorter.' : issue === 'tooLarge' ? 'Choose a video under 60 MB.' : 'Choose a supported video file.');
   if (picked.kind !== 'video') throw new Error('Choose a video for this reel.');
   if (input.signal.aborted) throw new Error('cancelled');

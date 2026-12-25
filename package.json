@@ -83,6 +83,7 @@
     "expo-web-browser": "~15.0.11",
     "firebase": "^12.19.0",
     "html-to-image": "1.11.13",
+    "mediabunny": "1.66.8",
     "qrcode": "^1.5.4",
     "react": "19.1.0",
     "react-dom": "19.1.0",

@@ -1,3 +1,5 @@
+import { STORY_VIDEO_SECONDS, storyCutNotice, storyDuration } from '@/lib/media/storyCut';
+import { exportStoryCut } from '@/lib/media/exportStoryCut';
 /**
  * MediaPickerScreen — the one layout Story, Reel and Post share.
  *
@@ -441,7 +443,7 @@ export function MediaPickerScreen({ kind }: Props) {
       // Browser files: photos and videos can be selected together. Videos alone
       // open Reels; photos with one or more videos become a mixed slideshow.
       const files = result.assets.map((asset) => toPickedMedia(asset, asset.type === 'video' ? 'video' : 'image'));
-      const invalid = files.map(validateMedia).find(Boolean);
+      const invalid = files.map((file) => validateMedia(file, { allowLongVideo: isPost })).find(Boolean);
       if (invalid) {
         setError(invalid === 'tooLong' ? 'Choose videos that are 60 seconds or shorter.'
           : invalid === 'tooLarge' ? 'Choose photos under 8 MB and videos under 60 MB.'
@@ -642,14 +644,18 @@ export function MediaPickerScreen({ kind }: Props) {
     const store = useStoryStore.getState();
     for (const item of selected) {
       const isVideo = item.type === 'video';
-      let result: Awaited<ReturnType<typeof store.addStory>>;
+      let result: Awaited<ReturnType<typeof store.addStory>> | undefined;
+      let release: (() => void) | undefined;
       try {
+        if (isVideo && !(item.duration > 0)) throw new Error('Could not read this video’s duration.');
+        const cut = isVideo && item.duration > STORY_VIDEO_SECONDS ? await exportStoryCut(item.uri, STORY_VIDEO_SECONDS) : undefined;
+        release = cut?.release;
         result = await store.addStory({
           kind: isVideo ? (tab === 'boomerang' ? 'boomerang' : 'video') : 'photo',
           image: item.thumbnail ?? item.uri,
-          video: isVideo ? item.uri : undefined,
+          video: isVideo ? cut?.uri ?? item.uri : undefined,
           durationMs: Math.round(
-            (isVideo ? item.edit.trimEnd - item.edit.trimStart || item.duration || 15 : item.edit.photoDuration || 5) * 1000
+            storyDuration(item.type, item.duration) * 1000
           ),
           audience,
           filter: item.edit.filter,
@@ -658,7 +664,7 @@ export function MediaPickerScreen({ kind }: Props) {
         setPublishing(false);
         setError(problem instanceof Error ? problem.message : 'Could not share your story. Try again.');
         return;
-      }
+      } finally { if (result?.status !== 'local') release?.(); }
       if (result.status === 'failed') {
         setPublishing(false);
         setError(result.message);
@@ -1056,6 +1062,7 @@ export function MediaPickerScreen({ kind }: Props) {
             </Pressable>
           ) : null}
 
+          {kind === 'story' && preview ? <Text style={[styles.gridFooter, { color: tokens.muted }]}>{storyCutNotice(preview.type, preview.duration)}</Text> : null}
           {limitedAccess}
           {isPost || kind === 'story' ? null : tabs}
 
@@ -1100,7 +1107,8 @@ export function MediaPickerScreen({ kind }: Props) {
             width={contentWidth}
             selectedIds={selected.map((item) => item.id)}
             tokens={tokens}
-            maxSeconds={limit}
+            maxSeconds={isPost ? Number.MAX_SAFE_INTEGER : limit}
+            storyMode={kind === 'story'}
             emptyLabel={tab === 'video' ? 'No videos yet' : tab === 'photo' ? 'No photos yet' : 'No media yet'}
             onEndReached={() => void loadMore()}
             loadingMore={loadingMore}
