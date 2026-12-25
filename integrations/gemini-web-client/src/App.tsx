@@ -30,6 +30,7 @@ import {
   isTruthyFlag,
 } from './lib/api';
 import { DEFAULT_PROFILE_USERNAME } from './lib/config';
+import { loadStoredSession, type WebAuthSession } from './lib/firebaseAuth';
 import type { EsogramPost, EsogramStory, EsogramUserSummary, NavTab } from './lib/types';
 
 type OpenPostState = {
@@ -151,6 +152,7 @@ export default function App() {
   const [openPost, setOpenPost] = useState<OpenPostState | null>(initialRoute.post);
   const [openAudio, setOpenAudio] = useState<OpenAudioState | null>(initialRoute.audio);
   const [authAction, setAuthAction] = useState<string | null | undefined>(undefined);
+  const [authSession, setAuthSession] = useState<WebAuthSession | null>(() => loadStoredSession());
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -387,7 +389,9 @@ export default function App() {
             className="w-full flex items-center gap-4 px-3 py-3 rounded-lg text-[var(--text)] hover:bg-[var(--surface-alt)]/70 cursor-pointer"
           >
             <LogIn size={22} className="shrink-0" />
-            <span className="hidden xl:inline text-[15px]">Account</span>
+            <span className="hidden xl:inline text-[15px] truncate">
+              {authSession ? (authSession.username ? `@${authSession.username}` : 'Signed in') : 'Account'}
+            </span>
           </button>
           <button
             type="button"
@@ -687,7 +691,16 @@ export default function App() {
 
       {/* Auth Modal */}
       {authAction !== undefined && (
-        <AuthModal actionLabel={authAction} onClose={() => setAuthAction(undefined)} />
+        <AuthModal
+          actionLabel={authAction}
+          session={authSession}
+          onSessionChange={(next) => {
+            setAuthSession(next);
+            showToast(next ? 'Signed in to Esogram' : 'Signed out');
+          }}
+          onOpenProfile={openUserProfile}
+          onClose={() => setAuthAction(undefined)}
+        />
       )}
 
       {/* Toast */}

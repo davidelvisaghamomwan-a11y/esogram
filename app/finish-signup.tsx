@@ -42,13 +42,23 @@ import { USERNAME_HELPER, USERNAME_TAKEN, normalizeUsername, usernameError } fro
 
 
 
+function splitInitialName(raw: unknown): { firstName: string; surname: string } {
+  if (typeof raw !== 'string') return { firstName: '', surname: '' };
+  const parts = raw.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: '', surname: '' };
+  if (parts.length === 1) return { firstName: parts[0], surname: '' };
+  return { firstName: parts[0], surname: parts.slice(1).join(' ') };
+}
+
 export default function FinishSignupScreen() {
   const params = useLocalSearchParams<{ name?: string }>();
   const theme = useTheme();
   const { gutter } = useLayout();
   const { notice, show } = useNotice();
+  const initialName = splitInitialName(params.name);
 
-  const [fullName, setFullName] = useState(typeof params.name === 'string' ? params.name : '');
+  const [surname, setSurname] = useState(initialName.surname);
+  const [firstName, setFirstName] = useState(initialName.firstName);
   const [username, setUsername] = useState('');
   const [dob, setDob] = useState<DobParts>(partsFromISO(''));
   const [gender, setGender] = useState('Prefer not to say');
@@ -89,10 +99,15 @@ export default function FinishSignupScreen() {
     if (busy) return;
     setError('');
 
-    if (!fullName.trim()) {
-      setError('Enter your full name.');
+    if (!surname.trim()) {
+      setError('Enter your surname.');
       return;
     }
+    if (!firstName.trim()) {
+      setError('Enter your name.');
+      return;
+    }
+    const fullName = `${firstName.trim()} ${surname.trim()}`;
     if (!handle) {
       setError('Choose a username.');
       return;
@@ -125,7 +140,7 @@ export default function FinishSignupScreen() {
 
       // The Worker checks the 13+ rule and stores birthday and gender with
       // the new profile. No row is made for anyone below 13.
-      await createProfileForSignedInAccount(handle, fullName.trim(), birthDate, gender);
+      await createProfileForSignedInAccount(handle, fullName, birthDate, gender);
 
       await fetchSessionUser().catch(() => null);
       show('Profile created');
@@ -162,18 +177,36 @@ export default function FinishSignupScreen() {
           aged 13 and over. Both are required.
         </Text>
 
-        <SectionLabel>Full name</SectionLabel>
-        <TextInput
-          value={fullName}
-          onChangeText={setFullName}
-          autoCapitalize="words"
-          autoCorrect={false}
-          maxLength={80}
-          placeholder="Your full name"
-          placeholderTextColor={theme.textMuted}
-          accessibilityLabel="Full name"
-          style={[styles.input, { color: theme.text, backgroundColor: theme.background, borderColor: theme.border }]}
-        />
+        <View style={styles.nameRow}>
+          <View style={styles.nameCol}>
+            <SectionLabel>Surname</SectionLabel>
+            <TextInput
+              value={surname}
+              onChangeText={setSurname}
+              autoCapitalize="words"
+              autoCorrect={false}
+              maxLength={40}
+              placeholder="Surname"
+              placeholderTextColor={theme.textMuted}
+              accessibilityLabel="Surname"
+              style={[styles.input, { color: theme.text, backgroundColor: theme.background, borderColor: theme.border }]}
+            />
+          </View>
+          <View style={styles.nameCol}>
+            <SectionLabel>Name</SectionLabel>
+            <TextInput
+              value={firstName}
+              onChangeText={setFirstName}
+              autoCapitalize="words"
+              autoCorrect={false}
+              maxLength={40}
+              placeholder="Name"
+              placeholderTextColor={theme.textMuted}
+              accessibilityLabel="Name"
+              style={[styles.input, { color: theme.text, backgroundColor: theme.background, borderColor: theme.border }]}
+            />
+          </View>
+        </View>
 
         <SectionLabel>Username</SectionLabel>
         <View style={[styles.inputRow, { backgroundColor: theme.background, borderColor: theme.border }]}>
@@ -241,15 +274,16 @@ export default function FinishSignupScreen() {
           </View>
         ) : null}
 
-        <SectionLabel>Date of birth</SectionLabel>
-        <DateOfBirthField
-          value={dob}
-          onChange={(next) => {
-            setDob(next);
-            setError('');
-          }}
-          hint="Only you can see this."
-        />
+        <View style={styles.dobSection}>
+          <DateOfBirthField
+            value={dob}
+            onChange={(next) => {
+              setDob(next);
+              setError('');
+            }}
+            hint="Only you can see this."
+          />
+        </View>
 
         <SectionLabel>Gender</SectionLabel>
         <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
@@ -307,6 +341,9 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 14, fontWeight: '600' },
   screen: { flex: 1 },
   intro: { fontSize: 14, lineHeight: 20, marginBottom: 14 },
+  nameRow: { flexDirection: 'row', gap: 10 },
+  nameCol: { flex: 1 },
+  dobSection: { marginTop: 18 },
   input: {
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 8,

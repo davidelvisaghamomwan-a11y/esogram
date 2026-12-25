@@ -91,7 +91,8 @@ export default function App() {
   // An old account is linked by its email, so the Firebase address must be verified.
   const [verified, setVerified] = useState(false);
   const [notice, setNotice] = useState('');
-  const [profileFullName, setProfileFullName] = useState('');
+  const [profileSurname, setProfileSurname] = useState('');
+  const [profileFirstName, setProfileFirstName] = useState('');
   const [profileDob, setProfileDob] = useState<DobParts>(partsFromISO(''));
   const [profileGender, setProfileGender] = useState('Prefer not to say');
   const [googleBusy, setGoogleBusy] = useState(false);
@@ -201,10 +202,14 @@ export default function App() {
   }, [router, reactivateMode, cancelDeletionMode]);
 
   const onGoogleLoginPress = async () => {
-    if (busy || googleBusy) return;
+    if (busy || googleBusy || facebookBusy) return;
     setError('');
-    if (!isGoogleConfigured) {
+    if (Platform.OS !== 'web' && !isGoogleConfigured) {
       setError('Google sign-in needs the Android and Web OAuth client IDs to be configured for Esogram.');
+      return;
+    }
+    if (Platform.OS === 'web' && !isFirebaseConfigured) {
+      setError(t.login.notConfigured);
       return;
     }
     setGoogleBusy(true);
@@ -247,7 +252,7 @@ export default function App() {
   };
 
   const onFacebookLoginPress = async () => {
-    if (busy || facebookBusy) return;
+    if (busy || googleBusy || facebookBusy) return;
     setError('');
     if (!isFacebookConfigured) {
       setError('Facebook sign-in is not configured yet. Add the Facebook App ID to the Esogram Android build configuration.');
@@ -288,13 +293,11 @@ export default function App() {
   };
 
   const onForgotPasswordPress = () => {
-    router.navigate('/forgot-password');
-  };
-
-  // A wrong password sends the user to the "Trouble Logging In?" screen with
-  // the address they tried, so the reset link is one tap away.
-  const goToTroubleLogin = () => {
-    router.navigate({ pathname: '/forgot-password', params: { email: identifier.trim() } });
+    router.navigate(
+      identifier.trim()
+        ? { pathname: '/forgot-password', params: { email: identifier.trim() } }
+        : '/forgot-password'
+    );
   };
 
   /**
@@ -425,7 +428,6 @@ export default function App() {
         setError(t.login.notConfigured);
       } else if (err instanceof ApiError && err.status === 401) {
         setError(t.login.wrong);
-        goToTroubleLogin();
       } else if (err instanceof ApiError) {
         // Preserve the actual Firebase/Worker failure instead of hiding setup
         // errors (disabled provider, invalid API key, rejected ID token, etc.)
@@ -505,10 +507,15 @@ export default function App() {
     setError('');
     setNotice('');
     const username = oldUsername.trim().toLowerCase();
-    if (!profileFullName.trim()) {
-      setError('Enter your full name.');
+    if (!profileSurname.trim()) {
+      setError('Enter your surname.');
       return;
     }
+    if (!profileFirstName.trim()) {
+      setError('Enter your name.');
+      return;
+    }
+    const fullName = `${profileFirstName.trim()} ${profileSurname.trim()}`;
     if (!username) {
       setError(t.login.linkMissing);
       return;
@@ -522,7 +529,7 @@ export default function App() {
 
     setBusy(true);
     try {
-      await createProfileForSignedInAccount(username, profileFullName.trim(), birthDate, profileGender);
+      await createProfileForSignedInAccount(username, fullName, birthDate, profileGender);
       router.replace('/home');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'username_taken') {
@@ -605,40 +612,44 @@ export default function App() {
           />
         </View>
 
-        <View style={styles.field}>
-          <TextInput
-            placeholder={t.login.username}
-            placeholderTextColor={theme.textMuted}
-            value={identifier}
-            onChangeText={setIdentifier}
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={styles.fieldInput}
-          />
-        </View>
+        {!twoFactorPrompt && !linking ? (
+          <>
+            <View style={styles.field}>
+              <TextInput
+                placeholder={t.login.username}
+                placeholderTextColor={theme.textMuted}
+                value={identifier}
+                onChangeText={setIdentifier}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={styles.fieldInput}
+              />
+            </View>
 
-        <View style={styles.field}>
-          <TextInput
-            placeholder={t.login.password}
-            placeholderTextColor={theme.textMuted}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry={!showPassword}
-            autoCapitalize="none"
-            autoCorrect={false}
-            onSubmitEditing={onLoginPress}
-            style={styles.fieldInput}
-          />
-          <TouchableOpacity
-            onPress={() => setShowPassword((shown) => !shown)}
-            style={styles.showButton}
-            accessibilityRole="button">
-            <Text style={styles.showLabel}>
-              {showPassword ? t.login.hide : t.login.show}
-            </Text>
-          </TouchableOpacity>
-        </View>
+            <View style={styles.field}>
+              <TextInput
+                placeholder={t.login.password}
+                placeholderTextColor={theme.textMuted}
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                autoCorrect={false}
+                onSubmitEditing={onLoginPress}
+                style={styles.fieldInput}
+              />
+              <TouchableOpacity
+                onPress={() => setShowPassword((shown) => !shown)}
+                style={styles.showButton}
+                accessibilityRole="button">
+                <Text style={styles.showLabel}>
+                  {showPassword ? t.login.hide : t.login.show}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        ) : null}
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
@@ -678,14 +689,30 @@ export default function App() {
         {linking ? (
           <View style={styles.linkPanel}>
             <Text style={styles.linkNotice}>{t.login.noProfile}</Text>
-            <TextInput
-              placeholder="Full name (required)"
-              placeholderTextColor={theme.textMuted}
-              value={profileFullName}
-              onChangeText={setProfileFullName}
-              autoCapitalize="words"
-              style={styles.linkInput}
-            />
+            <View style={styles.linkNameRow}>
+              <TextInput
+                placeholder="Surname"
+                placeholderTextColor={theme.textMuted}
+                value={profileSurname}
+                onChangeText={setProfileSurname}
+                autoCapitalize="words"
+                textContentType="familyName"
+                autoComplete="family-name"
+                accessibilityLabel="Surname"
+                style={[styles.linkInput, styles.linkNameField]}
+              />
+              <TextInput
+                placeholder="Name"
+                placeholderTextColor={theme.textMuted}
+                value={profileFirstName}
+                onChangeText={setProfileFirstName}
+                autoCapitalize="words"
+                textContentType="givenName"
+                autoComplete="given-name"
+                accessibilityLabel="Name"
+                style={[styles.linkInput, styles.linkNameField]}
+              />
+            </View>
             <DateOfBirthField
               value={profileDob}
               onChange={(next) => {
@@ -751,50 +778,54 @@ export default function App() {
           </View>
         ) : null}
 
-        <TouchableOpacity
-          style={[styles.loginButton, busy && styles.loginButtonBusy]}
-          onPress={onLoginPress}
-          disabled={busy}>
-          {busy ? (
-            <ActivityIndicator color={theme.onAccent} />
-          ) : (
-            <Text style={[styles.loginLabel, type.button]}>{t.login.submit}</Text>
-          )}
-        </TouchableOpacity>
+        {!twoFactorPrompt && !linking ? (
+          <>
+            <TouchableOpacity
+              style={[styles.loginButton, (busy || googleBusy || facebookBusy) && styles.loginButtonBusy]}
+              onPress={onLoginPress}
+              disabled={busy || googleBusy || facebookBusy}>
+              {busy ? (
+                <ActivityIndicator color={theme.onAccent} />
+              ) : (
+                <Text style={[styles.loginLabel, type.button]}>{t.login.submit}</Text>
+              )}
+            </TouchableOpacity>
 
-        <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgot}>
-          <Text style={styles.forgotLabel}>{t.login.forgot}</Text>
-        </TouchableOpacity>
+            <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgot}>
+              <Text style={styles.forgotLabel}>{t.login.forgot}</Text>
+            </TouchableOpacity>
 
-        <View style={styles.orRow}>
-          <View style={styles.orLine} />
-          <Text style={styles.orText}>{t.login.or}</Text>
-          <View style={styles.orLine} />
-        </View>
-
-        <TouchableOpacity
-          style={styles.googleRow}
-          onPress={onGoogleLoginPress}
-          disabled={busy || googleBusy}>
-          {googleBusy ? (
-            <ActivityIndicator color={theme.google} />
-          ) : (
-            <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
-          )}
-          <Text style={[styles.googleLabel, type.bodyStrong]}>Continue with Google</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.facebookRow}
-          onPress={onFacebookLoginPress}
-          disabled={busy || facebookBusy}>
-          {facebookBusy ? <ActivityIndicator color={theme.facebook} /> : (
-            <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
-              <Text style={styles.facebookBadgeText}>f</Text>
+            <View style={styles.orRow}>
+              <View style={styles.orLine} />
+              <Text style={styles.orText}>{t.login.or}</Text>
+              <View style={styles.orLine} />
             </View>
-          )}
-          <Text style={[styles.facebookLabel, type.bodyStrong]}>{t.login.facebook}</Text>
-        </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.googleRow}
+              onPress={onGoogleLoginPress}
+              disabled={busy || googleBusy || facebookBusy}>
+              {googleBusy ? (
+                <ActivityIndicator color={theme.google} />
+              ) : (
+                <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
+              )}
+              <Text style={[styles.googleLabel, type.bodyStrong]}>Continue with Google</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.facebookRow}
+              onPress={onFacebookLoginPress}
+              disabled={busy || googleBusy || facebookBusy}>
+              {facebookBusy ? <ActivityIndicator color={theme.facebook} /> : (
+                <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
+                  <Text style={styles.facebookBadgeText}>f</Text>
+                </View>
+              )}
+              <Text style={[styles.facebookLabel, type.bodyStrong]}>{t.login.facebook}</Text>
+            </TouchableOpacity>
+          </>
+        ) : null}
       </ScrollView>
 
       <View style={styles.footer}>
@@ -898,6 +929,13 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     fontSize: 13,
     color: theme.text,
     lineHeight: 18,
+  },
+  linkNameRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  linkNameField: {
+    flex: 1,
   },
   linkInput: {
     backgroundColor: theme.elevated,

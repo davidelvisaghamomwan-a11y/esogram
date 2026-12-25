@@ -45,7 +45,8 @@ const Createaccount = () => {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
+  const [surname, setSurname] = useState('');
+  const [firstName, setFirstName] = useState('');
   const [dob, setDob] = useState(partsFromISO(''));
   const [gender, setGender] = useState('Prefer not to say');
   const [showPassword, setShowPassword] = useState(false);
@@ -91,10 +92,15 @@ const Createaccount = () => {
       return;
     }
     const address = email.trim().toLowerCase();
-    if (!displayName.trim()) {
-      setError('Enter your full name.');
+    if (!surname.trim()) {
+      setError('Enter your surname.');
       return;
     }
+    if (!firstName.trim()) {
+      setError('Enter your name.');
+      return;
+    }
+    const fullName = `${firstName.trim()} ${surname.trim()}`;
     if (!EMAIL_PATTERN.test(address)) {
       setError(t.createAccount.invalidEmail);
       return;
@@ -115,7 +121,7 @@ const Createaccount = () => {
     try {
       // Email, date of birth and gender go to register together. The Worker
       // refuses the account when the birthday is missing or under 13.
-      await signUp(handle, password, displayName.trim(), address, birthDate, gender);
+      await signUp(handle, password, fullName, address, birthDate, gender);
       await useAccountDeleteStore.getState().reset();
       router.replace({ pathname: '/verify-email', params: { email: address } });
     } catch (err) {
@@ -126,7 +132,7 @@ const Createaccount = () => {
             : t.createAccount.usernameTaken
         );
       } else if (err instanceof ApiError && err.code === 'missing_full_name') {
-        setError('Enter your full name.');
+        setError('Enter your surname and name.');
       } else if (err instanceof ApiError && err.code === 'invalid_email') {
         setError(t.createAccount.invalidEmail);
       } else if (err instanceof ApiError && err.code === 'weak_password') {
@@ -261,15 +267,32 @@ const Createaccount = () => {
           autoCorrect={false}
           style={styles.field}
         />
-        <TextInput
-          placeholder="Full name (required)"
-          placeholderTextColor={theme.textMuted}
-          value={displayName}
-          onChangeText={setDisplayName}
-          autoCapitalize="words"
-          autoCorrect={false}
-          style={styles.field}
-        />
+        <View style={styles.nameRow}>
+          <TextInput
+            placeholder="Surname"
+            placeholderTextColor={theme.textMuted}
+            value={surname}
+            onChangeText={setSurname}
+            autoCapitalize="words"
+            autoCorrect={false}
+            textContentType="familyName"
+            autoComplete="family-name"
+            accessibilityLabel="Surname"
+            style={[styles.field, styles.nameField]}
+          />
+          <TextInput
+            placeholder="Name"
+            placeholderTextColor={theme.textMuted}
+            value={firstName}
+            onChangeText={setFirstName}
+            autoCapitalize="words"
+            autoCorrect={false}
+            textContentType="givenName"
+            autoComplete="given-name"
+            accessibilityLabel="Name"
+            style={[styles.field, styles.nameField]}
+          />
+        </View>
         <TextInput
           placeholder={t.createAccount.usernamePlaceholder}
           placeholderTextColor={theme.textMuted}
@@ -294,15 +317,16 @@ const Createaccount = () => {
             {usernameStatus}
           </Text>
         ) : null}
-        <Text style={[styles.fieldLabel, type.overline]}>Date of birth</Text>
-        <DateOfBirthField
-          value={dob}
-          onChange={(next) => {
-            setDob(next);
-            setError('');
-          }}
-          hint="Required. Only you can see this."
-        />
+        <View style={styles.dobSection}>
+          <DateOfBirthField
+            value={dob}
+            onChange={(next) => {
+              setDob(next);
+              setError('');
+            }}
+            hint="Required. Only you can see this."
+          />
+        </View>
         <Text style={[styles.fieldLabel, type.overline]}>Gender</Text>
         <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
           {['Male', 'Female', 'Prefer not to say'].map((option) => {
@@ -460,6 +484,16 @@ const makeStyles = (theme) => ({
     color: theme.textMuted,
     fontSize: 13,
     fontWeight: '600',
+  },
+  nameRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  nameField: {
+    flex: 1,
+  },
+  dobSection: {
+    marginTop: 18,
   },
   field: {
     borderBottomWidth: 1,
