@@ -583,7 +583,9 @@ function galleryIssueLabel(detail) {
     return 'Gallery service: Instagram login wall. Add authorized GALLERY_DL_COOKIES to the gallery-dl service.';
   }
   if (/not configured|returned (401|403)\b/i.test(detail)) return 'Gallery service: check configuration';
-  if (/private/i.test(detail)) return 'Gallery service: profile is private';
+  if (/instagram_profile_private|only public instagram profiles|profile is private|\bprivate profile\b/i.test(detail)) {
+    return 'Gallery service: profile is private';
+  }
   if (/timeout|timed out/i.test(detail)) return 'Gallery service: timed out';
   return 'Gallery service: unavailable';
 }
