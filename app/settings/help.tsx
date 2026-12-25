@@ -91,12 +91,6 @@ export default function HelpScreen() {
           icon="bug-outline"
           onPress={() => go('/help/report-problem')}
         />
-        <SettingsRow
-          title="Send diagnostics"
-          subtitle="Freeze and crash log, Report ID, copy or share"
-          icon="pulse-outline"
-          onPress={() => go('/help/diagnostics')}
-        />
       </SettingsGroup>
       <SettingsNote
         text="Reports are anonymous. The person you report is not told who reported them."

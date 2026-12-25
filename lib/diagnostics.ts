@@ -2,8 +2,8 @@
  * In-app crash and freeze diagnostics.
  *
  * No computer is needed: the logger records what the app was doing, saves the
- * report on the phone, uploads it to the Worker when the internet is back, and
- * shows a Report ID the owner can send back.
+ * report on the phone, and uploads it silently to the Worker when the internet
+ * is back. Nothing is shown on screen.
  *
  * Freeze watchdog: a heartbeat ticks every second on the JS thread. On return
  * from the background the first heartbeat must arrive within 5 seconds; a
@@ -32,7 +32,7 @@ export type Breadcrumb = {
 
 export type DiagnosticReport = {
   reportId: string;
-  kind: 'freeze' | 'crash' | 'manual';
+  kind: 'freeze' | 'crash';
   createdAt: string;
   detectedAt: string;
   durationMs: number;
@@ -47,15 +47,7 @@ export type DiagnosticReport = {
   memoryLevel: string;
   breadcrumbs: Breadcrumb[];
   sent: boolean;
-  notified: boolean;
 };
-
-export type DiagnosticsNotice = {
-  title: string;
-  reportId: string;
-};
-
-type Listener = () => void;
 
 const KEYS = {
   breadcrumbs: 'esogram.diagnostics.breadcrumbs.v1',
@@ -80,19 +72,11 @@ let lastBeat = 0;
 let resumeAt = 0;
 let backgrounded = false;
 let backgroundedAt = 0;
-let notice: DiagnosticsNotice | null = null;
 let initialized: Promise<void> | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-const listeners = new Set<Listener>();
 
 function nowIso() {
   return new Date().toISOString();
-}
-
-function notify() {
-  for (const listener of listeners) {
-    try { listener(); } catch { /* A stale listener must not stop the logger. */ }
-  }
 }
 
 function readMemoryLevel(): string {
@@ -174,16 +158,6 @@ function readReportsFile(): DiagnosticReport[] {
   }
 }
 
-function logFilePath() {
-  try {
-    const dir = new Directory(Paths.document, 'diagnostics');
-    if (!dir.exists) dir.create({ intermediates: true });
-    return new File(dir, 'esogram-diagnostics.log');
-  } catch {
-    return null;
-  }
-}
-
 function makeReport(kind: DiagnosticReport['kind'], message: string, stack: string, durationMs = 0): DiagnosticReport {
   const at = nowIso();
   return {
@@ -199,7 +173,6 @@ function makeReport(kind: DiagnosticReport['kind'], message: string, stack: stri
     memoryLevel: readMemoryLevel(),
     breadcrumbs: breadcrumbs.slice(),
     sent: false,
-    notified: false,
   };
 }
 
@@ -259,15 +232,7 @@ export async function flushDiagnostics(): Promise<void> {
     const ok = await uploadReport(report);
     if (!ok) continue;
     report.sent = true;
-    if (report.kind !== 'manual' && !report.notified) {
-      report.notified = true;
-      notice = {
-        title: report.kind === 'crash' ? 'Crash report sent' : 'Freeze report sent',
-        reportId: report.reportId,
-      };
-    }
     persistReports();
-    notify();
   }
 }
 
@@ -284,12 +249,12 @@ export function setDiagnosticScreen(screen: string): void {
   track('screen_opened', { screen });
 }
 
-export function getCurrentScreen(): string {
+function getCurrentScreen(): string {
   return currentScreen;
 }
 
 /** Safe, non-private facts attached to resume marks and crash reports. */
-export function resumeFacts(awayMs: number, bucket: string): ResumeDiagnostic {
+function resumeFacts(awayMs: number, bucket: string): ResumeDiagnostic {
   const facts = deviceFacts();
   return {
     awayMs: Math.max(0, Math.round(Number.isFinite(awayMs) ? awayMs : 0)),
@@ -320,16 +285,10 @@ function recordFreeze(durationMs: number, source: string) {
   track('freeze_detected', { durationMs: Math.round(durationMs), source, reportId: report.reportId });
   report.breadcrumbs = breadcrumbs.slice();
   saveReport(report);
-  notify();
   void uploadReport(report).then((ok) => {
     if (!ok) return;
     report.sent = true;
-    if (!report.notified) {
-      report.notified = true;
-      notice = { title: 'Freeze report sent', reportId: report.reportId };
-    }
     persistReports();
-    notify();
   });
 }
 
@@ -340,120 +299,12 @@ export function recordCrash(error: unknown, source = 'error_boundary'): Diagnost
   track('crash_recorded', { source, reportId: report.reportId });
   report.breadcrumbs = breadcrumbs.slice();
   saveReport(report);
-  notify();
   void uploadReport(report).then((ok) => {
     if (!ok) return;
     report.sent = true;
-    if (!report.notified) {
-      report.notified = true;
-      notice = { title: 'Crash report sent', reportId: report.reportId };
-    }
     persistReports();
-    notify();
   });
   return report;
-}
-
-/**
- * Manual "Send diagnostics": builds a report with the full log, uploads it
- * when online, and returns the Report ID plus a readable log for copy/share.
- */
-export async function sendDiagnostics(): Promise<{
-  ok: boolean;
-  uploaded: boolean;
-  reportId: string;
-  log: string;
-  message: string;
-}> {
-  track('send_diagnostics_tapped');
-  const report = makeReport('manual', 'Diagnostics requested from Help', '');
-  saveReport(report);
-  const uploaded = await uploadReport(report);
-  if (uploaded) {
-    report.sent = true;
-    persistReports();
-    notify();
-  } else {
-    void flushDiagnostics();
-  }
-  const log = getDiagnosticsLogText(report.reportId);
-  writeLogFile(log);
-  return {
-    ok: true,
-    uploaded,
-    reportId: report.reportId,
-    log,
-    message: uploaded
-      ? `Report ${report.reportId} sent.`
-      : `Saved on this phone as ${report.reportId}. It uploads when the internet is back.`,
-  };
-}
-
-function writeLogFile(log: string) {
-  try {
-    const file = logFilePath();
-    if (file) {
-      if (file.exists) file.delete();
-      file.write(log);
-    }
-  } catch { /* The log is still returned as text. */ }
-}
-
-/** Full log text for copy, share or the help screen. */
-export function getDiagnosticsLogText(reportId?: string): string {
-  const facts = deviceFacts();
-  const lines: string[] = [
-    'Esogram diagnostics log',
-    `Generated: ${nowIso()}`,
-    reportId ? `Report ID: ${reportId}` : 'Report ID: (not sent yet)',
-    `App: ${facts.appVersion}`,
-    `Device: ${facts.deviceModel} (${facts.platform} ${facts.androidVersion})`,
-    `Memory: ${readMemoryLevel()}`,
-    `Last screen: ${currentScreen}`,
-    '',
-    `Last ${breadcrumbs.length} actions:`,
-    ...breadcrumbs.map((item) => `${item.at}  ${item.action}  ${JSON.stringify(item.data ?? {})}`),
-    '',
-    'Reports:',
-  ];
-  for (const report of reports) {
-    lines.push(
-      `--- ${report.kind} ${report.reportId} at ${report.createdAt} (${report.sent ? 'uploaded' : 'on phone'}) ---`,
-      `screen: ${report.screen}  durationMs: ${report.durationMs}  app: ${report.appVersion}`,
-      `device: ${report.deviceModel} / ${report.platform} ${report.androidVersion}  memory: ${report.memoryLevel}`,
-      `message: ${report.message}`,
-      report.stack || '(no stack)'
-    );
-  }
-  return lines.join('\n');
-}
-
-export function getDiagnosticsState() {
-  return {
-    screen: currentScreen,
-    memory: readMemoryLevel(),
-    device: deviceFacts(),
-    breadcrumbs: breadcrumbs.slice(),
-    reports: reports.slice(),
-    notice,
-    lastReportId: reports[0]?.reportId ?? null,
-    lastSentReportId: reports.find((item) => item.sent)?.reportId ?? null,
-  };
-}
-
-export function clearDiagnosticsNotice(): void {
-  notice = null;
-  notify();
-}
-
-export function subscribeDiagnostics(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
-}
-
-/** Screen focus tracking from Expo Router. */
-export function trackScreen(screen: string): void {
-  setDiagnosticScreen(screen);
 }
 
 /**
@@ -510,21 +361,9 @@ export function initDiagnostics(): Promise<void> {
       track('resume_crash_detected', { reportId: report.reportId, bucket: data.bucket ?? 'unknown' });
       report.breadcrumbs = breadcrumbs.slice();
       saveReport(report);
-      notify();
       void uploadReport(report);
     }
 
-    // Surface the Report ID of a report sent after a freeze or crash.
-    const unnotified = reports.find((item) => item.sent && !item.notified && item.kind !== 'manual');
-    if (unnotified) {
-      unnotified.notified = true;
-      notice = {
-        title: unnotified.kind === 'crash' ? 'Crash report sent' : 'Freeze report sent',
-        reportId: unnotified.reportId,
-      };
-      persistReports();
-      notify();
-    }
     track('app_open', { appVersion: deviceFacts().appVersion });
     void flushDiagnostics();
 

@@ -3,8 +3,9 @@
  *
  * A render error in any screen would otherwise take the whole app down: on a
  * release Android build that closes the app with no message. This boundary
- * catches the error, keeps the app open, and shows what broke, so the fault can
- * be reported from the phone instead of guessed at.
+ * catches the error, keeps the app open, and shows a short message with a
+ * "Try again" button. The error is saved silently to diagnostics; raw error
+ * text and stack traces are never shown on screen.
  *
  * It is a class because only a class can catch render errors in React.
  */
@@ -28,41 +29,28 @@ type Props = {
 };
 
 type State = {
-  message: string;
-  stack: string;
+  failed: boolean;
   key: number;
 };
 
 class Boundary extends Component<Props, State> {
-  state: State = { message: '', stack: '', key: 0 };
+  state: State = { failed: false, key: 0 };
 
-  static getDerivedStateFromError(error: unknown): Partial<State> {
-    let message = 'Unknown error';
-    let stack = '';
-    if (error instanceof Error) {
-      message = error.message || error.name || message;
-      stack = error.stack ?? '';
-    } else if (typeof error === 'string') {
-      message = error || message;
-    } else if (error && typeof error === 'object') {
-      const record = error as { message?: unknown; stack?: unknown };
-      message = typeof record.message === 'string' && record.message ? record.message : message;
-      stack = typeof record.stack === 'string' ? record.stack : '';
-    }
-    return { message, stack };
+  static getDerivedStateFromError(): Partial<State> {
+    return { failed: true };
   }
 
   componentDidCatch(error: unknown) {
     // Reachable in a device log (adb logcat / Xcode) as "ESOGRAM CRASH".
     const detail = error instanceof Error ? `${error.message}\n${error.stack ?? ''}` : String(error);
     console.error('ESOGRAM CRASH', detail);
-    // Save on the phone and upload on next open; the Report ID is shown in Help.
+    // Save on the phone and upload on next open, with nothing shown on screen.
     try { recordCrash(error, 'error_boundary'); } catch { /* Never block the fallback screen. */ }
   }
 
   render() {
-    if (!this.state.message) return this.props.children;
-    const { background, text, textMuted, accent, onAccent, border } = this.props.colors;
+    if (!this.state.failed) return this.props.children;
+    const { background, text, textMuted, accent, onAccent } = this.props.colors;
     return (
       <View style={[styles.root, { backgroundColor: background }]}>
         <ScrollView contentContainerStyle={styles.body}>
@@ -70,16 +58,8 @@ class Boundary extends Component<Props, State> {
           <Text style={[styles.lead, { color: textMuted }]}>
             This screen stopped. The rest of the app still works.
           </Text>
-          <Text style={[styles.message, { color: text, borderColor: border }]}>
-            {this.state.message}
-          </Text>
-          {this.state.stack ? (
-            <Text style={[styles.stack, { color: textMuted }]} numberOfLines={12}>
-              {this.state.stack}
-            </Text>
-          ) : null}
           <Pressable
-            onPress={() => this.setState({ message: '', stack: '', key: this.state.key + 1 })}
+            onPress={() => this.setState({ failed: false, key: this.state.key + 1 })}
             accessibilityRole="button"
             accessibilityLabel="Try again"
             style={[styles.button, { backgroundColor: accent }]}>
@@ -114,14 +94,6 @@ const styles = StyleSheet.create({
   body: { padding: 24, paddingTop: 80, gap: 12 },
   title: { fontSize: 20, fontWeight: '700' },
   lead: { fontSize: 14, lineHeight: 20 },
-  message: {
-    fontSize: 14,
-    lineHeight: 20,
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-  },
-  stack: { fontSize: 11, lineHeight: 15 },
   button: {
     alignSelf: 'flex-start',
     minHeight: 44,
