@@ -45,6 +45,21 @@ export type RankingInterests = {
   resetAt: string | null;
 };
 
+const markedSeen = new Set<string>();
+
+/** Best effort: record that this account saw a post, so Home moves it down. */
+export function markPostSeen(postId: string): void {
+  if (!postId || markedSeen.has(postId)) return;
+  markedSeen.add(postId);
+  void apiRequest(`/api/posts/${encodeURIComponent(postId)}/seen`, {
+    method: 'POST',
+    body: '{}',
+  }, 8000, false, true).catch(() => {
+    // A failed write can try again the next time the post appears.
+    markedSeen.delete(postId);
+  });
+}
+
 /** Best effort: a failed signal must never block a like, play or scroll. */
 export function sendRankingSignal(input: RankingSignalInput): void {
   if (!input.signal) return;

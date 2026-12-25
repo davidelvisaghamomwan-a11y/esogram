@@ -654,7 +654,7 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
     // Keep only the requested prefix plus one row to detect another page.
     const scored = home ? rankHomeRows(enriched, profile, options) : rankReels(enriched, profile, options);
     best = [...best, ...scored.rows]
-      .sort((a, b) => b.ranking.score - a.ranking.score ||
+      .sort((a, b) => (home ? Number(Boolean(a.seen)) - Number(Boolean(b.seen)) : 0) || b.ranking.score - a.ranking.score ||
         (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : a.id < b.id ? 1 : -1))
       .slice(0, scoreLimit);
     if (pool.length < batchSize) break;
@@ -1819,6 +1819,20 @@ function decodeCursor(cursor) {
 
 function encodeCursor(createdAt, id) {
   return btoa(`${createdAt}|${id}`);
+}
+
+/** Home cursor for signed-in views: unseen/seen group plus the last post key. */
+function decodeSeenCursor(cursor) {
+  if (!cursor) return null;
+  try {
+    const parsed = JSON.parse(atob(cursor));
+    if (parsed?.v === 3 && typeof parsed.createdAt === 'string' && typeof parsed.id === 'string') {
+      return { seen: Boolean(parsed.seen), createdAt: parsed.createdAt, id: parsed.id };
+    }
+  } catch { /* older cursor format */ }
+  const old = decodeCursor(cursor);
+  if (old?.createdAt && old?.id) return { seen: false, createdAt: old.createdAt, id: old.id };
+  return null;
 }
 
 let fcmAccessToken = { value: null, expires: 0 };
@@ -3346,24 +3360,52 @@ async function home(request, env) {
   }
 
   const mixed = viewer && view === 'for_you' ? await rankedHomeRows(env, viewer, url.searchParams.get('cursor'), limit) : null;
-  const rows = mixed ? mixed.rows : cursor?.createdAt && cursor?.id
-    ? await all(
-        env,
-        `${POST_SELECT}${filterSql} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        ...postSelectParams(viewer?.id),
-        ...filterParams,
-        cursor.createdAt,
-        cursor.createdAt,
-        cursor.id,
-        limit
-      )
-    : await all(
-        env,
-        `${POST_SELECT}${filterSql} ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        ...postSelectParams(viewer?.id),
-        ...filterParams,
-        limit
-      );
+  let rows;
+  let nextCursor = mixed ? mixed.next : null;
+  if (mixed) {
+    rows = mixed.rows;
+  } else if (viewer) {
+    // Every signed-in view puts posts this account has seen below unseen
+    // posts. The cursor stores (seen, created_at, id), so paging keeps moving
+    // through fresh posts while seen ones settle at the bottom.
+    const seenExpr = `EXISTS(SELECT 1 FROM post_views pv WHERE pv.post_id = p.id AND pv.user_id = ?)`;
+    const pageCursor = decodeSeenCursor(url.searchParams.get('cursor'));
+    let afterSql = '';
+    const afterBinds = [];
+    if (pageCursor) {
+      const flag = pageCursor.seen ? 1 : 0;
+      afterSql = ` AND (${seenExpr} > ? OR (${seenExpr} = ? AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))))`;
+      afterBinds.push(viewer.id, flag, viewer.id, flag, pageCursor.createdAt, pageCursor.createdAt, pageCursor.id);
+    }
+    rows = await all(
+      env,
+      `${POST_SELECT}${filterSql}${afterSql} ORDER BY ${seenExpr} ASC, p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer.id),
+      ...filterParams,
+      ...afterBinds,
+      viewer.id,
+      limit
+    );
+  } else if (cursor?.createdAt && cursor?.id) {
+    rows = await all(
+      env,
+      `${POST_SELECT}${filterSql} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer?.id),
+      ...filterParams,
+      cursor.createdAt,
+      cursor.createdAt,
+      cursor.id,
+      limit
+    );
+  } else {
+    rows = await all(
+      env,
+      `${POST_SELECT}${filterSql} ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer?.id),
+      ...filterParams,
+      limit
+    );
+  }
 
   // A blocked account, and an account whose posts you muted, stay out of the
   // feed. The story tray below uses the same rule for posts only.
@@ -3398,6 +3440,17 @@ async function home(request, env) {
   );
 
   const last = rows[rows.length - 1];
+  if (!mixed && viewer && rows.length === limit && last) {
+    const lastSeen = await one(
+      env,
+      'SELECT 1 AS seen FROM post_views WHERE post_id = ? AND user_id = ?',
+      last.id,
+      viewer.id
+    );
+    nextCursor = btoa(JSON.stringify({ v: 3, seen: Boolean(lastSeen), createdAt: last.created_at, id: last.id }));
+  } else if (!mixed && !viewer && rows.length === limit && last) {
+    nextCursor = encodeCursor(last.created_at, last.id);
+  }
   return json({
     posts: (await mapPosts(request, env, visible, viewer?.id ?? null)).map((post) => ({ ...post, source:visible.find((row) => row.id === post.id)?.feed_source ?? undefined })),
     stories: stories.map((story) => ({
@@ -3414,8 +3467,22 @@ async function home(request, env) {
       audience: story.audience ?? 'EVERYONE',
       visibility_verified: true,
     })),
-    next_cursor: mixed ? mixed.next : rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
+    next_cursor: nextCursor,
   });
+}
+
+/** POST /api/posts/:id/seen — records that this viewer saw the post. */
+async function markPostSeen(request, env, params) {
+  const user = await requireUser(request, env);
+  await assertCanViewPost(env, params.id, user.id);
+  await run(
+    env,
+    'INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at) VALUES (?,?,?)',
+    params.id,
+    user.id,
+    now()
+  );
+  return json({ seen: true });
 }
 
 async function likePost(request, env, params) {
@@ -13754,6 +13821,7 @@ const ROUTES = [
   ['GET', /^\/api\/saved$/, listSavedPosts],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)$/, getPost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
+  ['POST', /^\/api\/posts\/(?<id>[^/]+)\/seen$/, markPostSeen],
   ['POST', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['DELETE', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],

@@ -78,9 +78,10 @@ messages     (id TEXT PK, thread_id TEXT, sender_id TEXT, body TEXT, media_key T
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/home?limit=10&cursor=` | `{ posts: PostRow[], stories: StoryRow[], next_cursor }`; posts sorted `created_at DESC`, comments nested |
+| GET | `/api/home?limit=10&cursor=` | `{ posts: PostRow[], stories: StoryRow[], next_cursor }`; for a signed-in user, unseen posts come first and seen posts go below them; for `view=for_you` ranked unseen-first by score; other views newest first inside each group, comments nested |
 | GET | `/api/saved?limit=100` | `{ posts: PostRow[] }`; authenticated user's saved posts, newest saved first |
 | POST | `/api/posts/:id/like` | body `{ liked: boolean }` |
+| POST | `/api/posts/:id/seen` | records that this user saw the post (`post_views`), returns `{ seen: true }` |
 | POST | `/api/posts/:id/save` | body `{ saved: boolean }` |
 | POST | `/api/posts/:id/comments` | body `{ body }`, returns the created `CommentRow` |
 
