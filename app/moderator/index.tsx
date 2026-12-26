@@ -152,18 +152,6 @@ export default function ModeratorHome() {
             ))}
             {data?.is_admin && (
               <Pressable
-                onPress={() => router.push('/moderator/database' as never)}
-                style={[s.link, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-                <Text style={s.icon}>▤</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={[s.linkTitle, { color: theme.text }]}>Live Esogram D1</Text>
-                  <Text style={[s.linkSub, { color: theme.textMuted }]}>Inspect live production database tables and records</Text>
-                </View>
-                <Text style={{ color: theme.textMuted, fontSize: 22 }}>›</Text>
-              </Pressable>
-            )}
-            {data?.is_admin && (
-              <Pressable
                 onPress={() => router.push('/moderator/ads' as never)}
                 style={[s.link, { backgroundColor: theme.surface, borderColor: theme.border }]}>
                 <Text style={s.icon}>▣</Text>
@@ -188,6 +176,8 @@ export default function ModeratorHome() {
                 <Text style={{ color: theme.textMuted, fontSize: 22 }}>›</Text>
               </Pressable>
             )}
+
+                        {data?.is_admin && <LiveD1Panel />}
 
             <Text style={[s.section, { color: theme.text }]}>Recent reports</Text>
             {(data?.recent_reports ?? []).length === 0 ? (
@@ -225,6 +215,126 @@ export default function ModeratorHome() {
   );
 }
 
+
+type LiveD1Overview = {
+  database: string;
+  source: string;
+  tableCount: number;
+  tables: string[];
+  storageBytes: number;
+  pageCount: number;
+  pageSizeBytes: number;
+  refreshedAt: string;
+};
+type LiveD1Table = {
+  table: string;
+  columns: string[];
+  rows: Array<Record<string, unknown>>;
+  rowCount: number;
+  limit: number;
+};
+
+function LiveD1Panel() {
+  const theme = useTheme();
+  const [overview, setOverview] = useState<LiveD1Overview | null>(null);
+  const [selected, setSelected] = useState('');
+  const [tableData, setTableData] = useState<LiveD1Table | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await apiRequest<LiveD1Overview>('/api/admin/database/overview');
+      setOverview(result);
+      setError('');
+      if (selected && !result.tables.includes(selected)) {
+        setSelected('');
+        setTableData(null);
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Could not load live D1 information');
+    } finally {
+      setLoading(false);
+    }
+  }, [selected]);
+
+  const openTable = async (name: string) => {
+    setSelected(name);
+    setTableData(null);
+    setError('');
+    try {
+      const result = await apiRequest<LiveD1Table>('/api/admin/database/tables/' + encodeURIComponent(name));
+      setTableData(result);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Could not read this table');
+    }
+  };
+
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
+
+  const formatBytes = (bytes: number) => {
+    if (!Number.isFinite(bytes) || bytes < 0) return '—';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+  };
+
+  return (
+    <View style={[s.d1Panel, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+      <View style={s.d1Header}>
+        <View style={{ flex: 1 }}>
+          <Text style={[s.d1Title, { color: theme.text }]}>Live Esogram D1</Text>
+          <Text style={{ color: theme.textMuted, fontSize: 11, marginTop: 3 }}>Production database · read-only</Text>
+        </View>
+        <Pressable onPress={() => void load()} accessibilityRole="button" accessibilityLabel="Refresh live D1 data" style={[s.d1Refresh, { borderColor: theme.border }]}>
+          <Text style={{ color: theme.accent, fontWeight: '800', fontSize: 12 }}>Refresh</Text>
+        </Pressable>
+      </View>
+      {loading && !overview ? <ActivityIndicator color={theme.accent} style={{ margin: 18 }} /> : null}
+      {!!error && <Text style={{ color: theme.danger, fontSize: 12, marginTop: 8 }}>{error}</Text>}
+      {overview ? <>
+        <View style={s.d1Stats}>
+          {[
+            { label: 'Tables', value: String(overview.tableCount) },
+            { label: 'Database size', value: formatBytes(overview.storageBytes) },
+            { label: 'Pages', value: overview.pageCount.toLocaleString() },
+            { label: 'Page size', value: formatBytes(overview.pageSizeBytes) },
+          ].map((item) => <View key={item.label} style={[s.d1Stat, { borderColor: theme.border }]}>
+            <Text style={{ color: theme.text, fontSize: 18, fontWeight: '900' }}>{item.value}</Text>
+            <Text style={{ color: theme.textMuted, fontSize: 10, marginTop: 3 }}>{item.label}</Text>
+          </View>)}
+        </View>
+        <Text style={{ color: theme.textMuted, fontSize: 10, marginTop: 8 }}>
+          Cloudflare D1 · {overview.database} · Updated {new Date(overview.refreshedAt).toLocaleString()}
+        </Text>
+        <Text style={[s.d1Heading, { color: theme.text }]}>Tables</Text>
+        <View style={s.d1Tables}>
+          {overview.tables.map((name) => <Pressable key={name} onPress={() => void openTable(name)} style={[s.d1TableButton, { backgroundColor: selected === name ? theme.accent : theme.background, borderColor: selected === name ? theme.accent : theme.border }]}>
+            <Text numberOfLines={1} style={{ flex: 1, color: selected === name ? theme.onAccent : theme.text, fontSize: 11, fontWeight: '700' }}>{name}</Text>
+          </Pressable>)}
+        </View>
+        {selected ? <View style={{ marginTop: 12 }}>
+          <Text style={[s.d1Heading, { color: theme.text }]}>{selected}</Text>
+          {!tableData ? <ActivityIndicator color={theme.accent} style={{ margin: 12 }} /> : <>
+            <Text style={{ color: theme.textMuted, fontSize: 10, marginBottom: 8 }}>{tableData.rowCount} rows returned · maximum {tableData.limit} · read-only</Text>
+            {tableData.rows.length === 0 ? <Text style={{ color: theme.textMuted, fontSize: 12 }}>No rows found.</Text> : tableData.rows.map((row, index) => <View key={String(row.id ?? index)} style={[s.d1Record, { borderColor: theme.border, backgroundColor: theme.background }]}>
+              <Text style={{ color: theme.accent, fontSize: 9, fontWeight: '900', marginBottom: 6 }}>RECORD {index + 1}</Text>
+              {tableData.columns.map((column) => <View key={column} style={s.d1Field}>
+                <Text style={{ color: theme.textMuted, fontSize: 9, width: '34%' }}>{column}</Text>
+                <Text selectable style={{ color: theme.text, fontSize: 10, flex: 1 }}>{row[column] == null ? '—' : typeof row[column] === 'object' ? JSON.stringify(row[column]) : String(row[column])}</Text>
+              </View>)}
+            </View>)}
+          </>}
+        </View> : null}
+      </> : null}
+      <Text style={{ color: theme.textMuted, fontSize: 9, lineHeight: 14, marginTop: 14 }}>
+        Credential-like columns are hidden. No arbitrary SQL or database writes are available here. Cloudflare billing usage totals are separate from these database metrics.
+      </Text>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
   screen: { flex: 1 },
   content: { padding: 18, paddingBottom: 40 },
@@ -243,4 +353,15 @@ const s = StyleSheet.create({
   linkSub: { fontSize: 12, marginTop: 4 },
   report: { flexDirection: 'row', alignItems: 'center', paddingVertical: 13, borderBottomWidth: StyleSheet.hairlineWidth },
   foot: { fontSize: 11, lineHeight: 16, marginTop: 24 },
+  d1Panel: { borderWidth: 1, borderRadius: 15, padding: 14, marginTop: 14 },
+  d1Header: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  d1Title: { fontSize: 17, fontWeight: '900' },
+  d1Refresh: { borderWidth: 1, borderRadius: 9, paddingHorizontal: 11, paddingVertical: 8 },
+  d1Stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 13 },
+  d1Stat: { flexGrow: 1, flexBasis: '46%', borderWidth: 1, borderRadius: 10, padding: 10 },
+  d1Heading: { fontSize: 13, fontWeight: '900', marginTop: 16, marginBottom: 8 },
+  d1Tables: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  d1TableButton: { width: '48%', minHeight: 36, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, justifyContent: 'center' },
+  d1Record: { borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 7 },
+  d1Field: { flexDirection: 'row', gap: 7, paddingVertical: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#77777744' },
 });
