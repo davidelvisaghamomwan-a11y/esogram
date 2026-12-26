@@ -27,6 +27,7 @@ import { useLayout } from '@/lib/layout';
 import type { FeedPost } from '@/lib/feed';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { PostCard } from '@/components/posts/PostCard';
+import { FeedToast } from '@/components/feed/FeedToast';
 import { ProfileViewerContext } from './ProfileViewerContext';
 
 type Props = {
@@ -37,6 +38,9 @@ type Props = {
   onClose: () => void;
   onEndReached?: () => void;
   onDelete?: (post: FeedPost) => void;
+  /** Own profile only: ids of pinned posts and the pin/unpin action. */
+  pinnedIds?: string[];
+  onTogglePin?: (postId: string, pinned: boolean) => Promise<{ ok: boolean; message?: string }> | void;
   loading?: boolean;
   title?: string;
   /** Profile owner shown in the header. */
@@ -46,7 +50,7 @@ type Props = {
   tagged?: boolean;
 };
 
-export function PostsViewer({ posts, startIndex, onClose, onEndReached, onDelete, loading = false, title = 'Posts', username, onBeforeLeave, tagged = false }: Props) {
+export function PostsViewer({ posts, startIndex, onClose, onEndReached, onDelete, pinnedIds = [], onTogglePin, loading = false, title = 'Posts', username, onBeforeLeave, tagged = false }: Props) {
   const theme = useTheme();
   const { contentMax } = useLayout();
   const listRef = useRef<FlatList<FeedPost>>(null);
@@ -173,7 +177,16 @@ export function PostsViewer({ posts, startIndex, onClose, onEndReached, onDelete
             onEndReached={onEndReached}
             onEndReachedThreshold={0.5}
             ListFooterComponent={loading ? <ActivityIndicator color={theme.textMuted} style={{ paddingVertical: 16 }} /> : null}
-            renderItem={({ item }) => <PostCard post={item} isVisible={item.id === visibleId} isTaggedView={tagged} onDelete={onDelete} />}
+            renderItem={({ item }) => (
+              <PostCard
+                post={item}
+                isVisible={item.id === visibleId}
+                isTaggedView={tagged}
+                pinned={pinnedIds.includes(item.id)}
+                onTogglePin={onTogglePin}
+                onDelete={onDelete}
+              />
+            )}
           />
         )}
 
@@ -200,6 +213,7 @@ export function PostsViewer({ posts, startIndex, onClose, onEndReached, onDelete
             </Pressable>
           </View>
         ) : null}
+        <FeedToast />
       </SafeAreaView>
     </ProfileViewerContext.Provider>
   );

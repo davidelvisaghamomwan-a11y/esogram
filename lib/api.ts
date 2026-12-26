@@ -952,6 +952,12 @@ export type ProfileGridItem = {
   /** Owner-only private posts show a lock icon on the profile grid. */
   audience?: string;
   privacyLabels?: string[];
+  /** True when the owner pinned this post to the top of their profile grid. */
+  pinned?: boolean;
+  /** When the post was pinned, newest first. Null when not pinned. */
+  pinnedAt?: string | null;
+  /** Server creation time, used to restore chronological order after unpin. */
+  createdAt?: string;
   /** Reels only. Grid tiles never show a duration. */
   duration: number | null;
 };
@@ -1030,6 +1036,11 @@ type ProfileGridRow = {
   carousel?: boolean | number | null;
   audience?: string | null;
   privacyLabels?: string[] | null;
+  pinned?: boolean | number | null;
+  pinnedAt?: string | null;
+  pinned_at?: string | null;
+  createdAt?: string | null;
+  created_at?: string | null;
   duration?: number | null;
   image_key?: string | null;
   image_url?: string | null;
@@ -1196,6 +1207,9 @@ export async function fetchProfileGridPage(
     carousel: Boolean(item.carousel),
     audience: typeof item.audience === 'string' ? item.audience : undefined,
     privacyLabels: Array.isArray(item.privacyLabels) ? item.privacyLabels.map(String) : undefined,
+    pinned: Boolean(item.pinned),
+    pinnedAt: typeof (item.pinnedAt ?? item.pinned_at) === 'string' ? String(item.pinnedAt ?? item.pinned_at) : null,
+    createdAt: typeof (item.createdAt ?? item.created_at) === 'string' ? String(item.createdAt ?? item.created_at) : undefined,
     duration: item.duration === null || item.duration === undefined ? null : Number(item.duration),
   })).filter((item) => item.id);
   if (!rawItems.length && Array.isArray(data.posts)) {
@@ -1217,6 +1231,22 @@ export async function fetchPostById(id: string): Promise<FeedPost | null> {
   if (!isApiConfigured) return null;
   const data = await apiRequest<{ post: PostRow }>(`/api/posts/${encodeURIComponent(id)}`);
   return data?.post ? feedPostFromRow(data.post) : null;
+}
+
+/** Pin or unpin your own public post on your profile. The Worker keeps the 3-pin limit. */
+export async function setPostPinned(
+  postId: string,
+  pinned: boolean
+): Promise<{ pinned: boolean; pinnedAt: string | null }> {
+  if (!isApiConfigured) return { pinned, pinnedAt: pinned ? new Date().toISOString() : null };
+  const data = await apiRequest<{ pinned?: boolean; pinned_at?: string | null; pinnedAt?: string | null }>(
+    `/api/posts/${encodeURIComponent(postId)}/pin`,
+    { method: 'POST', body: JSON.stringify({ pinned }) }
+  );
+  return {
+    pinned: data?.pinned === undefined ? pinned : Boolean(data.pinned),
+    pinnedAt: data?.pinnedAt ?? data?.pinned_at ?? null,
+  };
 }
 
 /** Grid tiles for a profile. */

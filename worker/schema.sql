@@ -116,6 +116,8 @@ CREATE TABLE IF NOT EXISTS posts (
   audio_duration REAL,
   -- Sound button off: the added music stays silent while its label and level remain.
   music_muted INTEGER NOT NULL DEFAULT 0,
+  -- Profile pin: the newest pinned_at is first; NULL means not pinned.
+  pinned_at TEXT,
   created_at TEXT NOT NULL,
   deleted_at TEXT,
   moderation_status TEXT NOT NULL DEFAULT 'approved',
