@@ -11,7 +11,7 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useLanguage } from '@/lib/i18n';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { editorChromeColors as chrome } from '@/lib/theme';
-import { MIN_CLIP_SECONDS, clipOutputDuration, effectiveClipSpeed, timelineStartOf } from '@/src/store/editorStore';
+import { MIN_CLIP_SECONDS, clipOutputDuration, effectiveClipSpeed, timelineAtSource, timelineStartOf } from '@/src/store/editorStore';
 import type { EditorClip } from '@/src/types/create';
 import { formatDuration } from '@/src/utils/format';
 import { TIMELINE_SOUND_EFFECTS, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
@@ -509,7 +509,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         </View> : null}
       </View>
     </View>
-    {active && voiceClipId && activeClip?.id === voiceClipId ? <VoiceEffectsSheet key={voiceClipId} clip={activeClip} onClose={() => setVoiceClipId(null)} /> : null}
+    {active && voiceClipId && activeClip?.id === voiceClipId ? <VoiceEffectsSheet key={voiceClipId} clip={activeClip} onClose={() => setVoiceClipId(null)} onRecord={(sourceSeconds) => { setVoiceClipId(null); onSeek(timelineAtSource(clips, currentClip, sourceSeconds, speed)); onTool('voiceover'); }} /> : null}
     {renderMagic?.(frames[clips[currentClip]?.id]?.[0])}
     {captionSheet ? <View style={[styles.captionSheetOverlay, { height: sheetHeight, bottom: keyboardPad }]}>{captionSheet}</View> : null}
     {editNotice && editMode ? <Text accessibilityLiveRegion="polite" style={styles.editNotice}>{editNotice}</Text> : null}

@@ -1,6 +1,13 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { connectVoiceEffect } = require('../src/screens/TikTokStyleEditor/voiceEffectAudition.ts');
+const fs = require('node:fs');
+const ts = require('typescript');
+const compiled = ts.transpileModule(fs.readFileSync('src/screens/TikTokStyleEditor/voiceEffectAudition.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const audioModule = { exports: {} };
+new Function('require', 'module', 'exports', compiled)(require, audioModule, audioModule.exports);
+const { connectVoiceEffect } = audioModule.exports;
 
 function fixture() {
   const nodes = [];

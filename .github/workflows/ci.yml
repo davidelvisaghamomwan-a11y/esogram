@@ -44,7 +44,7 @@ jobs:
       - name: Test Story auto-cut
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
-          node --test scripts/story-auto-cut.test.cjs scripts/story-playback-duration.test.cjs scripts/story-editor-posting.test.cjs scripts/reel-publishing.test.cjs scripts/mixed-post-publication.test.cjs scripts/voiceover-slides.test.cjs scripts/voiceover-preview-race.test.cjs scripts/timeline-voiceover-sync.test.cjs
+          node --test scripts/story-auto-cut.test.cjs scripts/story-playback-duration.test.cjs scripts/story-editor-posting.test.cjs scripts/reel-publishing.test.cjs scripts/mixed-post-publication.test.cjs scripts/voiceover-slides.test.cjs scripts/voiceover-preview-race.test.cjs scripts/timeline-voiceover-sync.test.cjs scripts/voice-effect-audition.test.cjs scripts/voice-effects-sheet.test.cjs
       - name: TypeScript
         run: npx tsc --noEmit
       - name: ESLint

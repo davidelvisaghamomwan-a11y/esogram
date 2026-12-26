@@ -1,26 +1,30 @@
 import { Ionicons } from '@expo/vector-icons';
 import { ResizeMode, Video } from 'expo-av';
 import { createElement, useEffect, useRef, useState } from 'react';
-import { Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
+import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { editorChromeColors as chrome, editorEffectColors as colors } from '@/lib/theme';
 import type { EditorClip } from '@/src/types/create';
 import { connectVoiceEffect, type WebVoiceEffect } from './voiceEffectAudition';
 
 const presets = [
-  ['Original', 'mic-outline', chrome.muted, 'original'],
+  ['Megaphone', 'megaphone-outline', colors.neon, 'megaphone'],
+  ['Equalizer', 'options-outline', colors.sparkle, null],
+  ['Echo', 'pulse-outline', colors.prism, 'echo'],
+  ['Mic', 'mic-outline', colors.dreamy, null],
+  ['Vibrato', 'swap-vertical-outline', colors.prism, null],
+  ['Synth', 'musical-notes-outline', colors.glow, null],
+  ['Magnetic', 'magnet-outline', colors.sparkle, null],
+  ['Church', 'business-outline', colors.dreamy, null],
+  ['Phonograph', 'disc-outline', colors.glow, null],
+  ['Robot', 'hardware-chip-outline', colors.blur, 'robot'],
   ['Chipmunk', 'paw-outline', colors.vintage, null],
   ['Baritone', 'mic-circle-outline', colors.sparkle, null],
-  ['Robot', 'hardware-chip-outline', colors.blur, 'robot'],
-  ['Megaphone', 'megaphone-outline', colors.glow, 'megaphone'],
-  ['Echo', 'pulse-outline', colors.neon, 'echo'],
-  ['Vibrato', 'swap-vertical-outline', colors.dreamy, null],
   ['Electronic', 'stats-chart-outline', colors.aurora, null],
   ['Helium', 'balloon-outline', colors.film, null],
-  ['Mic', 'mic-outline', colors.prism, null],
-  ['Synth', 'git-network-outline', colors.sunset, null],
   ['Giant', 'happy-outline', colors.confetti, null],
   ['Low Battery', 'battery-dead-outline', colors.glow, null],
 ] as const satisfies readonly (readonly [string, keyof typeof Ionicons.glyphMap, string, WebVoiceEffect | null])[];
@@ -31,13 +35,17 @@ function canProcessAudio(uri: string): boolean {
   catch { return false; }
 }
 
-export function VoiceEffectsSheet({ clip, onClose }: { clip: EditorClip; onClose: () => void }) {
+export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorClip; onClose: () => void; onRecord: (sourceSeconds: number) => void }) {
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const webVideo = useRef<HTMLVideoElement | null>(null);
   const nativeVideo = useRef<Video | null>(null);
   const graph = useRef<{ context: AudioContext; source: MediaElementAudioSourceNode; disconnect?: () => void } | null>(null);
   const [selected, setSelected] = useState<WebVoiceEffect>('original');
   const [error, setError] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [position, setPosition] = useState(clip.start);
+  const scrubbing = useRef(false);
   const canProcess = canProcessAudio(clip.uri);
   const request = useRef(0);
 
@@ -62,12 +70,8 @@ export function VoiceEffectsSheet({ clip, onClose }: { clip: EditorClip; onClose
       if (canProcess && (preset !== 'original' || graph.current)) {
         if (!graph.current) {
           const context = new AudioContext();
-          try {
-            graph.current = { context, source: context.createMediaElementSource(player) };
-          } catch (cause) {
-            void context.close().catch(() => {});
-            throw cause;
-          }
+          try { graph.current = { context, source: context.createMediaElementSource(player) }; }
+          catch (cause) { void context.close().catch(() => {}); throw cause; }
         }
         const current = graph.current;
         current.disconnect?.();
@@ -82,59 +86,103 @@ export function VoiceEffectsSheet({ clip, onClose }: { clip: EditorClip; onClose
     }
   };
 
+  const togglePlayback = async () => {
+    try {
+      const player = webVideo.current;
+      if (player) {
+        if (playing) player.pause();
+        else {
+          if (player.currentTime >= clip.end) player.currentTime = clip.start;
+          await player.play();
+        }
+      } else if (nativeVideo.current) {
+        if (playing) await nativeVideo.current.pauseAsync();
+        else await nativeVideo.current.setStatusAsync({
+          ...(position >= clip.end ? { positionMillis: Math.round(clip.start * 1000) } : {}), shouldPlay: true,
+        });
+      }
+    } catch { setError(true); }
+  };
+
+  const seek = async (seconds: number) => {
+    const target = Math.max(clip.start, Math.min(clip.end, seconds));
+    setPosition(target);
+    try {
+      if (webVideo.current) webVideo.current.currentTime = target;
+      else if (nativeVideo.current) await nativeVideo.current.setPositionAsync(Math.round(target * 1000));
+    } catch { setError(true); }
+  };
+
   return <Modal animationType="slide" onRequestClose={onClose}>
     <View accessibilityViewIsModal style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
       <View style={styles.header}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close Voice effects" onPress={onClose} style={styles.close}>
-          <Ionicons name="close" color={chrome.text} size={28} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Cancel voice effects" onPress={onClose} style={styles.headerButton}>
+          <Text style={styles.headerText}>Cancel</Text>
         </Pressable>
-        <Text accessibilityRole="header" style={styles.title}>Voice effects</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Save voice effects" accessibilityState={{ disabled: selected !== 'original' }}
+          disabled={selected !== 'original'} onPress={onClose} style={[styles.headerButton, selected !== 'original' && styles.unavailable]}>
+          <Text style={styles.headerText}>Save</Text>
+        </Pressable>
       </View>
       <View style={styles.preview}>
         {Platform.OS === 'web' ? createElement('video', {
           ref: webVideo, src: clip.uri, playsInline: true, preload: 'auto',
           style: { width: '100%', height: '100%', objectFit: 'contain' },
-          onError: () => setError(true),
-          onTimeUpdate: () => { const player = webVideo.current; if (player && player.currentTime >= clip.end) player.pause(); },
+          onLoadedMetadata: () => { const player = webVideo.current; if (player) player.currentTime = clip.start; },
+          onPlay: () => setPlaying(true), onPause: () => setPlaying(false), onError: () => setError(true),
+          onTimeUpdate: () => {
+            const player = webVideo.current;
+            if (!player) return;
+            if (!scrubbing.current) setPosition(Math.max(clip.start, Math.min(clip.end, player.currentTime)));
+            if (player.currentTime >= clip.end) player.pause();
+          },
         }) : <Video ref={nativeVideo} source={{ uri: clip.uri }} style={StyleSheet.absoluteFill}
-          resizeMode={ResizeMode.CONTAIN} positionMillis={Math.round(clip.start * 1000)} onError={() => setError(true)}
+          resizeMode={ResizeMode.CONTAIN} onError={() => setError(true)}
+          onLoad={() => { void nativeVideo.current?.setPositionAsync(Math.round(clip.start * 1000)).catch(() => setError(true)); }}
           onPlaybackStatusUpdate={(status) => {
-            if (status.isLoaded && status.isPlaying && status.positionMillis >= clip.end * 1000) {
-              void nativeVideo.current?.pauseAsync().catch(() => {});
-            }
+            if (!status.isLoaded) return;
+            setPlaying(status.isPlaying);
+            if (!scrubbing.current) setPosition(Math.max(clip.start, Math.min(clip.end, status.positionMillis / 1000)));
+            if (status.isPlaying && status.positionMillis >= clip.end * 1000) void nativeVideo.current?.pauseAsync().catch(() => {});
           }} />}
+        <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause preview' : 'Play preview'}
+          onPress={() => void togglePlayback()} style={styles.playButton}>
+          {!playing ? <Ionicons name="play" color={chrome.text} size={38} /> : null}
+        </Pressable>
       </View>
-      <View style={styles.sheet}>
-        <View style={styles.grip} />
-        <View style={styles.heading}>
-          <Text style={styles.title}>Voice effects</Text>
-          <Pressable accessibilityRole="button" onPress={() => void audition('original')} style={styles.reset}>
-            <Text style={styles.secondary}>Reset</Text>
-          </Pressable>
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
-          {presets.map(([name, icon, color, effect]) => {
-            const enabled = effect === 'original' || (canProcess && effect !== null);
-            const active = enabled && selected === effect;
-            return <Pressable key={name} accessibilityRole="button" accessibilityLabel={name}
-              accessibilityState={{ disabled: !enabled, selected: active }} disabled={!enabled}
-              onPress={() => { if (effect) void audition(effect); }}
-              style={[styles.tile, !enabled && styles.unavailable]}>
-              <View style={[styles.icon, { borderColor: color, backgroundColor: color + '26' }, active && styles.activeIcon]}>
-                <Ionicons name={icon} size={30} color={color} />
-                {active ? <View style={styles.check}><Ionicons name="checkmark" size={14} color={chrome.onLight} /></View> : null}
-              </View>
-              <Text style={styles.label}>{name}</Text>
-              <View style={[styles.underline, active && styles.activeUnderline]} />
-            </Pressable>;
-          })}
-        </ScrollView>
-        <Text accessibilityLiveRegion="polite" style={styles.hint}>
-          {error ? 'Could not preview this clip.' : canProcess ? 'Tap an available effect to preview it. Effects aren’t saved yet.' : 'Original audio preview is available. Voice filters aren’t available on this device yet.'}
-        </Text>
-        <View style={styles.footer}>
-          <Pressable accessibilityRole="button" onPress={onClose} style={styles.done}><Text style={styles.title}>Done</Text></Pressable>
-        </View>
+      <View style={styles.seek}>
+        <CustomSlider label="Preview position" value={position} min={clip.start} max={clip.end} step={0.1}
+          disabled={clip.end <= clip.start} onInteractionChange={(active) => { scrubbing.current = active; }}
+          onChange={setPosition} onChangeEnd={(value) => void seek(value)} />
+      </View>
+      <View style={styles.description}>
+        <Text style={styles.hint}>Change your voice or record a voiceover</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Clear voice effect" onPress={() => void audition('original')} style={styles.clear}>
+          <Text style={styles.headerText}>Clear</Text>
+        </Pressable>
+      </View>
+      <ScrollView style={{ maxHeight: Math.max(110, height * 0.34) }} contentContainerStyle={styles.grid}>
+        {presets.map(([name, icon, color, effect]) => {
+          const enabled = canProcess && effect !== null;
+          const active = enabled && selected === effect;
+          return <Pressable key={name} accessibilityRole="button" accessibilityLabel={name}
+            accessibilityState={{ disabled: !enabled, selected: active }} disabled={!enabled}
+            onPress={() => { if (effect) void audition(effect); }} style={[styles.tile, !enabled && styles.unavailable]}>
+            <View style={[styles.icon, { backgroundColor: color }, active && styles.activeIcon]}>
+              <Ionicons name={icon} size={30} color={chrome.onLight} />
+            </View>
+            <Text numberOfLines={1} style={styles.label}>{name}</Text>
+          </Pressable>;
+        })}
+      </ScrollView>
+      <Text accessibilityLiveRegion="polite" style={styles.notice}>
+        {error ? 'Could not preview this clip.' : selected !== 'original' ? 'Effects can be previewed but cannot be saved yet. Clear the effect to continue.' : !canProcess ? 'Voice filters are not available on this device yet.' : 'Select an effect to preview it.'}
+      </Text>
+      <View style={styles.footer}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Record voiceover" accessibilityState={{ disabled: selected !== 'original' }}
+          disabled={selected !== 'original'} onPress={() => onRecord(position)} style={[styles.record, selected !== 'original' && styles.unavailable]}>
+          <Ionicons name="mic" color={chrome.text} size={18} /><Text style={styles.recordText}>Record</Text>
+        </Pressable>
       </View>
     </View>
   </Modal>;
@@ -142,25 +190,23 @@ export function VoiceEffectsSheet({ clip, onClose }: { clip: EditorClip; onClose
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: chrome.canvas },
-  header: { minHeight: TOUCH_TARGET, justifyContent: 'center', alignItems: 'center' },
-  close: { position: 'absolute', left: 8, minWidth: TOUCH_TARGET, minHeight: TOUCH_TARGET, justifyContent: 'center', alignItems: 'center' },
-  title: { color: chrome.text, fontSize: 20, fontWeight: '700' },
-  preview: { flex: 1, overflow: 'hidden', marginTop: 8 },
-  sheet: { backgroundColor: chrome.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
-  grip: { alignSelf: 'center', width: 42, height: 4, backgroundColor: chrome.handle, borderRadius: 2, marginTop: 8 },
-  heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
-  reset: { minHeight: TOUCH_TARGET, minWidth: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
-  secondary: { color: chrome.subtle, fontSize: 15 },
-  row: { paddingHorizontal: 10, gap: 3 },
-  tile: { width: 82, alignItems: 'center', gap: 6 },
-  unavailable: { opacity: 0.52 },
-  icon: { width: 56, aspectRatio: 1, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: chrome.surfaceRaised, borderWidth: 1 },
-  activeIcon: { borderWidth: 2 },
-  check: { position: 'absolute', right: -4, bottom: 0, borderRadius: 10, width: 20, height: 20, backgroundColor: chrome.text, alignItems: 'center', justifyContent: 'center' },
-  label: { color: chrome.text, fontSize: 13, textAlign: 'center' },
-  underline: { height: 2, width: 34, borderRadius: 1 },
-  activeUnderline: { backgroundColor: chrome.text },
-  hint: { color: chrome.subtle, paddingHorizontal: 16, paddingVertical: 10, fontSize: 13 },
-  footer: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: chrome.hairline, padding: 14 },
-  done: { backgroundColor: chrome.control, borderRadius: 12, minHeight: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
+  header: { minHeight: TOUCH_TARGET, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 8 },
+  headerButton: { minWidth: TOUCH_TARGET, minHeight: TOUCH_TARGET, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 8 },
+  headerText: { color: chrome.text, fontSize: 15 },
+  preview: { flex: 1, overflow: 'hidden' },
+  playButton: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  seek: { paddingHorizontal: 18 },
+  description: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingLeft: 12 },
+  hint: { flex: 1, color: chrome.subtle, fontSize: 13, textAlign: 'center' },
+  clear: { minWidth: TOUCH_TARGET, minHeight: TOUCH_TARGET, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8 },
+  tile: { width: '25%', minHeight: TOUCH_TARGET, alignItems: 'center', paddingVertical: 5, gap: 4 },
+  unavailable: { opacity: 0.5 },
+  icon: { width: 56, aspectRatio: 1, borderRadius: 9, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
+  activeIcon: { borderColor: chrome.text },
+  label: { color: chrome.text, fontSize: 12, textAlign: 'center' },
+  notice: { color: chrome.subtle, fontSize: 12, textAlign: 'center', paddingHorizontal: 12, paddingVertical: 4 },
+  footer: { alignItems: 'center', paddingVertical: 8 },
+  record: { minWidth: 140, minHeight: TOUCH_TARGET, paddingHorizontal: 22, borderRadius: 24, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: chrome.control },
+  recordText: { color: chrome.text, fontSize: 15, fontWeight: '600' },
 });
