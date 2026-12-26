@@ -178,6 +178,7 @@ export default function ModeratorHome() {
             )}
 
                         {data?.is_admin && <LiveD1Panel />}
+            {data?.is_admin && <LiveR2Panel />}
 
             <Text style={[s.section, { color: theme.text }]}>Recent reports</Text>
             {(data?.recent_reports ?? []).length === 0 ? (
@@ -330,6 +331,128 @@ function LiveD1Panel() {
       </> : null}
       <Text style={{ color: theme.textMuted, fontSize: 9, lineHeight: 14, marginTop: 14 }}>
         Credential-like columns are hidden. No arbitrary SQL or database writes are available here. Cloudflare billing usage totals are separate from these database metrics.
+      </Text>
+    </View>
+  );
+}
+
+
+type LiveR2Object = {
+  key: string;
+  size: number;
+  uploaded: string | null;
+  etag: string | null;
+  contentType: string | null;
+  storageClass: string;
+};
+type LiveR2Overview = {
+  bucket: string;
+  binding: string;
+  available: boolean;
+  objectCount: number;
+  storageBytes: number;
+  pagesScanned: number;
+  scanLimit: number;
+  complete: boolean;
+  hasMore: boolean;
+  refreshedAt: string;
+};
+type LiveR2Page = { objects: LiveR2Object[]; truncated: boolean; cursor: string | null };
+
+function LiveR2Panel() {
+  const theme = useTheme();
+  const [overview, setOverview] = useState<LiveR2Overview | null>(null);
+  const [objects, setObjects] = useState<LiveR2Object[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [summary, page] = await Promise.all([
+        apiRequest<LiveR2Overview>('/api/admin/storage/r2'),
+        apiRequest<LiveR2Page>('/api/admin/storage/r2/objects'),
+      ]);
+      setOverview(summary);
+      setObjects(page.objects ?? []);
+      setCursor(page.cursor);
+      setHasMore(Boolean(page.truncated));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Could not load R2 storage');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadMore = async () => {
+    if (!cursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await apiRequest<LiveR2Page>('/api/admin/storage/r2/objects?cursor=' + encodeURIComponent(cursor));
+      setObjects((current) => [...current, ...(page.objects ?? [])]);
+      setCursor(page.cursor);
+      setHasMore(Boolean(page.truncated));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Could not load more R2 objects');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
+
+  const formatBytes = (bytes: number) => {
+    if (!Number.isFinite(bytes) || bytes < 0) return '—';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+    return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  };
+
+  return (
+    <View style={[s.d1Panel, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+      <View style={s.d1Header}>
+        <View style={{ flex: 1 }}>
+          <Text style={[s.d1Title, { color: theme.text }]}>R2 Object Storage</Text>
+          <Text style={{ color: theme.textMuted, fontSize: 11, marginTop: 3 }}>Cloudflare R2 · {overview?.bucket ?? 'esogram'} bucket · read-only</Text>
+        </View>
+        <Pressable onPress={() => void load()} accessibilityRole="button" accessibilityLabel="Refresh R2 storage" style={[s.d1Refresh, { borderColor: theme.border }]}>
+          <Text style={{ color: theme.accent, fontWeight: '800', fontSize: 12 }}>Refresh</Text>
+        </Pressable>
+      </View>
+      {loading && !overview ? <ActivityIndicator color={theme.accent} style={{ margin: 18 }} /> : null}
+      {!!error && <Text style={{ color: theme.danger, fontSize: 12, marginTop: 8 }}>{error}</Text>}
+      {overview?.available ? <>
+        <View style={s.d1Stats}>
+          <View style={[s.d1Stat, { borderColor: theme.border }]}>
+            <Text style={{ color: theme.text, fontSize: 18, fontWeight: '900' }}>{overview.objectCount.toLocaleString()}{overview.complete ? '' : '+'}</Text>
+            <Text style={{ color: theme.textMuted, fontSize: 10, marginTop: 3 }}>{overview.complete ? 'Objects' : 'Objects scanned'}</Text>
+          </View>
+          <View style={[s.d1Stat, { borderColor: theme.border }]}>
+            <Text style={{ color: theme.text, fontSize: 18, fontWeight: '900' }}>{formatBytes(overview.storageBytes)}</Text>
+            <Text style={{ color: theme.textMuted, fontSize: 10, marginTop: 3 }}>{overview.complete ? 'Stored object data' : 'Scanned object data'}</Text>
+          </View>
+        </View>
+        <Text style={{ color: theme.textMuted, fontSize: 10, marginTop: 8 }}>
+          {overview.complete ? 'Full bucket inventory' : 'Scan capped at ' + overview.scanLimit.toLocaleString() + ' objects; totals shown are partial'} · refreshed {new Date(overview.refreshedAt).toLocaleString()}
+        </Text>
+        <Text style={[s.d1Heading, { color: theme.text }]}>Stored objects</Text>
+        {objects.length === 0 ? <Text style={{ color: theme.textMuted, fontSize: 12 }}>No objects found in this bucket.</Text> : objects.map((object) => <View key={object.key} style={[s.d1Record, { borderColor: theme.border, backgroundColor: theme.background }]}>
+          <Text selectable numberOfLines={2} style={{ color: theme.text, fontSize: 11, fontWeight: '800' }}>{object.key}</Text>
+          <Text style={{ color: theme.textMuted, fontSize: 10, marginTop: 4 }}>
+            {formatBytes(object.size)} · {object.contentType || 'Unknown type'} · {object.uploaded ? new Date(object.uploaded).toLocaleString() : 'Date unavailable'}
+          </Text>
+        </View>)}
+        {hasMore ? <Pressable onPress={() => void loadMore()} disabled={loadingMore} style={[s.d1Refresh, { borderColor: theme.border, alignSelf: 'center', marginTop: 8, minWidth: 130, alignItems: 'center' }]}>
+          {loadingMore ? <ActivityIndicator color={theme.accent} /> : <Text style={{ color: theme.accent, fontWeight: '800', fontSize: 12 }}>Load more objects</Text>}
+        </Pressable> : null}
+      </> : overview && !overview.available ? <Text style={{ color: theme.danger, fontSize: 12, marginTop: 10 }}>The Worker has no active R2 FILES binding.</Text> : null}
+      <Text style={{ color: theme.textMuted, fontSize: 9, lineHeight: 14, marginTop: 14 }}>
+        Inventory only. Object contents are never downloaded, and this panel cannot upload, overwrite, or delete files. Storage totals are scanned from the bucket and capped at {overview?.scanLimit?.toLocaleString() ?? '5,000'} objects per refresh.
       </Text>
     </View>
   );
