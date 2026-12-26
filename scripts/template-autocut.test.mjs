@@ -105,7 +105,7 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
     { id: 'b', uri: 'file:///b', type: 'video', start: 0, end: 8, sourceDuration: 8 }];
   const edited = clips.map((item) => ({ ...item, end: 4 }));
   const state = { clips, speed: 1, autoCutPlan: null, currentClip: 0, texts: [], stickers: [] };
-  let captured = 0, closed = false, played = false, error = null;
+  let captured = 0, closed = false, played = false, error = null, lastSeek = null;
   const context = {
     useCallback: fn => fn, Platform: { OS: 'android' }, music: { id: 'song', trackDuration: 30 },
     beatTimedEdits: { current: { captions: [], soundCues: [], videoOverlays: [], voiceUri: null, voiceStart: 0, voiceDurationSec: 0 } },
@@ -118,6 +118,7 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
       assert.equal(startMs, 2000); assert.equal(durationMs, 15000); return { clips: edited };
     },
     autoCutRequest: { current: null }, mountedRef: { current: true }, appActiveRef: { current: true },
+    beatPostPreview: { current: false }, setNotice() {},
     cancelBeatAnalysis: () => { context.beatCandidate = null; }, beatCandidate: null,
     setBeatCandidate: value => { context.beatCandidate = value; }, setAutoCutPreset() {}, setAutoCutPreviewPlan() {},
     setError: value => { error = value; }, setAutoCutAnalyzing() {},
@@ -125,7 +126,7 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
     timelineSeekVersion: { current: 0 }, pendingTimelineSeek: { current: null },
     resumePositionRef: { current: null }, resumeWasPlayingRef: { current: false },
     setAutoCutOpen: value => { closed = !value; }, setPlaying: value => { played = value; },
-    setPlaybackCycle() {}, videoRef: { current: { setStatusAsync: async () => {} } },
+    setPlaybackCycle() {}, videoRef: { current: { setStatusAsync: async status => { lastSeek = status; } } },
   };
   const callbacks = new Function('context', `with (context) { ${js} }`)(context);
   await callbacks.previewBeatSync();
@@ -138,11 +139,20 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
   assert.equal(closed && played, true);
   assert.equal(error, null);
   state.clips = clips;
+  state.createType = 'post';
+  await callbacks.previewBeatSync();
+  callbacks.applyBeatSync();
+  assert.equal(context.beatPostPreview.current, true);
+  assert.equal(state.clips, edited);
+  assert.equal(captured, 2);
+  context.beatPostPreview.current = false;
+  state.createType = 'reel';
+  state.clips = clips;
   await callbacks.previewBeatSync();
   state.clips = [...clips];
   callbacks.applyBeatSync();
   assert.match(error, /changed/);
-  assert.equal(captured, 1);
+  assert.equal(captured, 2);
   state.clips = clips;
   context.beatTimedEdits.current.videoOverlays = [{ end: 17 }];
   await callbacks.previewBeatSync();
@@ -156,7 +166,14 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
   callbacks.applyBeatSync();
   assert.match(error, /timed edits/);
   assert.equal(state.clips, clips);
-  assert.equal(captured, 1);
+  assert.equal(captured, 2);
+  state.texts = [];
+  state.clips = [clips[0], { ...clips[1], uri: clips[0].uri }];
+  state.currentClip = 1;
+  await callbacks.previewBeatSync();
+  callbacks.applyBeatSync();
+  assert.deepEqual(lastSeek, { positionMillis: 0, shouldPlay: true });
+  assert.equal(context.resumePositionRef.current, null);
 });
 
 test('template cuts stay within the selected source range and retain playback speed', () => {
@@ -326,8 +343,8 @@ test('AutoCut preview respects the trim and advances to the next clip', () => {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const clips = [
-    { id: 'a', type: 'video', start: 9, end: 14, sourceDuration: 30 },
-    { id: 'b', type: 'video', start: 1, end: 10, sourceDuration: 20 },
+    { id: 'a', uri: 'file:///a', type: 'video', start: 9, end: 14, sourceDuration: 30 },
+    { id: 'b', uri: 'file:///b', type: 'video', start: 1, end: 10, sourceDuration: 20 },
   ];
   const plan = { ...buildAutoCutPlanForRange('fast_punch', 8000, 15000), clipId: 'a' };
   const state = { clips, currentClip: 0, autoCutPlan: plan, setCurrentClip(index) { this.currentClip = index; } };
@@ -336,8 +353,9 @@ test('AutoCut preview respects the trim and advances to the next clip', () => {
     useCallback: fn => fn, useEditorStore: { getState: () => state }, clips, clip: clips[0], currentClip: 0,
     appActiveRef: { current: false }, timelineSeekInFlight: { current: false }, pendingTimelineSeek: { current: false },
     playingRef: { current: true }, storySelected: false, mixedPost: false, autoCutOpen: false, autoCutPreviewPlan: null, speed: 1, trimStart: 9, trimEnd: 14,
+    beatPostPreview: { current: false }, resumePositionRef: { current: null }, resumeWasPlayingRef: { current: false },
     setPlaying() {}, setPlaybackCycle() {}, setPlayhead() {}, setVideoStatus() {}, playbackKey: 'sample',
-    videoRef: { current: { setStatusAsync: async status => { seeks.push(status.positionMillis); },
+    videoRef: { current: { pauseAsync: async () => {}, setStatusAsync: async status => { seeks.push(status.positionMillis); },
       setPositionAsync: async position => { seeks.push(position); } } },
     autoCutForClip, timelineAtSource: (_clips, _index, source) => source, timelineStartOf: () => 0,
     setTimeout() {},
@@ -369,6 +387,32 @@ test('AutoCut preview respects the trim and advances to the next clip', () => {
   context.autoCutOpen = false;
   callback()({ isLoaded: true, isPlaying: true, positionMillis: 8500, durationMillis: 30000 });
   assert.equal(seeks.length, previewSeeks);
+  context.mixedPost = true;
+  context.beatPostPreview.current = true;
+  callback()({ isLoaded: true, isPlaying: true, positionMillis: 14000, durationMillis: 30000 });
+  assert.equal(state.currentClip, 1);
+  assert.equal(context.resumePositionRef.current, 1);
+  assert.equal(context.resumeWasPlayingRef.current, true);
+  context.clip = clips[1]; context.currentClip = 1; context.trimStart = 1; context.trimEnd = 10;
+  callback()({ isLoaded: true, isPlaying: true, positionMillis: 10000, durationMillis: 20000 });
+  assert.equal(context.beatPostPreview.current, false);
+  assert.equal(context.playingRef.current, false);
+  context.playingRef.current = true;
+  callback()({ isLoaded: true, isPlaying: true, positionMillis: 10000, durationMillis: 20000 });
+  assert.equal(state.currentClip, 1);
+  assert.equal(seeks.at(-1), 1000);
+  const cancelStart = editor.indexOf('  const cancelBeatPostPreview = useCallback(');
+  const cancelEnd = editor.indexOf('\n  const latestDraftRef', cancelStart);
+  assert.ok(cancelStart >= 0 && cancelEnd > cancelStart);
+  const cancelJs = ts.transpileModule(`${editor.slice(cancelStart, cancelEnd)}\nreturn cancelBeatPostPreview;`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const cancel = new Function('context', `with (context) { ${cancelJs} }`)(context);
+  context.beatPostPreview.current = true;
+  cancel();
+  assert.equal(context.beatPostPreview.current, false);
+  assert.equal(context.resumePositionRef.current, null);
+  assert.equal(context.resumeWasPlayingRef.current, false);
 });
 
 test('punch zoom preview follows cut boundaries at the template playback speed', () => {

@@ -922,6 +922,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const [autoCutPreviewPlan, setAutoCutPreviewPlan] = useState<AutoCutPlan | null>(null);
   const [autoCutAnalyzing, setAutoCutAnalyzing] = useState(false);
   const [beatCandidate, setBeatCandidate] = useState<{ source: EditorClip[]; clips: EditorClip[]; speed: number; plan: AutoCutPlan | null; musicKey: string; startMs: number } | null>(null);
+  // Post slides normally loop independently. After beat sync, play one pass
+  // through the selected videos so their cuts can be reviewed together.
+  const beatPostPreview = useRef(false);
   const autoCutRequest = useRef<AbortController | null>(null);
   const captureAutoCutHistory = useRef<(() => void) | null>(null);
   const [rotationDeg, setRotationDeg] = useState<EditorRotation>(draft?.rotationDeg ?? 0);
@@ -980,6 +983,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const wasPlayingBeforeBackground = useRef(false);
   const resumeWasPlayingRef = useRef(false);
   const resumePositionRef = useRef<number | null>(null);
+  const cancelBeatPostPreview = useCallback(() => {
+    if (!beatPostPreview.current) return;
+    beatPostPreview.current = false;
+    resumePositionRef.current = null;
+    resumeWasPlayingRef.current = false;
+  }, []);
   const latestDraftRef = useRef<SharedEditorDraft | null>(null);
   const [dragging, setDragging] = useState(false);
   const [trashHover, setTrashHover] = useState(false);
@@ -1977,6 +1986,23 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       }
       const endsBeforeSource = !status.durationMillis || previewEnd * 1000 < status.durationMillis - 50;
       if (playingRef.current && (status.didJustFinish || (endsBeforeSource && status.isPlaying && position >= previewEnd - 0.05))) {
+        if (mixedPost && beatPostPreview.current) {
+          const next = clips[state.currentClip + 1];
+          if (!next) {
+            beatPostPreview.current = false;
+            playingRef.current = false;
+            setPlaying(false);
+            void videoRef.current?.pauseAsync().catch(() => {});
+            return;
+          }
+          const sameSource = clip?.uri === next.uri;
+          resumePositionRef.current = sameSource ? null : next.start;
+          resumeWasPlayingRef.current = !sameSource;
+          state.setCurrentClip(state.currentClip + 1);
+          setPlaying(true);
+          if (sameSource) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(next.start * 1000), shouldPlay: true }).catch(() => {});
+          return;
+        }
         if (mixedPost) {
           setPlaying(true);
           setPlaybackCycle((value) => value + 1);
@@ -2047,9 +2073,10 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   }, [playing]);
 
   const pauseVideo = useCallback(() => {
+    cancelBeatPostPreview();
     setPlaying(false);
     void videoRef.current?.pauseAsync().catch(() => {});
-  }, []);
+  }, [cancelBeatPostPreview]);
 
   useEffect(() => () => {
     captionRequest.current?.abort();
@@ -2133,6 +2160,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   }, [setAutoCutPlan]);
 
   const openAutoCut = useCallback(() => {
+    cancelBeatPostPreview();
     closeCanvasSheet();
     autoCutRequest.current?.abort();
     autoCutRequest.current = null;
@@ -2142,7 +2170,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setAutoCutPreset(autoCutPlan?.presetId ?? 'original');
     setAutoCutPreviewPlan(autoCutPlan);
     setAutoCutOpen(true);
-  }, [autoCutPlan]);
+  }, [autoCutPlan, cancelBeatPostPreview]);
 
   const cancelBeatAnalysis = useCallback(() => {
     autoCutRequest.current?.abort();
@@ -2232,7 +2260,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setTimelineHistoryStarted(true);
     timelineSeekVersion.current += 1;
     pendingTimelineSeek.current = null;
-    const samePlayer = state.clips[state.currentClip]?.id === first.id && state.clips[state.currentClip]?.uri === first.uri;
+    const samePlayer = state.clips[state.currentClip]?.uri === first.uri;
+    beatPostPreview.current = state.createType === 'post';
+    if (beatPostPreview.current) setNotice('Post shares separate slides; this previews their cut order.');
     resumePositionRef.current = samePlayer ? null : first.start;
     resumeWasPlayingRef.current = !samePlayer;
     useEditorStore.setState({ clips: candidate.clips, currentClip: 0, trimStart: first.start, trimEnd: first.end, playhead: 0, autoCutPlan: null });
@@ -5218,6 +5248,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
 
   const goNext = () => {
     if (!mediaReady) return;
+    cancelBeatPostPreview();
     closeCanvasSheet();
     setError(null);
     setNotice(null);
@@ -7180,11 +7211,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           onToggle={() => {
             if (templatesOpen) setTemplatesOpen(false);
             else setTrayExpanded((value) => !value);
-          }} onAdd={() => { closeCanvasSheet(); setGalleryOpen(true); }}
-          onSelect={(index) => { setSelection(null); setCurrentClip(index); }}
-          onDelete={(index) => { const slideId = clips[index]?.id; if (slideId) setConfirmation({ slideId }); }}
+          }} onAdd={() => { cancelBeatPostPreview(); closeCanvasSheet(); setGalleryOpen(true); }}
+          onSelect={(index) => { cancelBeatPostPreview(); setSelection(null); setCurrentClip(index); }}
+          onDelete={(index) => { cancelBeatPostPreview(); const slideId = clips[index]?.id; if (slideId) setConfirmation({ slideId }); }}
           onStory={() => {
             if (!mediaReady) return;
+            cancelBeatPostPreview();
             const storyAudience = storyAudienceForPost(audience);
             if (!storyAudience) {
               setError('Choose Everyone or Close friends before sharing a Story.');
