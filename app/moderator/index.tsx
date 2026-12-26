@@ -460,7 +460,7 @@ function LiveR2Panel() {
                 </View>
               </View>
               <View style={[s.r2ProgressTrack, { backgroundColor: theme.border }]}>
-                <View style={[s.r2ProgressFill, { width: usedPercent + '%' }]} />
+                <View style={[s.r2ProgressFill, { width: (usedPercent + '%') as `${number}%` }]} />
               </View>
               <View style={s.r2UsageBalances}>
                 <View style={{ flex: 1 }}>
