@@ -124,6 +124,33 @@ export function arrangeAutoCutVideos<T extends AutoCutClip>(
   });
 }
 
+/** Select one detected beat per transition for a non-destructive photo preview. */
+export function photoBeatPreviewBoundaries(beatsMs: readonly number[], photoCount: number, durationMs: number): number[] {
+  const minimumMs = 500;
+  if (!Number.isInteger(photoCount) || photoCount < 2 || photoCount > 10 || !Number.isFinite(durationMs) ||
+      durationMs < photoCount * minimumMs || durationMs > 15_000 || beatsMs.length > 200 ||
+      beatsMs.some((beat, index) => !Number.isFinite(beat) || beat <= 0 || beat >= durationMs || (index > 0 && beat <= beatsMs[index - 1]))) {
+    throw new Error('Choose a longer sound or fewer photos for the beat preview.');
+  }
+  let states = new Map<number, { cost: number; boundaries: number[] }>([[-1, { cost: 0, boundaries: [] }]]);
+  for (let slide = 1; slide < photoCount; slide += 1) {
+    const next = new Map<number, { cost: number; boundaries: number[] }>();
+    for (const [previousIndex, previous] of states) {
+      const previousBeat = previousIndex < 0 ? 0 : beatsMs[previousIndex];
+      for (let index = previousIndex + 1; index < beatsMs.length; index += 1) {
+        const beat = beatsMs[index];
+        if (beat - previousBeat < minimumMs) continue;
+        if (durationMs - beat < (photoCount - slide) * minimumMs) break;
+        const cost = previous.cost + Math.abs(beat - slide * durationMs / photoCount);
+        if (!next.has(index) || cost < next.get(index)!.cost) next.set(index, { cost, boundaries: [...previous.boundaries, beat] });
+      }
+    }
+    states = next;
+    if (!states.size) throw new Error('Could not find enough beats for these photos.');
+  }
+  return [...states.values()].reduce((best, value) => value.cost < best.cost ? value : best).boundaries;
+}
+
 /** Analyze a selected song segment and arrange videos against its estimated beat grid. */
 export async function analyzeAutoCutSong<T extends AutoCutClip>(
   items: readonly { clip: T; speed: number }[], source: string, startMs: number, durationMs: number,
