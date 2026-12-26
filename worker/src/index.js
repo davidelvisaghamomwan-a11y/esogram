@@ -1,3 +1,4 @@
+import { OPEN_LUT_SOURCES } from './online-lut-sources.js';
 import { AUTO_MUSIC_SCHEMA, pruneAutoMusic, readAutoMusicDismissal, recommendAutoMusic, saveAutoMusicDismissal } from './auto-music.js';
 import { bindAiFollowAdmin } from './ai-admin-follow.js';
 import { queueAiCommentReply } from './ai-comments.js';
@@ -99,6 +100,14 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS admob_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS giphy_cache (cache_key TEXT PRIMARY KEY, payload_json TEXT NOT NULL, expires_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_giphy_cache_expiry ON giphy_cache(expires_at)`,
+  `CREATE TABLE IF NOT EXISTS photdev_filters (id TEXT PRIMARY KEY, film TEXT NOT NULL, maker TEXT NOT NULL, medium TEXT NOT NULL, preset_id TEXT NOT NULL, variants INTEGER NOT NULL DEFAULT 1, category TEXT NOT NULL, preview_url TEXT, lut_key TEXT, lut_url TEXT, lut_size INTEGER, lut_sha256 TEXT, licence TEXT NOT NULL, attribution TEXT NOT NULL, redistribution_status TEXT NOT NULL DEFAULT 'review_required', commercial_use TEXT NOT NULL, download_status TEXT NOT NULL DEFAULT 'not_downloaded', updated_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'photdev', source_url TEXT, source_file_url TEXT, source_zip_member TEXT, source_sha256 TEXT, licence_url TEXT, attribution_required INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS idx_photdev_filters_category ON photdev_filters(category, film)`,
+  `CREATE INDEX IF NOT EXISTS idx_photdev_filters_source ON photdev_filters(source, film)`,
+  `CREATE TABLE IF NOT EXISTS photdev_cache (cache_key TEXT PRIMARY KEY, expires_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS online_filter_favorites (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, filter_id TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(user_id, filter_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_online_filter_favorites_user ON online_filter_favorites(user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS online_filter_recents (user_id TEXT NOT NULL, filter_id TEXT NOT NULL, used_at TEXT NOT NULL, PRIMARY KEY(user_id, filter_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_online_filter_recents_user ON online_filter_recents(user_id, used_at DESC)`,
   `CREATE TABLE IF NOT EXISTS giphy_favorites (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, gif_id TEXT NOT NULL, gif_url TEXT NOT NULL, gif_mp4 TEXT, preview_url TEXT, title TEXT, is_sticker INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, UNIQUE(user_id, gif_id))`,
   `CREATE INDEX IF NOT EXISTS idx_giphy_favorites_user ON giphy_favorites(user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS giphy_recents (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, gif_id TEXT NOT NULL, gif_url TEXT NOT NULL, gif_mp4 TEXT, preview_url TEXT, title TEXT, is_sticker INTEGER NOT NULL DEFAULT 0, used_at TEXT NOT NULL, UNIQUE(user_id, gif_id))`,
@@ -319,7 +328,7 @@ async function initializeSchema(env) {
   // If introspection fails, run the original migration statements instead.
   const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens', 'post_audio_migration',
     'comments', 'post_tags', 'ai_characters', 'ai_character_posts', 'ai_character_scheduled_posts', 'ai_character_import_jobs',
-    'story_highlights', 'story_highlight_items'];
+    'story_highlights', 'story_highlight_items', 'photdev_filters'];
   const knownColumns = new Map();
   try {
     const results = await env.DB.batch(tables.map((table) => env.DB.prepare(`PRAGMA table_info(${table})`)));
@@ -342,6 +351,13 @@ async function initializeSchema(env) {
   // One threaded comment table for people and AI characters. Older rows have
   // no parent; the backfill below fills old AI reply chains once per database.
   await addColumn('ALTER TABLE comments ADD COLUMN parent_id TEXT');
+  await addColumn("ALTER TABLE photdev_filters ADD COLUMN source TEXT NOT NULL DEFAULT 'photdev'");
+  await addColumn('ALTER TABLE photdev_filters ADD COLUMN source_url TEXT');
+  await addColumn('ALTER TABLE photdev_filters ADD COLUMN source_file_url TEXT');
+  await addColumn('ALTER TABLE photdev_filters ADD COLUMN source_zip_member TEXT');
+  await addColumn('ALTER TABLE photdev_filters ADD COLUMN source_sha256 TEXT');
+  await addColumn('ALTER TABLE photdev_filters ADD COLUMN licence_url TEXT');
+  await addColumn('ALTER TABLE photdev_filters ADD COLUMN attribution_required INTEGER NOT NULL DEFAULT 0');
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_id, created_at)').run().catch(() => {});
   await addColumn("ALTER TABLE ads ADD COLUMN source TEXT NOT NULL DEFAULT 'ADVERTISER'");
   await addColumn('ALTER TABLE ads ADD COLUMN advertiser_label TEXT');
@@ -11904,6 +11920,485 @@ async function removeFollowerByUsername(request, env, params) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Online filters — PhotDev + verified open-source LUT collections in D1/R2   */
+/* -------------------------------------------------------------------------- */
+
+// Only these origins are ever fetched. Clients send a filter id, never a URL.
+const PHOTDEV_BASE = 'https://api.phot.dev';
+const PHOTDEV_CACHE_MS = 24 * 60 * 60 * 1000;
+const PHOTDEV_MAX_LUT_BYTES = 14 * 1024 * 1024;
+const PHOTDEV_MAX_ZIP_BYTES = 10 * 1024 * 1024;
+const OPEN_LUT_SOURCE_MARKER = 'open-luts-v2';
+const OPEN_SOURCE_BY_ID = new Map(OPEN_LUT_SOURCES.map((entry) => [entry.id, entry]));
+const OPEN_SOURCE_HOSTS = new Set(['raw.githubusercontent.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
+const PHOTDEV_SCANS_ATTRIBUTION = 'Film Scans pack derived from RawTherapee Film Simulation Collection by Pat David, Pavlov Dmitry and Michael Ezra (CC BY-SA 4.0)';
+const PHOTDEV_REVIEW_ATTRIBUTION = 'PhotDev by Stas Kulesh';
+const onlineFilterPending = new Map();
+const onlinePreviewPending = new Map();
+
+function photdevCategory(medium, film = '', maker = '') {
+  const text = `${film} ${maker} ${medium}`.toLowerCase();
+  const rules = [
+    [/b&w|black|mono|greyscale|grayscale/, 'Black & White'],
+    [/portrait|skin|people|selfie/, 'Portrait'],
+    [/landscape|nature|forest|mountain|desert|scenic|sky|sea|water/, 'Landscape'],
+    [/food|drink|coffee|kitchen|dessert|breakfast/, 'Food'],
+    [/retro|old|1910|1920|1930|1940|1950|1960|1970|1980|home movie|nostalg/, 'Retro'],
+    [/vintage|fade|expired|sepia/, 'Vintage'],
+    [/warm|amber|golden|sunset|caramel|cherry|desert/, 'Warm'],
+    [/cool|blue|nordic|teal|cyan|mint|snow|fog/, 'Cool'],
+    [/cinematic|cine|movie|moody|blockbuster|bleach|night city/, 'Cinematic'],
+    [/creative|neon|pop|glitch|infrared|lomo|purple|desaturator/, 'Creative'],
+    [/natural|clean|neutral|standard/, 'Natural'],
+    [/film|negative|slide|reversal|instant|polaroid|kodak|fuji|ilford|agfa|portra|stock/, 'Film'],
+  ];
+  for (const [pattern, category] of rules) if (pattern.test(text)) return category;
+  return 'Film';
+}
+
+function photdevId(film) {
+  const value = String(film ?? '');
+  const slug = value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'filter';
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${slug}-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+function photdevLicence(presetId) {
+  const approved = String(presetId ?? '').startsWith('scans/');
+  return approved ? {
+    name: 'CC BY-SA 4.0',
+    redistribution: 'approved',
+    commercialUse: 'Allowed under CC BY-SA 4.0 with attribution, licence link and share-alike on adaptations.',
+    attribution: PHOTDEV_SCANS_ATTRIBUTION,
+    sourceUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    attributionRequired: true,
+  } : {
+    name: 'PhotDev API terms (redistribution not stated)',
+    redistribution: 'review_required',
+    commercialUse: 'Not confirmed by the public PhotDev terms. Served on demand only; not stored for redistribution.',
+    attribution: PHOTDEV_REVIEW_ATTRIBUTION,
+    sourceUrl: 'https://phot.dev/api/',
+    attributionRequired: false,
+  };
+}
+
+async function photdevFetch(path, accept = 'application/json') {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(`${PHOTDEV_BASE}${path}`, {
+      headers: { accept, 'user-agent': 'Esogram/1.0 (+https://esogram.com)' },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new HttpError(502, 'photdev_unavailable', `PhotDev answered ${response.status}`);
+    return response;
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(502, 'photdev_unavailable', 'PhotDev is not reachable right now.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function photdevPublicRow(row) {
+  const isOpen = row.source && row.source !== 'photdev';
+  const licence = isOpen ? {
+    name: row.licence,
+    redistribution: row.redistribution_status === 'approved' ? 'approved' : 'review_required',
+    commercialUse: row.commercial_use,
+    attribution: row.attribution,
+    sourceUrl: row.licence_url || row.source_url || undefined,
+    attributionRequired: Boolean(row.attribution_required),
+  } : photdevLicence(row.preset_id);
+  return {
+    id: row.id,
+    name: row.film,
+    maker: row.maker,
+    medium: row.medium,
+    category: row.category,
+    source: row.source || 'photdev',
+    sourceUrl: row.source_url || null,
+    variants: Number(row.variants ?? 1),
+    previewUrl: row.preview_url ?? null,
+    lutUrl: `/api/online-filters/${encodeURIComponent(row.id)}/lut`,
+    licence,
+    downloadStatus: row.download_status,
+  };
+}
+
+function openSourceStatements(env, stamp) {
+  return OPEN_LUT_SOURCES.map((entry) => env.DB.prepare(
+    `INSERT INTO photdev_filters (id, film, maker, medium, preset_id, variants, category, preview_url, lut_key, lut_url, lut_size, lut_sha256, licence, attribution, redistribution_status, commercial_use, download_status, updated_at, source, source_url, source_file_url, source_zip_member, source_sha256, licence_url, attribution_required)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET film = excluded.film, maker = excluded.maker, medium = excluded.medium, category = excluded.category, preview_url = excluded.preview_url, licence = excluded.licence, attribution = excluded.attribution, redistribution_status = excluded.redistribution_status, commercial_use = excluded.commercial_use, updated_at = excluded.updated_at, source = excluded.source, source_url = excluded.source_url, source_file_url = excluded.source_file_url, source_zip_member = excluded.source_zip_member, source_sha256 = excluded.source_sha256, licence_url = excluded.licence_url, attribution_required = excluded.attribution_required`
+  ).bind(
+    entry.id, entry.name, entry.sourceLabel, 'Open LUT', `${entry.source}:${entry.id}`, 1, entry.category,
+    entry.previewUrl ? `/api/online-filters/${encodeURIComponent(entry.id)}/preview` : null,
+    null, null, null, null, entry.licence, entry.attribution, 'approved', entry.commercialUse,
+    'not_downloaded', stamp, entry.source, entry.sourceUrl, entry.fileUrl, entry.zipMember ?? null,
+    entry.sha256, entry.licenceUrl, entry.attributionRequired ? 1 : 0
+  ));
+}
+
+async function ensureOpenLutSources(env, stamp) {
+  const marker = await one(env, 'SELECT expires_at FROM photdev_cache WHERE cache_key = ?', OPEN_LUT_SOURCE_MARKER);
+  if (marker) return;
+  await env.DB.batch(openSourceStatements(env, stamp));
+  await run(env, 'INSERT INTO photdev_cache (cache_key, expires_at) VALUES (?,?) ON CONFLICT(cache_key) DO UPDATE SET expires_at = excluded.expires_at', OPEN_LUT_SOURCE_MARKER, 'static');
+}
+
+/** Refresh the D1 catalogue from PhotDev at most once per day, and seed approved open LUTs. */
+async function ensurePhotDevCatalogue(env, force = false) {
+  const stamp = new Date().toISOString();
+  await ensureOpenLutSources(env, stamp);
+  const cached = await one(env, 'SELECT expires_at FROM photdev_cache WHERE cache_key = ?', 'catalogue');
+  const fresh = cached && new Date(cached.expires_at).getTime() > Date.now();
+  const count = await one(env, 'SELECT COUNT(*) AS count FROM photdev_filters');
+  if (!force && fresh && Number(count?.count ?? 0) > 0) return all(env, 'SELECT * FROM photdev_filters ORDER BY source, maker, film');
+  let payload = null;
+  try {
+    const response = await photdevFetch('/v1/filters');
+    payload = await response.json().catch(() => null);
+  } catch (err) {
+    if (Number(count?.count ?? 0) > 0) return all(env, 'SELECT * FROM photdev_filters ORDER BY source, maker, film');
+    throw err;
+  }
+  if (!payload || !Array.isArray(payload.filters) || payload.filters.length === 0 || payload.filters.length > 500) {
+    if (Number(count?.count ?? 0) > 0) return all(env, 'SELECT * FROM photdev_filters ORDER BY source, maker, film');
+    throw new HttpError(502, 'photdev_invalid', 'PhotDev returned an unexpected catalogue.');
+  }
+  const statements = [];
+  for (const raw of payload.filters) {
+    const film = typeof raw?.film === 'string' ? raw.film.trim().slice(0, 160) : '';
+    const maker = typeof raw?.maker === 'string' ? raw.maker.trim().slice(0, 120) : 'Unknown maker';
+    const medium = typeof raw?.medium === 'string' ? raw.medium.trim().slice(0, 80) : 'Film';
+    const presetId = typeof raw?.preset_id === 'string' ? raw.preset_id.trim().slice(0, 300) : '';
+    if (!film || !presetId) continue;
+    const licence = photdevLicence(presetId);
+    const variants = Array.isArray(raw?.variants) ? raw.variants.length : 1;
+    statements.push(env.DB.prepare(
+      `INSERT INTO photdev_filters (id, film, maker, medium, preset_id, variants, category, preview_url, lut_key, lut_url, lut_size, lut_sha256, licence, attribution, redistribution_status, commercial_use, download_status, updated_at, source, source_url, source_file_url, source_zip_member, source_sha256, licence_url, attribution_required)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET film = excluded.film, maker = excluded.maker, medium = excluded.medium, preset_id = excluded.preset_id, variants = excluded.variants, category = excluded.category, licence = excluded.licence, attribution = excluded.attribution, redistribution_status = excluded.redistribution_status, commercial_use = excluded.commercial_use, updated_at = excluded.updated_at`
+    ).bind(photdevId(film), film, maker, medium, presetId, variants, photdevCategory(medium, film, maker), null, null, null, null, null, licence.name, licence.attribution, licence.redistribution, licence.commercialUse, 'not_downloaded', stamp, 'photdev', 'https://phot.dev/', null, null, null, licence.sourceUrl, licence.attributionRequired ? 1 : 0));
+  }
+  if (!statements.length && Number(count?.count ?? 0) === 0) throw new HttpError(502, 'photdev_invalid', 'PhotDev returned no usable filters.');
+  if (statements.length) await env.DB.batch(statements);
+  await run(env, 'INSERT INTO photdev_cache (cache_key, expires_at) VALUES (?,?) ON CONFLICT(cache_key) DO UPDATE SET expires_at = excluded.expires_at',
+    'catalogue', new Date(Date.now() + PHOTDEV_CACHE_MS).toISOString());
+  return all(env, 'SELECT * FROM photdev_filters ORDER BY source, maker, film');
+}
+
+/** GET /api/online-filters?search=&category=&source=&page=1&limit=24 */
+async function onlineFiltersRoute(request, env) {
+  const url = new URL(request.url);
+  const search = String(url.searchParams.get('search') ?? '').trim().slice(0, 80).toLowerCase();
+  const category = String(url.searchParams.get('category') ?? '').trim().slice(0, 60);
+  const source = String(url.searchParams.get('source') ?? '').trim().slice(0, 40);
+  const pageValue = Number(url.searchParams.get('page') ?? 1);
+  const limitValue = Number(url.searchParams.get('limit') ?? 24);
+  const page = Math.max(1, Math.min(99, Number.isFinite(pageValue) ? Math.floor(pageValue) : 1));
+  const limit = Math.max(1, Math.min(48, Number.isFinite(limitValue) ? Math.floor(limitValue) : 24));
+  const rows = await ensurePhotDevCatalogue(env);
+  const categories = [...new Set(rows.map((row) => row.category))].sort();
+  const sources = [...new Set(rows.map((row) => row.source || 'photdev'))].sort();
+  const makers = [...new Set(rows.map((row) => row.maker).filter(Boolean))].sort();
+  const filtered = rows.filter((row) => {
+    if (category && row.category !== category) return false;
+    if (source && (row.source || 'photdev') !== source) return false;
+    if (!search) return true;
+    return `${row.film} ${row.maker} ${row.medium} ${row.category} ${row.source ?? ''}`.toLowerCase().includes(search);
+  });
+  const start = (page - 1) * limit;
+  return json({
+    filters: filtered.slice(start, start + limit).map(photdevPublicRow),
+    total: filtered.length,
+    page,
+    limit,
+    categories,
+    sources,
+    makers,
+  });
+}
+
+/** Validate any supported .cube text: size 2-65, valid header, enough RGB rows, bounded size. */
+function validatePhotDevLut(text) {
+  if (typeof text !== 'string' || !text || text.length > PHOTDEV_MAX_LUT_BYTES || text.includes('\u0000')) return null;
+  if (/<html|<!doctype/i.test(text.slice(0, 500))) return null;
+  const sizeMatch = /LUT_3D_SIZE\s+(\d+)\b/i.exec(text);
+  const size = sizeMatch ? Number(sizeMatch[1]) : 0;
+  if (!Number.isInteger(size) || size < 2 || size > 65) return null;
+  const lines = text.split(/\r?\n/);
+  let rows = 0;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || /^[A-Za-z_]/.test(line)) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length >= 3 && parts.slice(0, 3).every((part) => Number.isFinite(Number(part)))) rows += 1;
+  }
+  if (rows < size * size * size || rows > size * size * size + 64) return null;
+  return text;
+}
+
+async function photdevSha256Hex(input) {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function trustedSourceUrl(value) {
+  let url;
+  try { url = new URL(value); } catch { throw new HttpError(502, 'untrusted_source', 'Filter source URL is invalid.'); }
+  if (url.protocol !== 'https:' || !OPEN_SOURCE_HOSTS.has(url.hostname)) {
+    throw new HttpError(502, 'untrusted_source', 'Filter source host is not trusted.');
+  }
+  return url;
+}
+
+async function inflateRaw(bytes) {
+  if (typeof DecompressionStream !== 'function') throw new HttpError(502, 'zip_unsupported', 'This runtime cannot unpack filter packs.');
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** Read one member from a ZIP archive without loading any other member. */
+async function extractZipEntry(bytes, memberName) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  const floor = Math.max(0, bytes.length - 65557);
+  for (let offset = bytes.length - 22; offset >= floor; offset -= 1) {
+    if (view.getUint32(offset, true) === 0x06054b50) { eocd = offset; break; }
+  }
+  if (eocd < 0) throw new HttpError(502, 'invalid_zip', 'Filter pack is not a valid ZIP file.');
+  const entryCount = view.getUint16(eocd + 10, true);
+  const directoryOffset = view.getUint32(eocd + 16, true);
+  let cursor = directoryOffset;
+  const decoder = new TextDecoder();
+  for (let index = 0; index < entryCount; index += 1) {
+    if (cursor + 46 > bytes.length || view.getUint32(cursor, true) !== 0x02014b50) break;
+    const method = view.getUint16(cursor + 10, true);
+    const compressedSize = view.getUint32(cursor + 20, true);
+    const uncompressedSize = view.getUint32(cursor + 24, true);
+    const nameLength = view.getUint16(cursor + 28, true);
+    const extraLength = view.getUint16(cursor + 30, true);
+    const commentLength = view.getUint16(cursor + 32, true);
+    const localOffset = view.getUint32(cursor + 42, true);
+    const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
+    if (name === memberName) {
+      if (uncompressedSize > PHOTDEV_MAX_LUT_BYTES) throw new HttpError(502, 'lut_too_large', 'Filter file is too large.');
+      if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== 0x04034b50) throw new HttpError(502, 'invalid_zip', 'Filter pack entry is invalid.');
+      const localName = view.getUint16(localOffset + 26, true);
+      const localExtra = view.getUint16(localOffset + 28, true);
+      const dataStart = localOffset + 30 + localName + localExtra;
+      if (dataStart + compressedSize > bytes.length) throw new HttpError(502, 'invalid_zip', 'Filter pack entry is truncated.');
+      const compressed = bytes.subarray(dataStart, dataStart + compressedSize);
+      if (method === 0) return compressed.slice();
+      if (method === 8) return inflateRaw(compressed);
+      throw new HttpError(502, 'invalid_zip', 'Filter pack compression method is not supported.');
+    }
+    cursor += 46 + nameLength + extraLength + commentLength;
+  }
+  throw new HttpError(404, 'missing_asset', 'This filter file is not inside its source pack.');
+}
+
+/** Download one curated open LUT, verify its SHA-256 and return validated .cube text. */
+async function fetchOpenLut(entry) {
+  const sourceUrl = trustedSourceUrl(entry.fileUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+  try {
+    const response = await fetch(sourceUrl.toString(), {
+      headers: { accept: entry.zipMember ? 'application/zip, application/octet-stream' : 'text/plain, application/octet-stream', 'user-agent': 'Esogram/1.0 (+https://esogram.com)' },
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new HttpError(502, 'source_unavailable', `Filter source answered ${response.status}.`);
+    if (response.url) trustedSourceUrl(response.url);
+    const length = Number(response.headers.get('content-length') ?? 0);
+    const cap = entry.zipMember ? PHOTDEV_MAX_ZIP_BYTES : PHOTDEV_MAX_LUT_BYTES;
+    if (Number.isFinite(length) && length > cap) throw new HttpError(502, 'lut_too_large', 'Filter source file is too large.');
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    if (buffer.byteLength > cap) throw new HttpError(502, 'lut_too_large', 'Filter source file is too large.');
+    let bytes = buffer;
+    if (entry.zipMember) bytes = await extractZipEntry(buffer, entry.zipMember);
+    if (bytes.byteLength > PHOTDEV_MAX_LUT_BYTES) throw new HttpError(502, 'lut_too_large', 'Filter file is too large.');
+    const sha = await photdevSha256Hex(bytes);
+    if (entry.sha256 && sha !== entry.sha256) throw new HttpError(502, 'checksum_mismatch', 'Filter file checksum does not match the approved source.');
+    const text = new TextDecoder().decode(bytes);
+    const valid = validatePhotDevLut(text);
+    if (!valid) throw new HttpError(502, 'photdev_invalid_lut', 'The filter source returned an invalid LUT.');
+    return { text: valid, sha, size: bytes.byteLength };
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(502, 'source_unavailable', 'Filter source is not reachable right now.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function storeApprovedLut(env, row, text, sha, size) {
+  const key = `online-luts/${sha}.cube`;
+  if (env.FILES) {
+    const existing = await env.FILES.head(key).catch(() => null);
+    if (!existing) await env.FILES.put(key, text, { httpMetadata: { contentType: 'text/plain; charset=utf-8' } });
+  }
+  await run(env, 'UPDATE photdev_filters SET lut_key = ?, lut_url = ?, lut_size = ?, lut_sha256 = ?, download_status = ?, updated_at = ? WHERE id = ?',
+    key, `/api/online-filters/${encodeURIComponent(row.id)}/lut`, size, sha, 'stored', new Date().toISOString(), row.id);
+  return key;
+}
+
+async function photdevLutResponse(request, env, params) {
+  let id = String(params?.id ?? '');
+  try { id = decodeURIComponent(id); } catch { /* keep raw id */ }
+  id = id.slice(0, 120);
+  if (!id) throw new HttpError(400, 'missing_filter', 'Say which filter you want.');
+  const row = await one(env, 'SELECT * FROM photdev_filters WHERE id = ?', id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such online filter. Refresh the catalogue and try again.');
+  const approved = row.redistribution_status === 'approved';
+  if (approved && row.lut_key && env.FILES) {
+    const object = await env.FILES.get(row.lut_key);
+    if (object) {
+      return new Response(object.body, {
+        headers: {
+          ...CORS,
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'public, max-age=86400',
+          'x-esogram-licence': 'approved',
+          'x-esogram-sha256': row.lut_sha256 || '',
+        },
+      });
+    }
+  }
+  const isOpen = row.source && row.source !== 'photdev';
+  const pendingKey = row.id;
+  let task = onlineFilterPending.get(pendingKey);
+  if (!task) {
+    task = (async () => {
+      if (isOpen) {
+        const entry = OPEN_SOURCE_BY_ID.get(row.id);
+        if (!entry) throw new HttpError(404, 'not_found', 'This filter source is not in the approved catalogue.');
+        if (!approved) throw new HttpError(403, 'not_approved', 'This filter licence is not approved for download.');
+        const result = await fetchOpenLut(entry);
+        await storeApprovedLut(env, row, result.text, result.sha, result.size);
+        return { text: result.text, sha: result.sha, approved: true };
+      }
+      const response = await photdevFetch(`/v1/lut?preset_id=${encodeURIComponent(row.preset_id)}&size=33`, 'text/plain');
+      const body = validatePhotDevLut(await response.text());
+      if (!body) throw new HttpError(502, 'photdev_invalid_lut', 'PhotDev returned an invalid LUT.');
+      const sha = await photdevSha256Hex(body);
+      if (approved) await storeApprovedLut(env, row, body, sha, new Blob([body]).size);
+      return { text: body, sha, approved };
+    })();
+    onlineFilterPending.set(pendingKey, task);
+    task.finally(() => { if (onlineFilterPending.get(pendingKey) === task) onlineFilterPending.delete(pendingKey); }).catch(() => {});
+  }
+  const result = await task;
+  return new Response(result.text, {
+    headers: {
+      ...CORS,
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': result.approved ? 'public, max-age=86400' : 'private, max-age=3600',
+      'x-esogram-licence': result.approved ? 'approved' : 'review_required',
+      'x-esogram-sha256': result.sha,
+    },
+  });
+}
+
+/** GET /api/online-filters/:id/preview — small source preview image cached in R2. */
+async function photdevPreviewRoute(request, env, params) {
+  let id = String(params?.id ?? '');
+  try { id = decodeURIComponent(id); } catch { /* keep raw id */ }
+  const row = await one(env, 'SELECT * FROM photdev_filters WHERE id = ?', id.slice(0, 120));
+  const entry = OPEN_SOURCE_BY_ID.get(id);
+  if (!row || !entry?.previewUrl) throw new HttpError(404, 'not_found', 'No preview image for this filter.');
+  const key = `online-previews/${row.id}`;
+  if (env.FILES) {
+    const object = await env.FILES.get(key);
+    if (object) return new Response(object.body, { headers: { ...CORS, 'content-type': object.httpMetadata?.contentType || 'image/jpeg', 'cache-control': 'public, max-age=604800' } });
+  }
+  let task = onlinePreviewPending.get(id);
+  if (!task) {
+    task = (async () => {
+      const sourceUrl = trustedSourceUrl(entry.previewUrl);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const response = await fetch(sourceUrl.toString(), { headers: { 'user-agent': 'Esogram/1.0 (+https://esogram.com)' }, signal: controller.signal });
+        if (!response.ok) throw new HttpError(502, 'source_unavailable', 'Preview source is not reachable.');
+        if (response.url) trustedSourceUrl(response.url);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (!bytes.byteLength || bytes.byteLength > 2 * 1024 * 1024) throw new HttpError(502, 'preview_too_large', 'Preview image is too large.');
+        const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+        const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+        if (!isJpeg && !isPng) throw new HttpError(502, 'invalid_preview', 'Preview source is not an image.');
+        const type = isPng ? 'image/png' : 'image/jpeg';
+        if (env.FILES) await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
+        return { bytes, type };
+      } catch (err) {
+        if (err instanceof HttpError) throw err;
+        throw new HttpError(502, 'source_unavailable', 'Preview source is not reachable.');
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+    onlinePreviewPending.set(id, task);
+    task.finally(() => { if (onlinePreviewPending.get(id) === task) onlinePreviewPending.delete(id); }).catch(() => {});
+  }
+  const image = await task;
+  return new Response(image.bytes, { headers: { ...CORS, 'content-type': image.type, 'cache-control': 'public, max-age=604800' } });
+}
+
+async function onlineFilterFavoriteSaveRoute(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const filterId = String(body.filterId ?? '').trim().slice(0, 120);
+  if (!filterId) throw new HttpError(400, 'missing_filter', 'Say which filter to favourite.');
+  await ensurePhotDevCatalogue(env);
+  const row = await one(env, 'SELECT id FROM photdev_filters WHERE id = ?', filterId);
+  if (!row) throw new HttpError(404, 'not_found', 'No such online filter.');
+  await run(env, 'INSERT INTO online_filter_favorites (id, user_id, filter_id, created_at) VALUES (?,?,?,?) ON CONFLICT(user_id, filter_id) DO NOTHING', crypto.randomUUID(), user.id, filterId, now());
+  return json({ favorite: true }, 201);
+}
+
+async function onlineFilterFavoriteRemoveRoute(request, env, params) {
+  const user = await requireUser(request, env);
+  const filterId = String(params?.id ?? '').slice(0, 120);
+  await run(env, 'DELETE FROM online_filter_favorites WHERE user_id = ? AND filter_id = ?', user.id, filterId);
+  return json({ favorite: false });
+}
+
+async function onlineFilterFavoritesRoute(request, env) {
+  const user = await requireUser(request, env);
+  await ensurePhotDevCatalogue(env);
+  const rows = await all(env, 'SELECT f.* FROM online_filter_favorites x JOIN photdev_filters f ON f.id = x.filter_id WHERE x.user_id = ? ORDER BY x.created_at DESC LIMIT 100', user.id);
+  return json({ filters: rows.map(photdevPublicRow) });
+}
+
+async function onlineFilterRecentSaveRoute(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const filterId = String(body.filterId ?? '').trim().slice(0, 120);
+  if (!filterId) throw new HttpError(400, 'missing_filter', 'Say which filter you used.');
+  await ensurePhotDevCatalogue(env);
+  const row = await one(env, 'SELECT id FROM photdev_filters WHERE id = ?', filterId);
+  if (!row) throw new HttpError(404, 'not_found', 'No such online filter.');
+  await run(env, 'INSERT INTO online_filter_recents (user_id, filter_id, used_at) VALUES (?,?,?) ON CONFLICT(user_id, filter_id) DO UPDATE SET used_at = excluded.used_at', user.id, filterId, now());
+  await run(env, 'DELETE FROM online_filter_recents WHERE user_id = ? AND filter_id NOT IN (SELECT filter_id FROM online_filter_recents WHERE user_id = ? ORDER BY used_at DESC LIMIT 50)', user.id, user.id);
+  return json({ recent: true }, 201);
+}
+
+async function onlineFilterRecentRoute(request, env) {
+  const user = await requireUser(request, env);
+  await ensurePhotDevCatalogue(env);
+  const rows = await all(env, 'SELECT f.* FROM online_filter_recents x JOIN photdev_filters f ON f.id = x.filter_id WHERE x.user_id = ? ORDER BY x.used_at DESC LIMIT 50', user.id);
+  return json({ filters: rows.map(photdevPublicRow) });
+}
+
+/* -------------------------------------------------------------------------- */
 /* GIPHY — cached trending/search + favorites and recents per account         */
 /* -------------------------------------------------------------------------- */
 
@@ -14251,6 +14746,14 @@ const ROUTES = [
   ['POST', /^\/api\/filters\/(?<id>[^/]+)\/use$/, useFilterRoute],
   ['GET', /^\/api\/filters\/(?<id>[^/]+)$/, filterByIdRoute],
   ['DELETE', /^\/api\/filters\/(?<id>[^/]+)$/, deleteFilterRoute],
+  ['GET', /^\/api\/online-filters$/, onlineFiltersRoute],
+  ['GET', /^\/api\/online-filters\/favorites$/, onlineFilterFavoritesRoute],
+  ['POST', /^\/api\/online-filters\/favorite$/, onlineFilterFavoriteSaveRoute],
+  ['DELETE', /^\/api\/online-filters\/favorite\/(?<id>[^/]+)$/, onlineFilterFavoriteRemoveRoute],
+  ['GET', /^\/api\/online-filters\/recent$/, onlineFilterRecentRoute],
+  ['POST', /^\/api\/online-filters\/recent$/, onlineFilterRecentSaveRoute],
+  ['GET', /^\/api\/online-filters\/(?<id>[^/]+)\/preview$/, photdevPreviewRoute],
+  ['GET', /^\/api\/online-filters\/(?<id>[^/]+)\/lut$/, photdevLutResponse],
   ['GET', /^\/api\/giphy\/trending$/, giphyTrendingRoute],
   ['GET', /^\/api\/giphy\/search$/, giphySearchRoute],
   ['GET', /^\/api\/giphy\/categories$/, giphyCategoriesRoute],

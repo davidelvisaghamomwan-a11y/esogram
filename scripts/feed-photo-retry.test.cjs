@@ -46,10 +46,10 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === '@/lib/feed') return { toImageSource: value => ({ uri: value, headers: { Authorization: 'Bearer fixture' } }) };
   throw new Error(`Unexpected import: ${id}`);
 }, moduleMock, moduleMock.exports);
-function render(source = 'https://example.test/a.jpg') {
+function render(source = 'https://example.test/a.webp', placeholder = 'https://example.test/thumb.jpg', fallback) {
   cursor = 0;
   pendingEffects = [];
-  const tree = moduleMock.exports.FeedPhoto({ source, placeholder: 'https://example.test/thumb.jpg' });
+  const tree = moduleMock.exports.FeedPhoto({ source, placeholder, fallback });
   for (const effect of pendingEffects) effect();
   return tree;
 }
@@ -68,6 +68,7 @@ try {
   let tree = render();
   let image = find(tree, node => node.type === 'Image');
   assert.equal(image.props.cachePolicy, 'memory-disk');
+  assert.equal(image.props.source.uri, 'https://example.test/a.webp');
   assert.deepEqual(image.props.source.headers, { Authorization: 'Bearer fixture' });
   assert.equal(image.props.placeholder.uri, 'https://example.test/thumb.jpg');
   image.props.onError();
@@ -81,15 +82,47 @@ try {
   tree = render();
   find(tree, node => node.type === 'Image').props.onError();
   tree = render();
+  image = find(tree, node => node.type === 'Image');
+  assert.equal(image.props.source.uri, 'https://example.test/thumb.jpg', 'a failed full photo falls back to the JPEG thumbnail');
+  assert.equal(image.props.placeholder, undefined, 'the fallback is not drawn as its own placeholder');
+  assert.ok(!find(tree, node => node.props?.accessibilityLabel === 'Retry loading the photo'), 'no error card while the fallback loads');
+  image.props.onLoad();
+  tree = render();
+  assert.ok(!find(tree, node => node.props?.accessibilityLabel === 'Retry loading the photo'), 'the fallback photo stays visible');
+
+  // When both the full file and the thumbnail fail, show Retry and start over
+  // from the full file with the cache bypassed.
+  tree = render();
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let i = 0; i < 3; i += 1) {
+      find(tree, node => node.type === 'Image').props.onError();
+      if (timers.length) timers.shift().callback();
+      tree = render();
+    }
+  }
   const retry = find(tree, node => node.props?.accessibilityLabel === 'Retry loading the photo');
-  assert.ok(retry, 'show Retry after automatic attempts fail');
+  assert.ok(retry, 'show Retry after both the full file and fallback attempts fail');
   retry.props.onPress();
   tree = render();
-  assert.equal(find(tree, node => node.type === 'Image').props.cachePolicy, 'none', 'manual retry also bypasses the cache');
-  render('https://example.test/b.jpg');
+  image = find(tree, node => node.type === 'Image');
+  assert.equal(image.props.source.uri, 'https://example.test/a.webp', 'Retry returns to the full photo');
+  assert.equal(image.props.cachePolicy, 'none', 'manual retry bypasses the cache');
+
+  // A photo with a 1080 px preview tries the preview before the small thumbnail.
+  tree = render('https://example.test/full.webp', 'https://example.test/thumb.jpg', 'https://example.test/preview.jpg');
+  for (let i = 0; i < 3; i += 1) {
+    find(tree, node => node.type === 'Image').props.onError();
+    if (timers.length) timers.shift().callback();
+    tree = render('https://example.test/full.webp', 'https://example.test/thumb.jpg', 'https://example.test/preview.jpg');
+  }
+  image = find(tree, node => node.type === 'Image');
+  assert.equal(image.props.source.uri, 'https://example.test/preview.jpg', 'the JPEG preview is tried before the thumbnail');
+  assert.equal(image.props.placeholder.uri, 'https://example.test/thumb.jpg');
+
+  tree = render('https://example.test/b.jpg');
   tree = render('https://example.test/b.jpg');
   assert.equal(find(tree, node => node.type === 'Image').props.cachePolicy, 'memory-disk', 'a new image gets normal caching');
-  console.log('Feed photo retries bypass the cache and preserve authenticated sources');
+  console.log('Feed photos retry, fall back to JPEG, and only then show Retry');
 } finally {
   global.setTimeout = originalSetTimeout;
   global.clearTimeout = originalClearTimeout;

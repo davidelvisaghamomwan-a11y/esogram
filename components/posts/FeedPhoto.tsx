@@ -7,8 +7,11 @@
  *   filled at once while the full picture downloads.
  * - A grey shimmer sits behind the photo until the first frame is ready, then
  *   the photo fades in (`transition`).
- * - A failed file retries itself twice with a short delay, then shows a grey
- *   placeholder and Retry. Each retry bypasses the image cache.
+ * - A failed file retries itself twice with a short delay, then falls back to
+ *   the JPEG preview/thumbnail before showing the error card. Every retry and
+ *   every fallback bypasses the failed image cache, so a bad WebP file still
+ *   shows the photo on phones that cannot decode it.
+ * - Retry starts again from the full picture.
  * - A new source clears the old error, so a refreshed feed can recover.
  * - COVER fit, so a 1:1 or 4:5 box is never letterboxed.
  */
@@ -26,11 +29,11 @@ function sourceOf(media: MediaSource) {
   return toImageSource(media);
 }
 
-/** Automatic retries before the error placeholder is shown. */
+/** Automatic retries before moving to the next fallback or the error card. */
 const MAX_AUTO_RETRIES = 2;
 
 /** Stable key for a source, so object sources do not reset on each render. */
-function sourceKeyOf(media: MediaSource): string {
+function sourceKeyOf(media: MediaSource | null | undefined): string {
   if (typeof media === 'string') return media;
   if (media && typeof media === 'object') return String(media.uri ?? '');
   return String(media ?? '');
@@ -39,6 +42,7 @@ function sourceKeyOf(media: MediaSource): string {
 export function FeedPhoto({
   source,
   placeholder,
+  fallback,
   altText,
   style,
   accessibilityLabel,
@@ -47,6 +51,8 @@ export function FeedPhoto({
   source: MediaSource;
   /** Small copy drawn while `source` loads. */
   placeholder?: MediaSource;
+  /** Larger JPEG copy to try when `source` fails (for example a WebP). */
+  fallback?: MediaSource;
   altText?: string;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
@@ -54,10 +60,27 @@ export function FeedPhoto({
 }) {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
+  const [stage, setStage] = useState(0);
   const pulse = useRef(new Animated.Value(0.55)).current;
   const autoRetries = useRef(0);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sourceKey = sourceKeyOf(source);
+  const fallbackKey = sourceKeyOf(fallback);
+  const placeholderKey = sourceKeyOf(placeholder);
+
+  // Try the full picture first, then its bigger JPEG preview, then the small
+  // JPEG thumbnail. Equal URLs are dropped so a file is never tried twice.
+  const candidates: MediaSource[] = [];
+  for (const candidate of [source, fallback, placeholder]) {
+    if (candidate === null || candidate === undefined || candidate === '') continue;
+    const key = sourceKeyOf(candidate);
+    if (candidates.some((item) => sourceKeyOf(item) === key)) continue;
+    candidates.push(candidate);
+  }
+  const activeSource = candidates[Math.min(stage, candidates.length - 1)] ?? source;
+  const activeKey = sourceKeyOf(activeSource);
+  const placeholderSource =
+    placeholder && sourceKeyOf(placeholder) !== activeKey ? placeholder : undefined;
 
   // A new URL starts clean: drop any old error and pending auto retry.
   useEffect(() => {
@@ -68,7 +91,8 @@ export function FeedPhoto({
     autoRetries.current = 0;
     setStatus('loading');
     setAttempt(0);
-  }, [sourceKey]);
+    setStage(0);
+  }, [sourceKey, fallbackKey, placeholderKey]);
 
   useEffect(
     () => () => {
@@ -79,7 +103,7 @@ export function FeedPhoto({
 
   const handleError = () => {
     // A slow or cancelled request should not stick the card in the error
-    // state. Try again twice before asking the viewer to tap Retry.
+    // state. Try again twice before falling back or asking for Retry.
     if (autoRetries.current < MAX_AUTO_RETRIES) {
       autoRetries.current += 1;
       if (retryTimer.current) clearTimeout(retryTimer.current);
@@ -89,6 +113,13 @@ export function FeedPhoto({
         setStatus('loading');
         setAttempt((value) => value + 1);
       }, delay);
+      return;
+    }
+    if (stage < candidates.length - 1) {
+      autoRetries.current = 0;
+      setStatus('loading');
+      setStage((value) => value + 1);
+      setAttempt((value) => value + 1);
       return;
     }
     setStatus('error');
@@ -114,9 +145,9 @@ export function FeedPhoto({
       ) : null}
 
       <Image
-        key={`photo-${attempt}`}
-        source={sourceOf(source)}
-        placeholder={placeholder ? sourceOf(placeholder) : undefined}
+        key={`photo-${stage}-${attempt}`}
+        source={sourceOf(activeSource)}
+        placeholder={placeholderSource ? sourceOf(placeholderSource) : undefined}
         placeholderContentFit="cover"
         style={StyleSheet.absoluteFill}
         contentFit="cover"
@@ -144,6 +175,7 @@ export function FeedPhoto({
             onPress={() => {
               autoRetries.current = 0;
               setStatus('loading');
+              setStage(0);
               setAttempt((value) => value + 1);
             }}
             style={styles.retry}

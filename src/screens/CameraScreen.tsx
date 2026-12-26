@@ -16,7 +16,7 @@ import { createPhotoBackgroundSession, type PhotoBackgroundSession } from '@/lib
 import { GLAM_GLOW_RETOUCH, photoLookStyle, photoRetouchOverlays } from '@/lib/media/photoRetouch';
 import { supportsPersonPhotoTransform, supportsVideoBackground, supportsVideoBackgroundVideo, type PersonTransform } from '@esogram/audio-mixer';
 import { getGalleryAssets } from '@/src/lib/galleryLibrary';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -46,8 +46,10 @@ import type { RootStackScreenProps } from '../navigation/types';
 import { clearCreateAudioPreset, getCreateAudioPreset, type CreateAudioPreset } from '../navigation/createFlow';
 import { go } from '@/utils/navigation';
 import { SAFE_ZONE, colors, radius, TOUCH } from '../theme';
+import { cubeToOnlineLook, type OnlineFilter } from '@/lib/onlineFilters';
 import { FILTER_PRESETS, filterLook } from '../data/editorPresets';
 import { lookFilterStyle } from '../utils/filters';
+import { parseCubeLut } from '../utils/lut';
 import CameraFilterPicker from './CameraFilterPicker';
 import CameraSoundSheet from './CameraSoundSheet';
 import CameraSoundTrimSheet from './CameraSoundTrimSheet';
@@ -62,7 +64,7 @@ import { useTheme } from '@/lib/theme';
 import { STORY_TEXT_LIMIT } from '@/lib/textLimits';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 import EffectOverlay from '../components/reel/EffectOverlay';
-import type { FilterName, MediaAsset } from '../types/create';
+import type { FilterName, InitialOnlineFilter, MediaAsset } from '../types/create';
 import { formatDuration } from '../utils/format';
 
 type CaptureMode = 'picture' | 'video';
@@ -70,6 +72,14 @@ type CameraVideoBackground = { uri: string; kind: 'photo' | 'video' };
 const CAMERA_SPEEDS = [0.3, 0.5, 1, 2, 3] as const;
 type CameraSpeed = typeof CAMERA_SPEEDS[number];
 const MIN_RECORD_SECONDS = 1;
+
+/** Preview look for an online LUT saved on a camera capture. */
+function assetOnlineLook(asset: MediaAsset | null | undefined) {
+  const text = asset?.initialOnlineFilter?.lutText;
+  if (!text) return null;
+  const parsed = parseCubeLut(text);
+  return parsed ? cubeToOnlineLook(parsed, 100) : null;
+}
 const REEL_MAX_SECONDS = 180; // 3 minutes in 2026
 const SHORT_MAX_SECONDS = 60;
 
@@ -146,6 +156,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [speed, setSpeed] = useState<CameraSpeed>(1);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [filter, setFilter] = useState<FilterName>('Normal');
+  const [onlineFilter, setOnlineFilter] = useState<{ filter: OnlineFilter; lutText: string } | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [retouch, setRetouch] = useState(false);
 
@@ -212,10 +223,27 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const textMode = mode === 'text';
   const filterPreset = FILTER_PRESETS.find((preset) => preset.name === filter);
   const captureFilter = filter === 'Normal' ? undefined : filter;
+  const onlineLook = useMemo(() => {
+    const text = onlineFilter?.lutText;
+    if (!text) return null;
+    const parsed = parseCubeLut(text);
+    return parsed ? cubeToOnlineLook(parsed, 100) : null;
+  }, [onlineFilter]);
+  const initialOnlineFilter = useMemo<InitialOnlineFilter | undefined>(() => onlineFilter ? {
+    id: onlineFilter.filter.id,
+    name: onlineFilter.filter.name,
+    lutText: onlineFilter.lutText,
+    licence: onlineFilter.filter.licence.name,
+    attribution: onlineFilter.filter.licence.attribution,
+  } : undefined, [onlineFilter]);
+  const reviewAsset = reviewIndex !== null ? recordedClips[reviewIndex] ?? null : null;
+  const reviewOnlineLook = useMemo(() => assetOnlineLook(reviewAsset), [reviewAsset]);
   const retouchLayers = retouch ? photoRetouchOverlays(GLAM_GLOW_RETOUCH) : [];
   const previewLook = retouch
     ? photoLookStyle(filter, 100, GLAM_GLOW_RETOUCH)
-    : captureFilter ? lookFilterStyle(filterLook(filter, 100)) : undefined;
+    : onlineLook
+      ? lookFilterStyle(onlineLook.look)
+      : captureFilter ? lookFilterStyle(filterLook(filter, 100)) : undefined;
 
   /* ------------------------------ Lifecycle ------------------------------- */
 
@@ -457,6 +485,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           duration: 0,
           creationTime: Date.now(),
           initialFilter: captureFilter,
+          initialOnlineFilter,
           initialRetouch: retouch || undefined,
           initialEffectId: activeEffect?.id,
           initialEffectStrength: activeEffect ? effectStrength : undefined,
@@ -536,6 +565,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             height: 1920,
             creationTime: Date.now(),
             initialFilter: captureFilter,
+            initialOnlineFilter,
             initialRetouch: retouch || undefined,
             initialEffectId: activeEffect?.id,
             initialEffectStrength: activeEffect ? effectStrength : undefined,
@@ -766,7 +796,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
 
   if (photoReview) {
     return <PhotoBackgroundReview uri={photoReview.uri}
-      hasEditorEffects={Boolean(photoReview.initialFilter || photoReview.initialRetouch || photoReview.initialEffectId)}
+      hasEditorEffects={Boolean(photoReview.initialFilter || photoReview.initialOnlineFilter || photoReview.initialRetouch || photoReview.initialEffectId)}
       onRetake={discardPhotoReview}
       onAdjust={supportsPersonPhotoTransform() ? adjustPhotoReview : undefined}
       onChangeBackground={changeReviewBackground}
@@ -826,6 +856,21 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const shutterLabel = textMode ? 'Edit text post' : recording ? 'Stop recording'
     : typeof mode === 'number' ? 'Start recording' : 'Take a photo, or hold to record a video';
   const openFilters = () => { if (canChangeSettings()) setFiltersOpen(true); };
+  const chooseFilter = (name: FilterName) => {
+    if (!canChangeSettings()) return;
+    setFilter(name);
+    setOnlineFilter(null);
+  };
+  const chooseOnlineFilter = (next: OnlineFilter, lutText: string) => {
+    if (!canChangeSettings()) return;
+    setFilter('Normal');
+    setOnlineFilter({ filter: next, lutText });
+  };
+  const clearOnlineFilter = () => {
+    if (!canChangeSettings()) return;
+    setFilter('Normal');
+    setOnlineFilter(null);
+  };
   const openEffects = () => { if (canChangeSettings()) setEffectsOpen(true); };
   const choosePhotoBackground = async () => {
     if (!canChangeSettings()) return;
@@ -902,6 +947,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             </View>
             {filterPreset && filterPreset.opacity > 0 ? (
               <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
+            ) : null}
+            {onlineLook?.tint ? (
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: onlineLook.tint.color, opacity: onlineLook.tint.opacity }]} />
             ) : null}
             {retouchLayers.map((overlay, index) => (
               <View key={`camera-retouch-${index}`} pointerEvents="none"
@@ -1028,7 +1076,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             ) : null}
             <CameraTool icon="color-wand-outline" label={retouch ? 'Retouch on, glam glow' : 'Retouch off'} selected={retouch}
               onPress={() => { if (canChangeSettings()) setRetouch((value) => !value); }} />
-            <CameraTool icon="color-filter-outline" label="Camera filters" selected={Boolean(captureFilter)}
+            <CameraTool icon="color-filter-outline" label="Camera filters" selected={Boolean(captureFilter || onlineFilter)}
               onPress={openFilters} />
             <CameraTool icon={toolsOpen ? 'chevron-up' : 'chevron-down'} label={toolsOpen ? 'Fewer camera tools' : 'More camera tools'}
               selected={toolsOpen} onPress={() => setToolsOpen((value) => !value)} />
@@ -1144,21 +1192,26 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       ) : null}
       <Modal visible={reviewIndex !== null} animationType="slide" onRequestClose={() => setReviewIndex(null)}>
         <View style={styles.reviewScreen}>
-          {reviewIndex !== null && recordedClips[reviewIndex] ? (
-            <View style={[StyleSheet.absoluteFill, recordedClips[reviewIndex].initialRetouch
-              ? photoLookStyle(recordedClips[reviewIndex].initialFilter ?? 'Normal', 100, GLAM_GLOW_RETOUCH) as unknown as ViewStyle
-              : recordedClips[reviewIndex].initialFilter
-                ? lookFilterStyle(filterLook(recordedClips[reviewIndex].initialFilter, 100)) as unknown as ViewStyle : null]}>
-              <Video key={recordedClips[reviewIndex].id} source={{ uri: recordedClips[reviewIndex].uri }} style={StyleSheet.absoluteFill}
-                resizeMode={ResizeMode.CONTAIN} rate={recordedClips[reviewIndex].initialSpeed ?? 1} shouldPlay={appActive} isLooping useNativeControls />
-              {recordedClips[reviewIndex].initialRetouch ? photoRetouchOverlays(GLAM_GLOW_RETOUCH).map((overlay, index) => (
+          {reviewAsset ? (
+            <View style={[StyleSheet.absoluteFill, reviewOnlineLook
+              ? lookFilterStyle(reviewOnlineLook.look) as unknown as ViewStyle
+              : reviewAsset.initialRetouch
+                ? photoLookStyle(reviewAsset.initialFilter ?? 'Normal', 100, GLAM_GLOW_RETOUCH) as unknown as ViewStyle
+                : reviewAsset.initialFilter
+                  ? lookFilterStyle(filterLook(reviewAsset.initialFilter, 100)) as unknown as ViewStyle : null]}>
+              <Video key={reviewAsset.id} source={{ uri: reviewAsset.uri }} style={StyleSheet.absoluteFill}
+                resizeMode={ResizeMode.CONTAIN} rate={reviewAsset.initialSpeed ?? 1} shouldPlay={appActive} isLooping useNativeControls />
+              {reviewOnlineLook?.tint ? (
+                <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: reviewOnlineLook.tint.color, opacity: reviewOnlineLook.tint.opacity }]} />
+              ) : null}
+              {reviewAsset.initialRetouch ? photoRetouchOverlays(GLAM_GLOW_RETOUCH).map((overlay, index) => (
                 <View key={`review-retouch-${index}`} pointerEvents="none"
                   style={[StyleSheet.absoluteFill, { backgroundColor: overlay.color, opacity: overlay.opacity }]} />
               )) : null}
-              {recordedClips[reviewIndex].initialEffectId && findReelEffect(recordedClips[reviewIndex].initialEffectId!)
+              {reviewAsset.initialEffectId && findReelEffect(reviewAsset.initialEffectId!)
                 ? <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-                    <EffectOverlay effect={findReelEffect(recordedClips[reviewIndex].initialEffectId!)!} frameWidth={width}
-                      strength={recordedClips[reviewIndex].initialEffectStrength} />
+                    <EffectOverlay effect={findReelEffect(reviewAsset.initialEffectId!)!} frameWidth={width}
+                      strength={reviewAsset.initialEffectStrength} />
                   </View> : null}
             </View>
           ) : null}
@@ -1174,7 +1227,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           </View> : null}
         </View>
       </Modal>
-      {filtersOpen ? <CameraFilterPicker selected={filter} onSelect={setFilter} onClose={() => setFiltersOpen(false)} /> : null}
+      {filtersOpen ? <CameraFilterPicker selected={onlineFilter ? null : filter} selectedOnlineId={onlineFilter?.filter.id}
+        onSelect={chooseFilter} onSelectOnline={chooseOnlineFilter} onClearOnline={clearOnlineFilter}
+        onClose={() => setFiltersOpen(false)} /> : null}
       {effectsOpen ? (
         <Sheet visible onClose={() => setEffectsOpen(false)} title="All effects">
           <CameraEffectStrip selected={effectId} onSelect={(id) => { selectEffect(id); setEffectsOpen(false); setEffectsTray(true); }}

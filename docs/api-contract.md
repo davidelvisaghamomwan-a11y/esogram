@@ -2160,3 +2160,13 @@ Signed-in `GET /api/home?view=for_you` and `GET /api/reels` score eligible posts
 ## Account removal verification
 
 Deactivation and deletion require a Firebase ID token with an `auth_time` within the last five minutes. Stale authentication returns 403 `recent_login_required`. A supplied username must match the signed-in account or the Worker returns 409 `account_mismatch`. The client reauthenticates through Firebase and waits for server confirmation; passwords are sent only to Firebase. Older clients must reauthenticate to use these endpoints.
+## Online filters — built
+
+Client: `lib/onlineFilters.ts`. UI: `src/screens/TikTokStyleEditor/OnlineFiltersPanel.tsx` (Online Filters tab in the existing filter picker). Worker routes use D1 tables `photdev_filters`, `photdev_cache`, `online_filter_favorites` and `online_filter_recents`; approved `.cube` files and Slay preview images use R2 under `online-luts/` and `online-previews/`.
+
+- `GET /api/online-filters?search=&category=&source=&page=1&limit=24` returns cached PhotDev plus curated open-source metadata. PhotDev metadata refreshes at most once per day; no endpoint needs a client key.
+- `GET /api/online-filters/:id/lut` validates and downloads one `.cube` (max 14 MB, sizes 2–65, SHA-256 must match the pinned manifest), stores approved files in R2 once and returns the file text. Unapproved PhotDev filters are served on demand only.
+- `GET /api/online-filters/:id/preview` caches an approved small preview image in R2.
+- `POST /api/online-filters/favorite` body `{ filterId }`, `DELETE /api/online-filters/favorite/:id`, `GET /api/online-filters/favorites` — account favourites.
+- `POST /api/online-filters/recent` body `{ filterId }`, `GET /api/online-filters/recent` — last 50 used filters per account.
+- Outbound fetches are limited to `api.phot.dev` and pinned `raw.githubusercontent.com`/`github.com` release URLs from `worker/src/online-lut-sources.js`. Open-source imports: Striped Purple `stripedpurple/color-grading-luts` (MIT, 39 files; 10 files with conflicting “All Rights Reserved” headers excluded), Slay Camera LUTs (CC BY 4.0, attribution required), DAEDAL Cinematic and Film & Mono packs (CC0 1.0), GTG Color Grading (CC0 1.0).

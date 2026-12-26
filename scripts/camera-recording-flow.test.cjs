@@ -47,7 +47,8 @@ const compiled = ts.transpileModule(`module.exports = ${callback}`, { compilerOp
     recordTimer: { current: null }, setInterval: () => 1, clearInterval: () => {},
     Date: { now: () => now }, mountedRef: { current: true }, setGalleryUri: () => {},
     Alert: { alert: () => { throw new Error('Unexpected short recording'); } },
-    captureFilter: undefined, activeEffect: { id: 'sparkle' }, effectStrength: 38, speed: 2, retouch: true,
+    captureFilter: undefined, initialOnlineFilter: { id: 'test-online', name: 'Test', lutText: '', licence: 'CC0', attribution: 'Test' },
+    videoBackground: null, activeEffect: { id: 'sparkle' }, effectStrength: 38, speed: 2, retouch: true,
     setRecordedClips: (clips) => { staged = clips; }, openEditorWithAsset: (...args) => opened.push(args),
     switchCaptureMode: () => {},
   };
@@ -63,6 +64,7 @@ const compiled = ts.transpileModule(`module.exports = ${callback}`, { compilerOp
   assert.deepEqual(staged.map((clip) => clip.initialSpeed), [2, 0.3]);
   assert.deepEqual(staged.map((clip) => [clip.initialEffectId, clip.initialEffectStrength]), [['sparkle', 38], ['sparkle', 38]]);
   assert.deepEqual(staged.map((clip) => clip.initialRetouch), [true, true], 'camera Retouch stays on the recorded clip');
+  assert.deepEqual(staged.map((clip) => clip.initialOnlineFilter?.id), ['test-online', 'test-online'], 'camera online filter travels into the editor');
   assert.equal(opened.length, 0, 'recorded clips remain on camera until Next');
   deps.clipsRef.current = [{ duration: 59.5 }];
   await mod.exports();

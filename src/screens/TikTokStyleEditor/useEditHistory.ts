@@ -21,7 +21,7 @@ export type EditSnapshot = {
   musicMuted: boolean;
   musicLevel: number | null;
   videoVolume: number;
-  filters: Record<string, { name: FilterName; intensity: number }>;
+  filters: Record<string, { name: FilterName; intensity: number; online?: { id: string; name: string; lutText: string; licence: string; attribution: string } }>;
   retouches: Record<string, PhotoRetouch>;
   photoAdjustments: Record<string, VideoAdjustments>;
   effectId: string;
