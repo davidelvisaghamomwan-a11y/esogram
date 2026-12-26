@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 /** Draws four copies of the already playing video, without a second player. */
-export function FourVideoPreview({ uri, strength, style, onError, fit = 'cover' }: {
+export function FourVideoPreview({ uri, strength, style, onError, fit = 'cover', mode = 'four' }: {
   uri: string;
   position: number;
   playing: boolean;
@@ -11,6 +11,8 @@ export function FourVideoPreview({ uri, strength, style, onError, fit = 'cover' 
   fit?: 'cover' | 'contain';
   style?: StyleProp<ViewStyle>;
   onError?: () => void;
+  onReadyChange?: (ready: boolean) => void;
+  mode?: 'four' | 'motionBlur';
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const options = useRef({ strength, fit, onError });
@@ -68,6 +70,7 @@ export function FourVideoPreview({ uri, strength, style, onError, fit = 'cover' 
     frame = requestAnimationFrame(render);
     return () => cancelAnimationFrame(frame);
   }, [uri]);
+  if (mode !== 'four') return null;
   return <View pointerEvents="none" style={[StyleSheet.absoluteFill, style, { opacity: strength > 0 ? 1 : 0 }]}>
     <canvas ref={canvas} aria-hidden="true" data-testid="four-video-preview" style={{ width: '100%', height: '100%', display: 'block' }} />
   </View>;

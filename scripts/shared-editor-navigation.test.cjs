@@ -17,6 +17,10 @@ const voiceGuard = { exports: {} };
 new Function('module', 'exports', ts.transpileModule(read('lib/media/voiceEffectAvailability.ts'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS },
 }).outputText)(voiceGuard, voiceGuard.exports);
+const motionGuard = { exports: {} };
+new Function('module', 'exports', ts.transpileModule(read('lib/media/motionBlurAvailability.ts'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText)(motionGuard, motionGuard.exports);
 const mod = { exports: {} };
 new Function('require', 'module', 'exports', js)((id) => {
   if (id === 'expo-router') return { router: {
@@ -25,6 +29,7 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === '@/lib/restrictedActions') return { guardRestrictedAction: () => postingAllowed };
   if (id === '@/lib/media/curveAvailability') return curveGuard.exports;
   if (id === '@/lib/media/voiceEffectAvailability') return voiceGuard.exports;
+  if (id === '@/lib/media/motionBlurAvailability') return motionGuard.exports;
   throw Error(`Unexpected import ${id}`);
 }, mod, mod.exports);
 const nav = mod.exports;
@@ -91,6 +96,15 @@ test('an unsupported voice draft remains intact and is not opened', () => {
   assert.throws(() => nav.resumeSharedEditorDraft(filtered), /Voice effects are not available/);
   assert.throws(() => nav.handoffFromSharedDraft({ ...filtered, clips: [{ ...filtered.clips[0], voiceFilter: null }] }), /not available/);
   assert.equal(filtered.clips[0].voiceFilter, 'echo');
+});
+
+test('an unsupported motion blur draft remains intact and is not opened', () => {
+  const draft = { draftId: 'motion', speed: 1, clips: [{ id: 'c', uri: 'file:///c.mp4', type: 'video', sourceDuration: 8, start: 0, end: 8, motionBlur: 0.6 }] };
+  const before = JSON.stringify(draft);
+  calls.length = 0;
+  assert.throws(() => nav.resumeSharedEditorDraft(draft), /Motion Blur edits are not available/);
+  assert.deepEqual(calls, []);
+  assert.equal(JSON.stringify(draft), before);
 });
 
 test('camera photo without a direct flag and audio presets still reach the shared editor', () => {

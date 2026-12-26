@@ -80,6 +80,10 @@ const voiceGuard = { exports: {} };
 new Function('module', 'exports', ts.transpileModule(fs.readFileSync('lib/media/voiceEffectAvailability.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS },
 }).outputText)(voiceGuard, voiceGuard.exports);
+const motionGuard = { exports: {} };
+new Function('module', 'exports', ts.transpileModule(fs.readFileSync('lib/media/motionBlurAvailability.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText)(motionGuard, motionGuard.exports);
 const musicSource = ts.transpileModule(fs.readFileSync('lib/media/photoMusic.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -109,6 +113,7 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
       useCallback: (fn) => fn, setError: (error) => { if (error) calls.errors.push(error); },
       ...curveGuard.exports,
       ...voiceGuard.exports,
+      ...motionGuard.exports,
       setNotice: () => {}, setProgress: () => {}, setCapture: () => {}, setPhotoNode: () => {},
       postedStoryClips: { current: new Set() },
       picked: [clip], useEditorStore: { getState: () => state }, mentionsIn: () => [],

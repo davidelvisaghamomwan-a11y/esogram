@@ -71,6 +71,8 @@ export type EditorClip = {
   voicePitch?: number;
   /** Original-audio filter; editing is gated until preview and export are verified. */
   voiceFilter?: VideoVoiceFilter;
+  /** Source clip motion blur strength, between zero and one. */
+  motionBlur?: number;
   /** Natural size of the source file in pixels, when known. */
   width?: number;
   height?: number;

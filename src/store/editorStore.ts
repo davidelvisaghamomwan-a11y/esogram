@@ -203,6 +203,7 @@ export type EditorState = {
   setActiveClipCurve: (clipId: string, points: readonly SpeedCurvePoint[] | null) => boolean;
   setActiveClipVoicePitch: (clipId: string, pitch: number | null) => boolean;
   setActiveClipVoiceFilter: (clipId: string, filter: VideoVoiceFilter | null) => boolean;
+  setActiveClipMotionBlur: (clipId: string, strength: number | null) => boolean;
   restoreClipSpeedEdit: (snapshot: ClipSpeedEditSnapshot) => boolean;
   setPlayhead: (time: number) => void;
   setPlaying: (playing: boolean) => void;
@@ -521,6 +522,18 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     return true;
   },
 
+  setActiveClipMotionBlur: (clipId, strength) => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip || clip.id !== clipId || clip.type !== 'video' ||
+      (strength !== null && (typeof strength !== 'number' || !Number.isFinite(strength) || strength < 0 || strength > 1))) return false;
+    const nextClip: EditorClip = { ...clip };
+    if (strength === null || strength === 0) delete nextClip.motionBlur;
+    else nextClip.motionBlur = strength;
+    set({ clips: state.clips.map((item, index) => index === state.currentClip ? nextClip : item), isPlaying: false });
+    return true;
+  },
+
   restoreClipSpeedEdit: (snapshot) => {
     const state = get();
     const index = state.clips.findIndex((item) => item.id === snapshot.id);
@@ -714,7 +727,8 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
             effects: clip.uri === uri && clip.type === type ? clip.effects : clip.effects === undefined ? undefined : [],
             speedCurve: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.speedCurve : undefined,
             voicePitch: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voicePitch : undefined,
-            voiceFilter: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voiceFilter : undefined }
+            voiceFilter: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voiceFilter : undefined,
+            motionBlur: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.motionBlur : undefined }
         : clip
     );
     const next: Partial<EditorState> = { clips, isPlaying: false };

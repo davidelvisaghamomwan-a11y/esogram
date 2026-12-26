@@ -35,6 +35,26 @@ const { mixedSlideSpan } = load('lib/media/mixedPost.ts');
 const { storyClip } = load('lib/media/storyCut.ts');
 const asset = (id, initialSpeed = 1) => ({ id, type: 'video', uri: `file:///${id}.mp4`, width: 360, height: 640, duration: 8, initialSpeed });
 
+test('motion blur stays with its clip through split, duplication and replacement', () => {
+  store.getState().initEditor([asset('one'), asset('two')], 'reel');
+  let state = store.getState();
+  const id = state.clips[0].id;
+  assert.equal(state.setActiveClipMotionBlur(id, 0.6), true);
+  state = store.getState();
+  assert.equal(state.clips[0].motionBlur, 0.6);
+  assert.equal(state.clips[1].motionBlur, undefined);
+  assert.equal(state.setActiveClipMotionBlur(id, NaN), false);
+  state.setPlayhead(4);
+  assert.equal(store.getState().splitAtPlayhead(), true);
+  state = store.getState();
+  assert.deepEqual(state.clips.map(item => item.motionBlur), [0.6, 0.6, undefined]);
+  assert.equal(state.duplicateClip(1), true);
+  state = store.getState();
+  assert.equal(state.clips[2].motionBlur, 0.6);
+  state.replaceClip(2, 'file:///replacement.mp4', 'video', 8);
+  assert.equal(store.getState().clips[2].motionBlur, undefined);
+});
+
 test('voice pitch stays with a clip through split, duplication and in-memory draft restore', () => {
   store.getState().initEditor([asset('one'), asset('two')], 'reel');
   let state = store.getState();

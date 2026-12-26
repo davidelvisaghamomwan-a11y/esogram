@@ -58,6 +58,7 @@ function loadGuard(path) {
 }
 const curveGuard = loadGuard('lib/media/curveAvailability.ts');
 const voiceGuard = loadGuard('lib/media/voiceEffectAvailability.ts');
+const motionGuard = loadGuard('lib/media/motionBlurAvailability.ts');
 const mod = { exports: {} };
 new Function('require', 'module', 'exports', js)((id) => {
   if (id === 'expo-router') {
@@ -73,6 +74,7 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === '@/lib/restrictedActions') return { guardRestrictedAction: () => true };
   if (id === '@/lib/media/curveAvailability') return curveGuard;
   if (id === '@/lib/media/voiceEffectAvailability') return voiceGuard;
+  if (id === '@/lib/media/motionBlurAvailability') return motionGuard;
   if (id === './PostFlow') return { goToPostCrop: () => {} };
   throw new Error(`Unexpected import: ${id}`);
 }, mod, mod.exports);

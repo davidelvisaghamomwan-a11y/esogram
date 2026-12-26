@@ -28,6 +28,7 @@ import {
 import { readWebFilmstrip } from './webFilmstrip';
 import { VoiceEffectsSheet } from './VoiceEffectsSheet';
 import { SpeedSheet } from './SpeedSheet';
+import { MotionBlurSheet, type MotionBlurSession } from './MotionBlurSheet';
 import { CurveSpeedSheet, type CurveSpeedSession } from './CurveSpeedSheet';
 
 type Tool = 'edit' | 'sound' | 'voiceover' | 'sfx' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust';
@@ -52,6 +53,8 @@ type Props = {
   renderPreview: (width: number, height: number) => ReactNode;
   /** Omit until the caller can preview, persist and export curves safely. */
   curveSession?: CurveSpeedSession;
+  motionBlurSession?: MotionBlurSession;
+  onOpenMotionBlur?: (clipId: string) => boolean;
 };
 
 const labels = {
@@ -107,7 +110,7 @@ async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string
 }
 
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession }: Props) {
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur }: Props) {
   const { width, height } = useWindowDimensions();
   const keyboardPad = useKeyboardPadding();
   const insets = useSafeAreaInsets();
@@ -513,7 +516,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     {renderMagic?.(frames[clips[currentClip]?.id]?.[0])}
     {captionSheet ? <View style={[styles.captionSheetOverlay, { height: sheetHeight, bottom: keyboardPad }]}>{captionSheet}</View> : null}
     {editNotice && editMode ? <Text accessibilityLiveRegion="polite" style={styles.editNotice}>{editNotice}</Text> : null}
-    {speedClipId && activeClip?.id === speedClipId ? (curveSession?.clipId === speedClipId ? <CurveSpeedSheet clip={activeClip} session={curveSession} value={activeClip.editSpeed ?? 1} baseRate={speed * (activeClip.initialSpeed ?? 1) * (activeClip.editSpeed ?? 1)} onChangeSpeed={(value) => onChangeSpeed(speedClipId, value)} onCustomChange={setCurveCustomOpen} onDone={() => { finishCurveSession(true); setCurveCustomOpen(false); setSpeedClipId(null); onTrimInteraction(false); }} /> : <SpeedSheet value={activeClip.editSpeed ?? 1} onChange={(value) => onChangeSpeed(speedClipId, value)} onDone={() => { setSpeedClipId(null); onTrimInteraction(false); }} />) : captionSheet ? null : editMode ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]} contentContainerStyle={styles.editDock}>
+    {motionBlurSession && activeClip?.id === motionBlurSession.clipId ? <MotionBlurSheet session={motionBlurSession} /> : speedClipId && activeClip?.id === speedClipId ? (curveSession?.clipId === speedClipId ? <CurveSpeedSheet clip={activeClip} session={curveSession} value={activeClip.editSpeed ?? 1} baseRate={speed * (activeClip.initialSpeed ?? 1) * (activeClip.editSpeed ?? 1)} onChangeSpeed={(value) => onChangeSpeed(speedClipId, value)} onCustomChange={setCurveCustomOpen} onDone={() => { finishCurveSession(true); setCurveCustomOpen(false); setSpeedClipId(null); onTrimInteraction(false); }} /> : <SpeedSheet value={activeClip.editSpeed ?? 1} onChange={(value) => onChangeSpeed(speedClipId, value)} onDone={() => { setSpeedClipId(null); onTrimInteraction(false); }} />) : captionSheet ? null : editMode ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]} contentContainerStyle={styles.editDock}>
       <Pressable accessibilityRole="button" accessibilityLabel={editNames[5]} onPress={() => { setEditNotice(''); setEditMode(false); }} style={[styles.editTool, { width: toolWidth }]}>
         <Ionicons name="chevron-down" color={chrome.text} size={24} />
       </Pressable>
@@ -524,7 +527,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         { id: 'voice', icon: 'mic-outline', name: editNames[3] },
         { id: 'motion', icon: 'walk-outline', name: editNames[4] },
       ] as const).map((item) => {
-        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
+        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
         return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ disabled }} disabled={disabled}
           onPress={() => {
             if (splitPending.current) return;
@@ -536,6 +539,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
               if (activeClip?.type !== 'video') return;
               onOpenVoiceEffects();
               setVoiceClipId(activeClip.id);
+              return;
+            }
+            if (item.id === 'motion') {
+              if (activeClip?.type === 'video') onOpenMotionBlur?.(activeClip.id);
               return;
             }
             if (item.id === 'speed') {

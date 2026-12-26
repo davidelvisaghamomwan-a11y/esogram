@@ -68,7 +68,7 @@ test('effect strength survives draft metadata', () => {
   const { buildEditorDraft, draftPublishMetadata } = load('src/screens/TikTokStyleEditor/unifiedDraft.ts');
   const draft = buildEditorDraft({
     clip: { type: 'video', id: 'video', uri: 'file://video', sourceDuration: 15, start: 0, end: 15 },
-    clips: [{ type: 'video', id: 'video', uri: 'file://video', sourceDuration: 15, start: 0, end: 15, effect: { id: 'sparkle', strength: 35, start: 2, end: 8 }, effects: [
+    clips: [{ type: 'video', id: 'video', uri: 'file://video', sourceDuration: 15, start: 0, end: 15, motionBlur: 0.6, effect: { id: 'sparkle', strength: 35, start: 2, end: 8 }, effects: [
       { id: 'sparkle', strength: 35, start: 2, end: 8 }, { id: 'neon', strength: 70, start: 9, end: 12 },
     ] }],
     currentClip: 0, coverTimeMs: 0, texts: [], stickers: [], captions: [], voiceovers: [],
@@ -77,6 +77,7 @@ test('effect strength survives draft metadata', () => {
   const restored = JSON.parse(JSON.stringify(draftPublishMetadata(draft)));
   assert.equal(restored.effects.motionEffectId, 'sparkle');
   assert.equal(restored.effects.motionEffectStrength, 35);
+  assert.equal(restored.timeline.segments[0].motion_blur, 0.6);
   assert.deepEqual(restored.timeline.segments[0].effect, { id: 'sparkle', strength: 35, start_ms: 2000, end_ms: 8000 });
   assert.deepEqual(restored.timeline.segments[0].effects, [
     { id: 'sparkle', strength: 35, start_ms: 2000, end_ms: 8000 },

@@ -18,7 +18,7 @@ const speedCurveExport = loadExports('lib/media/speedCurveExport.ts', (id) => {
   return speedCurve;
 });
 
-test('a Curve-only video cannot bypass the edited video export path', () => {
+test('Curve, voice and motion blur edits cannot bypass the edited video export path', () => {
   const source = fs.readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
   const begin = source.indexOf('      const hasVisualEdits =');
   const end = source.indexOf('\n      let media: CreateMedia =', begin);
@@ -42,6 +42,8 @@ test('a Curve-only video cannot bypass the edited video export path', () => {
   context.exportClips = [{ ...clip, voicePitch: 1.5 }];
   assert.deepEqual(run(context), { hasVisualEdits: true, edited: true });
   context.exportClips = [{ ...clip, voiceFilter: 'echo' }];
+  assert.deepEqual(run(context), { hasVisualEdits: true, edited: true });
+  context.exportClips = [{ ...clip, motionBlur: 0.5 }];
   assert.deepEqual(run(context), { hasVisualEdits: true, edited: true });
   context.exportClips = [clip];
   context.effectiveClipSpeed = () => 2;
@@ -398,6 +400,15 @@ test('motion blur preview and export require native support and valid video stre
   await bridge(true).default.exportTimeline(options);
   await bridge(true).default.exportVideo('file:///video.mp4', options);
   assert.deepEqual(calls, [['preview', player, 0.5], ['timeline', options], ['video', 'file:///video.mp4', options]]);
+});
+
+test('motion blur follows its clip into the export plan', () => {
+  const editor = load();
+  const clips = [{ ...clip('first', 1, 4), id: 'first', motionBlur: 0.6 }, { ...clip('second', 0, 3), id: 'second' }];
+  const options = editor.makeTimelineExportPlan({ ...project, clips }, []).options;
+  assert.equal(options.segments[0].motionBlur, 0.6);
+  assert.equal(options.segments[1].motionBlur, undefined);
+  assert.throws(() => editor.makeTimelineExportPlan({ ...project, clips: [{ ...clips[0], motionBlur: NaN }] }, []), /Invalid motion blur/);
 });
 
 test('video backgrounds are gated on both export paths and only accept local photos', async () => {

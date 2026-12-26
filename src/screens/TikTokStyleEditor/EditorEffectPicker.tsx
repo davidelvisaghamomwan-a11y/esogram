@@ -72,7 +72,7 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
   useEffect(() => {
     if (!active) { setPlaying(false); void player.current?.pauseAsync().catch(() => {}); }
   }, [active]);
-  const availableEffects = clip.type === 'video' && (Platform.OS === 'web' || supportsFourEffect())
+  const availableEffects = clip.type === 'video' && !clip.motionBlur && (Platform.OS === 'web' || supportsFourEffect())
     ? [REEL_EFFECTS[0], FOUR_EFFECT, ...REEL_EFFECTS.slice(1)] : REEL_EFFECTS;
   const visible = tab === 'visual' ? availableEffects : availableEffects.filter((item) => favorites.includes(item.id));
   const span = Math.max(0, clip.end - clip.start);
@@ -253,6 +253,7 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
             <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={21} color={chrome.text} />
           </Pressable> : null}
         </View>
+        {clip.motionBlur ? <Text style={styles.addNote}>Remove motion blur to use the Four effect.</Text> : null}
         {strengthOpen && chosenEffect ? <View style={styles.strengthRow}>
           <Text style={styles.message}>Strength</Text>
           <View style={styles.strengthSlider}><CustomSlider label="Effect strength" value={localStrength}

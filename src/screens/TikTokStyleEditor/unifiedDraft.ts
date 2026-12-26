@@ -194,6 +194,7 @@ export function draftPublishMetadata(draft: EditorDraft): Record<string, unknown
           id: effect.id, strength: effect.strength,
           start_ms: Math.round(effect.start * 1000), end_ms: Math.round(effect.end * 1000),
         })) } : {}),
+        ...(segment.motionBlur !== undefined ? { motion_blur: segment.motionBlur } : {}),
       })),
       active_segment_id: draft.timeline.activeSegmentId,
       auto_cut_plan: draft.timeline.autoCutPlan ?? null,
