@@ -1,3 +1,4 @@
+import { d1AdminRoutes } from './d1-admin.js';
 import { AUTO_MUSIC_SCHEMA, pruneAutoMusic, readAutoMusicDismissal, recommendAutoMusic, saveAutoMusicDismissal } from './auto-music.js';
 import { bindAiFollowAdmin } from './ai-admin-follow.js';
 import { queueAiCommentReply } from './ai-comments.js';
@@ -14241,6 +14242,7 @@ async function requirePlatformAdmin(request, env) {
 }
 
 const ROUTES = [
+  ...d1AdminRoutes({ requireAdmin, json, HttpError }),
   ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, requirePlatformAdmin, adminEmail: ADMIN_EMAIL, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, generateImage: openaiCharacterImage, inBackground }),
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
