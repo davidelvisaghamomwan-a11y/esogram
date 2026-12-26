@@ -22,6 +22,7 @@ import { EsogramLogo } from '@/components/EsogramLogo';
 import {
   ApiError,
   type UserProfile,
+  beginLoginTwoFactor,
   createProfileForSignedInAccount,
   isApiConfigured,
   isEmailVerified,
@@ -107,6 +108,10 @@ export default function App() {
   // Shown when the Worker answers `two_factor_required` after a good password.
   const [twoFactorPrompt, setTwoFactorPrompt] = useState(false);
   const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [twoFactorMethod, setTwoFactorMethod] = useState<'authenticator' | 'sms' | 'whatsapp' | null>(null);
+  const [twoFactorPhone, setTwoFactorPhone] = useState<string | null>(null);
+  const [twoFactorNote, setTwoFactorNote] = useState('');
+  const [twoFactorSending, setTwoFactorSending] = useState(false);
 
   // A device that passed the code before keeps its token across restarts.
   useEffect(() => {
@@ -114,6 +119,36 @@ export default function App() {
       if (token && !getTwoFactorDeviceToken()) setTwoFactorDeviceToken(token);
     });
   }, []);
+
+  // Ask the Worker which second step this account uses. An SMS or WhatsApp
+  // account gets a fresh code at once; the authenticator needs no send.
+  useEffect(() => {
+    if (!twoFactorPrompt) return;
+    let alive = true;
+    setTwoFactorMethod(null);
+    setTwoFactorPhone(null);
+    setTwoFactorNote('');
+    void beginLoginTwoFactor().then((info) => {
+      if (!alive || !info) return;
+      if (info.message) {
+        setError(info.message);
+        return;
+      }
+      setTwoFactorMethod(info.method);
+      setTwoFactorPhone(info.phone);
+      if (info.method !== 'authenticator') {
+        const channel = info.method === 'sms' ? 'SMS' : 'WhatsApp';
+        setTwoFactorNote(
+          info.sent
+            ? `We sent a 6-digit code by ${channel}${info.phone ? ` to ${info.phone}` : ''}. You can also enter one spare code.`
+            : `Enter the 6-digit code sent by ${channel}. You can also enter one spare code.`
+        );
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [twoFactorPrompt]);
 
   // /login?username=alex_travels&reactivate=1 pre-fills the hande from the
   // deactivated page. The password is never pre-filled.
@@ -184,14 +219,24 @@ export default function App() {
             const needsEmailVerification =
               auth.currentUser.providerData.some((provider) => provider.providerId === 'password') &&
               !auth.currentUser.emailVerified;
-            if (!needsEmailVerification) {
-              router.replace('/home');
+            // The Worker confirms email and the second factor, so a local
+            // Firebase session alone is not enough to open Home.
+            let profile: Awaited<ReturnType<typeof fetchSessionUser>> = null;
+            try {
+              profile = await fetchSessionUser();
+            } catch (err) {
+              if (!active) return;
+              if (openDisabledPage(err, auth.currentUser.email ?? 'this account')) return;
+              if (err instanceof ApiError && (err.code === 'two_factor_required' || err.code === 'account_disabled' || err.code === 'session_required')) throw err;
+              profile = null;
+            }
+            if (!active) return;
+            if (needsEmailVerification) {
+              // The Worker confirms the email by code, so its flag is the truth.
+              router.replace(profile?.emailVerified ? '/home' : '/verify-email');
               return;
             }
-            // The Worker confirms the email by code, so its flag is the truth.
-            const profile = await fetchSessionUser().catch(() => null);
-            if (!active) return;
-            router.replace(profile?.emailVerified ? '/home' : '/verify-email');
+            router.replace('/home');
             return;
           }
         }
@@ -497,13 +542,31 @@ export default function App() {
     }
   };
 
+  /** Sends a fresh SMS or WhatsApp code from the login prompt. */
+  const onResendTwoFactor = async () => {
+    if (twoFactorSending || busy) return;
+    setError('');
+    setTwoFactorSending(true);
+    const info = await beginLoginTwoFactor();
+    setTwoFactorSending(false);
+    if (info?.message) {
+      setError(info.message);
+      return;
+    }
+    if (!info || info.method === 'authenticator') return;
+    const channel = info.method === 'sms' ? 'SMS' : 'WhatsApp';
+    setTwoFactorMethod(info.method);
+    setTwoFactorPhone(info.phone);
+    setTwoFactorNote(`We sent a new 6-digit code by ${channel}${info.phone ? ` to ${info.phone}` : ''}. You can also enter one spare code.`);
+  };
+
   /** Second step of a login: the Worker trusts this device only after a code. */
   const onTwoFactorPress = async () => {
     if (busy) return;
     setError('');
     const code = twoFactorCode.trim();
     if (code.length < 6) {
-      setError('Enter the 6-digit code from your authenticator app, or one spare code.');
+      setError('Enter the 6-digit code, or one spare code.');
       return;
     }
     setBusy(true);
@@ -511,6 +574,9 @@ export default function App() {
       await verifyLoginTwoFactor(code);
       setTwoFactorPrompt(false);
       setTwoFactorCode('');
+      setTwoFactorMethod(null);
+      setTwoFactorPhone(null);
+      setTwoFactorNote('');
       const profile = await fetchSessionUser();
       if (!profile) {
         setError('Signed in, but this account has no profile yet.');
@@ -717,7 +783,11 @@ export default function App() {
 
         {twoFactorPrompt ? (
           <View style={styles.linkPanel}>
-            <Text style={styles.linkNotice}>{t.login.twoFactorNotice}</Text>
+            <Text style={styles.linkNotice}>
+              {twoFactorMethod === 'sms' || twoFactorMethod === 'whatsapp'
+                ? (twoFactorNote || `Enter the 6-digit code sent by ${twoFactorMethod === 'sms' ? 'SMS' : 'WhatsApp'}${twoFactorPhone ? ` to ${twoFactorPhone}` : ''}. You can also enter one spare code.`)
+                : t.login.twoFactorNotice}
+            </Text>
             <TextInput
               placeholder={t.login.twoFactorPlaceholder}
               placeholderTextColor={theme.textMuted}
@@ -728,6 +798,14 @@ export default function App() {
               onSubmitEditing={onTwoFactorPress}
               style={styles.linkInput}
             />
+            {twoFactorMethod === 'sms' || twoFactorMethod === 'whatsapp' ? (
+              <TouchableOpacity
+                onPress={() => void onResendTwoFactor()}
+                disabled={busy || twoFactorSending}
+                style={styles.linkTap}>
+                <Text style={styles.linkNotice}>{twoFactorSending ? 'Sending…' : 'Send a new code'}</Text>
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity onPress={onTwoFactorPress} disabled={busy} style={styles.loginButton}>
               {busy ? (
                 <ActivityIndicator color={theme.onAccent} />

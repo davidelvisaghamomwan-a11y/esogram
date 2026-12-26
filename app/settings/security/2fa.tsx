@@ -3,21 +3,26 @@
  *
  * Deep link: esogram://settings/security/2fa
  *
- * The server creates the authenticator key, verifies the code, and issues
- * recovery codes and a trusted-device token. Recovery codes are shown once.
+ * The server creates the authenticator key or sends an SMS/WhatsApp code,
+ * verifies the code, and issues recovery codes and a trusted-device token.
+ * Recovery codes are shown once.
  */
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import { Image, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { qrPngDataUrl } from '@/lib/qrPng';
 import { useSettingsPalette } from '@/lib/settingsTheme';
 import {
   disableTwoFactorRemote,
   enableTwoFactorRemote,
+  fetchTwoFactorState,
   listTwoFactorDevices,
   removeTwoFactorDeviceRemote,
   regenerateBackupCodesRemote,
+  sendTwoFactorCodeRemote,
   startTwoFactorSetup,
+  type TwoFactorCapabilities,
   type TwoFactorDevice,
 } from '@/lib/settingsApi';
 import { setTwoFactorDeviceToken } from '@/lib/api';
@@ -44,9 +49,21 @@ const METHODS: { value: TwoFactorMethod; label: string; body: string; icon: 'pho
     body: 'A code from 1Password, Google Authenticator or Authy.',
     icon: 'apps-outline',
   },
-  { value: 'sms', label: 'Text message (SMS)', body: 'SMS verification is not configured yet.', icon: 'phone-portrait-outline' },
-  { value: 'whatsapp', label: 'WhatsApp', body: 'WhatsApp verification is not configured yet.', icon: 'chatbubble-outline' },
+  { value: 'sms', label: 'Text message (SMS)', body: 'A code sent to the phone number on your account.', icon: 'phone-portrait-outline' },
+  { value: 'whatsapp', label: 'WhatsApp', body: 'A code sent to your WhatsApp number.', icon: 'chatbubble-outline' },
 ];
+
+const UNAVAILABLE_MESSAGE: Record<TwoFactorMethod, string> = {
+  authenticator: '',
+  sms: 'SMS verification is not configured yet.',
+  whatsapp: 'WhatsApp verification is not configured yet.',
+};
+
+const CHANNEL_LABEL: Record<TwoFactorMethod, string> = {
+  authenticator: 'authenticator app',
+  sms: 'SMS',
+  whatsapp: 'WhatsApp',
+};
 
 export default function TwoFactorScreen() {
   const palette = useSettingsPalette();
@@ -71,6 +88,32 @@ export default function TwoFactorScreen() {
   const [disabling, setDisabling] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [remoteDevices, setRemoteDevices] = useState<TwoFactorDevice[]>([]);
+  const [capabilities, setCapabilities] = useState<TwoFactorCapabilities>({ authenticator: true, sms: false, whatsapp: false });
+  const [phoneHint, setPhoneHint] = useState<string | null>(null);
+  const [hasPhone, setHasPhone] = useState(false);
+
+  // The toggle stays on while setup is in progress; it turns Off only when the
+  // user cancels or the Worker confirms the change.
+  const setupPending = !twoFactor && method !== null;
+  const activeMethod = methodSaved ?? (twoFactor ? 'authenticator' : null);
+  const channelName = activeMethod ? CHANNEL_LABEL[activeMethod] : 'authenticator app';
+  const needsSentCode = activeMethod === 'sms' || activeMethod === 'whatsapp';
+
+  const loadServerState = useCallback(async () => {
+    if (!isApiConfigured) return;
+    const state = await fetchTwoFactorState();
+    if (!state) return;
+    useSettingsStore.setState({ twoFactor: state.enabled, twoFactorMethod: state.method });
+    setCapabilities(state.methods);
+    setPhoneHint(state.phone);
+    setHasPhone(state.has_phone);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadServerState();
+    }, [loadServerState])
+  );
 
   useEffect(() => {
     let alive = true;
@@ -93,6 +136,90 @@ export default function TwoFactorScreen() {
     };
   }, [twoFactor, busy]);
 
+  const blockedMessage = (target: TwoFactorMethod): string | null => {
+    if (!capabilities[target]) {
+      return target === 'authenticator'
+        ? 'This method is not available right now.'
+        : UNAVAILABLE_MESSAGE[target];
+    }
+    if (target !== 'authenticator' && !hasPhone) {
+      return 'Add a phone number in Edit profile before using this method.';
+    }
+    return null;
+  };
+
+  const clearSetup = () => {
+    setMethod(null);
+    setSecret('');
+    setOtpauth('');
+    setQrData('');
+    setCode('');
+    setError('');
+  };
+
+  const beginSetup = async (target: TwoFactorMethod) => {
+    if (busy) return;
+    setError('');
+    setDisabling(false);
+    setRegenerating(false);
+    if (!isApiConfigured) {
+      show('Connect to your account to set up two-factor authentication.');
+      return;
+    }
+    const blocked = blockedMessage(target);
+    if (blocked) {
+      show(blocked);
+      return;
+    }
+    clearSetup();
+    setMethod(target);
+    setBusy(true);
+    const result = await startTwoFactorSetup(target);
+    setBusy(false);
+    if (!result.ok) {
+      setMethod(null);
+      show(result.message);
+      return;
+    }
+    if ('sent' in result) {
+      if (result.phone) setPhoneHint(result.phone);
+      show(`${CHANNEL_LABEL[target]} code sent`);
+      return;
+    }
+    setSecret(result.secret);
+    setOtpauth(result.otpauth);
+  };
+
+  const resendSetupCode = async () => {
+    if (busy || !method || method === 'authenticator') return;
+    setBusy(true);
+    const result = await startTwoFactorSetup(method);
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    if ('sent' in result) {
+      if (result.phone) setPhoneHint(result.phone);
+      setError('');
+      show(`${CHANNEL_LABEL[method]} code sent`);
+    }
+  };
+
+  const sendActionCode = async () => {
+    if (busy) return;
+    setBusy(true);
+    const result = await sendTwoFactorCodeRemote();
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    if (result.phone) setPhoneHint(result.phone);
+    setError('');
+    show(`${channelName} code sent`);
+  };
+
   const verify = async () => {
     if (!method) {
       setError('Choose a method first.');
@@ -102,7 +229,11 @@ export default function TwoFactorScreen() {
       setError('Enter the 6-digit code.');
       return;
     }
-    if (!isApiConfigured || !secret) {
+    if (!isApiConfigured) {
+      setError('Connect to your account and start setup again.');
+      return;
+    }
+    if (method === 'authenticator' && !secret) {
       setError('Connect to your account and start setup again.');
       return;
     }
@@ -121,8 +252,7 @@ export default function TwoFactorScreen() {
     setBackupCodes(result.backupCodes);
     updateSetting('twoFactor', true);
     updateSetting('twoFactorMethod', method);
-    setCode('');
-    setError('');
+    clearSetup();
     setCodesOpen(true);
     show('Two-factor authentication is on');
   };
@@ -134,7 +264,7 @@ export default function TwoFactorScreen() {
       return;
     }
     const typed = code.trim();
-    if (isApiConfigured && !/^\d{6}$/.test(typed)) {
+    if (!/^\d{6}$/.test(typed)) {
       setDisabling(true);
       setError('Enter a current 6-digit code to turn two-factor off.');
       return;
@@ -146,23 +276,21 @@ export default function TwoFactorScreen() {
       destructive: true,
     });
     if (!ok) return;
-    if (isApiConfigured) {
-      setBusy(true);
-      const result = await disableTwoFactorRemote(typed);
-      setBusy(false);
-      if (!result.ok) {
-        setDisabling(true);
-        setError(result.message);
-        return;
-      }
+    setBusy(true);
+    const result = await disableTwoFactorRemote(typed);
+    setBusy(false);
+    if (!result.ok) {
+      setDisabling(true);
+      setError(result.message);
+      return;
     }
     updateSetting('twoFactor', false);
     updateSetting('twoFactorMethod', null);
     setBackupCodes([]);
-    setMethod(null);
+    setRemoteDevices([]);
+    clearSetup();
     setDisabling(false);
-    setCode('');
-    setError('');
+    setRegenerating(false);
     await deleteSecureToken('twoFactorSecret');
     await deleteSecureToken('twoFactorDevice');
     setTwoFactorDeviceToken(null);
@@ -170,8 +298,8 @@ export default function TwoFactorScreen() {
   };
 
   const regenerate = async () => {
-    if (!isApiConfigured || !/^\d{6}$/.test(code)) {
-      setError('Enter a current 6-digit code and try again.');
+    if (!/^\d{6}$/.test(code)) {
+      setError(needsSentCode ? 'Send a code and enter it here first.' : 'Enter a current 6-digit code and try again.');
       return;
     }
     setBusy(true);
@@ -225,6 +353,13 @@ export default function TwoFactorScreen() {
     show('Trusted device removed');
   };
 
+  const methodBody = (item: (typeof METHODS)[number]): string => {
+    if (item.value === 'authenticator') return item.body;
+    if (!capabilities[item.value]) return UNAVAILABLE_MESSAGE[item.value];
+    if (!hasPhone) return 'Add a phone number in Edit profile first.';
+    return phoneHint ? `A code goes to ${phoneHint}.` : item.body;
+  };
+
   const deviceRows = isApiConfigured
     ? remoteDevices.map((device) => ({ id: device.id, name: device.name, addedAt: device.created_at }))
     : trustedDevices;
@@ -235,35 +370,22 @@ export default function TwoFactorScreen() {
         footer={
           twoFactor
             ? `On · ${METHODS.find((item) => item.value === methodSaved)?.label ?? 'Authenticator app'}`
-            : 'A second step at login, so a stolen password is not enough.'
+            : setupPending
+              ? 'Finish setup to turn two-factor authentication on.'
+              : 'A second step at login, so a stolen password is not enough.'
         }>
         <SettingsToggleRow
           title="Two-factor authentication"
-          subtitle={twoFactor ? 'On for this account' : 'Off'}
+          subtitle={twoFactor ? 'On for this account' : setupPending ? 'Setting up' : 'Off'}
           icon="shield-checkmark-outline"
-          value={twoFactor}
+          value={twoFactor || setupPending}
           onChange={(value) => {
             if (value) {
-              setMethod('authenticator');
-              setCode('');
-              setError('');
-              setSecret('');
-              setOtpauth('');
-              if (!isApiConfigured) {
-                show('Connect to your account to set up two-factor authentication.');
-                return;
-              }
-              setBusy(true);
-              void startTwoFactorSetup('authenticator').then((setup) => {
-                setBusy(false);
-                if (setup?.secret && setup.otpauth) {
-                  setSecret(setup.secret);
-                  setOtpauth(setup.otpauth);
-                } else {
-                  setMethod(null);
-                  show('Could not start setup. Check your connection and try again.');
-                }
-              });
+              void beginSetup('authenticator');
+              return;
+            }
+            if (!twoFactor) {
+              clearSetup();
               return;
             }
             void turnOff();
@@ -273,7 +395,16 @@ export default function TwoFactorScreen() {
 
       {twoFactor && disabling ? (
         <View style={styles.codeBlock}>
-          <Text style={[styles.label, { color: palette.secondary }]}>Current code</Text>
+          <Text style={[styles.label, { color: palette.secondary }]}>
+            {needsSentCode ? `Code sent by ${channelName}` : 'Current code'}
+          </Text>
+          {needsSentCode ? (
+            <SettingsInlineButton
+              label={busy ? 'Sending…' : `Send code by ${channelName}`}
+              onPress={() => void sendActionCode()}
+              accessibilityLabel={`Send code by ${channelName}`}
+            />
+          ) : null}
           <TextInput
             value={code}
             onChangeText={(value) => {
@@ -307,43 +438,20 @@ export default function TwoFactorScreen() {
       {!twoFactor ? (
         <>
           <SectionHeader title="Choose a method" />
-          <SettingsGroup footer="You can add a second method later. The authenticator app works without a phone signal.">
+          <SettingsGroup footer="Turn two-factor off to change the method later. The authenticator app works without a phone signal.">
             {METHODS.map((item) => (
               <SettingsRow
                 key={item.value}
                 title={item.label}
-                subtitle={item.body}
+                subtitle={methodBody(item)}
                 icon={item.icon}
                 showChevron={false}
-                onPress={() => {
-                  if (busy) return;
-                  setMethod(null);
-                  setSecret('');
-                  setOtpauth('');
-                  setCode('');
-                  setError('');
-                  if (!isApiConfigured) {
-                    show('Connect to your account to set up two-factor authentication.');
-                    return;
-                  }
-                  if (item.value !== 'authenticator') {
-                    show('This method is not enabled yet. Please use an authenticator app.');
-                    return;
-                  }
-                  // The server makes the secret; the screen must not invent one.
-                  setBusy(true);
-                  void startTwoFactorSetup(item.value).then((setup) => {
-                    setBusy(false);
-                    if (setup?.secret && setup.otpauth) {
-                      setSecret(setup.secret);
-                      setOtpauth(setup.otpauth);
-                      setMethod(item.value);
-                    } else show('Could not start setup. Check your connection.');
-                  });
-                }}
+                onPress={() => void beginSetup(item.value)}
                 right={
-                  item.value !== 'authenticator' ? (
+                  !capabilities[item.value] ? (
                     <Text style={{ color: palette.secondary, fontSize: 12 }}>Not available</Text>
+                  ) : item.value !== 'authenticator' && !hasPhone ? (
+                    <Text style={{ color: palette.secondary, fontSize: 12 }}>No phone</Text>
                   ) : method === item.value ? (
                     <Text style={{ color: palette.accent, fontSize: 14, fontWeight: '700' }}>Chosen</Text>
                   ) : null
@@ -355,7 +463,7 @@ export default function TwoFactorScreen() {
           {method === 'authenticator' ? (
             <SettingsGroup footer="Scan this QR code with Google Authenticator, 1Password or Authy. If scanning is unavailable, enter the setup key manually.">
               <View style={styles.qrWrap}>
-                {qrData ? <Image source={{ uri: qrData }} style={styles.qrImage} accessibilityLabel="Authenticator setup QR code" /> : <Text style={[styles.secretLabel, { color: palette.secondary }]}>Preparing secure QR code…</Text>}
+                {qrData ? <Image source={{ uri: qrData }} style={styles.qrImage} accessibilityLabel="Authenticator setup QR code" /> : <Text style={[styles.secretLabel, { color: palette.secondary }]}>{secret ? 'Preparing secure QR code…' : 'Starting secure setup…'}</Text>}
                 <Text style={[styles.secretLabel, { color: palette.secondary }]}>Manual setup key</Text>
                 <Text style={[styles.secret, { color: palette.text }]}>{secret}</Text>
                 <SettingsInlineButton
@@ -366,13 +474,20 @@ export default function TwoFactorScreen() {
               </View>
             </SettingsGroup>
           ) : method ? (
-            <SettingsGroup>
+            <SettingsGroup footer={`Enter the 6-digit code sent by ${CHANNEL_LABEL[method]}${phoneHint ? ` to ${phoneHint}` : ''}.`}>
               <SettingsRow
-                title={method === 'sms' ? 'Code sent by SMS' : 'Code sent by WhatsApp'}
-                subtitle="A code goes to the phone number on the account."
+                title={method === 'sms' ? 'SMS code sent' : 'WhatsApp code sent'}
+                subtitle={`Sent to ${phoneHint ?? 'the phone number on your account'}`}
                 icon="paper-plane-outline"
                 showChevron={false}
               />
+              <View style={styles.resendRow}>
+                <SettingsInlineButton
+                  label={busy ? 'Sending…' : 'Send a new code'}
+                  onPress={() => void resendSetupCode()}
+                  accessibilityLabel="Send a new code"
+                />
+              </View>
             </SettingsGroup>
           ) : null}
 
@@ -411,21 +526,24 @@ export default function TwoFactorScreen() {
       ) : (
         <>
           <SectionHeader title="Methods" />
-          <SettingsGroup>
+          <SettingsGroup footer="Turn two-factor off to change the method.">
             {METHODS.map((item) => {
-              const active = methodSaved === item.value;
+              const active = activeMethod === item.value;
+              const available = capabilities[item.value];
               return (
                 <SettingsRow
                   key={item.value}
                   title={item.label}
-                  subtitle={active ? 'Active' : 'Add as a second method'}
+                  subtitle={active ? 'Active' : available ? 'Turn two-factor off to switch to this method.' : UNAVAILABLE_MESSAGE[item.value]}
                   icon={item.icon}
                   showChevron={false}
                   right={
                     active ? (
                       <Text style={{ color: palette.accent, fontSize: 13, fontWeight: '700' }}>On</Text>
+                    ) : available ? (
+                      <Text style={{ color: palette.secondary, fontSize: 13 }}>Off</Text>
                     ) : (
-                      <Text style={{ color: palette.secondary }}>Unavailable</Text>
+                      <Text style={{ color: palette.secondary, fontSize: 12 }}>Not available</Text>
                     )
                   }
                 />
@@ -454,7 +572,16 @@ export default function TwoFactorScreen() {
 
           {regenerating ? (
             <View style={styles.codeBlock}>
-              <Text style={[styles.label, { color: palette.secondary }]}>Current authenticator code</Text>
+              <Text style={[styles.label, { color: palette.secondary }]}>
+                {needsSentCode ? `Code sent by ${channelName}` : 'Current authenticator code'}
+              </Text>
+              {needsSentCode ? (
+                <SettingsInlineButton
+                  label={busy ? 'Sending…' : `Send code by ${channelName}`}
+                  onPress={() => void sendActionCode()}
+                  accessibilityLabel={`Send code by ${channelName}`}
+                />
+              ) : null}
               <TextInput
                 value={code}
                 onChangeText={(value) => { setCode(value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
@@ -529,6 +656,7 @@ const styles = StyleSheet.create({
   qrImage: { width: 240, height: 240, backgroundColor: '#FFFFFF' },
   secretLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 6 },
   secret: { fontSize: 18, fontWeight: '700', letterSpacing: 2 },
+  resendRow: { paddingHorizontal: 16, paddingBottom: 12 },
   codeBlock: { paddingHorizontal: 16, paddingTop: 18, gap: 8 },
   label: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4 },
   codeInput: {

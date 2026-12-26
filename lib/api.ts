@@ -62,6 +62,19 @@ export function getTwoFactorDeviceToken(): string | null {
   return twoFactorDeviceToken;
 }
 
+let twoFactorTokenHydrated: Promise<void> | null = null;
+
+/** Reads the saved device token once so the first call after a restart carries it. */
+async function ensureTwoFactorTokenLoaded(): Promise<void> {
+  if (twoFactorDeviceToken) return;
+  twoFactorTokenHydrated ??= getSecureToken('twoFactorDevice')
+    .then((token) => {
+      if (token && !twoFactorDeviceToken) twoFactorDeviceToken = token;
+    })
+    .catch(() => {});
+  await twoFactorTokenHydrated;
+}
+
 /** What a username check answers: may I use it, and what else is free. */
 export type UsernameCheck = {
   available: boolean;
@@ -157,6 +170,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
   try {
     const token = await abortable(loadSession(forceTokenRefresh), controller.signal);
     if (requireAuth && !token) throw new ApiError('Sign in to continue.', 401, 'session_required');
+    if (token) await ensureTwoFactorTokenLoaded();
     setMediaAuthToken(token);
     let serverSession: string | null = null;
     if (token && path !== '/api/auth/sessions') {
@@ -442,6 +456,37 @@ export async function signInWithFacebookAccessToken(
       );
     }
     throw firebaseError(err);
+  }
+}
+
+export type LoginTwoFactorInfo = {
+  method: 'authenticator' | 'sms' | 'whatsapp';
+  sent: boolean;
+  phone: string | null;
+  message?: string;
+};
+
+/**
+ * After a sign-in that needs a second step, learns the method and asks the
+ * Worker to send an SMS or WhatsApp code when that is the active method.
+ */
+export async function beginLoginTwoFactor(): Promise<LoginTwoFactorInfo | null> {
+  try {
+    const data = await apiRequest<{ method?: string; sent?: boolean; phone?: string | null }>(
+      '/api/auth/two-factor',
+      { method: 'POST', body: JSON.stringify({ action: 'begin' }) },
+      20000,
+      true
+    );
+    const method = data?.method === 'sms' || data?.method === 'whatsapp' ? data.method : 'authenticator';
+    return { method, sent: Boolean(data?.sent), phone: data?.phone ?? null };
+  } catch (error) {
+    return {
+      method: 'authenticator',
+      sent: false,
+      phone: null,
+      message: error instanceof ApiError ? error.message : 'Could not send a code. Try again.',
+    };
   }
 }
 

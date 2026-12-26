@@ -118,21 +118,88 @@ export function saveTwoFactor(method: string, code: string): Promise<RemoteResul
   });
 }
 
-export type TwoFactorSetup = { secret: string; otpauth: string };
+export type TwoFactorMethodValue = 'authenticator' | 'sms' | 'whatsapp';
+
+export type TwoFactorCapabilities = {
+  authenticator: boolean;
+  sms: boolean;
+  whatsapp: boolean;
+};
+
+export type TwoFactorState = {
+  enabled: boolean;
+  method: TwoFactorMethodValue | null;
+  methods: TwoFactorCapabilities;
+  phone: string | null;
+  has_phone: boolean;
+  phone_verified: boolean;
+};
+
+export type TwoFactorSetupResult =
+  | { ok: true; secret: string; otpauth: string }
+  | { ok: true; sent: true; method: TwoFactorMethodValue; phone: string | null }
+  | { ok: false; message: string };
 
 export type TwoFactorEnableResult =
   | { ok: true; backupCodes: string[]; deviceToken: string | null }
   | { ok: false; message: string };
 
-/** POST /api/settings/two-factor/setup — the server makes the secret. */
-export async function startTwoFactorSetup(method: string): Promise<TwoFactorSetup | null> {
+/** GET /api/settings/two-factor — server state and the methods this deployment can send. */
+export async function fetchTwoFactorState(): Promise<TwoFactorState | null> {
   try {
-    return await apiRequest<TwoFactorSetup>('/api/settings/two-factor/setup', {
+    const data = await apiRequest<Partial<TwoFactorState>>('/api/settings/two-factor');
+    const methods = data.methods ?? { authenticator: true, sms: false, whatsapp: false };
+    return {
+      enabled: Boolean(data.enabled),
+      method: data.method ?? null,
+      methods: {
+        authenticator: methods.authenticator !== false,
+        sms: Boolean(methods.sms),
+        whatsapp: Boolean(methods.whatsapp),
+      },
+      phone: data.phone ?? null,
+      has_phone: Boolean(data.has_phone),
+      phone_verified: Boolean(data.phone_verified),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** POST /api/settings/two-factor/setup — the server makes the secret or sends the code. */
+export async function startTwoFactorSetup(method: TwoFactorMethodValue): Promise<TwoFactorSetupResult> {
+  try {
+    const data = await apiRequest<{
+      secret?: string;
+      otpauth?: string;
+      sent?: boolean;
+      phone?: string | null;
+    }>('/api/settings/two-factor/setup', {
       method: 'POST',
       body: JSON.stringify({ method }),
     });
-  } catch {
-    return null;
+    if (data.sent) return { ok: true, sent: true, method, phone: data.phone ?? null };
+    if (data.secret && data.otpauth) return { ok: true, secret: data.secret, otpauth: data.otpauth };
+    return { ok: false, message: 'Could not start setup. Check your connection and try again.' };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof ApiError ? error.message : 'No connection. Try again.',
+    };
+  }
+}
+
+/** POST /api/settings/two-factor/send — a fresh code for turning 2FA off or making codes. */
+export async function sendTwoFactorCodeRemote(): Promise<RemoteResult & { phone?: string | null }> {
+  try {
+    const data = await apiRequest<{ phone?: string | null }>('/api/settings/two-factor/send', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    return { ok: true, phone: data.phone ?? null };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, offline: false, message: error.message };
+    return { ok: false, offline: true, message: 'No connection. Try again.' };
   }
 }
 

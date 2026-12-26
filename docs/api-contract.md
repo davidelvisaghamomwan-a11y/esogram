@@ -818,18 +818,26 @@ Keys are free-form except for the routes below, which have their own logic.
 | GET | `/api/settings` | `{ ...savedKeys, is_private, twoFactor, twoFactorMethod }` |
 | PATCH | `/api/settings/:key` | body `{ value }`; stored as JSON in `user_settings`. `theme` accepts `light` or `dark` only. |
 | PATCH | `/api/settings/account` | body `{ field, value }`; `phone` or `birthday` only |
-| POST | `/api/settings/two-factor/setup` | body `{ method }`; `authenticator` only. Returns `{ secret, otpauth }`. Replaces any set-up that is not yet on. |
-| POST | `/api/settings/two-factor` | body `{ method, code, device_name }`; checks the 6-digit code, turns 2FA on, returns `{ backup_codes, device_token }` once |
-| DELETE | `/api/settings/two-factor` | body `{ code }`; needs a current code or a spare code |
+| GET | `/api/settings/two-factor` | `{ enabled, method, methods: { authenticator, sms, whatsapp }, phone, has_phone, phone_verified }`; capabilities come from the real Worker secrets |
+| POST | `/api/settings/two-factor/setup` | body `{ method }`; `authenticator` returns `{ secret, otpauth }`; `sms` or `whatsapp` sends a code to the account phone and returns `{ sent, method, phone }` (masked). Replaces any set-up that is not yet on. |
+| POST | `/api/settings/two-factor/send` | sends a fresh SMS or WhatsApp code for the active method (turn off, new backup codes) |
+| POST | `/api/settings/two-factor` | body `{ method, code, device_name }`; checks the 6-digit code, turns 2FA on, returns `{ backup_codes, device_token }` once. A new factor clears old trusted devices. |
+| DELETE | `/api/settings/two-factor` | body `{ code }`; needs a current code or a spare code. Also clears trusted devices. |
 | POST | `/api/settings/two-factor/backup-codes` | body `{ code }`; new spare codes replace the old hashes |
 | GET | `/api/settings/two-factor/devices` | `{ devices: [{ id, name, created_at }] }` |
 | DELETE | `/api/settings/two-factor/devices/:id` | forgets one trusted device |
-| POST | `/api/auth/two-factor` | body `{ code, device_name }`; after a Firebase sign-in, returns `{ token }` for the `x-2fa-device` header |
+| POST | `/api/auth/two-factor` | body `{ action: 'begin' }` returns `{ method, sent, phone }` and sends an SMS/WhatsApp code when that is the active method; body `{ code, device_name }` proves the code and returns `{ token }` for the `x-2fa-device` header |
 
 **Enforcement.** When `user_two_factor.enabled = 1`, every signed-in `/api/` call needs a
 known device: the client sends `x-2fa-device: <token>`. Without it the Worker answers
 `403 two_factor_required`. Only `/api/auth/two-factor`, `/api/health` and the account
 recovery routes stay open, so a user can always complete the step or appeal.
+
+SMS uses `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` (or `TWILIO_API_KEY` and
+`TWILIO_API_SECRET`), and `TWILIO_FROM` or `TWILIO_MESSAGING_SERVICE_SID`.
+WhatsApp uses the same Twilio account with `TWILIO_WHATSAPP_FROM` (an E.164
+number or its `whatsapp:` form). A missing sender keeps that method unavailable
+and answers `503 sms_unconfigured` or `503 whatsapp_unconfigured`.
 
 ### Contact verification (SMS and email)
 
