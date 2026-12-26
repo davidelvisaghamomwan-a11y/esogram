@@ -108,6 +108,7 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
   let captured = 0, closed = false, played = false, error = null, lastSeek = null;
   const context = {
     useCallback: fn => fn, Platform: { OS: 'android' }, music: { id: 'song', trackDuration: 30 },
+    beatMusicRef: { current: { id: 'song', trackDuration: 30 } },
     beatTimedEdits: { current: { captions: [], soundCues: [], videoOverlays: [], voiceUri: null, voiceStart: 0, voiceDurationSec: 0 } },
     clipOutputDuration: (clip, speed) => (clip.end - clip.start) / speed, TIMELINE_SOUND_EFFECTS: { pop: { durationMs: 160 } },
     musicWindowRef: { current: { startMs: 2000, durationMs: 15000 } },
@@ -195,6 +196,27 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
   assert.deepEqual(state.clips, [{ ...clips[0], end: 7.5 }]);
   assert.equal(context.beatPostPreview.current, false);
   assert.equal(clips[0].end, 8);
+
+  state.clips = clips;
+  state.currentClip = 0;
+  state.createType = 'reel';
+  let finishAnalysis;
+  context.analyzeAutoCutSong = () => new Promise(resolve => { finishAnalysis = resolve; });
+  const pending = callbacks.previewBeatSync();
+  context.beatMusicRef.current = { id: 'different-song', trackDuration: 30 };
+  finishAnalysis({ clips: edited });
+  await pending;
+  assert.match(error, /sound changed/i);
+  assert.equal(context.beatCandidate, null);
+  assert.equal(state.clips, clips);
+  context.beatMusicRef.current = context.music;
+  const pendingTrim = callbacks.previewBeatSync();
+  context.musicWindowRef.current.durationMs = 12000;
+  finishAnalysis({ clips: edited });
+  await pendingTrim;
+  assert.match(error, /sound changed/i);
+  assert.equal(context.beatCandidate, null);
+  assert.equal(state.clips, clips);
 });
 
 test('before-Apply beat preview handles seeking, buffering and cancellation', async () => {

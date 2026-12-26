@@ -924,7 +924,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const [autoCutPreset, setAutoCutPreset] = useState<AutoCutPresetId>('original');
   const [autoCutPreviewPlan, setAutoCutPreviewPlan] = useState<AutoCutPlan | null>(null);
   const [autoCutAnalyzing, setAutoCutAnalyzing] = useState(false);
-  const [beatCandidate, setBeatCandidate] = useState<{ source: EditorClip[]; clips: EditorClip[]; speed: number; plan: AutoCutPlan | null; musicKey: string; startMs: number } | null>(null);
+  const [beatCandidate, setBeatCandidate] = useState<{ source: EditorClip[]; clips: EditorClip[]; speed: number; plan: AutoCutPlan | null; musicKey: string; startMs: number; windowDurationMs: number } | null>(null);
   const [beatPreviewActive, setBeatPreviewActive] = useState(false);
   const [beatPreviewKey, setBeatPreviewKey] = useState(0);
   // Post slides normally loop independently. After beat sync, play one pass
@@ -1145,6 +1145,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         }
       : null
   );
+  const beatMusicRef = useRef(music);
+  beatMusicRef.current = music;
   const [trimWaveform, setTrimWaveform] = useState<number[]>([]);
   const [trimWaveformLoading, setTrimWaveformLoading] = useState(false);
   useEffect(() => {
@@ -2220,6 +2222,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       setError('Choose a video timeline for beat sync.'); return;
     }
     const startMs = musicWindowRef.current.startMs;
+    const windowDurationMs = musicWindowRef.current.durationMs;
+    const musicKey = JSON.stringify(music);
     const availableMs = music.trackDuration != null ? Math.max(0, music.trackDuration * 1000 - startMs) : 15000;
     const durationMs = Math.floor(Math.min(15000, musicWindowRef.current.durationMs, availableMs, timelineDuration(state.clips, state.speed) * 1000));
     if (durationMs < 2000) { setError('Choose a sound segment at least two seconds long.'); return; }
@@ -2236,10 +2240,14 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       if (current.clips !== state.clips || current.speed !== state.speed || current.autoCutPlan !== state.autoCutPlan) {
         setError('The timeline changed. Select beat sync again.'); return;
       }
+      if (JSON.stringify(beatMusicRef.current) !== musicKey || musicWindowRef.current.startMs !== startMs ||
+          musicWindowRef.current.durationMs !== windowDurationMs) {
+        setError('The sound changed. Select beat sync again.'); return;
+      }
       if (beatSyncAffectsTimedEdits(current, state.clips, result.clips)) {
         setError('Beat sync would shift timed edits. Apply it before adding text, captions, overlays or voiceover.'); return;
       }
-      setBeatCandidate({ source: state.clips, clips: result.clips, speed: state.speed, plan: state.autoCutPlan, musicKey: JSON.stringify(music), startMs });
+      setBeatCandidate({ source: state.clips, clips: result.clips, speed: state.speed, plan: state.autoCutPlan, musicKey, startMs, windowDurationMs });
       setAutoCutPreset('beat_15s');
       setPlaying(false);
       void videoRef.current?.pauseAsync().catch(() => {});
@@ -2260,6 +2268,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     const candidate = beatCandidate;
     const state = useEditorStore.getState();
     if (!candidate || !music || JSON.stringify(music) !== candidate.musicKey || musicWindowRef.current.startMs !== candidate.startMs ||
+        musicWindowRef.current.durationMs !== candidate.windowDurationMs ||
         state.clips !== candidate.source || state.speed !== candidate.speed || state.autoCutPlan !== candidate.plan || !appActiveRef.current) {
       setError('The sound or timeline changed. Select beat sync again.'); return;
     }
@@ -5967,7 +5976,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                 onResponderTerminate={onDrawEnd}
               />
             ) : null}
-            {appActive && autoCutOpen && beatPreviewActive && beatCandidate && beatCandidate.source === originalClips && music && editorMusicStreamUrl(music) ? (
+            {appActive && autoCutOpen && beatPreviewActive && beatCandidate && beatCandidate.source === originalClips && music &&
+              JSON.stringify(music) === beatCandidate.musicKey && musicWindowRef.current.startMs === beatCandidate.startMs &&
+              musicWindowRef.current.durationMs === beatCandidate.windowDurationMs && editorMusicStreamUrl(music) ? (
               <BeatCutPreview key={beatPreviewKey} clips={beatCandidate.clips} speed={beatCandidate.speed}
                 song={editorMusicStreamUrl(music)!} songStartMs={beatCandidate.startMs}
                 musicVolume={effectiveMusicVolume} videoVolume={originalLevel}
