@@ -45,6 +45,8 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
   const [selected, setSelected] = useState<WebVoiceEffect>('original');
   const [error, setError] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const pendingPlayback = useRef(false);
   const [position, setPosition] = useState(clip.start);
   const [nativeControl, setNativeControl] = useState({ seekMs: Math.round(clip.start * 1000), seekToken: 0, revision: 0, playing: false });
   const nativeControlRef = useRef(nativeControl);
@@ -52,7 +54,7 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
   const NativePreview = /^(file|content):\/\//.test(clip.uri) ? getVoiceFilterPreviewView() : null;
   const canProcess = canProcessAudio(clip.uri) || NativePreview !== null;
   const request = useRef(0);
-  const previewPlaying = NativePreview ? nativeControl.playing : playing;
+  const previewPlaying = NativePreview ? nativeControl.playing : playing || starting;
   const auditionPosition = (time: number) =>
     Number.isFinite(time) && time >= clip.start && time < clip.end ? time : clip.start;
 
@@ -64,6 +66,7 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
 
   useEffect(() => () => {
     request.current++;
+    pendingPlayback.current = false;
     const current = graph.current;
     graph.current = null;
     current?.disconnect?.();
@@ -81,6 +84,8 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
         updateNativeControl({ seekMs: Math.round(target * 1000), seekToken: nativeControlRef.current.seekToken + 1, playing: true });
         return;
       }
+      pendingPlayback.current = true;
+      setStarting(true);
       const player = webVideo.current;
       if (!player) {
         await nativeVideo.current?.setStatusAsync({ positionMillis: Math.round(auditionPosition(position) * 1000), shouldPlay: true });
@@ -103,6 +108,8 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
       await player.play();
     } catch {
       if (request.current === attempt) setError(true);
+    } finally {
+      if (request.current === attempt) { pendingPlayback.current = false; setStarting(false); }
     }
   };
 
@@ -116,9 +123,18 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
         return;
       }
       const player = webVideo.current;
+      if (pendingPlayback.current) {
+        pendingPlayback.current = false;
+        setStarting(false);
+        if (player) player.pause();
+        else await nativeVideo.current?.pauseAsync();
+        return;
+      }
       if (player) {
         if (playing) player.pause();
         else {
+          pendingPlayback.current = true;
+          setStarting(true);
           if (graph.current) await graph.current.context.resume();
           if (request.current !== attempt) return;
           if (player.currentTime >= clip.end) player.currentTime = clip.start;
@@ -126,15 +142,21 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
         }
       } else if (nativeVideo.current) {
         if (playing) await nativeVideo.current.pauseAsync();
-        else await nativeVideo.current.setStatusAsync({
-          ...(position >= clip.end ? { positionMillis: Math.round(clip.start * 1000) } : {}), shouldPlay: true,
-        });
+        else {
+          pendingPlayback.current = true;
+          setStarting(true);
+          await nativeVideo.current.setStatusAsync({
+            ...(position >= clip.end ? { positionMillis: Math.round(clip.start * 1000) } : {}), shouldPlay: true,
+          });
+        }
       }
     } catch { if (request.current === attempt) setError(true); }
+    finally { if (request.current === attempt) { pendingPlayback.current = false; setStarting(false); } }
   };
 
   const seek = async (seconds: number) => {
     const attempt = ++request.current;
+    if (pendingPlayback.current) { pendingPlayback.current = false; setStarting(false); }
     const target = Math.max(clip.start, Math.min(clip.end, seconds));
     setPosition(target);
     try {

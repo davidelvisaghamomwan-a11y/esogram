@@ -122,6 +122,32 @@ test('pause wins over a pending effect preview', async () => {
   assert.equal(f.player.paused, true);
 });
 
+test('a second tap cancels Play while the audio context is starting', async () => {
+  const f = fixture('web'); let tree = f.render();
+  f.button(tree, 'Echo').props.onPress(); await flush(); tree = f.render();
+  f.button(tree, 'Pause preview').props.onPress(); await flush(); tree = f.render();
+  let resume;
+  f.contexts[0].resume = () => new Promise((resolve) => { resume = resolve; });
+  f.button(tree, 'Play preview').props.onPress(); tree = f.render();
+  f.button(tree, 'Pause preview').props.onPress(); await flush();
+  resume(); await flush(); tree = f.render();
+  assert.equal(f.player.paused, true);
+  assert.ok(f.button(tree, 'Play preview'));
+});
+
+test('a pending effect selection can be stopped before playback starts', async () => {
+  const f = fixture('web'); let tree = f.render();
+  f.button(tree, 'Echo').props.onPress(); await flush(); tree = f.render();
+  f.button(tree, 'Pause preview').props.onPress(); await flush(); tree = f.render();
+  let resume;
+  f.contexts[0].resume = () => new Promise((resolve) => { resume = resolve; });
+  f.button(tree, 'Vibrato').props.onPress(); tree = f.render();
+  f.button(tree, 'Pause preview').props.onPress(); await flush();
+  resume(); await flush(); tree = f.render();
+  assert.equal(f.player.paused, true);
+  assert.ok(f.button(tree, 'Play preview'));
+});
+
 test('seeking cancels a pending audition and later play resumes the audio context', async () => {
   const f = fixture('web'); let tree = f.render();
   f.button(tree, 'Echo').props.onPress(); await flush(); tree = f.render();
