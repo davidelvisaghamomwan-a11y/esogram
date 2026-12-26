@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { analyzeAutoCutSong, arrangeAutoCutVideos, autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlan, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, detectAutoCutBeats } from '../lib/media/autoCut.ts';
+import { analyzeAutoCutSong, arrangeAutoCutVideos, photoBeatPreviewBoundaries, autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlan, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, detectAutoCutBeats } from '../lib/media/autoCut.ts';
 import { resolvePlaybackSpeed } from '../lib/media/playbackSpeed.ts';
 
 test('beat detection estimates timing from audio energy and rejects unusable input', () => {
@@ -572,4 +572,99 @@ test('punch zoom preview follows cut boundaries at the template playback speed',
   assert.equal(autoCutPunchStrength(plan, 4000, 4920), 0.5);
   assert.equal(autoCutPunchStrength(plan, 4000, 4800), 0);
   assert.equal(autoCutPunchStrength(null, 4000, 5000), 0);
+});
+
+
+test('photo beat preview follows detected beats without changing carousel photos', async () => {
+  const photos = [
+    { id: 'a', uri: 'file:///a.jpg', type: 'photo' },
+    { id: 'b', uri: 'file:///b.jpg', type: 'photo' },
+    { id: 'c', uri: 'file:///c.jpg', type: 'photo' },
+  ];
+  const original = structuredClone(photos);
+  const selected = photoBeatPreviewBoundaries([500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000], 3, 6000);
+  assert.deepEqual(selected, [2000, 4000]);
+  assert.throws(() => photoBeatPreviewBoundaries([500], 3, 6000), /enough beats/);
+  assert.throws(() => photoBeatPreviewBoundaries([1500, 1000], 3, 6000), /longer sound/);
+  assert.throws(() => photoBeatPreviewBoundaries([500, 1000], 3, 1400), /longer sound/);
+
+  const text = readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
+  const source = ts.createSourceFile('editor.tsx', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let preview, statusStatements;
+  function find(node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(source) === 'previewPhotoBeat') preview = node.parent.parent.getText(source);
+    if (ts.isBlock(node)) {
+      const index = node.statements.findIndex(item => ts.isVariableStatement(item) && item.getText(source).startsWith('const photoPreview = photoBeatPreview.current'));
+      if (index >= 0) statusStatements = node.statements.slice(index, index + 2).map(item => item.getText(source)).join('\n');
+    }
+    ts.forEachChild(node, find);
+  }
+  find(source);
+  assert.ok(preview && statusStatements);
+  const js = ts.transpileModule(`${preview}\nreturn previewPhotoBeat;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const statusJs = ts.transpileModule(`return (status) => { ${statusStatements} };`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const levels = Array(500).fill(0.002);
+  for (let index = 20; index < levels.length; index += 25) levels[index] = 0.8;
+  let active = false, loading = false, error = null, playerStatus;
+  const state = { clips: photos, currentClip: 0, setCurrentClip(index) { this.currentClip = index; } };
+  const sound = { setStatusAsync: async value => { assert.equal(ctx.photoBeatPreview.current, null, 'preview starts only after the audio seeks'); playerStatus = value; } };
+  const ctx = {
+    useCallback: fn => fn, Platform: { OS: 'android' }, music: { id: 'song' }, editorMusicStreamUrl: () => 'file:///song.mp3',
+    useEditorStore: { getState: () => state }, musicSound: { current: sound }, musicWindowRef: { current: { startMs: 2000, durationMs: 10000 } },
+    musicSoundToken: { current: 9 }, photoBeatRequest: { current: null }, photoBeatPreview: { current: null }, mountedRef: { current: true }, appActiveRef: { current: true },
+    setPhotoBeatActive: value => { active = value; }, setPhotoBeatLoading: value => { loading = value; }, setPhotoBeatError: value => { error = value; },
+    readAudioEnvelope: async () => ({ intervalMs: 20, levels }), detectAutoCutBeats, photoBeatPreviewBoundaries,
+  };
+  ctx.cancelPhotoBeat = () => { ctx.photoBeatRequest.current?.abort(); ctx.photoBeatRequest.current = null; ctx.photoBeatPreview.current = null; active = false; loading = false; };
+  const run = new Function('context', `with (context) { ${js} }`)(ctx);
+  await run();
+  assert.equal(error, null);
+  assert.equal(loading, false);
+  assert.equal(active, true);
+  assert.deepEqual(playerStatus, { positionMillis: 2000, shouldPlay: true });
+  assert.deepEqual(photos, original);
+  const boundaries = ctx.photoBeatPreview.current.boundaries;
+  const update = new Function('context', `with (context) { const token = 9; ${statusJs} }`)(ctx);
+  update({ isPlaying: true, positionMillis: 2000 + boundaries[0], didJustFinish: false });
+  assert.equal(state.currentClip, 1);
+  update({ isPlaying: true, positionMillis: 2000 + boundaries[1], didJustFinish: false });
+  assert.equal(state.currentClip, 2);
+  update({ isPlaying: false, positionMillis: 12000, didJustFinish: true });
+  assert.equal(active, false);
+  assert.deepEqual(photos, original);
+
+  let resolve;
+  ctx.readAudioEnvelope = () => new Promise(done => { resolve = done; });
+  const pending = run();
+  ctx.cancelPhotoBeat();
+  resolve({ intervalMs: 20, levels });
+  await pending;
+  assert.equal(ctx.photoBeatPreview.current, null, 'cancelled analysis must not start playback');
+
+  ctx.readAudioEnvelope = () => new Promise(done => { resolve = done; });
+  const changed = run();
+  ctx.musicSound.current = { setStatusAsync: async () => { throw Error('must not play'); } };
+  resolve({ intervalMs: 20, levels });
+  await changed;
+  assert.match(error, /changed/);
+  assert.equal(ctx.photoBeatPreview.current, null);
+  ctx.musicSound.current = sound;
+  ctx.readAudioEnvelope = async () => ({ intervalMs: 20, levels });
+  await run();
+  state.clips = photos.map((photo, index) => index === 1 ? { ...photo, uri: 'file:///new.jpg' } : photo);
+  update({ isPlaying: true, positionMillis: 2500, didJustFinish: false });
+  assert.equal(active, false, 'replacing a photo stops the active preview');
+
+  let option;
+  function findOption(node) {
+    if (ts.isJsxAttribute(node) && node.name.getText(source) === 'photoBeat') option = node.initializer.expression.getText(source);
+    ts.forEachChild(node, findOption);
+  }
+  findOption(source);
+  assert.ok(option);
+  const optionJs = ts.transpileModule(`return (${option});`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const choose = new Function('photoMode', 'storySelected', 'clips', 'photoBeatActive', 'photoBeatLoading', 'photoBeatError', 'previewPhotoBeat', 'cancelPhotoBeat', optionJs);
+  assert.equal(choose(true, true, photos, false, false, null, run, ctx.cancelPhotoBeat), undefined, 'Story keeps its own photo duration');
+  assert.equal(choose(true, false, [photos[0]], false, false, null, run, ctx.cancelPhotoBeat), undefined, 'a single photo has no transitions');
+  assert.equal(choose(true, false, photos, false, false, null, run, ctx.cancelPhotoBeat).onPreview, run);
 });

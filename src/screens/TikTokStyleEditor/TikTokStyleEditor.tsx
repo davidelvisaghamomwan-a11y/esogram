@@ -104,7 +104,7 @@ import {
   timelineStartOf,
 } from '@/src/store/editorStore';
 import type { EditorClip, FilterName, MediaAsset, StickerKind, StickerOverlay, TextOverlay, VideoOverlay } from '@/src/types/create';
-import { analyzeAutoCutSong, autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
+import { analyzeAutoCutSong, autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, detectAutoCutBeats, photoBeatPreviewBoundaries, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
 import { buildEditorDraft, draftPublishMetadata } from './unifiedDraft';
 import { CaptionTranscribeError, transcribeCaptions } from './captionTranscribe';
 import MediaGalleryPicker from '@/src/components/MediaGalleryPicker';
@@ -1100,7 +1100,18 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     return () => { controller.abort(); clearTimeout(retry); };
   }, [shareOpen, shareOwner]);
   const [templatesOpen, setTemplatesOpen] = useState(false);
-  const closeTemplates = useCallback(() => setTemplatesOpen(false), []);
+  const photoBeatRequest = useRef<AbortController | null>(null);
+  const photoBeatPreview = useRef<{ ids: string[]; uris: string[]; boundaries: number[]; startMs: number; durationMs: number; token: number } | null>(null);
+  const [photoBeatActive, setPhotoBeatActive] = useState(false);
+  const [photoBeatLoading, setPhotoBeatLoading] = useState(false);
+  const [photoBeatError, setPhotoBeatError] = useState<string | null>(null);
+  const cancelPhotoBeat = useCallback(() => {
+    photoBeatRequest.current?.abort();
+    photoBeatRequest.current = null;
+    photoBeatPreview.current = null;
+    if (mountedRef.current) { setPhotoBeatActive(false); setPhotoBeatLoading(false); }
+  }, []);
+  const closeTemplates = useCallback(() => { cancelPhotoBeat(); setTemplatesOpen(false); }, [cancelPhotoBeat]);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [photoCropOpen, setPhotoCropOpen] = useState(false);
   const [trayExpanded, setTrayExpanded] = useState(draft?.trayExpanded ?? true);
@@ -2189,6 +2200,71 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   }, []);
 
   useEffect(() => () => { autoCutRequest.current?.abort(); }, []);
+
+  const previewPhotoBeat = useCallback(async () => {
+    cancelPhotoBeat();
+    setPhotoBeatError(null);
+    const state = useEditorStore.getState();
+    const source = editorMusicStreamUrl(music);
+    if (Platform.OS !== 'android') { setPhotoBeatError('Beat preview is available in the Android app.'); return; }
+    if (!music || !source) { setPhotoBeatError('Choose a sound before previewing to the beat.'); return; }
+    if (state.clips.length < 2 || state.clips.length > 10 || state.clips.some((item) => item.type !== 'photo')) {
+      setPhotoBeatError('Choose two or more photos for the beat preview.'); return;
+    }
+    const sound = musicSound.current;
+    if (!sound) { setPhotoBeatError('Wait for the sound to load and try again.'); return; }
+    const ids = state.clips.map((item) => item.id);
+    const uris = state.clips.map((item) => item.uri);
+    const { startMs, durationMs } = musicWindowRef.current;
+    const token = musicSoundToken.current;
+    const controller = new AbortController();
+    photoBeatRequest.current = controller;
+    setPhotoBeatLoading(true);
+    try {
+      const envelope = await readAudioEnvelope(source, startMs, durationMs);
+      if (controller.signal.aborted || !mountedRef.current) return;
+      const current = useEditorStore.getState();
+      if (!appActiveRef.current || musicSound.current !== sound || musicSoundToken.current !== token ||
+          current.clips.length !== ids.length || current.clips.some((item, index) => item.type !== 'photo' || item.id !== ids[index] || item.uri !== uris[index]) ||
+          musicWindowRef.current.startMs !== startMs || musicWindowRef.current.durationMs !== durationMs) {
+        throw new Error('The sound or photos changed. Try the preview again.');
+      }
+      const grid = detectAutoCutBeats(envelope.levels, envelope.intervalMs);
+      if (!grid) throw new Error('Could not find a steady beat in this sound.');
+      const boundaries = photoBeatPreviewBoundaries(grid.beatsMs.filter((beat) => beat > 0 && beat < durationMs), ids.length, durationMs);
+      current.setCurrentClip(0);
+      await sound.setStatusAsync({ positionMillis: startMs, shouldPlay: true });
+      if (controller.signal.aborted || !mountedRef.current) return;
+      const latest = useEditorStore.getState();
+      if (!appActiveRef.current || musicSound.current !== sound || musicSoundToken.current !== token ||
+          latest.clips.length !== ids.length || latest.clips.some((item, index) => item.type !== 'photo' || item.id !== ids[index] || item.uri !== uris[index]) ||
+          musicWindowRef.current.startMs !== startMs || musicWindowRef.current.durationMs !== durationMs) {
+        throw new Error('The sound or photos changed. Try the preview again.');
+      }
+      // Ignore stale playback updates until the player has completed the seek.
+      photoBeatPreview.current = { ids, uris, boundaries, startMs, durationMs, token };
+      setPhotoBeatActive(true);
+    } catch (cause) {
+      if (!controller.signal.aborted && mountedRef.current) {
+        photoBeatPreview.current = null;
+        setPhotoBeatActive(false);
+        setPhotoBeatError(cause instanceof Error ? cause.message : 'Could not preview this sound.');
+      }
+    } finally {
+      if (photoBeatRequest.current === controller) {
+        photoBeatRequest.current = null;
+        if (mountedRef.current) setPhotoBeatLoading(false);
+      }
+    }
+  }, [cancelPhotoBeat, music]);
+
+  useEffect(() => {
+    if (!templatesOpen || !appActive || !photoMode || storySelected) cancelPhotoBeat();
+  }, [appActive, cancelPhotoBeat, photoMode, storySelected, templatesOpen]);
+
+  useEffect(() => { cancelPhotoBeat(); setPhotoBeatError(null); }, [cancelPhotoBeat, music?.id, music?.previewUrl, musicWindow.startTime, musicWindow.duration]);
+
+  useEffect(() => () => { photoBeatRequest.current?.abort(); photoBeatPreview.current = null; }, []);
 
   const beatSyncAffectsTimedEdits = useCallback((state: ReturnType<typeof useEditorStore.getState>, before: EditorClip[], after: EditorClip[]) => {
     let originalStart = 0;
@@ -3555,6 +3631,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const musicRelease = useRef<Promise<unknown>>(Promise.resolve());
   const cancelMusicTimeouts = useRef<(() => void) | null>(null);
   const stopMusicSound = useCallback(() => {
+    cancelPhotoBeat();
     cancelMusicTimeouts.current?.();
     cancelMusicTimeouts.current = null;
     musicSoundToken.current += 1;
@@ -3568,7 +3645,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       });
     }
     return musicRelease.current;
-  }, []);
+  }, [cancelPhotoBeat]);
 
   const silenceFailedMusic = useCallback((phase: 'load' | 'play' | 'decode' | 'timeout', token: number) => {
     if (musicSoundToken.current !== token) return;
@@ -3627,6 +3704,22 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
             }
             return;
           }
+          const photoPreview = photoBeatPreview.current;
+          if (photoPreview && photoPreview.token === token) {
+            const state = useEditorStore.getState();
+            if (!appActiveRef.current || state.clips.length !== photoPreview.ids.length ||
+                state.clips.some((item, index) => item.type !== 'photo' || item.id !== photoPreview.ids[index] || item.uri !== photoPreview.uris[index])) {
+              cancelPhotoBeat();
+            } else if (status.didJustFinish || (status.isPlaying && status.positionMillis - photoPreview.startMs >= photoPreview.durationMs - 60)) {
+              cancelPhotoBeat();
+            } else if (status.isPlaying) {
+              const position = status.positionMillis - photoPreview.startMs;
+              if (position >= 0) {
+                const index = photoPreview.boundaries.filter((boundary) => position >= boundary).length;
+                if (state.currentClip !== index) state.setCurrentClip(index);
+              }
+            }
+          }
           // UI playing state comes only from the native player, never from the
           // selected row. A silent or failed stream therefore never shows bars.
           if (status.isPlaying || !status.isBuffering || !musicLiveRef.current) {
@@ -3681,7 +3774,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       clearTimeout(bufferingTimeout);
       void stopMusicSound();
     };
-  }, [loopSound, musicLoadAttempt, musicSource, silenceFailedMusic, stopMusicSound]);
+  }, [cancelPhotoBeat, loopSound, musicLoadAttempt, musicSource, silenceFailedMusic, stopMusicSound]);
 
   // Start, pause and restart the loaded song with the editor preview. While the
   // picker is open, row taps decide whether to start, resume or pause; a resume
@@ -6063,6 +6156,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
             scrollEventThrottle={16}
             onMomentumScrollEnd={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
             onScrollEndDrag={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
+            onScrollBeginDrag={cancelPhotoBeat}
             style={{ width: screenWidth }}>
             {clips.map((item, index) => {
               if (item.type !== 'photo') return <View key={item.id} style={[styles.photoPage, { width: screenWidth, height: photoStageHeight }]} />;
@@ -6252,6 +6346,10 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           <TemplateSelector presets={templateChoices} selectedId={template}
             asset={{ type: clip.type, uri: clip.uri, thumbnail: thumbnails[clip.uri] }}
             clipIndex={currentClip} width={screenWidth} height={screenHeight} busy={busy} failed={templateError}
+            photoBeat={photoMode && !storySelected && clips.length > 1 ? {
+              active: photoBeatActive, loading: photoBeatLoading, error: photoBeatError,
+              onPreview: previewPhotoBeat, onStop: cancelPhotoBeat,
+            } : undefined}
             onSelect={applyTemplate} onClose={closeTemplates}
             renderLook={(name, intensity) => {
               const layer = filterLayer(name, intensity);
