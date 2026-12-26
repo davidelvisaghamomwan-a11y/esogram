@@ -87,6 +87,10 @@ test('an unsupported voice draft remains intact and is not opened', () => {
   assert.deepEqual(calls, []);
   assert.equal(JSON.stringify(draft), serialized);
   assert.throws(() => nav.handoffFromSharedDraft({ ...draft, clips: [{ ...draft.clips[0], voicePitch: null }] }), /not available/);
+  const filtered = { ...draft, clips: [{ ...draft.clips[0], voicePitch: undefined, voiceFilter: 'echo' }] };
+  assert.throws(() => nav.resumeSharedEditorDraft(filtered), /Voice effects are not available/);
+  assert.throws(() => nav.handoffFromSharedDraft({ ...filtered, clips: [{ ...filtered.clips[0], voiceFilter: null }] }), /not available/);
+  assert.equal(filtered.clips[0].voiceFilter, 'echo');
 });
 
 test('camera photo without a direct flag and audio presets still reach the shared editor', () => {

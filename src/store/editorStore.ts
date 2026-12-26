@@ -13,6 +13,7 @@ import { ensureLaunchCleanup } from '@/lib/launchCleanup';
 import { resolvePlaybackSpeed } from '@/lib/media/playbackSpeed';
 import { clipCurveClock } from '@/lib/media/clipCurveTiming';
 import type { SpeedCurvePoint } from '@/lib/media/speedCurve';
+import type { VideoVoiceFilter } from '@esogram/audio-mixer';
 import { getAudiusStreamUrl, getTrendingAudiusTracks } from '@/lib/audius';
 import {
   CAPTION_TRANSLATIONS,
@@ -201,6 +202,7 @@ export type EditorState = {
   setActiveClipSpeed: (clipId: string, speed: number) => boolean;
   setActiveClipCurve: (clipId: string, points: readonly SpeedCurvePoint[] | null) => boolean;
   setActiveClipVoicePitch: (clipId: string, pitch: number | null) => boolean;
+  setActiveClipVoiceFilter: (clipId: string, filter: VideoVoiceFilter | null) => boolean;
   restoreClipSpeedEdit: (snapshot: ClipSpeedEditSnapshot) => boolean;
   setPlayhead: (time: number) => void;
   setPlaying: (playing: boolean) => void;
@@ -502,7 +504,19 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       (pitch !== null && (typeof pitch !== 'number' || !Number.isFinite(pitch) || pitch < 0.5 || pitch > 2))) return false;
     const nextClip: EditorClip = { ...clip };
     if (pitch === null) delete nextClip.voicePitch;
-    else nextClip.voicePitch = pitch;
+    else { nextClip.voicePitch = pitch; delete nextClip.voiceFilter; }
+    set({ clips: state.clips.map((item, index) => index === state.currentClip ? nextClip : item), isPlaying: false });
+    return true;
+  },
+
+  setActiveClipVoiceFilter: (clipId, filter) => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip || clip.id !== clipId || clip.type !== 'video' ||
+      (filter !== null && !['robot', 'megaphone', 'echo'].includes(filter))) return false;
+    const nextClip: EditorClip = { ...clip };
+    if (filter === null) delete nextClip.voiceFilter;
+    else { nextClip.voiceFilter = filter; delete nextClip.voicePitch; }
     set({ clips: state.clips.map((item, index) => index === state.currentClip ? nextClip : item), isPlaying: false });
     return true;
   },
@@ -698,7 +712,8 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
         ? { ...clip, uri, type, sourceDuration: length, start: 0, end: length,
             effect: clip.uri === uri && clip.type === type ? clip.effect : clip.effect === undefined ? undefined : null,
             speedCurve: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.speedCurve : undefined,
-            voicePitch: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voicePitch : undefined }
+            voicePitch: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voicePitch : undefined,
+            voiceFilter: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voiceFilter : undefined }
         : clip
     );
     const next: Partial<EditorState> = { clips, isPlaying: false };

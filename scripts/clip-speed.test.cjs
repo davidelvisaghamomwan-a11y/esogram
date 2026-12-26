@@ -77,6 +77,75 @@ test('voice pitch rejects invalid input and can be cleared without changing othe
   assert.equal(store.getState(), state);
 });
 
+test('voice filters follow the clip through split, duplicate, draft and source replacement', () => {
+  store.getState().initEditor([asset('one'), asset('two')], 'reel');
+  let state = store.getState();
+  const id = state.clips[0].id;
+  assert.equal(state.setActiveClipVoiceFilter(id, 'echo'), true);
+  state.setPlayhead(4);
+  assert.equal(store.getState().splitAtPlayhead(), true);
+  assert.equal(store.getState().duplicateClip(1), true);
+  state = store.getState();
+  assert.deepEqual(state.clips.map(item => item.voiceFilter), ['echo', 'echo', 'echo', undefined]);
+  const draft = state.saveDraft();
+  state.initEditor([asset('other')], 'reel');
+  assert.equal(store.getState().loadDraft(draft), true);
+  state = store.getState();
+  assert.deepEqual(state.clips.map(item => item.voiceFilter), ['echo', 'echo', 'echo', undefined]);
+  const original = state.clips[0];
+  state.replaceClip(0, original.uri, original.type, original.sourceDuration);
+  assert.equal(store.getState().clips[0].voiceFilter, 'echo');
+  state.replaceClip(0, 'file:///different.mp4', 'video', 8);
+  assert.equal(store.getState().clips[0].voiceFilter, undefined);
+});
+
+test('voice filter changes reject invalid targets and replace pitch only when selected', () => {
+  store.getState().initEditor([asset('one'), asset('two')], 'reel');
+  let state = store.getState();
+  const id = state.clips[0].id;
+  for (const filter of [undefined, 'none', 2, 'Robot']) assert.equal(state.setActiveClipVoiceFilter(id, filter), false);
+  assert.equal(state.setActiveClipVoiceFilter('stale', 'robot'), false);
+  assert.equal(store.getState(), state);
+  assert.equal(state.setActiveClipVoicePitch(id, 1.5), true);
+  assert.equal(store.getState().setActiveClipVoiceFilter(id, 'robot'), true);
+  assert.equal(store.getState().clips[0].voicePitch, undefined);
+  assert.equal(store.getState().clips[1].voiceFilter, undefined);
+  assert.equal(store.getState().setActiveClipVoicePitch(id, 1.25), true);
+  assert.equal(store.getState().clips[0].voiceFilter, undefined);
+  assert.equal(store.getState().setActiveClipVoiceFilter(id, 'megaphone'), true);
+  assert.equal(store.getState().setActiveClipVoiceFilter(id, null), true);
+  assert.equal(store.getState().clips[0].voiceFilter, undefined);
+  store.getState().initEditor([{ ...asset('photo'), type: 'photo' }], 'post');
+  state = store.getState();
+  assert.equal(state.setActiveClipVoiceFilter(state.clips[0].id, 'echo'), false);
+  assert.equal(store.getState(), state);
+});
+
+test('a voice filter survives saving and loading a shared draft', async () => {
+  const values = new Map();
+  const files = new Map([['file:///one.mp4', 'source']]);
+  let sequence = 0;
+  const storage = { getItem: async key => values.get(key) ?? null, getAllKeys: async () => [...values.keys()],
+    setItem: async (key, value) => values.set(key, value), removeItem: async key => values.delete(key) };
+  const fileSystem = { documentDirectory: 'file:///private/', makeDirectoryAsync: async () => {},
+    getInfoAsync: async uri => ({ exists: files.has(uri) }),
+    copyAsync: async ({ from, to }) => { if (!files.has(from)) throw Error('missing'); files.set(to, files.get(from)); },
+    deleteAsync: async () => {} };
+  const service = load('src/screens/TikTokStyleEditor/editorDraft.ts', {
+    '@react-native-async-storage/async-storage': { __esModule: true, default: storage },
+    'expo-file-system/legacy': fileSystem,
+    'expo-crypto': { randomUUID: () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}` },
+    'react-native': { Platform: { OS: 'android' } },
+  });
+  const draft = { clips: [{ id: 'one', type: 'video', uri: 'file:///one.mp4', start: 0, end: 8, sourceDuration: 8, voiceFilter: 'echo' }] };
+  await service.saveSharedEditorDraft('owner', draft, 'name');
+  const [saved] = await service.listProjects('owner', 'name');
+  const restored = await service.loadSharedEditorDraft(saved);
+  assert.equal(restored.clips[0].voiceFilter, 'echo');
+  assert.equal(files.get(restored.clips[0].uri), 'source');
+  assert.equal(draft.clips[0].uri, 'file:///one.mp4');
+});
+
 test('a speed edit affects only the selected video and keeps the source frame', () => {
   store.getState().initEditor([asset('first'), asset('second', 0.5)], 'reel');
   const before = store.getState();

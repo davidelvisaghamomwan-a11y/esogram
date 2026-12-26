@@ -41,6 +41,8 @@ test('a Curve-only video cannot bypass the edited video export path', () => {
   assert.deepEqual(run(context), { hasVisualEdits: true, edited: true });
   context.exportClips = [{ ...clip, voicePitch: 1.5 }];
   assert.deepEqual(run(context), { hasVisualEdits: true, edited: true });
+  context.exportClips = [{ ...clip, voiceFilter: 'echo' }];
+  assert.deepEqual(run(context), { hasVisualEdits: true, edited: true });
   context.exportClips = [clip];
   context.effectiveClipSpeed = () => 2;
   assert.deepEqual(run(context), { hasVisualEdits: true, edited: true });
@@ -263,6 +265,12 @@ test('voice filters reject invalid effects, conflicting pitch and ambiguous clip
   assert.throws(() => editor.makeTimelineExportPlan({ ...base, clips: [first, first], voiceFilters: { first: 'echo' } }, []), /missing or duplicated/);
   assert.throws(() => editor.makeTimelineExportPlan({ ...base, clips: [{ ...first, id: '' }], voiceFilters: { '': 'echo' } }, []), /missing or duplicated/);
   assert.throws(() => editor.makeTimelineExportPlan({ ...base, voiceFilters: { first: 'echo' }, voicePitches: { first: 1.5 } }, []), /Invalid voice effect filter/);
+  const filtered = { ...first, voiceFilter: 'robot' };
+  assert.equal(editor.makeTimelineExportPlan({ ...base, clips: [filtered] }, []).options.segments[0].voiceFilter, 'robot');
+  assert.throws(() => editor.makeTimelineExportPlan({ ...base, clips: [filtered], voiceFilters: { first: 'echo' } }, []), /conflicting/);
+  assert.throws(() => editor.makeTimelineExportPlan({ ...base, clips: [filtered, filtered] }, []), /missing or duplicated/);
+  assert.throws(() => editor.makeTimelineExportPlan({ ...base, clips: [{ ...filtered, voiceFilter: null }] }, []), /Invalid voice effect filter/);
+  assert.throws(() => editor.makeTimelineExportPlan({ ...base, clips: [{ ...filtered, voicePitch: 1.5 }] }, []), /Invalid voice effect filter/);
 });
 
 test('curve points travel with a clip into the export plan and conflicting data fails closed', () => {

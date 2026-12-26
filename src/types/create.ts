@@ -1,6 +1,7 @@
 /** Shared types for the Create flow: gallery -> camera -> editor -> export. */
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { SpeedCurvePoint } from '@/lib/media/speedCurve';
+import type { VideoVoiceFilter } from '@esogram/audio-mixer';
 
 export type MediaKind = 'photo' | 'video';
 
@@ -68,6 +69,8 @@ export type EditorClip = {
   speedCurve?: readonly SpeedCurvePoint[];
   /** Original-audio pitch factor; editing is gated until preview and export are verified. */
   voicePitch?: number;
+  /** Original-audio filter; editing is gated until preview and export are verified. */
+  voiceFilter?: VideoVoiceFilter;
   /** Natural size of the source file in pixels, when known. */
   width?: number;
   height?: number;

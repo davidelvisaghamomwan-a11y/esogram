@@ -111,8 +111,12 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     if (hasVoicePitch && (typeof voicePitch !== 'number' || !Number.isFinite(voicePitch) || voicePitch < 0.5 || voicePitch > 2)) {
       throw new Error('Invalid voice effect pitch.');
     }
-    const hasVoiceFilter = timeline.voiceFilters && Object.prototype.hasOwnProperty.call(timeline.voiceFilters, clip.id);
-    const voiceFilter = hasVoiceFilter ? timeline.voiceFilters?.[clip.id] : undefined;
+    const hasMappedFilter = timeline.voiceFilters && Object.prototype.hasOwnProperty.call(timeline.voiceFilters, clip.id);
+    const hasClipFilter = clip.voiceFilter !== undefined;
+    if (hasClipFilter && (!clip.id || clips.filter((item) => item.id === clip.id).length !== 1)) throw new Error('A voice effect clip is missing or duplicated.');
+    if (hasMappedFilter && hasClipFilter) throw new Error('A voice effect has conflicting sources.');
+    const hasVoiceFilter = hasMappedFilter || hasClipFilter;
+    const voiceFilter = hasMappedFilter ? timeline.voiceFilters?.[clip.id] : clip.voiceFilter;
     if (hasVoiceFilter && (hasVoicePitch || !['robot', 'megaphone', 'echo'].includes(voiceFilter as string))) {
       throw new Error('Invalid voice effect filter.');
     }

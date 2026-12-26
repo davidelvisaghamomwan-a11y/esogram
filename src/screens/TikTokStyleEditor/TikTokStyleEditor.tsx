@@ -2798,7 +2798,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         strokes.length > 0 ||
         autoCut ||
         exportClips.length > 1 ||
-        exportClips.some((item) => item.speedCurve !== undefined || item.voicePitch !== undefined || effectiveClipSpeed(item, exportSpeed) !== 1) ||
+        exportClips.some((item) => item.speedCurve !== undefined || item.voicePitch !== undefined || item.voiceFilter !== undefined || effectiveClipSpeed(item, exportSpeed) !== 1) ||
         videoSize !== DEFAULT_VIDEO_SIZE ||
         transformMoved ||
         transitionActive;

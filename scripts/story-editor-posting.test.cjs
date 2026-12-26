@@ -92,16 +92,17 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
     method: 'POST', body: JSON.stringify({ media_type: 'IMAGE', media_key: 'post/owner/editor-media' }),
   }), env), { status: 400, code: 'invalid_media' });
 
-  for (const { type, music, curve, voice } of [
+  for (const { type, music, curve, voice, voiceFilter } of [
     { type: 'photo', music: null },
     { type: 'photo', music: { id: 'track', title: 'Song', artist: 'Artist', startTime: 4, trackDuration: 60 } },
     { type: 'video', music: null },
     { type: 'video', music: null, curve: true },
     { type: 'video', music: null, voice: true },
+    { type: 'video', music: null, voiceFilter: 'echo' },
   ]) {
     const clip = { id: type, type, sourceDuration: type === 'video' ? 5 : 3, start: 0, end: type === 'video' ? 5 : 3,
       ...(curve ? { speedCurve: [{ source: 0, rate: 1 }, { source: 1, rate: 2 }] } : {}),
-      ...(voice ? { voicePitch: 1.5 } : {}) };
+      ...(voice ? { voicePitch: 1.5 } : {}), ...(voiceFilter ? { voiceFilter } : {}) };
     const state = { clips: [clip], currentClip: 0, speed: 1, texts: [] };
     const calls = { errors: [], posted: 0, payload: null, cleanFiles: [], mixes: [] };
     const dependencies = {
@@ -150,7 +151,7 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
     const fromShare = type === 'video';
     const uploadsBefore = uploadKinds.length;
     await publish('EVERYONE', fromShare ? (files) => { calls.cleanFiles = files; } : undefined);
-    if (curve || voice) {
+    if (curve || voice || voiceFilter) {
       assert.match(calls.errors[0], curve ? /Speed Curve edits are not available/ : /Voice effects are not available/);
       assert.equal(uploadKinds.length, uploadsBefore, 'unsupported edits are never uploaded');
       assert.equal(calls.posted, 0);
