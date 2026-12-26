@@ -126,8 +126,15 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       !/^(file|content):\/\//.test(clip.backgroundImageUri))) {
       throw new Error('Choose a local photo as the video background.');
     }
+    if (clip.backgroundVideoUri !== undefined && (typeof clip.backgroundVideoUri !== 'string' ||
+      !/^(file|content):\/\//.test(clip.backgroundVideoUri))) {
+      throw new Error('Choose a local video as the video background.');
+    }
+    if (clip.backgroundImageUri !== undefined && clip.backgroundVideoUri !== undefined) {
+      throw new Error('Choose one green-screen background for each clip.');
+    }
     const backgroundTransform = clip.backgroundTransform;
-    if (backgroundTransform !== undefined && (!clip.backgroundImageUri ||
+    if (backgroundTransform !== undefined && (!clip.backgroundImageUri && !clip.backgroundVideoUri ||
       typeof backgroundTransform.scale !== 'number' || !Number.isFinite(backgroundTransform.scale) || backgroundTransform.scale < 0.5 || backgroundTransform.scale > 1.5 ||
       typeof backgroundTransform.x !== 'number' || !Number.isFinite(backgroundTransform.x) || Math.abs(backgroundTransform.x) > 0.5 ||
       typeof backgroundTransform.y !== 'number' || !Number.isFinite(backgroundTransform.y) || Math.abs(backgroundTransform.y) > 0.5)) {
@@ -164,6 +171,7 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       ...(hasVoiceFilter ? { voiceFilter } : {}),
       ...(clip.motionBlur !== undefined ? { motionBlur: clip.motionBlur } : {}),
       ...(clip.backgroundImageUri !== undefined ? { backgroundImageUri: clip.backgroundImageUri } : {}),
+      ...(clip.backgroundVideoUri !== undefined ? { backgroundVideoUri: clip.backgroundVideoUri } : {}),
       ...(hasBackgroundTransform ? {
         backgroundScale: backgroundTransform.scale, backgroundX: backgroundTransform.x, backgroundY: backgroundTransform.y,
       } : {}),

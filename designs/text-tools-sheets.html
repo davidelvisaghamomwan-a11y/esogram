@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Esogram text duration, text to speech and green-screen video sheets</title>
+<style>
+  @font-face { font-family: 'Classic'; src: url('../assets/fonts/editor/TikTokSans-SemiBold.ttf'); }
+  @font-face { font-family: 'TikTokSans'; src: url('../assets/fonts/TikTokSans-SemiBold.ttf'); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #000; }
+  body { width: 860px; height: 1864px; overflow: hidden; }
+  .phone {
+    position: absolute; left: 0; top: 0; width: 430px; height: 932px;
+    transform: scale(2); transform-origin: top left; overflow: hidden;
+    background: #131118; font-family: 'TikTokSans', system-ui, sans-serif; color: #fff;
+  }
+
+  /* Mock camera preview: a person in front of a colourful scene. */
+  .scene {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 76% 24%, rgba(255,196,96,0.9), transparent 34%),
+      linear-gradient(180deg, #213a66 0%, #4a6fa5 28%, #8fb3c9 44%, #d7c39a 44.3%, #c7a878 62%, #7c5b43 100%);
+  }
+  .scene::before {
+    content: ''; position: absolute; left: 0; right: 0; top: 38%; height: 12%;
+    background: linear-gradient(180deg, rgba(255,255,255,0.22), transparent);
+  }
+  .scene::after {
+    content: ''; position: absolute; right: -12px; top: 27%; width: 128px; height: 100px;
+    background: linear-gradient(180deg, #f4e2c4 0 42%, #d6b28a 42% 100%);
+    clip-path: polygon(0 100%, 0 40%, 22% 40%, 22% 8%, 46% 8%, 46% 32%, 66% 32%, 66% 0, 88% 0, 88% 50%, 100% 50%, 100% 100%);
+    opacity: 0.84;
+  }
+  .person { position: absolute; left: 50%; top: 46%; width: 132px; height: 250px; transform: translateX(-50%); }
+  .person .head { position: absolute; left: 50%; top: 0; width: 58px; height: 62px; margin-left: -29px; border-radius: 46% 46% 44% 44%; background: #d9a07c; }
+  .person .hair { position: absolute; left: 50%; top: -5px; width: 64px; height: 30px; margin-left: -32px; border-radius: 32px 32px 10px 10px; background: #2c1b16; }
+  .person .neck { position: absolute; left: 50%; top: 54px; width: 24px; height: 20px; margin-left: -12px; background: #c78d6a; }
+  .person .body { position: absolute; left: 50%; top: 68px; width: 126px; height: 182px; margin-left: -63px; border-radius: 46px 46px 16px 16px; background: linear-gradient(140deg, #efe9df 0%, #f7f3ec 44%, #d1c9bf 100%); box-shadow: 0 10px 24px rgba(0,0,0,0.28); }
+  .person .body::before { content: ''; position: absolute; left: 50%; top: 0; width: 2px; height: 58px; margin-left: -1px; background: rgba(0,0,0,0.08); }
+  .person .arm { position: absolute; top: 84px; width: 32px; height: 142px; border-radius: 18px; background: #f3eee6; }
+  .person .arm.left { left: 0; transform: rotate(7deg); }
+  .person .arm.right { right: 0; transform: rotate(-7deg); }
+
+  .dim { position: absolute; inset: 0; background: rgba(0,0,0,0.30); }
+  .topbar {
+    position: absolute; left: 0; right: 0; top: 0; height: 96px; padding: 36px 12px 0;
+    display: flex; align-items: center; justify-content: space-between; z-index: 3;
+    background: linear-gradient(rgba(0,0,0,0.72), rgba(0,0,0,0.28) 62%, transparent);
+  }
+  .back { width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; }
+  .back i { display: block; width: 13px; height: 13px; border-left: 2.6px solid #fff; border-bottom: 2.6px solid #fff; transform: rotate(45deg); margin-left: 5px; border-radius: 1px; }
+  .tools { flex: 1; display: flex; align-items: center; justify-content: center; height: 44px; }
+  .tool { width: 38px; height: 44px; display: flex; align-items: center; justify-content: center; position: relative; color: #fff; }
+  .tool.active { color: #FE2C55; }
+  .tool.active::after { content: ''; position: absolute; bottom: 0; width: 16px; height: 3px; border-radius: 2px; background: #FE2C55; }
+  .tool svg { width: 23px; height: 23px; }
+  .tool .glyph { font-family: 'Classic', serif; font-size: 25px; font-weight: 600; line-height: 1; }
+  .rainbow-dot { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; background: conic-gradient(#FE2C55, #FF8A00, #FFD60A, #2ECC71, #25F4EE, #0095F6, #7B61FF, #E84393, #FE2C55); position: relative; }
+  .rainbow-dot::after { content: ''; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #fff; }
+  .bg-glyph { width: 23px; height: 23px; border: 2px solid #fff; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; line-height: 1; }
+  .done-top { font-size: 17px; font-weight: 700; min-width: 50px; text-align: right; }
+  .canvas-text {
+    position: absolute; left: 50%; top: 43%; transform: translate(-50%, -50%);
+    font-family: 'Classic', serif; font-size: 44px; font-weight: 600; color: #fff;
+    text-shadow: 0 2px 12px rgba(0,0,0,0.55); white-space: nowrap;
+  }
+  .font-row {
+    position: absolute; left: 0; right: 0; bottom: 32px; height: 58px; display: flex; align-items: center; gap: 8px;
+    padding: 0 12px; overflow: hidden;
+  }
+  .font-chip { height: 44px; min-width: 86px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.28); background: rgba(0,0,0,0.28); display: flex; align-items: center; justify-content: center; font-size: 14px; color: #fff; padding: 0 8px; flex: none; }
+  .font-chip.selected { border: 2px solid #fff; background: rgba(0,0,0,0.45); }
+
+  /* Dark bottom sheets (text duration, text to speech). */
+  .scrim { position: absolute; inset: 0; background: rgba(0,0,0,0.46); }
+  .dark-sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 6;
+    background: rgba(16,16,17,0.97); border-top-left-radius: 26px; border-top-right-radius: 26px;
+    border-top: 1px solid rgba(255,255,255,0.12); padding: 8px 16px 30px;
+    box-shadow: 0 -18px 48px rgba(0,0,0,0.42); display: flex; flex-direction: column; gap: 14px;
+  }
+  .handle { align-self: center; width: 38px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.32); flex: none; }
+  .sheet-head { min-height: 48px; display: flex; align-items: center; gap: 10px; margin: 0 -4px; }
+  .icon-btn { width: 40px; height: 40px; border-radius: 20px; background: rgba(255,255,255,0.14); display: flex; align-items: center; justify-content: center; flex: none; }
+  .icon-btn svg { width: 20px; height: 20px; }
+  .heading { flex: 1; display: flex; flex-direction: column; gap: 1px; }
+  .title { color: #fff; font-size: 17px; font-weight: 700; line-height: 21px; }
+  .subtitle { color: rgba(255,255,255,0.62); font-size: 12px; line-height: 15px; }
+  .done-btn { min-height: 40px; min-width: 54px; padding: 0 11px; border-radius: 20px; background: rgba(255,255,255,0.14); color: #fff; font-size: 14px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .note { color: rgba(255,255,255,0.62); font-size: 12px; line-height: 18px; }
+
+  .timeline-card { background: rgba(255,255,255,0.07); border-radius: 16px; padding: 18px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+  .timeline-track { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.16); position: relative; }
+  .timeline-range { position: absolute; left: 0; top: 0; bottom: 0; width: 25%; border-radius: 4px; background: #FE2C55; }
+  .timeline-range::before, .timeline-range::after { content: ''; position: absolute; top: -5px; width: 6px; height: 18px; border-radius: 3px; background: #fff; }
+  .timeline-range::before { left: -3px; }
+  .timeline-range::after { right: -3px; }
+  .timeline-labels { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: rgba(255,255,255,0.55); }
+  .timeline-labels strong { color: #fff; font-size: 12px; font-weight: 700; }
+  .slider-group { display: flex; flex-direction: column; gap: 2px; }
+  .slider-head { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
+  .slider-name { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .dot.start { background: #fff; }
+  .dot.end { background: #FE2C55; }
+  .slider-value { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .slider { height: 48px; margin: 0 8px; position: relative; display: flex; align-items: center; }
+  .slider .track { height: 3px; width: 100%; border-radius: 2px; background: rgba(255,255,255,0.22); position: relative; }
+  .slider .track b { position: absolute; left: 0; top: 0; height: 3px; border-radius: 2px; background: #fff; }
+  .slider .thumb { position: absolute; top: 50%; width: 22px; height: 22px; margin-top: -11px; margin-left: -11px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.4); }
+
+  .speech-card { background: rgba(255,255,255,0.07); border-radius: 18px; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+  .speech-text { font-size: 22px; line-height: 29px; font-weight: 600; text-align: center; color: #fff; }
+  .wave { display: flex; align-items: center; gap: 4px; height: 34px; }
+  .wave i { display: block; width: 3px; border-radius: 2px; background: #FE2C55; }
+  .rate-row { display: flex; align-items: center; justify-content: space-between; }
+  .rate-label { color: rgba(255,255,255,0.78); font-size: 14px; font-weight: 600; }
+  .rate-pills { display: flex; gap: 8px; }
+  .rate-pill { min-width: 58px; height: 36px; border-radius: 18px; background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.82); font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 10px; }
+  .rate-pill.active { background: #fff; color: #111; }
+  .play-btn { min-height: 54px; border-radius: 27px; background: #fff; color: #111; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; font-weight: 800; }
+  .play-btn svg { width: 22px; height: 22px; }
+  .center-note { text-align: center; }
+
+  /* White green-screen sheet. */
+  .white-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,0.30); z-index: 6; }
+  .white-sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 7; max-height: 82%;
+    background: #fff; color: #171717; border-top-left-radius: 28px; border-top-right-radius: 28px;
+    padding: 8px 14px 30px; box-shadow: 0 -18px 48px rgba(0,0,0,0.28);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .white-head { min-height: 48px; display: flex; align-items: center; justify-content: space-between; }
+  .close-btn { width: 42px; height: 42px; border-radius: 21px; background: #F3F3F3; display: flex; align-items: center; justify-content: center; }
+  .close-btn svg { width: 20px; height: 20px; }
+  .white-title { font-size: 18px; font-weight: 800; color: #171717; }
+  .white-head .space { width: 42px; }
+  .white-note { color: #555; font-size: 14px; line-height: 20px; }
+  .gs-preview { height: 158px; border-radius: 14px; overflow: hidden; position: relative; background: linear-gradient(160deg, #1d2a44 0%, #31547e 34%, #db9b62 56%, #9c5c3e 100%); }
+  .gs-preview::before { content: ''; position: absolute; left: 16%; top: 20%; width: 68%; height: 58%; border-radius: 50% 50% 10% 10%; background: radial-gradient(circle at 40% 34%, #ffd78f, transparent 36%), linear-gradient(130deg, #273d63, #4b6c93 50%, #df9f66); opacity: 0.9; }
+  .gs-preview .sun { position: absolute; right: 20%; top: 20%; width: 44px; height: 44px; border-radius: 50%; background: #ffe2a0; box-shadow: 0 0 36px rgba(255,214,140,0.8); }
+  .gs-preview .spark { position: absolute; left: 12%; bottom: 18%; width: 56%; height: 26%; background: linear-gradient(180deg, rgba(255,255,255,0.18), rgba(255,255,255,0)); border-radius: 50%; }
+  .gs-badge { position: absolute; left: 10px; top: 10px; display: flex; align-items: center; gap: 5px; background: rgba(0,0,0,0.58); color: #fff; font-size: 11px; font-weight: 700; border-radius: 12px; padding: 5px 9px; }
+  .gs-badge svg { width: 14px; height: 14px; }
+  .gs-section { color: #171717; font-size: 14px; font-weight: 700; margin-top: 2px; }
+  .gs-choices { display: flex; gap: 10px; }
+  .gs-choice { flex: 1; min-height: 98px; border-radius: 16px; border: 1.5px solid #E5E5E5; background: #FAFAFA; padding: 10px 14px; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
+  .gs-choice.selected { border-color: #111; background: #F2F2F2; }
+  .choice-icon { width: 38px; height: 38px; border-radius: 19px; background: #fff; border: 1px solid #EEE; display: flex; align-items: center; justify-content: center; margin-bottom: 4px; color: #111; }
+  .choice-icon svg { width: 21px; height: 21px; }
+  .choice-title { font-size: 15px; font-weight: 700; color: #111; }
+  .choice-hint { font-size: 12px; color: #777; }
+  .gs-remove { min-height: 48px; border-radius: 999px; border: 1px solid #DDD; display: flex; align-items: center; justify-content: center; gap: 8px; color: #C62828; font-size: 15px; font-weight: 700; }
+  .gs-remove svg { width: 20px; height: 20px; }
+</style>
+</head>
+<body>
+<div class="phone" id="phone"></div>
+<script>
+const params = new URLSearchParams(location.search);
+const screen = params.get('screen') || 'duration';
+
+const icons = {
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>',
+  volume: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h3.5L12 19V5L7.5 9H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>',
+  albums: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 15l4.5-4.5 3.5 3.5 3-3L20 15"/><circle cx="9" cy="9" r="1.3" fill="currentColor"/></svg>',
+  align: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M7 12h10M5 17h14"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="#555" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M4 16l4.6-4.6 3.2 3.2 2.8-2.8L20 17"/><circle cx="9" cy="9.2" r="1.4" fill="currentColor"/></svg>',
+  video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="12" height="12" rx="2.2"/><path d="M15.5 10.2l5-2.7v9l-5-2.7z"/></svg>',
+  remove: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12h7"/></svg>',
+  speaker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h3.5L12 19V5L7.5 9H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>',
+};
+
+function toolbar(active) {
+  const tool = (name, html, isActive) => `<div class="tool ${isActive ? 'active' : ''}">${html}</div>`;
+  return `<div class="topbar">
+    <div class="back"><i></i></div>
+    <div class="tools">
+      ${tool('font', '<span class="glyph">A</span>')}
+      ${tool('color', '<span class="rainbow-dot"></span>')}
+      ${tool('bg', '<span class="bg-glyph">A</span>')}
+      ${tool('align', icons.align)}
+      ${tool('clock', icons.clock, active === 'clock')}
+      ${tool('speech', icons.volume, active === 'speech')}
+      ${tool('templates', icons.albums)}
+    </div>
+    <div class="done-top">Done</div>
+  </div>`;
+}
+
+function textBase() {
+  return `<div class="scene"></div><div class="dim"></div>
+    <div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"><div class="arm left"></div><div class="arm right"></div></div></div>
+    <div class="canvas-text">Hi</div>
+    <div class="font-row">
+      <div class="font-chip selected" style="font-family:'Classic'">Classic</div>
+      <div class="font-chip" style="font-family:'Elegance'">Elegance</div>
+      <div class="font-chip" style="font-family:'Vintage'">Vintage</div>
+      <div class="font-chip" style="font-family:'Signature'">Signature</div>
+      <div class="font-chip" style="font-family:'Retro'">Retro</div>
+    </div>`;
+}
+
+function slider(name, dotClass, value, fillPercent, thumbPercent) {
+  return `<div class="slider-group">
+    <div class="slider-head"><div class="slider-name"><span class="dot ${dotClass}"></span>${name}</div><div class="slider-value">${value}</div></div>
+    <div class="slider"><div class="track"><b style="width:${fillPercent}%"></b></div><div class="thumb" style="left:${thumbPercent}%"></div></div>
+  </div>`;
+}
+
+let html = '';
+if (screen === 'duration') {
+  html = `${textBase()}${toolbar('clock')}
+  <div class="scrim"></div>
+  <div class="dark-sheet">
+    <div class="handle"></div>
+    <div class="sheet-head">
+      <div class="icon-btn">${icons.chevron}</div>
+      <div class="heading"><div class="title">Text duration</div><div class="subtitle">Choose when your text appears</div></div>
+      <div class="done-btn">Done</div>
+    </div>
+    <div class="timeline-card">
+      <div class="timeline-track"><div class="timeline-range" style="width:25%"></div></div>
+      <div class="timeline-labels"><span>0:00.0</span><strong>3.0s on screen</strong><span>0:12.0</span></div>
+    </div>
+    ${slider('Start', 'start', '0:00.0', '8%', '8%')}
+    ${slider('End', 'end', '0:03.0', '25%', '25%')}
+    <div class="note">Text stays on screen from 0:00.0 to 0:03.0 (3.0s). The preview updates as you drag.</div>
+  </div>`;
+} else if (screen === 'speech') {
+  html = `${textBase()}${toolbar('speech')}
+  <div class="scrim"></div>
+  <div class="dark-sheet">
+    <div class="handle"></div>
+    <div class="sheet-head">
+      <div class="icon-btn">${icons.chevron}</div>
+      <div class="heading"><div class="title">Text to speech</div><div class="subtitle">Hear how your text sounds</div></div>
+      <div class="done-btn">Done</div>
+    </div>
+    <div class="speech-card">
+      <div class="speech-text">Hi</div>
+      <div class="wave">${[10,20,30,16,26,12,22,32,18,26,14,24,12,20,10].map(h => `<i style="height:${h}px"></i>`).join('')}</div>
+    </div>
+    <div class="rate-row"><div class="rate-label">Speed</div><div class="rate-pills"><div class="rate-pill">0.75x</div><div class="rate-pill active">1x</div><div class="rate-pill">1.25x</div></div></div>
+    <div class="play-btn">${icons.speaker}Read aloud</div>
+    <div class="note center-note">Plays aloud for preview. The exported video keeps its original audio.</div>
+  </div>`;
+} else {
+  html = `<div class="scene"></div><div class="dim"></div>
+  <div class="topbar"><div class="back"><i></i></div><div class="tools"></div><div class="done-top">Done</div></div>
+  <div class="white-backdrop"></div>
+  <div class="white-sheet">
+    <div class="white-head"><div class="close-btn">${icons.close}</div><div class="white-title">Green screen</div><div class="space"></div></div>
+    <div class="white-note">Replace the background behind the person with a photo or a looping video. The result appears in the preview and the exported video.</div>
+    <div class="gs-preview"><div class="sun"></div><div class="spark"></div><div class="gs-badge">${icons.video}Video background</div></div>
+    <div class="white-note">Move and resize the person over the background.</div>
+    <div class="gs-section">Replace background</div>
+    <div class="gs-choices">
+      <div class="gs-choice"><div class="choice-icon">${icons.photo}</div><div class="choice-title">Photo</div><div class="choice-hint">Still image</div></div>
+      <div class="gs-choice selected"><div class="choice-icon">${icons.video}</div><div class="choice-title">Video</div><div class="choice-hint">Loops behind you</div></div>
+    </div>
+    <div class="gs-remove">${icons.remove}Remove background</div>
+  </div>`;
+}
+document.getElementById('phone').innerHTML = html;
+</script>
+</body>
+</html>

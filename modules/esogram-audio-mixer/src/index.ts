@@ -50,6 +50,8 @@ export type VideoExportSegment = {
   motionBlur?: number;
   /** Local photo used behind the person; supported only by updated Android builds. */
   backgroundImageUri?: string;
+  /** Local video used behind the person; debug-gated Android builds only. */
+  backgroundVideoUri?: string;
   /** Person position and size over that photo; native capability gated. */
   backgroundScale?: number;
   backgroundX?: number;
@@ -151,9 +153,14 @@ type NativeAudioMixer = {
   setMotionBlurPreview?(player: VideoPlayer, strength: number): Promise<void>;
   supportsVideoBackground?(): boolean;
   supportsNoiseReduction?(): boolean;
+  supportsVideoBackgroundVideo?(): boolean;
   supportsVideoBackgroundTransform?(): boolean;
+  supportsTextToSpeech?(): boolean;
+  speakText?(text: string, rate: number): Promise<boolean>;
+  stopSpeaking?(): void;
   setVideoBackgroundPreview?(player: VideoPlayer, backgroundUri: string | null): Promise<void>;
   setVideoBackgroundPreviewTransform?(player: VideoPlayer, backgroundUri: string, scale: number, x: number, y: number): Promise<void>;
+  setVideoBackgroundPreviewVideo?(player: VideoPlayer, backgroundVideoUri: string, scale: number, x: number, y: number, startMs: number): Promise<void>;
   createPersonMask?(imageUri: string): Promise<PersonMaskResult>;
   compositePersonPhoto?(foreground: string, background: string, mask: string): Promise<PersonMaskResult>;
   compositePersonPhotoWithTransform?(foreground: string, background: string, mask: string, scale: number, x: number, y: number): Promise<PersonMaskResult>;
@@ -192,6 +199,12 @@ export function supportsVideoBackground(): boolean {
   return NativeMixer?.supportsVideoBackground?.() === true;
 }
 
+/** True when the Android build can replace a video background with a looping video. */
+export function supportsVideoBackgroundVideo(): boolean {
+  return Platform.OS === 'android' && supportsVideoBackground() &&
+    NativeMixer?.supportsVideoBackgroundVideo?.() === true && typeof NativeMixer?.setVideoBackgroundPreviewVideo === 'function';
+}
+
 /** True when the Android build can size and move the person over a green-screen background. */
 export function supportsVideoBackgroundTransform(): boolean {
   return supportsVideoBackground() && NativeMixer?.supportsVideoBackgroundTransform?.() === true &&
@@ -219,6 +232,59 @@ export async function setVideoBackgroundPreview(player: VideoPlayer, backgroundU
     return;
   }
   await NativeMixer.setVideoBackgroundPreview(player, backgroundUri);
+}
+
+/** Apply a looping local video behind the person on a preview player. */
+export async function setVideoBackgroundVideoPreview(
+  player: VideoPlayer,
+  backgroundVideoUri: string,
+  transform: PersonTransform = { scale: 1, x: 0, y: 0 },
+  startMs = 0,
+): Promise<void> {
+  if (!supportsVideoBackgroundVideo() || !NativeMixer?.setVideoBackgroundPreviewVideo) {
+    throw new Error('Video green-screen backgrounds are not available in this build.');
+  }
+  if (!/^(file|content):\/\//.test(backgroundVideoUri)) throw new Error('Choose a local video as the video background.');
+  if (!isValidPersonTransform(transform) || !Number.isFinite(startMs) || startMs < 0) {
+    throw new Error('Invalid green-screen position.');
+  }
+  if (!isDefaultPersonTransform(transform) && !supportsVideoBackgroundTransform()) {
+    throw new Error('Green-screen position is not available in this build.');
+  }
+  await NativeMixer.setVideoBackgroundPreviewVideo(player, backgroundVideoUri, transform.scale, transform.x, transform.y, startMs);
+}
+
+/** True when the current build can read text aloud while editing. */
+export function supportsTextToSpeech(): boolean {
+  if (Platform.OS === 'web') return typeof window !== 'undefined' && 'speechSynthesis' in window;
+  return Platform.OS === 'android' && NativeMixer?.supportsTextToSpeech?.() === true &&
+    typeof NativeMixer?.speakText === 'function' && typeof NativeMixer?.stopSpeaking === 'function';
+}
+
+/** Read text aloud for preview. Exported video audio is not changed. */
+export async function speakText(text: string, rate = 1): Promise<void> {
+  const spoken = text.trim();
+  if (!spoken) throw new Error('Type some text to read aloud.');
+  if (spoken.length > 600) throw new Error('Text to speech supports up to 600 characters.');
+  if (!supportsTextToSpeech()) throw new Error('Text to speech needs an updated Android app build.');
+  const safeRate = Number.isFinite(rate) ? Math.min(2, Math.max(0.5, rate)) : 1;
+  if (Platform.OS === 'web') {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(spoken);
+    utterance.rate = safeRate;
+    utterance.lang = 'en-US';
+    window.speechSynthesis.speak(utterance);
+    return;
+  }
+  await NativeMixer!.speakText!(spoken, safeRate);
+}
+
+export function stopSpeaking(): void {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined') window.speechSynthesis?.cancel();
+    return;
+  }
+  if (Platform.OS === 'android') NativeMixer?.stopSpeaking?.();
 }
 
 export function supportsNoiseReduction(): boolean {
@@ -425,19 +491,31 @@ function validateSpeedCurves(segments: VideoExportSegment[]): void {
 function validateVideoBackground(segments: VideoExportSegment[]): void {
   const withTransform = segments.filter((segment) =>
     segment.backgroundScale !== undefined || segment.backgroundX !== undefined || segment.backgroundY !== undefined);
-  if (!segments.some((segment) => segment.backgroundImageUri !== undefined) && !withTransform.length) return;
+  const hasImage = segments.some((segment) => segment.backgroundImageUri !== undefined);
+  const hasVideo = segments.some((segment) => segment.backgroundVideoUri !== undefined);
+  if (!hasImage && !hasVideo && !withTransform.length) return;
   if (!supportsVideoBackground()) {
     throw new Error('Video backgrounds are not available in this build yet.');
+  }
+  if (hasVideo && !supportsVideoBackgroundVideo()) {
+    throw new Error('Video green-screen backgrounds are not available in this build yet.');
   }
   if (segments.some((segment) => segment.backgroundImageUri !== undefined &&
       (segment.still || !/^(file|content):\/\//.test(segment.backgroundImageUri)))) {
     throw new Error('Choose a local photo as the video background.');
   }
+  if (segments.some((segment) => segment.backgroundVideoUri !== undefined &&
+      (segment.still || !/^(file|content):\/\//.test(segment.backgroundVideoUri)))) {
+    throw new Error('Choose a local video as the video background.');
+  }
+  if (segments.some((segment) => segment.backgroundImageUri !== undefined && segment.backgroundVideoUri !== undefined)) {
+    throw new Error('Choose one green-screen background for each clip.');
+  }
   if (!withTransform.length) return;
   if (!supportsVideoBackgroundTransform()) {
     throw new Error('Green-screen position is not available in this build.');
   }
-  if (withTransform.some((segment) => segment.still || segment.backgroundImageUri === undefined ||
+  if (withTransform.some((segment) => segment.still || (segment.backgroundImageUri === undefined && segment.backgroundVideoUri === undefined) ||
       typeof segment.backgroundScale !== 'number' || typeof segment.backgroundX !== 'number' || typeof segment.backgroundY !== 'number' ||
       !isValidPersonTransform({ scale: segment.backgroundScale, x: segment.backgroundX, y: segment.backgroundY }))) {
     throw new Error('Invalid green-screen position.');

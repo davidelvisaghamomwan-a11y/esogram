@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Esogram text templates sheet — design mockup</title>
+<style>
+  @font-face { font-family: 'Classic'; src: url('../assets/fonts/editor/TikTokSans-SemiBold.ttf'); }
+  @font-face { font-family: 'Elegance'; src: url('../assets/fonts/editor/PlayfairDisplay-Regular.ttf'); }
+  @font-face { font-family: 'Neon'; src: url('../assets/fonts/editor/Abel-Regular.ttf'); }
+  @font-face { font-family: 'Retro'; src: url('../assets/fonts/editor/Fraunces-ExtraBoldItalic.ttf'); }
+  @font-face { font-family: 'Signature'; src: url('../assets/fonts/editor/Caveat-Regular.ttf'); }
+  @font-face { font-family: 'Typewriter'; src: url('../assets/fonts/editor/CourierPrime-Regular.ttf'); }
+  @font-face { font-family: 'Vintage'; src: url('../assets/fonts/editor/PlayfairDisplay-Bold.ttf'); }
+  @font-face { font-family: 'Bomb'; src: url('../assets/fonts/editor/Baloo2-ExtraBold.ttf'); }
+  @font-face { font-family: 'Comic Sans'; src: url('../assets/fonts/editor/ComicNeue-Bold.ttf'); }
+  @font-face { font-family: 'Verve'; src: url('../assets/fonts/editor/Oswald-Bold.ttf'); }
+  @font-face { font-family: 'TALLHAUS'; src: url('../assets/fonts/editor/Anton-Regular.ttf'); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #000; }
+  body { width: 860px; height: 1864px; overflow: hidden; }
+  .phone {
+    position: absolute; left: 0; top: 0; width: 430px; height: 932px;
+    transform: scale(2); transform-origin: top left; overflow: hidden;
+    background: #141118; font-family: 'Classic', system-ui, sans-serif;
+  }
+  .media {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 24% 22%, rgba(254,44,85,0.62), transparent 36%),
+      radial-gradient(circle at 78% 30%, rgba(37,244,238,0.44), transparent 38%),
+      radial-gradient(circle at 58% 78%, rgba(255,204,51,0.38), transparent 40%),
+      linear-gradient(155deg, #23172d 0%, #10131f 48%, #26121b 100%);
+  }
+  .canvas-text {
+    position: absolute; left: 50%; top: 27%; transform: translate(-50%, -50%);
+    font-size: 34px; font-weight: 600; color: #fff; letter-spacing: 0.4px;
+    text-shadow: 0 2px 10px rgba(0,0,0,0.55); white-space: nowrap;
+  }
+  .topbar {
+    position: absolute; left: 0; right: 0; top: 0; height: 96px; padding: 42px 18px 0;
+    display: flex; align-items: center; justify-content: space-between; color: #fff;
+    background: linear-gradient(rgba(0,0,0,0.5), transparent); opacity: 0.7;
+  }
+  .back { width: 28px; height: 28px; border-left: 3px solid #fff; border-bottom: 3px solid #fff; transform: rotate(45deg) scale(0.72); }
+  .top-tools { display: flex; gap: 22px; font-size: 25px; opacity: 0.96; }
+  .done-top { font-size: 17px; font-weight: 700; }
+  .scrim { position: absolute; inset: 0; background: rgba(0,0,0,0.46); }
+
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; max-height: 72%;
+    background: rgba(16,16,17,0.96); border-top-left-radius: 26px; border-top-right-radius: 26px;
+    border-top: 1px solid rgba(255,255,255,0.12); padding-top: 8px; padding-bottom: 32px;
+    display: flex; flex-direction: column; overflow: hidden;
+    box-shadow: 0 -18px 48px rgba(0,0,0,0.42);
+  }
+  .handle { align-self: center; width: 38px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.32); margin-bottom: 6px; flex: none; }
+  .header { min-height: 52px; display: flex; align-items: center; padding: 0 12px; gap: 10px; flex: none; }
+  .icon-btn { width: 40px; height: 40px; border-radius: 20px; background: rgba(255,255,255,0.14); display: flex; align-items: center; justify-content: center; flex: none; }
+  .chevron { width: 12px; height: 12px; border-right: 2.4px solid #fff; border-bottom: 2.4px solid #fff; transform: rotate(45deg) translateY(-2px); border-radius: 1px; }
+  .heading { flex: 1; display: flex; flex-direction: column; gap: 1px; }
+  .title { color: #fff; font-size: 17px; font-weight: 700; line-height: 21px; }
+  .subtitle { color: rgba(255,255,255,0.62); font-size: 12px; line-height: 15px; }
+  .done-btn { min-height: 40px; min-width: 54px; padding: 0 12px; border-radius: 20px; background: rgba(255,255,255,0.14); color: #fff; font-size: 14px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .tabs { display: flex; gap: 8px; padding: 8px 12px 10px; flex: none; }
+  .tab { min-height: 36px; padding: 0 15px; border-radius: 18px; background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.8); font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+  .tab.active { background: #fff; color: #111; font-weight: 800; }
+  .grid { display: flex; flex-wrap: wrap; gap: 10px; padding: 0 12px 8px; align-content: flex-start; }
+  .card { width: 198px; display: flex; flex-direction: column; gap: 6px; }
+  .preview {
+    height: 72px; border-radius: 16px; background: #2a2a2d; border: 1.5px solid rgba(255,255,255,0.08);
+    display: flex; align-items: center; justify-content: center; padding: 0 8px; position: relative; overflow: hidden;
+  }
+  .preview.selected { border-color: #fff; background: #343438; }
+  .preview span { white-space: nowrap; }
+  .badge { position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; border-radius: 11px; background: #fff; display: flex; align-items: center; justify-content: center; }
+  .badge svg { width: 13px; height: 13px; }
+  .card-label { color: rgba(255,255,255,0.66); font-size: 12px; line-height: 15px; font-weight: 600; text-align: center; }
+  .card.selected .card-label { color: #fff; font-weight: 800; }
+
+  /* Mirrors App textOverlayStyle at frameWidth 480: font 29.33px, padding 13.33/5.33. */
+  .t-classic { font-family: 'Classic'; font-size: 29.33px; color: #fff; text-shadow: 0 1.33px 5.33px rgba(0,0,0,0.85); }
+  .t-block { font-family: 'TALLHAUS'; font-size: 29.92px; color: #fff; background: #111; padding: 5.33px 13.33px; border-radius: 10.67px; }
+  .t-outline { font-family: 'Classic'; font-size: 29.33px; color: #fff; border: 2px solid #fff; border-radius: 10.67px; padding: 5.33px 13.33px; text-shadow: 1.33px 1.33px 1.33px #000; }
+  .t-impact { font-family: 'Verve'; font-size: 31.68px; color: #fff; text-shadow: 0 1.33px 5.33px rgba(0,0,0,0.85); }
+  .t-typewriter { font-family: 'Typewriter'; font-size: 26.99px; color: #fff; background: #111; padding: 5.33px 13.33px; border-radius: 10.67px; }
+  .t-elegance { font-family: 'Elegance'; font-size: 31.68px; color: #F7E8A0; text-shadow: 0 1.33px 5.33px rgba(0,0,0,0.85); }
+  .t-signature { font-family: 'Signature'; font-size: 36.37px; color: #fff; text-shadow: 0 1.33px 5.33px rgba(0,0,0,0.85); }
+  .t-vintage { font-family: 'Vintage'; font-size: 29.92px; color: #F5B8A6; text-shadow: 0 1.33px 5.33px rgba(0,0,0,0.85); }
+  .t-retro { font-family: 'Retro'; font-size: 30.8px; color: #FFCC33; text-shadow: 0 1.33px 5.33px rgba(0,0,0,0.85); }
+  .t-pop { font-family: 'Bomb'; font-size: 31.68px; color: #FE2C55; text-shadow: 0 1.33px 5.33px rgba(0,0,0,0.85); }
+  .t-comic { font-family: 'Comic Sans'; font-size: 29.92px; color: #FFCC33; border: 2px solid #FFCC33; border-radius: 10.67px; padding: 5.33px 13.33px; text-shadow: 1.33px 1.33px 1.33px #000; }
+  .t-neon { font-family: 'Neon'; font-size: 30.8px; color: #25F4EE; letter-spacing: 1px; text-shadow: 0 0 10px #25F4EE, 0 0 2px #25F4EE; }
+  .t-softglow { font-family: 'Classic'; font-size: 29.33px; color: #F0B8F5; text-shadow: 0 0 10px #F0B8F5; }
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="media"></div>
+  <div class="canvas-text">Your text</div>
+  <div class="topbar">
+    <div class="back"></div>
+    <div class="top-tools"><div>A</div><div>◉</div><div>▣</div><div>≡</div><div>▦</div></div>
+    <div class="done-top">Done</div>
+  </div>
+  <div class="scrim"></div>
+  <div class="sheet">
+    <div class="handle"></div>
+    <div class="header">
+      <div class="icon-btn"><div class="chevron"></div></div>
+      <div class="heading">
+        <div class="title">Text templates</div>
+        <div class="subtitle">Tap a style to update your text</div>
+      </div>
+      <div class="done-btn">Done</div>
+    </div>
+    <div class="tabs">
+      <div class="tab active">All</div><div class="tab">Bold</div><div class="tab">Elegant</div><div class="tab">Playful</div><div class="tab">Glow</div>
+    </div>
+    <div class="grid">
+      <div class="card selected">
+        <div class="preview selected"><span class="t-classic">Aa</span><div class="badge"><svg viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></div></div>
+        <div class="card-label">Classic</div>
+      </div>
+      <div class="card"><div class="preview"><span class="t-block">Aa</span></div><div class="card-label">Bold block</div></div>
+      <div class="card"><div class="preview"><span class="t-outline">Aa</span></div><div class="card-label">Outline</div></div>
+      <div class="card"><div class="preview"><span class="t-impact">Aa</span></div><div class="card-label">Impact</div></div>
+      <div class="card"><div class="preview"><span class="t-typewriter">Aa</span></div><div class="card-label">Typewriter</div></div>
+      <div class="card"><div class="preview"><span class="t-elegance">Aa</span></div><div class="card-label">Elegance</div></div>
+      <div class="card"><div class="preview"><span class="t-signature">Aa</span></div><div class="card-label">Signature</div></div>
+      <div class="card"><div class="preview"><span class="t-vintage">Aa</span></div><div class="card-label">Vintage</div></div>
+      <div class="card"><div class="preview"><span class="t-retro">Aa</span></div><div class="card-label">Retro</div></div>
+      <div class="card"><div class="preview"><span class="t-pop">Aa</span></div><div class="card-label">Pop</div></div>
+      <div class="card"><div class="preview"><span class="t-comic">Aa</span></div><div class="card-label">Comic</div></div>
+      <div class="card"><div class="preview"><span class="t-neon">Aa</span></div><div class="card-label">Neon</div></div>
+      <div class="card"><div class="preview"><span class="t-softglow">Aa</span></div><div class="card-label">Soft glow</div></div>
+    </div>
+  </div>
+</div>
+<script>
+  if (new URLSearchParams(location.search).has('full')) {
+    document.body.style.height = '2440px';
+    document.querySelector('.phone').style.height = '1220px';
+  }
+</script>
+</body>
+</html>

@@ -16,6 +16,7 @@ import expo.modules.video.player.VideoPlayer
 @androidx.annotation.OptIn(UnstableApi::class)
 class AudioMixerModule : Module() {
   private val reelPrefetch = ReelHeadPrefetch()
+  private var textSpeaker: TextSpeaker? = null
 
   private val context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
@@ -97,7 +98,23 @@ class AudioMixerModule : Module() {
       }
     }
     Function("supportsVideoBackground") { true }
+    // Debug builds allow device verification; release builds stay gated.
+    Function("supportsVideoBackgroundVideo") { BuildConfig.DEBUG }
     Function("supportsVideoBackgroundTransform") { BuildConfig.DEBUG }
+    // Debug builds allow device verification; release builds stay gated.
+    Function("supportsTextToSpeech") { BuildConfig.DEBUG }
+    AsyncFunction("speakText") Coroutine { text: String, rate: Double ->
+      require(BuildConfig.DEBUG) { "Text to speech is not available in this build." }
+      require(text.isNotBlank() && text.length <= 600) { "Invalid text to speak." }
+      require(rate.isFinite() && rate in 0.5..2.0) { "Invalid speech rate." }
+      withContext(Dispatchers.Main) {
+        val speaker = textSpeaker ?: TextSpeaker(context).also { textSpeaker = it }
+        speaker.speak(text.trim(), rate.toFloat())
+      }
+    }
+    Function("stopSpeaking") {
+      textSpeaker?.stop()
+    }
     Function("supportsNoiseReduction") { true }
     AsyncFunction("setVideoBackgroundPreview") Coroutine { videoPlayer: VideoPlayer, backgroundUri: String? ->
       backgroundUri?.let {
@@ -120,6 +137,25 @@ class AudioMixerModule : Module() {
       withContext(Dispatchers.Main) {
         videoPlayer.player.setVideoEffects(listOf(PersonBackgroundVideoEffect(context.applicationContext, backgroundUri, transform)))
       }
+    }
+    AsyncFunction("setVideoBackgroundPreviewVideo") Coroutine { videoPlayer: VideoPlayer, backgroundVideoUri: String, scale: Double, x: Double, y: Double, startMs: Double ->
+      require(BuildConfig.DEBUG) { "Video green-screen backgrounds are not available in this build." }
+      val uri = Uri.parse(backgroundVideoUri)
+      require(uri.scheme == "file" || uri.scheme == "content") { "Choose a local video as the video background." }
+      require(scale.isFinite() && scale in 0.5..1.5 && x.isFinite() && x in -0.5..0.5 && y.isFinite() && y in -0.5..0.5) {
+        "Invalid green-screen position."
+      }
+      require(startMs.isFinite() && startMs >= 0.0) { "Invalid green-screen start time." }
+      val transform = PersonTransform(scale.toFloat(), x.toFloat(), y.toFloat())
+      withContext(Dispatchers.Main) {
+        videoPlayer.player.setVideoEffects(listOf(PersonBackgroundVideoEffect(
+          context.applicationContext, null, transform, backgroundVideoUri, Math.round(startMs)
+        )))
+      }
+    }
+    OnDestroy {
+      textSpeaker?.close()
+      textSpeaker = null
     }
 
     AsyncFunction("createPersonMask") { imageUri: String, promise: Promise ->

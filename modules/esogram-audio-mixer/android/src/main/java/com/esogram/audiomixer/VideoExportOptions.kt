@@ -21,7 +21,9 @@ class VideoSegmentOption : Record {
   /** Per-clip motion trail strength from zero to one. */
   @Field var motionBlur: Double? = null
   @Field var backgroundImageUri: String? = null
-  /** Person size and position over the green-screen photo. */
+  /** Local video used behind the person; debug-gated. */
+  @Field var backgroundVideoUri: String? = null
+  /** Person size and position over the green-screen background. */
   @Field var backgroundScale: Double? = null
   @Field var backgroundX: Double? = null
   @Field var backgroundY: Double? = null

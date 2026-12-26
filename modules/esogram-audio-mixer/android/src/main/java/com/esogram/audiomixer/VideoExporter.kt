@@ -67,8 +67,11 @@ object VideoExporter {
         (it.noiseReduction != null && (it.still || !it.noiseReduction!!.isFinite() || it.noiseReduction!! !in 0.0..1.0)) ||
         (it.backgroundImageUri != null && (it.still ||
           Uri.parse(it.backgroundImageUri).scheme !in listOf("file", "content"))) ||
+        (it.backgroundVideoUri != null && (it.still || !BuildConfig.DEBUG ||
+          Uri.parse(it.backgroundVideoUri).scheme !in listOf("file", "content"))) ||
+        (it.backgroundImageUri != null && it.backgroundVideoUri != null) ||
         ((it.backgroundScale != null || it.backgroundX != null || it.backgroundY != null) &&
-          (it.still || it.backgroundImageUri == null || it.backgroundScale == null || it.backgroundX == null || it.backgroundY == null ||
+          (it.still || (it.backgroundImageUri == null && it.backgroundVideoUri == null) || it.backgroundScale == null || it.backgroundX == null || it.backgroundY == null ||
             !it.backgroundScale!!.isFinite() || it.backgroundScale!! !in 0.5..1.5 ||
             !it.backgroundX!!.isFinite() || it.backgroundX!! !in -0.5..0.5 ||
             !it.backgroundY!!.isFinite() || it.backgroundY!! !in -0.5..0.5)) }
@@ -202,13 +205,15 @@ object VideoExporter {
             effects.add(FrameTransform(scale.toFloat(), offsetX.toFloat(), offsetY.toFloat()))
           }
         }
-        segment.backgroundImageUri?.let { background ->
+        val backgroundImage = segment.backgroundImageUri
+        val backgroundVideo = segment.backgroundVideoUri
+        if (backgroundImage != null || backgroundVideo != null) {
           val personTransform = PersonTransform(
             (segment.backgroundScale ?: 1.0).toFloat(),
             (segment.backgroundX ?: 0.0).toFloat(),
             (segment.backgroundY ?: 0.0).toFloat()
           )
-          effects.add(PersonBackgroundVideoEffect(context.applicationContext, background, personTransform))
+          effects.add(PersonBackgroundVideoEffect(context.applicationContext, backgroundImage, personTransform, backgroundVideo))
         }
         if (options.maxFrameRate in 1..60) {
           effects.add(FrameDropEffect.createDefaultFrameDropEffect(options.maxFrameRate.toFloat()))

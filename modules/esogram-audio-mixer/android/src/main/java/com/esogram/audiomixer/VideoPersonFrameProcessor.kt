@@ -27,21 +27,26 @@ internal data class ForegroundConfidence(val width: Int, val height: Int, val va
  * Call off the main thread: on-device inference waits for its result.
  */
 internal class VideoPersonFrameProcessor(
-  private val background: Bitmap,
+  private val background: Bitmap?,
   private val maskFor: (Bitmap) -> ForegroundConfidence,
   private val closeMask: () -> Unit = {},
 ) : Closeable {
   private var closed = false
 
-  @Synchronized fun process(frame: Bitmap, transform: PersonTransform = PersonTransform()): Bitmap {
+  @Synchronized fun process(
+    frame: Bitmap,
+    transform: PersonTransform = PersonTransform(),
+    backgroundOverride: Bitmap? = null,
+  ): Bitmap {
     check(!closed) { "The video background processor is closed." }
-    require(!frame.isRecycled && !background.isRecycled)
+    val backdrop = backgroundOverride ?: background ?: error("The video background is missing.")
+    require(!backdrop.isRecycled && !frame.isRecycled) { "The video background is recycled." }
     val matte = maskFor(frame).toBitmap()
     var output: Bitmap? = null
     try {
       val result = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)
       output = result
-      drawPersonComposite(frame, background, matte, result, transform)
+      drawPersonComposite(frame, backdrop, matte, result, transform)
       return result
     } catch (error: Throwable) {
       output?.recycle()
@@ -59,7 +64,7 @@ internal class VideoPersonFrameProcessor(
 
   companion object {
     /** One STREAM_MODE model is reused for the whole ordered video. */
-    fun onDevice(background: Bitmap): VideoPersonFrameProcessor {
+    fun onDevice(background: Bitmap?): VideoPersonFrameProcessor {
       val segmenter = Segmentation.getClient(
         SelfieSegmenterOptions.Builder()
           .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)

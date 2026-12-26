@@ -24,7 +24,10 @@ import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { textSliderLayout } from './textEditorLayout';
 import { fontStyle, textBackgroundMode, textOverlayStyle } from './overlays';
 import { TextTemplateSheet } from './TextTemplateSheet';
+import { TextDurationSheet } from './TextDurationSheet';
+import { TextToSpeechSheet } from './TextToSpeechSheet';
 import type { TextTemplate, TextStylePatch as TextTemplatePatch } from './textTemplates';
+import { supportsTextToSpeech } from '@esogram/audio-mixer';
 import {
   clampTextSize,
   EDITOR_TEXT_COLORS,
@@ -54,7 +57,7 @@ export type TextStylePreset = TextOverlay['font'];
 export type OverlayTextItem = TextOverlay;
 /** Closed hides the style strip; styles shows it; editing shows it with the input focused. */
 export type EditorSheetState = 'closed' | 'styles' | 'editing';
-type TextStylePatch = TextTemplatePatch & Partial<Pick<TextOverlay, 'x' | 'y' | 'rotation'>>;
+type TextStylePatch = TextTemplatePatch & Partial<Pick<TextOverlay, 'x' | 'y' | 'rotation' | 'start' | 'end'>>;
 export type TextEditorFrame = { x: number; y: number; width: number; height: number };
 
 type Props = {
@@ -64,6 +67,8 @@ type Props = {
   bottomInset: number;
   /** The visible media rectangle inside the stage, in root coordinates. */
   frame: TextEditorFrame;
+  /** Full timeline length in seconds; bounds the text start and end controls. */
+  totalDuration: number;
   panel: TextEditorPanel;
   onPanelChange: (panel: TextEditorPanel) => void;
   onChangeText: (value: string) => void;
@@ -194,7 +199,7 @@ function TextSizeSlider({ value, onChange, top, height }: {
 }
 
 export function TextEditor({
-  item, width, topInset, bottomInset, frame, panel, onPanelChange,
+  item, width, topInset, bottomInset, frame, totalDuration, panel, onPanelChange,
   onChangeText, onUpdate, onDone, onCancel, onDelete, onSheetVisibilityChange, mediaBackdrop,
 }: Props) {
   const { height: screenHeight } = useWindowDimensions();
@@ -206,6 +211,9 @@ export function TextEditor({
   const [editorSheetState, setEditorSheetState] = useState<EditorSheetState>('editing');
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const templatesOpenRef = useRef(false);
+  const [durationOpen, setDurationOpen] = useState(false);
+  const [speechOpen, setSpeechOpen] = useState(false);
+  const speechOpenRef = useRef(false);
   const sheetVisible = editorSheetState !== 'closed';
   const controlsOpacity = useRef(new Animated.Value(1)).current;
   const inputRef = useRef<TextInput>(null);
@@ -295,7 +303,7 @@ export function TextEditor({
     // Android Back can dismiss the keyboard without blurring the input.
     const show = Keyboard.addListener('keyboardDidShow', () => { keyboardWasShown.current = true; });
     const hide = Keyboard.addListener('keyboardDidHide', () => {
-      if (!keyboardWasShown.current || templatesOpenRef.current) return;
+      if (!keyboardWasShown.current || templatesOpenRef.current || speechOpenRef.current) return;
       hideSheetRef.current();
     });
     return () => { show.remove(); hide.remove(); };
@@ -304,6 +312,9 @@ export function TextEditor({
   const openTemplates = () => {
     keyboardWasShown.current = false;
     templatesOpenRef.current = true;
+    setDurationOpen(false);
+    setSpeechOpen(false);
+    speechOpenRef.current = false;
     onPanelChange('font');
     controlsOpacity.stopAnimation();
     controlsOpacity.setValue(1);
@@ -323,6 +334,52 @@ export function TextEditor({
   };
   const handleTemplateSelect = (template: TextTemplate) => {
     onUpdate(template.patch);
+  };
+  const openDuration = () => {
+    keyboardWasShown.current = false;
+    templatesOpenRef.current = false;
+    setTemplatesOpen(false);
+    setSpeechOpen(false);
+    speechOpenRef.current = false;
+    setDurationOpen(true);
+    onPanelChange('font');
+    controlsOpacity.stopAnimation();
+    controlsOpacity.setValue(1);
+    setEditorSheetState('styles');
+    onSheetVisibilityChange(true);
+    Keyboard.dismiss();
+    inputRef.current?.blur();
+  };
+  const closeDuration = () => {
+    setDurationOpen(false);
+    requestAnimationFrame(() => {
+      showSheet();
+      inputRef.current?.focus();
+    });
+  };
+  const openSpeech = () => {
+    if (!supportsTextToSpeech()) return;
+    keyboardWasShown.current = false;
+    templatesOpenRef.current = false;
+    speechOpenRef.current = true;
+    setTemplatesOpen(false);
+    setDurationOpen(false);
+    setSpeechOpen(true);
+    onPanelChange('font');
+    controlsOpacity.stopAnimation();
+    controlsOpacity.setValue(1);
+    setEditorSheetState('styles');
+    onSheetVisibilityChange(true);
+    Keyboard.dismiss();
+    inputRef.current?.blur();
+  };
+  const closeSpeech = () => {
+    speechOpenRef.current = false;
+    setSpeechOpen(false);
+    requestAnimationFrame(() => {
+      showSheet();
+      inputRef.current?.focus();
+    });
   };
   const cycleBackground = () => {
     const next: TextBackground = backgroundMode === 'none' ? 'solid' : backgroundMode === 'solid' ? 'outline' : 'none';
@@ -500,6 +557,16 @@ export function TextEditor({
           <Pressable accessibilityRole="button" accessibilityLabel={`Change text alignment, ${item.align ?? 'center'}`} onPress={cycleAlign} style={styles.toolbarButton}>
             <MaterialCommunityIcons name={item.align === 'left' ? 'format-align-left' : item.align === 'right' ? 'format-align-right' : 'format-align-center'} size={25} color="#FFFFFF" />
           </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Set text duration" accessibilityState={{ expanded: durationOpen }}
+            onPress={openDuration} style={styles.toolbarButton}>
+            <Ionicons name="time-outline" size={24} color="#FFFFFF" />
+          </Pressable>
+          {supportsTextToSpeech() ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Text to speech" accessibilityState={{ expanded: speechOpen }}
+              onPress={openSpeech} style={styles.toolbarButton}>
+              <Ionicons name="volume-high-outline" size={23} color="#FFFFFF" />
+            </Pressable>
+          ) : null}
           <Pressable accessibilityRole="button" accessibilityLabel="Text templates" accessibilityState={{ expanded: templatesOpen }}
             onPress={openTemplates} style={styles.toolbarButton}>
             <Ionicons name="albums-outline" size={24} color="#FFFFFF" />
@@ -625,6 +692,12 @@ export function TextEditor({
         </View>
       </Animated.View>
 
+      {durationOpen ? (
+        <TextDurationSheet item={item} totalDuration={totalDuration} onUpdate={onUpdate} onClose={closeDuration} />
+      ) : null}
+      {speechOpen ? (
+        <TextToSpeechSheet text={item.text} onClose={closeSpeech} />
+      ) : null}
       {templatesOpen ? (
         <TextTemplateSheet item={item} onSelect={handleTemplateSelect} onClose={closeTemplates} />
       ) : null}
@@ -638,7 +711,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingBottom: 12 },
   topBarSide: { width: TOUCH_TARGET, height: TOUCH_TARGET, justifyContent: 'center', alignItems: 'center' },
   toolbarIcons: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  toolbarButton: { alignItems: 'center', justifyContent: 'center', width: '20%', maxWidth: TOUCH_TARGET + 4, height: TOUCH_TARGET },
+  toolbarButton: { alignItems: 'center', justifyContent: 'center', flex: 1, maxWidth: TOUCH_TARGET, height: TOUCH_TARGET },
   serif: { color: '#FFFFFF', fontSize: 26 },
   background: { width: 22, height: 22, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
   backgroundOn: { backgroundColor: '#FFFFFF' },

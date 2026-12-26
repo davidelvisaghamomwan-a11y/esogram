@@ -196,6 +196,7 @@ export function draftPublishMetadata(draft: EditorDraft): Record<string, unknown
         })) } : {}),
         ...(segment.motionBlur !== undefined ? { motion_blur: segment.motionBlur } : {}),
         ...(segment.backgroundImageUri ? { background_image_uri: segment.backgroundImageUri } : {}),
+        ...(segment.backgroundVideoUri ? { background_video_uri: segment.backgroundVideoUri } : {}),
         ...(segment.backgroundTransform ? { background_transform: segment.backgroundTransform } : {}),
       })),
       active_segment_id: draft.timeline.activeSegmentId,

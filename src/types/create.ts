@@ -108,6 +108,8 @@ export type EditorClip = {
   enhance?: boolean;
   /** Local photo used behind the person in this video clip. */
   backgroundImageUri?: string;
+  /** Local video used behind the person in this video clip. */
+  backgroundVideoUri?: string;
   /** Person position and size over the green-screen background. */
   backgroundTransform?: PersonTransform;
 };

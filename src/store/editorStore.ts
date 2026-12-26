@@ -142,7 +142,7 @@ export function sourceAtTimeline(
   return { index, source: sourceForClipTime(clip, Math.max(0, time - start), speed) };
 }
 
-export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'appearance'> & { animation?: OverlayAnimation };
+export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'appearance'> & { animation?: OverlayAnimation } & Partial<Pick<TextOverlay, 'start' | 'end'>>;
 
 export type OverlayTransformPatch = { x?: number; y?: number; scale?: number; rotation?: number };
 
@@ -204,8 +204,10 @@ export type EditorState = {
   setActiveClipVoicePitch: (clipId: string, pitch: number | null) => boolean;
   setActiveClipVoiceFilter: (clipId: string, filter: VideoVoiceFilter | null) => boolean;
   setActiveClipMotionBlur: (clipId: string, strength: number | null) => boolean;
-  /** Set or remove a video clip's green-screen background. */
+  /** Set or remove a video clip's green-screen photo background. */
   setClipBackgroundImage: (clipId: string, uri: string | null) => boolean;
+  /** Set or remove a video clip's green-screen video background. */
+  setClipBackgroundVideo: (clipId: string, uri: string | null) => boolean;
   /** Move or resize the person over a green-screen background. */
   setClipBackgroundTransform: (clipId: string, transform: PersonTransform | null) => boolean;
   restoreClipSpeedEdit: (snapshot: ClipSpeedEditSnapshot) => boolean;
@@ -548,9 +550,35 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
         if (item.id !== clipId) return item;
         const next = { ...item };
         if (uri === null) {
+          if (!next.backgroundVideoUri) delete next.backgroundTransform;
           delete next.backgroundImageUri;
-          delete next.backgroundTransform;
-        } else next.backgroundImageUri = uri;
+        } else {
+          if (next.backgroundVideoUri) delete next.backgroundTransform;
+          delete next.backgroundVideoUri;
+          next.backgroundImageUri = uri;
+        }
+        return next;
+      }),
+    }));
+    return true;
+  },
+
+  setClipBackgroundVideo: (clipId, uri) => {
+    const clip = get().clips.find((item) => item.id === clipId);
+    if (!clip || clip.type !== 'video') return false;
+    if (uri !== null && !/^(file|content):\/\//.test(uri)) return false;
+    set((state) => ({
+      clips: state.clips.map((item) => {
+        if (item.id !== clipId) return item;
+        const next = { ...item };
+        if (uri === null) {
+          if (!next.backgroundImageUri) delete next.backgroundTransform;
+          delete next.backgroundVideoUri;
+        } else {
+          if (next.backgroundImageUri) delete next.backgroundTransform;
+          delete next.backgroundImageUri;
+          next.backgroundVideoUri = uri;
+        }
         return next;
       }),
     }));
@@ -559,7 +587,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
 
   setClipBackgroundTransform: (clipId, transform) => {
     const clip = get().clips.find((item) => item.id === clipId);
-    if (!clip || clip.type !== 'video' || !clip.backgroundImageUri) return false;
+    if (!clip || clip.type !== 'video' || (!clip.backgroundImageUri && !clip.backgroundVideoUri)) return false;
     if (transform !== null && (typeof transform.scale !== 'number' || !Number.isFinite(transform.scale) || transform.scale < 0.5 || transform.scale > 1.5 ||
       typeof transform.x !== 'number' || !Number.isFinite(transform.x) || Math.abs(transform.x) > 0.5 ||
       typeof transform.y !== 'number' || !Number.isFinite(transform.y) || Math.abs(transform.y) > 0.5)) return false;
@@ -771,7 +799,8 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
             voiceFilter: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voiceFilter : undefined,
             motionBlur: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.motionBlur : undefined,
             ...(type === 'video' && clip.backgroundImageUri ? { backgroundImageUri: clip.backgroundImageUri } : { backgroundImageUri: undefined }),
-            ...(type === 'video' && clip.backgroundImageUri && clip.backgroundTransform ? { backgroundTransform: clip.backgroundTransform } : { backgroundTransform: undefined }) }
+            ...(type === 'video' && clip.backgroundVideoUri ? { backgroundVideoUri: clip.backgroundVideoUri } : { backgroundVideoUri: undefined }),
+            ...(type === 'video' && (clip.backgroundImageUri || clip.backgroundVideoUri) && clip.backgroundTransform ? { backgroundTransform: clip.backgroundTransform } : { backgroundTransform: undefined }) }
         : clip
     );
     const next: Partial<EditorState> = { clips, isPlaying: false };
