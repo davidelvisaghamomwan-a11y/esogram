@@ -62,6 +62,7 @@ object VideoExporter {
         (it.playbackSpeed ?: speed) !in 0.25..4.0 ||
         (it.voicePitch != null && (it.still || !it.voicePitch!!.isFinite() || it.voicePitch!! !in 0.5..2.0)) ||
         (it.voiceFilter != null && (it.still || it.voicePitch != null || it.voiceFilter !in listOf("robot", "megaphone", "echo", "vibrato"))) ||
+        (it.motionBlur != null && (it.still || !it.motionBlur!!.isFinite() || it.motionBlur!! !in 0.0..1.0)) ||
         (it.backgroundImageUri != null && (it.still ||
           Uri.parse(it.backgroundImageUri).scheme !in listOf("file", "content"))) }
     ) {
@@ -192,6 +193,7 @@ object VideoExporter {
         if (segmentDetail != null && (segmentDetail.sharpen != 0.0 || segmentDetail.vignette != 0.0 || segmentDetail.grain > 0.0)) {
           effects.add(VideoDetailEffect(segmentDetail.sharpen.toFloat(), segmentDetail.vignette.toFloat(), segmentDetail.grain.toFloat()))
         }
+        segment.motionBlur?.takeIf { it > 0.0 }?.let { effects.add(MotionBlurVideoEffect(it.toFloat())) }
         val audio = mutableListOf<AudioProcessor>()
         val applyGain = !(options.cameraVolume >= 1.0)
         if (segment.voicePitch != null || segment.voiceFilter != null || applyGain) audio.add(ToInt16PcmAudioProcessor())

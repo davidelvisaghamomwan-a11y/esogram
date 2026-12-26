@@ -375,6 +375,31 @@ test('Four preview requires the native capability and validates strength', async
   assert.deepEqual(calls, [[player, 0.5], [player, 0]]);
 });
 
+test('motion blur preview and export require native support and valid video strengths', async () => {
+  const calls = [];
+  const bridge = (supported) => loadExports('modules/esogram-audio-mixer/src/index.ts', (id) => {
+    if (id === 'react-native') return { Platform: { OS: 'android' } };
+    if (id === 'expo-modules-core') return { requireOptionalNativeModule: () => ({
+      supportsMotionBlur: () => supported,
+      setMotionBlurPreview: async (...args) => { calls.push(['preview', ...args]); },
+      exportTimeline: async (options) => { calls.push(['timeline', options]); },
+      exportVideo: async (uri, options) => { calls.push(['video', uri, options]); },
+    }) };
+    throw Error(id);
+  });
+  const player = { id: 'preview' };
+  const options = { segments: [{ sourceUri: 'file:///video.mp4', startMs: 0, endMs: 3000, motionBlur: 0.5 }], overlays: [], speed: 1 };
+  await assert.rejects(bridge(false).setMotionBlurPreview(player, 0.5), /not available/);
+  await assert.rejects(bridge(false).default.exportTimeline(options), /not available/);
+  await assert.rejects(bridge(true).setMotionBlurPreview(player, NaN), /Invalid/);
+  await assert.rejects(bridge(true).default.exportVideo('file:///video.mp4', { segments: [{ ...options.segments[0], still: true }] }), /Invalid/);
+  await assert.rejects(bridge(true).default.exportTimeline({ ...options, segments: [{ ...options.segments[0], motionBlur: 1.1 }] }), /Invalid/);
+  await bridge(true).setMotionBlurPreview(player, 0.5);
+  await bridge(true).default.exportTimeline(options);
+  await bridge(true).default.exportVideo('file:///video.mp4', options);
+  assert.deepEqual(calls, [['preview', player, 0.5], ['timeline', options], ['video', 'file:///video.mp4', options]]);
+});
+
 test('video backgrounds are gated on both export paths and only accept local photos', async () => {
   const calls = [];
   const bridge = (supported) => loadExports('modules/esogram-audio-mixer/src/index.ts', (id) => {

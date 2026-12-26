@@ -18,6 +18,8 @@ class VideoSegmentOption : Record {
   @Field var speedCurve: List<VideoSpeedChangeOption>? = null
   @Field var voicePitch: Double? = null
   @Field var voiceFilter: String? = null
+  /** Per-clip motion trail strength from zero to one. */
+  @Field var motionBlur: Double? = null
   @Field var backgroundImageUri: String? = null
   @Field var colorMatrix: List<Double>? = null
   @Field var detail: VideoDetailOptions? = null

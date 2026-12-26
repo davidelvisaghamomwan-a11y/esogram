@@ -46,6 +46,8 @@ export type VideoExportSegment = {
   voicePitch?: number;
   /** Original-audio filter; native capability gated. */
   voiceFilter?: VideoVoiceFilter;
+  /** Per-clip motion blur strength, gated until Android playback and export are verified. */
+  motionBlur?: number;
   /** Local photo used behind the person; supported only by updated Android builds. */
   backgroundImageUri?: string;
   /** Column-major RGBA matrix for this segment. */
@@ -122,6 +124,8 @@ type NativeAudioMixer = {
   supportsVoiceFilterPreview?(): boolean;
   supportsFourEffect?(): boolean;
   setFourEffectPreview?(player: VideoPlayer, strength: number): Promise<void>;
+  supportsMotionBlur?(): boolean;
+  setMotionBlurPreview?(player: VideoPlayer, strength: number): Promise<void>;
   supportsVideoBackground?(): boolean;
   createPersonMask?(imageUri: string): Promise<PersonMaskResult>;
   compositePersonPhoto?(foreground: string, background: string, mask: string): Promise<PersonMaskResult>;
@@ -274,6 +278,16 @@ export function supportsFourEffect(): boolean {
   return NativeMixer?.supportsFourEffect?.() === true && typeof NativeMixer?.setFourEffectPreview === 'function';
 }
 
+export function supportsMotionBlur(): boolean {
+  return NativeMixer?.supportsMotionBlur?.() === true && typeof NativeMixer?.setMotionBlurPreview === 'function';
+}
+
+export async function setMotionBlurPreview(player: VideoPlayer, strength: number): Promise<void> {
+  if (!Number.isFinite(strength) || strength < 0 || strength > 1) throw new Error('Invalid motion blur strength.');
+  if (!supportsMotionBlur() || !NativeMixer?.setMotionBlurPreview) throw new Error('Motion blur preview is not available in this build.');
+  await NativeMixer.setMotionBlurPreview(player, strength);
+}
+
 /** Apply to a dedicated preview player; the capability is gated until device verification. */
 export async function setFourEffectPreview(player: VideoPlayer, strength: number): Promise<void> {
   if (!Number.isFinite(strength) || strength < 0 || strength > 1) throw new Error('Invalid Four effect strength.');
@@ -335,6 +349,16 @@ function validateVoiceFilter(segments: VideoExportSegment[]): void {
   }
 }
 
+function validateMotionBlur(segments: VideoExportSegment[]): void {
+  const altered = segments.filter((segment) => segment.motionBlur !== undefined);
+  if (!altered.length) return;
+  if (!supportsMotionBlur()) throw new Error('Motion blur export is not available in this app build.');
+  if (altered.some((segment) => segment.still || typeof segment.motionBlur !== 'number' ||
+      !Number.isFinite(segment.motionBlur) || segment.motionBlur < 0 || segment.motionBlur > 1)) {
+    throw new Error('Invalid motion blur strength.');
+  }
+}
+
 export default {
   async mix(
     videoUri: string,
@@ -362,6 +386,7 @@ export default {
     validateVoicePitch(options.segments);
     validateVoiceFilter(options.segments);
     validateVideoBackground(options.segments);
+    validateMotionBlur(options.segments);
     if (options.fourEffectWindows?.length && !NativeMixer.supportsFourEffect?.()) {
       throw new Error('Update Esogram to export the Four effect.');
     }
@@ -395,6 +420,7 @@ export default {
     validateVoicePitch(options.segments);
     validateVoiceFilter(options.segments);
     validateVideoBackground(options.segments);
+    validateMotionBlur(options.segments);
     return NativeMixer.exportVideo(videoUri, options);
   },
 } satisfies NativeAudioMixer;

@@ -73,6 +73,14 @@ class AudioMixerModule : Module() {
     }
     // Keep gated until the live preview and device export have been verified.
     Function("supportsFourEffect") { false }
+    // Preview and export remain gated until verified with a real Android video.
+    Function("supportsMotionBlur") { false }
+    AsyncFunction("setMotionBlurPreview") Coroutine { videoPlayer: VideoPlayer, strength: Double ->
+      require(strength.isFinite() && strength in 0.0..1.0) { "Invalid motion blur strength." }
+      withContext(Dispatchers.Main) {
+        videoPlayer.player.setVideoEffects(if (strength > 0.0) listOf(MotionBlurVideoEffect(strength.toFloat())) else emptyList())
+      }
+    }
     AsyncFunction("setFourEffectPreview") Coroutine { videoPlayer: VideoPlayer, strength: Double ->
       require(strength.isFinite() && strength in 0.0..1.0) { "Invalid Four effect strength." }
       withContext(Dispatchers.Main) {
