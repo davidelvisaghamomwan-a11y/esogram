@@ -131,6 +131,7 @@ test('camera reviews the composed photo, discards stale results, and sends ordin
     setPreparingPhoto: () => {}, setGalleryUri: () => {}, setHint: () => {},
     openEditorWithAsset: (asset) => opened.push(asset), Alert: { alert: (...args) => alerts.push(args) },
     Date, captureFilter: undefined, activeEffect: null, retouch: false,
+    initialOnlineFilter: { id: 'test-online', name: 'Test', lutText: '', licence: 'CC0', attribution: 'Test' },
   };
   const run = (d) => {
     const mod = { exports: null };
@@ -140,6 +141,7 @@ test('camera reviews the composed photo, discards stale results, and sends ordin
   await run(deps);
   assert.equal(opened.length, 0);
   assert.deepEqual([reviews[0].uri, reviews[0].width, reviews[0].height], ['file:///composed.jpg', 900, 1200]);
+  assert.equal(reviews[0].initialOnlineFilter?.id, 'test-online', 'camera online filter stays on a composed photo');
   assert.equal(deps.photoReviewRef.current, reviews[0]);
   assert.ok(deps.photoReviewSessionRef.current);
   assert.equal(deps.cameraReadyRef.current, false);
@@ -154,6 +156,7 @@ test('camera reviews the composed photo, discards stale results, and sends ordin
   deps.photoBackground = null;
   await run(deps);
   assert.equal(opened[0].uri, 'file:///original.jpg');
+  assert.equal(opened[0].initialOnlineFilter?.id, 'test-online', 'camera online filter travels into the editor for a photo');
   deps.retouch = true;
   await run(deps);
   assert.equal(opened[1].initialRetouch, true, 'camera Retouch travels into the editor');
