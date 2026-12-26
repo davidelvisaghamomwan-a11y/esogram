@@ -5369,7 +5369,7 @@ async function createStory(request, env) {
     link,
     caption,
     createdAt,
-    new Date(Date.now() + 86_400_000).toISOString(),
+    new Date(new Date(createdAt).getTime() + 86_400_000).toISOString(),
     moderationStatus,
     body.save_to_archive === false ? 0 : 1,
     mediaType === 'IMAGE' && typeof body.photo_scale === 'number' && Number.isFinite(body.photo_scale)
@@ -6268,7 +6268,7 @@ async function threadMessages(request, env, params) {
       created_at: row.created_at,
       kind,
       story_id: active || highlightActive ? (source?.id ?? row.story_id) : null,
-      story_thumbnail: source ? mediaUrl(request, thumbKey) : null,
+      story_thumbnail: source && (active || highlightActive) ? mediaUrl(request, thumbKey) : null,
       story_caption: source?.caption ?? null,
       story_reply: kind === 'story_reply',
       story_like: action === 'like',

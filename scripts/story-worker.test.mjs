@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 // authentication and unrelated provider imports are replaced in this harness.
 let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
 source = source.replace(/^import .*?;\n/gm, '');
-source = `const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],ensureAiCharacterPhotoColumns=()=>{};const createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{},scanMediaWithSightengine=()=>{},classifySightengineResult=()=>{};\n` + source;
+source = `const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],ensureAiCharacterPhotoColumns=()=>{};const createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{},scanMediaWithSightengine=()=>{},classifySightengineResult=()=>{};const ensureRankingSchema=async()=>{},recordRankingSignal=async()=>{},getRankingProfile=async()=>({topics:[],blockedTopics:[],blockedCreators:[],topicScores:{},creatorScores:{},blockedTopicSet:new Set(),blockedCreatorSet:new Set(),onboarding:null,coldStart:false}),resetRankingPreferences=async()=>({}),removeRankingTopic=async()=>({}),rankHomeRows=()=>({rows:[],next:null,debug:[]}),rankReels=()=>({rows:[],next:null,debug:[]}),rankExploreRows=()=>[],rankSuggestedPeople=()=>[],scoreCandidate=()=>({score:0,breakdown:{}}),topicsFromPost=()=>[],isCarouselPost=()=>false,saveOnboarding=async()=>({}),saveLocale=async()=>({}),rankColdStartHome=()=>({rows:[],next:null,debug:[]}),rankColdStartReels=()=>({rows:[],next:null,debug:[]}),rankColdStartExplore=()=>[],INTEREST_CATEGORIES=[],normalizeInterests=()=>[],rowMatchesLocation=()=>false,detectLanguage=()=>'';\n` + source;
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
@@ -22,8 +22,8 @@ db.exec(`
   CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, filter_id TEXT, filter_intensity REAL, photo_scale REAL, photo_x REAL, photo_y REAL, video_volume REAL DEFAULT 1, music_volume REAL DEFAULT 1, music_muted INTEGER DEFAULT 0, music_track_id TEXT, music_start_at REAL, music_duration REAL, music_title TEXT, music_artist TEXT, music_cover_url TEXT, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, link_url TEXT, caption TEXT, save_to_archive INTEGER DEFAULT 1, is_highlighted INTEGER DEFAULT 0, highlight_id TEXT, shared_story_id TEXT, allow_reshare INTEGER DEFAULT 0);
   CREATE TABLE story_mentions (story_id TEXT, user_id TEXT, PRIMARY KEY(story_id, user_id));
   CREATE TABLE story_archive (story_id TEXT PRIMARY KEY, user_id TEXT, media_key TEXT, created_at TEXT, archived_at TEXT, is_archived INTEGER);
-  CREATE TABLE story_highlights (id TEXT PRIMARY KEY, user_id TEXT, title TEXT, cover_key TEXT, created_at TEXT);
-  CREATE TABLE story_highlight_items (highlight_id TEXT, story_id TEXT, created_at TEXT);
+  CREATE TABLE story_highlights (id TEXT PRIMARY KEY, user_id TEXT, title TEXT, cover_key TEXT, created_at TEXT, paused INTEGER NOT NULL DEFAULT 0, source_position INTEGER, instagram_highlight_id TEXT, instagram_username TEXT, source TEXT, last_synced_at TEXT);
+  CREATE TABLE story_highlight_items (highlight_id TEXT, story_id TEXT, created_at TEXT, instagram_item_id TEXT, source_date TEXT, source_position INTEGER, status TEXT);
   CREATE TABLE follows (follower_id TEXT, following_id TEXT);
   CREATE TABLE user_settings (user_id TEXT, key TEXT, value TEXT, updated_at TEXT, PRIMARY KEY(user_id, key));
   CREATE TABLE user_blocks (blocker_id TEXT, blocked_id TEXT);
@@ -34,7 +34,7 @@ db.exec(`
   CREATE TABLE story_question_answers (id TEXT, story_id TEXT, user_id TEXT, answer TEXT, created_at TEXT);
   CREATE TABLE threads (id TEXT PRIMARY KEY, created_at TEXT);
   CREATE TABLE thread_members (thread_id TEXT, user_id TEXT);
-  CREATE TABLE messages (id TEXT PRIMARY KEY, thread_id TEXT, sender_id TEXT, body TEXT, media_key TEXT, created_at TEXT, kind TEXT, duration_ms INTEGER, story_id TEXT);
+  CREATE TABLE messages (id TEXT PRIMARY KEY, thread_id TEXT, sender_id TEXT, body TEXT, media_key TEXT, created_at TEXT, kind TEXT, duration_ms INTEGER, story_id TEXT, story_action TEXT, story_highlight_id TEXT, story_thumb_key TEXT);
   CREATE TABLE message_reads (message_id TEXT, user_id TEXT, read_at TEXT, PRIMARY KEY(message_id,user_id));
   CREATE TABLE private_message_reads (message_id TEXT, user_id TEXT, PRIMARY KEY(message_id,user_id));
   CREATE TABLE notifications (id TEXT PRIMARY KEY, user_id TEXT, actor_id TEXT, type TEXT, post_id TEXT, created_at TEXT, thread_id TEXT, read_at TEXT);
@@ -43,8 +43,8 @@ db.exec(`
   CREATE TABLE message_requests (id TEXT PRIMARY KEY, thread_id TEXT, from_id TEXT, to_id TEXT, text TEXT, status TEXT, created_at TEXT, UNIQUE(thread_id, to_id));
   INSERT INTO users VALUES ('owner', 'owner', 0, NULL, NULL, NULL, 1), ('friend', 'friend', 0, NULL, NULL, NULL, 0), ('other', 'other', 0, NULL, NULL, NULL, 0);
   INSERT INTO stories (id, user_id, audience, media_key, media_type, created_at, expires_at, moderation_status) VALUES ('close', 'owner', 'CLOSE_FRIENDS', 'story/owner/one.jpg', 'IMAGE', '2026-01-01', '2099-01-01', 'approved');
-  INSERT INTO story_highlights VALUES ('highlight', 'owner', 'Friends', 'story/owner/one.jpg', '2026-01-01');
-  INSERT INTO story_highlight_items VALUES ('highlight', 'close', '2026-01-01');
+  INSERT INTO story_highlights (id, user_id, title, cover_key, created_at) VALUES ('highlight', 'owner', 'Friends', 'story/owner/one.jpg', '2026-01-01');
+  INSERT INTO story_highlight_items (highlight_id, story_id, created_at) VALUES ('highlight', 'close', '2026-01-01');
   INSERT INTO user_settings VALUES ('owner', 'closeFriends', '["friend"]', '2026-01-01');
 `);
 const DB = {
