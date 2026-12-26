@@ -1,4 +1,3 @@
-import { DraftPill } from './DraftPill';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import type { ComponentProps, ReactNode } from 'react';
@@ -35,9 +34,8 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, ra
   );
 }
 
-export function EditorDock({ onDrafts, clips, thumbnails, current, expanded, collapseSheet, busy, disabled = false, avatar, bottom, onToggle, onAdd,
+export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet, busy, disabled = false, avatar, bottom, onToggle, onAdd,
   onSelect, onDelete, onStory, onNext, onLayout, children, trayToggle = true, showTray = true, transparent = false, storySelected = false }: {
-  onDrafts: () => void;
   clips: EditorClip[];
   thumbnails: Record<string, string>;
   current: number;
@@ -97,7 +95,6 @@ export function EditorDock({ onDrafts, clips, thumbnails, current, expanded, col
           </Pressable>
         </ScrollView>
       ) : null}
-      {!busy && <DraftPill onPress={onDrafts} />}
       <View style={styles.actions}>
         <Pressable accessibilityRole="button" accessibilityLabel="Your Story" onPress={onStory} disabled={locked}
           accessibilityState={{ disabled: locked }} style={[styles.publish, styles.story, locked && styles.disabled]}>

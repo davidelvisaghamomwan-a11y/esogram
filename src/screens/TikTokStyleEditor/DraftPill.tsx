@@ -1,7 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, Text } from 'react-native';
-import { go } from '@/utils/navigation';
 import { auth } from '@/lib/firebase';
 import { isApiConfigured } from '@/lib/config';
 import { useProfileStore } from '@/store/profileStore';
@@ -70,16 +67,4 @@ export function useProjects() {
       .map(legacyDraft)].sort((a,b) => b.updatedAt - a.updatedAt),
   [owner, saved, stories, posts]);
   return { projects, owner, username, failed, loading: saved?.owner !== owner, retry: () => setRetryKey(key => key + 1) };
-}
-
-export function DraftPill({ onPress, always = false }: { onPress?: () => void; always?: boolean }) {
-  const { projects } = useProjects();
-  if (!projects.length && !always) return null;
-  return <Pressable accessibilityRole="button" accessibilityLabel={`Drafts (${projects.length})`} onPress={onPress ?? (() => go('/create/drafts'))}
-    style={{ flexDirection: 'row', alignSelf: 'flex-start', alignItems: 'center', gap: 7, paddingHorizontal: 12,
-      minHeight: 48, backgroundColor: '#242424', borderRadius: 14 }}>
-    <Ionicons name="layers-outline" size={19} color="white" />
-    <Text style={{ color: 'white', fontWeight: '600' }}>Drafts ({projects.length})</Text>
-    <Ionicons name="chevron-forward" size={15} color="white" />
-  </Pressable>;
 }

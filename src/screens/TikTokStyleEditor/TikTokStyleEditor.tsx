@@ -335,7 +335,6 @@ function MusicArtwork({
 export type TikTokStyleEditorProps = {
   assets: MediaAsset[];
   draft?: SharedEditorDraft;
-  openDrafts: () => void;
   /** Speed chosen on the camera (0.5, 1 or 2). Used only when the timeline starts. */
   initialSpeed?: number;
   /** Story mode starts with the story framing. */
@@ -802,7 +801,7 @@ function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted: exitAfterPost, backHandler }: TikTokStyleEditorProps) {
+export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted: exitAfterPost, backHandler }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const { t, language } = useLanguage();
   const { top: insetTop, bottom: insetBottom } = useSafeAreaInsets();
@@ -7235,7 +7234,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         </View>
       ) : null}
       {storyFooterVisible && !dragging && panel !== 'stickers' && !filterPickerVisible ? (
-        !autoCutOpen ? <EditorDock onDrafts={() => { pauseVideo(); openDrafts(); }} clips={clips} thumbnails={thumbnails} current={currentClip}
+        !autoCutOpen ? <EditorDock clips={clips} thumbnails={thumbnails} current={currentClip}
           expanded={!storySelected && clip.type === 'video' ? videoTool === 'trim' : trayExpanded} busy={busy}
           trayToggle={storySelected || clip.type === 'photo' || videoTool === 'trim'}
           storySelected={storySelected}
