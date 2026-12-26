@@ -15,6 +15,7 @@ type Props = {
   labels: { title: string; hint: string; done: string; reset: string; apply: string };
   bottomInset: number;
   busy: boolean;
+  error?: string | null;
   canReset: boolean;
   onSelect: (id: AutoCutPresetId) => void;
   onClose: () => void;
@@ -23,7 +24,7 @@ type Props = {
 };
 
 export function AutoCutSheet({
-  sourceDurationMs, sourceThumbnail, selected, titleFor, labels, bottomInset, busy, canReset, onSelect, onClose, onApply, onReset,
+  sourceDurationMs, sourceThumbnail, selected, titleFor, labels, bottomInset, busy, error, canReset, onSelect, onClose, onApply, onReset,
 }: Props) {
   const { width } = useWindowDimensions();
   const cardWidth = Math.max(64, Math.min(92, width * 0.2));
@@ -37,6 +38,7 @@ export function AutoCutSheet({
           </Pressable>
         </View>
         <Text style={styles.hint}>{labels.hint}</Text>
+        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         <ScrollView horizontal bounces={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
             {cards.map((preset) => {
               const active = preset.id === selected;
@@ -78,6 +80,7 @@ const styles = StyleSheet.create({
   title: { color: chrome.text, fontSize: 22, fontWeight: '700', flexShrink: 1 },
   done: { minHeight: TOUCH_TARGET, minWidth: TOUCH_TARGET, alignItems: 'flex-end', justifyContent: 'center' },
   hint: { color: chrome.muted, fontSize: 13, lineHeight: 18 },
+  error: { color: chrome.primary, fontSize: 13 },
   cards: { flexDirection: 'row', gap: 10, paddingVertical: 4 },
   card: { minHeight: TOUCH_TARGET, gap: 4 },
   thumbnail: { aspectRatio: 0.8, overflow: 'hidden', backgroundColor: chrome.control, borderRadius: 8, borderWidth: 2, borderColor: chrome.hairline, justifyContent: 'flex-end', alignItems: 'flex-end' },

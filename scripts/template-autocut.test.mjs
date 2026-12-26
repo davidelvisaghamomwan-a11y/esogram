@@ -72,6 +72,39 @@ test('applying a preset starts the preview inside the trimmed clip', async () =>
   assert.equal(state.error, null);
 });
 
+test('selecting a preset previews it without changing the saved edit', () => {
+  const editor = readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
+  const start = editor.indexOf('  const previewAutoCut = useCallback(');
+  const end = editor.indexOf('\n  const applyAutoCut =', start);
+  assert.ok(start >= 0 && end > start);
+  const js = ts.transpileModule(`${editor.slice(start, end)}\nreturn previewAutoCut;`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const savedPlan = { presetId: 'slow_cinematic' };
+  const state = { savedPlan, preview: null, preset: null, position: null, playing: false, error: null };
+  const clip = { id: 'clip-a', type: 'video', start: 8, end: 14, sourceDuration: 60 };
+  const ctx = {
+    useCallback: fn => fn, clip, buildAutoCutPlanForRange,
+    setAutoCutPreviewPlan: plan => { state.preview = plan; }, setAutoCutPreset: preset => { state.preset = preset; },
+    setPlaying: value => { state.playing = value; }, setError: value => { state.error = value; },
+    videoRef: { current: { setStatusAsync: async value => { state.position = value.positionMillis; } } },
+  };
+  const preview = new Function('context', `with (context) { ${js} }`)(ctx);
+  preview('fast_punch');
+  assert.equal(state.savedPlan, savedPlan);
+  assert.equal(state.preview.presetId, 'fast_punch');
+  assert.equal(state.preview.clipId, 'clip-a');
+  assert.equal(state.position, 8000);
+  assert.equal(state.playing, true);
+  preview('original');
+  assert.equal(state.preview, null);
+  assert.equal(state.savedPlan, savedPlan);
+  clip.speedCurve = [{ time: 0 }];
+  preview('fast_punch');
+  assert.match(state.error, /speed curve/);
+  assert.equal(state.preview, null);
+});
+
 test('AutoCut stays on the selected source clip and preserves other clips at export', () => {
   const clips = [
     { id: 'a', type: 'video', start: 9, end: 14, sourceDuration: 30, initialSpeed: 2, editSpeed: 0.5 },
@@ -121,7 +154,7 @@ test('AutoCut preview respects the trim and advances to the next clip', () => {
   const context = {
     useCallback: fn => fn, useEditorStore: { getState: () => state }, clips, clip: clips[0], currentClip: 0,
     appActiveRef: { current: false }, timelineSeekInFlight: { current: false }, pendingTimelineSeek: { current: false },
-    playingRef: { current: true }, storySelected: false, mixedPost: false, speed: 1, trimStart: 9, trimEnd: 14,
+    playingRef: { current: true }, storySelected: false, mixedPost: false, autoCutOpen: false, autoCutPreviewPlan: null, speed: 1, trimStart: 9, trimEnd: 14,
     setPlaying() {}, setPlaybackCycle() {}, setPlayhead() {}, setVideoStatus() {}, playbackKey: 'sample',
     videoRef: { current: { setStatusAsync: async status => { seeks.push(status.positionMillis); },
       setPositionAsync: async position => { seeks.push(position); } } },
@@ -141,6 +174,20 @@ test('AutoCut preview respects the trim and advances to the next clip', () => {
   const previousSeeks = seeks.length;
   callback()({ isLoaded: true, isPlaying: true, positionMillis: 3000, durationMillis: 20000 });
   assert.equal(seeks.length, previousSeeks);
+  context.clip = clips[0];
+  context.currentClip = 0;
+  context.trimStart = 9;
+  context.trimEnd = 14;
+  state.currentClip = 0;
+  state.autoCutPlan = null;
+  context.autoCutOpen = true;
+  context.autoCutPreviewPlan = plan;
+  callback()({ isLoaded: true, isPlaying: true, positionMillis: 8500, durationMillis: 30000 });
+  assert.equal(seeks.at(-1), 9000);
+  const previewSeeks = seeks.length;
+  context.autoCutOpen = false;
+  callback()({ isLoaded: true, isPlaying: true, positionMillis: 8500, durationMillis: 30000 });
+  assert.equal(seeks.length, previewSeeks);
 });
 
 test('punch zoom preview follows cut boundaries at the template playback speed', () => {

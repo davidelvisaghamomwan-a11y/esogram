@@ -915,6 +915,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const pendingTimelineSeek = useRef<{ version: number; positionMs: number; player: Video } | null>(null);
   const [autoCutOpen, setAutoCutOpen] = useState(false);
   const [autoCutPreset, setAutoCutPreset] = useState<AutoCutPresetId>('original');
+  const [autoCutPreviewPlan, setAutoCutPreviewPlan] = useState<AutoCutPlan | null>(null);
   const [rotationDeg, setRotationDeg] = useState<EditorRotation>(draft?.rotationDeg ?? 0);
   const [coverTimeMs, setCoverTimeMs] = useState(draft?.coverTimeMs ?? 0);
   const [duckingEnabled, setDuckingEnabled] = useState(draft?.duckingEnabled ?? true);
@@ -1421,7 +1422,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const duckedOriginalLevel = originalPreviewLevel * (duckingEnabled && (voiceRecording || voicePlaying) ? 0.3 : 1);
   const clipSpeed = clip ? effectiveClipSpeed(clip, speed) : speed;
   // Presets use a uniform playback rate in the export. Apply it to both preview surfaces.
-  const currentAutoCut = autoCutForClip(autoCutPlan, clip?.id);
+  const currentAutoCut = autoCutForClip(autoCutOpen ? autoCutPreviewPlan : autoCutPlan, clip?.id);
   const activeClipSpeed = currentAutoCut && currentAutoCut.presetId !== 'original'
     ? currentAutoCut.segments[0]?.playbackRate ?? clipSpeed
     : clipSpeed;
@@ -1939,7 +1940,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         if (clock) curveRateController.current?.request(clock.atSource(position * 1000).rate);
       }
       // AutoCut previews only the selected source clip and its current trim.
-      const plan = storySelected ? null : autoCutForClip(state.autoCutPlan, clip?.id);
+      const plan = storySelected ? null : autoCutForClip(autoCutOpen ? autoCutPreviewPlan : state.autoCutPlan, clip?.id);
       let previewStart = trimStart;
       let previewEnd = trimEnd;
       if (plan && plan.presetId !== 'original' && plan.segments.length > 0 && clip?.type === 'video') {
@@ -1978,7 +1979,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           if (nextIndex === 0) setPlaybackCycle((value) => value + 1);
           const next = clips[nextIndex];
           if (next?.type === 'video') {
-            const nextPlan = storySelected ? null : autoCutForClip(state.autoCutPlan, next.id);
+            const nextPlan = storySelected ? null : autoCutForClip(autoCutOpen ? autoCutPreviewPlan : state.autoCutPlan, next.id);
             const target = Math.max(0, next.start * 1000, nextPlan?.segments[0]?.startMs ?? 0);
             void videoRef.current?.setPositionAsync(target).catch(() => {});
             setTimeout(() => {
@@ -1997,7 +1998,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       // Loading, buffering and loop seeks can report isPlaying=false without a pause request.
       setPlayhead(timelineAtSource(clips, state.currentClip, Math.max(trimStart, position), speed));
     },
-    [clip, clips, currentClip, mixedPost, playbackKey, setPlayhead, speed, storySelected, trimEnd, trimStart]
+    [autoCutOpen, autoCutPreviewPlan, clip, clips, currentClip, mixedPost, playbackKey, setPlayhead, speed, storySelected, trimEnd, trimStart]
   );
 
   useEffect(() => {
@@ -2077,6 +2078,18 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setCaptionsOpen(true);
   }, [captions, playhead]);
 
+  const previewAutoCut = useCallback((preset: AutoCutPresetId) => {
+    if (clip?.type !== 'video') return;
+    if (preset !== 'original' && clip.speedCurve) { setError('Reset the speed curve before applying AutoCut.'); return; }
+    const plan = buildAutoCutPlanForRange(preset, clip.start * 1000, Math.min(clip.end, clip.sourceDuration) * 1000);
+    if (!plan) { setError('Choose a valid video range before using AutoCut.'); return; }
+    setError(null);
+    setAutoCutPreset(preset);
+    setAutoCutPreviewPlan(preset === 'original' ? null : { ...plan, clipId: clip.id });
+    setPlaying(true);
+    void videoRef.current?.setStatusAsync({ positionMillis: plan.segments[0].startMs, shouldPlay: true }).catch(() => {});
+  }, [clip?.id, clip?.sourceDuration, clip?.start, clip?.end, clip?.type, clip?.speedCurve]);
+
   const applyAutoCut = useCallback((preset: AutoCutPresetId) => {
     if (clip?.type !== 'video') return;
     if (preset !== 'original' && clip.speedCurve) { setError('Reset the speed curve before applying AutoCut.'); return; }
@@ -2101,9 +2114,11 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
 
   const openAutoCut = useCallback(() => {
     closeCanvasSheet();
+    setError(null);
     setAutoCutPreset(autoCutPlan?.presetId ?? 'original');
+    setAutoCutPreviewPlan(autoCutPlan);
     setAutoCutOpen(true);
-  }, [autoCutPlan?.presetId]);
+  }, [autoCutPlan]);
 
   // Adds an interactive pin (mention, poll or link) as a free canvas layer.
   const addAttachmentSticker = useCallback((kind: StickerKind, label: string, emoji: string) => {
@@ -6052,8 +6067,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           sourceThumbnail={thumbnails[clip.uri]}
           selected={autoCutPreset} titleFor={(id) => autoCutTitle(t, id)}
           labels={{ ...t.editor.autocut, done: t.soundPicker.done }}
-          bottomInset={insetBottom} busy={busy} canReset={autoCutPlan !== null}
-          onSelect={setAutoCutPreset} onClose={() => setAutoCutOpen(false)}
+          bottomInset={insetBottom} busy={busy} canReset={autoCutPlan !== null || autoCutPreviewPlan !== null} error={error}
+          onSelect={previewAutoCut} onClose={() => setAutoCutOpen(false)}
           onApply={() => applyAutoCut(autoCutPreset)} onReset={resetAutoCut}
         />
       ) : null}
