@@ -72,6 +72,9 @@ new Function('require', 'module', 'exports', js)((id) => {
     };
   }
   if (id === '@/lib/restrictedActions') return { guardRestrictedAction: () => true };
+  if (id === '@esogram/audio-mixer') return {
+    supportsMotionBlur: () => false, supportsVoicePitch: () => false, supportsVoiceFilter: () => false,
+  };
   if (id === '@/lib/media/curveAvailability') return curveGuard;
   if (id === '@/lib/media/voiceEffectAvailability') return voiceGuard;
   if (id === '@/lib/media/motionBlurAvailability') return motionGuard;

@@ -10,6 +10,7 @@
  * serialising, so they wait here in memory until the editor route reads them.
  */
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { supportsMotionBlur, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
 import { router, type Href } from 'expo-router';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { assertNoUnsupportedSpeedCurves } from '@/lib/media/curveAvailability';
@@ -171,8 +172,8 @@ export function openPickerCaptureEditor(
 /** Build the editor handoff from a saved draft without navigating. */
 export function handoffFromSharedDraft(draft: SharedEditorDraft): EditorHandoff {
   assertNoUnsupportedSpeedCurves(draft.clips);
-  assertNoUnsupportedVoiceEffects(draft.clips);
-  assertNoUnsupportedMotionBlur(draft.clips);
+  assertNoUnsupportedVoiceEffects(draft.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
+  assertNoUnsupportedMotionBlur(draft.clips, supportsMotionBlur());
   return {
     draft,
     assets: draft.clips.map((clip) => ({

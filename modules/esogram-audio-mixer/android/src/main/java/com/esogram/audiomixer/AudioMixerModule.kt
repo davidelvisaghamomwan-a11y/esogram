@@ -77,8 +77,8 @@ class AudioMixerModule : Module() {
     }
     // Keep gated until the live preview and device export have been verified.
     Function("supportsFourEffect") { false }
-    // Preview and export remain gated until verified with a real Android video.
-    Function("supportsMotionBlur") { false }
+    // Debug builds allow device verification; release builds stay gated.
+    Function("supportsMotionBlur") { BuildConfig.DEBUG }
     AsyncFunction("setMotionBlurPreview") Coroutine { videoPlayer: VideoPlayer, strength: Double ->
       require(strength.isFinite() && strength in 0.0..1.0) { "Invalid motion blur strength." }
       withContext(Dispatchers.Main) {
