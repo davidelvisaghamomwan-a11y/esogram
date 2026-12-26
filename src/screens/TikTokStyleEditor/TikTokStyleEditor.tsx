@@ -2087,6 +2087,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setAutoCutPreset(preset);
     setAutoCutPreviewPlan(preset === 'original' ? null : { ...plan, clipId: clip.id });
     setPlaying(true);
+    // The song and timed cues must restart when the selected clip restarts.
+    setPlaybackCycle((value) => value + 1);
     void videoRef.current?.setStatusAsync({ positionMillis: plan.segments[0].startMs, shouldPlay: true }).catch(() => {});
   }, [clip?.id, clip?.sourceDuration, clip?.start, clip?.end, clip?.type, clip?.speedCurve]);
 
@@ -2101,6 +2103,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     // Playback stays looping; restart from the first segment so the cut starts at once.
     if (clip?.type === 'video') {
       setPlaying(true);
+      setPlaybackCycle((value) => value + 1);
       const positionMillis = preset === 'original' ? Math.round(clip.start * 1000) : plan.segments[0]?.startMs ?? 0;
       void videoRef.current?.setStatusAsync({ positionMillis, shouldPlay: true }).catch(() => {});
     }

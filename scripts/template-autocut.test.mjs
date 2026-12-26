@@ -52,11 +52,12 @@ test('applying a preset starts the preview inside the trimmed clip', async () =>
   const js = ts.transpileModule(`${editor.slice(start, end)}\nreturn applyAutoCut;`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const state = { plan: null, position: null, playing: false, error: null };
+  const state = { plan: null, position: null, playing: false, error: null, cycle: 0 };
   const ctx = {
     useCallback: fn => fn, clip: { id: 'clip-a', type: 'video', start: 8, end: 10, sourceDuration: 60 }, buildAutoCutPlanForRange,
     setAutoCutPlan: plan => { state.plan = plan; }, setAutoCutPreset() {}, setAutoCutOpen() {},
     setPlaying: value => { state.playing = value; }, setError: value => { state.error = value; },
+    setPlaybackCycle: update => { state.cycle = update(state.cycle); },
     videoRef: { current: { setStatusAsync: async value => { state.position = value.positionMillis; } } },
   };
   const apply = new Function('context', `with (context) { ${js} }`)(ctx);
@@ -66,9 +67,11 @@ test('applying a preset starts the preview inside the trimmed clip', async () =>
   assert.equal(state.plan.clipId, 'clip-a');
   assert.equal(state.plan.segments.at(-1).endMs, 10000);
   assert.equal(state.playing, true);
+  assert.equal(state.cycle, 1);
   apply('original');
   assert.equal(state.plan, null);
   assert.equal(state.position, 8000);
+  assert.equal(state.cycle, 2);
   assert.equal(state.error, null);
 });
 
@@ -81,12 +84,13 @@ test('selecting a preset previews it without changing the saved edit', () => {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const savedPlan = { presetId: 'slow_cinematic' };
-  const state = { savedPlan, preview: null, preset: null, position: null, playing: false, error: null };
+  const state = { savedPlan, preview: null, preset: null, position: null, playing: false, error: null, cycle: 0 };
   const clip = { id: 'clip-a', type: 'video', start: 8, end: 14, sourceDuration: 60 };
   const ctx = {
     useCallback: fn => fn, clip, buildAutoCutPlanForRange,
     setAutoCutPreviewPlan: plan => { state.preview = plan; }, setAutoCutPreset: preset => { state.preset = preset; },
     setPlaying: value => { state.playing = value; }, setError: value => { state.error = value; },
+    setPlaybackCycle: update => { state.cycle = update(state.cycle); },
     videoRef: { current: { setStatusAsync: async value => { state.position = value.positionMillis; } } },
   };
   const preview = new Function('context', `with (context) { ${js} }`)(ctx);
@@ -96,13 +100,36 @@ test('selecting a preset previews it without changing the saved edit', () => {
   assert.equal(state.preview.clipId, 'clip-a');
   assert.equal(state.position, 8000);
   assert.equal(state.playing, true);
+  assert.equal(state.cycle, 1);
   preview('original');
   assert.equal(state.preview, null);
   assert.equal(state.savedPlan, savedPlan);
+  assert.equal(state.cycle, 2);
   clip.speedCurve = [{ time: 0 }];
   preview('fast_punch');
   assert.match(state.error, /speed curve/);
   assert.equal(state.preview, null);
+  assert.equal(state.cycle, 2);
+});
+
+test('restarting the canvas preview seeks the selected song to its trimmed start', async () => {
+  const editor = readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
+  const marker = editor.indexOf('// Start, pause and restart the loaded song with the editor preview.');
+  const start = editor.indexOf('  useEffect(() => {', marker);
+  const endMarker = '  }, [musicLive, multiTrackOpen, playbackCycle]);';
+  const end = editor.indexOf(endMarker, start) + endMarker.length;
+  assert.ok(marker >= 0 && start >= 0 && end > start);
+  const js = ts.transpileModule(editor.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const events = [];
+  const sound = { setPositionAsync: async value => { events.push(['seek', value]); }, playAsync: async () => { events.push(['play']); } };
+  const ctx = { useEffect: fn => fn(), musicSound: { current: sound }, musicLive: true, musicLiveRef: { current: true },
+    soundOpenRef: { current: false }, multiTrackOpen: false, playbackCycle: 1,
+    musicWindowRef: { current: { startMs: 2400, durationMs: 15000 } }, useEditorStore: { getState: () => ({ playhead: 8 }) } };
+  new Function('context', `with (context) { ${js} }`)(ctx);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, [['seek', 2400], ['play']]);
 });
 
 test('AutoCut stays on the selected source clip and preserves other clips at export', () => {
