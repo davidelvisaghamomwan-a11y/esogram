@@ -62,6 +62,7 @@ import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsFourEffect, supportsMotionBlur, supportsSpeedCurve, supportsVideoAdjustments, supportsVideoBackground, supportsVideoBackgroundTransform, supportsVideoLayers, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, restorePhotoBeatDraft, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
+import { DEFAULT_PHOTO_RETOUCH, normalizePhotoRetouch, photoLookStyle, photoRetouchOverlays, photoRetouchStyle, type PhotoRetouch } from '@/lib/media/photoRetouch';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
 import { exportStoryCut } from '@/lib/media/exportStoryCut';
@@ -124,6 +125,7 @@ import { TemplateSelector, type EditorSheetMode, type TemplatePreset } from './t
 import { FisheyeView } from './FisheyeView';
 import { ShareEditorSheet } from './ShareEditorSheet';
 import { GreenScreenSheet } from './GreenScreenSheet';
+import { PhotoRetouchSheet } from './PhotoRetouchSheet';
 import { VideoBackgroundPreview } from './VideoBackgroundPreview';
 import { VideoGrain, VideoSharpenFilter, VideoVignette } from './VideoDetailPreview';
 import { TimelineAdjustSheet } from './TimelineAdjustSheet';
@@ -727,6 +729,7 @@ function StaticFrame({
   uri,
   layer,
   lookStyle,
+  retouchOverlays = [],
   fisheye = false,
   texts,
   stickers,
@@ -742,6 +745,7 @@ function StaticFrame({
   uri: string;
   layer: Layer;
   lookStyle?: object;
+  retouchOverlays?: { color: string; opacity: number }[];
   fisheye?: boolean;
   texts: TextOverlay[];
   stickers: StickerOverlay[];
@@ -769,6 +773,9 @@ function StaticFrame({
         <Image source={{ uri }} style={imageStyle} contentFit="cover" />
       )}
       {layer ? <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} /> : null}
+      {retouchOverlays.map((overlay, index) => (
+        <View key={`retouch-${index}`} pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(overlay.color, overlay.opacity) }]} />
+      ))}
       <DrawingLayer strokes={strokes} width={width} height={height} />
       {effect ? <EffectOverlay effect={effect} rounded={0} frameWidth={width} strength={effectStrength} /> : null}
       <CaptionLayer captions={captions} width={width} height={height} />
@@ -856,6 +863,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const autoCutPlan = useEditorStore((state) => state.autoCutPlan);
   const setAutoCutPlan = useEditorStore((state) => state.setAutoCutPlan);
   const [slideFilters, setSlideFilters] = useState<Record<string, { name: FilterName; intensity: number }>>({});
+  const [slideRetouch, setSlideRetouch] = useState<Record<string, PhotoRetouch>>({});
+  const [retouchOpen, setRetouchOpen] = useState(false);
 
   const videoRef = useRef<Video>(null);
   const curveRateController = useRef<ReturnType<typeof createCurveRateController> | null>(null);
@@ -1334,6 +1343,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setHasVideoSizePreference(true);
       setPhotoRatios(draft.photoRatios);
       setSlideFilters(draft.slideFilters);
+      setSlideRetouch(Object.fromEntries(Object.entries(draft.retouches ?? {}).map(([id, value]) => [id, normalizePhotoRetouch(value)])));
       setMusic(draft.music);
       setAppliedPhotoBeat(restorePhotoBeatDraft(draft.photoBeat, draft.clips, draft.music?.id));
       setMusicVolume(draft.musicLevel);
@@ -3019,11 +3029,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     ) => {
       const selectedFilter = slideFilters[slideClip.id];
       const stateLayer = filterLayer(selectedFilter?.name ?? 'Normal', selectedFilter?.intensity ?? 100);
+      const retouch = slideRetouch[slideClip.id];
       return capturePhoto(
         <StaticFrame
           uri={slideClip.uri}
           layer={stateLayer}
-          lookStyle={filterLookStyle(selectedFilter?.name ?? 'Normal', selectedFilter?.intensity ?? 100)}
+          lookStyle={photoLookStyle(selectedFilter?.name ?? 'Normal', selectedFilter?.intensity ?? 100, retouch) as unknown as object}
+          retouchOverlays={photoRetouchOverlays(retouch)}
           fisheye={selectedFilter?.name === 'Fisheye'}
           strokes={strokes}
           texts={overlaysIn(state.texts, span).filter((item) => item.text.trim())}
@@ -3042,7 +3054,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         outHeight
       );
     },
-    [activeEffect, effectStrength, captions, capturePhoto, photoTransforms, slideFilters, strokes]
+    [activeEffect, effectStrength, captions, capturePhoto, photoTransforms, slideFilters, slideRetouch, strokes]
   );
 
   // Renders a video with all its edits (size, position, transitions, filter, text, stickers, drawings, speed, trim) into one file.
@@ -5287,6 +5299,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     else if (moreOpen) setMoreOpen(false);
     else if (videoSizeOpen) setVideoSizeOpen(false);
     else if (videoTool) setVideoTool(null);
+    else if (retouchOpen) setRetouchOpen(false);
     else if (autoCutOpen) { cancelBeatAnalysis(); setAutoCutOpen(false); }
     else return false;
     return true;
@@ -5448,7 +5461,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   latestDraftRef.current = {
     draftId: draft?.draftId, trayExpanded,
     clips: originalClips, videoOverlays, currentClip, speed: originalSpeed, storyMode: storySelected, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel, autoMusic: { ...autoMusicState.current },
-    videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId, effectStrength,
+    videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, retouches: slideRetouch, effectId, effectStrength,
     transition: transitionId, strokes, captions, captionLanguage, captionStyle, musicDetent, musicScrollOffset: musicScrollOffset.current,
     soundCues, adjustments, magicLook,
     voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, start: voiceStart, sourceStart: voiceSourceStart, keepsOriginal: keepOriginalSound } : undefined,
@@ -5471,7 +5484,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       });
     }, 400);
     return () => clearTimeout(timer);
-  }, [appActive, clips, videoOverlays, texts, stickers, slideFilters, effectId, effectStrength, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms, autoCutPlan, savedPhotoBeat, rotationDeg, duckingEnabled, coverTimeMs, soundCues, adjustments, magicLook, voiceUri, voiceDurationSec, voiceSourceStart, voiceStart, voiceVolume, keepOriginalSound]);
+  }, [appActive, clips, videoOverlays, texts, stickers, slideFilters, slideRetouch, effectId, effectStrength, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms, autoCutPlan, savedPhotoBeat, rotationDeg, duckingEnabled, coverTimeMs, soundCues, adjustments, magicLook, voiceUri, voiceDurationSec, voiceSourceStart, voiceStart, voiceVolume, keepOriginalSound]);
 
   useTimelineAudioPreview({
     enabled: (multiTrackOpen || postPreview) && appActive && playing && mediaReady && !videoWaiting,
@@ -5488,7 +5501,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       ? { startTime: 0, duration: musicSegmentSeconds }
       : musicSegmentSelection(historyMusic.trackDuration, historyMusic.startTime, musicSegmentSeconds)),
   };
-  const editHistory = useEditHistory({ clips: originalClips, videoOverlays, rotationDeg, videoSize, videoTransform, hasVideoSizePreference, duckingEnabled, texts, stickers, speed: originalSpeed, music: fittedHistoryMusic, musicMuted, musicLevel: chosenMusicLevel, videoVolume: originalLevel, filters: slideFilters, effectId, effectStrength, template, adjustments, magicLook, autoCutPlan, captions, captionStyle, captionLanguage, soundCues, voiceUri, voiceDurationSec, voiceStart, voiceSourceStart, voiceVolume, keepOriginalSound, strokes, transition: transitionId }, (snapshot) => {
+  const editHistory = useEditHistory({ clips: originalClips, videoOverlays, rotationDeg, videoSize, videoTransform, hasVideoSizePreference, duckingEnabled, texts, stickers, speed: originalSpeed, music: fittedHistoryMusic, musicMuted, musicLevel: chosenMusicLevel, videoVolume: originalLevel, filters: slideFilters, retouches: slideRetouch, effectId, effectStrength, template, adjustments, magicLook, autoCutPlan, captions, captionStyle, captionLanguage, soundCues, voiceUri, voiceDurationSec, voiceStart, voiceSourceStart, voiceVolume, keepOriginalSound, strokes, transition: transitionId }, (snapshot) => {
     const state = useEditorStore.getState();
     const timingChanged = state.clips !== snapshot.clips || state.speed !== snapshot.speed;
     if (timingChanged) {
@@ -5524,6 +5537,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setMusicVolume(snapshot.musicLevel);
     setVideoVolume(snapshot.videoVolume);
     setSlideFilters(snapshot.filters);
+    setSlideRetouch(snapshot.retouches);
     setTemplate(snapshot.template);
     setEffectId(snapshot.effectId);
     setEffectStrength(snapshot.effectStrength);
@@ -5742,7 +5756,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </>}
         renderPhoto={(id, value, frameWidth, frameHeight) => span ? <StaticFrame uri={clip.uri}
           layer={filterLayer(slideFilters[clip.id]?.name ?? 'Normal', slideFilters[clip.id]?.intensity ?? 100)}
-          lookStyle={filterLookStyle(slideFilters[clip.id]?.name ?? 'Normal', slideFilters[clip.id]?.intensity ?? 100)}
+          lookStyle={photoLookStyle(slideFilters[clip.id]?.name ?? 'Normal', slideFilters[clip.id]?.intensity ?? 100, slideRetouch[clip.id]) as unknown as object}
+          retouchOverlays={photoRetouchOverlays(slideRetouch[clip.id])}
           fisheye={slideFilters[clip.id]?.name === 'Fisheye'}
           strokes={strokes} texts={overlaysIn(texts, span).filter((item) => item.text.trim())}
           stickers={overlaysIn(stickers, span)} captions={overlaysIn(captions, span).filter((item) => item.text.trim())}
@@ -6250,6 +6265,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                         {
                           transform: photoTransformStyle(transform, frame.width, frame.height),
                         },
+                        photoRetouchStyle(slideRetouch[item.id]) as object,
                       ]}
                       onLoaded={() => markMedia(mediaKey, true)}
                     />
@@ -6261,7 +6277,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                         {
                           transform: photoTransformStyle(transform, frame.width, frame.height),
                         },
-                        filterLookStyle(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100),
+                        photoLookStyle(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100, slideRetouch[item.id]) as object,
                       ]}
                       contentFit="cover"
                       cachePolicy="memory-disk"
@@ -6269,6 +6285,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       onError={() => markMedia(mediaKey, false)}
                     />
                   )}
+                  {photoRetouchOverlays(slideRetouch[item.id]).map((overlay, overlayIndex) => (
+                    <View key={`retouch-preview-${overlayIndex}`} pointerEvents="none"
+                      style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(overlay.color, overlay.opacity) }]} />
+                  ))}
                   {canvasSheetOpen || templatesOpen ? (
                     <Pressable accessibilityRole="button" accessibilityLabel="Close editor sheet"
                       style={StyleSheet.absoluteFill} onPress={onCanvasPress} />
@@ -6292,7 +6312,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     <StaticFrame
                       uri={item.uri}
                       layer={filterLayer(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100)}
-                      lookStyle={filterLookStyle(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100)}
+                      lookStyle={photoLookStyle(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100, slideRetouch[item.id]) as unknown as object}
+                      retouchOverlays={photoRetouchOverlays(slideRetouch[item.id])}
                       fisheye={slideFilters[item.id]?.name === 'Fisheye'}
                       strokes={strokes}
                       texts={overlaysIn(texts, span).filter((entry) => entry.text.trim())}
@@ -6371,6 +6392,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               <EditorIcon rail label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { setReplaceStickerId(null); openPanel('stickers'); }} />
               <EditorIcon rail label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
+              <EditorIcon rail label="Retouch" icon="color-wand-outline" selected={retouchOpen} disabled={templatesOpen || busy}
+                onPress={() => { const wasOpen = retouchOpen; closeCanvasSheet(); setRetouchOpen(!wasOpen); }} />
               <EditorIcon rail label="Crop" icon="crop-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setPhotoCropOpen(true); }} />
               <EditorIcon rail label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
             </>
@@ -7449,6 +7472,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <Text style={styles.filterName}>{progress?.label} {Math.round(progress?.value ?? 0)}%</Text></View> : null}
         </EditorDock> : null
       ) : null}
+
+      {retouchOpen && clip.type === 'photo' ? <PhotoRetouchSheet
+        value={slideRetouch[clip.id] ?? DEFAULT_PHOTO_RETOUCH}
+        onChange={(next) => setSlideRetouch((previous) => ({ ...previous, [clip.id]: next }))}
+        onInteractionChange={setHistoryGesture}
+        onClose={() => setRetouchOpen(false)} /> : null}
 
       {greenScreenOpen && clip.type === 'video' && supportsVideoBackground() ? <GreenScreenSheet
         backgroundUri={clip.backgroundImageUri} busy={busy}

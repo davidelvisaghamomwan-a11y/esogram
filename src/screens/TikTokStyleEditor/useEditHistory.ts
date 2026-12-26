@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { EditorClip, FilterName, StickerOverlay, TextOverlay, VideoOverlay } from '@/src/types/create';
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
+import type { PhotoRetouch } from '@/lib/media/photoRetouch';
 import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
 import type { CaptionItem, CaptionStyleSettings, DrawStroke, MusicChoice } from './editorData';
@@ -21,6 +22,7 @@ export type EditSnapshot = {
   musicLevel: number | null;
   videoVolume: number;
   filters: Record<string, { name: FilterName; intensity: number }>;
+  retouches: Record<string, PhotoRetouch>;
   effectId: string;
   effectStrength: number;
   magicLook: import('./magicStyles').MagicLook;

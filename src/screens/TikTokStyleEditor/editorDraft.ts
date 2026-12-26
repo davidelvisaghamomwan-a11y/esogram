@@ -9,6 +9,7 @@ import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
 import type { PhotoBeatDraft } from '@/lib/media/photoMusic';
+import type { PhotoRetouch } from '@/lib/media/photoRetouch';
 import type { EditorClip, FilterName, StickerOverlay, TextOverlay, VideoOverlay } from '@/src/types/create';
 import type { CaptionItem, CaptionStyleSettings, DrawStroke, MusicChoice } from './editorData';
 import type { PostPrivacySettings } from '@/lib/postPrivacy';
@@ -57,6 +58,8 @@ export type SharedEditorDraft = {
   photoRatios: Record<string, PhotoRatio>;
   photoTransforms: Record<string, VideoTransform>;
   slideFilters: Record<string, { name: FilterName; intensity: number }>;
+  /** Photo-only retouch amounts by clip id; missing from older drafts. */
+  retouches?: Record<string, PhotoRetouch>;
   effectId: string;
   effectStrength?: number;
   transition: 'none' | 'fade' | 'flash' | 'zoom';
