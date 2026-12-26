@@ -67,6 +67,8 @@ jobs:
         run: node --test scripts/auto-music-ranking.test.mjs scripts/auto-music-pill.test.mjs scripts/music-picker-autoplay.test.mjs
       - name: Silent video retry
         run: node --test scripts/silent-video-retry.test.cjs scripts/resume-instant.test.cjs
+      - name: Post timestamps
+        run: node --test scripts/post-timestamp.test.cjs
       - name: Worker JavaScript syntax
         run: node --check worker/src/index.js
       - name: Validate Firebase and Worker configuration
