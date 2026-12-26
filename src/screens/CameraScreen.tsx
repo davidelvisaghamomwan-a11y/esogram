@@ -13,7 +13,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
 import { deleteAsync } from 'expo-file-system/legacy';
 import { createPhotoBackgroundSession, type PhotoBackgroundSession } from '@/lib/media/greenScreenPhoto';
-import { supportsPersonPhotoTransform, type PersonTransform } from '@esogram/audio-mixer';
+import { supportsPersonPhotoTransform, supportsVideoBackground, type PersonTransform } from '@esogram/audio-mixer';
 import { getGalleryAssets } from '@/src/lib/galleryLibrary';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -125,6 +125,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [preparingText, setPreparingText] = useState(false);
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [photoBackground, setPhotoBackground] = useState<string | null>(null);
+  const [videoBackground, setVideoBackground] = useState<string | null>(null);
   const [photoReview, setPhotoReview] = useState<MediaAsset | null>(null);
   const [effectId, setEffectId] = useState('normal');
   const [effectStrength, setEffectStrength] = useState(100);
@@ -196,6 +197,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const captureGeneration = useRef(0);
 
   const isVideo = captureMode === 'video';
+  const videoGreenScreen = Platform.OS === 'android' && supportsVideoBackground();
   const rearLight = (Platform.OS === 'android' || Platform.OS === 'ios') && facing === 'back';
   const maxSeconds = route.params?.mode === 'reel' ? REEL_MAX_SECONDS : SHORT_MAX_SECONDS;
   const recordLimit = typeof mode === 'number' ? mode : maxSeconds;
@@ -528,6 +530,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             initialEffectId: activeEffect?.id,
             initialEffectStrength: activeEffect ? effectStrength : undefined,
             initialSpeed: isSequence ? speed : undefined,
+            ...(typeof videoBackground === 'string' ? { initialBackgroundImageUri: videoBackground } : {}),
           };
           if (isSequence) {
             clipsRef.current = [...clipsRef.current, asset];
@@ -587,6 +590,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     pendingPhotoRef.current = false;
     pendingVideoRef.current = false;
     if (next !== 'photo' && photoBackground) setPhotoBackground(null);
+    if (typeof next !== 'number' && videoBackground) setVideoBackground(null);
     setMode(next);
     if (next === 'text') cameraReadyRef.current = false;
     else Keyboard.dismiss();
@@ -825,6 +829,19 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       if (mountedRef.current) setHint('Could not choose a photo. Try again.');
     }
   };
+  const chooseVideoBackground = async () => {
+    if (!canChangeSettings()) return;
+    try {
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'], quality: 1, allowsMultipleSelection: false,
+      });
+      if (!picked.canceled && picked.assets?.[0]?.uri && mountedRef.current) {
+        setVideoBackground(picked.assets[0].uri);
+      }
+    } catch {
+      if (mountedRef.current) setHint('Could not choose a photo. Try again.');
+    }
+  };
   const selectEffect = (id: string) => {
     if (!canChangeSettings()) return;
     if (clipsRef.current.length) { setHint('Finish your clips before changing effects.'); return; }
@@ -968,6 +985,14 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
               <CameraTool icon="close-circle-outline" label="Remove photo background"
                 onPress={() => setPhotoBackground(null)} />
             ) : null}
+            {videoGreenScreen && isVideo ? (
+              <CameraTool icon="image-outline" label={videoBackground ? 'Change video background' : 'Choose video background'}
+                selected={Boolean(videoBackground)} onPress={() => void chooseVideoBackground()} />
+            ) : null}
+            {videoGreenScreen && isVideo && videoBackground ? (
+              <CameraTool icon="close-circle-outline" label="Remove video background"
+                onPress={() => setVideoBackground(null)} />
+            ) : null}
             {!storyMode && Platform.OS !== 'web' ? (
               <CameraTool icon="speedometer-outline" label={`Recording speed, ${speed}×`} badge={`${speed}×`}
                 selected={speed !== 1} onPress={() => { if (canChangeSettings()) setSpeedOpen(true); }} />
@@ -1001,6 +1026,11 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         {photoBackground && mode === 'photo' && !capturing ? (
           <View pointerEvents="none" style={styles.backgroundNotice}>
             <Text style={styles.hintText}>Background added after taking a photo</Text>
+          </View>
+        ) : null}
+        {videoBackground && isVideo && !capturing ? (
+          <View pointerEvents="none" style={styles.backgroundNotice}>
+            <Text style={styles.hintText}>Green screen added in the editor</Text>
           </View>
         ) : null}
         {preparingPhoto ? (
@@ -1115,7 +1145,12 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
               setEffectsOpen(false);
               void choosePhotoBackground();
             } : undefined}
-            photoBackgroundSelected={Boolean(photoBackground)} />
+            photoBackgroundSelected={Boolean(photoBackground)}
+            onVideoBackground={videoGreenScreen && isVideo ? () => {
+              setEffectsOpen(false);
+              void chooseVideoBackground();
+            } : undefined}
+            videoBackgroundSelected={Boolean(videoBackground)} />
         </Sheet>
       ) : null}
       {soundOpen ? <CameraSoundSheet selected={audioPreset?.id}

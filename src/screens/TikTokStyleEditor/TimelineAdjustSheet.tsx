@@ -210,6 +210,7 @@ export function TimelineAdjustSheet({
 
   const activeTool = TOOLS.find((tool) => tool.key === activeKey) ?? TOOLS[0];
   const activeValue = draft[activeKey];
+  const noiseOn = draft.noiseReduction > 0;
 
   return <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
     <View style={[styles.sheet, { height: sheetHeight, paddingBottom: Math.max(insets.bottom, 6) + 2 }]}>
@@ -323,13 +324,29 @@ export function TimelineAdjustSheet({
           <ValueSlider value={draft.sharpen} min={-100} max={100}
             onChange={(next) => live({ ...draftRef.current, sharpen: next })}
             onCommit={(next) => commit({ ...draftRef.current, sharpen: next })} />
-          <View style={[styles.qualityRow, styles.qualityDisabled]}>
+          <Pressable accessibilityRole="switch" accessibilityLabel="Noise reduction"
+            accessibilityState={{ checked: noiseOn }} onPress={() => {
+              const next = normalizeVideoAdjustments({ ...draftRef.current, noiseReduction: noiseOn ? 0 : 100 });
+              live(next);
+              commit(next);
+            }} style={styles.qualityRow}>
             <View style={styles.qualityTextWrap}>
               <Text style={styles.qualityTitle}>Noise reduction</Text>
-              <Text style={styles.qualityHint}>Not available in export yet. This control is disabled.</Text>
+              <Text style={styles.qualityHint}>Reduce background noise in the exported clip audio.</Text>
             </View>
-            <View style={styles.soonPill}><Text style={styles.soonText}>Soon</Text></View>
-          </View>
+            <View style={[styles.switchTrack, noiseOn && styles.switchTrackOn]}>
+              <View style={[styles.switchThumb, noiseOn && styles.switchThumbOn]} />
+            </View>
+          </Pressable>
+          {noiseOn ? <>
+            <View style={styles.valueHeader}>
+              <Text style={styles.valueName}>Noise reduction strength</Text>
+              <Text style={styles.valueNumber}>{draft.noiseReduction}%</Text>
+            </View>
+            <ValueSlider value={draft.noiseReduction} min={0} max={100}
+              onChange={(next) => live({ ...draftRef.current, noiseReduction: next })}
+              onCommit={(next) => commit({ ...draftRef.current, noiseReduction: next })} />
+          </> : null}
         </> : null}
       </View>
 
@@ -387,7 +404,6 @@ const styles = StyleSheet.create({
   tileLabel: { color: '#8A8A8A', fontSize: 12, maxWidth: 72 },
   tileLabelSelected: { color: '#FFFFFF', fontWeight: '700' },
   qualityRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, gap: 12 },
-  qualityDisabled: { opacity: 0.65 },
   qualityTextWrap: { flex: 1, gap: 2 },
   qualityTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
   qualityHint: { color: '#8A8A8A', fontSize: 12 },

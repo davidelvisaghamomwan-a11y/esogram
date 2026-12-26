@@ -60,7 +60,7 @@ import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsMotionBlur, supportsVideoAdjustments, supportsVideoLayers } from '@esogram/audio-mixer';
+import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsMotionBlur, supportsVideoAdjustments, supportsVideoBackground, supportsVideoLayers } from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
@@ -123,6 +123,8 @@ import { TemplateSelector, type EditorSheetMode, type TemplatePreset } from './t
 
 import { FisheyeView } from './FisheyeView';
 import { ShareEditorSheet } from './ShareEditorSheet';
+import { GreenScreenSheet } from './GreenScreenSheet';
+import { VideoBackgroundPreview } from './VideoBackgroundPreview';
 import { VideoGrain, VideoSharpenFilter, VideoVignette } from './VideoDetailPreview';
 import { TimelineAdjustSheet } from './TimelineAdjustSheet';
 import { hasVideoAdjustments, normalizeVideoAdjustments, videoAdjustmentFilterArray, videoAdjustmentFilterString, videoDetailAdjustments, videoFilterMatrix, type VideoAdjustments } from '@/lib/media/videoAdjustments';
@@ -889,6 +891,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [videoTransform, setVideoTransform] = useState<PhotoTransform>(DEFAULT_PHOTO_TRANSFORM);
   const [videoSizeOpen, setVideoSizeOpen] = useState(false);
   const [videoTool, setVideoTool] = useState<VideoTool | null>(null);
+  const [greenScreenOpen, setGreenScreenOpen] = useState(false);
   const resumeTimeline = Boolean(draft?.draftId && !storyMode && draft.clips.every(c => c.type === 'video'));
   const [multiTrackOpen, setMultiTrackOpen] = useState(resumeTimeline);
   const { owner, username } = useDraftOwner();
@@ -3112,6 +3115,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         strokes.length > 0 ||
         autoCut ||
         exportClips.length > 1 ||
+        exportClips.some((item) => item.backgroundImageUri !== undefined) ||
         exportClips.some((item) => item.speedCurve !== undefined || item.voicePitch !== undefined || item.voiceFilter !== undefined || item.motionBlur !== undefined || effectiveClipSpeed(item, exportSpeed) !== 1) ||
         videoSize !== DEFAULT_VIDEO_SIZE ||
         transformMoved ||
@@ -5414,6 +5418,32 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     }
   };
 
+  const onGreenScreenPreviewError = useCallback(() =>
+    setNotice('Could not preview the green screen. It will appear in the exported video.'), []);
+  const chooseGreenScreenBackground = async () => {
+    if (busy || !clip || clip.type !== 'video') return;
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1, allowsMultipleSelection: false });
+      if (!mountedRef.current || result.canceled || !result.assets[0]?.uri) return;
+      const uri = result.assets[0].uri;
+      if (!/^(file|content):\/\//.test(uri) || !useEditorStore.getState().setClipBackgroundImage(clip.id, uri)) {
+        setError('Choose a local photo for the green screen.');
+        return;
+      }
+      setError(null);
+      setGreenScreenOpen(false);
+      setNotice('Green screen background added.');
+    } catch {
+      if (mountedRef.current) setError('Could not open your pictures.');
+    }
+  };
+  const removeGreenScreenBackground = () => {
+    if (!clip) return;
+    useEditorStore.getState().setClipBackgroundImage(clip.id, null);
+    setGreenScreenOpen(false);
+    setNotice('Green screen background removed.');
+  };
+
   latestDraftRef.current = {
     draftId: draft?.draftId, trayExpanded,
     clips: originalClips, videoOverlays, currentClip, speed: originalSpeed, storyMode: storySelected, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel, autoMusic: { ...autoMusicState.current },
@@ -5906,6 +5936,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           }}
           onError={() => markMedia(mediaKey, false)}
           onPlaybackStatusUpdate={onPlaybackStatus} /> : null}
+        {appActive && clip.backgroundImageUri && supportsVideoBackground() ? <VideoBackgroundPreview
+          key={`${clip.id}-${clip.backgroundImageUri}`} uri={clip.uri} backgroundUri={clip.backgroundImageUri}
+          position={sourceAtTimeline(clips, playhead, speed).source} playing={playing} rate={activeClipSpeed}
+          onError={onGreenScreenPreviewError} style={{ transform: [
+            { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
+            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+          ] }} /> : null}
         {appActive && panel !== 'effects' && clipEffects(clip, fallbackEffect).some((effect) => effect.id === 'four') ? <FourVideoPreview uri={clip.uri}
           position={sourceAtTimeline(clips, playhead, speed).source} playing={playing} rate={activeClipSpeed}
           strength={visibleEffect?.id === 'four' ? visibleEffectStrength : 0} onError={onFourPreviewError} style={{ transform: [
@@ -6042,6 +6079,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 ) : null}
               </Pressable>
             </GestureDetector>
+            {appActive && clip.backgroundImageUri && supportsVideoBackground() ? <VideoBackgroundPreview
+              key={`${clip.id}-${clip.backgroundImageUri}`} uri={clip.uri} backgroundUri={clip.backgroundImageUri}
+              position={sourceAtTimeline(clips, playhead, speed).source} playing={playing && (step === 'edit' || postPreview)}
+              rate={activeClipSpeed} fit={originalPortrait ? 'contain' : 'cover'} onError={onGreenScreenPreviewError}
+              style={{ transform: [
+                { translateX: videoTransform.x * previewFrameWidth }, { translateY: videoTransform.y * previewFrameHeight },
+                { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+              ] }} /> : null}
             {appActive && panel !== 'effects' && clipEffects(clip, fallbackEffect).some((effect) => effect.id === 'four') ? <FourVideoPreview uri={clip.uri}
               position={sourceAtTimeline(clips, playhead, speed).source} playing={playing && (step === 'edit' || postPreview)}
               rate={activeClipSpeed} fit={originalPortrait ? 'contain' : 'cover'}
@@ -6297,6 +6342,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               <EditorIcon rail railTitle="Stickers" label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setDrawerTab('stickers'); setReplaceStickerId(null); setPanel('stickers'); }} />
               <EditorIcon rail railTitle="Filters" label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
               <EditorIcon rail railTitle="Effects" label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
+              {supportsVideoBackground() ? <EditorIcon rail railTitle="Green screen" label={clip.backgroundImageUri ? 'Change green-screen background' : 'Green screen'}
+                icon="images-outline" selected={greenScreenOpen || Boolean(clip.backgroundImageUri)} disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); setGreenScreenOpen(true); }} /> : null}
               <EditorIcon rail railTitle="Templates" label="Templates" icon="albums-outline" selected={templatesOpen} disabled={busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
               <EditorIcon rail railTitle="Voiceover" label="Voiceover" icon="mic-outline" selected={voiceOpen} disabled={templatesOpen || busy} onPress={() => openVoiceover()} />
               <EditorIcon rail railTitle="Captions" label="Captions" glyph="CC" selected={captionsOpen} disabled={templatesOpen || busy} onPress={() => {
@@ -7394,6 +7442,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <Text style={styles.filterName}>{progress?.label} {Math.round(progress?.value ?? 0)}%</Text></View> : null}
         </EditorDock> : null
       ) : null}
+
+      {greenScreenOpen && clip.type === 'video' && supportsVideoBackground() ? <GreenScreenSheet
+        backgroundUri={clip.backgroundImageUri} busy={busy}
+        onChoose={() => void chooseGreenScreenBackground()} onRemove={removeGreenScreenBackground}
+        onClose={() => setGreenScreenOpen(false)} /> : null}
 
       {exitSheet && <EditorWhiteSheet title="Save your edits?" close={() => setExitSheet(false)}>
         <Pressable accessibilityRole="button" style={styles.textButton} onPress={() => void saveDraftAndClose()}>

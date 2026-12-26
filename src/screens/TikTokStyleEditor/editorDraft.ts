@@ -102,7 +102,7 @@ export function writeEditorCheckpoint(uid: string, draft: SharedEditorDraft | nu
   checkpointWrites = checkpointWrites.then(async () => {
     if (!draft) return AsyncStorage.removeItem(storageKey);
     const value = JSON.stringify(draft);
-    assertSmallDraftPayload(value, [...draft.clips.map((clip) => clip.uri), ...(draft.videoOverlays ?? []).map((layer) => layer.uri), draft.cover?.uri]);
+    assertSmallDraftPayload(value, [...draft.clips.flatMap((clip) => clip.backgroundImageUri ? [clip.uri, clip.backgroundImageUri] : [clip.uri]), ...(draft.videoOverlays ?? []).map((layer) => layer.uri), draft.cover?.uri]);
     await AsyncStorage.setItem(storageKey, value);
   }).catch(() => {});
   return checkpointWrites;
@@ -167,6 +167,7 @@ export async function listProjects(owner: string, username: string) {
 async function mapFiles(draft: SharedEditorDraft, convert: (uri: string, ext: string) => Promise<string>) {
   const clips = await Promise.all(draft.clips.map(async (clip) => ({
     ...clip, uri: await convert(clip.uri, clip.type === 'video' ? 'mp4' : 'jpg'),
+    ...(clip.backgroundImageUri ? { backgroundImageUri: await convert(clip.backgroundImageUri, 'jpg') } : {}),
   })));
   const videoOverlays = await Promise.all((draft.videoOverlays ?? []).map(async (layer) => ({
     ...layer, uri: await convert(layer.uri, 'mp4'),
@@ -243,7 +244,7 @@ export async function saveSharedEditorDraft(owner: string, draft: SharedEditorDr
       return copies.get(uri)!;
     });
     const payload = JSON.stringify({ ...stored, draftId: id, folder, updatedAt: Date.now() });
-    assertSmallDraftPayload(payload, [...stored.clips.map(c => c.uri), ...(stored.videoOverlays ?? []).map(layer => layer.uri), stored.cover?.uri, stored.voiceover?.uri]);
+    assertSmallDraftPayload(payload, [...stored.clips.flatMap(c => c.backgroundImageUri ? [c.uri, c.backgroundImageUri] : [c.uri]), ...(stored.videoOverlays ?? []).map(layer => layer.uri), stored.cover?.uri, stored.voiceover?.uri]);
     await AsyncStorage.setItem(key, payload);
   } catch (error) {
     await Promise.allSettled(copies.values());

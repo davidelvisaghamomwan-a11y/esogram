@@ -48,11 +48,13 @@ export function CameraEffectCarousel({ selected, onSelect, narrow, showEffects, 
   );
 }
 
-export function CameraEffectStrip({ selected, onSelect, onPhotoBackground, photoBackgroundSelected = false }: {
+export function CameraEffectStrip({ selected, onSelect, onPhotoBackground, onVideoBackground, photoBackgroundSelected = false, videoBackgroundSelected = false }: {
   selected: string;
   onSelect: (id: string) => void;
   onPhotoBackground?: () => void;
+  onVideoBackground?: () => void;
   photoBackgroundSelected?: boolean;
+  videoBackgroundSelected?: boolean;
 }) {
   const theme = useTheme();
   const [query, setQuery] = useState('');
@@ -62,8 +64,11 @@ export function CameraEffectStrip({ selected, onSelect, onPhotoBackground, photo
   const effects = REEL_EFFECTS.filter((effect) =>
     (tab === 'all' || favorites.includes(effect.id)) &&
     (!needle || effect.name.toLowerCase().includes(needle) || effect.id.includes(needle)));
-  const showPhotoBackground = Boolean(onPhotoBackground) && tab === 'all' &&
-    (!needle || 'photo background green screen'.includes(needle));
+  const onBackground = onVideoBackground ?? onPhotoBackground;
+  const isVideoBackground = Boolean(onVideoBackground);
+  const backgroundSelected = isVideoBackground ? videoBackgroundSelected : photoBackgroundSelected;
+  const showBackground = Boolean(onBackground) && tab === 'all' &&
+    (!needle || `${isVideoBackground ? 'video' : 'photo'} background green screen`.includes(needle));
   return (
     <View>
       <TextInput value={query} onChangeText={setQuery} accessibilityLabel="Search camera effects"
@@ -80,21 +85,24 @@ export function CameraEffectStrip({ selected, onSelect, onPhotoBackground, photo
         ))}
       </View>
       {error ? <Text accessibilityRole="alert" style={{ color: theme.danger }}>{error}</Text> : null}
-      {!busy && !effects.length && !showPhotoBackground ? <Text style={{ color: theme.textMuted }}>
+      {!busy && !effects.length && !showBackground ? <Text style={{ color: theme.textMuted }}>
         {needle ? 'No effects found.' : 'Your favorite effects will appear here.'}
       </Text> : null}
       <View style={styles.effectGrid} accessibilityLabel="Camera effects">
-        {showPhotoBackground ? (
+        {showBackground ? (
           <View style={styles.effectItem}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Choose photo background, photos only"
-              accessibilityState={{ selected: photoBackgroundSelected }} onPress={onPhotoBackground} style={styles.effectChoice}>
-              <View style={[styles.tile, { width: 64, height: 64, borderColor: photoBackgroundSelected ? theme.accent : theme.border,
-                borderWidth: photoBackgroundSelected ? 3 : 1 }]}>
+            <Pressable accessibilityRole="button"
+              accessibilityLabel={isVideoBackground
+                ? (backgroundSelected ? 'Change video green screen background' : 'Choose video green screen background')
+                : 'Choose photo background, photos only'}
+              accessibilityState={{ selected: backgroundSelected }} onPress={onBackground} style={styles.effectChoice}>
+              <View style={[styles.tile, { width: 64, height: 64, borderColor: backgroundSelected ? theme.accent : theme.border,
+                borderWidth: backgroundSelected ? 3 : 1 }]}>
                 <LinearGradient colors={cameraEffectSwatches.aurora} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
                   style={StyleSheet.absoluteFill} />
                 <Ionicons name="images" size={30} color={editorChromeColors.text} style={styles.tileIcon} />
               </View>
-              <Text numberOfLines={1} style={[styles.effectName, { color: theme.text }]}>Photo</Text>
+              <Text numberOfLines={1} style={[styles.effectName, { color: theme.text }]}>{isVideoBackground ? 'Video' : 'Photo'}</Text>
             </Pressable>
             <Text style={[styles.backgroundCaption, { color: theme.textMuted }]}>Background</Text>
           </View>

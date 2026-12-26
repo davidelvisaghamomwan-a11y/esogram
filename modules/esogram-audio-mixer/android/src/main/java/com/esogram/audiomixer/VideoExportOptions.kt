@@ -21,6 +21,8 @@ class VideoSegmentOption : Record {
   /** Per-clip motion trail strength from zero to one. */
   @Field var motionBlur: Double? = null
   @Field var backgroundImageUri: String? = null
+  /** Original-audio noise reduction strength from zero to one. */
+  @Field var noiseReduction: Double? = null
   @Field var colorMatrix: List<Double>? = null
   @Field var detail: VideoDetailOptions? = null
 }

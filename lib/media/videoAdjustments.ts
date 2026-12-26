@@ -1,23 +1,24 @@
 export const VIDEO_ADJUSTMENT_KEYS = [
   'brightness', 'contrast', 'saturation', 'brilliance', 'sharpen', 'highlights',
-  'shadows', 'temperature', 'tint', 'vignette', 'fade', 'grain',
+  'shadows', 'temperature', 'tint', 'vignette', 'fade', 'grain', 'noiseReduction',
 ] as const;
 export type AdjustmentKey = typeof VIDEO_ADJUSTMENT_KEYS[number];
 export type VideoAdjustments = Record<AdjustmentKey, number>;
 
 export const DEFAULT_VIDEO_ADJUSTMENTS: VideoAdjustments = {
   brightness: 0, contrast: 0, saturation: 0, brilliance: 0, sharpen: 0, highlights: 0,
-  shadows: 0, temperature: 0, tint: 0, vignette: 0, fade: 0, grain: 0,
+  shadows: 0, temperature: 0, tint: 0, vignette: 0, fade: 0, grain: 0, noiseReduction: 0,
 };
 
-const clamp100 = (input: unknown) => {
+const clampAdjustment = (key: AdjustmentKey, input: unknown) => {
   const value = typeof input === 'number' && Number.isFinite(input) ? input : 0;
-  return Math.round(Math.max(-100, Math.min(100, value)));
+  const min = key === 'noiseReduction' ? 0 : -100;
+  return Math.round(Math.max(min, Math.min(100, value)));
 };
 
 export function normalizeVideoAdjustments(value?: Partial<Record<AdjustmentKey, number>>): VideoAdjustments {
   const result = { ...DEFAULT_VIDEO_ADJUSTMENTS };
-  for (const key of VIDEO_ADJUSTMENT_KEYS) result[key] = clamp100(value?.[key]);
+  for (const key of VIDEO_ADJUSTMENT_KEYS) result[key] = clampAdjustment(key, value?.[key]);
   return result;
 }
 
@@ -121,6 +122,12 @@ export function videoDetailAdjustments(input?: Partial<Record<AdjustmentKey, num
     vignette: Math.max(-0.7, Math.min(0.7, (value.vignette / 100) * 0.7)),
     grain: Math.max(0, Math.min(0.5, (value.grain / 100) * 0.28)),
   };
+}
+
+/** Normalized audio noise-reduction strength for the native exporter. */
+export function videoNoiseReduction(input?: Partial<Record<AdjustmentKey, number>>) {
+  const value = normalizeVideoAdjustments(input);
+  return Math.max(0, Math.min(1, value.noiseReduction / 100));
 }
 
 /** Native RN `filter` array for the live preview. */

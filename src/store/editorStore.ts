@@ -204,6 +204,8 @@ export type EditorState = {
   setActiveClipVoicePitch: (clipId: string, pitch: number | null) => boolean;
   setActiveClipVoiceFilter: (clipId: string, filter: VideoVoiceFilter | null) => boolean;
   setActiveClipMotionBlur: (clipId: string, strength: number | null) => boolean;
+  /** Set or remove a video clip's green-screen background. */
+  setClipBackgroundImage: (clipId: string, uri: string | null) => boolean;
   restoreClipSpeedEdit: (snapshot: ClipSpeedEditSnapshot) => boolean;
   setPlayhead: (time: number) => void;
   setPlaying: (playing: boolean) => void;
@@ -337,6 +339,7 @@ function makeClip(asset: MediaAsset): EditorClip {
     sourceDuration: length,
     initialMuted: asset.initialMuted,
     initialSpeed: asset.initialSpeed,
+    ...(asset.type === 'video' && asset.initialBackgroundImageUri ? { backgroundImageUri: asset.initialBackgroundImageUri } : {}),
     start,
     end,
   };
@@ -534,6 +537,22 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     return true;
   },
 
+  setClipBackgroundImage: (clipId, uri) => {
+    const clip = get().clips.find((item) => item.id === clipId);
+    if (!clip || clip.type !== 'video') return false;
+    if (uri !== null && !/^(file|content):\/\//.test(uri)) return false;
+    set((state) => ({
+      clips: state.clips.map((item) => {
+        if (item.id !== clipId) return item;
+        const next = { ...item };
+        if (uri === null) delete next.backgroundImageUri;
+        else next.backgroundImageUri = uri;
+        return next;
+      }),
+    }));
+    return true;
+  },
+
   restoreClipSpeedEdit: (snapshot) => {
     const state = get();
     const index = state.clips.findIndex((item) => item.id === snapshot.id);
@@ -728,7 +747,8 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
             speedCurve: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.speedCurve : undefined,
             voicePitch: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voicePitch : undefined,
             voiceFilter: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voiceFilter : undefined,
-            motionBlur: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.motionBlur : undefined }
+            motionBlur: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.motionBlur : undefined,
+            ...(type === 'video' && clip.backgroundImageUri ? { backgroundImageUri: clip.backgroundImageUri } : { backgroundImageUri: undefined }) }
         : clip
     );
     const next: Partial<EditorState> = { clips, isPlaying: false };

@@ -64,6 +64,7 @@ object VideoExporter {
         (it.voicePitch != null && (it.still || !it.voicePitch!!.isFinite() || it.voicePitch!! !in 0.5..2.0)) ||
         (it.voiceFilter != null && (it.still || it.voicePitch != null || it.voiceFilter !in listOf("robot", "megaphone", "echo", "vibrato"))) ||
         (it.motionBlur != null && (it.still || !it.motionBlur!!.isFinite() || it.motionBlur!! !in 0.0..1.0)) ||
+        (it.noiseReduction != null && (it.still || !it.noiseReduction!!.isFinite() || it.noiseReduction!! !in 0.0..1.0)) ||
         (it.backgroundImageUri != null && (it.still ||
           Uri.parse(it.backgroundImageUri).scheme !in listOf("file", "content"))) }
     ) {
@@ -209,7 +210,11 @@ object VideoExporter {
         segment.motionBlur?.takeIf { it > 0.0 }?.let { effects.add(MotionBlurVideoEffect(it.toFloat())) }
         val audio = mutableListOf<AudioProcessor>()
         val applyGain = !(options.cameraVolume >= 1.0)
-        if (segment.voicePitch != null || segment.voiceFilter != null || applyGain) audio.add(ToInt16PcmAudioProcessor())
+        val noiseReduction = segment.noiseReduction ?: 0.0
+        if (segment.voicePitch != null || segment.voiceFilter != null || noiseReduction > 0.0 || applyGain) {
+          audio.add(ToInt16PcmAudioProcessor())
+        }
+        if (noiseReduction > 0.0) audio.add(NoiseReductionProcessor(noiseReduction))
         segment.voicePitch?.let { pitch -> audio.add(voicePitchProcessor(pitch)) }
         segment.voiceFilter?.let { effect -> audio.add(VoiceFilterProcessor(effect)) }
         if (applyGain) {

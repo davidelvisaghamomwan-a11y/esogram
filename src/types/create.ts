@@ -43,6 +43,8 @@ export type MediaAsset = {
   initialText?: string;
   initialMuted?: boolean;
   initialSpeed?: number;
+  /** Local photo chosen as the green-screen background for a recorded video. */
+  initialBackgroundImageUri?: string;
   /** Captured with the LOG video mode in the camera. */
   isLog?: boolean;
 };
@@ -102,6 +104,8 @@ export type EditorClip = {
   adjustments?: Partial<VideoAdjustments>;
   /** Video quality Enhance switch state for this clip. */
   enhance?: boolean;
+  /** Local photo used behind the person in this video clip. */
+  backgroundImageUri?: string;
 };
 
 export type TextFont = import('@/src/screens/TikTokStyleEditor/textEditorConfig').EditorTextFont | 'Modern' | 'Bold' | 'Comic';

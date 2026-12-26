@@ -220,9 +220,14 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
       } catch (error) {
         if (controller.signal.aborted) throw error;
         const status = error instanceof ApiError ? error.status : 0;
-        const publicProfileRead = (!init?.method || init.method === 'GET') && /^\/api\/(users|profile)\//.test(path);
-        // A device-session hiccup must not hide a public profile or its photos.
-        if (!publicProfileRead || status === 401 || status === 403 || status === 409) throw error;
+        const publicRead = (!init?.method || init.method === 'GET') && (
+          /^\/api\/(users|profile)\//.test(path) ||
+          /^\/api\/audio\/[^/]+\/editor-templates(?:\?|$)/.test(path)
+        );
+        // A device-session hiccup must not hide a public profile, its photos or
+        // public audio templates. The Firebase token is still sent, so the
+        // Worker keeps account checks and blocked-account filtering.
+        if (!publicRead || status === 401 || status === 403 || status === 409) throw error;
       }
     }
     const response = await fetch(`${API_BASE}${path}`, {

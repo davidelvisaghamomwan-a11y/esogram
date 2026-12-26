@@ -50,6 +50,8 @@ export type VideoExportSegment = {
   motionBlur?: number;
   /** Local photo used behind the person; supported only by updated Android builds. */
   backgroundImageUri?: string;
+  /** Original-audio noise reduction strength from zero to one. */
+  noiseReduction?: number;
   /** Column-major RGBA matrix for this segment. */
   colorMatrix?: number[];
   detail?: VideoDetailOptions;
@@ -144,6 +146,8 @@ type NativeAudioMixer = {
   supportsMotionBlur?(): boolean;
   setMotionBlurPreview?(player: VideoPlayer, strength: number): Promise<void>;
   supportsVideoBackground?(): boolean;
+  supportsNoiseReduction?(): boolean;
+  setVideoBackgroundPreview?(player: VideoPlayer, backgroundUri: string | null): Promise<void>;
   createPersonMask?(imageUri: string): Promise<PersonMaskResult>;
   compositePersonPhoto?(foreground: string, background: string, mask: string): Promise<PersonMaskResult>;
   compositePersonPhotoWithTransform?(foreground: string, background: string, mask: string, scale: number, x: number, y: number): Promise<PersonMaskResult>;
@@ -165,6 +169,26 @@ export async function readAudioEnvelope(source: string, startMs: number, duratio
   if (!result || result.intervalMs !== 20 || !Array.isArray(result.levels) || result.levels.length !== Math.ceil(durationMs / 20) ||
       result.levels.some((level) => !Number.isFinite(level) || level < 0)) throw new Error('Could not analyze the selected audio.');
   return result;
+}
+
+/** True when the Android build can replace a video background during preview and export. */
+export function supportsVideoBackground(): boolean {
+  return NativeMixer?.supportsVideoBackground?.() === true;
+}
+
+/** Apply or clear the green-screen background on a preview player. */
+export async function setVideoBackgroundPreview(player: VideoPlayer, backgroundUri: string | null): Promise<void> {
+  if (!supportsVideoBackground() || !NativeMixer?.setVideoBackgroundPreview) {
+    throw new Error('Video background preview is not available in this build.');
+  }
+  if (backgroundUri !== null && !/^(file|content):\/\//.test(backgroundUri)) {
+    throw new Error('Choose a local photo as the video background.');
+  }
+  await NativeMixer.setVideoBackgroundPreview(player, backgroundUri);
+}
+
+export function supportsNoiseReduction(): boolean {
+  return NativeMixer?.supportsNoiseReduction?.() === true;
 }
 
 export function supportsPersonPhotoTransform(): boolean {
@@ -354,12 +378,24 @@ function validateSpeedCurves(segments: VideoExportSegment[]): void {
 
 function validateVideoBackground(segments: VideoExportSegment[]): void {
   if (!segments.some((segment) => segment.backgroundImageUri !== undefined)) return;
-  if (!NativeMixer?.supportsVideoBackground?.()) {
+  if (!supportsVideoBackground()) {
     throw new Error('Video backgrounds are not available in this build yet.');
   }
   if (segments.some((segment) => segment.backgroundImageUri !== undefined &&
       (segment.still || !/^(file|content):\/\//.test(segment.backgroundImageUri)))) {
     throw new Error('Choose a local photo as the video background.');
+  }
+}
+
+function validateNoiseReduction(segments: VideoExportSegment[]): void {
+  const altered = segments.filter((segment) => segment.noiseReduction !== undefined);
+  if (!altered.length) return;
+  if (!NativeMixer?.supportsNoiseReduction?.()) {
+    throw new Error('Noise reduction export is not available in this app build.');
+  }
+  if (altered.some((segment) => segment.still || typeof segment.noiseReduction !== 'number' ||
+      !Number.isFinite(segment.noiseReduction) || segment.noiseReduction < 0 || segment.noiseReduction > 1)) {
+    throw new Error('Invalid noise reduction strength.');
   }
 }
 
@@ -420,6 +456,7 @@ export default {
     validateVoicePitch(options.segments);
     validateVoiceFilter(options.segments);
     validateVideoBackground(options.segments);
+    validateNoiseReduction(options.segments);
     validateMotionBlur(options.segments);
     if (options.videoLayers?.length && !NativeMixer.supportsVideoLayers?.()) {
       throw new Error('Video overlays require an updated Esogram app.');
@@ -457,6 +494,7 @@ export default {
     validateVoicePitch(options.segments);
     validateVoiceFilter(options.segments);
     validateVideoBackground(options.segments);
+    validateNoiseReduction(options.segments);
     validateMotionBlur(options.segments);
     return NativeMixer.exportVideo(videoUri, options);
   },

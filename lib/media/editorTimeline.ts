@@ -2,7 +2,7 @@ import AudioMixer, { isTimelineExportAvailable, type TimelineExportOptions, type
 import { deleteAsync } from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import type { AudioTrack, EditorClip, ExportSettings, VideoOverlay } from '@/src/types/create';
-import { combineVideoColorMatrices, videoAdjustmentMatrix, videoDetailAdjustments, videoFilterMatrix, type VideoAdjustments, type VideoFilterLook } from './videoAdjustments';
+import { combineVideoColorMatrices, videoAdjustmentMatrix, videoDetailAdjustments, videoFilterMatrix, videoNoiseReduction, type VideoAdjustments, type VideoFilterLook } from './videoAdjustments';
 import { mixVideoAudio } from './mixVideoAudio';
 import { resolvePlaybackSpeed } from './playbackSpeed';
 import { makeSpeedCurveExportSchedule, speedCurveBoundsMs } from './speedCurveExport';
@@ -122,6 +122,10 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       typeof clip.motionBlur !== 'number' || !Number.isFinite(clip.motionBlur) || clip.motionBlur < 0 || clip.motionBlur > 1)) {
       throw new Error('Invalid motion blur strength.');
     }
+    if (clip.backgroundImageUri !== undefined && (typeof clip.backgroundImageUri !== 'string' ||
+      !/^(file|content):\/\//.test(clip.backgroundImageUri))) {
+      throw new Error('Choose a local photo as the video background.');
+    }
     if (hasVoiceFilter && (hasVoicePitch || !['robot', 'megaphone', 'echo', 'vibrato'].includes(voiceFilter as string))) {
       throw new Error('Invalid voice effect filter.');
     }
@@ -143,12 +147,15 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       throw new Error('This filter and adjustment combination is too strong to export. Reduce an adjustment and try again.');
     }
     const detail = videoDetailAdjustments(adjustments);
+    const noiseReduction = videoNoiseReduction(adjustments);
     return {
       sourceUri: clip.uri, startMs, endMs,
       ...(curve ? { speedCurve: curve.changes } : playbackSpeed !== speed ? { playbackSpeed } : {}),
       ...(hasVoicePitch ? { voicePitch } : {}),
       ...(hasVoiceFilter ? { voiceFilter } : {}),
       ...(clip.motionBlur !== undefined ? { motionBlur: clip.motionBlur } : {}),
+      ...(clip.backgroundImageUri !== undefined ? { backgroundImageUri: clip.backgroundImageUri } : {}),
+      ...(noiseReduction > 0 ? { noiseReduction } : {}),
       ...(colorMatrix ? { colorMatrix } : {}),
       ...(detail.sharpen || detail.vignette || detail.grain ? { detail } : {}),
     };

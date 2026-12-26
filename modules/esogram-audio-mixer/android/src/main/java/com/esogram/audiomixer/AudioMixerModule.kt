@@ -98,8 +98,19 @@ class AudioMixerModule : Module() {
         videoPlayer.player.setVideoEffects(if (windows.isEmpty()) emptyList() else listOf(FourVideoEffect(windows)))
       }
     }
-    // Keep this gated until the camera and encoder have been verified on a device.
-    Function("supportsVideoBackground") { false }
+    Function("supportsVideoBackground") { true }
+    Function("supportsNoiseReduction") { true }
+    AsyncFunction("setVideoBackgroundPreview") Coroutine { videoPlayer: VideoPlayer, backgroundUri: String? ->
+      backgroundUri?.let {
+        val uri = Uri.parse(it)
+        require(uri.scheme == "file" || uri.scheme == "content") { "Choose a local photo as the video background." }
+      }
+      withContext(Dispatchers.Main) {
+        val effects = if (backgroundUri == null) emptyList()
+        else listOf(PersonBackgroundVideoEffect(context.applicationContext, backgroundUri))
+        videoPlayer.player.setVideoEffects(effects)
+      }
+    }
 
     AsyncFunction("createPersonMask") { imageUri: String, promise: Promise ->
       PersonMask.create(context, imageUri, promise)
