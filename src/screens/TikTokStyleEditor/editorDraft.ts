@@ -60,6 +60,8 @@ export type SharedEditorDraft = {
   slideFilters: Record<string, { name: FilterName; intensity: number }>;
   /** Photo-only retouch amounts by clip id; missing from older drafts. */
   retouches?: Record<string, PhotoRetouch>;
+  /** Photo-only manual Adjust values by clip id; missing from older drafts. */
+  photoAdjustments?: Record<string, Partial<VideoAdjustments>>;
   effectId: string;
   effectStrength?: number;
   transition: 'none' | 'fade' | 'flash' | 'zoom';

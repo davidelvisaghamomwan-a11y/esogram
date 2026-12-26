@@ -18,14 +18,15 @@ import { lookFilterStyle } from '@/src/utils/filters';
 type Props = {
   value: VideoAdjustments;
   thumbnailUri?: string;
-  filter: FilterName;
-  filterIntensity: number;
-  enhance: boolean;
+  variant?: 'video' | 'photo';
+  filter?: FilterName;
+  filterIntensity?: number;
+  enhance?: boolean;
   onPreview: (value: VideoAdjustments | null) => void;
   onCommit: (value: VideoAdjustments, enhance?: boolean) => void;
-  onApplyAll: (value: VideoAdjustments) => void;
-  onSelectFilter: (name: FilterName) => void;
-  onChangeFilterIntensity: (intensity: number) => void;
+  onApplyAll?: (value: VideoAdjustments) => void;
+  onSelectFilter?: (name: FilterName) => void;
+  onChangeFilterIntensity?: (intensity: number) => void;
   onFilterInteractionChange?: (active: boolean) => void;
   close: () => void;
 };
@@ -136,9 +137,10 @@ function ValueSlider({ value, min, max, disabled, onChange, onCommit, onInteract
 }
 
 export function TimelineAdjustSheet({
-  value, thumbnailUri, filter, filterIntensity, enhance,
+  value, thumbnailUri, variant = 'video', filter = 'Normal', filterIntensity = 100, enhance = false,
   onPreview, onCommit, onApplyAll, onSelectFilter, onChangeFilterIntensity, onFilterInteractionChange, close,
 }: Props) {
+  const photoMode = variant === 'photo';
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<Tab>('adjust');
@@ -186,7 +188,7 @@ export function TimelineAdjustSheet({
     close();
   };
   const applyToAll = () => {
-    onApplyAll(draftRef.current);
+    onApplyAll?.(draftRef.current);
     setAppliedAll(true);
   };
   const toggleEnhance = () => {
@@ -215,22 +217,26 @@ export function TimelineAdjustSheet({
   return <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
     <View style={[styles.sheet, { height: sheetHeight, paddingBottom: Math.max(insets.bottom, 6) + 2 }]}>
       {appliedAll ? <View pointerEvents="none" style={styles.toast}><Text style={styles.toastText}>Applied to all clips</Text></View> : null}
-      <View style={styles.topRow}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Apply adjustments to all clips" onPress={applyToAll} style={styles.applyAll}>
-          <Ionicons name="copy-outline" size={14} color="#FFFFFF" />
-          <Text style={styles.applyAllText}>Apply to all</Text>
-        </Pressable>
-      </View>
-      <View style={styles.tabsRow}>
-        {TABS.map((item) => {
-          const selected = tab === item.id;
-          return <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected }}
-            accessibilityLabel={item.label} onPress={() => setTab(item.id)} style={styles.tab}>
-            <Text style={[styles.tabText, selected && styles.tabTextActive]}>{item.label}</Text>
-            {selected ? <View style={styles.tabUnderline} /> : null}
-          </Pressable>;
-        })}
-      </View>
+      {photoMode ? <View style={styles.photoHandleWrap}><View style={styles.photoHandle} /></View> : (
+        <>
+          <View style={styles.topRow}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Apply adjustments to all clips" onPress={applyToAll} style={styles.applyAll}>
+              <Ionicons name="copy-outline" size={14} color="#FFFFFF" />
+              <Text style={styles.applyAllText}>Apply to all</Text>
+            </Pressable>
+          </View>
+          <View style={styles.tabsRow}>
+            {TABS.map((item) => {
+              const selected = tab === item.id;
+              return <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected }}
+                accessibilityLabel={item.label} onPress={() => setTab(item.id)} style={styles.tab}>
+                <Text style={[styles.tabText, selected && styles.tabTextActive]}>{item.label}</Text>
+                {selected ? <View style={styles.tabUnderline} /> : null}
+              </Pressable>;
+            })}
+          </View>
+        </>
+      )}
 
       <View style={styles.content}>
         {tab === 'adjust' ? <>
@@ -288,8 +294,8 @@ export function TimelineAdjustSheet({
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tilesRow}>
             {FILTER_PRESETS.map((preset) => {
               const selected = filter === preset.name;
-              return <Pressable key={preset.name} accessibilityRole="button" accessibilityLabel={`Filter ${preset.label}`}
-                accessibilityState={{ selected }} onPress={() => onSelectFilter(preset.name)} style={styles.filterCell}>
+              return               <Pressable key={preset.name} accessibilityRole="button" accessibilityLabel={`Filter ${preset.label}`}
+                accessibilityState={{ selected }} onPress={() => onSelectFilter?.(preset.name)} style={styles.filterCell}>
                 <View style={selected && styles.thumbSelected}>
                   <FilterPreviewImage uri={thumbnailUri} filter={preset.name} width={64} />
                 </View>
@@ -302,7 +308,7 @@ export function TimelineAdjustSheet({
             <Text style={styles.valueNumber}>{filterIntensity}%</Text>
           </View>
           <ValueSlider value={filterIntensity} min={0} max={100} disabled={filter === 'Normal'}
-            onChange={onChangeFilterIntensity} onCommit={onChangeFilterIntensity}
+            onChange={(next) => onChangeFilterIntensity?.(next)} onCommit={(next) => onChangeFilterIntensity?.(next)}
             onInteractionChange={onFilterInteractionChange} />
         </> : null}
 
@@ -370,6 +376,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden', zIndex: 40, elevation: 40,
   },
   topRow: { height: 24, alignItems: 'flex-end', justifyContent: 'center' },
+  photoHandleWrap: { height: 20, alignItems: 'center', justifyContent: 'center' },
+  photoHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.45)' },
   applyAll: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 2, paddingVertical: 2 },
   applyAllText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
   tabsRow: { flexDirection: 'row', alignItems: 'center', height: 40, gap: 14 },

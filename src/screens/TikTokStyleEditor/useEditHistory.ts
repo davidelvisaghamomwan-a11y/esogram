@@ -23,6 +23,7 @@ export type EditSnapshot = {
   videoVolume: number;
   filters: Record<string, { name: FilterName; intensity: number }>;
   retouches: Record<string, PhotoRetouch>;
+  photoAdjustments: Record<string, VideoAdjustments>;
   effectId: string;
   effectStrength: number;
   magicLook: import('./magicStyles').MagicLook;
