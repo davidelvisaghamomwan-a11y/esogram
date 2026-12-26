@@ -209,6 +209,7 @@ export type DeepLinkRoute =
   | 'filters/create'
   | 'filters/my'
   | 'filters/filter'
+  | 'premium'
   | 'subscriptions'
   | 'subscription/creator'
   | 'giphy'
@@ -404,6 +405,16 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       };
     }
     return { route: 'filters', path: '/filters', params };
+  }
+
+  /*
+   * Esogram Premium:
+   *   /premium  app/premium.tsx → /settings/subscription
+   *   esogram://premium
+   * Keep the public URL routed through the app's single billing screen.
+   */
+  if (parts[0] === 'premium' && !parts[1]) {
+    return { route: 'premium', path: withQuery('/premium'), params };
   }
 
   /*

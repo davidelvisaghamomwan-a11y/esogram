@@ -19,6 +19,7 @@ const privacy = load('utils/privateDeepLink.ts');
 for (const host of ['esogram.com', 'www.esogram.com', 'esogram.app', 'www.esogram.app']) {
   assert.equal(deep.parseDeepLink(`https://${host}/post/123`)?.path, '/post/123');
   assert.equal(deep.parseDeepLink(`https://${host}/reel/456`)?.path, '/reel/456');
+  assert.equal(deep.parseDeepLink(`https://${host}/premium`)?.path, '/premium');
   assert.equal(account.parseAccountLink(`https://${host}/settings/account`)?.path, '/settings/account');
   assert.equal(live.parseLiveLink(`https://${host}/live/123`)?.path, '/live/123');
   assert.equal(privacy.parsePrivateLink(`https://${host}/profile/alice`)?.path, '/profile/alice');
@@ -30,6 +31,7 @@ for (const host of ['esogram.com.evil.example', 'esogram.app.evil.example', 'evi
   assert.equal(privacy.parsePrivateLink(`https://${host}/profile/alice`), null);
 }
 assert.equal(deep.parseDeepLink('esogram://post/123')?.path, '/post/123');
+assert.equal(deep.parseDeepLink('esogram://premium')?.path, '/premium');
 assert.equal(deep.parseDeepLink('https://esogram.com/'), null, 'the root uses normal session restoration');
 for (const host of ['esogram.com', 'esogram.app']) {
   assert.equal(deep.parseDeepLink(`https://${host}/help/terms`)?.path, '/help/terms', 'Terms of Use keeps its route');
@@ -52,7 +54,7 @@ require('@expo/config-plugins').AndroidConfig.IntentFilters.setAndroidIntentFilt
 const generated = manifest.manifest.application[0].activity[0]['intent-filter'];
 const verified = generated.find(filter => filter.$?.['android:autoVerify'] === 'true');
 assert(verified, 'Expo must generate an auto-verified Android intent filter');
-assert.deepEqual(verified.data.map(data => data.$['android:host']).sort(), ['esogram.com', 'www.esogram.com']);
+assert.deepEqual(verified.data.map(data => data.$['android:host']).sort(), ['esogram-fa6c6.firebaseapp.com', 'esogram.com', 'www.esogram.com']);
 const [association] = JSON.parse(fs.readFileSync('public/.well-known/assetlinks.json', 'utf8'));
 assert.equal(association.target.package_name, app.android.package);
 assert(association.relation.includes('delegate_permission/common.handle_all_urls'));
