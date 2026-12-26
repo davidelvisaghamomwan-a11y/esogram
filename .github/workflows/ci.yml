@@ -41,6 +41,8 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
+      - name: Test saved login and biometrics
+        run: node --test scripts/account-snapshot-persistence.test.cjs scripts/saved-login-persistence.test.cjs scripts/secure-auth-storage.test.cjs scripts/biometric-firebase-sdk.test.cjs scripts/biometric-login-flow.test.cjs scripts/biometric-login.test.cjs
       - name: Test account verification and logout
         run: node --test scripts/account-lifecycle-confirmation.test.cjs scripts/account-reauthentication.test.cjs scripts/account-removal-flow.test.cjs scripts/account-social-reauth.test.cjs scripts/logout-session-order.test.cjs scripts/settings-session-revocation.test.cjs scripts/platform-ad-identity.test.mjs
       - name: Test gallery drafts

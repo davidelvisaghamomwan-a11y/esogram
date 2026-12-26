@@ -8,6 +8,8 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { signOut } from '@/lib/api';
+import { auth } from '@/lib/firebase';
+import { clearBiometricLoginAfterAccountRemoval } from '@/lib/biometricLogin';
 import { clearSecureTokens } from '@/lib/secureTokens';
 import { SESSION_STORAGE_KEY } from '@/lib/session';
 import type { DeletedInfo } from '@/data/mockDeleted';
@@ -19,6 +21,7 @@ export async function endDeletedAccountSession(info: DeletedInfo): Promise<void>
   const accounts = useAccountStore.getState();
   const active = accounts.active();
   if (active && active.username.toLowerCase() !== info.username.toLowerCase()) return;
+  const removedUid = auth?.currentUser?.uid;
   await signOut().catch(() => {});
   if (active && active.username === info.username) {
     await accounts.removeAccount(active.id).catch(() => {});
@@ -26,6 +29,7 @@ export async function endDeletedAccountSession(info: DeletedInfo): Promise<void>
     await accounts.logout().catch(() => {});
   }
   await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
+  await clearBiometricLoginAfterAccountRemoval(removedUid).catch(() => {});
   // Keep another saved account's session intact.
   if (useAccountStore.getState().active()) return;
   await clearSecureTokens().catch(() => {});

@@ -561,10 +561,20 @@ the Worker, and the `sessions` table is no longer used.
 | POST | `/api/auth/register` | `Authorization: Bearer <idToken>`, body `{ username, display_name? }` → `{ user }`; writes `users.id = users.firebase_uid = token.sub`, `email = token.email`, `password_hash = ''`; username `[a-z0-9._]{3,30}` unique, email unique; 409 `username_taken` or `email_taken`; idempotent, so a repeat call for the same uid returns 200 with the row it already made |
 | POST | `/api/auth/link` | attaches an old D1 row to the caller's Firebase account by matching its email; see "Old accounts" below |
 
-- Client: `lib/firebase.ts` starts the SDK (`firebase/app` + `firebase/auth`, AsyncStorage
-  persistence); `lib/session.ts` gives `lib/api.ts` the current ID token; `lib/api.ts` holds
-  `signIn`, `signUp`, `sendPasswordReset` and `signOut`. The token is sent on every request,
-  so `lib/feed.ts` and `lib/uploads.ts` add nothing themselves.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:56af48fd2ea874c80a746363a88dfc947d343c534027f0a18dcbe279356b1e3b -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:59d6f410da992d3020287a2ff9f109afa198073607b454a9f249b422dde5a65b -->
+
+- Client: `lib/firebase.ts` starts Firebase Auth. Newly saved native sessions and account snapshots use protected device storage; legacy snapshots are migrated when accessed. Disabling saved login keeps account snapshots only for the current session and removes known persisted snapshots. On web the active Firebase session uses browser persistence. `lib/session.ts` supplies the current ID token to `lib/api.ts`.
+- Biometric login is opt-in on supported native devices. It retains a separately protected Firebase credential after logout; the Worker session and any two-factor challenge still apply. Turning biometric login off removes that credential.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 - Server: `verifyIdToken` in `worker/src/index.js` downloads Google's RS256 keys
   (`https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`,
   cached one hour), checks the signature, `iss = https://securetoken.google.com/<project>`,

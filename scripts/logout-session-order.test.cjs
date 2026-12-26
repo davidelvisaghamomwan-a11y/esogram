@@ -47,6 +47,7 @@ new Function('module', ...Object.keys(vars), js)(mod, ...Object.values(vars));
   new Function('require', 'module', 'exports', actionJs)((id) => {
     if (id === '@react-native-async-storage/async-storage') return { __esModule: true, default: { removeItem: async () => {} } };
     if (id === '@/lib/api') return { signOut };
+    if (id === '@/lib/firebase') return { auth: { currentUser: { uid: 'alice' } } };
     if (id === '@/lib/secureTokens') return { clearSecureTokens };
     if (id === '@/lib/biometricLogin') return { clearBiometricLoginAfterAccountRemoval: async () => {} };
     if (id === '@/lib/session') return { SESSION_STORAGE_KEY: 'old-session' };

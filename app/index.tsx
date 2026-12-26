@@ -36,6 +36,7 @@ import {
   fetchSessionUser,
   verifyLoginTwoFactor,
 } from '@/lib/api';
+import { biometricLoginEnabled, signInWithBiometrics } from '@/lib/biometricLogin';
 import { signInWithGoogleNative } from '@/lib/googleSignIn';
 import { isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
 import { isAccountDisabledError } from '@/lib/disabledApi';
@@ -48,7 +49,7 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { confirm } from '@/utils/confirm';
 import { goReplace } from '@/utils/navigation';
 import { restoreAndroidHome } from '@/lib/androidHomeLaunch';
-import { auth } from '@/lib/firebase';
+import { auth, authPersistenceReady, restoreSavedLoginPersistence } from '@/lib/firebase';
 import { dobProblem, isoFromParts, partsFromISO, type DobParts } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 
@@ -92,9 +93,17 @@ export default function App() {
   const [profileGender, setProfileGender] = useState('Prefer not to say');
   const [googleBusy, setGoogleBusy] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [canUseBiometrics, setCanUseBiometrics] = useState(false);
   // Shown when the Worker answers `two_factor_required` after a good password.
   const [twoFactorPrompt, setTwoFactorPrompt] = useState(false);
   const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [biometricUid, setBiometricUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    void biometricLoginEnabled().then((enabled) => { if (mounted) setCanUseBiometrics(enabled); }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
 
   // /login?username=alex_travels&reactivate=1 pre-fills the hande from the
   // deactivated page. The password is never pre-filled.
@@ -142,7 +151,7 @@ export default function App() {
         // verifies the Worker session and hydrates cached feed content; a
         // network round-trip must not hold the user on the login screen.
         if (!reactivateMode && !cancelDeletionMode && auth) {
-          await auth.authStateReady().catch(() => {});
+          await authPersistenceReady;
           // A browser redirect reloads the page after Google authentication.
           // Consume that result before the generic session-restoration shortcut,
           // otherwise a first-time Google user can be sent to Home without a profile.
@@ -425,6 +434,55 @@ export default function App() {
     }
   };
 
+  const onBiometricPress = async () => {
+    if (busy || googleBusy) return;
+    setBusy(true);
+    setError('');
+    let restored = false;
+    try {
+      await signInWithBiometrics();
+      restored = true;
+      const uid = auth?.currentUser?.uid;
+      if (!uid) throw new Error('Could not restore this account. Sign in again.');
+      setBiometricUid(uid);
+      if (auth?.currentUser?.providerData.some((provider) => provider.providerId === 'password') && !auth.currentUser.emailVerified) {
+        await signOut();
+        setBiometricUid(null);
+        setError('Verify your email using your usual sign-in method.');
+        return;
+      }
+      const profile = await fetchSessionUser();
+      if (!profile) {
+        await signOut();
+        setBiometricUid(null);
+        setError('Could not confirm this account. Sign in with your usual method.');
+        return;
+      }
+      const remembered = await rememberAccountProfile(profile);
+      if (!remembered && addMode) {
+        await signOut().catch(() => {});
+        setBiometricUid(null);
+        setError('This device cannot add another account. Remove one in Switch account first.');
+        return;
+      }
+      await restoreSavedLoginPersistence(uid);
+      setBiometricUid(null);
+      router.replace('/home');
+    } catch (err) {
+      if (openDisabledPage(err, 'this account')) return;
+      if (err instanceof ApiError && err.code === 'two_factor_required') {
+        setTwoFactorCode('');
+        setTwoFactorPrompt(true);
+      } else {
+        if (restored && auth?.currentUser) await signOut().catch(() => {});
+        setBiometricUid(null);
+        setError(err instanceof Error ? err.message : 'Biometric sign-in failed. Try your usual sign-in method.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /** Second step of a login: the Worker trusts this device only after a code. */
   const onTwoFactorPress = async () => {
     if (busy) return;
@@ -449,6 +507,10 @@ export default function App() {
         await signOut().catch(() => {});
         setError('This device cannot add another account. Remove one in Switch account first.');
         return;
+      }
+      if (biometricUid) {
+        await restoreSavedLoginPersistence(biometricUid);
+        setBiometricUid(null);
       }
       router.replace('/home');
     } catch (err) {
@@ -667,6 +729,7 @@ export default function App() {
               onPress={() => {
                 setTwoFactorPrompt(false);
                 setTwoFactorCode('');
+                setBiometricUid(null);
                 void signOut().catch(() => {});
               }}
               disabled={busy}
@@ -781,6 +844,11 @@ export default function App() {
               )}
             </TouchableOpacity>
 
+            {canUseBiometrics && !reactivateMode && !cancelDeletionMode ? (
+              <TouchableOpacity onPress={onBiometricPress} disabled={busy || googleBusy} style={styles.googleRow} accessibilityRole="button" accessibilityLabel="Sign in with biometrics">
+                <Text style={[styles.googleLabel, type.bodyStrong]}>Sign in with Face ID or fingerprint</Text>
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgot}>
               <Text style={styles.forgotLabel}>{t.login.forgot}</Text>
             </TouchableOpacity>

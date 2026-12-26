@@ -26,7 +26,7 @@ import {
   verifyBeforeUpdateEmail,
   type User,
 } from 'firebase/auth';
-import { auth } from './firebase';
+import { auth, authPersistenceReady, prepareAuthForSignIn } from './firebase';
 import { openGooglePopup } from './googlePopup';
 import { loadSession } from './session';
 import { getAuthSessionToken, setAuthSessionToken, deleteAuthSessionToken, getSecureToken, setSecureToken, deleteSecureToken } from './secureTokens';
@@ -259,6 +259,8 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
       }
       if (code === 'session_revoked' || code === 'session_required') {
         await deleteAuthSessionToken();
+        setTwoFactorDeviceToken(null);
+        await deleteSecureToken('twoFactorDevice');
         if (auth) await firebaseSignOut(auth).catch(() => {});
       }
       throw new ApiError(message, response.status, code);
@@ -383,6 +385,7 @@ export async function signInWithGoogleIdToken(
 ): Promise<{ profile: UserProfile | null; displayName: string }> {
   const instance = authInstance();
   try {
+    await prepareAuthForSignIn();
     const credential = GoogleAuthProvider.credential(idToken);
     const result = await signInWithCredential(instance, credential);
     return await resolveOAuthProfile(result.user);
@@ -399,6 +402,7 @@ export async function beginGoogleRedirectSignIn(): Promise<void> {
   provider.addScope('openid');
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
+    await prepareAuthForSignIn();
     await signInWithRedirect(instance, provider);
   } catch (err) {
     throw firebaseError(err);
@@ -430,6 +434,7 @@ export async function beginFacebookRedirectSignIn(): Promise<void> {
 export async function completeGoogleRedirectSignIn(): Promise<{ profile: UserProfile | null; displayName: string } | null> {
   const instance = authInstance();
   try {
+    await authPersistenceReady;
     const result = await getRedirectResult(instance);
     if (!result) return null;
     return await resolveOAuthProfile(result.user);
@@ -459,6 +464,7 @@ export const completeOAuthRedirectSignIn = completeGoogleRedirectSignIn;
 export async function signInWithGooglePopup(): Promise<{ profile: UserProfile | null; displayName: string }> {
   const instance = authInstance();
   try {
+    await prepareAuthForSignIn();
     const result = await openGooglePopup(instance);
     return await resolveOAuthProfile(result.user);
   } catch (err) {
@@ -477,6 +483,7 @@ export async function signInWithFacebookAccessToken(
   const cleanToken = accessToken.trim();
   if (!cleanToken) throw new ApiError('Facebook did not return an access token.', 401, 'facebook_token_missing');
   try {
+    await prepareAuthForSignIn();
     const credential = FacebookAuthProvider.credential(cleanToken);
     const result = await signInWithCredential(instance, credential);
     return await resolveOAuthProfile(result.user);
@@ -523,6 +530,7 @@ export async function signIn(email: string, password: string): Promise<UserProfi
   const instance = authInstance();
   let credential: Awaited<ReturnType<typeof signInWithEmailAndPassword>>;
   try {
+    await prepareAuthForSignIn();
     credential = await signInWithEmailAndPassword(instance, email.trim(), password);
     const authenticatedEmail = credential.user.email?.trim().toLowerCase() ?? '';
     if (authenticatedEmail !== email.trim().toLowerCase()) {
@@ -611,6 +619,7 @@ export async function signUp(
   if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
   let credential;
   try {
+    await prepareAuthForSignIn();
     credential = await createUserWithEmailAndPassword(instance, email.trim(), password);
   } catch (err) {
     throw firebaseError(err);
@@ -814,7 +823,7 @@ export async function fetchSessionUser(): Promise<UserProfile | null> {
   // Wait for Firebase to finish restoring its AsyncStorage-backed session
   // before checking currentUser. On a cold app launch it is initially null.
   if (!auth) return null;
-  await auth.authStateReady().catch(() => {});
+  await authPersistenceReady;
   if (!auth.currentUser) return null;
   try {
     const data = await apiRequest<{ user: UserRow }>('/api/me');
