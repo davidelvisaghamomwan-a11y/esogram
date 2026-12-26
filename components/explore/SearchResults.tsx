@@ -1,3 +1,4 @@
+import { EMPTY_ARRAY } from '@/lib/stableEmpty';
 /**
  * The result body shared by the live search and the fixed-query results page.
  *
@@ -152,7 +153,7 @@ export function SearchResults({
   const [tab, setTab] = useState<SearchTab>('top');
   const prefetchProfile = usePrefetchProfile();
   const profileUsers = useProfileStore((state) => state.users);
-  const following = useProfileStore((state) => state.following[state.me] ?? []);
+  const following = useProfileStore((state) => state.following[state.me] ?? EMPTY_ARRAY);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
   const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
   const results = useMemo(

@@ -1,3 +1,4 @@
+import { EMPTY_ARRAY } from '@/lib/stableEmpty';
 /**
  * Esogram STORY — ADD TO HIGHLIGHTS Page (new design, MAIN; inside Story Flow).
  *
@@ -79,7 +80,7 @@ export default function HighlightsPicker() {
 
   const me = useProfileStore((state) => state.me);
   const highlights = useProfileStore((state) => state.highlights);
-  const allStories = useStoryStore((state) => (me ? state.stories[me] ?? [] : []));
+  const allStories = useStoryStore((state) => (me ? state.stories[me] ?? EMPTY_ARRAY : EMPTY_ARRAY));
   const stories = useMemo(() => liveStories(allStories), [allStories]);
   const story = useMemo(() => {
     if (typeof params.storyId === 'string' && params.storyId) {

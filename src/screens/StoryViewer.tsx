@@ -1,3 +1,4 @@
+import { EMPTY_ARRAY } from '@/lib/stableEmpty';
 /**
  * Esogram STORY — LIVE STORY VIEWER (new design, MAIN; Your Story).
  *
@@ -83,7 +84,7 @@ export default function StoryViewer() {
   const isMine = !me || owner === me;
   const settings = useStoryStore((state) => state.settings);
   const likedMap = useStoryStore((state) => state.liked);
-  const allStories = useStoryStore((state) => (me ? state.stories[me] ?? [] : []));
+  const allStories = useStoryStore((state) => (me ? state.stories[me] ?? EMPTY_ARRAY : EMPTY_ARRAY));
 
   const stories = useMemo(() => liveStories(allStories), [allStories]);
   const [index, setIndex] = useState(0);

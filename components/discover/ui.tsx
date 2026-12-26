@@ -1,3 +1,4 @@
+import { EMPTY_ARRAY } from '@/lib/stableEmpty';
 /**
  * Shared Search pieces: the follow pill, section headers, the empty answer and
  * the one follow action every row uses.
@@ -34,7 +35,7 @@ export type FollowState = 'follow' | 'following' | 'requested';
 export function useFollowAction() {
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
   const users = useProfileStore((state) => state.users);
-  const following = useProfileStore((state) => state.following[state.me] ?? []);
+  const following = useProfileStore((state) => state.following[state.me] ?? EMPTY_ARRAY);
   const sendFollowRequest = usePrivateStore((state) => state.sendFollowRequest);
   const cancelRequest = usePrivateStore((state) => state.cancelRequest);
   const requested = usePrivateStore((state) => state.requested);
