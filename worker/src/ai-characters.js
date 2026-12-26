@@ -849,6 +849,63 @@ async function downloadMedia(urls, kind, deadline) {
   }
   return null;
 }
+async function transcodeInstagramVideoToMp4(env, sourceUrl, deadline) {
+  const token = String(env.STREAM_API_TOKEN ?? '').trim();
+  const accountId = String(env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
+  if (!token || !accountId) return null;
+  const base = `https://api.cloudflare.com/client/v4/accounts/${accountId}/stream`;
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const request = async (path, method = 'GET', body) => {
+    const response = await fetch(`${base}${path}`, {
+      method, headers, ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: instagramTimeout(12000, deadline),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || payload?.success === false) {
+      const detail = payload?.errors?.map((item) => item.message).filter(Boolean).join('; ');
+      throw new Error(`Cloudflare Stream request failed (${response.status})${detail ? `: ${detail}` : ''}`);
+    }
+    return payload?.result ?? {};
+  };
+  let uid = null;
+  try {
+    const created = await request('/copy', 'POST', {
+      url: sourceUrl,
+      meta: { name: 'Esogram Instagram import' },
+      requireSignedURLs: false,
+    });
+    uid = String(created.uid ?? '');
+    if (!/^[a-f0-9]{32}$/i.test(uid)) throw new Error('Cloudflare Stream did not return a valid video ID.');
+    let video = created;
+    for (let attempt = 0; attempt < 18 && !video.readyToStream; attempt += 1) {
+      if (deadline?.aborted) throw new Error('Instagram import deadline reached during video encoding.');
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      video = await request(`/${uid}`);
+      if (video.status?.state === 'error') throw new Error('Cloudflare Stream could not encode the imported video.');
+    }
+    if (!video.readyToStream) throw new Error('Cloudflare Stream video encoding is still processing.');
+    let download = await request(`/${uid}/downloads/default`, 'POST', {});
+    for (let attempt = 0; attempt < 18 && download.default?.status !== 'ready'; attempt += 1) {
+      if (deadline?.aborted) throw new Error('Instagram import deadline reached while preparing the MP4.');
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      download = await request(`/${uid}/downloads`);
+      if (download.default?.status === 'error') throw new Error('Cloudflare Stream MP4 generation failed.');
+    }
+    const mp4Url = download.default?.url;
+    if (download.default?.status !== 'ready' || !mp4Url) throw new Error('Cloudflare Stream MP4 is not ready yet.');
+    const mp4Response = await fetch(mp4Url, { redirect: 'follow', signal: instagramTimeout(20000, deadline) });
+    if (!mp4Response.ok) throw new Error(`Cloudflare Stream MP4 download failed (${mp4Response.status}).`);
+    const bytes = new Uint8Array(await mp4Response.arrayBuffer());
+    if (!bytes.length || bytes.length > 80 * 1024 * 1024) throw new Error('Encoded MP4 is empty or exceeds the import size limit.');
+    const type = (mp4Response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    if (type && type !== 'video/mp4' && type !== 'application/octet-stream') throw new Error('Cloudflare Stream returned an unexpected video format.');
+    return { bytes, type: 'video/mp4', streamUid: uid };
+  } finally {
+    if (uid) {
+      await fetch(`${base}/${uid}`, { method: 'DELETE', headers, signal: instagramTimeout(5000, deadline) }).catch(() => {});
+    }
+  }
+}
 function instagramCaption(raw) {
   if (typeof raw?.caption === 'string') return raw.caption.trim();
   if (typeof raw?.caption?.text === 'string') return raw.caption.text.trim();
@@ -980,11 +1037,15 @@ async function importInstagramPost(env, character, post, timestamp, options = {}
     const kind = post.isReel ? 'reel' : 'video';
     if (!post.videoUrl) return unavailability(kind, 'video_file_unavailable');
     try {
-      const [video, poster] = await Promise.all([
-        downloadMedia([post.videoUrl], 'video', options.deadline),
+      const [encodedVideo, poster] = await Promise.all([
+        transcodeInstagramVideoToMp4(env, post.videoUrl, options.deadline),
         downloadMedia(post.images, 'image', options.deadline),
       ]);
-      if (!video) throw new Error('video download failed');
+      // Until STREAM_API_TOKEN is configured, preserve the existing import path
+      // rather than breaking character imports. Once configured, only encoded
+      // H.264 MP4 output is written to R2.
+      const video = encodedVideo || await downloadMedia([post.videoUrl], 'video', options.deadline);
+      if (!video) throw new Error('video download or Stream transcode failed.');
       const videoKey = `ai-character/imported/${character.id}/instagram/${shortcode}/${crypto.randomUUID()}.mp4`;
       await env.FILES.put(videoKey, video.bytes, { httpMetadata: { contentType: video.type } });
       stored.push(videoKey);
