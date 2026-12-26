@@ -5,7 +5,7 @@
  * likes the post; a long press opens the Alt Text sheet. The parent owns the
  * tag state, so the chips stay above the pager (not inside a slide).
  */
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable as RNPressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { toImageSource, type FeedPost, type PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
@@ -13,6 +13,7 @@ import { PostVideoPlayer } from './PostVideoPlayer';
 import { FeedPhoto } from './FeedPhoto';
 import { PostAudioRow } from './PostAudioRow';
 import { sendRankingSignal } from '@/lib/rankingApi';
+import { photoPageAtBeat, readPhotoBeatSchedule } from '@/lib/media/photoMusic';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
@@ -56,11 +57,28 @@ export function PostCarousel({
   const pageRef = useRef(0);
   const lastTap = useRef(0);
   const media = post.media;
+  const pager = useRef<ScrollView>(null);
+  const manual = useRef(false);
+  const beatSchedule = audio?.duration && !audio.loopToFit && media.every((item) => item.type === 'image')
+    ? readPhotoBeatSchedule(audio.photoBeatMs, media.length, audio.duration) : undefined;
+  useEffect(() => {
+    if (!active) manual.current = false;
+  }, [active, post.id]);
+  const followBeat = useCallback((positionMs: number) => {
+    if (!beatSchedule || manual.current || width <= 0 || !pager.current) return;
+    const next = photoPageAtBeat(beatSchedule, positionMs);
+    if (next === pageRef.current) return;
+    pageRef.current = next;
+    pager.current.scrollTo({ x: next * width, animated: false });
+    setPage(next);
+    onPageChange(next);
+  }, [beatSchedule, onPageChange, width]);
 
   const updatePage = (offset: number) => {
     if (width <= 0) return;
     const next = Math.max(0, Math.min(media.length - 1, Math.round(offset / width)));
     if (next === pageRef.current) return;
+    manual.current = true;
     pageRef.current = next;
     setPage(next);
     onPageChange(next);
@@ -86,6 +104,8 @@ export function PostCarousel({
   return (
     <View style={{ width, height }}>
       <ScrollView
+        ref={pager}
+        onScrollBeginDrag={() => { manual.current = true; }}
         horizontal
         pagingEnabled
         nestedScrollEnabled
@@ -132,7 +152,7 @@ export function PostCarousel({
       </ScrollView>
 
       {audio && media[page]?.type === 'image' ? (
-        <PostAudioRow audio={audio} active={active} playable overlay sharedMute={media.some((item) => item.type === 'video')} />
+        <PostAudioRow audio={audio} active={active} playable overlay onClipPosition={beatSchedule ? followBeat : undefined} sharedMute={media.some((item) => item.type === 'video')} />
       ) : null}
 
       {media.length > 1 ? (

@@ -101,3 +101,17 @@ export function photoMusicWindowMs(
     durationMs: Math.round(selection.duration * 1000),
   };
 }
+
+/** Validate persisted timings before they can drive carousel playback. */
+export function readPhotoBeatSchedule(value: unknown, photoCount: number, duration: number): readonly number[] | undefined {
+  if (!Array.isArray(value) || photoCount < 2 || photoCount > 10 || value.length !== photoCount - 1 ||
+      !Number.isFinite(duration) || duration > PHOTO_MUSIC_MAX_SECONDS) return;
+  if (value.some((beat, index) => !Number.isFinite(beat) || beat - (index ? value[index - 1] : 0) < 500) ||
+      duration * 1000 - value[value.length - 1] < 499.5) return;
+  return value;
+}
+
+export function photoPageAtBeat(schedule: readonly number[], positionMs: number): number {
+  const next = schedule.findIndex((beat) => beat > positionMs);
+  return next < 0 ? schedule.length : next;
+}

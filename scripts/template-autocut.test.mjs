@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { photoPageAtBeat, readPhotoBeatSchedule } from '../lib/media/photoMusic.ts';
 import { analyzeAutoCutSong, arrangeAutoCutVideos, photoBeatPreviewBoundaries, autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlan, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, detectAutoCutBeats } from '../lib/media/autoCut.ts';
 import { resolvePlaybackSpeed } from '../lib/media/playbackSpeed.ts';
 
@@ -627,6 +628,7 @@ test('photo beat preview follows detected beats without changing carousel photos
     useCallback: fn => fn, Platform: { OS: 'android' }, music: { id: 'song' }, editorMusicStreamUrl: () => 'file:///song.mp3',
     useEditorStore: { getState: () => state }, musicSound: { current: sound }, musicWindowRef: { current: { startMs: 2000, durationMs: 10000 } },
     musicSoundToken: { current: 9 }, photoBeatRequest: { current: null }, photoBeatPreview: { current: null }, mountedRef: { current: true }, appActiveRef: { current: true },
+    setPhotoBeatCandidate: value => { ctx.candidate = value; },
     setPhotoBeatActive: value => { active = value; }, setPhotoBeatLoading: value => { loading = value; }, setPhotoBeatError: value => { error = value; },
     readAudioEnvelope: async () => ({ intervalMs: 20, levels }), detectAutoCutBeats, photoBeatPreviewBoundaries,
   };
@@ -639,6 +641,15 @@ test('photo beat preview follows detected beats without changing carousel photos
   assert.deepEqual(playerStatus, { positionMillis: 2000, shouldPlay: true });
   assert.deepEqual(photos, original);
   const boundaries = ctx.photoBeatPreview.current.boundaries;
+  assert.equal(ctx.candidate.audioId, 'song');
+  const published = JSON.parse(JSON.stringify({ photo_beat_ms: ctx.candidate.boundaries }));
+  const schedule = readPhotoBeatSchedule(published.photo_beat_ms, photos.length, 10);
+  assert.ok(schedule);
+  assert.equal(photoPageAtBeat(schedule, boundaries[0] - 1), 0);
+  assert.equal(photoPageAtBeat(schedule, boundaries[0]), 1);
+  assert.equal(photoPageAtBeat(schedule, boundaries[1]), 2);
+  assert.equal(readPhotoBeatSchedule(published.photo_beat_ms, 2, 10), undefined);
+  assert.equal(readPhotoBeatSchedule([500, 10000], 3, 10), undefined);
   const update = new Function('context', `with (context) { const token = 9; ${statusJs} }`)(ctx);
   update({ isPlaying: true, positionMillis: 2000 + boundaries[0], didJustFinish: false });
   assert.equal(state.currentClip, 1);
