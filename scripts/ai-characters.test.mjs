@@ -501,6 +501,9 @@ if (preview) {
   env.SERPAPI_API_KEY = 'local-test-key';
   const carouselPngA = Uint8Array.from([...png, 7]);
   const carouselPngB = Uint8Array.from([...png, 8]);
+  const importedWebp = Uint8Array.from([82, 73, 70, 70, 4, 0, 0, 0, 87, 69, 66, 80]);
+  const importedWebpA = Uint8Array.from([82, 73, 70, 70, 5, 0, 0, 0, 87, 69, 66, 80, 7]);
+  const importedWebpB = Uint8Array.from([82, 73, 70, 70, 5, 0, 0, 0, 87, 69, 66, 80, 8]);
   const videoBytes = Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109]);
   const igProfile = {
     username: 'test_import', full_name: 'Import Test', biography: 'Public import biography', followers: 123, following: 4,
@@ -530,8 +533,10 @@ if (preview) {
       return Response.json({ profile_results: { ...igProfile, posts: [serpPageOne, serpReel, serpCarouselCoverOnly, serpUnavailablePhoto] }, serpapi_pagination: { next_page_token: 'tok-2' } });
     }
     mediaCalls.push(url);
-    const type = url.startsWith('https://cdn.test/') && (url.endsWith('.mp4')) ? 'video/mp4' : 'image/png';
-    const bytes = url.endsWith('car2a.jpg') ? carouselPngA : url.endsWith('car2b.jpg') ? carouselPngB : type === 'video/mp4' ? videoBytes : png;
+    const type = url.endsWith('.mp4') ? 'video/mp4' : init?.cf?.image ? 'image/webp' : 'image/png';
+    const bytes = type === 'video/mp4' ? videoBytes : init?.cf?.image
+      ? url.endsWith('car2a.jpg') ? importedWebpA : url.endsWith('car2b.jpg') ? importedWebpB : importedWebp
+      : url.endsWith('car2a.jpg') ? carouselPngA : url.endsWith('car2b.jpg') ? carouselPngB : png;
     return new Response(bytes, { status: 200, headers: { 'content-type': type, 'content-length': String(bytes.length) } });
   };
   try {
@@ -549,7 +554,7 @@ if (preview) {
     const avatarKey = db.prepare('SELECT avatar_key FROM ai_characters WHERE id=?').get(started.character.id).avatar_key;
     assert.ok(avatarKey && objects.has(avatarKey));
     assert.equal((await readMedia(started.character.avatar_url)).status, 200);
-    assert.equal((await readMedia(started.character.avatar_url)).headers.get('content-type'), 'image/png');
+    assert.equal((await readMedia(started.character.avatar_url)).headers.get('content-type'), 'image/webp');
     let job = started.job;
     for (let step = 0; step < 5 && job.status === 'running'; step += 1) {
       const stepped = await call('POST', `${admin}/import-instagram/${job.id}/step`);
@@ -576,22 +581,22 @@ if (preview) {
     assert.equal(photoEntry.media_urls.length, 1);
     assert.equal(photoEntry.source_url, 'https://www.instagram.com/p/PHOTO1/');
     assert.equal(photoEntry.poster_url, null);
-    assert.deepEqual(new Uint8Array(await (await readMedia(photoEntry.media_url)).arrayBuffer()), png);
+    assert.deepEqual(new Uint8Array(await (await readMedia(photoEntry.media_url)).arrayBuffer()), importedWebp);
     assert.equal(reelEntry.media_type, 'video');
     assert.equal(reelEntry.body, 'Reel caption');
     assert.equal(reelEntry.source_url, 'https://www.instagram.com/reel/REEL1/');
     assert.match(reelEntry.poster_url, /\/api\/ai\/character-media\/poster\//);
     assert.deepEqual(new Uint8Array(await (await readMedia(reelEntry.media_url)).arrayBuffer()), videoBytes);
     assert.equal((await readMedia(reelEntry.media_url)).headers.get('content-type'), 'video/mp4');
-    assert.deepEqual(new Uint8Array(await (await readMedia(reelEntry.poster_url)).arrayBuffer()), png);
+    assert.deepEqual(new Uint8Array(await (await readMedia(reelEntry.poster_url)).arrayBuffer()), importedWebp);
     const mirroredReel = db.prepare('SELECT image_key, poster_key, media_type FROM posts WHERE id=?').get(reelEntry.id);
     assert.equal(mirroredReel.media_type, 'video');
     assert.equal(mirroredReel.poster_key, reelEntry.poster_url ? mirroredReel.poster_key : null);
     assert.ok(mirroredReel.poster_key);
     assert.equal(carouselEntry.body, 'Carousel caption');
     assert.equal(carouselEntry.media_urls.length, 2);
-    assert.deepEqual(new Uint8Array(await (await readMedia(carouselEntry.media_urls[0])).arrayBuffer()), carouselPngA);
-    assert.deepEqual(new Uint8Array(await (await readMedia(carouselEntry.media_urls[1])).arrayBuffer()), carouselPngB);
+    assert.deepEqual(new Uint8Array(await (await readMedia(carouselEntry.media_urls[0])).arrayBuffer()), importedWebpA);
+    assert.deepEqual(new Uint8Array(await (await readMedia(carouselEntry.media_urls[1])).arrayBuffer()), importedWebpB);
     assert.equal(videoEntry.media_type, 'video');
     assert.equal(videoEntry.body, 'Long video caption');
     assert.ok(videoEntry.poster_url);
@@ -624,8 +629,8 @@ if (preview) {
           { id: '202', shortcode: 'ACAR', is_video: false, product_type: 'carousel_container', display_url: 'https://cdn.test/acar-a.jpg', media_captions: ['Apify carousel caption'] },
         ] }, serpapi_pagination: {} });
       }
-      const type = url.endsWith('.mp4') ? 'video/mp4' : 'image/png';
-      const bytes = type === 'video/mp4' ? videoBytes : png;
+      const type = url.endsWith('.mp4') ? 'video/mp4' : init?.cf?.image ? 'image/webp' : 'image/png';
+      const bytes = type === 'video/mp4' ? videoBytes : init?.cf?.image ? importedWebp : png;
       return new Response(bytes, { status: 200, headers: { 'content-type': type, 'content-length': String(bytes.length) } });
     };
     const apifyStart = await call('POST', `${admin}/import-instagram`, { profileUrl: 'https://www.instagram.com/apify_import/', ownershipConfirmed: true });
@@ -646,7 +651,7 @@ if (preview) {
     assert.equal(apifyReel.source_url, 'https://www.instagram.com/reel/AREEL/');
     assert.equal(apifyReel.published_at, '2026-12-10T10:00:00.000Z');
     assert.deepEqual(new Uint8Array(await (await readMedia(apifyReel.media_url)).arrayBuffer()), videoBytes);
-    assert.deepEqual(new Uint8Array(await (await readMedia(apifyReel.poster_url)).arrayBuffer()), png);
+    assert.deepEqual(new Uint8Array(await (await readMedia(apifyReel.poster_url)).arrayBuffer()), importedWebp);
     assert.equal(apifyCarousel.media_urls.length, 2);
     assert.equal(apifyCarousel.published_at, '2026-12-09T10:00:00.000Z');
     assert.ok([...objects.keys()].some((key) => key.includes('/apify.json')));
