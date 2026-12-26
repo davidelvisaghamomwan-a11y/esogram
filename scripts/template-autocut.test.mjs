@@ -24,6 +24,14 @@ test('beat detection estimates timing from audio energy and rejects unusable inp
   const irregular = Array(750).fill(0);
   for (const time of [400, 1040, 2140, 3720, 5520, 8260, 9950, 12400, 13800]) irregular[Math.round(time / 20)] = 0.8;
   assert.equal(detectAutoCutBeats(irregular, 20), null);
+  const withSilence = Array(750).fill(0);
+  for (let time = 2000; time <= 5500; time += 500) withSilence[time / 20] = 0.8;
+  for (let time = 8000; time <= 11500; time += 500) withSilence[time / 20] = 0.8;
+  const interrupted = detectAutoCutBeats(withSilence, 20);
+  assert.ok(interrupted);
+  assert.ok(interrupted.beatsMs.some((time) => time >= 2000 && time <= 5500));
+  assert.ok(interrupted.beatsMs.some((time) => time >= 8000 && time <= 11500));
+  assert.ok(interrupted.beatsMs.every((time) => time >= 1900 && time <= 11600 && (time <= 5600 || time >= 7900)));
   assert.equal(detectAutoCutBeats(Array(10).fill(1), 20), null);
   assert.equal(detectAutoCutBeats(Array(500).fill(1), 100), null);
   assert.equal(detectAutoCutBeats([NaN, ...Array(500).fill(1)], 20), null);

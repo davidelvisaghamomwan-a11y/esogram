@@ -200,7 +200,16 @@ export function detectAutoCutBeats(levels: readonly number[], intervalMs: number
   }
   if (!best || best.confidence < 0.65) return null;
   const beatsMs: number[] = [];
-  for (let time = best.phase; time < durationMs; time += best.period) beatsMs.push(Math.round(time));
+  const first = Math.max(0, peaks[0].ms - best.period);
+  const last = Math.min(durationMs, peaks[peaks.length - 1].ms + best.period);
+  const radius = Math.max(intervalMs * 2, 100);
+  for (let time = best.phase; time < last; time += best.period) {
+    if (time < first) continue;
+    const from = Math.max(0, Math.floor((time - radius) / intervalMs));
+    const to = Math.min(normalized.length, Math.ceil((time + radius) / intervalMs) + 1);
+    if (normalized.slice(from, to).some((level) => level >= 0.01)) beatsMs.push(Math.round(time));
+  }
+  if (beatsMs.length < 2) return null;
   return { bpm: best.bpm, beatsMs, confidence: best.confidence };
 }
 
