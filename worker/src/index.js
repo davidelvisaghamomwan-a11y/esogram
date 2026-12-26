@@ -6531,27 +6531,53 @@ async function savePushToken(request, env) {
 /* -------------------------------------------------------------------------- */
 
 async function streamApi(env, path, method = 'GET', body) {
-  if (!env.CLOUDFLARE_STREAM_API_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) {
-    throw new HttpError(503, 'live_not_configured', 'Live streaming is not configured on the server');
+  const accountId = String(env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
+  const apiToken = String(env.CLOUDFLARE_STREAM_API_TOKEN ?? '').trim();
+  if (!apiToken || !accountId) {
+    throw new HttpError(503, 'live_not_configured', 'Live streaming is not available right now. Please try again later.');
   }
   let response;
   try {
-    response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/stream${path}`, {
+    response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/stream${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${env.CLOUDFLARE_STREAM_API_TOKEN}`,
+        Authorization: `Bearer ${apiToken}`,
         Accept: 'application/json',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-  } catch {
-    throw new HttpError(502, 'stream_unavailable', 'Cloudflare Stream could not be reached');
+  } catch (error) {
+    console.error('Cloudflare Stream network error', String(error?.message ?? error));
+    throw new HttpError(502, 'stream_unavailable', 'Live video is unavailable right now. Check your connection and try again.');
   }
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.success) {
-    console.error('Cloudflare Stream API error', response.status, payload?.errors?.map((e) => e.code));
-    throw new HttpError(response.status === 429 ? 429 : 502, 'stream_upstream_error', 'Cloudflare Stream could not complete the request');
+    const upstreamCodes = Array.isArray(payload?.errors) ? payload.errors.map((item) => item?.code).filter((code) => code !== undefined) : [];
+    console.error('Cloudflare Stream API error', response.status, upstreamCodes, payload?.errors?.map((item) => item?.message).filter(Boolean).join('; '));
+    let status = 502;
+    let code = 'stream_upstream_error';
+    let message = 'Live video could not be started right now. Please try again in a moment.';
+    if (response.status === 401 || response.status === 403) {
+      status = 503;
+      code = 'live_not_configured';
+      message = 'Live streaming is unavailable right now. Please try again later.';
+    } else if (response.status === 429) {
+      status = 429;
+      code = 'stream_busy';
+      message = 'Live streaming is busy right now. Please try again in a moment.';
+    } else if (response.status === 404) {
+      status = 404;
+      code = 'stream_not_found';
+      message = 'This live video is no longer available.';
+    } else if (response.status === 400 || response.status === 422) {
+      code = 'stream_rejected';
+      message = 'Live video could not be started. Please try again.';
+    }
+    const error = new HttpError(status, code, message);
+    error.upstreamStatus = response.status;
+    error.upstreamCodes = upstreamCodes;
+    throw error;
   }
   return payload.result;
 }
@@ -6596,8 +6622,16 @@ async function createLiveSession(request, env) {
     "SELECT * FROM live_sessions WHERE owner_id = ? AND status IN ('created','live','reconnecting') LIMIT 1",
     user.id);
   if (existing) {
-    const currentInput = await streamApi(env, `/live_inputs/${encodeURIComponent(existing.stream_uid)}`);
-    if (['connected', 'reconnected', 'reconnecting'].includes(currentInput.status)) {
+    let currentInput = null;
+    try {
+      currentInput = await streamApi(env, `/live_inputs/${encodeURIComponent(existing.stream_uid)}`);
+    } catch (error) {
+      if (error instanceof HttpError && (error.status === 503 || error.status === 429)) throw error;
+      if (!(error instanceof HttpError) || error.status !== 404) {
+        console.error('Could not check existing live input; closing its local session', error?.code ?? error?.message);
+      }
+    }
+    if (currentInput && ['connected', 'reconnected', 'reconnecting'].includes(currentInput.status)) {
       throw new HttpError(409, 'live_already_exists', 'End your current live session before starting another');
     }
     await run(env, "UPDATE live_sessions SET status = 'ended', ended_at = COALESCE(ended_at, ?) WHERE id = ?", now(), existing.id);
@@ -6608,7 +6642,8 @@ async function createLiveSession(request, env) {
     preferLowLatency: true,
   });
   if (!input?.uid || !input?.webRTC?.url || !input?.webRTCPlayback?.url) {
-    throw new HttpError(502, 'stream_invalid_response', 'Cloudflare did not return WebRTC broadcast details');
+    console.error('Cloudflare Stream create response did not include WebRTC details', Boolean(input?.uid), Boolean(input?.webRTC?.url), Boolean(input?.webRTCPlayback?.url));
+    throw new HttpError(502, 'stream_invalid_response', 'Live video could not be started right now. Please try again in a moment.');
   }
   const id = crypto.randomUUID();
   const createdAt = now();
@@ -6631,7 +6666,13 @@ async function getLiveSession(request, env, params) {
   if (row.owner_id !== viewer.id && !(await canViewPrivateAccount(env, row.owner_id, viewer.id))) {
     throw new HttpError(404, 'not_found', 'No live session found');
   }
-  const input = await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}`);
+  let input;
+  try {
+    input = await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}`);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) input = { status: 'ended' };
+    else throw error;
+  }
   const status = input.status === 'connected' || input.status === 'reconnected' ? 'live'
     : input.status === 'reconnecting' ? 'reconnecting'
     : ['client_disconnect', 'ttl_exceeded', 'failed_to_connect', 'failed_to_reconnect'].includes(input.status)
@@ -6812,8 +6853,26 @@ async function updateLiveActivities(request, env, params) {
   return getLiveActivities(request, env, params);
 }
 
+async function ensureLiveHistory(env, session) {
+  if (!session || session.status !== 'ended') return;
+  const endedAt = session.ended_at ?? now();
+  const duration = Math.max(0, Math.floor((Date.parse(endedAt) - Date.parse(session.created_at)) / 1000));
+  await run(env, `INSERT OR IGNORE INTO live_history
+    (id, live_id, owner_id, title, duration_seconds, viewers_count, peak_viewers, comments_count, gifts_count, gifts_coins, created_at, replay_url)
+    SELECT ?, l.id, l.owner_id, l.title, ?,
+      MAX(COALESCE(s.total_viewers, 0), (SELECT COUNT(*) FROM live_viewers WHERE live_id = l.id AND user_id <> l.owner_id)),
+      COALESCE(s.peak_viewers, 0),
+      (SELECT COUNT(*) FROM live_comments WHERE live_id = l.id),
+      (SELECT COUNT(*) FROM live_gifts WHERE live_id = l.id),
+      (SELECT COALESCE(SUM(coins), 0) FROM live_gifts WHERE live_id = l.id), ?, NULL
+    FROM live_sessions l LEFT JOIN live_stats s ON s.live_id = l.id WHERE l.id = ?`,
+    crypto.randomUUID(), duration, endedAt, session.id);
+}
+
 async function getLiveSummary(request, env, params) {
   const user = await requireUser(request, env);
+  const session = await one(env, 'SELECT * FROM live_sessions WHERE id = ? AND owner_id = ?', params.id, user.id);
+  if (session?.status === 'ended') await ensureLiveHistory(env, session);
   const summary = await one(env, 'SELECT * FROM live_history WHERE live_id = ? AND owner_id = ?', params.id, user.id);
   if (!summary) throw new HttpError(404, 'not_found', 'Live insights are not available');
   return json({ summary });
@@ -6824,8 +6883,14 @@ async function endLiveSession(request, env, params) {
   const row = await one(env, 'SELECT * FROM live_sessions WHERE id = ?', params.id);
   if (!row) throw new HttpError(404, 'not_found', 'No live session found');
   if (row.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the broadcaster can end this live session');
-  if (row.status !== 'ended') {
-    await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}/disable`, 'POST');
+  if (row.status !== 'ended' && row.stream_uid) {
+    try {
+      await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}/disable`, 'POST');
+    } catch (error) {
+      // The local session and its history must still close when the upstream
+      // input is already gone or temporarily unreachable.
+      console.error('Could not disable live input while ending session', error?.code ?? error?.message);
+    }
   }
   const endedAt = row.ended_at ?? now();
   const duration = Math.max(0, Math.floor((Date.parse(endedAt) - Date.parse(row.created_at)) / 1000));
@@ -7219,7 +7284,7 @@ async function saveLiveReplay(request, env, params) {
   if (!ready) throw new HttpError(409, 'replay_processing', 'Your replay is still processing. Try again shortly.');
   const id = crypto.randomUUID();
   const createdAt = now();
-  if (!ready.playback?.hls) throw new HttpError(502, 'replay_playback_missing', 'Cloudflare did not return a replay playback URL');
+  if (!ready.playback?.hls) throw new HttpError(502, 'replay_playback_missing', 'The replay is not ready yet. Try again shortly.');
   const videoUrl = ready.playback.hls;
   await run(env, `INSERT OR REPLACE INTO live_replays
     (id, live_id, owner_id, title, video_url, thumbnail_url, duration_seconds, created_at, expires_at)
@@ -7276,6 +7341,12 @@ async function creatorInsights(request, env) {
 
 async function getLiveHistory(request, env) {
   const user = await requireUser(request, env);
+  // End a session that stopped on Cloudflare and backfill a missing history row.
+  const missing = await all(env, `SELECT l.* FROM live_sessions l
+    LEFT JOIN live_history h ON h.live_id = l.id
+    WHERE l.owner_id = ? AND l.status = 'ended' AND h.id IS NULL
+    ORDER BY l.created_at DESC LIMIT 100`, user.id);
+  for (const session of missing) await ensureLiveHistory(env, session);
   const rows = await all(env, 'SELECT * FROM live_history WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100', user.id);
   return json({ history: rows.map((r) => ({ id: r.id, live_id: r.live_id, title: r.title, duration_seconds: r.duration_seconds, viewers_count: r.viewers_count, peak_viewers: r.peak_viewers, comments_count: r.comments_count, gifts_count: r.gifts_count, gifts_coins: r.gifts_coins, created_at: r.created_at, replay_url: r.replay_url })) });
 }
@@ -7285,7 +7356,13 @@ async function deleteLiveHistory(request, env, params) {
   const replay = await one(env, 'SELECT r.video_url FROM live_replays r JOIN live_sessions l ON l.id = r.live_id WHERE r.live_id = ? AND l.owner_id = ?', params.id, user.id);
   if (replay?.video_url) {
     const match = replay.video_url.match(/cloudflarestream\.com\/([a-f0-9]{32})\/manifest\//i);
-    if (match?.[1]) await streamApi(env, `/videos/${encodeURIComponent(match[1])}`, 'DELETE');
+    if (match?.[1]) {
+      try {
+        await streamApi(env, `/videos/${encodeURIComponent(match[1])}`, 'DELETE');
+      } catch (error) {
+        console.error('Could not delete live replay video from Cloudflare Stream', error?.code ?? error?.message);
+      }
+    }
   }
   await run(env, 'DELETE FROM live_replays WHERE live_id = ? AND owner_id = ?', params.id, user.id);
   await run(env, 'DELETE FROM live_history WHERE live_id = ? AND owner_id = ?', params.id, user.id);
@@ -8986,13 +9063,13 @@ async function listMyAds(request, env) {
 }
 async function adEvent(request,env,params,eventType) {
   const user=await requireUser(request,env), id=params.id;
-  const ad=await one(env,'SELECT id,status,placement,budget_cents,spent_cents FROM ads WHERE id=?',id);
+  const ad=await one(env,'SELECT id,status,placement,target_audience_json,budget_cents,spent_cents FROM ads WHERE id=?',id);
   if(!ad || ad.status!=='ACTIVE') throw new HttpError(404,'ad_unavailable','This ad is not available');
   const body=await request.json().catch(()=>({}));
   const key=String(body.idempotencyKey ?? request.headers.get('idempotency-key') ?? '').trim();
   if(!/^[A-Za-z0-9._:-]{12,128}$/.test(key)) throw new HttpError(400,'idempotency_required','A unique idempotency key is required');
-  const placement=String(body.placement ?? ad.placement);
-  if(placement!==ad.placement) throw new HttpError(400,'placement_mismatch','Ad placement does not match');
+  const placement=String(body.placement ?? ad.placement).toUpperCase();
+  if(!adPlacementList(ad).includes(placement)) throw new HttpError(400,'placement_mismatch','Ad placement does not match');
   const existing=await one(env,'SELECT id FROM ad_events WHERE idempotency_key=?',key);
   if(existing) return json({recorded:true,duplicate:true});
   const eventId=growthId('evt');
@@ -9286,6 +9363,15 @@ async function advertiserCheckout(request,env) {
   const user=await requireUser(request,env);
   return createAdvertiserCheckout(request,env,user);
 }
+function adPlacementList(row) {
+  let data = {};
+  try { data = JSON.parse(String(row?.target_audience_json || '{}')); } catch {}
+  const allowed = ['FEED', 'REELS', 'STORY', 'EXPLORE'];
+  const list = Array.isArray(data?.placements)
+    ? [...new Set(data.placements.map((value) => String(value).toUpperCase()).filter((value) => allowed.includes(value)))]
+    : [];
+  return list.length ? list : [String(row?.placement ?? '').toUpperCase()].filter((value) => allowed.includes(value));
+}
 async function requirePlatformAdsAdmin(request, env) {
   const moderator = await requireModerator(request, env);
   if (normalizedEmail(moderator.email) !== ADMIN_EMAIL) throw new HttpError(403, 'admin_required', 'Only the platform administrator can manage Esogram advertisements');
@@ -9293,8 +9379,8 @@ async function requirePlatformAdsAdmin(request, env) {
 }
 async function listPlatformAds(request, env) {
   await requirePlatformAdsAdmin(request, env);
-  const rows = await all(env, "SELECT id,title,description,media_url,media_type,cta_type,cta_url,placement,status,start_at,end_at,impressions,clicks,created_at,updated_at,advertiser_label,advertiser_avatar_key FROM ads WHERE source='PLATFORM' ORDER BY created_at DESC LIMIT 100");
-  return json({ ads: rows.map(row => ({...row, advertiser_label: row.advertiser_label || 'Esogram', advertiser_avatar_url: row.advertiser_avatar_key ? mediaUrl(request, row.advertiser_avatar_key, env) : null, ctr: Number(row.impressions) ? Number(row.clicks)/Number(row.impressions) : 0})) });
+  const rows = await all(env, "SELECT id,title,description,media_url,media_type,cta_type,cta_url,placement,target_audience_json,status,start_at,end_at,impressions,clicks,created_at,updated_at,advertiser_label,advertiser_avatar_key FROM ads WHERE source='PLATFORM' ORDER BY created_at DESC LIMIT 100");
+  return json({ ads: rows.map(row => ({...row, placements: adPlacementList(row), advertiser_label: row.advertiser_label || 'Esogram', advertiser_avatar_url: row.advertiser_avatar_key ? mediaUrl(request, row.advertiser_avatar_key, env) : null, ctr: Number(row.impressions) ? Number(row.clicks)/Number(row.impressions) : 0})) });
 }
 async function createPlatformAd(request, env) {
   const admin = await requirePlatformAdsAdmin(request, env);
@@ -9305,13 +9391,17 @@ async function createPlatformAd(request, env) {
   const mediaType = String(body.mediaType ?? '').toUpperCase();
   const ctaUrl = String(body.ctaUrl ?? '').trim();
   const ctaType = String(body.ctaType ?? 'LEARN_MORE').toUpperCase();
-  const placement = String(body.placement ?? 'REELS').toUpperCase();
+  const requestedPlacements = Array.isArray(body.placements)
+    ? body.placements
+    : body.placement ? [body.placement] : ['REELS'];
+  const placements = [...new Set(requestedPlacements.map((value) => String(value).toUpperCase()))];
+  const placement = placements.includes('REELS') ? 'REELS' : placements[0] || '';
   const startAt = body.startAt ? String(body.startAt) : now();
   const endAt = body.endAt ? String(body.endAt) : null;
   const advertiserLabel = String(body.advertiserLabel ?? body.advertiser_label ?? 'Esogram').trim().slice(0, 60) || 'Esogram';
   const advertiserAvatarKey = String(body.advertiserAvatarKey ?? body.advertiser_avatar_key ?? '').trim() || null;
   if (!title || !mediaKey || !['IMAGE','VIDEO'].includes(mediaType) || !safeHttpUrl(ctaUrl)) throw new HttpError(400, 'invalid_platform_ad', 'Title, uploaded media and a valid HTTPS destination are required');
-  if (!['REELS','FEED'].includes(placement) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType)) throw new HttpError(400, 'invalid_platform_ad_options', 'Choose a supported placement and button');
+  if (!placements.length || placements.some((value) => !['REELS','FEED'].includes(value)) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType)) throw new HttpError(400, 'invalid_platform_ad_options', 'Choose a supported placement and button');
   if (!mediaKey.startsWith('post/'+admin.id+'/')) throw new HttpError(400, 'invalid_media_key', 'Upload this advert media from the admin account first');
   if (advertiserAvatarKey) {
     if (!advertiserAvatarKey.startsWith('post/'+admin.id+'/')) throw new HttpError(400, 'invalid_logo_key', 'Upload this advertiser logo from the admin account first');
@@ -9340,9 +9430,9 @@ async function createPlatformAd(request, env) {
   }
   const mediaUrl = new URL('/media/'+mediaKey, new URL(request.url).origin).toString();
   const createdAt = now();
-  await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,advertiser_avatar_key,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', advertiserLabel, advertiserAvatarKey, mediaKey);
-  await growthAudit(env, admin.id, 'PLATFORM_AD_CREATED', 'AD', id, {placement, mediaType});
-  return json({ad:{id,title,placement,status:'ACTIVE',advertiser_label:advertiserLabel}},201);
+  await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,advertiser_avatar_key,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18,placements}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', advertiserLabel, advertiserAvatarKey, mediaKey);
+  await growthAudit(env, admin.id, 'PLATFORM_AD_CREATED', 'AD', id, {placement, placements, mediaType});
+  return json({ad:{id,title,placement,placements,status:'ACTIVE',advertiser_label:advertiserLabel}},201);
 }
 async function updatePlatformAd(request, env, params) {
   const admin = await requirePlatformAdsAdmin(request, env);
@@ -9369,23 +9459,34 @@ async function deliverAds(request,env) {
   const viewer=await requireUser(request,env), url=new URL(request.url);
   const placement=String(url.searchParams.get('placement')||'FEED').toUpperCase();
   if(!['FEED','REELS','STORY','EXPLORE'].includes(placement)) throw new HttpError(400,'invalid_placement','Unsupported ad placement');
-  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents,a.source,
-      a.advertiser_label,u.username AS advertiser_username,u.avatar_key AS advertiser_avatar_key
+  const staff=await isStaffAccount(env,viewer.email);
+  const settings=await adSettingsFor(env,viewer.id);
+  // Premium accounts never receive ads. Staff still receive them for monitoring.
+  if(!staff && Boolean(settings?.hide_ads)) return json({ads:[]});
+  const hidden=new Set(staff?[]:adList(settings?.hidden_ads));
+  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.target_audience_json,a.pricing,a.bid_cents,a.source,
+      a.advertiser_label,a.advertiser_avatar_key AS advertiser_logo_key,u.username AS advertiser_username
     FROM ads a LEFT JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
     LEFT JOIN users u ON u.id=a.advertiser_id
-    WHERE a.status='ACTIVE' AND a.placement=? AND (a.source='PLATFORM' OR (p.id IS NOT NULL AND a.advertiser_id<>?))
+    WHERE a.status='ACTIVE' AND (a.source='PLATFORM' OR (p.id IS NOT NULL AND a.advertiser_id<>?))
       AND (a.start_at IS NULL OR a.start_at<=?) AND (a.end_at IS NULL OR a.end_at>?)
       AND a.spent_cents<a.budget_cents
-    ORDER BY CASE WHEN a.source='PLATFORM' THEN 0 ELSE 1 END,a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
-  return json({ads:rows.map(a=>{
+    ORDER BY CASE WHEN a.source='PLATFORM' THEN 0 ELSE 1 END,a.created_at ASC LIMIT 200`,viewer.id,now(),now());
+  return json({ads:rows.filter(a=>adPlacementList(a).includes(placement)&&!hidden.has(a.id)).slice(0,20).map(a=>{
     const label=String(a.advertiser_label||'').trim();
     const username=String(a.advertiser_username||'').trim();
+    // Only the uploaded advert logo is shown. Never join the moderator's or
+    // advertiser's personal profile picture into a sponsored card.
+    const logoUrl=a.advertiser_logo_key?mediaUrl(request,a.advertiser_logo_key,env):null;
+    const ad={...a};
+    delete ad.target_audience_json;
     return {
-      ...a,
+      ...ad,
       sponsored:true,
       advertiser_label:a.source==='PLATFORM'?(label||'Esogram'):(username||label||'Advertiser'),
       advertiser_username:a.advertiser_username||null,
-      advertiser_avatar_url:a.advertiser_avatar_key?mediaUrl(request,a.advertiser_avatar_key,env):null,
+      advertiser_logo_url:logoUrl,
+      advertiser_avatar_url:logoUrl,
       identity_label:'Sponsored',
     };
   })});
@@ -9479,7 +9580,7 @@ async function adConfigRoute(request, env) {
     units,
     placements: {
       feedEvery: 5,
-      reelsEvery: 7,
+      reelsEvery: 8,
       showBannerIn: ['feed', 'profile', 'shop'],
       hideBannerIn: ['live', 'reels', 'stories', 'camera'],
       interstitialMinGapMs: 3 * 60 * 1000,
@@ -9680,23 +9781,19 @@ async function adRemoveAdsRoute(request, env) {
   return json({ adsRemoved: true, premiumUntil: null });
 }
 
-/** POST /api/ads/hide — hide one ad unit and optionally mute its advertiser. */
+/** POST /api/ads/hide — hide one advert for this account only. */
 async function adHideRoute(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const adUnitId = String(body.adUnitId ?? '').trim().slice(0, 200);
   const placement = String(body.placement ?? 'feed').trim().toLowerCase();
-  const advertiser = String(body.advertiser ?? '').trim().slice(0, 120);
   const row = await adSettingsFor(env, user.id);
   const hidden = adList(row?.hidden_ads);
   if (adUnitId && !hidden.includes(adUnitId)) hidden.push(adUnitId);
-  const muted = adList(row?.muted_advertisers);
-  if (advertiser && !muted.includes(advertiser)) muted.push(advertiser);
   await run(
     env,
-    'UPDATE ad_settings SET hidden_ads = ?, muted_advertisers = ?, updated_at = ? WHERE user_id = ?',
+    'UPDATE ad_settings SET hidden_ads = ?, updated_at = ? WHERE user_id = ?',
     JSON.stringify(hidden),
-    JSON.stringify(muted),
     now(),
     user.id
   );
@@ -13764,6 +13861,7 @@ const ROUTES = [
   ['GET', /^\/api\/live$/, listLiveSessions],
   ['GET', /^\/api\/live\/settings$/, getLiveSettings],
   ['PATCH', /^\/api\/live\/settings$/, updateLiveSettings],
+  ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['POST', /^\/api\/live$/, createLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)$/, getLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/translation-token$/, liveTranslationToken],
@@ -13794,7 +13892,6 @@ const ROUTES = [
   ['GET', /^\/api\/gifts\/history$/, giftHistory],
   ['POST', /^\/api\/gifts\/send$/, giftSend],
   ['POST', /^\/api\/gifts\/buy-coins$/, giftBuyCoins],
-  ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['DELETE', /^\/api\/live\/history\/(?<id>[^/]+)$/, deleteLiveHistory],
   ['POST', /^\/api\/music\/recommendations$/, autoMusicRecommendations],
   ['POST', /^\/api\/music\/recommendations\/dismiss$/, autoMusicDismissed],

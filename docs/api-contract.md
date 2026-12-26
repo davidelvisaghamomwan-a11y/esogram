@@ -1624,6 +1624,7 @@ Client: `config/ads.ts` (units and placement rules), `store/adStore.ts`,
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/ads/config` | unit ids from env, placement rules, reward table, daily cap (5) |
+| GET | `/api/ads/delivery?placement=` | active campaigns; returns `advertiser_logo_url` (uploaded advert logo only, never a personal profile picture) and `advertiser_avatar_url` set to that same logo or null |
 | POST | `/api/ads/impression` | `{ adUnitId, placement, type, rewardType?, rewardAmount? }` → `{ id }` |
 | POST | `/api/ads/click` | `{ adUnitId, placement, type, impressionId? }` |
 | POST | `/api/ads/reward/claim` | `{ adUnitId, placement, rewardType }`; Worker grants +50 coins or +1 AI credit |

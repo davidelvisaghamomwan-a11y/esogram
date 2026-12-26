@@ -67,7 +67,7 @@ export type AdState = {
   closeInterstitial: () => void;
   showRewarded: (reward: AdReward) => AdReward | null;
   claimReward: (reward: AdReward) => Promise<RewardClaim | null>;
-  hideAd: (adUnitId: string, placement: AdPlacement, advertiser?: string) => void;
+  hideAd: (adUnitId: string, placement: AdPlacement) => void;
   reportAd: (adUnitId: string, placement: AdPlacement, reason: string) => Promise<boolean>;
   setPersonalized: (value: boolean) => Promise<void>;
   removeAds: () => Promise<boolean>;
@@ -183,16 +183,14 @@ export const useAdStore = create<AdState>((set, get) => ({
     }
   },
 
-  hideAd: (adUnitId, placement, advertiser) => {
+  hideAd: (adUnitId, placement) => {
+    // Hide only this advert for this account. Never mute the whole advertiser
+    // and never remove the advert for other users.
     set((state) => ({
       hiddenAds: [...new Set([...state.hiddenAds, adUnitId])],
-      mutedAdvertisers:
-        advertiser && !state.mutedAdvertisers.includes(advertiser)
-          ? [...state.mutedAdvertisers, advertiser]
-          : state.mutedAdvertisers,
     }));
     persist(get());
-    void hideAdRemote({ adUnitId, placement, advertiser, reason: 'hidden_by_user' });
+    void hideAdRemote({ adUnitId, placement, reason: 'hidden_by_user' });
   },
 
   reportAd: async (adUnitId, placement, reason) => {
