@@ -4821,12 +4821,16 @@ const POST_AUDIENCES = new Set(['EVERYONE', 'FRIENDS', 'SUBSCRIBERS', 'ONLY_ME',
 function mapStoryRow(request, row, viewerId, extras = {}) {
   const mine = viewerId === row.user_id;
   const replyPrivacy = storyReplyPrivacy(row.reply_privacy);
+  const isAi = Number(row.is_ai ?? 0) === 1 ||
+    /^ai-character\//i.test(String(row.media_key ?? '')) ||
+    /^ai-character\//i.test(String(row.poster_key ?? ''));
   return {
     id: row.id,
     user_id: row.user_id,
     username: row.username,
     avatar_url: mediaUrl(request, row.avatar_key),
     is_verified: Number(row.is_verified ?? 0),
+    is_ai: isAi ? 1 : 0,
     media_type: row.media_type ?? 'IMAGE',
     media_url: row.media_key ? mediaUrl(request, row.media_key) : null,
     thumbnail_url: row.poster_key ? mediaUrl(request, row.poster_key) : null,
@@ -4858,7 +4862,7 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
     text_layers: parseStoryList(row.text_layers),
     drawings: parseStoryList(row.drawings),
     link_url: row.link_url ?? null,
-    caption: row.caption ?? null,
+    caption: isAi ? null : row.caption ?? null,
     is_highlighted: Boolean(row.is_highlighted),
     highlight_id: row.highlight_id ?? null,
     created_at: row.created_at,
@@ -4881,7 +4885,7 @@ async function storyFeedRows(request, env) {
   const viewerId = viewer?.id ?? '';
   const rows = await all(
     env,
-    `SELECT s.*, u.username, u.avatar_key, u.is_verified, ${STORY_REPLY_PRIVACY_SQL} AS reply_privacy,
+    `SELECT s.*, u.username, u.avatar_key, u.is_verified, u.is_ai, ${STORY_REPLY_PRIVACY_SQL} AS reply_privacy,
             EXISTS(SELECT 1 FROM story_mentions sm WHERE sm.story_id=s.id AND sm.user_id=?) AS is_mentioned,
             (SELECT original_owner.username FROM stories original JOIN users original_owner ON original_owner.id=original.user_id WHERE original.id=s.shared_story_id) AS original_username,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen,
@@ -4990,7 +4994,7 @@ async function storyMentionVisible(env, author, audience, target) {
 async function storyById(request, env, params) {
   const viewer = await requireUser(request, env);
   await assertCanViewStory(env, params.id, viewer);
-  const row = await one(env, `SELECT s.*,u.username,u.avatar_key,u.is_verified,${STORY_REPLY_PRIVACY_SQL} AS reply_privacy,EXISTS(SELECT 1 FROM story_mentions sm WHERE sm.story_id=s.id AND sm.user_id=?) AS is_mentioned,(SELECT ou.username FROM stories os JOIN users ou ON ou.id=os.user_id WHERE os.id=s.shared_story_id) AS original_username FROM stories s JOIN users u ON u.id=s.user_id WHERE s.id=?`, viewer.id, params.id);
+  const row = await one(env, `SELECT s.*,u.username,u.avatar_key,u.is_verified,u.is_ai,${STORY_REPLY_PRIVACY_SQL} AS reply_privacy,EXISTS(SELECT 1 FROM story_mentions sm WHERE sm.story_id=s.id AND sm.user_id=?) AS is_mentioned,(SELECT ou.username FROM stories os JOIN users ou ON ou.id=os.user_id WHERE os.id=s.shared_story_id) AS original_username FROM stories s JOIN users u ON u.id=s.user_id WHERE s.id=?`, viewer.id, params.id);
   const ownerFollowsViewer = Boolean(row && await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', row.user_id, viewer.id));
   return json(mapStoryRow(request, row, viewer.id, { ownerFollowsViewer }));
 }
@@ -5341,7 +5345,7 @@ async function storiesByUser(request, env, params) {
   const viewerId = viewer?.id ?? '';
   const rows = await all(
     env,
-    `SELECT s.*, u.username, u.avatar_key, ${STORY_REPLY_PRIVACY_SQL} AS reply_privacy,
+    `SELECT s.*, u.username, u.avatar_key, u.is_ai, ${STORY_REPLY_PRIVACY_SQL} AS reply_privacy,
             EXISTS(SELECT 1 FROM story_mentions sm WHERE sm.story_id=s.id AND sm.user_id=?) AS is_mentioned,
             (SELECT ou.username FROM stories os JOIN users ou ON ou.id=os.user_id WHERE os.id=s.shared_story_id) AS original_username,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen,
@@ -5753,7 +5757,7 @@ async function createHighlight(request, env) {
 }
 
 async function visibleHighlightStories(env, highlight, viewer) {
-  return all(env, `SELECT s.*, u.username, u.avatar_key, u.is_verified
+  return all(env, `SELECT s.*, u.username, u.avatar_key, u.is_verified, u.is_ai
     FROM story_highlight_items hi JOIN stories s ON s.id = hi.story_id
     JOIN users u ON u.id = s.user_id
     WHERE hi.highlight_id = ? AND s.user_id = ? AND COALESCE(s.moderation_status, 'approved') = 'approved'

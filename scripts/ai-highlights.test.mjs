@@ -181,12 +181,13 @@ const hl2026 = db.prepare("SELECT * FROM story_highlights WHERE user_id=? AND in
 assert.ok(hl2026);
 assert.equal(hl2026.title, 'New 2026');
 assert.ok(hl2026.cover_key, 'cover saved');
-const items2026 = db.prepare(`SELECT hi.*, s.created_at AS story_created, s.expires_at, s.media_type, s.audience
+const items2026 = db.prepare(`SELECT hi.*, s.created_at AS story_created, s.expires_at, s.media_type, s.audience, s.caption
   FROM story_highlight_items hi JOIN stories s ON s.id=hi.story_id WHERE hi.highlight_id=? ORDER BY hi.source_position`).all(hl2026.id);
 assert.deepEqual(items2026.map((item) => item.instagram_item_id), ['new-1', 'new-2']);
 assert.deepEqual(items2026.map((item) => item.source_date), ['2026-10-02T10:00:00.000Z', '2026-11-05T10:00:00.000Z']);
 assert.equal(items2026[0].story_created, '2026-10-02T10:00:00.000Z', 'original story date saved, not fetch date');
 assert.equal(items2026[1].media_type, 'VIDEO');
+assert.equal(items2026[0].caption, null, 'AI highlight stories never copy Instagram captions');
 assert.equal(items2026[0].audience, 'EVERYONE');
 assert.ok(items2026.every((item) => item.expires_at <= NOW), 'highlight items do not show as active stories');
 const hlMixed = db.prepare("SELECT * FROM story_highlights WHERE user_id=? AND instagram_highlight_id='hl-mixed'").get('char-a');

@@ -143,6 +143,8 @@ export type Story = {
   visibilityVerified?: boolean;
   username: string;
   isVerified?: boolean;
+  /** AI character story: the viewer never shows a caption on it. */
+  isAi?: boolean;
   /** The owner's real profile photo from the feed or profile row. */
   avatarUrl?: string;
   /** Who may reply or react to this story. */

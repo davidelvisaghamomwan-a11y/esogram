@@ -1199,6 +1199,13 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
   const summary = { created: 0, skipped: 0, live: 0, fallback: 0 };
   const liveCharacters = new Set();
 
+  // Character stories never carry post captions. Clear captions saved by older
+  // versions so live stories stop showing them before they expire.
+  try {
+    await socialTryRun(env, `UPDATE stories SET caption=NULL
+      WHERE caption IS NOT NULL AND user_id IN (SELECT id FROM ai_characters)`);
+  } catch { /* Older databases may not have the caption column yet. */ }
+
   // First sync live 24h Instagram stories for up to 2 due active characters.
   const service = String(env.GALLERY_DL_URL ?? '').trim();
   const token = String(env.GALLERY_DL_TOKEN ?? '').trim();

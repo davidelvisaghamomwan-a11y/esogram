@@ -195,6 +195,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
       ? (row.music as { trackId?: string; title?: string; artist?: string; startTime?: number; startAt?: number; duration?: number })
       : null;
   const durationSeconds = Math.max(1, Number(row.duration ?? 5) || 5);
+  const isAi = Number(row.is_ai ?? 0) === 1;
   return {
     id: row.id,
     remoteId: row.id,
@@ -203,6 +204,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
     originalUsername: row.original_username ?? undefined,
     username: row.username,
     isVerified: Boolean(row.is_verified),
+    isAi,
     avatarUrl: row.avatar_url ?? undefined,
     replyPrivacy: row.reply_privacy === 'followers' || row.reply_privacy === 'off' ? row.reply_privacy : 'everyone',
     canReply: row.can_reply ?? row.reply_privacy !== 'off',
@@ -214,7 +216,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
     durationMs: Math.max(1000, durationSeconds * 1000),
     createdAt: row.created_at,
     audience: row.audience === 'CLOSE_FRIENDS' ? 'close_friends' : 'everyone',
-    caption: row.caption ?? undefined,
+    caption: isAi ? undefined : row.caption ?? undefined,
     stickers: Array.isArray(row.stickers) ? (row.stickers as StorySticker[]) : [],
     likes: Number(row.reaction_count ?? 0),
     replies: Number(row.answers_count ?? 0),

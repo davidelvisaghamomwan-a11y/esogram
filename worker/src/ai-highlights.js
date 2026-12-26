@@ -195,7 +195,6 @@ export function normalizeInstagramHighlights(rows) {
       posterUrl,
       sourceDate: highlightSourceDate(row),
       position,
-      caption: String(row.caption ?? row.media?.caption ?? '').trim().slice(0, 500),
       videoDuration: highlightNumber(row.videoDuration ?? row.video_duration ?? row.duration ?? row.video?.duration),
     });
   }
@@ -415,6 +414,8 @@ export async function syncAiCharacterHighlights(env, character, timestamp = new 
   }
   const username = String(character.instagram_username ?? '').trim().replace(/^@+/, '').toLowerCase();
   if (!username) return { ok: true, skipped: true, reason: 'not_connected', characterId: character.id, newItems: 0 };
+  // Automated character stories never keep captions.
+  await dbTry(env, 'UPDATE stories SET caption=NULL WHERE user_id=? AND caption IS NOT NULL', character.id);
 
   const lockToken = crypto.randomUUID();
   const lockUntil = new Date(Date.parse(timestamp) + HIGHLIGHT_LOCK_MS).toISOString();
@@ -585,10 +586,10 @@ export async function syncAiCharacterHighlights(env, character, timestamp = new 
           : (sourceDate < timestamp ? sourceDate : new Date(Date.parse(timestamp) - 1000).toISOString());
         await dbRun(env, `INSERT INTO stories
           (id, user_id, media_key, media_type, poster_key, duration, background_color, audience, stickers, text_layers,
-           drawings, caption, created_at, expires_at, moderation_status, save_to_archive, is_highlighted, highlight_id,
-           video_volume, music_volume, music_muted)
-          VALUES (?, ?, ?, ?, ?, ?, '#000000', ?, '[]', '[]', '[]', ?, ?, ?, 'approved', 0, 1, ?, 1, 1, 0)`,
-        storyId, character.id, mediaKey, mediaType, posterKey, duration, audience, item.caption || null,
+                     drawings, caption, created_at, expires_at, moderation_status, save_to_archive, is_highlighted, highlight_id,
+          video_volume, music_volume, music_muted)
+          VALUES (?, ?, ?, ?, ?, ?, '#000000', ?, '[]', '[]', '[]', NULL, ?, ?, 'approved', 0, 1, ?, 1, 1, 0)`,
+        storyId, character.id, mediaKey, mediaType, posterKey, duration, audience,
         createdAt, expiresAt, localId);
         await dbRun(env, `INSERT INTO story_highlight_items
           (highlight_id, story_id, created_at, instagram_item_id, source_date, source_position, status)
