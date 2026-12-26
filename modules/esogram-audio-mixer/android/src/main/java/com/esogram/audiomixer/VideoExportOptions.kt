@@ -16,12 +16,14 @@ class VideoSegmentOption : Record {
   @Field var endMs: Double = 0.0
   @Field var playbackSpeed: Double? = null
   @Field var speedCurve: List<VideoSpeedChangeOption>? = null
+  /** Original-audio level for this clip only, from zero to one. */
+  @Field var volume: Double? = null
   @Field var voicePitch: Double? = null
   @Field var voiceFilter: String? = null
   /** Per-clip motion trail strength from zero to one. */
   @Field var motionBlur: Double? = null
   @Field var backgroundImageUri: String? = null
-  /** Local video used behind the person; debug-gated. */
+  /** Local video used behind the person. */
   @Field var backgroundVideoUri: String? = null
   /** Person size and position over the green-screen background. */
   @Field var backgroundScale: Double? = null
@@ -52,6 +54,8 @@ class VideoOverlayOption : Record {
 
 class VideoLayerOption : Record {
   @Field var uri: String = ""
+  /** True when the layer is a still photo. */
+  @Field var isPhoto: Boolean = false
   @Field var sourceStartMs: Double = 0.0
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = 0.0

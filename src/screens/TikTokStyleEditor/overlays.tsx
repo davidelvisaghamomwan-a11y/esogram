@@ -325,8 +325,8 @@ export function StickerOverlayNode({
       <View style={styles.sticker}>
         <Image
           source={{ uri: gifUri }}
-          style={{ width: 96 * size, height: 72 * size, borderRadius: 10 * size }}
-          resizeMode="cover"
+          style={item.art ? { width: 88 * size, height: 88 * size } : { width: 96 * size, height: 72 * size, borderRadius: 10 * size }}
+          resizeMode={item.art ? 'contain' : 'cover'}
         />
       </View>
     );

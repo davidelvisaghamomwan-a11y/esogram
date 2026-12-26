@@ -843,7 +843,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const chooseVideoBackground = async (kind: 'photo' | 'video') => {
     if (!canChangeSettings()) return;
     if (kind === 'video' && !supportsVideoBackgroundVideo()) {
-      setHint('Video green-screen backgrounds need an updated debug Android build.');
+      setHint('Video green-screen backgrounds need the latest Esogram Android app.');
       return;
     }
     try {

@@ -1,0 +1,38 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;background:#0b0b0e;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.phone{width:430px;height:932px;overflow:hidden;position:relative;background:linear-gradient(180deg,#24324e 0%,#34343e 48%,#17171c 48%,#0f0f13 100%)}
+.scene{position:absolute;inset:0;background:radial-gradient(circle at 68% 24%,rgba(255,196,120,.4),transparent 28%),linear-gradient(180deg,#1d2e4d,#4b4552 55%,#181820)}
+.hill{position:absolute;left:-20px;right:-20px;bottom:430px;height:130px;background:#262b42;clip-path:polygon(0 100%,12% 35%,25% 70%,42% 20%,60% 65%,78% 28%,100% 75%,100% 100%)}
+.person{position:absolute;left:50%;top:170px;transform:translateX(-50%);width:130px;text-align:center}
+.head{width:66px;height:76px;margin:0 auto;border-radius:32px 32px 26px 26px;background:#9b6b54;border-top:14px solid #2d2520}
+.body{width:132px;height:190px;border-radius:56px 56px 0 0;background:#a7a7b0;margin:-4px auto 0}
+.topbar{position:absolute;top:24px;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:0 24px;color:#ddd}
+.topbar span{font-size:24px}.topbar b{font-size:17px;letter-spacing:.2px}
+.sheet{position:absolute;left:0;right:0;bottom:0;height:508px;background:#111114;border-radius:26px 26px 0 0;border-top:1px solid #2c2c31;padding:10px 0 12px}
+.handle{width:36px;height:4px;border-radius:2px;background:#5c5c63;margin:0 auto 10px}
+.tabs{display:flex;align-items:center;gap:10px;padding:0 14px 8px;color:#fff}
+.icon{width:34px;height:34px;border-radius:17px;background:#26262b;display:flex;align-items:center;justify-content:center;font-size:16px}
+.icon.on{background:#fff;color:#111}
+.title{margin-left:4px;line-height:1.05}.title b{display:block;font-size:17px}.title small{display:block;font-size:11px;color:#9b9ba1;margin-top:3px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:12px 12px 0}
+.tile{aspect-ratio:1;border-radius:12px;background:#1e1e23;display:flex;align-items:center;justify-content:center;border:1px solid transparent}
+.tile.sel{border-color:#fff;background:#2a2a31}.tile img{width:76%;height:76%;object-fit:contain}
+.foot{position:absolute;left:18px;right:18px;bottom:22px;color:#a5a5ad;font-size:12px;line-height:1.35;text-align:center}
+.bar{position:absolute;bottom:7px;left:50%;transform:translateX(-50%);width:136px;height:4px;border-radius:2px;background:#d8d8dd}
+</style></head><body><div class="phone"><div class="scene"></div><div class="hill"></div><div class="person"><div class="head"></div><div class="body"></div></div>
+<div class="topbar"><span>‹</span><span>A</span><span>◉</span><span>▣</span><span>☰</span><span>◷</span><span>♪</span><span>▧</span><b>Done</b></div>
+<div class="sheet"><div class="handle"></div><div class="tabs"><div class="icon">⌕</div><div class="icon">☆</div><div class="icon">☺</div><div class="icon on">🎨</div><div class="icon">😍</div><div class="icon">🍂</div><div class="icon">✨</div><div class="title"><b>Stickers</b><small>Art pack · 12 new stickers</small></div></div>
+<div class="grid">
+<div class="tile sel"><img src="../assets/stickers/art/heart.png"></div>
+<div class="tile"><img src="../assets/stickers/art/star.png"></div>
+<div class="tile"><img src="../assets/stickers/art/sparkle.png"></div>
+<div class="tile"><img src="../assets/stickers/art/fire.png"></div>
+<div class="tile"><img src="../assets/stickers/art/rainbow.png"></div>
+<div class="tile"><img src="../assets/stickers/art/crown.png"></div>
+<div class="tile"><img src="../assets/stickers/art/flower.png"></div>
+<div class="tile"><img src="../assets/stickers/art/bolt.png"></div>
+<div class="tile"><img src="../assets/stickers/art/party.png"></div>
+<div class="tile"><img src="../assets/stickers/art/camera.png"></div>
+<div class="tile"><img src="../assets/stickers/art/music.png"></div>
+<div class="tile"><img src="../assets/stickers/art/thumbs.png"></div>
+</div><div class="foot">Tap an art sticker to add it at the centre.<br>Drag, pinch and rotate it on your video.</div><div class="bar"></div></div></div></body></html>

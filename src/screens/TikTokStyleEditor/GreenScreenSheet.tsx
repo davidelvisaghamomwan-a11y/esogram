@@ -101,7 +101,7 @@ export function GreenScreenSheet({ backgroundUri, backgroundVideoUri, transform,
           style={[styles.choice, selectedKind === 'video' && hasBackground && styles.choiceSelected, (busy || !canVideo) && styles.disabled]}>
           <View style={styles.choiceIcon}><Ionicons name="videocam-outline" size={22} color="#111111" /></View>
           <Text style={styles.choiceTitle}>Video</Text>
-          <Text style={styles.choiceHint}>{canVideo ? 'Loops behind you' : 'Needs debug build'}</Text>
+          <Text style={styles.choiceHint}>{canVideo ? 'Loops behind you' : 'Not available'}</Text>
         </Pressable>
       </View>
       {!canVideo ? (

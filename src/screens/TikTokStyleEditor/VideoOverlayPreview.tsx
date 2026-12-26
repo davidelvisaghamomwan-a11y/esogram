@@ -1,10 +1,29 @@
+import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { VideoOverlay } from '@/src/types/create';
 
 /** The overlay is muted: its audio must not replace the main video's sound. */
-export function VideoOverlayPreview({ layer, frameWidth, position, playing, onError }: {
+export function VideoOverlayPreview(props: {
+  layer: VideoOverlay;
+  frameWidth: number;
+  position: number;
+  playing: boolean;
+  onError: () => void;
+}) {
+  return props.layer.photo ? <PhotoOverlayPreview layer={props.layer} frameWidth={props.frameWidth} />
+    : <VideoOverlayPreviewContent {...props} />;
+}
+
+function PhotoOverlayPreview({ layer, frameWidth }: { layer: VideoOverlay; frameWidth: number }) {
+  const width = frameWidth * 0.4;
+  return <View style={{ width, height: width * layer.height / layer.width }} pointerEvents="none">
+    <Image source={{ uri: layer.uri }} style={StyleSheet.absoluteFill} contentFit="contain" />
+  </View>;
+}
+
+function VideoOverlayPreviewContent({ layer, frameWidth, position, playing, onError }: {
   layer: VideoOverlay;
   frameWidth: number;
   position: number;

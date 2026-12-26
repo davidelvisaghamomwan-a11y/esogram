@@ -1,9 +1,11 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Asset } from 'expo-asset';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -33,7 +35,8 @@ type GridEntry =
   | { kind: 'time'; hours: string; minutes: string }
   | { kind: 'date'; month: string; day: string }
   | { kind: 'glyph'; glyph: string; label: string; favoriteKey: string }
-  | { kind: 'giphy'; gif: GiphyGif; isGif: boolean };
+  | { kind: 'giphy'; gif: GiphyGif; isGif: boolean }
+  | { kind: 'art'; id: string; label: string; source: number };
 
 const GIPHY_CACHE = new Map<string, GiphyGif>();
 
@@ -79,7 +82,24 @@ const SPARKLE_ITEMS = STICKER_ITEMS.filter((item) =>
   SPARKLE_GLYPHS.includes(item.glyph) || item.keywords.some((word) => SPARKLE_WORDS.includes(word.toLowerCase()))
 );
 
-type TopTab = 'stickers' | 'favorites' | 'emoji' | 'seasonal' | 'sparkle';
+
+// Bundled hand-drawn sticker art pack. These are real PNG images, not font glyphs.
+const ART_ITEMS = [
+  { id: 'heart', label: 'Heart', keywords: ['love', 'like', 'pink'], source: require('../../../assets/stickers/art/heart.png') },
+  { id: 'star', label: 'Star', keywords: ['favorite', 'gold'], source: require('../../../assets/stickers/art/star.png') },
+  { id: 'sparkle', label: 'Sparkle', keywords: ['magic', 'shine'], source: require('../../../assets/stickers/art/sparkle.png') },
+  { id: 'fire', label: 'Fire', keywords: ['hot', 'flame'], source: require('../../../assets/stickers/art/fire.png') },
+  { id: 'rainbow', label: 'Rainbow', keywords: ['rain', 'sky', 'color'], source: require('../../../assets/stickers/art/rainbow.png') },
+  { id: 'crown', label: 'Crown', keywords: ['king', 'queen', 'royal'], source: require('../../../assets/stickers/art/crown.png') },
+  { id: 'flower', label: 'Flower', keywords: ['pink', 'spring', 'bloom'], source: require('../../../assets/stickers/art/flower.png') },
+  { id: 'bolt', label: 'Lightning', keywords: ['bolt', 'power', 'energy'], source: require('../../../assets/stickers/art/bolt.png') },
+  { id: 'party', label: 'Party', keywords: ['celebrate', 'confetti', 'fun'], source: require('../../../assets/stickers/art/party.png') },
+  { id: 'camera', label: 'Camera', keywords: ['photo', 'photography', 'snap'], source: require('../../../assets/stickers/art/camera.png') },
+  { id: 'music', label: 'Music', keywords: ['song', 'note', 'sound'], source: require('../../../assets/stickers/art/music.png') },
+  { id: 'thumbs', label: 'Thumbs up', keywords: ['like', 'yes', 'good'], source: require('../../../assets/stickers/art/thumbs.png') },
+] as const;
+
+type TopTab = 'art' | 'stickers' | 'favorites' | 'emoji' | 'seasonal' | 'sparkle';
 
 function formatClock(date: Date) {
   return {
@@ -103,7 +123,7 @@ function dateLabel(date: Date) {
   return `${formatted.month} ${formatted.day}`.trim();
 }
 
-function matchesQuery(label: string, keywords: string[], query: string) {
+function matchesQuery(label: string, keywords: readonly string[], query: string) {
   if (!query) return true;
   return `${label} ${keywords.join(' ')}`.toLowerCase().includes(query);
 }
@@ -111,7 +131,7 @@ function matchesQuery(label: string, keywords: string[], query: string) {
 export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: {
   favorites: readonly string[];
   onFavorite: (item: string) => void;
-  onPick: (emoji: string, label: string) => void;
+  onPick: (emoji: string, label: string, art?: boolean) => void;
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -227,6 +247,11 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
   }), []);
 
   const entries = useMemo<GridEntry[]>(() => {
+    if (topTab === 'art' && !gifMode) {
+      return ART_ITEMS
+        .filter((item) => matchesQuery(item.label, item.keywords, term))
+        .map((item) => ({ kind: 'art' as const, id: item.id, label: item.label, source: item.source }));
+    }
     if (topTab === 'favorites' && !gifMode) {
       const list: GridEntry[] = [];
       favorites.forEach((key) => {
@@ -293,6 +318,19 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
     onPick(result.assets[0].uri, 'Upload');
   }, [onPick]);
 
+  const pickArt = useCallback(async (source: number, label: string) => {
+    try {
+      const asset = Asset.fromModule(source);
+      await asset.downloadAsync();
+      const uri = asset.localUri ?? asset.uri;
+      const resolved = Platform.OS === 'web' && typeof window !== 'undefined' && !/^(https?:|data:)/.test(uri)
+        ? `${window.location.origin}${uri.startsWith('/') ? '' : '/'}${uri}` : uri;
+      onPick(resolved, label, true);
+    } catch {
+      // If the art cannot load, leave the picker open so another sticker can be chosen.
+    }
+  }, [onPick]);
+
   const selectTopTab = useCallback((next: TopTab) => {
     setGifMode(false);
     setTopTab(next);
@@ -348,6 +386,14 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
             onPress={() => selectTopTab('stickers')}
             style={[styles.iconButton, topTab === 'stickers' && !gifMode && styles.iconButtonSelected]}>
             <MaterialCommunityIcons name="sticker-emoji" size={27} color="#FFFFFF" />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Art stickers"
+            accessibilityState={{ selected: topTab === 'art' && !gifMode }}
+            onPress={() => selectTopTab('art')}
+            style={[styles.iconButton, topTab === 'art' && !gifMode && styles.iconButtonSelected]}>
+            <Ionicons name="color-palette" size={25} color="#FFFFFF" />
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -467,6 +513,18 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
                     <Text style={styles.dateMonth}>{entry.month}</Text>
                     <Text style={styles.dateDay}>{entry.day}</Text>
                   </View>
+                </Pressable>
+              );
+            }
+            if (entry.kind === 'art') {
+              return (
+                <Pressable
+                  key={`art:${entry.id}:${index}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${entry.label} sticker`}
+                  onPress={() => void pickArt(entry.source, entry.label)}
+                  style={[styles.tile, { width: tileSize, height: tileSize }]}>
+                  <Image source={entry.source} style={{ width: tileSize * 0.82, height: tileSize * 0.82 }} contentFit="contain" />
                 </Pressable>
               );
             }

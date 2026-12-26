@@ -103,7 +103,7 @@ export function TextToSpeechSheet({ text, onClose }: { text: string; onClose: ()
 
         <Text style={styles.note}>
           {!available
-            ? 'Text to speech needs an updated debug Android build.'
+            ? 'Text to speech needs the latest Esogram Android app.'
             : !spoken
               ? 'Type some text first, then tap Read aloud.'
               : 'Plays aloud for preview. The exported video keeps its original audio.'}

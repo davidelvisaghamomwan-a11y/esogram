@@ -61,13 +61,14 @@ object VideoExporter {
       segments.any { it.startMs < 0.0 || !it.startMs.isFinite() || !it.endMs.isFinite() ||
         it.endMs - it.startMs <= 10.0 || (it.sourceUri ?: videoUri).isNullOrBlank() ||
         (it.playbackSpeed ?: speed) !in 0.25..4.0 ||
+        (it.volume != null && (it.still || !it.volume!!.isFinite() || it.volume!! !in 0.0..1.0)) ||
         (it.voicePitch != null && (it.still || !it.voicePitch!!.isFinite() || it.voicePitch!! !in 0.5..2.0)) ||
         (it.voiceFilter != null && (it.still || it.voicePitch != null || it.voiceFilter !in listOf("robot", "megaphone", "echo", "vibrato"))) ||
         (it.motionBlur != null && (it.still || !it.motionBlur!!.isFinite() || it.motionBlur!! !in 0.0..1.0)) ||
         (it.noiseReduction != null && (it.still || !it.noiseReduction!!.isFinite() || it.noiseReduction!! !in 0.0..1.0)) ||
         (it.backgroundImageUri != null && (it.still ||
           Uri.parse(it.backgroundImageUri).scheme !in listOf("file", "content"))) ||
-        (it.backgroundVideoUri != null && (it.still || !BuildConfig.DEBUG ||
+        (it.backgroundVideoUri != null && (it.still ||
           Uri.parse(it.backgroundVideoUri).scheme !in listOf("file", "content"))) ||
         (it.backgroundImageUri != null && it.backgroundVideoUri != null) ||
         ((it.backgroundScale != null || it.backgroundX != null || it.backgroundY != null) &&
@@ -224,7 +225,8 @@ object VideoExporter {
         }
         segment.motionBlur?.takeIf { it > 0.0 }?.let { effects.add(MotionBlurVideoEffect(it.toFloat())) }
         val audio = mutableListOf<AudioProcessor>()
-        val applyGain = !(options.cameraVolume >= 1.0)
+        val clipGain = options.cameraVolume.coerceIn(0.0, 1.0) * (segment.volume ?: 1.0)
+        val applyGain = clipGain < 0.999999
         val noiseReduction = segment.noiseReduction ?: 0.0
         if (segment.voicePitch != null || segment.voiceFilter != null || noiseReduction > 0.0 || applyGain) {
           audio.add(ToInt16PcmAudioProcessor())
@@ -233,7 +235,7 @@ object VideoExporter {
         segment.voicePitch?.let { pitch -> audio.add(voicePitchProcessor(pitch)) }
         segment.voiceFilter?.let { effect -> audio.add(VoiceFilterProcessor(effect)) }
         if (applyGain) {
-          audio.add(GainProcessor(DefaultGainProvider.Builder(options.cameraVolume.coerceIn(0.0, 1.0).toFloat()).build()))
+          audio.add(GainProcessor(DefaultGainProvider.Builder(clipGain.toFloat()).build()))
         }
         val builder = EditedMediaItem.Builder(mediaItem).setEffects(Effects(audio, effects))
         if (segment.still) builder.setFrameRate(30)
@@ -251,14 +253,21 @@ object VideoExporter {
       // base audio on its existing sequence and use silent overlay sequences.
       val frontToBack = videoLayers.reversed()
       val layerSequences = frontToBack.map { layer ->
-        val item = MediaItem.Builder().setUri(Uri.parse(layer.uri))
-          .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+        val layerMedia = MediaItem.Builder().setUri(Uri.parse(layer.uri))
+        if (layer.isPhoto) {
+          layerMedia.setImageDurationMs((layer.endMs - layer.startMs).toLong())
+        } else {
+          layerMedia.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
             .setStartPositionMs(layer.sourceStartMs.toLong())
             .setEndPositionMs((layer.sourceStartMs + layer.endMs - layer.startMs).toLong())
-            .build()).build()
+            .build())
+        }
+        val item = layerMedia.build()
         val layerSequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
         if (layer.startMs > 0) layerSequence.addGap((layer.startMs * 1000).toLong())
-        layerSequence.addItem(EditedMediaItem.Builder(item).setRemoveAudio(true).build())
+        val layerItem = EditedMediaItem.Builder(item).setRemoveAudio(true)
+        if (layer.isPhoto) layerItem.setFrameRate(30)
+        layerSequence.addItem(layerItem.build())
         val tailUs = ((outputDurationMs - layer.endMs) * 1000).toLong()
         if (tailUs > 0) layerSequence.addGap(tailUs)
         layerSequence.build()

@@ -1502,7 +1502,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   };
   const originalPreviewLevel = originalAudioAvailable ? originalLevel : 0;
   // Ducking lowers the original sound while a voiceover records or plays.
-  const duckedOriginalLevel = originalPreviewLevel * (duckingEnabled && (voiceRecording || voicePlaying) ? 0.3 : 1);
+  const clipVolume = clip?.volume ?? 1;
+  const duckedOriginalLevel = originalPreviewLevel * clipVolume * (duckingEnabled && (voiceRecording || voicePlaying) ? 0.3 : 1);
   const clipSpeed = clip ? effectiveClipSpeed(clip, speed) : speed;
   // Presets use a uniform playback rate in the export. Apply it to both preview surfaces.
   const currentAutoCut = autoCutForClip(autoCutOpen ? autoCutPreviewPlan : autoCutPlan, clip?.id);
@@ -2928,10 +2929,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // One picker serves adding and replacing. A new sticker lands centre picture as a free layer;
   // there is no sticker mode, box, Remove or Done step.
   const onPickSticker = useCallback(
-    (emoji: string, label: string) => {
+    (emoji: string, label: string, art?: boolean) => {
       if (replaceStickerId) {
         // Replace keeps the exact position, size and rotation of the old sticker.
-        updateSticker(replaceStickerId, { kind: 'Emoji', label, emoji });
+        updateSticker(replaceStickerId, { kind: 'Emoji', label, emoji, ...(art ? { art: true } : {}) });
         if (isImageStickerValue(emoji)) updateSticker(replaceStickerId, { kind: 'GIF' });
         setReplaceStickerId(null);
         setPanel(null);
@@ -2939,7 +2940,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         return;
       }
       const id = addSticker('Emoji', label, emoji);
-      if (isImageStickerValue(emoji)) updateSticker(id, { kind: 'GIF' });
+      if (isImageStickerValue(emoji)) updateSticker(id, { kind: 'GIF', ...(art ? { art: true } : {}) });
       // Both photos and videos keep stickers on the selected slide.
       if (clip?.type === 'video') {
         const start = timelineStartOf(clips, currentClip, speed);
@@ -4831,7 +4832,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const downloadEdited = useCallback(async (options: { watermark?: boolean; threadId?: string } = {}) => {
     if (!picked.length || busy || abortRef.current || !appActiveRef.current) return false;
     if (videoOverlays.length && (storySelected || useEditorStore.getState().clips.some((item) => item.type !== 'video'))) {
-      setError('Video overlays can only be saved with a video timeline.'); return false;
+      setError('Overlays can only be saved with a video timeline.'); return false;
     }
     setError(null);
     setNotice(null);
@@ -5487,26 +5488,28 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   };
 
   const addVideoOverlay = async () => {
-    if (videoOverlayPicking.current || !supportsVideoLayers() || videoOverlays.length >= 3 || !clips.every((item) => item.type === 'video')) return;
+    if (videoOverlayPicking.current || !supportsVideoLayers() || videoOverlays.length >= 3) return;
     videoOverlayPicking.current = true;
     pauseVideo();
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], allowsMultipleSelection: false });
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos', 'images'], allowsMultipleSelection: false });
       if (!mountedRef.current || result.canceled || !result.assets[0]) return;
       const asset = result.assets[0];
-      const duration = (asset.duration ?? 0) / 1000;
+      const isPhoto = asset.type === 'image' || !asset.duration;
+      const duration = isPhoto ? 3 : (asset.duration ?? 0) / 1000;
       const start = Math.max(0, Math.min(useEditorStore.getState().playhead, totalSeconds));
       const end = Math.min(totalSeconds, start + duration);
       if (!/^(file|content):\/\//.test(asset.uri) || !asset.width || !asset.height || !Number.isFinite(duration) || end - start < 0.02) {
-        Alert.alert('Could not add video', 'Choose a video with a readable duration before the end of the timeline.');
+        Alert.alert('Could not add overlay', 'Choose a photo or video before the end of the timeline.');
         return;
       }
-      const layer: VideoOverlay = { id: randomUUID(), uri: asset.uri, sourceDuration: duration, sourceStart: 0,
-        start, end, width: asset.width, height: asset.height, x: 0.5, y: 0.5, scale: 1, rotation: 0 };
+      const layer: VideoOverlay = { id: randomUUID(), uri: asset.uri, ...(isPhoto ? { photo: true } : {}),
+        sourceDuration: duration, sourceStart: 0, start, end, width: asset.width, height: asset.height,
+        x: 0.5, y: 0.5, scale: 1, rotation: 0 };
       setVideoOverlays((current) => current.length < 3 ? [...current, layer] : current);
       setSelectedVideoOverlay(layer.id);
     } catch {
-      if (mountedRef.current) Alert.alert('Could not add video', 'Choose the video again.');
+      if (mountedRef.current) Alert.alert('Could not add overlay', 'Choose the photo or video again.');
     } finally {
       videoOverlayPicking.current = false;
     }
@@ -5779,7 +5782,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     .map((item) => <DraggableOverlay key={item.id} x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}
       selected={selectedVideoOverlay === item.id} disabled={busy || postPreview} unit={{ width: frameWidth, height: frameHeight }}
       onSelect={() => setSelectedVideoOverlay(item.id)} onActivate={() => setSelectedVideoOverlay(item.id)}
-      onLongPress={() => Alert.alert('Video overlay', undefined, [
+      onLongPress={() => Alert.alert('Overlay', undefined, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Remove', style: 'destructive', onPress: () => setVideoOverlays((current) => current.filter((layer) => layer.id !== item.id)) },
       ])}
@@ -5949,6 +5952,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             return { ...item, start: item.start + shift, end: item.end + shift };
           }
           if (mode === 'start') {
+            if (item.photo) {
+              const shift = clampNumber(delta, -item.start, Math.max(0, length - 0.1));
+              return { ...item, start: item.start + shift };
+            }
             const shift = clampNumber(delta, -Math.min(item.start, item.sourceStart), Math.max(0, length - 0.1));
             return { ...item, start: item.start + shift, sourceStart: item.sourceStart + shift };
           }
@@ -7461,6 +7468,29 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   </Pressable>
                 </View>
                 <View style={styles.volumePage}>
+                  {clip?.type === 'video' ? (
+                  <View style={styles.volumeRow}>
+                    <View style={styles.volumeLabelLeft}>
+                      <Ionicons name="film-outline" size={22} color={clipVolume > 0 ? SOLID_BLACK : '#808080'} />
+                      <Text style={[styles.volumeLabel, clipVolume <= 0 && styles.volumeZero]}>This clip</Text>
+                    </View>
+                    <CustomSlider
+                      pill
+                      label="This clip volume"
+                      value={clipVolume * 100}
+                      min={0}
+                      max={100}
+                      fillColor={colors.danger}
+                      onChange={(value) => useEditorStore.setState((state) => ({
+                        clips: state.clips.map((item, index) => index === currentClip ? { ...item, volume: Math.round(value) / 100 } : item),
+                      }))}
+                      onInteractionChange={setHistoryGesture}
+                      onChangeEnd={(value) => useEditorStore.setState((state) => ({
+                        clips: state.clips.map((item, index) => index === currentClip ? { ...item, volume: Math.round(value) / 100 } : item),
+                      }))}
+                    />
+                  </View>
+                  ) : null}
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelLeft}>
                       <Ionicons name="mic-outline" size={22} color={originalPreviewLevel > 0 ? SOLID_BLACK : '#808080'} />

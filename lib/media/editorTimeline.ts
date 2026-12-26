@@ -33,6 +33,8 @@ type Timeline = {
   videoOverlays?: VideoOverlay[];
   /** Optional source-time curves keyed by clip ID; native support is capability gated. */
   speedCurves?: Record<string, readonly SpeedCurvePoint[]>;
+  /** Per-clip original-audio levels keyed by clip ID; missing means full level. */
+  clipVolumes?: Record<string, number>;
   /** Original-audio pitch factors keyed by clip ID; native support is capability gated. */
   voicePitches?: Record<string, number>;
   /** Original-audio filters keyed by clip ID; native support is capability gated. */
@@ -163,12 +165,17 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       throw new Error('This filter and adjustment combination is too strong to export. Reduce an adjustment and try again.');
     }
     const detail = videoDetailAdjustments(adjustments);
+    const clipVolume = timeline.clipVolumes?.[clip.id] ?? clip.volume;
+    if (clipVolume !== undefined && (!Number.isFinite(clipVolume) || clipVolume < 0 || clipVolume > 1)) {
+      throw new Error('A clip has an invalid volume.');
+    }
     const noiseReduction = videoNoiseReduction(adjustments);
     return {
       sourceUri: clip.uri, startMs, endMs,
       ...(curve ? { speedCurve: curve.changes } : playbackSpeed !== speed ? { playbackSpeed } : {}),
       ...(hasVoicePitch ? { voicePitch } : {}),
       ...(hasVoiceFilter ? { voiceFilter } : {}),
+      ...(clipVolume !== undefined ? { volume: clipVolume } : {}),
       ...(clip.motionBlur !== undefined ? { motionBlur: clip.motionBlur } : {}),
       ...(clip.backgroundImageUri !== undefined ? { backgroundImageUri: clip.backgroundImageUri } : {}),
       ...(clip.backgroundVideoUri !== undefined ? { backgroundVideoUri: clip.backgroundVideoUri } : {}),
@@ -190,7 +197,7 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
         layer.x < 0 || layer.x > 1 || layer.y < 0 || layer.y > 1 || layer.scale < 0.25 || layer.scale > 4) {
       throw new Error('The video overlay is invalid. Remove it and try again.');
     }
-    return { uri: layer.uri, sourceStartMs: Math.round(layer.sourceStart * 1000), startMs: Math.round(layer.start * 1000),
+    return { uri: layer.uri, ...(layer.photo ? { isPhoto: true } : {}), sourceStartMs: Math.round(layer.sourceStart * 1000), startMs: Math.round(layer.start * 1000),
       endMs: Math.round(layer.end * 1000), width: layer.width, height: layer.height, x: layer.x, y: layer.y,
       scale: layer.scale, rotation: layer.rotation };
   });

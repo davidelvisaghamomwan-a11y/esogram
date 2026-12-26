@@ -42,6 +42,8 @@ export type VideoExportSegment = {
   sourceUri?: string;
   /** Speed changes at offsets from the start of this clipped source. */
   speedCurve?: { offsetMs: number; speed: number }[];
+  /** Original-audio level for this clip only, from zero to one. */
+  volume?: number;
   /** Pitch multiplier for this video's original audio; native capability gated. */
   voicePitch?: number;
   /** Original-audio filter; native capability gated. */
@@ -50,7 +52,7 @@ export type VideoExportSegment = {
   motionBlur?: number;
   /** Local photo used behind the person; supported only by updated Android builds. */
   backgroundImageUri?: string;
-  /** Local video used behind the person; debug-gated Android builds only. */
+  /** Local video used behind the person. */
   backgroundVideoUri?: string;
   /** Person position and size over that photo; native capability gated. */
   backgroundScale?: number;
@@ -86,6 +88,8 @@ export type VideoExportOverlay = {
 /** A muted video layer in output-timeline milliseconds. */
 export type VideoExportLayer = {
   uri: string;
+  /** True when the layer is a still photo. */
+  isPhoto?: boolean;
   sourceStartMs: number;
   startMs: number;
   endMs: number;
@@ -488,6 +492,15 @@ function validateSpeedCurves(segments: VideoExportSegment[]): void {
   })) throw new Error('Invalid speed curve.');
 }
 
+
+function validateClipVolumes(segments: VideoExportSegment[]): void {
+  const altered = segments.filter((segment) => segment.volume !== undefined);
+  if (altered.some((segment) => segment.still || typeof segment.volume !== 'number' ||
+      !Number.isFinite(segment.volume) || segment.volume < 0 || segment.volume > 1)) {
+    throw new Error('Invalid clip volume.');
+  }
+}
+
 function validateVideoBackground(segments: VideoExportSegment[]): void {
   const withTransform = segments.filter((segment) =>
     segment.backgroundScale !== undefined || segment.backgroundX !== undefined || segment.backgroundY !== undefined);
@@ -588,6 +601,7 @@ export default {
       throw new Error('Timeline export needs a new Esogram Android app build.');
     }
     validateSpeedCurves(options.segments);
+    validateClipVolumes(options.segments);
     validateVoicePitch(options.segments);
     validateVoiceFilter(options.segments);
     validateVideoBackground(options.segments);
@@ -626,6 +640,7 @@ export default {
       );
     }
     validateSpeedCurves(options.segments);
+    validateClipVolumes(options.segments);
     validateVoicePitch(options.segments);
     validateVoiceFilter(options.segments);
     validateVideoBackground(options.segments);

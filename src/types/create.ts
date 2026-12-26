@@ -60,6 +60,8 @@ export type TimedClipEffect = { id: string; strength: number; start: number; end
 export type VideoOverlay = {
   id: string;
   uri: string;
+  /** True when the overlay is a still photo instead of a video. */
+  photo?: boolean;
   sourceDuration: number;
   sourceStart: number;
   start: number;
@@ -84,6 +86,8 @@ export type EditorClip = {
   sourceDuration: number;
   /** Picker chose to mute this video slide. */
   initialMuted?: boolean;
+  /** Original-audio level for this clip only, from zero to one. Missing means 1. */
+  volume?: number;
   initialSpeed?: number;
   /** Speed adjustment made to this video in the editor; missing means 1x. */
   editSpeed?: number;
@@ -166,6 +170,8 @@ export type StickerOverlay = {
   kind: StickerKind;
   label: string;
   emoji: string;
+  /** True for bundled sticker art images. */
+  art?: boolean;
   x: number;
   y: number;
   /** Size multiplier from pinch. Optional so drafts saved earlier still load. Default 1. */

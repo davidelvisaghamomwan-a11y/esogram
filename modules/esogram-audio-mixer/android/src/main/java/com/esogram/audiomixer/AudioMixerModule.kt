@@ -55,14 +55,11 @@ class AudioMixerModule : Module() {
     Function("supportsVideoAdjustments") { true }
     Function("supportsVideoDetailAdjustments") { true }
     Function("supportsSegmentPlaybackSpeed") { true }
-    // Debug builds allow device verification; release builds stay gated.
-    Function("supportsVideoLayers") { BuildConfig.DEBUG }
-    // Debug builds allow device verification; release builds stay gated.
-    Function("supportsSpeedCurve") { BuildConfig.DEBUG }
-    // Debug builds allow device verification; release builds stay gated.
-    Function("supportsVoicePitch") { BuildConfig.DEBUG }
-    Function("supportsVoiceFilter") { BuildConfig.DEBUG }
-    Function("supportsVoiceFilterPreview") { BuildConfig.DEBUG }
+    Function("supportsVideoLayers") { true }
+    Function("supportsSpeedCurve") { true }
+    Function("supportsVoicePitch") { true }
+    Function("supportsVoiceFilter") { true }
+    Function("supportsVoiceFilterPreview") { true }
     View(VoicePreviewView::class) {
       Events("onStatus")
       Prop("sourceUri") { view: VoicePreviewView, value: String? -> view.sourceUri = value }
@@ -76,10 +73,8 @@ class AudioMixerModule : Module() {
       OnViewDidUpdateProps { view -> view.updatePreview() }
       OnViewDestroys { view -> view.releasePreview() }
     }
-    // Debug builds allow device verification; release builds stay gated.
-    Function("supportsFourEffect") { BuildConfig.DEBUG }
-    // Debug builds allow device verification; release builds stay gated.
-    Function("supportsMotionBlur") { BuildConfig.DEBUG }
+    Function("supportsFourEffect") { true }
+    Function("supportsMotionBlur") { true }
     AsyncFunction("setMotionBlurPreview") Coroutine { videoPlayer: VideoPlayer, strength: Double ->
       require(strength.isFinite() && strength in 0.0..1.0) { "Invalid motion blur strength." }
       withContext(Dispatchers.Main) {
@@ -98,13 +93,10 @@ class AudioMixerModule : Module() {
       }
     }
     Function("supportsVideoBackground") { true }
-    // Debug builds allow device verification; release builds stay gated.
-    Function("supportsVideoBackgroundVideo") { BuildConfig.DEBUG }
-    Function("supportsVideoBackgroundTransform") { BuildConfig.DEBUG }
-    // Debug builds allow device verification; release builds stay gated.
-    Function("supportsTextToSpeech") { BuildConfig.DEBUG }
+    Function("supportsVideoBackgroundVideo") { true }
+    Function("supportsVideoBackgroundTransform") { true }
+    Function("supportsTextToSpeech") { true }
     AsyncFunction("speakText") Coroutine { text: String, rate: Double ->
-      require(BuildConfig.DEBUG) { "Text to speech is not available in this build." }
       require(text.isNotBlank() && text.length <= 600) { "Invalid text to speak." }
       require(rate.isFinite() && rate in 0.5..2.0) { "Invalid speech rate." }
       withContext(Dispatchers.Main) {
@@ -139,7 +131,6 @@ class AudioMixerModule : Module() {
       }
     }
     AsyncFunction("setVideoBackgroundPreviewVideo") Coroutine { videoPlayer: VideoPlayer, backgroundVideoUri: String, scale: Double, x: Double, y: Double, startMs: Double ->
-      require(BuildConfig.DEBUG) { "Video green-screen backgrounds are not available in this build." }
       val uri = Uri.parse(backgroundVideoUri)
       require(uri.scheme == "file" || uri.scheme == "content") { "Choose a local video as the video background." }
       require(scale.isFinite() && scale in 0.5..1.5 && x.isFinite() && x in -0.5..0.5 && y.isFinite() && y in -0.5..0.5) {
