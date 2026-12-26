@@ -92,6 +92,7 @@ import { PostPrivacySheet } from '@/components/posts/PostPrivacySheet';
 import { fitTemplateClips, parseReusableEditorTemplate } from '@/lib/media/reusableEditorTemplate';
 import { fetchEditorTemplates, makeEditorTemplate, type EditorTemplateChoice } from './templateApi';
 import type { Location } from '@/lib/mockLocations';
+import { searchLocations } from '@/lib/locationApi';
 import { useCreateStore, type CreateAudience, type CreateMedia, type CreateSettings } from '@/store/createStore';
 import {
   useEditorStore,
@@ -359,7 +360,7 @@ type DeletedOverlay =
   | { kind: 'text'; item: TextOverlay; index: number }
   | { kind: 'sticker'; item: StickerOverlay; index: number };
 type Panel = 'stickers' | 'filters' | 'effects' | null;
-type AttachTab = 'stickers' | 'mention' | 'poll' | 'link';
+type AttachTab = 'stickers' | 'mention' | 'poll' | 'link' | 'location' | 'hashtag';
 type EditorRotation = 0 | 90 | 180 | 270;
 type CaptionStatus = 'idle' | 'generating' | 'ready' | 'error';
 
@@ -963,6 +964,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [pollOptionB, setPollOptionB] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [linkLabel, setLinkLabel] = useState('');
+  const [hashtag, setHashtag] = useState('');
+  const [locationQuery, setLocationQuery] = useState('');
+  const [locationResults, setLocationResults] = useState<Location[]>([]);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [locationFailed, setLocationFailed] = useState(false);
   const [trimOffset, setTrimOffset] = useState(initialAudio?.trimStart ?? 0);
   const [captionStatus, setCaptionStatus] = useState<CaptionStatus>('idle');
   const [captionError, setCaptionError] = useState<string | null>(null);
@@ -2420,7 +2426,28 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (samePlayer) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(first.start * 1000), shouldPlay: true }).catch(() => {});
   }, [beatCandidate, beatSyncAffectsTimedEdits, music]);
 
-  // Adds an interactive pin (mention, poll or link) as a free canvas layer.
+  useEffect(() => {
+    if (drawerTab !== 'location' || panel !== 'stickers' || step !== 'edit') return;
+    let cancelled = false;
+    setLocationLoading(true);
+    setLocationFailed(false);
+    const timer = setTimeout(() => {
+      void searchLocations(locationQuery).then((result) => {
+        if (cancelled) return;
+        setLocationResults(result.ok ? result.data : []);
+        setLocationFailed(!result.ok);
+        setLocationLoading(false);
+      }).catch(() => {
+        if (cancelled) return;
+        setLocationResults([]);
+        setLocationFailed(true);
+        setLocationLoading(false);
+      });
+    }, locationQuery.trim() ? 250 : 0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [drawerTab, panel, step, locationQuery]);
+
+  // Adds an interactive pin (mention, poll, link, location or hashtag) as a free canvas layer.
   const addAttachmentSticker = useCallback((kind: StickerKind, label: string, emoji: string) => {
     const id = addSticker(kind, label, emoji);
     if (clip?.type === 'video') {
@@ -7019,23 +7046,58 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   }} />
                 </>
               ) : null}
+              {drawerTab === 'location' ? (
+                <>
+                  <TextInput value={locationQuery} onChangeText={setLocationQuery} placeholder={t.editor.attach.locationHint} placeholderTextColor={chrome.subtle} autoCorrect={false} style={styles.attachInput} />
+                  {locationLoading ? <ActivityIndicator color={SOLID_WHITE} style={{ paddingVertical: 12 }} /> : null}
+                  <ScrollView style={{ maxHeight: Math.round(screenHeight * 0.4) }} keyboardShouldPersistTaps="handled">
+                    {locationResults.slice(0, 30).map((place) => (
+                      <Pressable key={place.id} accessibilityRole="button" accessibilityLabel={`Add location ${place.name}`}
+                        onPress={() => addAttachmentSticker('Location', place.name, '📍')}
+                        style={styles.attachRow}>
+                        <View style={{ flex: 1, paddingRight: 12 }}>
+                          <Text style={styles.attachRowLabel}>{place.name}</Text>
+                          <Text numberOfLines={1} style={styles.attachRowSub}>{place.address}</Text>
+                        </View>
+                        <Ionicons name="add-circle-outline" size={22} color="#FFFFFF" />
+                      </Pressable>
+                    ))}
+                    {!locationLoading && !locationResults.length ? (
+                      <Text style={styles.attachHint}>{locationFailed ? t.editor.attach.locationFailed : t.editor.attach.locationEmpty}</Text>
+                    ) : null}
+                  </ScrollView>
+                </>
+              ) : null}
+              {drawerTab === 'hashtag' ? (
+                <>
+                  <TextInput value={hashtag} onChangeText={setHashtag} placeholder={t.editor.attach.hashtagHint} placeholderTextColor={chrome.subtle} autoCapitalize="none" autoCorrect={false} maxLength={60} style={styles.attachInput} />
+                  <ToolButton label={t.editor.attach.addHashtag} disabled={busy || !hashtag.trim().replace(/^#+/, '').replace(/\s+/g, '')} onPress={() => {
+                    const tag = hashtag.trim().replace(/^#+/, '').replace(/\s+/g, '');
+                    if (!tag) return;
+                    addAttachmentSticker('Hashtag', `#${tag}`, '#');
+                    setHashtag('');
+                  }} />
+                </>
+              ) : null}
             </View>
           )}
-          <View style={[styles.attachTabs, { top: insetTop + 8 }]}>
-            {(['stickers', 'mention', 'poll', 'link'] as const).map((tab) => {
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}
+            style={[styles.attachTabs, { top: insetTop + 8 }]} contentContainerStyle={styles.attachTabsContent}>
+            {([
+              { id: 'stickers', label: t.editor.attach.stickers }, { id: 'mention', label: t.editor.attach.mention },
+              { id: 'poll', label: t.editor.attach.poll }, { id: 'link', label: t.editor.attach.link },
+              { id: 'location', label: t.editor.attach.location }, { id: 'hashtag', label: t.editor.attach.hashtag },
+            ] as const).map(({ id: tab, label }) => {
               const active = drawerTab === tab;
               return (
                 <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected: active }}
-                  accessibilityLabel={tab === 'stickers' ? t.editor.attach.stickers : tab === 'mention' ? t.editor.attach.mention : tab === 'poll' ? t.editor.attach.poll : t.editor.attach.link}
-                  onPress={() => setDrawerTab(tab)}
+                  accessibilityLabel={label} onPress={() => setDrawerTab(tab)}
                   style={[styles.attachTab, active && styles.attachTabActive]}>
-                  <Text style={[styles.attachTabLabel, active && styles.attachTabLabelActive]}>
-                    {tab === 'stickers' ? t.editor.attach.stickers : tab === 'mention' ? t.editor.attach.mention : tab === 'poll' ? t.editor.attach.poll : t.editor.attach.link}
-                  </Text>
+                  <Text style={[styles.attachTabLabel, active && styles.attachTabLabelActive]}>{label}</Text>
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
         </View>
       ) : null}
 
@@ -8133,7 +8195,8 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     captionProgressPill: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, minHeight: 36, borderRadius: radius.pill, backgroundColor: GLASS_CONTROL, zIndex: 70, elevation: 70 },
     captionProgressText: { color: SOLID_WHITE, fontSize: 13, fontWeight: '600' },
     attachSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: chrome.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 16, paddingTop: 18, gap: 10, zIndex: 72, elevation: 72 },
-    attachTabs: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 8, zIndex: 95, elevation: 95 },
+    attachTabs: { position: 'absolute', left: 0, right: 0, zIndex: 95, elevation: 95 },
+    attachTabsContent: { flexGrow: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
     attachTab: { minHeight: 34, paddingHorizontal: 14, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.55)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
     attachTabActive: { backgroundColor: chrome.primary },
     attachTabLabel: { color: SOLID_WHITE, fontSize: 13, fontWeight: '600' },
@@ -8144,6 +8207,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     attachInput: { minHeight: 48, borderRadius: 12, backgroundColor: chrome.input, color: SOLID_WHITE, paddingHorizontal: 12, fontSize: 15 },
     attachRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: chrome.hairline },
     attachRowLabel: { color: SOLID_WHITE, fontSize: 15, fontWeight: '600' },
+    attachRowSub: { color: chrome.subtle, fontSize: 12, marginTop: 2 },
     attachHint: { color: chrome.subtle, fontSize: 13, paddingVertical: 12 },
     waveformRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 44, paddingHorizontal: 4 },
     waveformBar: { flex: 1, marginHorizontal: 0.5, borderRadius: 2, backgroundColor: colors.danger },

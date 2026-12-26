@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Esogram location and hashtag stickers — design mockup</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #000; }
+  body { width: 860px; height: 1864px; overflow: hidden; }
+  .phone { position: absolute; left: 0; top: 0; width: 430px; height: 932px; transform: scale(2); transform-origin: top left; overflow: hidden;
+    background: #000; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #fff; }
+  .scene { position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 74% 20%, rgba(255,224,168,0.98) 0, rgba(255,176,104,0.62) 7%, rgba(255,152,88,0) 23%),
+      linear-gradient(180deg, #142959 0%, #24508C 21%, #4F82B4 37%, #F4B780 46%, #E39A64 47%, #B06E4C 61%, #5C3D30 80%, #2D1D18 100%); }
+  .mountain { position: absolute; left: -8%; right: -8%; top: 36%; height: 15%;
+    background: linear-gradient(180deg, #314D72, #20324F); clip-path: polygon(0 74%, 12% 44%, 24% 68%, 38% 24%, 51% 62%, 65% 34%, 79% 66%, 92% 38%, 100% 60%, 100% 100%, 0 100%); opacity: 0.82; }
+  .person { position: absolute; left: 44%; top: 26%; width: 120px; height: 250px; transform: translateX(-50%); }
+  .head { position: absolute; left: 50%; top: 0; width: 58px; height: 64px; margin-left: -29px; border-radius: 47%; background: linear-gradient(135deg, #F0BD96, #C88862); }
+  .hair { position: absolute; left: 50%; top: -4px; width: 63px; height: 30px; margin-left: -31.5px; border-radius: 32px 32px 11px 11px; background: #2A1913; }
+  .neck { position: absolute; left: 50%; top: 56px; width: 22px; height: 20px; margin-left: -11px; background: #C68B65; }
+  .body { position: absolute; left: 50%; top: 72px; width: 118px; height: 176px; margin-left: -59px; border-radius: 46px 46px 16px 16px; background: linear-gradient(135deg, #F4EFE6, #FFFDF8 42%, #D5CCC0); }
+  .topShade { position: absolute; left: 0; right: 0; top: 0; height: 118px; background: linear-gradient(180deg, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0.38) 65%, rgba(0,0,0,0) 100%); z-index: 2; }
+  .attachTabs { position: absolute; left: 0; right: 0; top: 26px; z-index: 4; display: flex; gap: 5px; padding: 0 8px; overflow: hidden; }
+  .attachTab { min-height: 34px; padding: 0 11px; border-radius: 999px; background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.18);
+    display: flex; align-items: center; white-space: nowrap; font-size: 12.5px; font-weight: 600; color: #fff; flex: none; }
+  .attachTab.active { background: #FE2C55; border-color: #FE2C55; font-weight: 800; }
+  .pinSticker { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); z-index: 3;
+    display: flex; align-items: center; gap: 7px; padding: 7px 13px 7px 10px; border-radius: 9px; background: #fff; color: #111; font-size: 17px; font-weight: 800;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.28); }
+  .pinSticker .pin { width: 21px; height: 21px; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; background: #161618; border-top-left-radius: 24px; border-top-right-radius: 24px;
+    padding: 18px 16px 26px; box-shadow: 0 -12px 34px rgba(0,0,0,0.35); }
+  .sheetHeader { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .sheetTitle { font-size: 17px; font-weight: 700; }
+  .done { font-size: 15px; font-weight: 700; color: #FE2C55; }
+  .searchBox { min-height: 48px; border-radius: 12px; background: #2A2A2D; display: flex; align-items: center; gap: 9px; padding: 0 12px; margin-bottom: 6px; }
+  .searchBox svg { width: 19px; height: 19px; flex: none; }
+  .searchBox span { font-size: 15px; color: #A1A1A6; }
+  .placeRow { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid rgba(255,255,255,0.12); }
+  .placeText { min-width: 0; }
+  .placeName { font-size: 15px; font-weight: 600; }
+  .placeAddress { margin-top: 2px; font-size: 12px; color: #A1A1A6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 310px; }
+  .addCircle { width: 24px; height: 24px; flex: none; }
+  .hashtagPreview { position: absolute; left: 64%; bottom: 372px; transform: translateX(-50%); z-index: 3;
+    padding: 6px 12px; border-radius: 8px; background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.3); font-size: 16px; font-weight: 800; color: #fff; white-space: nowrap; }
+  .hint { margin-top: 12px; font-size: 12px; color: #8E8E93; text-align: center; }
+  .homeBar { position: absolute; left: 50%; bottom: 8px; width: 134px; height: 4px; margin-left: -67px; border-radius: 2px; background: rgba(255,255,255,0.5); z-index: 6; }
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="scene"></div>
+  <div class="mountain"></div>
+  <div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div>
+  <div class="topShade"></div>
+
+  <div class="attachTabs">
+    <div class="attachTab">Stickers</div>
+    <div class="attachTab">Mention</div>
+    <div class="attachTab">Poll</div>
+    <div class="attachTab">Link</div>
+    <div class="attachTab active">Location</div>
+    <div class="attachTab">Hashtag</div>
+  </div>
+
+  <div class="pinSticker"><span class="pin">📍</span>Lisbon</div>
+  <div class="hashtagPreview">#traveldiary</div>
+
+  <div class="sheet">
+    <div class="sheetHeader">
+      <div class="sheetTitle">Location</div>
+      <div class="done">Done</div>
+    </div>
+    <div class="searchBox">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#A1A1A6" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <span>Search places</span>
+    </div>
+    <div class="placeRow">
+      <div class="placeText"><div class="placeName">Lisbon</div><div class="placeAddress">Alfama, Lisbon, Portugal</div></div>
+      <svg class="addCircle" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+    </div>
+    <div class="placeRow">
+      <div class="placeText"><div class="placeName">Kyoto</div><div class="placeAddress">Gion, Kyoto, Japan</div></div>
+      <svg class="addCircle" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+    </div>
+    <div class="placeRow" style="border-bottom: none;">
+      <div class="placeText"><div class="placeName">Lagos</div><div class="placeAddress">Lekki Phase 1, Lagos, Nigeria</div></div>
+      <svg class="addCircle" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+    </div>
+    <div class="hint">Tap + to pin the place. Use Hashtag for a topic tag.</div>
+  </div>
+  <div class="homeBar"></div>
+</div>
+</body>
+</html>

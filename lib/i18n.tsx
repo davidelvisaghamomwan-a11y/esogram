@@ -296,6 +296,8 @@ export type Strings = {
       mention: string;
       poll: string;
       link: string;
+      location: string;
+      hashtag: string;
       mentionHint: string;
       mentionEmpty: string;
       pollQuestion: string;
@@ -305,6 +307,11 @@ export type Strings = {
       linkUrl: string;
       linkLabel: string;
       addLink: string;
+      locationHint: string;
+      locationEmpty: string;
+      locationFailed: string;
+      hashtagHint: string;
+      addHashtag: string;
       add: string;
     };
     rotate: {
@@ -576,6 +583,8 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         mention: 'Mention',
         poll: 'Poll',
         link: 'Link',
+        location: 'Location',
+        hashtag: 'Hashtag',
         mentionHint: 'Search people',
         mentionEmpty: 'No people found.',
         pollQuestion: 'Ask a question',
@@ -585,6 +594,11 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         linkUrl: 'Web link',
         linkLabel: 'Link text',
         addLink: 'Add link',
+        locationHint: 'Search places',
+        locationEmpty: 'No places found.',
+        locationFailed: 'Places could not load. Check your connection.',
+        hashtagHint: 'Add a hashtag',
+        addHashtag: 'Add hashtag',
         add: 'Add',
       },
       rotate: {
@@ -854,6 +868,8 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         mention: 'Mención',
         poll: 'Encuesta',
         link: 'Enlace',
+        location: 'Ubicación',
+        hashtag: 'Hashtag',
         mentionHint: 'Buscar personas',
         mentionEmpty: 'No se encontraron personas.',
         pollQuestion: 'Haz una pregunta',
@@ -863,6 +879,11 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         linkUrl: 'Enlace web',
         linkLabel: 'Texto del enlace',
         addLink: 'Añadir enlace',
+        locationHint: 'Buscar lugares',
+        locationEmpty: 'No se encontraron lugares.',
+        locationFailed: 'No se pudieron cargar los lugares. Revisa tu conexión.',
+        hashtagHint: 'Añadir un hashtag',
+        addHashtag: 'Añadir hashtag',
         add: 'Añadir',
       },
       rotate: {
@@ -1132,6 +1153,8 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         mention: 'Mention',
         poll: 'Sondage',
         link: 'Lien',
+        location: 'Lieu',
+        hashtag: 'Hashtag',
         mentionHint: 'Chercher des personnes',
         mentionEmpty: 'Aucune personne trouvée.',
         pollQuestion: 'Poser une question',
@@ -1141,6 +1164,11 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         linkUrl: 'Lien web',
         linkLabel: 'Texte du lien',
         addLink: 'Ajouter le lien',
+        locationHint: 'Chercher des lieux',
+        locationEmpty: 'Aucun lieu trouvé.',
+        locationFailed: 'Les lieux ne se chargent pas. Vérifie ta connexion.',
+        hashtagHint: 'Ajouter un hashtag',
+        addHashtag: 'Ajouter le hashtag',
         add: 'Ajouter',
       },
       rotate: {
@@ -1410,6 +1438,8 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         mention: 'Erwähnung',
         poll: 'Umfrage',
         link: 'Link',
+        location: 'Ort',
+        hashtag: 'Hashtag',
         mentionHint: 'Personen suchen',
         mentionEmpty: 'Keine Personen gefunden.',
         pollQuestion: 'Stelle eine Frage',
@@ -1419,6 +1449,11 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         linkUrl: 'Weblink',
         linkLabel: 'Linktext',
         addLink: 'Link hinzufügen',
+        locationHint: 'Orte suchen',
+        locationEmpty: 'Keine Orte gefunden.',
+        locationFailed: 'Orte konnten nicht geladen werden. Prüfe deine Verbindung.',
+        hashtagHint: 'Hashtag hinzufügen',
+        addHashtag: 'Hashtag hinzufügen',
         add: 'Hinzufügen',
       },
       rotate: {
