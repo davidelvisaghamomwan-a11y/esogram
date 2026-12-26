@@ -65,8 +65,7 @@ import { resumeBackgroundBucket } from "@/lib/resumeState";
 import { ensureLaunchCleanup } from "@/lib/launchCleanup";
 import { useEmailVerificationHandler } from '@/hooks/useEmailVerificationHandler';
 
-// Keep the native splash up until the branded one is mounted, so there is no
-// white flash between them.
+// Keep the native splash until the first app frame, then reveal the loading UI.
 void initReelVideoCache();
 
 if (Platform.OS !== 'web') NativeSplash.preventAutoHideAsync().catch(() => {});
@@ -744,17 +743,16 @@ function RootNavigator() {
   );
 
   useEffect(() => {
-    if (Platform.OS === 'web' || !instagramFontsLoaded || !brandFontReady || !iconsReady || nativeSplashHidden.current) return;
+    if (Platform.OS === 'web' || nativeSplashHidden.current) return;
     const hide = () => {
       if (nativeSplashHidden.current) return;
       nativeSplashHidden.current = true;
       NativeSplash.hideAsync().catch(() => {});
     };
-    // Keep the native launch window visible until every required font is ready;
-    // this prevents system-font flashes and text reflow on the first screen.
+    // Font loading continues in the background; it must not hide the first screen.
     const frame = requestAnimationFrame(hide);
     return () => cancelAnimationFrame(frame);
-  }, [instagramFontsLoaded, brandFontReady, iconsReady]);
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === 'web' || !splashReady) return;

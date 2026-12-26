@@ -19,6 +19,7 @@ import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { type } from '@/lib/typography';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { EsogramLogo } from '@/components/EsogramLogo';
+import { PostSkeleton } from '@/components/posts/PostSkeleton';
 import {
   ApiError,
   type UserProfile,
@@ -639,9 +640,16 @@ export default function App() {
   };
 
   if (checkingSession) {
-    // Keep the launch screen blank while the saved session resolves. Signed-in
-    // users go straight to Home without a loading spinner.
-    return <SafeAreaView style={styles.screen} edges={['top', 'bottom']} />;
+    // Show the feed's loading shape while session verification runs. No account
+    // content is exposed until the existing restoration flow completes.
+    return (
+      <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+        <View style={styles.launchHeader} accessibilityRole="progressbar" accessibilityLabel="Opening Esogram">
+          <EsogramLogo tone={theme.isDark ? 'light' : 'dark'} />
+        </View>
+        <PostSkeleton />
+      </SafeAreaView>
+    );
   }
 
   return (
@@ -889,6 +897,11 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   screen: {
     flex: 1,
     backgroundColor: theme.background,
+  },
+  launchHeader: {
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
   },
   languageBar: {
     alignItems: 'center',
