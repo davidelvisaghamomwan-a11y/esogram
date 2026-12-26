@@ -100,9 +100,21 @@ export default function AiCharactersScreen() {
       if (problem instanceof ApiError && (problem.status === 401 || problem.status === 403)) return null;
       throw problem;
     });
-    setManaged(admin?.characters ?? null);
+    const safeCharacters = Array.isArray(admin?.characters) ? admin.characters : [];
+    setManaged(admin ? safeCharacters : null);
     setIsAdmin(Boolean(admin?.is_admin));
-    setAdminFollow(admin?.is_admin ? await aiCharacters.adminFollowCheck() : null);
+    setAdminFollow(null);
+    if (admin?.is_admin) {
+      // The follow-check endpoint is auxiliary; malformed or unavailable
+      // data must never prevent staff from opening the character manager.
+      const follow = await aiCharacters.adminFollowCheck().catch(() => null);
+      setAdminFollow(follow ? {
+        ...follow,
+        total: Number(follow.total) || 0,
+        following: Number(follow.following) || 0,
+        missing: Array.isArray(follow.missing) ? follow.missing : [],
+      } : null);
+    }
     if (!admin) {
       const [directory, feed] = await Promise.all([aiCharacters.list(), aiCharacters.posts(character)]);
       setCharacters(directory.characters);
@@ -113,16 +125,20 @@ export default function AiCharactersScreen() {
 
   const refreshHighlights = useCallback(async () => {
     const result = await aiCharacters.highlightFolders();
-    setHighlightFolders(result.characters ?? []);
+    setHighlightFolders(Array.isArray(result.characters) ? result.characters : []);
     setHighlightRemoved(Number(result.removed_pre_2026 ?? 0));
   }, []);
 
   const loadSchedule = useCallback(async () => {
     try {
       const result = await aiCharacters.scheduledGrouped();
-      const folders = result.folders ?? [];
+      const folders = Array.isArray(result.folders) ? result.folders : [];
       setScheduledFolders(folders);
-      setScheduled(folders.flatMap((folder) => folder.characters.flatMap((character) => character.posts)));
+      setScheduled(folders.flatMap((folder) =>
+        (Array.isArray(folder.characters) ? folder.characters : []).flatMap((character) =>
+          Array.isArray(character.posts) ? character.posts : []
+        )
+      ));
       setScheduleError('');
     } catch (problem) {
       setScheduleError(message(problem));
@@ -637,7 +653,7 @@ export default function AiCharactersScreen() {
                   <>
                     <Text style={{ color: theme.text }}>Total AI characters {adminFollow.total} / Following Admin {adminFollow.following}</Text>
                     <Text style={{ color: theme.textMuted }}>@{adminFollow.admin.username}</Text>
-                    {adminFollow.missing.map((character) => (
+                    {(Array.isArray(adminFollow.missing) ? adminFollow.missing : []).map((character) => (
                       <View key={character.id} style={styles.actions}>
                         <Text style={{ color: theme.text }}>{character.name} (@{character.handle})</Text>
                         {character.blocked
