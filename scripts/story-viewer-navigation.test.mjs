@@ -1,0 +1,102 @@
+// Targeted check for the Story viewer: User A (3 slides) and User B (2 slides).
+// Moves are checked on the real grouped queue; device-only behaviour (hold,
+// focus pause, playback) is checked by its wiring in the viewer source.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import { orderStoryQueue } from '../lib/storyNavigation.ts';
+import { swipeNextUser, swipePreviousUser, tapNext, tapPrevious } from '../lib/storyViewerNav.ts';
+
+const now = Date.parse('2026-12-26T12:00:00Z');
+const at = (hoursAgo) => new Date(now - hoursAgo * 3600000).toISOString();
+const storiesByUser = {
+  alice: [{ id: 'A1', createdAt: at(9) }, { id: 'A2', createdAt: at(8) }, { id: 'A3', createdAt: at(7) }],
+  bob: [{ id: 'B1', createdAt: at(6) }, { id: 'B2', createdAt: at(5) }],
+};
+const queue = orderStoryQueue(storiesByUser, { me: 'me', following: ['alice', 'bob'], seen: {}, now });
+const ids = queue.map((entry) => entry.story.id);
+const at2 = (move) => (move.kind === 'slide' ? ids[move.index] : move.kind);
+
+test('the queue keeps each person\'s slides together, oldest first', () => {
+  assert.deepEqual(ids, ['A1', 'A2', 'A3', 'B1', 'B2']);
+});
+
+test('tap right walks A1 to A2 to A3 to B1 to B2, then closes', () => {
+  let index = 0;
+  const seen = [ids[index]];
+  for (let step = 0; step < 4; step += 1) {
+    const move = tapNext(queue, index);
+    assert.equal(move.kind, 'slide');
+    index = move.index;
+    seen.push(ids[index]);
+  }
+  assert.deepEqual(seen, ['A1', 'A2', 'A3', 'B1', 'B2']);
+  assert.equal(at2(tapNext(queue, index)), 'close');
+});
+
+test('automatic advance uses the same move as tap right, with no tap', () => {
+  for (let index = 0; index < ids.length - 1; index += 1) {
+    assert.deepEqual(tapNext(queue, index), { kind: 'slide', index: index + 1 });
+  }
+  assert.equal(at2(tapNext(queue, ids.length - 1)), 'close');
+});
+
+test('tap left from B1 goes to A3; tap left on the first slide restarts it', () => {
+  assert.equal(at2(tapPrevious(queue, 3)), 'A3');
+  assert.equal(at2(tapPrevious(queue, 0)), 'restart');
+});
+
+test('swipe left from A goes to B1; swipe right from B goes to A1', () => {
+  assert.equal(at2(swipeNextUser(queue, 0)), 'B1');
+  assert.equal(at2(swipeNextUser(queue, 1)), 'B1');
+  assert.equal(at2(swipePreviousUser(queue, 3)), 'A1');
+  assert.equal(at2(swipePreviousUser(queue, 4)), 'A1');
+});
+
+test('the last slide of the last person closes the viewer from every move', () => {
+  assert.equal(at2(swipeNextUser(queue, 4)), 'close');
+  assert.equal(at2(tapNext(queue, 4)), 'close');
+});
+
+const viewer = fs.readFileSync('app/story/[username].tsx', 'utf8');
+const media = fs.readFileSync('components/story/StoryMedia.tsx', 'utf8');
+
+test('tap zones split 30 / 70 and a hold starts after 180 ms', () => {
+  assert.match(viewer, /tapLeft: \{\s*flex: 0\.3,/);
+  assert.match(viewer, /tapRight: \{\s*flex: 0\.7,/);
+  assert.equal((viewer.match(/delayLongPress=\{180\}/g) || []).length, 2);
+});
+
+test('hold pauses the slide and hides the header and footer until release', () => {
+  assert.match(viewer, /const isPaused = paused \|\| holding;/);
+  assert.match(viewer, /onLongPress=\{\(\) => \{\s*held\.current = true;\s*setHolding\(true\);/);
+  assert.match(viewer, /onPressOut=\{\(\) => \{\s*if \(held\.current\) setHolding\(false\);/);
+  assert.ok(viewer.includes('holding ? styles.chromeHidden : null'), 'the header and footer hide while holding');
+  assert.match(viewer, /!mediaReady \|\| !timedSlide\) return;/);
+});
+
+test('reply typing and the menu or share sheet pause the timer and playback', () => {
+  assert.match(viewer, /onFocus=\{\(\) => setPaused\(true\)\}/);
+  assert.match(viewer, /onBlur=\{\(\) => setPaused\(false\)\}/);
+  assert.match(viewer, /moreOpen \|\| viewersOpen \|\| shareOpen/);
+});
+
+test('a viewed slide is marked seen when the viewer leaves it, and the ring needs every slide seen', () => {
+  assert.match(viewer, /const markCurrentSeen = \(\) => \{[\s\S]*?markSeen\(story\.id\);/);
+  const home = fs.readFileSync('app/(tabs)/home.jsx', 'utf8');
+  assert.match(home, /seen: visible\.every\(\(story\) => Boolean\(seenStories\[story\.id\]/);
+});
+
+test('video progress follows the player, and a failed slide skips after 2 seconds', () => {
+  assert.match(viewer, /onProgress=\{\(positionMs, durationMs\) => \{ if \(durationMs > 0\) setProgress/);
+  assert.match(viewer, /onEnded=\{\(\) => nextRef\.current\(\)\}/);
+  assert.match(viewer, /setTimeout\(\(\) => nextRef\.current\(\), 2000\)/);
+  assert.match(media, /addListener\('playToEnd'/);
+  assert.match(media, /addListener\('timeUpdate'/);
+});
+
+test('the next slide is prefetched, and the sound choice is kept for the session', () => {
+  assert.match(viewer, /Image\.prefetch\(uri\)/);
+  assert.match(viewer, /let sessionMuted: boolean \| null = null;/);
+  assert.match(viewer, /onPress=\{toggleMute\}/);
+});

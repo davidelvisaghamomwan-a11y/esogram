@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Image, Platform, Pressable as RNPressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
+import { ActivityIndicator, AppState, Image, Platform, Pressable as RNPressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import type { Story } from '@/lib/storyData';
@@ -19,17 +19,31 @@ type Props = {
   volume?: number;
   /** Keep the clip running, as on the editor page before it is posted. */
   loop?: boolean;
+  /** The first frame is on screen (photo loaded, or the video is ready). */
+  onReady?: () => void;
+  /** The media could not load. The viewer decides what to show next. */
+  onError?: () => void;
+  /** Playback position and length of a video, in milliseconds. */
+  onProgress?: (positionMs: number, durationMs: number) => void;
+  /** A video reached its end (it does not loop in the viewer). */
+  onEnded?: () => void;
 };
+
+type MediaCallbacks = Pick<Props, 'onReady' | 'onError' | 'onProgress' | 'onEnded'>;
 
 /**
  * Photo, video, boomerang or a coloured text card, full-bleed under the UI.
  * The viewer owns the timer and sound setting; the player follows `paused`.
  */
-export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false, surfaceType }: Props) {
+export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false, surfaceType, onReady, onError, onProgress, onEnded }: Props) {
   const source = useStorySource(story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image);
   const [frame, setFrame] = useState({ width: 0, height: 0 });
+  const [photoLoaded, setPhotoLoaded] = useState(false);
+  const mediaKey = JSON.stringify(source ?? null);
+  useEffect(() => setPhotoLoaded(false), [mediaKey]);
   if (story.kind === 'video' || story.kind === 'boomerang') {
-    return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source} />;
+    return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source}
+      onReady={onReady} onError={onError} onProgress={onProgress} onEnded={onEnded} />;
   }
 
   if (story.kind === 'text') {
@@ -42,12 +56,20 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
 
   return (
     <View style={styles.fill} onLayout={(event) => setFrame({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
-      {source ? <Image source={typeof source === 'string' || typeof source === 'number' ? toImageSource(source) : source} style={[styles.fill, { transform: [{ translateX: (story.photoX ?? 0) * frame.width }, { translateY: (story.photoY ?? 0) * frame.height }, { scale: story.photoScale ?? 1 }] }]} resizeMode="cover" /> : null}
+      {source && !photoLoaded ? (
+        <View style={[styles.spinner, { backgroundColor: 'rgba(0,0,0,0.001)' }]} pointerEvents="none">
+          <ActivityIndicator color="#FFFFFF" size="large" />
+        </View>
+      ) : null}
+      {source ? <Image onLoad={() => { setPhotoLoaded(true); onReady?.(); }} onError={() => onError?.()} source={typeof source === 'string' || typeof source === 'number' ? toImageSource(source) : source} style={[styles.fill, { transform: [{ translateX: (story.photoX ?? 0) * frame.width }, { translateY: (story.photoY ?? 0) * frame.height }, { scale: story.photoScale ?? 1 }] }]} resizeMode="cover" /> : null}
     </View>
   );
 }
 
-function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, surfaceType, source }: Props & { source: VideoSource }) {
+function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, surfaceType, source, onReady, onError, onProgress, onEnded }: Props & { source: VideoSource }) {
+  // Latest callbacks for the player listeners, which are attached once per player.
+  const callbacks = useRef<MediaCallbacks>({});
+  callbacks.current = { onReady, onError, onProgress, onEnded };
   // Release the native player while another app is open; return loads lazily.
   const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
   useEffect(() => {
@@ -60,6 +82,7 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
     instance.loop = story.kind === 'boomerang' || loop;
     instance.muted = muted;
     instance.volume = Math.max(0, Math.min(1, volume));
+    instance.timeUpdateEventInterval = 0.1;
   });
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
     playerSource ? 'loading' : 'error'
@@ -81,11 +104,24 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
   }, [player, muted, volume]);
 
   useEffect(() => {
-    const subscription = player.addListener('statusChange', ({ status: next }) => {
-      if (next === 'readyToPlay') setStatus('ready');
-      if (next === 'error') setStatus('error');
-    });
-    return () => subscription.remove();
+    const subscriptions = [
+      player.addListener('statusChange', ({ status: next }) => {
+        if (next === 'readyToPlay') {
+          setStatus('ready');
+          callbacks.current.onReady?.();
+        }
+        if (next === 'error') {
+          setStatus('error');
+          callbacks.current.onError?.();
+        }
+      }),
+      player.addListener('timeUpdate', ({ currentTime }) => {
+        const durationMs = Number.isFinite(player.duration) ? player.duration * 1000 : 0;
+        callbacks.current.onProgress?.(currentTime * 1000, durationMs);
+      }),
+      player.addListener('playToEnd', () => callbacks.current.onEnded?.()),
+    ];
+    return () => subscriptions.forEach((subscription) => subscription.remove());
   }, [player]);
 
   useEffect(() => {
@@ -130,6 +166,11 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
       ) : null}
       {/* Keeps the poster visible until the first frame. */}
       {status === 'loading' && !playingEvent.isPlaying ? <View style={styles.black} /> : null}
+      {status === 'loading' && !playingEvent.isPlaying ? (
+        <View style={styles.spinner} pointerEvents="none">
+          <ActivityIndicator color="#FFFFFF" size="large" />
+        </View>
+      ) : null}
       {blocked && status !== 'error' ? (
         <RNPressable
           style={styles.playOverlay}
@@ -222,6 +263,11 @@ const styles = StyleSheet.create({
   textInner: {
     width: '100%',
     alignItems: 'center',
+  },
+  spinner: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   black: {
     ...StyleSheet.absoluteFillObject,
