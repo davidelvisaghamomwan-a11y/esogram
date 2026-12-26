@@ -23,6 +23,8 @@ import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { textSliderLayout } from './textEditorLayout';
 import { fontStyle, textBackgroundMode, textOverlayStyle } from './overlays';
+import { TextTemplateSheet } from './TextTemplateSheet';
+import type { TextTemplate, TextStylePatch as TextTemplatePatch } from './textTemplates';
 import {
   clampTextSize,
   EDITOR_TEXT_COLORS,
@@ -52,7 +54,7 @@ export type TextStylePreset = TextOverlay['font'];
 export type OverlayTextItem = TextOverlay;
 /** Closed hides the style strip; styles shows it; editing shows it with the input focused. */
 export type EditorSheetState = 'closed' | 'styles' | 'editing';
-type TextStylePatch = Partial<Pick<TextOverlay, 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'scale' | 'rotation' | 'appearance' | 'x' | 'y'>>;
+type TextStylePatch = TextTemplatePatch & Partial<Pick<TextOverlay, 'x' | 'y' | 'rotation'>>;
 export type TextEditorFrame = { x: number; y: number; width: number; height: number };
 
 type Props = {
@@ -202,6 +204,8 @@ export function TextEditor({
   const styleBarLift = Platform.OS === 'ios' ? keyboardHeight : keyboardPad;
   const styleBarBottom = keyboardHeight > 0 ? styleBarLift : bottomInset;
   const [editorSheetState, setEditorSheetState] = useState<EditorSheetState>('editing');
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const templatesOpenRef = useRef(false);
   const sheetVisible = editorSheetState !== 'closed';
   const controlsOpacity = useRef(new Animated.Value(1)).current;
   const inputRef = useRef<TextInput>(null);
@@ -291,11 +295,35 @@ export function TextEditor({
     // Android Back can dismiss the keyboard without blurring the input.
     const show = Keyboard.addListener('keyboardDidShow', () => { keyboardWasShown.current = true; });
     const hide = Keyboard.addListener('keyboardDidHide', () => {
-      if (!keyboardWasShown.current) return;
+      if (!keyboardWasShown.current || templatesOpenRef.current) return;
       hideSheetRef.current();
     });
     return () => { show.remove(); hide.remove(); };
   }, []);
+
+  const openTemplates = () => {
+    keyboardWasShown.current = false;
+    templatesOpenRef.current = true;
+    onPanelChange('font');
+    controlsOpacity.stopAnimation();
+    controlsOpacity.setValue(1);
+    setEditorSheetState('styles');
+    onSheetVisibilityChange(true);
+    setTemplatesOpen(true);
+    Keyboard.dismiss();
+    inputRef.current?.blur();
+  };
+  const closeTemplates = () => {
+    templatesOpenRef.current = false;
+    setTemplatesOpen(false);
+    requestAnimationFrame(() => {
+      showSheet();
+      inputRef.current?.focus();
+    });
+  };
+  const handleTemplateSelect = (template: TextTemplate) => {
+    onUpdate(template.patch);
+  };
   const cycleBackground = () => {
     const next: TextBackground = backgroundMode === 'none' ? 'solid' : backgroundMode === 'solid' ? 'outline' : 'none';
     onUpdate({ background: next !== 'none', backgroundStyle: next });
@@ -472,6 +500,10 @@ export function TextEditor({
           <Pressable accessibilityRole="button" accessibilityLabel={`Change text alignment, ${item.align ?? 'center'}`} onPress={cycleAlign} style={styles.toolbarButton}>
             <MaterialCommunityIcons name={item.align === 'left' ? 'format-align-left' : item.align === 'right' ? 'format-align-right' : 'format-align-center'} size={25} color="#FFFFFF" />
           </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Text templates" accessibilityState={{ expanded: templatesOpen }}
+            onPress={openTemplates} style={styles.toolbarButton}>
+            <Ionicons name="albums-outline" size={24} color="#FFFFFF" />
+          </Pressable>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={finishEditing} style={styles.done}>
           <Text style={styles.doneLabel}>Done</Text>
@@ -531,9 +563,9 @@ export function TextEditor({
             </Animated.View>
           </GestureDetector>
           {slider.height > TEXT_SLIDER_THUMB && frameWidth >= TEXT_SLIDER_TOUCH + TEXT_SLIDER_EDGE_MARGIN ? (
-            <Animated.View pointerEvents={sheetVisible ? 'box-none' : 'none'}
-              accessibilityElementsHidden={!sheetVisible} importantForAccessibility={sheetVisible ? 'auto' : 'no-hide-descendants'}
-              aria-hidden={!sheetVisible} style={[StyleSheet.absoluteFill, { opacity: controlsOpacity }]}>
+            <Animated.View pointerEvents={sheetVisible && !templatesOpen ? 'box-none' : 'none'}
+              accessibilityElementsHidden={!sheetVisible || templatesOpen} importantForAccessibility={sheetVisible && !templatesOpen ? 'auto' : 'no-hide-descendants'}
+              aria-hidden={!sheetVisible || templatesOpen} style={[StyleSheet.absoluteFill, { opacity: templatesOpen ? 0 : controlsOpacity }]}>
               <TextSizeSlider value={value} onChange={setSize} top={slider.top} height={slider.height} />
             </Animated.View>
           ) : null}
@@ -552,12 +584,12 @@ export function TextEditor({
 
       {/* Floating style strip: the only layer lifted by the keyboard. It sits flush above the keys. */}
       <Animated.View
-        pointerEvents={sheetVisible ? 'auto' : 'none'}
-        accessibilityElementsHidden={!sheetVisible} importantForAccessibility={sheetVisible ? 'auto' : 'no-hide-descendants'}
-        aria-hidden={!sheetVisible}
+        pointerEvents={sheetVisible && !templatesOpen ? 'auto' : 'none'}
+        accessibilityElementsHidden={!sheetVisible || templatesOpen} importantForAccessibility={sheetVisible && !templatesOpen ? 'auto' : 'no-hide-descendants'}
+        aria-hidden={!sheetVisible || templatesOpen}
         style={[styles.rows, {
           bottom: styleBarBottom,
-          opacity: controlsOpacity,
+          opacity: templatesOpen ? 0 : controlsOpacity,
           height: panel === 'color' ? TEXT_EDITOR_ROW_HEIGHT * 2 : TEXT_EDITOR_ROW_HEIGHT,
         }]}>
         {panel === 'color' ? (
@@ -592,6 +624,10 @@ export function TextEditor({
           </ScrollView>
         </View>
       </Animated.View>
+
+      {templatesOpen ? (
+        <TextTemplateSheet item={item} onSelect={handleTemplateSelect} onClose={closeTemplates} />
+      ) : null}
     </View>
   );
 }
@@ -602,7 +638,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingBottom: 12 },
   topBarSide: { width: TOUCH_TARGET, height: TOUCH_TARGET, justifyContent: 'center', alignItems: 'center' },
   toolbarIcons: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  toolbarButton: { alignItems: 'center', justifyContent: 'center', width: '25%', maxWidth: TOUCH_TARGET + 4, height: TOUCH_TARGET },
+  toolbarButton: { alignItems: 'center', justifyContent: 'center', width: '20%', maxWidth: TOUCH_TARGET + 4, height: TOUCH_TARGET },
   serif: { color: '#FFFFFF', fontSize: 26 },
   background: { width: 22, height: 22, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
   backgroundOn: { backgroundColor: '#FFFFFF' },

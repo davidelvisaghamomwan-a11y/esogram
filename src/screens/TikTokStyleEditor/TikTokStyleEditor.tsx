@@ -5314,6 +5314,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         updateText(start.id, {
           text: saved.text, font: saved.font, color: saved.color, background: saved.background,
           backgroundStyle: saved.backgroundStyle, align: saved.align, appearance: saved.appearance,
+          animation: saved.animation,
         });
         setOverlayTransform('text', start.id, { x: saved.x, y: saved.y, scale: saved.scale, rotation: saved.rotation });
       }

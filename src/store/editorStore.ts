@@ -142,7 +142,7 @@ export function sourceAtTimeline(
   return { index, source: sourceForClipTime(clip, Math.max(0, time - start), speed) };
 }
 
-export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'appearance'>;
+export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'appearance'> & { animation?: OverlayAnimation };
 
 export type OverlayTransformPatch = { x?: number; y?: number; scale?: number; rotation?: number };
 
