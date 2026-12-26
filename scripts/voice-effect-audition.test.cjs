@@ -57,3 +57,46 @@ test('changing Robot to Megaphone stops modulation and replaces the signal path'
   stop();
   assert.deepEqual(source.outputs, []);
 });
+
+test('a failed echo connection releases its partial graph', () => {
+  const { source, context, nodes } = fixture();
+  const connect = source.connect;
+  source.connect = function(next) {
+    if (this.outputs.length) throw new Error('connection failed');
+    return connect.call(this, next);
+  };
+  assert.throws(() => connectVoiceEffect(context, source, 'echo'), /connection failed/);
+  assert.deepEqual(source.outputs, []);
+  assert.deepEqual(nodes[2].outputs, []);
+  assert.deepEqual(nodes[3].outputs, []);
+});
+
+test('disposing Robot twice stops its oscillator only once', () => {
+  const { source, context, nodes } = fixture();
+  const disconnect = connectVoiceEffect(context, source, 'robot');
+  const oscillator = nodes[3];
+  const stop = oscillator.stop;
+  oscillator.stop = function() {
+    if (this.stops) throw new Error('already stopped');
+    stop.call(this);
+  };
+  disconnect();
+  assert.doesNotThrow(disconnect);
+  assert.equal(oscillator.stops, 1);
+  assert.deepEqual(source.outputs, []);
+});
+
+test('failure to start Robot releases the connected nodes', () => {
+  const { source, context, nodes } = fixture();
+  const createOscillator = context.createOscillator;
+  context.createOscillator = () => {
+    const oscillator = createOscillator();
+    oscillator.start = () => { throw new Error('oscillator failed'); };
+    oscillator.stop = () => { throw new Error('not started'); };
+    return oscillator;
+  };
+  assert.throws(() => connectVoiceEffect(context, source, 'robot'), /oscillator failed/);
+  assert.deepEqual(source.outputs, []);
+  assert.deepEqual(nodes[2].outputs, []);
+  assert.deepEqual(nodes[3].outputs, []);
+});
