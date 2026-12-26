@@ -102,7 +102,6 @@ export const SPEC_SCREENS: ScreenEntry[] = [
   { name: 'Your Activity', section: 'Settings & Privacy', path: '/settings/activity', file: 'app/settings/activity/index.tsx', status: 'existing' },
   { name: 'Help Center', section: 'Settings & Privacy', path: '/settings/help', file: 'app/settings/help.tsx', status: 'existing' },
   { name: 'About Instagram', section: 'Settings & Privacy', path: '/settings/about', file: 'app/settings/about.tsx', status: 'existing' },
-  { name: 'Accounts Center', section: 'Settings & Privacy', path: '/settings/account-center', file: 'app/settings/account-center/index.tsx', status: 'existing' },
   { name: 'Family Center (Supervision Onboarding)', section: 'Settings & Privacy', path: '/family', file: 'app/family/index.tsx', status: 'existing' },
   { name: 'Camera Settings', section: 'Settings & Privacy', path: '/story/settings', file: 'app/story/settings.tsx', status: 'existing' },
 

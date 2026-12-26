@@ -90,14 +90,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         keywords: 'password save device autofill biometric face id fingerprint',
       },
       {
-        key: 'connected-accounts',
-        title: 'Connected accounts',
-        subtitle: 'Esogram, Facebook and Threads',
-        icon: 'people-circle-outline',
-        path: '/settings/account-center',
-        keywords: 'accounts center facebook threads connect disconnect',
-      },
-      {
         key: 'ad-preferences',
         title: 'Ad preferences',
         subtitle: 'Why you see an ad and hidden topics',
