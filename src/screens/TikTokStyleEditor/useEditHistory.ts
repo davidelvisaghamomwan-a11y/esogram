@@ -82,6 +82,11 @@ export function useEditHistory(snapshot: EditSnapshot, apply: (snapshot: EditSna
     setVersion((value) => value + 1);
   };
   return {
+    capture: () => {
+      if (!snapshot.clips.length) return;
+      const next = recordEdit(history.current, snapshot);
+      if (next !== history.current) { history.current = next; setVersion((value) => value + 1); }
+    },
     undo: () => move(-1), redo: () => move(1),
     canUndo: !editing && history.current.index > 0,
     canRedo: !editing && history.current.index < history.current.entries.length - 1,

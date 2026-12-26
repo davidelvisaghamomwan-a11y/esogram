@@ -93,6 +93,61 @@ test('song analysis arranges videos using decoded beats and ignores cancelled re
   assert.equal(clips[1].end, 9);
 });
 
+test('beat sync applies analyzed clips only after an unchanged timeline is confirmed', async () => {
+  const editor = readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
+  const start = editor.indexOf('  const previewBeatSync = useCallback(');
+  const end = editor.indexOf('  // Adds an interactive pin', start);
+  assert.ok(start >= 0 && end > start);
+  const js = ts.transpileModule(`${editor.slice(start, end)}\nreturn { previewBeatSync, applyBeatSync };`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const clips = [{ id: 'a', uri: 'file:///a', type: 'video', start: 0, end: 8, sourceDuration: 8 },
+    { id: 'b', uri: 'file:///b', type: 'video', start: 0, end: 8, sourceDuration: 8 }];
+  const edited = clips.map((item) => ({ ...item, end: 4 }));
+  const state = { clips, speed: 1, autoCutPlan: null, currentClip: 0 };
+  let captured = 0, closed = false, played = false, error = null;
+  const context = {
+    useCallback: fn => fn, Platform: { OS: 'android' }, music: { id: 'song', trackDuration: 30 }, videoOverlays: [],
+    musicWindowRef: { current: { startMs: 2000, durationMs: 15000 } },
+    useEditorStore: { getState: () => state, setState: patch => Object.assign(state, patch) },
+    editorMusicStreamUrl: () => 'https://example.test/audio', timelineDuration: () => 16,
+    effectiveClipSpeed: () => 1, readAudioEnvelope: async () => ({}),
+    analyzeAutoCutSong: async (_items, _uri, startMs, durationMs) => {
+      assert.equal(startMs, 2000); assert.equal(durationMs, 15000); return { clips: edited };
+    },
+    autoCutRequest: { current: null }, mountedRef: { current: true }, appActiveRef: { current: true },
+    cancelBeatAnalysis: () => { context.beatCandidate = null; }, beatCandidate: null,
+    setBeatCandidate: value => { context.beatCandidate = value; }, setAutoCutPreset() {}, setAutoCutPreviewPlan() {},
+    setError: value => { error = value; }, setAutoCutAnalyzing() {},
+    captureAutoCutHistory: { current: () => { captured++; } }, setTimelineHistoryStarted() {},
+    timelineSeekVersion: { current: 0 }, pendingTimelineSeek: { current: null },
+    resumePositionRef: { current: null }, resumeWasPlayingRef: { current: false },
+    setAutoCutOpen: value => { closed = !value; }, setPlaying: value => { played = value; },
+    setPlaybackCycle() {}, videoRef: { current: { setStatusAsync: async () => {} } },
+  };
+  const callbacks = new Function('context', `with (context) { ${js} }`)(context);
+  await callbacks.previewBeatSync();
+  assert.equal(state.clips, clips);
+  assert.equal(context.beatCandidate.clips, edited);
+  callbacks.applyBeatSync();
+  assert.equal(state.clips, edited);
+  assert.equal(state.playhead, 0);
+  assert.equal(captured, 1);
+  assert.equal(closed && played, true);
+  assert.equal(error, null);
+  state.clips = clips;
+  await callbacks.previewBeatSync();
+  state.clips = [...clips];
+  callbacks.applyBeatSync();
+  assert.match(error, /changed/);
+  assert.equal(captured, 1);
+  state.clips = clips;
+  context.videoOverlays = [{ end: 17 }];
+  await callbacks.previewBeatSync();
+  assert.match(error, /video overlays/);
+  assert.equal(context.beatCandidate, null);
+});
+
 test('template cuts stay within the selected source range and retain playback speed', () => {
   for (const [start, end, rate] of [[4000, 11000, 0.5], [300, 800, 1], [2000, 62000, 1.5]]) {
     const plan = buildTemplateAutoCutPlan(start, end, rate);

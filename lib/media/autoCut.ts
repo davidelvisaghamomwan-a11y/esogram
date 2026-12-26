@@ -139,7 +139,7 @@ export async function analyzeAutoCutSong<T extends AutoCutClip>(
   if (!envelope || !Array.isArray(envelope.levels)) throw new Error('Could not analyze the selected audio.');
   const grid = detectAutoCutBeats(envelope.levels, envelope.intervalMs);
   if (!grid) throw new Error('Could not find a steady beat in this song segment.');
-  return { clips: arrangeAutoCutVideos(items, grid.beatsMs, durationMs), grid };
+  return { clips: arrangeAutoCutVideos(items, grid.beatsMs.filter((beat) => beat > 0), durationMs), grid };
 }
 
 /**

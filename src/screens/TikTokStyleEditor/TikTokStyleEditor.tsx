@@ -59,7 +59,7 @@ import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import AudioMixer, { probeVideoAudio, supportsMotionBlur, supportsVideoAdjustments, supportsVideoLayers } from '@esogram/audio-mixer';
+import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsMotionBlur, supportsVideoAdjustments, supportsVideoLayers } from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
@@ -104,7 +104,7 @@ import {
   timelineStartOf,
 } from '@/src/store/editorStore';
 import type { EditorClip, FilterName, MediaAsset, StickerKind, StickerOverlay, TextOverlay, VideoOverlay } from '@/src/types/create';
-import { autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
+import { analyzeAutoCutSong, autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
 import { buildEditorDraft, draftPublishMetadata } from './unifiedDraft';
 import { CaptionTranscribeError, transcribeCaptions } from './captionTranscribe';
 import MediaGalleryPicker from '@/src/components/MediaGalleryPicker';
@@ -920,6 +920,10 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const [autoCutOpen, setAutoCutOpen] = useState(false);
   const [autoCutPreset, setAutoCutPreset] = useState<AutoCutPresetId>('original');
   const [autoCutPreviewPlan, setAutoCutPreviewPlan] = useState<AutoCutPlan | null>(null);
+  const [autoCutAnalyzing, setAutoCutAnalyzing] = useState(false);
+  const [beatCandidate, setBeatCandidate] = useState<{ source: EditorClip[]; clips: EditorClip[]; speed: number; plan: AutoCutPlan | null; musicKey: string; startMs: number } | null>(null);
+  const autoCutRequest = useRef<AbortController | null>(null);
+  const captureAutoCutHistory = useRef<(() => void) | null>(null);
   const [rotationDeg, setRotationDeg] = useState<EditorRotation>(draft?.rotationDeg ?? 0);
   const [coverTimeMs, setCoverTimeMs] = useState(draft?.coverTimeMs ?? 0);
   const [duckingEnabled, setDuckingEnabled] = useState(draft?.duckingEnabled ?? true);
@@ -2117,6 +2121,10 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   }, [clip?.id, clip?.sourceDuration, clip?.start, clip?.end, clip?.type, clip?.speedCurve, setAutoCutPlan]);
 
   const resetAutoCut = useCallback(() => {
+    autoCutRequest.current?.abort();
+    autoCutRequest.current = null;
+    setAutoCutAnalyzing(false);
+    setBeatCandidate(null);
     setAutoCutPlan(null);
     setAutoCutPreset('original');
     setAutoCutOpen(false);
@@ -2124,11 +2132,93 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
 
   const openAutoCut = useCallback(() => {
     closeCanvasSheet();
+    autoCutRequest.current?.abort();
+    autoCutRequest.current = null;
+    setAutoCutAnalyzing(false);
+    setBeatCandidate(null);
     setError(null);
     setAutoCutPreset(autoCutPlan?.presetId ?? 'original');
     setAutoCutPreviewPlan(autoCutPlan);
     setAutoCutOpen(true);
   }, [autoCutPlan]);
+
+  const cancelBeatAnalysis = useCallback(() => {
+    autoCutRequest.current?.abort();
+    autoCutRequest.current = null;
+    setAutoCutAnalyzing(false);
+    setBeatCandidate(null);
+  }, []);
+
+  useEffect(() => () => { autoCutRequest.current?.abort(); }, []);
+
+  const previewBeatSync = useCallback(async () => {
+    cancelBeatAnalysis();
+    setAutoCutPreset('beat_15s');
+    setAutoCutPreviewPlan(null);
+    const state = useEditorStore.getState();
+    const source = editorMusicStreamUrl(music);
+    if (Platform.OS !== 'android') { setError('Beat sync is available in the Android app.'); return; }
+    if (!music || !source) { setError('Choose a sound before using beat sync.'); return; }
+    if (state.autoCutPlan) { setError('Reset the current AutoCut before using beat sync.'); return; }
+    if (state.clips.length < 2 || state.clips.some((item) => item.type !== 'video')) {
+      setError('Choose at least two videos for beat sync.'); return;
+    }
+    const startMs = musicWindowRef.current.startMs;
+    const availableMs = music.trackDuration != null ? Math.max(0, music.trackDuration * 1000 - startMs) : 15000;
+    const durationMs = Math.floor(Math.min(15000, musicWindowRef.current.durationMs, availableMs, timelineDuration(state.clips, state.speed) * 1000));
+    if (durationMs < 2000) { setError('Choose a sound segment at least two seconds long.'); return; }
+    const controller = new AbortController();
+    autoCutRequest.current = controller;
+    setAutoCutAnalyzing(true);
+    setAutoCutPreviewPlan(null);
+    setError(null);
+    try {
+      const result = await analyzeAutoCutSong(state.clips.map((item) => ({ clip: item, speed: effectiveClipSpeed(item, state.speed) })),
+        source, startMs, durationMs, readAudioEnvelope, controller.signal);
+      const current = useEditorStore.getState();
+      if (controller.signal.aborted || !mountedRef.current) return;
+      if (current.clips !== state.clips || current.speed !== state.speed || current.autoCutPlan !== state.autoCutPlan) {
+        setError('The timeline changed. Select beat sync again.'); return;
+      }
+      const resultDuration = timelineDuration(result.clips, state.speed);
+      if (videoOverlays.some((layer) => layer.end > resultDuration + 0.001)) {
+        setError('Shorten or remove video overlays that extend past the synced video.'); return;
+      }
+      setBeatCandidate({ source: state.clips, clips: result.clips, speed: state.speed, plan: state.autoCutPlan, musicKey: JSON.stringify(music), startMs });
+      setAutoCutPreset('beat_15s');
+    } catch (error) {
+      if (!controller.signal.aborted && mountedRef.current) setError(error instanceof Error ? error.message : 'Could not analyze this sound.');
+    } finally {
+      if (autoCutRequest.current === controller) {
+        autoCutRequest.current = null;
+        if (mountedRef.current) setAutoCutAnalyzing(false);
+      }
+    }
+  }, [cancelBeatAnalysis, music, videoOverlays]);
+
+  const applyBeatSync = useCallback(() => {
+    const candidate = beatCandidate;
+    const state = useEditorStore.getState();
+    if (!candidate || !music || JSON.stringify(music) !== candidate.musicKey || musicWindowRef.current.startMs !== candidate.startMs ||
+        state.clips !== candidate.source || state.speed !== candidate.speed || state.autoCutPlan !== candidate.plan || !appActiveRef.current) {
+      setError('The sound or timeline changed. Select beat sync again.'); return;
+    }
+    const first = candidate.clips[0];
+    if (!first) return;
+    captureAutoCutHistory.current?.();
+    setTimelineHistoryStarted(true);
+    timelineSeekVersion.current += 1;
+    pendingTimelineSeek.current = null;
+    const samePlayer = state.clips[state.currentClip]?.id === first.id && state.clips[state.currentClip]?.uri === first.uri;
+    resumePositionRef.current = samePlayer ? null : first.start;
+    resumeWasPlayingRef.current = !samePlayer;
+    useEditorStore.setState({ clips: candidate.clips, currentClip: 0, trimStart: first.start, trimEnd: first.end, playhead: 0, autoCutPlan: null });
+    setAutoCutOpen(false);
+    setBeatCandidate(null);
+    setPlaying(true);
+    setPlaybackCycle((value) => value + 1);
+    if (samePlayer) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(first.start * 1000), shouldPlay: true }).catch(() => {});
+  }, [beatCandidate, music]);
 
   // Adds an interactive pin (mention, poll or link) as a free canvas layer.
   const addAttachmentSticker = useCallback((kind: StickerKind, label: string, emoji: string) => {
@@ -4095,6 +4185,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     inFlightResumeRef.current?.cancel();
     inFlightResumeRef.current = null;
     previewRequests.current.abort();
+    cancelBeatAnalysis();
     catalogRequest.current?.abort();
     abortRef.current?.abort();
     abortRef.current = null;
@@ -5009,7 +5100,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     else if (moreOpen) setMoreOpen(false);
     else if (videoSizeOpen) setVideoSizeOpen(false);
     else if (videoTool) setVideoTool(null);
-    else if (autoCutOpen) setAutoCutOpen(false);
+    else if (autoCutOpen) { cancelBeatAnalysis(); setAutoCutOpen(false); }
     else return false;
     return true;
   }
@@ -5233,6 +5324,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setStrokes(snapshot.strokes);
     setTransitionId(snapshot.transition);
   }, historyReady && timelineHistoryStarted, historyGesture || textEditing || voiceOpen);
+  captureAutoCutHistory.current = editHistory.capture;
 
   useEffect(() => {
     if (!returnFromMultiTool.current || !appActive || multiTrackOpen || step !== 'edit' || soundOpen || videoTool ||
@@ -6172,9 +6264,13 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           sourceThumbnail={thumbnails[clip.uri]}
           selected={autoCutPreset} titleFor={(id) => autoCutTitle(t, id)}
           labels={{ ...t.editor.autocut, done: t.soundPicker.done }}
-          bottomInset={insetBottom} busy={busy} canReset={autoCutPlan !== null || autoCutPreviewPlan !== null} error={error}
-          onSelect={previewAutoCut} onClose={() => setAutoCutOpen(false)}
-          onApply={() => applyAutoCut(autoCutPreset)} onReset={resetAutoCut}
+          bottomInset={insetBottom} busy={busy || autoCutAnalyzing} canReset={autoCutPlan !== null || autoCutPreviewPlan !== null || beatCandidate !== null} error={error}
+          beatReady={beatCandidate !== null} analyzing={autoCutAnalyzing}
+          beatDurationMs={beatCandidate ? Math.round(timelineDuration(beatCandidate.clips, beatCandidate.speed) * 1000) : undefined}
+          canApply={autoCutPreset !== 'beat_15s' || beatCandidate !== null}
+          onSelect={(preset) => { if (preset === 'beat_15s') void previewBeatSync(); else { cancelBeatAnalysis(); previewAutoCut(preset); } }}
+          onClose={() => { cancelBeatAnalysis(); setAutoCutOpen(false); }}
+          onApply={() => { if (beatCandidate && autoCutPreset === 'beat_15s') applyBeatSync(); else applyAutoCut(autoCutPreset); }} onReset={resetAutoCut}
         />
       ) : null}
 

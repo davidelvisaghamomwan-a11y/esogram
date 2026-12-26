@@ -17,6 +17,10 @@ type Props = {
   busy: boolean;
   error?: string | null;
   canReset: boolean;
+  beatReady?: boolean;
+  beatDurationMs?: number;
+  analyzing?: boolean;
+  canApply?: boolean;
   onSelect: (id: AutoCutPresetId) => void;
   onClose: () => void;
   onApply: () => void;
@@ -24,7 +28,7 @@ type Props = {
 };
 
 export function AutoCutSheet({
-  sourceDurationMs, sourceThumbnail, selected, titleFor, labels, bottomInset, busy, error, canReset, onSelect, onClose, onApply, onReset,
+  sourceDurationMs, sourceThumbnail, selected, titleFor, labels, bottomInset, busy, error, canReset, beatReady, beatDurationMs, analyzing, canApply = true, onSelect, onClose, onApply, onReset,
 }: Props) {
   const { width } = useWindowDimensions();
   const cardWidth = Math.max(64, Math.min(92, width * 0.2));
@@ -38,12 +42,15 @@ export function AutoCutSheet({
           </Pressable>
         </View>
         <Text style={styles.hint}>{labels.hint}</Text>
+        {analyzing ? <Text style={styles.hint}>Analyzing sound…</Text> : null}
+        {beatReady ? <Text style={styles.hint}>Beat sync is ready. Apply to preview the edited timeline.</Text> : null}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         <ScrollView horizontal bounces={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
             {cards.map((preset) => {
               const active = preset.id === selected;
               const plan = buildAutoCutPlan(preset.id, sourceDurationMs);
-              const duration = preset.id === 'original' ? sourceDurationMs
+              const duration = preset.id === 'beat_15s' ? beatDurationMs
+                : preset.id === 'original' ? sourceDurationMs
                 : Math.min(sourceDurationMs, plan.maxDurationMs) / (plan.segments[0]?.playbackRate ?? 1);
               return (
                 <Pressable key={preset.id} accessibilityRole="button" accessibilityLabel={`AutoCut ${titleFor(preset.id)}`}
@@ -51,7 +58,7 @@ export function AutoCutSheet({
                   style={[styles.card, { width: cardWidth }]}>
                   <View style={[styles.thumbnail, { width: cardWidth }, active && styles.cardActive]}>
                     {sourceThumbnail ? <Image source={{ uri: sourceThumbnail }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
-                    <View style={styles.durationPill}><Text style={styles.duration}>{formatAutoCutDuration(duration)}</Text></View>
+                    {duration != null ? <View style={styles.durationPill}><Text style={styles.duration}>{formatAutoCutDuration(duration)}</Text></View> : null}
                   </View>
                   <Text numberOfLines={1} style={styles.cardTitle}>{titleFor(preset.id)}</Text>
                 </Pressable>
@@ -63,8 +70,8 @@ export function AutoCutSheet({
               style={[styles.action, styles.reset, (busy || !canReset) && styles.disabled]}>
               <Text style={styles.actionText}>{labels.reset}</Text>
             </Pressable>
-            <Pressable accessibilityRole="button" disabled={busy} onPress={onApply}
-              style={[styles.action, styles.apply, busy && styles.disabled]}>
+            <Pressable accessibilityRole="button" disabled={busy || !canApply} onPress={onApply}
+              style={[styles.action, styles.apply, (busy || !canApply) && styles.disabled]}>
               <Text style={styles.actionText}>{labels.apply}</Text>
             </Pressable>
         </View>
