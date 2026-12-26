@@ -150,7 +150,7 @@ export function TimelineAdjustSheet({
   const [activeKey, setActiveKey] = useState<AdjustmentKey>('brightness');
   const [appliedAll, setAppliedAll] = useState(false);
   const lastTap = useRef<{ key: AdjustmentKey | null; time: number }>({ key: null, time: 0 });
-  const sheetHeight = Math.max(250, Math.round(height * 0.45));
+  const sheetHeight = photoMode ? Math.max(260, Math.round(height * 0.36)) : Math.max(250, Math.round(height * 0.45));
 
   const live = (next: VideoAdjustments) => {
     const normalized = normalizeVideoAdjustments(next);
@@ -213,11 +213,57 @@ export function TimelineAdjustSheet({
   const activeTool = TOOLS.find((tool) => tool.key === activeKey) ?? TOOLS[0];
   const activeValue = draft[activeKey];
   const noiseOn = draft.noiseReduction > 0;
+  const changed = changedAdjustmentCount(draft) > 0;
+  const pressTool = (tool: typeof TOOLS[number]) => {
+    const now = Date.now();
+    const previous = lastTap.current;
+    if (previous.key === tool.key && now - previous.time < 320) {
+      lastTap.current = { key: null, time: 0 };
+      resetTool(tool.key);
+    } else {
+      lastTap.current = { key: tool.key, time: now };
+      setActiveKey(tool.key);
+    }
+  };
 
   return <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-    <View style={[styles.sheet, { height: sheetHeight, paddingBottom: Math.max(insets.bottom, 6) + 2 }]}>
+    <View style={[styles.sheet, photoMode && styles.photoSheet, { height: sheetHeight, paddingBottom: Math.max(insets.bottom, 6) + 2 }]}>
       {appliedAll ? <View pointerEvents="none" style={styles.toast}><Text style={styles.toastText}>Applied to all clips</Text></View> : null}
-      {photoMode ? <View style={styles.photoHandleWrap}><View style={styles.photoHandle} /></View> : (
+      {photoMode ? (
+        <>
+          <View style={styles.photoHeader}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close Adjust" onPress={close} style={styles.photoIconButton}>
+              <Ionicons name="chevron-down" size={22} color="#FFFFFF" />
+            </Pressable>
+            <Text accessibilityRole="header" style={styles.photoTitle}>Adjust</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Reset adjustments" disabled={!changed}
+              accessibilityState={{ disabled: !changed }} onPress={resetAll} style={[styles.photoIconButton, !changed && styles.photoDisabled]}>
+              <Ionicons name="refresh" size={18} color="#FFFFFF" />
+            </Pressable>
+          </View>
+          <View style={styles.photoValueRow}>
+            <Text style={styles.photoValueName}>{activeTool.label}</Text>
+            <Text style={styles.photoValueNumber}>{signed(activeValue)}</Text>
+          </View>
+          <ValueSlider key={`photo-${activeTool.key}`} value={activeValue} min={-100} max={100}
+            onChange={(next) => live({ ...draftRef.current, [activeKey]: next })}
+            onCommit={(next) => commit({ ...draftRef.current, [activeKey]: next })} />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photoToolsRow}>
+            {TOOLS.map((tool) => {
+              const selected = activeKey === tool.key;
+              const nonzero = draft[tool.key] !== 0;
+              return <Pressable key={tool.key} accessibilityRole="button" accessibilityLabel={tool.label}
+                accessibilityState={{ selected }} onPress={() => pressTool(tool)} style={styles.photoTool}>
+                <View style={[styles.photoToolCircle, selected && styles.photoToolCircleSelected]}>
+                  <Ionicons name={tool.icon} size={24} color="#FFFFFF" />
+                </View>
+                <Text numberOfLines={1} style={[styles.photoToolLabel, selected && styles.photoToolLabelSelected]}>{tool.label}</Text>
+                <View style={[styles.photoValueDot, nonzero && styles.photoValueDotOn]} />
+              </Pressable>;
+            })}
+          </ScrollView>
+        </>
+      ) : (
         <>
           <View style={styles.topRow}>
             <Pressable accessibilityRole="button" accessibilityLabel="Apply adjustments to all clips" onPress={applyToAll} style={styles.applyAll}>
@@ -235,8 +281,6 @@ export function TimelineAdjustSheet({
               </Pressable>;
             })}
           </View>
-        </>
-      )}
 
       <View style={styles.content}>
         {tab === 'adjust' ? <>
@@ -365,6 +409,8 @@ export function TimelineAdjustSheet({
           <Text style={styles.doneText}>Done</Text>
         </Pressable>
       </View>
+        </>
+      )}
     </View>
   </View>;
 }
@@ -375,9 +421,29 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 8, paddingHorizontal: 14,
     overflow: 'hidden', zIndex: 40, elevation: 40,
   },
+  photoSheet: {
+    backgroundColor: 'rgba(14,14,14,0.82)', borderTopLeftRadius: 24, borderTopRightRadius: 24,
+    paddingHorizontal: 12, paddingTop: 8,
+  },
   topRow: { height: 24, alignItems: 'flex-end', justifyContent: 'center' },
-  photoHandleWrap: { height: 20, alignItems: 'center', justifyContent: 'center' },
-  photoHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.45)' },
+  photoHeader: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  photoIconButton: { width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
+  photoDisabled: { opacity: 0.35 },
+  photoTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  photoValueRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 4 },
+  photoValueName: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  photoValueNumber: { color: 'rgba(255,255,255,0.8)', fontSize: 14, fontVariant: ['tabular-nums'] },
+  photoToolsRow: { gap: 6, paddingHorizontal: 4, paddingTop: 8, paddingBottom: 2 },
+  photoTool: { width: 68, alignItems: 'center', gap: 5 },
+  photoToolCircle: {
+    width: 52, height: 52, borderRadius: 26, backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center',
+  },
+  photoToolCircleSelected: { borderColor: '#FFFFFF', backgroundColor: 'rgba(255,255,255,0.26)' },
+  photoToolLabel: { color: 'rgba(255,255,255,0.78)', fontSize: 12 },
+  photoToolLabelSelected: { color: '#FFFFFF', fontWeight: '700' },
+  photoValueDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: 'transparent', marginTop: 1 },
+  photoValueDotOn: { backgroundColor: '#FFFFFF' },
   applyAll: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 2, paddingVertical: 2 },
   applyAllText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
   tabsRow: { flexDirection: 'row', alignItems: 'center', height: 40, gap: 14 },
