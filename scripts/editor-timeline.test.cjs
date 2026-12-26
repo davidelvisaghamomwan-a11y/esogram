@@ -53,7 +53,7 @@ test('Curve, voice and motion blur edits cannot bypass the edited video export p
   const context = {
     watermark: false, original: clip, cropToSelectedSize: false,
     textLayers: [], stickerLayers: [], captionLayers: [], effectWindows: [], exportVideoOverlays: [],
-    slideSpan: undefined, magicPlan: { active: false }, filterSpans: [], filterLooks: {},
+    slideSpan: undefined, magicPlan: { active: false }, filterSpans: [], filterLooks: {}, onlineFilterMatrices: {},
     videoFilterMatrix: () => null, hasVideoAdjustments: () => false, adjustments: {}, strokes: [],
     autoCut: false, exportClips: [clip], exportSpeed: 1, effectiveClipSpeed: () => 1,
     videoSize: '9:16', DEFAULT_VIDEO_SIZE: '9:16', transformMoved: false, transitionActive: false,

@@ -57,7 +57,7 @@ export type SharedEditorDraft = {
   videoTransform: VideoTransform;
   photoRatios: Record<string, PhotoRatio>;
   photoTransforms: Record<string, VideoTransform>;
-  slideFilters: Record<string, { name: FilterName; intensity: number }>;
+  slideFilters: Record<string, { name: FilterName; intensity: number; online?: { id: string; name: string; lutText: string; licence: string; attribution: string } }>;
   /** Photo-only retouch amounts by clip id; missing from older drafts. */
   retouches?: Record<string, PhotoRetouch>;
   /** Photo-only manual Adjust values by clip id; missing from older drafts. */

@@ -983,6 +983,33 @@ CREATE TABLE IF NOT EXISTS giphy_cache (
 );
 CREATE INDEX IF NOT EXISTS idx_giphy_cache_expiry ON giphy_cache(expires_at);
 
+-- PhotDev online filters: validated metadata and R2 download state.
+CREATE TABLE IF NOT EXISTS photdev_filters (
+  id TEXT PRIMARY KEY,
+  film TEXT NOT NULL,
+  maker TEXT NOT NULL,
+  medium TEXT NOT NULL,
+  preset_id TEXT NOT NULL,
+  variants INTEGER NOT NULL DEFAULT 1,
+  category TEXT NOT NULL,
+  preview_url TEXT,
+  lut_key TEXT,
+  lut_url TEXT,
+  lut_size INTEGER,
+  lut_sha256 TEXT,
+  licence TEXT NOT NULL,
+  attribution TEXT NOT NULL,
+  redistribution_status TEXT NOT NULL DEFAULT 'review_required',
+  commercial_use TEXT NOT NULL,
+  download_status TEXT NOT NULL DEFAULT 'not_downloaded',
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_photdev_filters_category ON photdev_filters(category, film);
+CREATE TABLE IF NOT EXISTS photdev_cache (
+  cache_key TEXT PRIMARY KEY,
+  expires_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS giphy_favorites (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

@@ -49,6 +49,8 @@ type Timeline = {
   adjustments?: Partial<VideoAdjustments>;
   /** Filter preview tone by clip ID, applied before the clip's adjustments. */
   filterLooks?: Record<string, VideoFilterLook>;
+  /** Online .cube filter matrices by clip ID, applied after the built-in filter. */
+  onlineFilterMatrices?: Record<string, number[]>;
   /** Video zoom and position inside the frame. */
   videoTransform?: VideoTransform | null;
   /** Output timeline times (ms) where a punch-zoom transition peaks. */
@@ -178,8 +180,10 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     totalDurationMs += curve ? curve.durationMs : (endMs - startMs) / playbackSpeed;
     const adjustments = clip.adjustments ?? timeline.adjustments;
     const filterMatrix = videoFilterMatrix(timeline.filterLooks?.[clip.id]);
-    const colorMatrix = combineVideoColorMatrices(filterMatrix, videoAdjustmentMatrix(adjustments));
-    if (filterMatrix && colorMatrix?.some((value) => !Number.isFinite(value) || Math.abs(value) > 8)) {
+    const onlineMatrix = timeline.onlineFilterMatrices?.[clip.id];
+    const builtInAndOnline = combineVideoColorMatrices(filterMatrix, onlineMatrix);
+    const colorMatrix = combineVideoColorMatrices(builtInAndOnline, videoAdjustmentMatrix(adjustments));
+    if (builtInAndOnline && colorMatrix?.some((value) => !Number.isFinite(value) || Math.abs(value) > 8)) {
       throw new Error('This filter and adjustment combination is too strong to export. Reduce an adjustment and try again.');
     }
     const detail = videoDetailAdjustments(adjustments);

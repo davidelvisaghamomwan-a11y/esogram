@@ -125,6 +125,9 @@ import { EditorPhotoCrop, type PhotoRatio } from './photoCrop';
 import { TemplateSelector, type EditorSheetMode, type TemplatePreset } from './templateSelector';
 
 import { FisheyeView } from './FisheyeView';
+import { OnlineFiltersPanel } from './OnlineFiltersPanel';
+import { cubeToOnlineLook, type OnlineFilter, type OnlineLook } from '@/lib/onlineFilters';
+import { parseCubeLut, type ParsedCube } from '@/src/utils/lut';
 import { ShareEditorSheet } from './ShareEditorSheet';
 import { GreenScreenSheet } from './GreenScreenSheet';
 import { PhotoRetouchSheet } from './PhotoRetouchSheet';
@@ -448,6 +451,48 @@ function withAlpha(hex: string, alpha: number): string {
 }
 
 const FILTER_PICKER_HIT_SLOP = { top: 8, bottom: 8, left: 6, right: 6 };
+const onlineLutParseCache = new Map<string, ParsedCube | null>();
+type OnlineFilterEntry = { intensity: number; online?: { id: string; name: string; lutText: string; licence: string; attribution: string } } | undefined;
+
+/** Parse each downloaded LUT once and keep the cache small. */
+function cachedParsedLut(text: string): ParsedCube | null {
+  if (onlineLutParseCache.has(text)) return onlineLutParseCache.get(text) ?? null;
+  const parsed = parseCubeLut(text);
+  if (onlineLutParseCache.size >= 12) onlineLutParseCache.delete(onlineLutParseCache.keys().next().value as string);
+  onlineLutParseCache.set(text, parsed);
+  return parsed;
+}
+
+function onlineLookForEntry(entry: OnlineFilterEntry, intensity = 100): OnlineLook | null {
+  if (!entry?.online?.lutText) return null;
+  const parsed = cachedParsedLut(entry.online.lutText);
+  return parsed ? cubeToOnlineLook(parsed, entry.intensity ?? intensity) : null;
+}
+
+function onlineStyleForEntry(entry: OnlineFilterEntry): ImageStyle | undefined {
+  const look = onlineLookForEntry(entry);
+  return look ? lookFilterStyle(look.look) as unknown as ImageStyle : undefined;
+}
+
+function onlineTintForEntry(entry: OnlineFilterEntry): Layer {
+  const tint = onlineLookForEntry(entry)?.tint;
+  return tint ? { color: tint.color, opacity: tint.opacity } : null;
+}
+
+function onlineOverlaysForEntry(entry: OnlineFilterEntry): { color: string; opacity: number }[] {
+  const tint = onlineLookForEntry(entry)?.tint;
+  return tint ? [tint] : [];
+}
+
+/** Put the online look after the built-in CSS filter / RN filter array. */
+function mergeFilterStyles(base: unknown, extra?: unknown): ImageStyle {
+  if (!extra) return base as ImageStyle;
+  const a = base as { filter?: unknown };
+  const b = extra as { filter?: unknown };
+  if (typeof a?.filter === 'string' && typeof b?.filter === 'string') return { filter: `${a.filter} ${b.filter}` } as unknown as ImageStyle;
+  if (Array.isArray(a?.filter) && Array.isArray(b?.filter)) return { filter: [...a.filter, ...b.filter] } as unknown as ImageStyle;
+  return (extra ?? base) as ImageStyle;
+}
 const FILTER_PICKER_PRESETS = new Map(FILTER_PRESETS.map((preset) => [preset.name, {
   preset,
   look: filterLookStyle(preset.name, 100),
@@ -871,7 +916,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const setOverlayTransform = useEditorStore((state) => state.setOverlayTransform);
   const autoCutPlan = useEditorStore((state) => state.autoCutPlan);
   const setAutoCutPlan = useEditorStore((state) => state.setAutoCutPlan);
-  const [slideFilters, setSlideFilters] = useState<Record<string, { name: FilterName; intensity: number }>>({});
+  const [slideFilters, setSlideFilters] = useState<Record<string, { name: FilterName; intensity: number; online?: { id: string; name: string; lutText: string; licence: string; attribution: string } }>>({});
   const [slideRetouch, setSlideRetouch] = useState<Record<string, PhotoRetouch>>({});
   const [retouchOpen, setRetouchOpen] = useState(false);
   const [slideAdjustments, setSlideAdjustments] = useState<Record<string, VideoAdjustments>>({});
@@ -1080,7 +1125,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [brushColor, setBrushColor] = useState(TEXT_COLORS[0]);
   const [brushSize, setBrushSize] = useState(8);
   const activeStroke = useRef<DrawStroke | null>(null);
-  const [filterTab, setFilterTab] = useState<FilterTab | 'Trending'>('Trending');
+  const [filterTab, setFilterTab] = useState<FilterTab | 'Trending' | 'Online'>('Trending');
   const [effectId, setEffectId] = useState('normal');
   const [effectStrength, setEffectStrength] = useState(100);
   const [fourPreviewError, setFourPreviewError] = useState(false);
@@ -1454,14 +1499,36 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const videoWaiting = clip?.type === 'video' && (videoStatus?.key !== playbackKey || !videoStatus.playing);
   const filter = clip ? slideFilters[clip.id]?.name ?? 'Normal' : 'Normal';
   const filterIntensity = clip ? slideFilters[clip.id]?.intensity ?? 100 : 100;
+  const onlineSelection = clip ? slideFilters[clip.id]?.online : undefined;
+  const onlineLook = useMemo(() => onlineLookForEntry(clip ? slideFilters[clip.id] : undefined, filterIntensity), [clip, slideFilters, filterIntensity]);
+  const onlineStyle = useMemo(() => (onlineLook ? lookFilterStyle(onlineLook.look) as unknown as ImageStyle : undefined), [onlineLook]);
+  const onlineTintLayer: Layer = onlineLook?.tint ? { color: onlineLook.tint.color, opacity: onlineLook.tint.opacity } : null;
   const selectedClipAdjustments = normalizeVideoAdjustments(clip?.adjustments ?? adjustments);
   const photoRatio = clip ? photoRatios[clip.id] ?? 'original' : 'original';
   const setFilter = (name: FilterName) => {
     if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name, intensity: filterIntensity } }));
   };
   const setFilterIntensity = (intensity: number) => {
-    if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name: filter, intensity: Math.max(0, Math.min(100, Math.round(intensity))) } }));
+    if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { ...previous[clip.id], name: filter, intensity: Math.max(0, Math.min(100, Math.round(intensity))) } }));
   };
+  const selectOnlineFilter = useCallback((nextFilter: OnlineFilter, lutText: string) => {
+    if (!clip) return;
+    setFilterCell(null);
+    setSlideFilters((previous) => ({
+      ...previous,
+      [clip.id]: {
+        name: 'Normal',
+        intensity: previous[clip.id]?.intensity ?? 100,
+        online: {
+          id: nextFilter.id,
+          name: nextFilter.name,
+          lutText,
+          licence: nextFilter.licence.name,
+          attribution: nextFilter.licence.attribution,
+        },
+      },
+    }));
+  }, [clip]);
   useEffect(() => {
     let live = true;
     const pending = clips.filter((item) => item.type === 'video' && !thumbnails[item.uri]);
@@ -1579,27 +1646,29 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }) : null;
   const selectedText = texts.find((item) => item.id === editingTextId);
   const slide = clip?.type === 'photo' ? photoSlideSpan(clips, currentClip, speed) : null;
-  const layer = filterLayer(filter, filterIntensity);
+  const layer: Layer = onlineTintLayer ?? filterLayer(filter, filterIntensity);
   const basePreviewLook = filterLook(filter, filterIntensity);
   const previewAdjustments = adjustmentPreview ?? selectedClipAdjustments;
   const sharpenFilterId = `video-sharpen-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const { sharpen, vignette, grain } = videoDetailAdjustments(previewAdjustments);
-  const baseFilterStyle = filterLookStyle(filter, filterIntensity);
+  const baseFilterStyle = mergeFilterStyles(filterLookStyle(filter, filterIntensity), onlineStyle);
   // One stable source object so re-renders while typing do not reload the player.
   const videoPlayerSource = useMemo(() => ({ uri: clip?.uri ?? '' }), [clip?.uri]);
-  const previewLook = clip?.type === 'video' && hasVideoAdjustments(previewAdjustments)
+  const hasPreviewAdjustments = clip?.type === 'video' && hasVideoAdjustments(previewAdjustments);
+  const adjustedPreviewLook = hasPreviewAdjustments
     ? Platform.OS === 'web'
       ? { filter: `${videoAdjustmentFilterString(previewAdjustments)} ${sharpen ? `url(#${sharpenFilterId}) ` : ''}${(lookFilterStyle(basePreviewLook) as { filter: string }).filter}` } as unknown as ImageStyle
       : { filter: [
-          ...(((baseFilterStyle as unknown as { filter?: unknown[] }).filter) ?? []),
+          ...(((lookFilterStyle(basePreviewLook) as unknown as { filter?: unknown[] }).filter) ?? []),
           ...videoAdjustmentFilterArray(previewAdjustments),
         ] } as unknown as ImageStyle
     : baseFilterStyle;
+  const previewLook = hasPreviewAdjustments && onlineStyle ? mergeFilterStyles(adjustedPreviewLook, onlineStyle) : adjustedPreviewLook;
   const filterRowRef = useRef<ScrollView>(null);
   const filterTabRowRef = useRef<ScrollView>(null);
-  const filterSections = useRef<Partial<Record<FilterTab | 'Trending', FilterRailSection>>>({});
+  const filterSections = useRef<Partial<Record<FilterTab | 'Trending' | 'Online', FilterRailSection>>>({});
   const filterAnchor = useRef(FILTER_RAIL_FALLBACK_ANCHOR);
-  const filterTabRef = useRef<FilterTab | 'Trending'>('Trending');
+  const filterTabRef = useRef<FilterTab | 'Trending' | 'Online'>('Trending');
   const filterTabLock = useRef(false);
   const filterTabLockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const filterTabViewport = useRef(0);
@@ -1618,17 +1687,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (filterTabLockTimer.current) { clearTimeout(filterTabLockTimer.current); filterTabLockTimer.current = null; }
     if (!filterTabLock.current) return;
     filterTabLock.current = false;
+    if (filterTabRef.current === 'Online') return;
     const sections = railSections();
     if (!sections.length) return;
-    const next = filterTabAtOffset(filterRowOffset.current, filterAnchor.current, sections, filterTabRef.current, undefined, filterRowMax()) as FilterTab | 'Trending';
+    const next = filterTabAtOffset(filterRowOffset.current, filterAnchor.current, sections, filterTabRef.current as FilterTab | 'Trending', undefined, filterRowMax()) as FilterTab | 'Trending';
     if (next !== filterTabRef.current) {
       filterTabRef.current = next;
       setFilterTab(next);
     }
   };
-  const pickFilterTab = (tab: FilterTab | 'Trending') => {
+  const pickFilterTab = (tab: FilterTab | 'Trending' | 'Online') => {
     filterTabRef.current = tab;
     setFilterTab(tab);
+    if (tab === 'Online') { filterTabLock.current = false; return; }
     filterTabLock.current = true;
     if (filterTabLockTimer.current) clearTimeout(filterTabLockTimer.current);
     filterTabLockTimer.current = setTimeout(() => { filterTabLockTimer.current = null; releaseFilterTabLock(); }, 900);
@@ -1640,10 +1711,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const onFilterRowScroll = (event: { nativeEvent: { contentOffset: { x: number } } }) => {
     const offsetX = event.nativeEvent.contentOffset.x;
     filterRowOffset.current = offsetX;
-    if (filterTabLock.current) return;
+    if (filterTabLock.current || filterTabRef.current === 'Online') return;
     const sections = railSections();
     if (!sections.length) return;
-    const next = filterTabAtOffset(offsetX, filterAnchor.current, sections, filterTabRef.current, undefined, filterRowMax()) as FilterTab | 'Trending';
+    const next = filterTabAtOffset(offsetX, filterAnchor.current, sections, filterTabRef.current as FilterTab | 'Trending', undefined, filterRowMax()) as FilterTab | 'Trending';
     if (next !== filterTabRef.current) {
       filterTabRef.current = next;
       setFilterTab(next);
@@ -3093,7 +3164,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       watermark = false
     ) => {
       const selectedFilter = slideFilters[slideClip.id];
-      const stateLayer = filterLayer(selectedFilter?.name ?? 'Normal', selectedFilter?.intensity ?? 100);
+      const stateLayer = onlineTintForEntry(selectedFilter) ?? filterLayer(selectedFilter?.name ?? 'Normal', selectedFilter?.intensity ?? 100);
       const retouch = slideRetouch[slideClip.id];
       const adjustments = slideAdjustments[slideClip.id];
       const detail = photoAdjustmentDetail(adjustments);
@@ -3101,8 +3172,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <StaticFrame
           uri={slideClip.uri}
           layer={stateLayer}
-          lookStyle={photoAdjustmentStyle(selectedFilter?.name ?? 'Normal', selectedFilter?.intensity ?? 100, retouch, adjustments) as unknown as object}
-          retouchOverlays={[...photoRetouchOverlays(retouch), ...photoAdjustmentOverlays(adjustments)]}
+          lookStyle={mergeFilterStyles(photoAdjustmentStyle(selectedFilter?.name ?? 'Normal', selectedFilter?.intensity ?? 100, retouch, adjustments), onlineStyleForEntry(selectedFilter))}
+          retouchOverlays={[...photoRetouchOverlays(retouch), ...photoAdjustmentOverlays(adjustments), ...onlineOverlaysForEntry(selectedFilter)]}
           vignette={detail.vignette}
           grain={detail.grain}
           fisheye={selectedFilter?.name === 'Fisheye'}
@@ -3163,9 +3234,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         const selected = slideFilters[item.id];
         return [item.id, filterLook(selected?.name ?? 'Normal', selected?.intensity ?? 100)];
       }));
+      const onlineFilterMatrices: Record<string, number[]> = {};
+      for (const item of exportClips) {
+        const look = onlineLookForEntry(slideFilters[item.id], slideFilters[item.id]?.intensity ?? 100);
+        if (look && (slideFilters[item.id]?.intensity ?? 100) > 0) onlineFilterMatrices[item.id] = look.matrix;
+      }
       const filterSpans = exportClips.flatMap((item, index) => {
         const filter = slideFilters[item.id];
-        const layer = filterLayer(filter?.name ?? 'Normal', filter?.intensity ?? 100);
+        const layer = onlineTintForEntry(filter) ?? filterLayer(filter?.name ?? 'Normal', filter?.intensity ?? 100);
         const start = timelineStartOf(exportClips, index, exportSpeed);
         return layer ? [{ layer, start, end: start + clipOutputDuration(item, exportSpeed) }] : [];
       });
@@ -3192,6 +3268,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         exportVideoOverlays.length > 0 ||
         effectWindows.length > 0 || (!slideSpan && magicPlan.active) ||
         filterSpans.length > 0 ||
+        Object.keys(onlineFilterMatrices).length > 0 ||
         Object.values(filterLooks).some((look) => Boolean(videoFilterMatrix(look))) ||
         exportClips.some((item) => hasVideoAdjustments(item.adjustments ?? adjustments)) ||
         strokes.length > 0 ||
@@ -3242,6 +3319,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         cameraVolume: original.initialMuted ? 0 : state.cameraVolume,
         adjustments,
         filterLooks,
+        onlineFilterMatrices,
         videoSize,
         videoTransform,
         magicZoomCentersMs: slideSpan ? [] : magicPlan.zoomCentersMs,
@@ -5871,9 +5949,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           {overlayLayers(frameWidth, frameHeight, id === 'normal' ? null : findReelEffect(id), value)}
         </>}
         renderPhoto={(id, value, frameWidth, frameHeight) => span ? <StaticFrame uri={clip.uri}
-          layer={filterLayer(slideFilters[clip.id]?.name ?? 'Normal', slideFilters[clip.id]?.intensity ?? 100)}
-          lookStyle={photoAdjustmentStyle(slideFilters[clip.id]?.name ?? 'Normal', slideFilters[clip.id]?.intensity ?? 100, slideRetouch[clip.id], slideAdjustments[clip.id]) as unknown as object}
-          retouchOverlays={[...photoRetouchOverlays(slideRetouch[clip.id]), ...photoAdjustmentOverlays(slideAdjustments[clip.id])]}
+          layer={onlineTintForEntry(slideFilters[clip.id]) ?? filterLayer(slideFilters[clip.id]?.name ?? 'Normal', slideFilters[clip.id]?.intensity ?? 100)}
+          lookStyle={mergeFilterStyles(photoAdjustmentStyle(slideFilters[clip.id]?.name ?? 'Normal', slideFilters[clip.id]?.intensity ?? 100, slideRetouch[clip.id], slideAdjustments[clip.id]), onlineStyleForEntry(slideFilters[clip.id]))}
+          retouchOverlays={[...photoRetouchOverlays(slideRetouch[clip.id]), ...photoAdjustmentOverlays(slideAdjustments[clip.id]), ...onlineOverlaysForEntry(slideFilters[clip.id])]}
           vignette={photoAdjustmentDetail(slideAdjustments[clip.id]).vignette}
           grain={photoAdjustmentDetail(slideAdjustments[clip.id]).grain}
           fisheye={slideFilters[clip.id]?.name === 'Fisheye'}
@@ -6398,6 +6476,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                           transform: photoTransformStyle(transform, frame.width, frame.height),
                         },
                         photoAdjustmentStyle('Normal', 100, slideRetouch[item.id], itemAdjustments) as object,
+                        onlineStyleForEntry(slideFilters[item.id]),
                       ]}
                       onLoaded={() => markMedia(mediaKey, true)}
                     />
@@ -6410,6 +6489,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                           transform: photoTransformStyle(transform, frame.width, frame.height),
                         },
                         photoAdjustmentStyle(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100, slideRetouch[item.id], itemAdjustments) as object,
+                        onlineStyleForEntry(slideFilters[item.id]),
                       ]}
                       contentFit="cover"
                       cachePolicy="memory-disk"
@@ -6417,7 +6497,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       onError={() => markMedia(mediaKey, false)}
                     />
                   )}
-                  {[...photoRetouchOverlays(slideRetouch[item.id]), ...photoAdjustmentOverlays(itemAdjustments)].map((overlay, overlayIndex) => (
+                  {[...photoRetouchOverlays(slideRetouch[item.id]), ...photoAdjustmentOverlays(itemAdjustments), ...onlineOverlaysForEntry(slideFilters[item.id])].map((overlay, overlayIndex) => (
                     <View key={`retouch-preview-${overlayIndex}`} pointerEvents="none"
                       style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(overlay.color, overlay.opacity) }]} />
                   ))}
@@ -6445,9 +6525,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   {span ? (
                     <StaticFrame
                       uri={item.uri}
-                      layer={filterLayer(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100)}
-                      lookStyle={photoAdjustmentStyle(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100, slideRetouch[item.id], itemAdjustments) as unknown as object}
-                      retouchOverlays={[...photoRetouchOverlays(slideRetouch[item.id]), ...photoAdjustmentOverlays(itemAdjustments)]}
+                      layer={onlineTintForEntry(slideFilters[item.id]) ?? filterLayer(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100)}
+                      lookStyle={mergeFilterStyles(photoAdjustmentStyle(slideFilters[item.id]?.name ?? 'Normal', slideFilters[item.id]?.intensity ?? 100, slideRetouch[item.id], itemAdjustments), onlineStyleForEntry(slideFilters[item.id]))}
+                      retouchOverlays={[...photoRetouchOverlays(slideRetouch[item.id]), ...photoAdjustmentOverlays(itemAdjustments), ...onlineOverlaysForEntry(slideFilters[item.id])]}
                       vignette={itemDetail.vignette}
                       grain={itemDetail.grain}
                       fisheye={slideFilters[item.id]?.name === 'Fisheye'}
@@ -7153,13 +7233,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             onLayout={(event) => { filterTabViewport.current = event.nativeEvent.layout.width; }}
             onContentSizeChange={(width) => { filterTabContent.current = width; }}
             contentContainerStyle={styles.tiktokFilterTabs}>
-            {(['Trending', ...FILTER_TABS] as const).map((tab, tabIndex) => {
+            {(['Trending', ...FILTER_TABS, 'Online'] as const).map((tab, tabIndex) => {
               const active = filterTab === tab;
               return (
                 <Pressable
                   key={tab}
                   accessibilityRole="tab"
-                  accessibilityLabel={pickerLabels.tabs[tabIndex]}
+                  accessibilityLabel={tab === 'Online' ? 'Online Filters' : pickerLabels.tabs[tabIndex]}
                   hitSlop={FILTER_PICKER_HIT_SLOP}
                   accessibilityState={{ selected: active }}
                   onPress={() => pickFilterTab(tab)}
@@ -7170,7 +7250,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   }}
                   disabled={busy}
                   style={[styles.tiktokFilterTab, pickerRtl && styles.filterRtl]}>
-                  <Text style={[styles.tiktokFilterTabText, active && styles.tiktokFilterTabTextActive]}>{pickerLabels.tabs[tabIndex]}</Text>
+                  <Text style={[styles.tiktokFilterTabText, active && styles.tiktokFilterTabTextActive]}>{tab === 'Online' ? 'Online Filters' : pickerLabels.tabs[tabIndex]}</Text>
                 </Pressable>
               );
             })}
@@ -7178,6 +7258,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               pointerEvents="none"
               style={[styles.tiktokFilterUnderline, { width: filterTabBoxes[filterTab]?.width ?? 0, transform: [{ translateX: filterUnderlineX }] }]} />
           </ScrollView>
+          {filterTab === 'Online' ? (
+            <OnlineFiltersPanel
+              selectedId={onlineSelection?.id}
+              intensity={filterIntensity}
+              busy={busy}
+              onSelect={selectOnlineFilter}
+              onClear={() => { setFilterCell(null); setFilter('Normal'); }}
+            />
+          ) : (
           <ScrollView
             ref={filterRowRef}
             style={[styles.tiktokFilterRowScroll, pickerRtl && styles.filterRtl]}
@@ -7193,11 +7282,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               accessibilityRole="button"
               accessibilityLabel={pickerLabels.none}
               hitSlop={FILTER_PICKER_HIT_SLOP}
-              accessibilityState={{ selected: filter === 'Normal' }}
+              accessibilityState={{ selected: filter === 'Normal' && !onlineSelection }}
               onPress={() => { setFilterCell(null); setFilter('Normal'); }}
               disabled={busy}
               style={[styles.tiktokFilterCell, { width: Math.min(64, filterCardWidth) }, pickerRtl && styles.filterRtl]}>
-              <View style={[styles.tiktokFilterNoneThumb, { width: Math.min(64, filterCardWidth), height: Math.min(64, filterCardWidth) }, filter === 'Normal' && styles.tiktokFilterThumbSelected]}>
+              <View style={[styles.tiktokFilterNoneThumb, { width: Math.min(64, filterCardWidth), height: Math.min(64, filterCardWidth) }, filter === 'Normal' && !onlineSelection && styles.tiktokFilterThumbSelected]}>
                 <Ionicons name="ban-outline" size={42} color={SOLID_WHITE} />
               </View>
             </Pressable>
@@ -7232,6 +7321,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               </View>
             ))}
           </ScrollView>
+          )}
           <View style={styles.filterStrengthRow}>
             <Text style={styles.filterStrengthLabel}>Strength</Text>
             <View style={styles.filterStrengthSlider}>
@@ -7240,7 +7330,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 value={filterIntensity}
                 min={0}
                 max={100}
-                disabled={busy || filter === 'Normal'}
+                disabled={busy || (filter === 'Normal' && !onlineSelection)}
                 trackColor="#48484A"
                 fillColor="#FE2C55"
                 thumbColor="#FFFFFF"
@@ -7592,6 +7682,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 StyleSheet.absoluteFill,
                 { transform: photoTransformStyle(activePhotoTransform, editingMediaFrame.width, editingMediaFrame.height) },
                 photoAdjustmentStyle(slideFilters[clip.id]?.name ?? 'Normal', slideFilters[clip.id]?.intensity ?? 100, slideRetouch[clip.id], photoAdjustmentsFor(clip.id)) as object,
+                onlineStyleForEntry(slideFilters[clip.id]),
               ]}
               contentFit="cover"
               cachePolicy="memory-disk"

@@ -16,7 +16,7 @@ export async function fetchEditorTemplates(audioId: string, postId?: string): Pr
 }
 
 export function makeEditorTemplate(state: { clips: EditorClip[]; speed: number; texts: TextOverlay[]; stickers: StickerOverlay[] }, options: {
-  filters: Record<string, { name: FilterName; intensity: number }>;
+  filters: Record<string, { name: FilterName; intensity: number; online?: { id: string; name: string; lutText: string; licence: string; attribution: string } }>;
   photoRatios: Record<string, PhotoRatio>;
   photoTransforms: Record<string, VideoTransform>;
   transition: string;

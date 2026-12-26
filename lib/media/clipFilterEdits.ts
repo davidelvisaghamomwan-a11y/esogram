@@ -1,6 +1,6 @@
 import type { FilterName } from '@/src/types/create';
 
-type ClipFilters = Record<string, { name: FilterName; intensity: number }>;
+type ClipFilters = Record<string, { name: FilterName; intensity: number; online?: { id: string; name: string; lutText: string; licence: string; attribution: string } }>;
 
 /** Preserve a clip's look when a timeline operation gives its copies new IDs. */
 export function inheritClipFilter(filters: ClipFilters, sourceId: string, targetIds: string[]): ClipFilters {
