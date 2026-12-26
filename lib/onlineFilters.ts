@@ -9,6 +9,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { API_BASE_URL, isApiConfigured } from './config';
+import { apiRequest } from './api';
 import { parseCubeLut, cubePreviewLook, type ParsedCube } from '@/src/utils/lut';
 import type { LookParams } from '@/src/utils/filters';
 
@@ -18,6 +19,7 @@ export type OnlineFilterLicence = {
   commercialUse: string;
   attribution: string;
   sourceUrl?: string;
+  attributionRequired?: boolean;
 };
 
 export type OnlineFilter = {
@@ -26,6 +28,8 @@ export type OnlineFilter = {
   maker: string;
   medium: string;
   category: string;
+  source: string;
+  sourceUrl?: string;
   previewUrl: string | null;
   variants: number;
   lutUrl: string;
@@ -38,6 +42,7 @@ export type OnlineFilterPage = {
   page: number;
   limit: number;
   categories: string[];
+  sources?: string[];
   makers: string[];
   offline?: boolean;
 };
@@ -52,7 +57,7 @@ export type OnlineLook = {
 
 const CATALOGUE_KEY = 'esogram.onlineFilters.catalogue.v2';
 const LUT_PREFIX = 'esogram.onlineFilters.lut.v2:';
-const MAX_LUT_BYTES = 2_500_000;
+const MAX_LUT_BYTES = 14 * 1024 * 1024;
 const memoryLuts = new Map<string, CachedLut>();
 const memoryCatalogue = new Map<string, OnlineFilter>();
 
@@ -73,6 +78,8 @@ function normalizeFilter(raw: unknown): OnlineFilter | null {
     maker: typeof value.maker === 'string' ? value.maker : '',
     medium: typeof value.medium === 'string' ? value.medium : '',
     category: typeof value.category === 'string' ? value.category : 'Other',
+    source: typeof value.source === 'string' && value.source ? value.source : 'photdev',
+    sourceUrl: typeof value.sourceUrl === 'string' ? value.sourceUrl : undefined,
     previewUrl: typeof value.previewUrl === 'string' && value.previewUrl ? value.previewUrl : null,
     variants: typeof value.variants === 'number' && Number.isFinite(value.variants) ? value.variants : 1,
     lutUrl: typeof value.lutUrl === 'string' && value.lutUrl
@@ -84,6 +91,7 @@ function normalizeFilter(raw: unknown): OnlineFilter | null {
       commercialUse: typeof licenceRaw.commercialUse === 'string' ? licenceRaw.commercialUse : 'Check before commercial use',
       attribution: typeof licenceRaw.attribution === 'string' ? licenceRaw.attribution : 'PhotDev',
       sourceUrl: typeof licenceRaw.sourceUrl === 'string' ? licenceRaw.sourceUrl : undefined,
+      attributionRequired: Boolean(licenceRaw.attributionRequired),
     },
   };
 }
@@ -135,6 +143,7 @@ function filterCached(all: OnlineFilter[], search: string, category: string, pag
 export async function fetchOnlineFilters(input: { search?: string; category?: string; page?: number; limit?: number } = {}): Promise<OnlineFilterPage> {
   const search = (input.search ?? '').trim().slice(0, 80);
   const category = (input.category ?? '').trim().slice(0, 60);
+  const source = ((input as { source?: string }).source ?? '').trim().slice(0, 40);
   const page = Math.max(1, Math.floor(input.page ?? 1));
   const limit = Math.max(1, Math.min(48, Math.floor(input.limit ?? 24)));
   if (isApiConfigured) {
@@ -142,6 +151,7 @@ export async function fetchOnlineFilters(input: { search?: string; category?: st
       const query = new URLSearchParams({ page: String(page), limit: String(limit) });
       if (search) query.set('search', search);
       if (category) query.set('category', category);
+      if (source) query.set('source', source);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12_000);
       try {
@@ -159,6 +169,7 @@ export async function fetchOnlineFilters(input: { search?: string; category?: st
               page: Number.isFinite(Number(body.page)) ? Number(body.page) : page,
               limit: Number.isFinite(Number(body.limit)) ? Number(body.limit) : limit,
               categories: Array.isArray(body.categories) ? body.categories.map(String) : [],
+              sources: Array.isArray(body.sources) ? body.sources.map(String) : [],
               makers: Array.isArray(body.makers) ? body.makers.map(String) : [],
             };
           }
@@ -375,6 +386,68 @@ export function cubeToOnlineLook(parsed: ParsedCube, intensity: number): OnlineL
 /** Preview gradient from shadows, midtones and highlights of a downloaded LUT. */
 export function cubeSwatch(parsed: ParsedCube): string[] {
   return cubeToOnlineLook(parsed, 100).swatch;
+}
+
+/** Absolute or relative URL for a cached preview image. */
+export function onlineFilterPreviewUri(filter: Pick<OnlineFilter, 'previewUrl'>): string | null {
+  if (!filter.previewUrl) return null;
+  return /^https?:\/\//i.test(filter.previewUrl) ? filter.previewUrl : `${API_BASE_URL}${filter.previewUrl}`;
+}
+
+function normalizeFilterList(raw: unknown): OnlineFilter[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(normalizeFilter).filter((item): item is OnlineFilter => Boolean(item));
+}
+
+/** Favourites follow the signed-in account; offline or signed out returns an empty list. */
+export async function fetchOnlineFilterFavorites(): Promise<OnlineFilter[]> {
+  if (!isApiConfigured) return [];
+  try {
+    const data = await apiRequest<{ filters?: unknown }>('/api/online-filters/favorites');
+    return normalizeFilterList(data?.filters);
+  } catch {
+    return [];
+  }
+}
+
+export async function addOnlineFilterFavorite(filterId: string): Promise<boolean> {
+  if (!isApiConfigured) return false;
+  try {
+    await apiRequest('/api/online-filters/favorite', { method: 'POST', body: JSON.stringify({ filterId }) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function removeOnlineFilterFavorite(filterId: string): Promise<boolean> {
+  if (!isApiConfigured) return false;
+  try {
+    await apiRequest(`/api/online-filters/favorite/${encodeURIComponent(filterId)}`, { method: 'DELETE' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchOnlineFilterRecent(): Promise<OnlineFilter[]> {
+  if (!isApiConfigured) return [];
+  try {
+    const data = await apiRequest<{ filters?: unknown }>('/api/online-filters/recent');
+    return normalizeFilterList(data?.filters);
+  } catch {
+    return [];
+  }
+}
+
+export async function addOnlineFilterRecent(filterId: string): Promise<boolean> {
+  if (!isApiConfigured) return false;
+  try {
+    await apiRequest('/api/online-filters/recent', { method: 'POST', body: JSON.stringify({ filterId }) });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** True when the file is a supported 3D .cube LUT (used by tests and callers). */

@@ -33,6 +33,7 @@ const client = loadExports('lib/onlineFilters.ts', (id) => {
   if (id === 'react-native') return { Platform: { OS: 'web' } };
   if (id === './config') return { API_BASE_URL: 'https://api.test', isApiConfigured: true };
   if (id === '@/src/utils/lut') return lut;
+  if (id === './api') return { apiRequest: async () => ({ filters: [] }) };
   throw Error(`Unexpected require: ${id}`);
 });
 
@@ -115,19 +116,21 @@ test('Worker classifies licences, validates .cube files and hides preset ids', (
   const start = source.indexOf('const PHOTDEV_BASE =');
   const end = source.indexOf('async function photdevLutResponse');
   assert.ok(start > 0 && end > start);
-  const api = new Function(`${source.slice(start, end)}; return { photdevCategory, photdevId, photdevLicence, validatePhotDevLut, photdevPublicRow, PHOTDEV_BASE };`)();
+  const api = new Function('OPEN_LUT_SOURCES', `${source.slice(start, end)}; return { photdevCategory, photdevId, photdevLicence, validatePhotDevLut, photdevPublicRow, PHOTDEV_BASE };`)([]);
   assert.equal(api.PHOTDEV_BASE, 'https://api.phot.dev');
-  assert.equal(api.photdevCategory('B&W'), 'B&W');
-  assert.equal(api.photdevCategory('Color negative'), 'Color');
-  assert.equal(api.photdevCategory('Slide'), 'Slide');
+  assert.equal(api.photdevCategory('B&W'), 'Black & White');
+  assert.equal(api.photdevCategory('Color negative'), 'Film');
+  assert.equal(api.photdevCategory('Slide'), 'Film');
+  assert.equal(api.photdevCategory('Portrait film'), 'Portrait');
   assert.equal(api.photdevId('Kodak Portra 400'), api.photdevId('Kodak Portra 400'));
   assert.notEqual(api.photdevId('Kodak Portra 400'), api.photdevId('Fuji Pro 400H'));
   assert.equal(api.photdevLicence('scans/Agfa Scala').redistribution, 'approved');
   assert.equal(api.photdevLicence('Film 01 LR4 Standard/S - Kodak Portra 400_.lrtemplate').redistribution, 'review_required');
   assert.ok(api.validatePhotDevLut(cube(true, 33)));
-  assert.equal(api.validatePhotDevLut(cube(true, 17)), null);
+  assert.ok(api.validatePhotDevLut(cube(true, 17)));
+  assert.ok(api.validatePhotDevLut(cube(true, 16)));
   assert.equal(api.validatePhotDevLut('<html>challenge</html>'), null);
-  assert.equal(api.validatePhotDevLut(cube(true, 33).replace(/LUT_3D_SIZE 33/, 'LUT_3D_SIZE 17')), null);
+  assert.equal(api.validatePhotDevLut(cube(true, 17).replace(/LUT_3D_SIZE 17/, 'LUT_3D_SIZE 33')), null);
   const row = {
     id: 'x', film: 'Portra', maker: 'Kodak', medium: 'Color negative', preset_id: 'scans/portra', category: 'Color',
     variants: 2, preview_url: null, download_status: 'stored',
@@ -137,4 +140,27 @@ test('Worker classifies licences, validates .cube files and hides preset ids', (
   assert.equal(publicRow.lutUrl, '/api/online-filters/x/lut');
   assert.equal(publicRow.licence.redistribution, 'approved');
   assert.equal(publicRow.previewUrl, null);
+});
+
+test('curated open-source manifest has verified sources, categories and checksums', async () => {
+  const { OPEN_LUT_SOURCES } = await import('../worker/src/online-lut-sources.js');
+  assert.ok(Array.isArray(OPEN_LUT_SOURCES) && OPEN_LUT_SOURCES.length >= 60);
+  const sources = new Set(OPEN_LUT_SOURCES.map((entry) => entry.source));
+  for (const source of ['stripedpurple', 'slay', 'gtg', 'daedal']) assert.ok(sources.has(source), source);
+  const allowed = new Set(['Cinematic', 'Portrait', 'Vintage', 'Film', 'Warm', 'Cool', 'Black & White', 'Landscape', 'Food', 'Retro', 'Natural', 'Creative']);
+  const ids = new Set();
+  for (const entry of OPEN_LUT_SOURCES) {
+    assert.ok(entry.id && !ids.has(entry.id), entry.id);
+    ids.add(entry.id);
+    assert.ok(allowed.has(entry.category), entry.id + ' ' + entry.category);
+    assert.match(entry.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(entry.size > 0 && entry.size < 14 * 1024 * 1024);
+    assert.ok(entry.licenceUri === undefined ? entry.licence : true);
+    assert.ok(entry.licenceUrl && entry.attribution && entry.fileUrl.startsWith('https://'));
+    assert.equal(entry.source === 'slay' ? entry.attributionRequired : typeof entry.attributionRequired, entry.source === 'slay' ? true : 'boolean');
+  }
+  assert.equal(OPEN_LUT_SOURCES.filter((entry) => entry.source === 'stripedpurple').length, 39);
+  assert.equal(OPEN_LUT_SOURCES.filter((entry) => entry.source === 'slay').length, 5);
+  assert.equal(OPEN_LUT_SOURCES.filter((entry) => entry.source === 'gtg').length, 3);
+  assert.equal(OPEN_LUT_SOURCES.filter((entry) => entry.source === 'daedal').length, 16);
 });
