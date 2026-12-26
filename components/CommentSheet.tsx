@@ -62,6 +62,8 @@ import { useLanguage } from '@/lib/i18n';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { confirm } from '@/utils/confirm';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { ModerationDeleteDialog } from '@/components/posts/ModerationDeleteDialog';
+import { useStaffStore } from '@/store/staffStore';
 
 /** Replies show this many at first, then load more in batches of this size. */
 const REPLY_FIRST_BATCH = 2;
@@ -131,8 +133,11 @@ export function CommentSheet({
     error: commentsError,
     loaded: commentsLoaded,
     total: threadTotal,
+    loadMore,
+    loadingMore,
+    hasMore,
     reload: reloadComments,
-  } = useCommentThread(postId, { enabled: Boolean(visible && postId), fallbackComments });
+  } = useCommentThread(postId, { enabled: Boolean(visible && postId), fallbackComments, paged: true });
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
   const [menuFor, setMenuFor] = useState<Comment | null>(null);
@@ -151,6 +156,13 @@ export function CommentSheet({
   const [giftOpen, setGiftOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [blockTarget, setBlockTarget] = useState<string | null>(null);
+  const [moderationComment, setModerationComment] = useState<Comment | null>(null);
+  const [expandedSheet, setExpandedSheet] = useState(false);
+  const canModerate = useStaffStore((state) => state.hasAccess === true);
+
+  useEffect(() => {
+    if (visible) void useStaffStore.getState().check();
+  }, [visible]);
 
   const isPostOwner = postAuthor === me;
   const total = Math.max(countFor(allComments, postId), threadTotal, commentCount ?? 0);
@@ -296,9 +308,16 @@ export function CommentSheet({
       ref={listRef}
       data={rows}
       keyExtractor={(item) => item.id}
+      style={styles.list}
+      contentContainerStyle={styles.listContent}
       onScrollToIndexFailed={() => {}}
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={styles.list}
+      keyboardDismissMode="on-drag"
+      nestedScrollEnabled
+      onEndReached={() => {
+        if (hasMore) void loadMore();
+      }}
+      onEndReachedThreshold={0.4}
       ListEmptyComponent={
         commentsLoading || (!commentsLoaded && !commentsError) ? (
           <View style={styles.empty}>
@@ -339,7 +358,11 @@ export function CommentSheet({
         )
       }
       ListFooterComponent={
-        hiddenByFilter > 0 ? (
+        loadingMore ? (
+          <View style={styles.pageLoader}>
+            <ActivityIndicator size="small" color={theme.textMuted} />
+          </View>
+        ) : hiddenByFilter > 0 ? (
           <Text style={[styles.filterNote, { color: theme.textMuted }]}>
             {hiddenByFilter} {hiddenByFilter === 1 ? 'comment is' : 'comments are'} hidden by your
             filters.
@@ -491,12 +514,21 @@ export function CommentSheet({
     />
   );
 
-  // Dragging the handle down past a short distance, or with a quick flick, closes the sheet.
+  // Only the handle and header carry the pan gesture, so the list scrolls freely.
+  // Drag up to expand the sheet; drag down to collapse or close it.
   const dismissGesture = Gesture.Pan()
     .runOnJS(true)
+    .activeOffsetY([-10, 10])
+    .failOffsetX([-14, 14])
     .onEnd((event) => {
       if (event.translationY > 80 || event.velocityY > 800) {
-        if (onClose) onClose();
+        if (!inline && expandedSheet) {
+          setExpandedSheet(false);
+        } else if (onClose) {
+          onClose();
+        }
+      } else if (!inline && (event.translationY < -60 || event.velocityY < -800)) {
+        setExpandedSheet(true);
       }
     });
 
@@ -522,7 +554,8 @@ export function CommentSheet({
       <FlatList
         data={likers}
         keyExtractor={(username) => username}
-        contentContainerStyle={styles.list}
+        style={styles.list}
+        contentContainerStyle={styles.listContent}
         ListEmptyComponent={
           <View style={styles.empty}>
             <Text style={[styles.emptyBody, { color: theme.textMuted }]}>No likes yet.</Text>
@@ -556,6 +589,7 @@ export function CommentSheet({
       style={[
         styles.sheet,
         inline ? styles.sheetInline : styles.sheetModal,
+        !inline && expandedSheet ? styles.sheetExpanded : null,
         {
           backgroundColor: theme.background,
           borderColor: theme.border,
@@ -565,43 +599,44 @@ export function CommentSheet({
           paddingBottom: bottomPad + (inline ? keyboardPad : 0),
         },
       ]}>
-      {/* Drag the handle down to dismiss, as Instagram's sheet does. */}
+      {/* Drag the handle or the header to expand or dismiss; the list keeps its own scroll. */}
       <GestureDetector gesture={dismissGesture}>
-        <View style={styles.handleWrap}>
-          <View style={[styles.handle, { backgroundColor: theme.border }]} />
+        <View>
+          <View style={styles.handleWrap}>
+            <View style={[styles.handle, { backgroundColor: theme.border }]} />
+          </View>
+          <View style={[styles.header, { borderBottomColor: theme.border }]}>
+            <View style={styles.headerLeft}>
+              <Pressable
+                onPress={() => setSortOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`Sort comments, ${sort}. ${total} comments`}
+                style={styles.sortButton}>
+                <Text style={[styles.title, { color: theme.text }]}>Comments</Text>
+                <Ionicons name="chevron-down" size={15} color={theme.text} />
+              </Pressable>
+            </View>
+            {isPostOwner ? (
+              <Pressable
+                onPress={() => go(`/post/${postId}/comment-settings`)}
+                style={styles.iconButton}
+                accessibilityRole="button"
+                accessibilityLabel="Comment settings">
+                <Ionicons name="settings-outline" size={19} color={theme.textMuted} />
+              </Pressable>
+            ) : null}
+            {onClose ? (
+              <Pressable
+                onPress={onClose}
+                style={styles.iconButton}
+                accessibilityRole="button"
+                accessibilityLabel="Close comments">
+                <Ionicons name="close" size={22} color={theme.text} />
+              </Pressable>
+            ) : null}
+          </View>
         </View>
       </GestureDetector>
-
-      <View style={[styles.header, { borderBottomColor: theme.border }]}>
-        <View style={styles.headerLeft}>
-          <Pressable
-            onPress={() => setSortOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel={`Sort comments, ${sort}. ${total} comments`}
-            style={styles.sortButton}>
-            <Text style={[styles.title, { color: theme.text }]}>Comments</Text>
-            <Ionicons name="chevron-down" size={15} color={theme.text} />
-          </Pressable>
-        </View>
-        {isPostOwner ? (
-          <Pressable
-            onPress={() => go(`/post/${postId}/comment-settings`)}
-            style={styles.iconButton}
-            accessibilityRole="button"
-            accessibilityLabel="Comment settings">
-            <Ionicons name="settings-outline" size={19} color={theme.textMuted} />
-          </Pressable>
-        ) : null}
-        {onClose ? (
-          <Pressable
-            onPress={onClose}
-            style={styles.iconButton}
-            accessibilityRole="button"
-            accessibilityLabel="Close comments">
-            <Ionicons name="close" size={22} color={theme.text} />
-          </Pressable>
-        ) : null}
-      </View>
 
       {likesOf ? likesPanel : list}
 
@@ -648,10 +683,22 @@ export function CommentSheet({
         ))}
       </Sheet>
 
-      {/* The 3-dot menu: Copy and Translate. Choosing either closes the menu. */}
+      {/* The 3-dot menu: Copy and Translate, plus Pin for the post owner. */}
       <Sheet visible={menuFor !== null} onClose={() => setMenuFor(null)} title="Comment options">
         {menuFor ? (
           <>
+            {isPostOwner && !menuFor.parentId ? (
+              <MenuRow
+                icon="pin-outline"
+                label={menuFor.pinned ? 'Unpin comment' : 'Pin comment'}
+                onPress={() => {
+                  const target = menuFor;
+                  setMenuFor(null);
+                  pinComment(target.id);
+                  show(target.pinned ? 'Comment unpinned' : 'Comment pinned');
+                }}
+              />
+            ) : null}
             <MenuRow
               icon="copy-outline"
               label="Copy"
@@ -710,10 +757,36 @@ export function CommentSheet({
                 destructive
                 onPress={() => void askDelete(quickFor)}
               />
+            ) : canModerate ? (
+              <MenuRow
+                icon="trash-outline"
+                label="Delete comment as moderator"
+                destructive
+                onPress={() => {
+                  const target = quickFor;
+                  setQuickFor(null);
+                  setModerationComment(target);
+                }}
+              />
             ) : null}
           </>
         ) : null}
       </Sheet>
+
+      {moderationComment ? (
+        <ModerationDeleteDialog
+          visible
+          kind="comment"
+          username={moderationComment.username}
+          onClose={() => setModerationComment(null)}
+          onDelete={async (reason, note) => {
+            const deleted = await useCommentStore.getState().deleteComment(moderationComment.id, reason, note);
+            if (!deleted) { show('Could not delete comment. Try again.'); return false; }
+            show('Comment deleted by moderator');
+            return true;
+          }}
+        />
+      ) : null}
 
       <Notice message={notice} />
       {postAuthor ? (
@@ -807,11 +880,16 @@ const styles = StyleSheet.create({
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: { overflow: 'hidden' },
   sheetModal: {
+    height: '56%',
     maxHeight: '56%',
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     borderTopWidth: StyleSheet.hairlineWidth,
     minHeight: 360,
+  },
+  sheetExpanded: {
+    height: '88%',
+    maxHeight: '88%',
   },
   sheetInline: {
     flex: 1,
@@ -832,7 +910,9 @@ const styles = StyleSheet.create({
   sortButton: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44 },
   title: { fontSize: 15, fontWeight: '700' },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  list: { flex: 1, minHeight: 120, paddingVertical: 6, paddingBottom: 12 },
+  list: { flex: 1, minHeight: 0 },
+  listContent: { paddingVertical: 6, paddingBottom: 12 },
+  pageLoader: { paddingVertical: 14, alignItems: 'center' },
   empty: { alignItems: 'center', paddingVertical: 48, gap: 6 },
   emptyTitle: { fontSize: 17, fontWeight: '700' },
   emptyBody: { fontSize: 13 },

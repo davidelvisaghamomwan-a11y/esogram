@@ -81,7 +81,7 @@ export function VerifiedBadge({
   }
 
   const tick = (
-    <Animated.View style={{ transform: [{ scale }] }}>
+    <Animated.View style={{ transform: [{ scale }], flexShrink: 0 }}>
       <Pressable
         onPress={(event: GestureResponderEvent) => {
           event.stopPropagation?.();
@@ -157,7 +157,7 @@ export function VerifiedInline({
       style={{ fontSize: size, lineHeight: size + 1 }}>
       <Image
         source={require('@/assets/images/icons/verified.png')}
-        style={{ width: size, height: size, marginLeft: 22, resizeMode: 'contain' }}
+        style={{ width: size, height: size, marginLeft: 4, resizeMode: 'contain' }}
       />
     </Text>
   );
@@ -177,8 +177,8 @@ export function VerifiedPendingBadge({ size = 14 }: { size?: number }) {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center' },
-  username: { fontSize: 14, fontWeight: '700' },
+  row: { flexDirection: 'row', alignItems: 'center', minWidth: 0 },
+  username: { fontSize: 14, fontWeight: '700', flexShrink: 1, minWidth: 0 },
   tickButton: { alignItems: 'center', justifyContent: 'center' },
   tick: {
     shadowOffset: { width: 0, height: 1 },

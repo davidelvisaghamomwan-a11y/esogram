@@ -184,7 +184,7 @@ const styles = StyleSheet.create({
   },
   identityText: { flex: 1 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  name: { fontSize: 17, fontWeight: '700', flexShrink: 1 },
+  name: { fontSize: 17, fontWeight: '700', flexShrink: 1, minWidth: 0 },
   subtitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 },
   onlineDot: { width: 8, height: 8, borderRadius: 4 },
   subtitle: { fontSize: 12, flexShrink: 1 },

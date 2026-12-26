@@ -78,8 +78,8 @@ export async function deletePostOptimistically(
   }
 }
 
-export function deleteModeratedPostOptimistically(postId: string, reason: string): Promise<boolean> {
-  return deletePostOptimistically(postId, (id) => deletePost(id, reason));
+export function deleteModeratedPostOptimistically(postId: string, reason: string, note?: string): Promise<boolean> {
+  return deletePostOptimistically(postId, (id) => deletePost(id, reason, note));
 }
 
 /**

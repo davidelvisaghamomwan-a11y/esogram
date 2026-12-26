@@ -651,7 +651,7 @@ const styles = StyleSheet.create({
   avatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#EFEFEF' },
   rowBody: { flex: 1, minWidth: 0 },
   nameLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  rowTitle: { fontSize: 14, fontWeight: '700' },
+  rowTitle: { fontSize: 14, fontWeight: '700', flexShrink: 1, minWidth: 0 },
   rowText: { fontSize: 12, marginTop: 2 },
   you: { fontSize: 12, fontWeight: '600' },
   roundIcon: {

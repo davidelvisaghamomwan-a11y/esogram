@@ -482,10 +482,19 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   useEffect(() => {
     if (status === 'idle') void load();
-    if (showAds) fetchDeliveredAds('REELS').then((result)=>setSponsoredAds(result.ads??[])).catch(()=>{});
     // Load the url -> file map once, so cached reels start from disk.
     void hydrateVideoCache().then(() => setCacheVersion((value) => value + 1));
   }, [status, load, profileMode, showAds]);
+
+  // Refresh ad content on every visit so admin edits appear without restarting.
+  useEffect(() => {
+    if (!focused || !showAds) return;
+    let active = true;
+    void fetchDeliveredAds('REELS')
+      .then((result) => { if (active) setSponsoredAds(result.ads ?? []); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [focused, showAds]);
 
   // Closing the Reel returns to the feed with the mute choice made here, so
   // the feed video keeps playing muted or unmuted as the viewer left it.
@@ -1138,9 +1147,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
           kind="reel"
           username={moderationReel.username}
           onClose={() => setModerationReel(null)}
-          onDelete={async (reason) => {
+          onDelete={async (reason, note) => {
             mergeReels([moderationReel]);
-            const deleted = await removeReel(moderationReel.id, reason);
+            const deleted = await removeReel(moderationReel.id, reason, note);
             if (!deleted) showDeleteError('reel');
             return deleted;
           }}

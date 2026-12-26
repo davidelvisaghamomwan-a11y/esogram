@@ -6,6 +6,7 @@
  */
 export const AUTH_CALLBACK_PATH = '/auth/callback';
 export const RESET_PASSWORD_PATH = '/reset-password';
+export const EMAIL_VERIFIED_PATH = '/email-verified';
 
 export type AuthCallbackParams = Record<string, string>;
 
@@ -74,12 +75,35 @@ export function callbackErrorMessage(params: AuthCallbackParams | null | undefin
   return 'Google sign-in failed. Please try again.';
 }
 
+/** Finds mode/oobCode even when Firebase wraps the action link in a redirect URL. */
+function findActionParams(raw: string): { mode: string; oobCode: string } {
+  const queue: AuthCallbackParams[] = [parseAuthCallbackParams(raw)];
+  const seen = new Set<string>();
+  let mode = '';
+  let oobCode = '';
+  while (queue.length && seen.size < 8) {
+    const current = queue.shift()!;
+    const key = Object.entries(current).sort().map(([k, v]) => `${k}=${v}`).join('&');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!mode && current.mode) mode = current.mode.trim();
+    if (!oobCode) oobCode = String(current.oobCode ?? current.code ?? '').trim();
+    if (mode && oobCode) break;
+    for (const nestedKey of ['link', 'deep_link_id', 'continueUrl']) {
+      const nested = current[nestedKey];
+      if (nested) queue.push(parseAuthCallbackParams(nested));
+    }
+  }
+  return { mode, oobCode };
+}
+
 /**
  * Normalizes native intent URLs before Expo Router routes them.
  *
  * - `esogram://`, `esogram:///` -> `/` (normal session/login flow)
  * - root callback returns with OAuth params -> `/auth/callback?...`
  * - `esogram://auth/callback` and Firebase's `__/auth/handler` -> callback route
+ * - Firebase `__/auth/action` -> reset-password or email-verified route
  * - other app URLs keep their path so normal deep links still work
  */
 export function rewriteAuthDeepLink(rawPath: string): string {
@@ -121,9 +145,12 @@ export function rewriteAuthDeepLink(rawPath: string): string {
     return `${AUTH_CALLBACK_PATH}${tail}`;
   }
   if (lower === '__/auth/action' || lower === 'auth/action') {
-    const actionParams = parseAuthCallbackParams(raw);
-    if (actionParams.mode === 'resetPassword' || (!actionParams.mode && actionParams.oobCode)) {
+    const action = findActionParams(raw);
+    if (action.mode === 'resetPassword' || (!action.mode && action.oobCode)) {
       return `${RESET_PASSWORD_PATH}${tail}`;
+    }
+    if (action.mode === 'verifyEmail') {
+      return `${EMAIL_VERIFIED_PATH}${tail}`;
     }
     return '/';
   }

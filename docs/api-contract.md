@@ -2118,11 +2118,6 @@ Reels clients may request the first 640 KiB of `low_url` with a single byte rang
 - `lib/profilePrefetch.ts`: fetches the next page once (`prefetchNextProfilePage`), prefetches only thumbnails with `expo-image` `Image.prefetch`, and serves a prefetched page to the scroll without a network wait.
 - `app/profile/[username]/index.tsx` seeds the header from the cache/AI directory and refreshes in the background; `components/profile/ProfileScreen.tsx` paints cached tiles at once, fetches 12 at a time, prefetches the next page and refreshes quietly on focus after 15 s; `components/ProfileGrid.tsx` uses `expo-image` with `cachePolicy="memory-disk"` and loads full photos/videos only in the viewer on tap. The same path serves normal accounts and AI characters; no layout was changed.
 
-## Diagnostics (crash + freeze log)
-
-- `POST /api/diagnostics` — anonymous upload from the phone. Body: `report_id` (optional, `DG-…`), `kind` (`freeze` | `crash` | `manual`), `created_at`, `duration_ms`, `message`, `stack`, `screen`, `app_version`, `android_version`, `device_model`, `device_name`, `platform`, `memory_level`, `breadcrumbs` (last 50), `threads`. Max body 300 KB. Returns `{ ok, report_id, reportId }`. Stored in D1 `app_diagnostics`.
-- `GET /api/diagnostics` — staff (administrator / moderator) list, newest 30.
-- `GET /api/diagnostics/:id` — staff (administrator / moderator) full report with stack, threads and breadcrumbs.
 
 ## Cold-start ranking and onboarding
 

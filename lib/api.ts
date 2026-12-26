@@ -394,6 +394,25 @@ export async function signInWithGoogleIdToken(
   }
 }
 
+/** Exchanges Google ID/access tokens from a callback deep link for a Firebase session. */
+export async function signInWithGoogleTokens(
+  tokens: { idToken?: string; accessToken?: string }
+): Promise<{ profile: UserProfile | null; displayName: string }> {
+  const instance = authInstance();
+  const idToken = tokens.idToken?.trim() || null;
+  const accessToken = tokens.accessToken?.trim() || null;
+  if (!idToken && !accessToken) {
+    throw new ApiError('Google did not return a sign-in token.', 401, 'google_token_missing');
+  }
+  try {
+    const credential = GoogleAuthProvider.credential(idToken, accessToken);
+    const result = await signInWithCredential(instance, credential);
+    return await resolveOAuthProfile(result.user);
+  } catch (err) {
+    throw firebaseError(err);
+  }
+}
+
 /** Starts a full-page Google redirect, which works reliably in mobile browsers. */
 export async function beginGoogleRedirectSignIn(): Promise<void> {
   const instance = authInstance();
@@ -1690,10 +1709,10 @@ export async function fetchComments(postId: string): Promise<FeedComment[]> {
  * Permanently deletes a post and its media. The Worker can retain a hidden
  * row for retry if storage cleanup fails; a successful response confirms removal.
  */
-export async function deletePost(postId: string, reason?: string): Promise<void> {
+export async function deletePost(postId: string, reason?: string, note?: string): Promise<void> {
   if (!isApiConfigured) return;
   const result = await apiRequest<{ deleted: boolean; permanent: boolean; media_deleted: boolean; id: string }>(
-    `/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE', ...(reason ? { body: JSON.stringify({ reason }) } : {}) }
+    `/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE', ...(reason ? { body: JSON.stringify({ reason, ...(note ? { note } : {}) }) } : {}) }
   );
   if (result?.deleted !== true || result.permanent !== true || result.media_deleted !== true || result.id !== postId) {
     throw new ApiError('The server did not confirm permanent deletion.', 502, 'delete_unconfirmed');
@@ -2131,7 +2150,7 @@ export async function translateText(input: { text: string; targetLanguage: strin
 
 export type DeliveredAd = { id:string; title:string; description:string|null; media_url:string; media_type:'IMAGE'|'VIDEO'; cta_type:string; cta_url:string; placement:string; sponsored:true; advertiser_label:string; advertiser_username?:string|null; advertiser_avatar_url?:string|null; advertiser_logo_url?:string|null };
 export async function fetchDeliveredAds(placement:'FEED'|'REELS'|'STORY'|'EXPLORE'='FEED') {
-  return apiRequest<{ads:DeliveredAd[]}>(`/api/ads/delivery?placement=${placement}`);
+  return apiRequest<{ads:DeliveredAd[]}>(`/api/ads/delivery?placement=${placement}`, { cache: 'no-store' });
 }
 export async function recordAdEvent(adId:string,event:'impression'|'click'|'hide'|'report',placement:string) {
   const idempotencyKey=`${adId}:${event}:${Date.now()}:${Math.random().toString(36).slice(2)}`;

@@ -13,6 +13,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVoiceAudioSource } from '@/lib/useVoiceAudioSource';
+import { useBackgroundAudio } from '@/lib/useBackgroundAudio';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -39,6 +40,7 @@ function VoicePlayer({ threadId, messageId }: { threadId: string; messageId: str
   );
   const player = useAudioPlayer(useVoiceAudioSource(message?.media));
   const status = useAudioPlayerStatus(player);
+  useBackgroundAudio(player, status.playing, { title: 'Voice message', artist: message?.senderId });
   const speed = useVoiceStore((state) => state.speeds[messageId] ?? 1);
   const transcription = useVoiceStore((state) => state.transcriptions[messageId]);
   const transcribing = useVoiceStore((state) => state.transcribing[messageId]);

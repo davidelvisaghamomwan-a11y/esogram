@@ -121,7 +121,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     maxWidth: '100%',
   },
-  username: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
+  username: { fontSize: 14, fontWeight: '700', flexShrink: 1, minWidth: 0 },
   name: { fontSize: 13, marginTop: 2, maxWidth: '100%' },
   reason: { fontSize: 12, lineHeight: 15, marginTop: 8, textAlign: 'center' },
   feedReason: { fontSize: 13, lineHeight: 17, marginTop: 6, textAlign: 'center' },

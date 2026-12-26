@@ -38,7 +38,6 @@ for (const host of ['esogram.com', 'esogram.app']) {
   assert.equal(deep.parseDeepLink(`https://${host}/help/guidelines`)?.path, '/help/guidelines', 'Community Guidelines keeps its route');
   assert.equal(deep.parseDeepLink(`https://${host}/help`)?.path, '/help', 'Help Center keeps its route');
   assert.equal(deep.parseDeepLink(`https://${host}/help/article/reset-password`)?.path, '/help/article/reset-password', 'Help article keeps its route');
-  assert.equal(deep.parseDeepLink(`https://${host}/help/diagnostics`)?.path, '/help/diagnostics', 'Help diagnostics keeps its route');
   assert.equal(deep.parseDeepLink(`https://${host}/help/report-problem`)?.path, '/help/report-problem', 'Report a Problem keeps its route');
 }
 assert.equal(deep.parseDeepLink('esogram://help/terms')?.path, '/help/terms', 'native Help terms link keeps its route');

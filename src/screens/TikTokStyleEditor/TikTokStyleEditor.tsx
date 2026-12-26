@@ -20,7 +20,6 @@ import * as Clipboard from 'expo-clipboard';
 import { generatePostLink, generateReelLink } from '@/utils/deepLink';
 import { draftAudience, restorePostDetails, type PostDetails, type PostDraftState } from './postDraftState';
 import { ActivityIndicator, Alert, Animated, AppState, Easing, Image as NativeImage, InteractionManager, Keyboard, FlatList, LayoutAnimation, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, UIManager, View, useWindowDimensions, type GestureResponderEvent, type ImageStyle } from 'react-native';
-import { track } from '@/lib/diagnostics';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { STORY_TEXT_LIMIT, captionIssue, characterCount, limitTextEdit, mentionsIn } from '@/lib/textLimits';
 import { lightHaptic } from '@/lib/haptics';
@@ -1589,7 +1588,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     filterTabLockTimer.current = setTimeout(() => { filterTabLockTimer.current = null; releaseFilterTabLock(); }, 900);
     const x = Math.min(filterRowMax(), filterTabScrollTarget(tab, filterAnchor.current, railSections()));
     filterRowRef.current?.scrollTo({ x, animated: true });
-    track('filter_tab_tapped', { tab: tab });
   };
   // Scroll listener: the active tab follows the first category at the divider
   // line. A small dead band stops the tab flicking at a boundary.
@@ -1603,7 +1601,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (next !== filterTabRef.current) {
       filterTabRef.current = next;
       setFilterTab(next);
-      track('filter_category_auto', { tab: next });
     }
   };
   // Keep the active tab fully visible and slide the underline to it.
@@ -3651,7 +3648,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   const silenceFailedMusic = useCallback((phase: 'load' | 'play' | 'decode' | 'timeout', token: number) => {
     if (musicSoundToken.current !== token) return;
-    track('editor_music_preview_failed', { phase });
     void stopMusicSound();
     setPickerPlaying(false);
     setPreviewStatus('error');
@@ -3803,7 +3799,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, [previewMusicVolume]);
 
   useEffect(() => {
-    track('editor_opened');
     // Only the editor owns sound while it is open; stop any floating music preview.
     useAudioPreviewStore.getState().stop();
     const player = videoRef.current;
@@ -3972,7 +3967,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         trackDuration: primaryTrack.durationSec,
       });
       rememberAutoMusic(userId, primaryTrack);
-      track('editor_auto_music', { trackId: primaryTrack.id, reasonTag, confidence });
     }).catch(() => {});
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3997,7 +3991,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       preference.userDismissedAutoAudio = true;
       preference.autoTrackId = undefined;
       reportAutoMusicDismissal(auth?.currentUser?.uid ?? 'anonymous', music);
-      track('auto_music_dismissed', { trackId: music.id });
     }
     committedMusicRef.current = null;
     void stopMusicSound();
@@ -4190,7 +4183,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         })
         .catch(() => {
           if (!active || !appActiveRef.current || controller.signal.aborted) return;
-          track('editor_music_catalog_failed', { tab: soundTab, search: searchOpen });
           if (!searchOpen) setSoundRows(useMusicStore.getState().tracks);
         })
         .finally(() => {
@@ -4346,7 +4338,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       if (!inFlightResumeRef.current) {
         inFlightResumeRef.current = InteractionManager.runAfterInteractions(() => {
           inFlightResumeRef.current = null;
-          if (mountedRef.current && appActiveRef.current) track('editor_foreground');
         });
       }
       return;
@@ -4725,7 +4716,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (videoOverlays.length && (storySelected || useEditorStore.getState().clips.some((item) => item.type !== 'video'))) {
       setError('Video overlays can only be saved with a video timeline.'); return false;
     }
-    track('save_tapped', { action: 'download', watermark: Boolean(options.watermark), send: Boolean(options.threadId) });
     setError(null);
     setNotice(null);
     const controller = new AbortController();
@@ -5093,7 +5083,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, [clearCheckpoint, editorDraft, music, musicMuted, musicVolume, onPosted, picked, previewSoundCues.length, renderMixedSlide, videoVolume, voiceover, videoOverlays]);
 
   const exportWithWatermark = (options: { animated: true; source: 'share_sheet' }) => {
-    track('editor_watermark_export', options);
     return downloadEdited({ watermark: options.animated });
   };
   const downloadCleanShare = async () => {

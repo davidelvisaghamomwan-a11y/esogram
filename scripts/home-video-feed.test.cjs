@@ -114,7 +114,8 @@ assert.match(hook, /const playing = focused\.current && appActive\.current \? ne
 
 const feedReelOpen = read('lib/feedReelOpen.ts');
 assert.match(feedReelOpen, /preserveHomeFeedOnReturn\(\);/, 'opening a feed video keeps Home posts and scroll offset');
-assert.match(feedReelOpen, /useReelsStore\.getState\(\)\.setMuted\(useFeedVideoStore\.getState\(\)\.isMutedGlobal\);/, 'the Reel opens with the feed mute choice');
+assert.ok(!feedReelOpen.includes('useReelsStore.getState().setMuted'), 'opening a Reel does not force the feed mute choice onto it');
+assert.ok(!read('store/reelsStore.ts').includes('muted: typeof saved.muted'), 'Reels start a new launch with sound on');
 
 const reelFeed = read('components/reels/ReelFeed.tsx');
 assert.match(reelFeed, /useFeedVideoStore\.getState\(\)\.setMuted\(useReelsStore\.getState\(\)\.muted\);/, 'Back from the Reel keeps the mute choice for the feed video');

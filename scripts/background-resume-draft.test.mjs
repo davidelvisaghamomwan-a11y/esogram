@@ -40,11 +40,12 @@ test('shared editor releases players and saves metadata on background', () => {
 
 test('feed, reel and story players unload media in background and reload lazily', () => {
   assert.match(feedVideo, /const shouldLoad = \(shouldLoadAudio \|\| prepare\) && appActive;/);
+  assert.match(feedVideo, /const shouldLoadAudio = active;/);
+  assert.ok(!feedVideo.includes('hasBeenVisible'), 'off-screen cards release their players instead of keeping them loaded');
   assert.match(feedVideo, /setAppActive\(false\);/);
-  assert.match(feedVideo, /setHasBeenVisible\(false\);/);
   assert.match(feedVideo, /audioPlayer\.replace\(null\)/);
-  assert.match(reelVideo, /if \(!allowed \|\| !prepare \|\| !appActive\) return null;/);
   assert.match(reelVideo, /setAppActive\(false\);/);
+  assert.match(reelVideo, /if \(next !== 'active'\) \{[\s\S]*?player\.pause\(\); if \(musicUrl\) audioPlayer\.pause\(\);/);
   assert.match(storyMedia, /const playerSource = appActive \? source : null;/);
 });
 

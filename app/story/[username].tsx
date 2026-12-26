@@ -785,10 +785,12 @@ export default function StoryViewerScreen() {
             accessibilityLabel={`Open ${owner}'s profile`}
           >
             <Avatar source={story.avatarUrl ?? user?.avatar} name={owner} size={36} />
-            <Text style={[styles.username, brandFontReady ? { fontFamily: BRAND_FONT } : null]}>
-              @{owner}
-            </Text>
-            <VerifiedInline username={owner} isVerified={Boolean(user?.isVerified || story.isVerified)} size={13} />
+            <View style={styles.ownerLine}>
+              <Text style={[styles.username, brandFontReady ? { fontFamily: BRAND_FONT } : null]} numberOfLines={1}>
+                @{owner}
+              </Text>
+              <VerifiedInline username={owner} isVerified={Boolean(user?.isVerified || story.isVerified)} size={13} />
+            </View>
             <Text style={styles.time}>{storyTimeAgo(story.createdAt)}</Text>
           </Pressable>
           <View style={styles.headerRight}>
@@ -1118,8 +1120,8 @@ export default function StoryViewerScreen() {
           kind="story"
           username={owner}
           onClose={() => setModerationOpen(false)}
-          onDelete={async (reason) => {
-            const deleted = await deleteStory(story.id, reason);
+          onDelete={async (reason, note) => {
+            const deleted = await deleteStory(story.id, reason, note);
             if (!deleted) { showDeleteError('story'); return false; }
             close();
             return true;
@@ -1234,10 +1236,13 @@ const styles = StyleSheet.create({
     gap: 8,
     flexShrink: 1,
   },
+  ownerLine: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 },
   username: {
     color: STORY.text,
     fontSize: 14,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   time: {
     color: 'rgba(255,255,255,0.8)',

@@ -53,6 +53,7 @@ import { restoreAndroidHome } from '@/lib/androidHomeLaunch';
 import { auth, authPersistenceReady, restoreSavedLoginPersistence } from '@/lib/firebase';
 import { dobProblem, isoFromParts, partsFromISO, type DobParts } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
+import { callbackErrorMessage } from '@/utils/authCallback';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -69,6 +70,9 @@ export default function App() {
     reactivate?: string;
     cancelDeletion?: string;
     add?: string;
+    authError?: string;
+    error?: string;
+    error_description?: string;
   }>();
   const reactivateMode = params.reactivate === '1';
   const cancelDeletionMode = params.cancelDeletion === '1';
@@ -112,6 +116,19 @@ export default function App() {
     if (typeof params.username !== 'string' || !params.username) return;
     setIdentifier(params.username.replace(/^@/, ''));
   }, [params.username]);
+
+  // A failed/cancelled Google callback returns here with a visible message.
+  useEffect(() => {
+    if (typeof params.authError === 'string' && params.authError) {
+      setError(params.authError);
+      return;
+    }
+    const providerMessage = callbackErrorMessage({
+      error: typeof params.error === 'string' ? params.error : '',
+      error_description: typeof params.error_description === 'string' ? params.error_description : '',
+    });
+    if (providerMessage) setError(providerMessage);
+  }, [params.authError, params.error, params.error_description]);
 
   // A deep link with only ?reactivate=1 still knows the account from the store.
   useEffect(() => {
@@ -246,7 +263,10 @@ export default function App() {
         // Android and iOS use the native Google sheet. Its token carries the
         // Web client in the audience, which is what Firebase accepts.
         const outcome = await signInWithGoogleNative();
-        if (outcome.status === 'cancelled') return;
+        if (outcome.status === 'cancelled') {
+          setError('Google sign-in was cancelled.');
+          return;
+        }
         if (outcome.status === 'failed') {
           setError(outcome.message);
           return;
@@ -266,7 +286,10 @@ export default function App() {
         });
       }
     } catch (err) {
-      if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
+      if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) {
+        setError('Google sign-in was cancelled.');
+        return;
+      }
       if (openDisabledPage(err, identifier.trim() || 'this account')) return;
       setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
     } finally {

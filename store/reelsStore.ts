@@ -52,7 +52,7 @@ export type ReelsState = {
   savedIds: string[];
   comments: Record<string, ReelComment[]>;
   commentLikes: Record<string, boolean>;
-  /** Global mute, remembered between launches. */
+  /** Session mute. Reels start with sound on after each launch. */
   muted: boolean;
   hiddenIds: string[];
   pendingDeleteIds: string[];
@@ -85,7 +85,7 @@ export type ReelsState = {
   toggleMuted: () => void;
   markViewed: (reelId: string) => void;
   hideReel: (reelId: string) => void;
-  removeReel: (reelId: string, reason?: string) => Promise<boolean>;
+  removeReel: (reelId: string, reason?: string, note?: string) => Promise<boolean>;
   showToast: (text: string, savedReelId?: string) => void;
   clearToast: () => void;
 };
@@ -451,7 +451,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
       };
     }),
 
-  removeReel: async (reelId, reason) => {
+  removeReel: async (reelId, reason, note) => {
     const state = get();
     const index = state.reels.findIndex((reel) => reel.id === reelId);
     const reel = state.reels[index];
@@ -466,7 +466,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
     }));
     let deleted = false;
     try {
-      const result = await deleteReelRemote(reelId, reason);
+      const result = await deleteReelRemote(reelId, reason, note);
       deleted = result === 'stored' || (result === 'unsupported' && localOnly);
     } catch {
       deleted = false;
@@ -512,14 +512,14 @@ async function hydrateReels() {
       const saved = JSON.parse(raw) as {
         savedIds?: string[];
         likedIds?: Record<string, boolean>;
-        muted?: boolean;
         viewedIds?: string[];
         hiddenIds?: string[];
       };
       useReelsStore.setState((state) => ({
         savedIds: Array.isArray(saved.savedIds) ? saved.savedIds : state.savedIds,
         likedIds: { ...state.likedIds, ...(saved.likedIds ?? {}) },
-        muted: typeof saved.muted === 'boolean' ? saved.muted : state.muted,
+        // Mute is per session: every new launch starts Reels with sound on.
+        muted: false,
         viewedIds: Array.isArray(saved.viewedIds) ? saved.viewedIds : state.viewedIds,
         hiddenIds: Array.isArray(saved.hiddenIds) ? saved.hiddenIds : state.hiddenIds,
       }));
@@ -540,7 +540,6 @@ if (canPersist) {
       JSON.stringify({
         savedIds: state.savedIds,
         likedIds: state.likedIds,
-        muted: state.muted,
         viewedIds: state.viewedIds,
         hiddenIds: state.hiddenIds,
       })

@@ -138,7 +138,7 @@ export function PostHeader({ post, onOpenProfile, onOpenUser, onOpenLocation, on
           <View style={styles.nameRow}>
             <Text style={[styles.username, overlay ? styles.usernameOverlay : null, { color: primaryColor },
               Platform.OS === 'web' ? ({ overflowWrap: 'anywhere' } as TextStyle) : null]}
-              numberOfLines={2} ellipsizeMode="tail">
+              numberOfLines={1} ellipsizeMode="tail">
               {names.map((name, index) => <Text key={name.toLowerCase()}>
                 {index ? <Text style={styles.connector}>{` ${connector} `}</Text> : null}
                 <Text accessibilityRole="link" onPress={() => openUser(name)} style={styles.usernameName}>{name}</Text>
@@ -281,10 +281,11 @@ const styles = StyleSheet.create({
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     flexWrap: 'nowrap',
+    minWidth: 0,
   },
-  username: { flex: 1, minWidth: 0, flexShrink: 1, fontSize: 13.5, lineHeight: 18, letterSpacing: -0.2, fontFamily: fonts2026.feedRegular, fontWeight: '400' },
+  username: { flexShrink: 1, minWidth: 0, fontSize: 13.5, lineHeight: 18, letterSpacing: -0.2, fontFamily: fonts2026.feedRegular, fontWeight: '400' },
   usernameName: { fontFamily: fonts2026.feedSemiBold, fontWeight: '600' },
   connector: { fontFamily: fonts2026.feedRegular, fontWeight: '400' },
   usernameOverlay: {

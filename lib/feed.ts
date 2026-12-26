@@ -172,9 +172,11 @@ export type FeedStory = {
   /** Full-bleed story photo; falls back to the author avatar when absent. */
   image?: MediaSource;
   context?: StoryContext;
-  /** Stories expire; the Worker only returns unexpired rows. */
+  /** Latest story time: also used with expiresAt to keep the ring live. */
   createdAt: string;
   expiresAt: string;
+  /** Oldest unseen story time, used only to order this ring in the tray. */
+  orderAt?: string;
   seen: boolean;
   isMine: boolean;
   /** A Close Friends story keeps a green ring for the people on the list. */

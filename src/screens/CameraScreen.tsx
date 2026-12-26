@@ -36,7 +36,6 @@ import {
   type ViewStyle,
   type GestureResponderEvent,
 } from 'react-native';
-import { track } from '@/lib/diagnostics';
 import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { lightHaptic } from '@/lib/haptics';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
@@ -213,7 +212,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   useEffect(() => {
     mountedRef.current = true;
     const camera = cameraRef.current;
-    track('camera_opened');
     return () => {
       mountedRef.current = false;
       if (holdTimer.current) clearTimeout(holdTimer.current);
@@ -280,7 +278,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       if (recordingRef.current) {
         try { cameraRef.current?.stopRecording(); } catch { /* Camera already closing. */ }
       }
-      track('camera_background');
     });
     return () => {
       subscription.remove();

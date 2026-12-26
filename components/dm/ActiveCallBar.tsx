@@ -3,8 +3,8 @@
  *
  * When a call is connected and the user goes back to a chat or the inbox, this
  * bar keeps the call one tap away. It reads the same store as the call stage.
- * The real app would use CallKit / a foreground service for the OS-level
- * background card; Expo Go cannot keep a socket call alive in the background.
+ * The root BackgroundCallKeeper owns the OS foreground service / call audio
+ * session while the call is active; Expo Go has no native keep-alive.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';

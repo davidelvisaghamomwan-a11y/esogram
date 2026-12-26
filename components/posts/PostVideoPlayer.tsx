@@ -27,10 +27,10 @@ import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   AppState,
   Easing,
-  Image,
   Platform,
   Pressable as RNPressable,
   StyleSheet,
@@ -115,15 +115,12 @@ export function PostVideoPlayer({
   const rejectedCache = useRef<string | null>(null);
   const localUri = cacheable && cacheHit && cacheHit.url === networkUri ? cacheHit.local : null;
   const playbackSource = localUri ? { uri: localUri } : networkSource;
-  // Don't let off-screen cards compete with the video the user is opening.
-  // Keep a card's player once it has appeared so scrolling back can resume it.
-  const [hasBeenVisible, setHasBeenVisible] = useState(active);
+  // Keep a native player only for the visible card and the one prepared next.
+  // Off-screen cards release their source, so fast scrolling never stacks
+  // decoders or leaves several players competing for the main thread.
   const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
-  const shouldLoadAudio = active || hasBeenVisible;
+  const shouldLoadAudio = active;
   const shouldLoad = (shouldLoadAudio || prepare) && appActive;
-  useEffect(() => {
-    if (active) setHasBeenVisible(true);
-  }, [active]);
 
   const player = useVideoPlayer(shouldLoad ? playbackSource : null, (instance) => {
     instance.loop = true;
@@ -149,6 +146,7 @@ export function PostVideoPlayer({
   const [startedByUser, setStartedByUser] = useState(false);
   const [showTags, setShowTags] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
   const lastTap = useRef(0);
   // A single tap waits for the double-tap window before it opens the Reel.
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -226,20 +224,32 @@ export function PostVideoPlayer({
 
   useEffect(() => {
     setFailed(false);
+    setLoadTimedOut(false);
     fade.setValue(0);
   }, [fade, player]);
+
+  // A stalled request on a weak network must not look like a frozen frame at
+  // 0:00 forever: show Retry after 15 seconds without playback.
+  useEffect(() => {
+    if (!active || failed || loadTimedOut || (!autoplay && !startedByUser)) return;
+    if (isPlaying || status === 'readyToPlay') return;
+    const timer = setTimeout(() => {
+      if (active && !player.playing && player.status !== 'readyToPlay') setLoadTimedOut(true);
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [active, autoplay, failed, isPlaying, loadTimedOut, player, startedByUser, status]);
 
   // The optional soundtrack (a licensed track) starts with the video.
   // No pause in cleanup: expo-video releases its player on unmount, and a call
   // on that released object crashes Android when a feed card scrolls away.
   useEffect(() => {
     setAudioReady(false);
-    if (!appActive) {
+    if (!shouldLoadAudio) {
       audioSelection.current = null;
-      try { audioPlayer.replace(null); } catch { /* Player already released. */ }
+      try { audioPlayer.pause(); audioPlayer.replace(null); } catch { /* Player already released. */ }
       return;
     }
-    if (!shouldLoadAudio || !audio?.id || audio.id.startsWith('audio-original-') || audio.musicMuted || audio.musicVolume === 0) return;
+    if (!audio?.id || audio.id.startsWith('audio-original-') || audio.musicMuted || audio.musicVolume === 0) return;
     const url = getTrackStreamUrl(audio.id);
     if (!url) return;
     try {
@@ -286,19 +296,18 @@ export function PostVideoPlayer({
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'background' || state === 'inactive') {
         setAppActive(false);
-        setHasBeenVisible(false);
         try { player.pause(); audioPlayer.pause(); } catch { /* Player already released. */ }
         return;
       }
       if (state === 'active') setAppActive(true);
-      if (state !== 'active' || !active || failed || (!autoplay && !startedByUser)) return;
+      if (state !== 'active' || !active || failed || loadTimedOut || (!autoplay && !startedByUser)) return;
       try {
         if (!player.playing) player.play();
         if (audioReady && !audioPlayer.playing) audioPlayer.play();
       } catch { /* The player may still be preparing after resume. */ }
     });
     return () => subscription.remove();
-  }, [active, audioPlayer, audioReady, autoplay, failed, player, startedByUser]);
+  }, [active, audioPlayer, audioReady, autoplay, failed, loadTimedOut, player, startedByUser]);
 
   // Stop the outgoing media before the next card starts or Expo releases it.
   useLayoutEffect(() => {
@@ -311,7 +320,7 @@ export function PostVideoPlayer({
 
   useEffect(() => {
     try {
-      if (active && (autoplay || startedByUser) && !failed) {
+      if (active && (autoplay || startedByUser) && !failed && !loadTimedOut) {
         player.play();
         if (audioReady) audioPlayer.play();
       } else {
@@ -321,28 +330,28 @@ export function PostVideoPlayer({
     } catch {
       // The card may be unmounting; expo-video owns the release.
     }
-  }, [active, audioReady, audioPlayer, autoplay, failed, player, startedByUser]);
+  }, [active, audioReady, audioPlayer, autoplay, failed, loadTimedOut, player, startedByUser]);
 
   // The first play() can arrive before the file is ready, and the player drops
   // it. Once the first frame is ready the visible card starts itself, so the
   // video plays without a tap.
   useEffect(() => {
-    if (status !== 'readyToPlay' || !active || failed) return;
+    if (status !== 'readyToPlay' || !active || failed || loadTimedOut) return;
     if (!autoplay && !startedByUser) return;
     player.play();
     if (audioReady) audioPlayer.play();
-  }, [status, active, audioReady, audioPlayer, autoplay, failed, player, startedByUser]);
+  }, [status, active, audioReady, audioPlayer, autoplay, failed, loadTimedOut, player, startedByUser]);
 
   // Browsers block an autoplay that carries sound. If the play call did not
   // start, the feed falls back to the muted default instead of staying still.
   useEffect(() => {
     if (Platform.OS !== 'web' || isMutedGlobal) return;
-    if (!active || failed || (!autoplay && !startedByUser)) return;
+    if (!active || failed || loadTimedOut || (!autoplay && !startedByUser)) return;
     const timer = setTimeout(() => {
       if (!player.playing) setMuted(true);
     }, 700);
     return () => clearTimeout(timer);
-  }, [active, autoplay, failed, isMutedGlobal, player, setMuted, startedByUser]);
+  }, [active, autoplay, failed, isMutedGlobal, loadTimedOut, player, setMuted, startedByUser]);
 
   // Fade the video in when the first frame is ready.
   useEffect(() => {
@@ -446,6 +455,7 @@ export function PostVideoPlayer({
     // A broken saved copy or a quality override can mask a working original.
     const original = typeof source === 'string' ? { uri: source } : source;
     setFailed(false);
+    setLoadTimedOut(false);
     setStartedByUser(true);
     try {
       let next = original;
@@ -491,7 +501,7 @@ export function PostVideoPlayer({
         style={[StyleSheet.absoluteFill, { width, height }]}
       />
 
-      {failed ? (
+      {failed || loadTimedOut ? (
         <View style={styles.centered}>
           <Text style={styles.errorText}>This video could not play.</Text>
           <Pressable onPress={retry} style={styles.retry} accessibilityRole="button">
@@ -500,7 +510,13 @@ export function PostVideoPlayer({
         </View>
       ) : null}
 
-      {!failed && !isPlaying && status !== 'loading' ? (
+      {!failed && !loadTimedOut && active && (autoplay || startedByUser) && !isPlaying && status !== 'error' ? (
+        <View style={styles.centered} pointerEvents="none">
+          <ActivityIndicator size="large" color="#FFFFFF" />
+        </View>
+      ) : null}
+
+      {!failed && !loadTimedOut && !isPlaying && status !== 'loading' && !(active && (autoplay || startedByUser)) ? (
         <View style={styles.centered} pointerEvents="none">
           <Animated.View style={[styles.playCircle, { opacity: feedback.interpolate({ inputRange: [0, 1], outputRange: [1, 0.4] }) }]}>
             <Icon name="play" size={26} color="#FFFFFF" />

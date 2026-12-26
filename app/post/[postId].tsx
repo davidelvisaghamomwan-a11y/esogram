@@ -489,8 +489,8 @@ export default function PostDetailScreen() {
         visible={moderationOpen}
         username={post.username}
         onClose={() => setModerationOpen(false)}
-        onDelete={async (reason) => {
-          const deleted = await deleteModeratedPostOptimistically(post.id, reason);
+        onDelete={async (reason, note) => {
+          const deleted = await deleteModeratedPostOptimistically(post.id, reason, note);
           if (deleted) goBack('/home');
           else showDeleteError('post');
           return deleted;
@@ -580,8 +580,8 @@ const styles = StyleSheet.create({
   headerButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   authorRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 8 },
   avatar: { width: 34, height: 34, borderRadius: 17 },
-  authorNameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  authorName: { fontSize: 14, fontWeight: '700' },
+  authorNameRow: { flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 },
+  authorName: { fontSize: 14, fontWeight: '700', flexShrink: 1, minWidth: 0 },
   location: { fontSize: 11, marginTop: 1 },
   media: { width: '100%', height: '100%', backgroundColor: '#EFEFEF' },
 
