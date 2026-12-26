@@ -549,7 +549,17 @@ Content appeals use the production AI media moderation routes below. Device reco
 | PATCH | `/api/me` | `{ display_name, bio, website, is_private, email }` |
 | POST | `/api/me/avatar` | multipart → R2 `avatar_key` |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7b241fddc5dd8b0c992a1d8e441dcfe71fcaeddfc04c2aa4d73a9e1597209799 -->
+
+### Photo carousel beat timing
+
+Photo posts may include `editor_data.photo_beat_ms` in the existing post payload and response. It contains one transition offset in milliseconds for every change of slide, measured from the saved audio start. Clients advance eligible all-photo carousels from the audio clock and allow manual swiping.
+
 ## Auth (built) — Firebase Authentication
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Firebase owns accounts, passwords and password reset. Cloudflare owns all data. The Worker
 verifies the Firebase ID token and maps its `uid` to a D1 `users` row; no password reaches
