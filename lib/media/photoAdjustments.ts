@@ -26,8 +26,8 @@ export function photoAdjustmentStyle(
     brightness: clamp(base.brightness * retouchLook.brightness * factors.brightness * (1 + fade * 0.12), 0.2, 2.2),
     contrast: clamp(base.contrast * retouchLook.contrast * factors.contrast * (1 + detail.sharpen * 0.18) * (1 - fade * 0.25), 0.2, 2.2),
     saturation: clamp(base.saturation * retouchLook.saturation * factors.saturation * (1 - fade * 0.15), 0, 2.2),
-    warmth: base.warmth,
-    fade: base.fade,
+    warmth: 0,
+    fade: 0,
   });
 }
 

@@ -424,12 +424,11 @@ type Layer = { color: string; opacity: number } | null;
 /** The cover: a frame of the video, or a picture from the gallery. */
 type CoverChoice = { kind: 'frame' | 'picture'; uri: string } | null;
 
-/**
- * Filters use tone grading only now, so there is no flat colour layer over the
- * media. The function stays for the capture and export call sites.
- */
-function filterLayer(_name: FilterName, _intensity: number): Layer {
-  return null;
+/** The colour laid over a picture or video for the chosen filter, or null for Normal. */
+function filterLayer(name: FilterName, intensity: number): Layer {
+  const preset = FILTER_PRESETS.find((item) => item.name === name);
+  if (!preset || preset.tint === 'transparent') return null;
+  return { color: preset.tint, opacity: preset.opacity * (intensity / 100) };
 }
 
 /** The tone curve style for a picture or video, so the filter is bold, not pale. */
@@ -450,6 +449,7 @@ const FILTER_PICKER_HIT_SLOP = { top: 8, bottom: 8, left: 6, right: 6 };
 const FILTER_PICKER_PRESETS = new Map(FILTER_PRESETS.map((preset) => [preset.name, {
   preset,
   look: filterLookStyle(preset.name, 100),
+  tint: preset.tint === 'transparent' ? undefined : withAlpha(preset.tint, preset.opacity),
 }]));
 
 const FilterPickerCard = memo(function FilterPickerCard({ name, cellKey, selected, uri, width, busy, rtl, label, onSelect, styles }: {
@@ -458,7 +458,7 @@ const FilterPickerCard = memo(function FilterPickerCard({ name, cellKey, selecte
 }) {
   const entry = FILTER_PICKER_PRESETS.get(name);
   if (!entry) return null;
-  const { preset, look } = entry;
+  const { preset, look, tint } = entry;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${preset.label}`}
       accessibilityState={{ selected }} hitSlop={FILTER_PICKER_HIT_SLOP}
@@ -471,6 +471,7 @@ const FilterPickerCard = memo(function FilterPickerCard({ name, cellKey, selecte
             <View style={[StyleSheet.absoluteFill, look]}>
               <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
             </View>
+            {tint ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tint }]} /> : null}
           </>
         ) : <Ionicons name="color-filter" size={26} color={SOLID_WHITE} />}
       </View>

@@ -12,7 +12,7 @@
  * preview is a gray placeholder box, so the same numbers change its colour
  * live; a real photo can use the same helpers with no change.
  */
-import { Platform, type ViewStyle } from 'react-native';
+import { Platform } from 'react-native';
 
 export type FilterPresetId = 'normal' | 'clarendon' | 'juno' | 'lark' | 'moon' | 'valencia';
 
@@ -138,23 +138,17 @@ export function computeLook(
 
 /** The React Native `filter` style for a look (web uses the CSS form). */
 export function lookFilterStyle(look: LookParams) {
-  const fade = clamp(look.fade, 0, 100) / 100;
-  const brightness = round(look.brightness * (1 + fade * 0.08));
-  const contrast = round(look.contrast * (1 - fade * 0.18));
-  const saturate = round(look.saturation * (1 - fade * 0.06));
-  const warmth = clamp(look.warmth, -100, 100) / 100;
-  const sepia = round(Math.max(0, warmth) * 0.34);
-  const hue = round(warmth >= 0 ? -warmth * 12 : -warmth * 14);
+  const brightness = round(look.brightness);
+  const contrast = round(look.contrast);
+  const saturate = round(look.saturation);
   if (Platform.OS === 'web') {
-    const parts = [`brightness(${brightness})`, `contrast(${contrast})`, `saturate(${saturate})`];
-    if (sepia > 0.005) parts.push(`sepia(${sepia})`);
-    if (Math.abs(hue) > 0.05) parts.push(`hue-rotate(${hue}deg)`);
-    return { filter: parts.join(' ') } as const;
+    return {
+      filter: `brightness(${brightness}) contrast(${contrast}) saturate(${saturate})`,
+    } as const;
   }
-  const filters: Record<string, number | string>[] = [{ brightness }, { contrast }, { saturate }];
-  if (sepia > 0.005) filters.push({ sepia });
-  if (Math.abs(hue) > 0.05) filters.push({ hueRotate: `${hue}deg` });
-  return { filter: filters as unknown as ViewStyle['filter'] } as const;
+  return {
+    filter: [{ brightness }, { contrast }, { saturate }],
+  } as const;
 }
 
 /** Tint layers for warmth and fade, drawn over the preview box. */

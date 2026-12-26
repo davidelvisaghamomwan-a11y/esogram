@@ -39,7 +39,7 @@ test('new effects resolve, search and render distinct overlays at preview and ex
       const html = renderToStaticMarkup(React.createElement(effects, { effect: item, frameWidth: width }));
       assert.notEqual(html, '');
       if (id !== 'confetti') assert.match(html, /data-gradient/);
-      else assert.equal((html.match(/data-color=/g) ?? []).length, 48);
+      else assert.equal((html.match(/data-color=/g) ?? []).length, 28);
     }
   }
   assert.equal(renderToStaticMarkup(React.createElement(effects, { effect: catalogue.findReelEffect('normal') })), '');
