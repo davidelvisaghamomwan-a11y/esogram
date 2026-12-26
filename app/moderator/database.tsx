@@ -13,7 +13,6 @@ type Overview = {
   storageBytes: number;
   pageCount: number;
   pageSizeBytes: number;
-  freePages: number;
   refreshedAt: string;
 };
 type TableData = { table: string; columns: string[]; rows: Array<Record<string, unknown>>; rowCount: number; limit: number };
@@ -85,7 +84,7 @@ export default function AdminDatabase() {
             <Stat label="Tables" value={String(overview.tableCount)} />
             <Stat label="Database size" value={formatBytes(overview.storageBytes)} />
             <Stat label="Pages" value={overview.pageCount.toLocaleString()} />
-            <Stat label="Free pages" value={overview.freePages.toLocaleString()} />
+            <Stat label="Page size" value={formatBytes(overview.pageSizeBytes)} />
           </View>
           <View style={[s.note, { backgroundColor: t.surface, borderColor: t.border }]}>
             <Text style={{ color: t.accent, fontWeight: '900' }}>LIVE PRODUCTION CONNECTION</Text>
