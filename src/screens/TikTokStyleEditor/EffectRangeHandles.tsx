@@ -66,7 +66,7 @@ export function EffectRangeHandles(props: Props) {
 }
 
 const styles = StyleSheet.create({
-  selection: { position: 'absolute', top: 2, bottom: 2, borderWidth: 2, borderColor: chrome.text, backgroundColor: chrome.filterBlue, opacity: 0.35 },
+  selection: { position: 'absolute', top: 2, bottom: 2, borderWidth: 2, borderColor: chrome.text, backgroundColor: chrome.effectRange, opacity: 0.42 },
   handle: { position: 'absolute', top: 0, bottom: 0, width: 48, marginLeft: -24, alignItems: 'center', justifyContent: 'center' },
   grip: { width: 7, height: 40, borderRadius: 3, backgroundColor: chrome.text },
 });

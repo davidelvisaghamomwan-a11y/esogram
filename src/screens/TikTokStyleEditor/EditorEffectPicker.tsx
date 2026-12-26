@@ -56,6 +56,8 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
   const onFourError = useCallback(() => setFourError(true), []);
   const [tab, setTab] = useState<'visual' | 'favorites'>('visual');
   const [playing, setPlaying] = useState(false);
+  const [holdingId, setHoldingId] = useState<string | null>(null);
+  const holdRef = useRef<{ id: string; start: number; startedAt: number; minEnd: number; maxEnd: number; speed: number; timer: ReturnType<typeof setInterval> } | null>(null);
   const [position, setPosition] = useState(() => Math.max(clip.start, Math.min(clip.end - 0.05, initialPosition)));
   const [previewThumbnail, setPreviewThumbnail] = useState<string | undefined>();
   const player = useRef<Video>(null);
@@ -97,8 +99,53 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
 
   useEffect(() => () => {
     if (captureTimer.current) clearTimeout(captureTimer.current);
+    if (holdRef.current) clearInterval(holdRef.current.timer);
+    holdRef.current = null;
     void player.current?.pauseAsync().catch(() => {});
   }, []);
+
+  const finishHold = () => {
+    const hold = holdRef.current;
+    if (!hold) return;
+    clearInterval(hold.timer);
+    holdRef.current = null;
+    setHoldingId(null);
+    setPlaying(false);
+    void player.current?.pauseAsync().catch(() => {});
+    const elapsed = Math.max(0, (Date.now() - hold.startedAt) / 1000) * hold.speed;
+    const end = Math.min(hold.maxEnd, Math.max(hold.minEnd, hold.start + elapsed));
+    dispatch({ type: 'range', range: { start: hold.start, end: Math.round(end * 100) / 100 } });
+  };
+
+  const startHold = (id: string) => {
+    if (disabled || id === 'normal') return;
+    if (holdRef.current) {
+      clearInterval(holdRef.current.timer);
+      holdRef.current = null;
+    }
+    const startAt = Math.min(Math.max(clip.start, position), Math.max(clip.start, clip.end - 0.1));
+    const minEnd = Math.min(clip.end, startAt + 0.2);
+    const replacing = existingEffects.length > 0;
+    if (replacing) setAdding(true);
+    dispatch({ type: 'load', value: { choice: id, strength: replacing ? 100 : localStrength, range: { start: startAt, end: minEnd } } });
+    setStrengthOpen(false);
+    setPlaying(true);
+    void player.current?.setStatusAsync({ positionMillis: Math.round(startAt * 1000), shouldPlay: true }).catch(() => {});
+    const hold = {
+      id, start: startAt, startedAt: Date.now(), minEnd, maxEnd: clip.end,
+      speed: Math.max(0.25, clipSpeed), timer: 0 as unknown as ReturnType<typeof setInterval>,
+    };
+    hold.timer = setInterval(() => {
+      const current = holdRef.current;
+      if (!current || current !== hold) return;
+      const elapsed = Math.max(0, (Date.now() - hold.startedAt) / 1000) * hold.speed;
+      const end = Math.min(hold.maxEnd, Math.max(hold.minEnd, hold.start + elapsed));
+      dispatch({ type: 'range', range: { start: hold.start, end: Math.round(end * 100) / 100 } });
+      if (end >= hold.maxEnd - 0.005) finishHold();
+    }, 50);
+    holdRef.current = hold;
+    setHoldingId(id);
+  };
 
   const seek = (fraction: number) => {
     if (!span) return;
@@ -182,6 +229,11 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
             ) : renderPhoto(choice, localStrength, frameWidth, frameHeight)}
           </View>
           <View style={styles.effectActions}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Adjust effect strength" accessibilityState={{ expanded: strengthOpen }}
+              disabled={disabled || !chosenEffect || Boolean(history.gestureStart)} onPress={() => setStrengthOpen((open) => !open)}
+              style={[styles.effectAction, (!chosenEffect || disabled) && styles.actionDisabled]}>
+              <Ionicons name="options-outline" size={20} color={chrome.text} />
+            </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Delete effect" disabled={disabled || !chosenEffect || Boolean(history.gestureStart)}
               onPress={() => chooseEffect('normal')} style={[styles.effectAction, (!chosenEffect || disabled) && styles.actionDisabled]}>
               <Ionicons name="trash-outline" size={20} color={chrome.text} />
@@ -205,7 +257,8 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
               <Ionicons name="add-circle-outline" size={20} color={chrome.text} />
               <Text style={styles.headerText}>Add effect</Text>
             </Pressable> : null}
-            {adding || existingEffects.length > 1 || (existingEffects.length > 0 && selectedIndex < 0) ? <Text style={styles.addNote}>Effects in the selected range are replaced.</Text> : null}
+            {holdingId ? <Text style={styles.holdNote}>Hold to apply · release to set the end</Text>
+              : adding || existingEffects.length > 1 || (existingEffects.length > 0 && selectedIndex < 0) ? <Text style={styles.addNote}>Effects in the selected range are replaced.</Text> : null}
             <View style={styles.timeline} onLayout={event => setTrackWidth(Math.max(1, event.nativeEvent.layout.width))}>
               {thumbnailUri ? <Image source={{ uri: thumbnailUri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
               <CustomSlider label="Effect preview playhead" value={Math.round((position - clip.start) * 1000)}
@@ -265,14 +318,12 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
           {visible.map(item => (
             <View key={item.id} style={styles.cell}>
               <Pressable accessibilityRole="button" accessibilityLabel={`Effect ${item.id === 'normal' ? 'None' : item.name}`}
-                accessibilityState={{ selected: choice === item.id, disabled }} disabled={disabled} onPress={() => { chooseEffect(item.id); setStrengthOpen(false); }}
-                onLongPress={() => {
-                  if (item.id !== 'normal') {
-                    chooseEffect(item.id); setStrengthOpen(true);
-                  }
-                }}
-                accessibilityHint={item.id === 'normal' ? undefined : 'Long press to adjust strength'}
-                style={styles.effectButton}>
+                accessibilityState={{ selected: choice === item.id, disabled }} disabled={disabled}
+                onPress={() => { chooseEffect(item.id); setStrengthOpen(false); }}
+                onLongPress={() => startHold(item.id)} delayLongPress={350}
+                onPressOut={() => { if (holdRef.current?.id === item.id) finishHold(); }}
+                accessibilityHint={item.id === 'normal' ? undefined : 'Press and hold to apply for part of the clip'}
+                style={[styles.effectButton, holdingId === item.id && styles.effectButtonHolding]}>
                 <View pointerEvents="none" style={[styles.thumbnail, { width: thumbSize, height: thumbSize },
                   choice === item.id && styles.thumbnailSelected]}>
                   {item.id === 'normal' ? <Ionicons name="ban" size={30} color={chrome.text} /> : (
@@ -330,6 +381,7 @@ const styles = StyleSheet.create({
   timelineArea: { paddingHorizontal: 24, paddingVertical: 8 },
   addEffect: { minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 6 },
   addNote: { color: chrome.muted, fontSize: 12 },
+  holdNote: { color: chrome.effectRange, fontSize: 12, fontWeight: '700' },
   effectRanges: { flexDirection: 'row', gap: 8, paddingTop: 6 },
   effectRange: { minHeight: TOUCH, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 8, backgroundColor: chrome.surfaceRaised },
   effectRangeSelected: { borderWidth: 1, borderColor: chrome.text },
@@ -348,6 +400,7 @@ const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 20 },
   cell: { width: '25%', alignItems: 'center' },
   effectButton: { alignItems: 'center', gap: 6, minHeight: TOUCH, paddingBottom: 16, maxWidth: '100%' },
+  effectButtonHolding: { transform: [{ scale: 0.94 }] },
   thumbnail: { borderRadius: 10, borderWidth: 2, borderColor: chrome.canvas, backgroundColor: chrome.surfaceRaised, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   thumbnailSelected: { borderColor: chrome.text },
   effectName: { color: chrome.text, fontSize: 12, textAlign: 'center', maxWidth: 78 },

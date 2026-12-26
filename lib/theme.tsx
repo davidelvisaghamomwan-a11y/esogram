@@ -495,6 +495,7 @@ export const editorChromeColors = {
   actionText: '#111111',
   iconShadow: 'rgba(0,0,0,0.55)',
   filterBlue: '#12D2FF',
+  effectRange: '#2ECC71',
   filterPink: '#FF4CBA',
   filterYellow: '#FFD52F',
   effectGold: '#FFE55B',

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Esogram effects hold-to-apply range — design mockup</title>
+<style>
+  @font-face { font-family: 'TikTokSans'; src: url('../assets/fonts/TikTokSans-SemiBold.ttf'); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #000; }
+  body { width: 860px; height: 1864px; overflow: hidden; }
+  .phone { position: absolute; left: 0; top: 0; width: 430px; height: 932px; transform: scale(2); transform-origin: top left; overflow: hidden;
+    background: #000; font-family: 'TikTokSans', system-ui, sans-serif; color: #fff; }
+  .header { height: 46px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; margin-top: 4px; }
+  .header span { font-size: 16px; font-weight: 600; }
+  .preview { display: flex; justify-content: center; align-items: center; height: 392px; position: relative; }
+  .frame { width: 204px; height: 362px; overflow: hidden; position: relative; background: #2C2C2E; border-radius: 2px; }
+  .scene { position: absolute; inset: 0; background:
+      radial-gradient(circle at 75% 20%, rgba(255,180,90,0.92), transparent 34%),
+      linear-gradient(180deg, #1a2b57 0%, #395c98 30%, #83a9c2 46%, #d2bd92 46.3%, #b9986d 66%, #6c4c39 100%); }
+  .person { position: absolute; left: 50%; top: 38%; width: 96px; height: 190px; transform: translateX(-50%); }
+  .head { position: absolute; left: 50%; top: 0; width: 44px; height: 48px; margin-left: -22px; border-radius: 46%; background: #d9a07c; }
+  .hair { position: absolute; left: 50%; top: -4px; width: 48px; height: 23px; margin-left: -24px; border-radius: 24px 24px 8px 8px; background: #2c1b16; }
+  .neck { position: absolute; left: 50%; top: 41px; width: 18px; height: 16px; margin-left: -9px; background: #c78d6a; }
+  .body { position: absolute; left: 50%; top: 52px; width: 92px; height: 138px; margin-left: -46px; border-radius: 34px 34px 12px 12px; background: linear-gradient(140deg, #efe9df, #f7f3ec 44%, #d1c9bf); }
+  .sparkles { position: absolute; inset: 0; pointer-events: none; }
+  .sparkles i { position: absolute; display: block; background: #fff; clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%); filter: drop-shadow(0 0 5px rgba(255,255,255,0.8)); }
+  .effect-actions { position: absolute; right: 16px; bottom: 8px; border-radius: 14px; overflow: hidden; background: rgba(20,20,22,0.94); }
+  .action { width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; border-bottom: 1px solid rgba(255,255,255,0.12); color: #fff; }
+  .action:last-child { border-bottom: 0; }
+  .action.active { color: #25F4EE; }
+  .action svg { width: 20px; height: 20px; }
+  .timeline-area { padding: 4px 24px 8px; }
+  .hold-note { color: #2ECC71; font-size: 12px; font-weight: 700; line-height: 17px; margin-bottom: 3px; }
+  .timeline { height: 48px; border-radius: 2px; overflow: hidden; position: relative; background: #2C2C2E; }
+  .film { position: absolute; inset: 0; display: flex; }
+  .film span { flex: 1; border-right: 1px solid rgba(0,0,0,0.25); background:
+      linear-gradient(180deg, rgba(25,45,90,0.55), rgba(210,170,130,0.35)),
+      repeating-linear-gradient(90deg, #47689a 0 22px, #d9ad7f 22px 34px, #6d8fb0 34px 58px, #c69a6f 58px 72px); }
+  .range { position: absolute; top: 2px; bottom: 2px; left: 0; width: 52%; border: 2px solid #fff; background: rgba(46,204,113,0.42); }
+  .handle { position: absolute; top: 0; bottom: 0; width: 7px; border-radius: 3px; background: #fff; }
+  .handle.left { left: -2px; }
+  .handle.right { right: -2px; }
+  .playhead { position: absolute; top: -4px; bottom: -4px; left: 32%; width: 2px; background: #fff; box-shadow: 0 0 4px rgba(0,0,0,0.6); }
+  .tabs { display: flex; align-items: center; padding: 0 16px; border-bottom: 1px solid rgba(255,255,255,0.12); height: 48px; }
+  .tab { height: 48px; padding: 0 12px; display: flex; align-items: center; font-size: 14px; font-weight: 600; color: #A1A1AA; position: relative; }
+  .tab.active { color: #fff; }
+  .tab.active::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: #fff; }
+  .bookmark { margin-left: auto; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #fff; }
+  .bookmark svg { width: 21px; height: 21px; }
+  .grid { display: flex; flex-wrap: wrap; padding: 12px 16px 0; }
+  .cell { width: 25%; display: flex; justify-content: center; }
+  .effect { display: flex; flex-direction: column; align-items: center; gap: 6px; padding-bottom: 16px; }
+  .thumb { width: 72px; height: 72px; border-radius: 10px; border: 2px solid #000; overflow: hidden; position: relative; background: #2C2C2E; display: flex; align-items: center; justify-content: center; }
+  .effect.selected .thumb { border-color: #fff; }
+  .effect.holding .thumb { border-color: #2ECC71; transform: scale(0.94); }
+  .thumb .mini { position: absolute; inset: 0; background:
+      radial-gradient(circle at 75% 20%, rgba(255,180,90,0.92), transparent 36%),
+      linear-gradient(180deg, #1a2b57 0%, #395c98 30%, #83a9c2 46%, #d2bd92 46.3%, #b9986d 66%, #6c4c39 100%); }
+  .thumb svg { position: relative; width: 38px; height: 38px; }
+  .thumb.tint-glow { background: radial-gradient(circle, rgba(255,230,150,0.75), rgba(255,160,90,0.25)); }
+  .thumb.tint-neon { background: linear-gradient(135deg, #ff2fd0, #2de2e6); }
+  .thumb.tint-vintage { background: linear-gradient(160deg, #b88b5e, #6f5338); }
+  .thumb.tint-blur { background: linear-gradient(160deg, #8095b8, #c9a580); filter: blur(1.2px); }
+  .thumb.tint-film { background: repeating-linear-gradient(0deg, #3a2d24 0 4px, #594535 4px 8px); }
+  .thumb.tint-dreamy { background: radial-gradient(circle at 30% 30%, #ffd7ef, #b7a4ff 60%, #6e5ed8); }
+  .name { font-size: 12px; line-height: 15px; text-align: center; max-width: 78px; color: #fff; }
+  .effect.holding .name { color: #2ECC71; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="header"><span>Cancel</span><span>Save</span></div>
+  <div class="preview">
+    <div class="frame">
+      <div class="scene"></div>
+      <div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div>
+      <div class="sparkles">
+        <i style="left:18px;top:28px;width:18px;height:18px"></i>
+        <i style="right:22px;top:74px;width:13px;height:13px"></i>
+        <i style="left:36px;top:148px;width:11px;height:11px"></i>
+        <i style="right:38px;top:212px;width:16px;height:16px"></i>
+        <i style="left:88px;top:26px;width:9px;height:9px"></i>
+      </div>
+    </div>
+    <div class="effect-actions">
+      <div class="action active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 12h3M11 12h9M4 17h7M15 17h5"/><circle cx="16" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="13" cy="17" r="2"/></svg></div>
+      <div class="action"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></div>
+      <div class="action"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></div>
+      <div class="action"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13a8 8 0 1 1 2.3 5.7"/><path d="M4 20v-7h7"/></svg></div>
+    </div>
+  </div>
+  <div class="timeline-area">
+    <div class="hold-note">Hold to apply · release to set the end</div>
+    <div class="timeline">
+      <div class="film"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+      <div class="range"><span class="handle left"></span><span class="handle right"></span></div>
+      <div class="playhead"></div>
+    </div>
+  </div>
+  <div class="tabs">
+    <div class="tab active">Visual</div>
+    <div class="tab">Favorites</div>
+    <div class="bookmark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 4h12v17l-6-4-6 4V4z"/></svg></div>
+  </div>
+  <div class="grid">
+    <div class="cell"><div class="effect"><div class="thumb"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M5 5l14 14"/></svg></div><div class="name">None</div></div></div>
+    <div class="cell"><div class="effect selected holding"><div class="thumb"><div class="mini"></div><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8L12 2z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/><path d="M5 14l.6 1.6L7 16l-1.4.6L5 18l-.6-1.4L3 16l1.4-.4L5 14z"/></svg></div><div class="name">Sparkle</div></div></div>
+    <div class="cell"><div class="effect"><div class="thumb"><div class="mini"></div><div style="position:absolute;inset:0;background:radial-gradient(circle,rgba(255,230,150,0.7),transparent 70%)"></div><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></div><div class="name">Glow</div></div></div>
+    <div class="cell"><div class="effect"><div class="thumb tint-vintage"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></div><div class="name">Vintage</div></div></div>
+    <div class="cell"><div class="effect"><div class="thumb tint-blur"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></div><div class="name">Blur</div></div></div>
+    <div class="cell"><div class="effect"><div class="thumb tint-neon"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg></div><div class="name">Neon</div></div></div>
+    <div class="cell"><div class="effect"><div class="thumb tint-dreamy"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M4 15a8 8 0 0 1 16 0"/><path d="M2 15h20"/></svg></div><div class="name">Dreamy</div></div></div>
+    <div class="cell"><div class="effect"><div class="thumb tint-film"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4"/></svg></div><div class="name">Film</div></div></div>
+    <div class="cell"><div class="effect"><div class="thumb"><div class="mini" style="filter:hue-rotate(300deg) saturate(1.5)"></div><svg viewBox="0 0 24 24" fill="#fff"><circle cx="12" cy="12" r="8"/></svg></div><div class="name">Sunset</div></div></div>
+    <div class="cell"><div class="effect"><div class="thumb"><div class="mini" style="filter:hue-rotate(170deg) saturate(1.6)"></div><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2 2-6z"/></svg></div><div class="name">Prism</div></div></div>
+    <div class="cell"><div class="effect"><div class="thumb tint-neon" style="filter:brightness(0.8) hue-rotate(40deg)"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M3 16c2-5 4-5 6 0s4 5 6 0 4-5 6 0"/></svg></div><div class="name">Aurora</div></div></div>
+    <div class="cell"><div class="effect"><div class="thumb"><div class="mini" style="filter:sepia(0.45)"></div><svg viewBox="0 0 24 24" fill="#fff"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></div><div class="name">Four</div></div></div>
+  </div>
+</div>
+</body>
+</html>
