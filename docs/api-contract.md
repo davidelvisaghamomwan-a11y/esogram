@@ -603,10 +603,14 @@ first four the app builds, and the sign-in screens say sign-in is not set up.
 
 ### Password reset (built — `app/forgot-password.jsx`)
 
-The screen asks for the email address and calls Firebase `sendPasswordResetEmail`. Firebase
-mails the link and hosts the page where the user picks a new password. The Worker takes no
-part, so `RESEND_API_KEY`, `RESET_FROM`, `RESET_CODE_IN_RESPONSE`, the code table and the two
-reset endpoints are gone. An unknown address gets the same message, so accounts cannot be
+The screen asks for the email address and calls Firebase `sendPasswordResetEmail` with the
+Esogram continue URL `https://esogram.com/reset-password`. Firebase mails the link; the app
+route `app/reset-password.tsx` verifies the action code, lets the user set a new password and
+shows the Esogram-branded "Password changed" page. For the emailed action link itself to use
+Esogram, set Firebase Console → Authentication → Templates → Password reset → Customize
+action URL to `https://esogram.com/reset-password`. The Worker takes no part, so
+`RESEND_API_KEY`, `RESET_FROM`, `RESET_CODE_IN_RESPONSE`, the code table and the two reset
+endpoints are gone. An unknown address gets the same message, so accounts cannot be
 enumerated from this screen.
 
 ### Old accounts (one command, no SQL)

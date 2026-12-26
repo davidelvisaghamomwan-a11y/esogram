@@ -516,6 +516,7 @@ function isAccountFlowRoute(pathname: string): boolean {
     pathname === '/signup' ||
     pathname === '/createaccount' ||
     pathname === '/forgot-password' ||
+    pathname === '/reset-password' ||
     pathname.startsWith('/account/deactivated') ||
     pathname.startsWith('/account/deleted') ||
     pathname.startsWith('/account/reactivate') ||
@@ -638,6 +639,7 @@ function RootNavigator() {
     pathname === '/signup' ||
     pathname === '/createaccount' ||
     pathname === '/forgot-password' ||
+    pathname === '/reset-password' ||
     pathname.startsWith('/settings/account-status') ||
     pathname.startsWith('/settings/account/delete') ||
     pathname.startsWith('/settings/data/download') ||

@@ -786,7 +786,20 @@ export async function sendEmailVerificationLink(nextEmail: string): Promise<{ se
 export async function sendPasswordReset(email: string): Promise<void> {
   const instance = authInstance();
   try {
-    await firebaseSendPasswordResetEmail(instance, email.trim());
+    const actionCodeSettings = {
+      // Return to the Esogram reset page instead of the default Firebase page.
+      url: 'https://esogram.com/reset-password',
+      handleCodeInApp: true,
+      android: {
+        packageName: 'com.esogram.app',
+        installApp: true,
+        minimumVersion: '1',
+      },
+      ...(process.env.EXPO_PUBLIC_IOS_BUNDLE_ID
+        ? { iOS: { bundleId: process.env.EXPO_PUBLIC_IOS_BUNDLE_ID } }
+        : {}),
+    };
+    await firebaseSendPasswordResetEmail(instance, email.trim(), actionCodeSettings);
   } catch (err) {
     if ((err as { code?: string })?.code === 'auth/user-not-found') return;
     throw firebaseError(err);
