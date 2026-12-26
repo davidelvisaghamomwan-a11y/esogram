@@ -2,8 +2,32 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlan, buildAutoCutPlanForRange, buildTemplateAutoCutPlan } from '../lib/media/autoCut.ts';
+import { autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlan, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, detectAutoCutBeats } from '../lib/media/autoCut.ts';
 import { resolvePlaybackSpeed } from '../lib/media/playbackSpeed.ts';
+
+test('beat detection estimates timing from audio energy and rejects unusable input', () => {
+  for (const bpm of [90, 120, 150]) {
+    const levels = Array(750).fill(0.002);
+    const expected = [];
+    for (let time = 400; time < 14500; time += 60000 / bpm) {
+      const index = Math.round(time / 20);
+      levels[index] = 0.8;
+      levels[index + 1] = 0.4;
+      expected.push(index * 20);
+    }
+    const grid = detectAutoCutBeats(levels, 20);
+    assert.ok(grid, `${bpm} BPM should produce a grid`);
+    assert.ok(Math.abs(grid.bpm - bpm) <= 2, `${grid.bpm} should approximate ${bpm} BPM`);
+    for (const time of expected) assert.ok(grid.beatsMs.some((beat) => Math.abs(beat - time) <= 80));
+  }
+  assert.equal(detectAutoCutBeats(Array(500).fill(0), 20), null);
+  const irregular = Array(750).fill(0);
+  for (const time of [400, 1040, 2140, 3720, 5520, 8260, 9950, 12400, 13800]) irregular[Math.round(time / 20)] = 0.8;
+  assert.equal(detectAutoCutBeats(irregular, 20), null);
+  assert.equal(detectAutoCutBeats(Array(10).fill(1), 20), null);
+  assert.equal(detectAutoCutBeats(Array(500).fill(1), 100), null);
+  assert.equal(detectAutoCutBeats([NaN, ...Array(500).fill(1)], 20), null);
+});
 
 test('template cuts stay within the selected source range and retain playback speed', () => {
   for (const [start, end, rate] of [[4000, 11000, 0.5], [300, 800, 1], [2000, 62000, 1.5]]) {

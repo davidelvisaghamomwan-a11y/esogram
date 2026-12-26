@@ -72,6 +72,71 @@ export function autoCutPunchCenters(plan: AutoCutPlan, startMs: number, endMs: n
       : []);
 }
 
+/** An estimated beat grid relative to the start of an analyzed music segment. */
+export type AutoCutBeatGrid = { bpm: number; beatsMs: number[]; confidence: number };
+
+/**
+ * Find a regular beat grid from short-window RMS levels decoded from a song.
+ * Returns null for silence, sparse transients, or timing without a clear grid.
+ * The envelope must be sampled at 10–50 ms; display waveforms are too coarse.
+ */
+export function detectAutoCutBeats(levels: readonly number[], intervalMs: number): AutoCutBeatGrid | null {
+  if (!Number.isFinite(intervalMs) || intervalMs < 10 || intervalMs > 50 ||
+      levels.length < 2000 / intervalMs || levels.length > 60000 / intervalMs ||
+      levels.some((level) => !Number.isFinite(level) || level < 0)) return null;
+  const maximum = Math.max(...levels);
+  if (maximum < 0.0001) return null;
+  const normalized = levels.map((level) => Math.min(1, level / maximum));
+  const window = Math.max(2, Math.round(200 / intervalMs));
+  const flux = normalized.map((level, index) => {
+    const from = Math.max(0, index - window);
+    const previous = normalized.slice(from, index);
+    const baseline = previous.length ? previous.reduce((sum, value) => sum + value, 0) / previous.length : 0;
+    return Math.max(0, level - baseline);
+  });
+  const peaks: { ms: number; strength: number }[] = [];
+  const gap = Math.max(1, Math.ceil(180 / intervalMs));
+  for (let index = 1; index < flux.length - 1; index += 1) {
+    const strength = flux[index];
+    if (strength < 0.12 || strength < flux[index - 1] || strength <= flux[index + 1]) continue;
+    const peak = { ms: index * intervalMs, strength };
+    const last = peaks[peaks.length - 1];
+    if (last && peak.ms - last.ms < gap * intervalMs) {
+      if (peak.strength > last.strength) peaks[peaks.length - 1] = peak;
+    } else peaks.push(peak);
+  }
+  if (peaks.length < 4) return null;
+
+  // Score both coverage of detected attacks and occupancy of the candidate grid,
+  // which reduces half-time and double-time matches. Cap work for long audio.
+  const candidates = peaks.slice(0, 100);
+  const durationMs = levels.length * intervalMs;
+  let best: { bpm: number; period: number; phase: number; confidence: number } | null = null;
+  for (let bpm = 60; bpm <= 190; bpm += 1) {
+    const period = 60000 / bpm;
+    for (const anchor of candidates.slice(0, 24)) {
+      const phase = anchor.ms % period;
+      let matched = 0;
+      for (const peak of candidates) {
+        const position = (peak.ms - phase) / period;
+        if (Math.abs(position - Math.round(position)) * period <= Math.min(80, period * 0.16)) matched += 1;
+      }
+      const possible = Math.max(1, Math.floor((candidates[candidates.length - 1].ms - candidates[0].ms) / period) + 1);
+      const coverage = matched / candidates.length;
+      const occupancy = Math.min(1, matched / possible);
+      const confidence = 2 * coverage * occupancy / Math.max(0.0001, coverage + occupancy);
+      if (!best || confidence > best.confidence + 0.001 ||
+          (Math.abs(confidence - best.confidence) <= 0.001 && Math.abs(bpm - 120) < Math.abs(best.bpm - 120))) {
+        best = { bpm, period, phase, confidence };
+      }
+    }
+  }
+  if (!best || best.confidence < 0.65) return null;
+  const beatsMs: number[] = [];
+  for (let time = best.phase; time < durationMs; time += best.period) beatsMs.push(Math.round(time));
+  return { bpm: best.bpm, beatsMs, confidence: best.confidence };
+}
+
 export const AUTOCUT_MAX_BUDGET_MS = 30_000;
 
 export type AutoCutPresetMeta = {
