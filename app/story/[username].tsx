@@ -26,6 +26,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
   Animated,
+  Image,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -56,6 +57,7 @@ import { ModerationDeleteDialog } from '@/components/posts/ModerationDeleteDialo
 import { useStaffStore } from '@/store/staffStore';
 import { isApiConfigured } from '@/lib/config';
 import { isStorySeen, liveStories, orderStoryQueue, type StoryQueueEntry } from '@/lib/storyNavigation';
+import { ownerEnd, swipeNextUser, swipePreviousUser, tapNext, tapPrevious, type ViewerMove } from '@/lib/storyViewerNav';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
 import { findBuiltIn } from '@/config/filters';
@@ -78,6 +80,9 @@ import { storyShareMessage, storyShareUrl, storyViewerParam } from '@/utils/stor
 function flash(text: string) {
   useNotificationStore.getState().flash(text);
 }
+
+/** The sound choice lasts for the whole app session, across every story opened. */
+let sessionMuted: boolean | null = null;
 
 /** First queue position: the linked story, or the owner's first unseen story. */
 function queueStartIndex(
@@ -197,7 +202,20 @@ export default function StoryViewerScreen() {
   const brandFontReady = useBrandFont();
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
-  const [muted, setMuted] = useState(Platform.OS === 'web');
+  const [muted, setMuted] = useState(() => sessionMuted ?? Platform.OS === 'web');
+  const toggleMute = () => {
+    setMuted((value) => {
+      sessionMuted = !value;
+      return !value;
+    });
+  };
+  // Hold pauses the slide and hides the chrome, separately from reply typing and menus.
+  const [holding, setHolding] = useState(false);
+  const isPaused = paused || holding;
+  // Replays the current slide from its start (tap left on the first slide).
+  const [slideRound, setSlideRound] = useState(0);
+  const [readyToken, setReadyToken] = useState('');
+  const [errorToken, setErrorToken] = useState('');
   const [reply, setReply] = useState('');
   const [viewerToast, setViewerToast] = useState<{ id: number; type: 'sent' | 'error'; text: string } | null>(null);
   const viewerToastOpacity = useRef(new Animated.Value(0)).current;
@@ -294,30 +312,59 @@ export default function StoryViewerScreen() {
     goBack('/home');
   };
 
-  // Moving forward or back walks the fixed story queue, not one owner ring.
-  const next = () => {
-    if (queueIndex >= 0 && queueIndex + 1 < queue.length) {
-      setQueueIndex(queueIndex + 1);
+  // One slide token per slide showing: a new slide or a replay gets a new token.
+  const slideToken = `${story?.id ?? ''}:${slideRound}`;
+  const mediaUri = story ? (story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image) : undefined;
+  const awaitsMedia = Boolean(story) && story?.kind !== 'text' && Boolean(mediaUri);
+  const mediaReady = !awaitsMedia || readyToken === slideToken;
+  const mediaError = errorToken === slideToken;
+  const timedSlide = story?.kind !== 'video';
+
+  // Seen is recorded when the viewer leaves a slide, so a quick tap still counts.
+  const markCurrentSeen = () => {
+    if (!story || isMine || !canViewStory) return;
+    markSeen(story.id);
+    if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
+  };
+
+  const restartSlide = () => {
+    elapsed.current = 0;
+    setProgress(0);
+    setSlideRound((round) => round + 1);
+  };
+
+  const applyMove = (move: ViewerMove) => {
+    if (move.kind === 'close') {
+      markCurrentSeen();
+      close();
       return;
     }
-    close();
+    if (move.kind === 'restart') {
+      restartSlide();
+      return;
+    }
+    markCurrentSeen();
+    setQueueIndex(move.index);
   };
 
-  const previous = () => {
-    if (queueIndex > 0) setQueueIndex(queueIndex - 1);
-  };
+  // Tap right: next slide. Tap left: previous slide. The end of the last
+  // person's slides closes the viewer.
+  const next = () => applyMove(tapNext(queue, queueIndex));
+  const previous = () => applyMove(tapPrevious(queue, queueIndex));
+  const nextUser = () => applyMove(swipeNextUser(queue, queueIndex));
+  const previousUser = () => applyMove(swipePreviousUser(queue, queueIndex));
 
-  // Reset the bar when the slide changes.
+  // Reset the bar when the slide changes. Runs before the timer effect below.
   useEffect(() => {
     elapsed.current = 0;
     setProgress(0);
-  }, [story?.id]);
+  }, [slideToken]);
 
   // Keep playback and the progress bar in step with the saved Story duration.
   const barMs = storyPlaybackDuration(story);
 
   useEffect(() => {
-    if (!focused || !story || !canViewStory || paused || moreOpen || viewersOpen || shareOpen) return;
+    if (!focused || !story || !canViewStory || isPaused || moreOpen || viewersOpen || shareOpen || !mediaReady || !timedSlide) return;
     const startedAt = Date.now() - elapsed.current;
     const timer = setInterval(() => {
       elapsed.current = Date.now() - startedAt;
@@ -331,12 +378,12 @@ export default function StoryViewerScreen() {
     return () => clearInterval(timer);
     // `next` closes over the current index; index is in the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, barMs, paused, index, canViewStory, moreOpen, viewersOpen, shareOpen, focused]);
+  }, [slideToken, barMs, isPaused, index, canViewStory, moreOpen, viewersOpen, shareOpen, focused, mediaReady, timedSlide]);
 
   // Seen only after this story has actually played in the open viewer. No
   // other story from the same account becomes seen here.
   useEffect(() => {
-    if (!focused || !story || !canViewStory || isMine || paused || moreOpen || viewersOpen || shareOpen) return;
+    if (!focused || !story || !canViewStory || isMine || isPaused || moreOpen || viewersOpen || shareOpen) return;
     const timer = setTimeout(() => {
       openedCountRef.current += 1;
       markSeen(story.id);
@@ -344,15 +391,37 @@ export default function StoryViewerScreen() {
     }, 1000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, markSeen, me, canViewStory, isMine, focused, paused, moreOpen, viewersOpen, shareOpen]);
+  }, [story?.id, markSeen, me, canViewStory, isMine, focused, isPaused, moreOpen, viewersOpen, shareOpen]);
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
   // The gesture handlers are created once; the refs keep the current queue moves.
   const nextRef = useRef(next);
   nextRef.current = next;
-  const previousRef = useRef(previous);
-  previousRef.current = previous;
+  const nextUserRef = useRef(nextUser);
+  nextUserRef.current = nextUser;
+  const previousUserRef = useRef(previousUser);
+  previousUserRef.current = previousUser;
+
+  // A failed slide skips to the next one after 2 seconds, with no error text.
+  useEffect(() => {
+    if (!mediaError) return;
+    const timer = setTimeout(() => nextRef.current(), 2000);
+    return () => clearTimeout(timer);
+  }, [mediaError, slideToken]);
+
+  // Preload the next slide and the next person's first slide, so a tap or an
+  // automatic advance shows its picture at once.
+  useEffect(() => {
+    if (queueIndex < 0) return;
+    const after = queueIndex + 1 < queue.length ? queueIndex + 1 : -1;
+    const end = ownerEnd(queue, queueIndex);
+    const nextPerson = end + 1 < queue.length ? end + 1 : -1;
+    for (const at of [after, nextPerson]) {
+      const uri = at >= 0 ? queue[at].story.image : undefined;
+      if (uri) void Image.prefetch(uri).catch(() => {});
+    }
+  }, [queueIndex, queue]);
 
   const swipe = useMemo(
     () =>
@@ -377,8 +446,8 @@ export default function StoryViewerScreen() {
           if (Math.abs(gesture.dx) > 70 && Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
             const step = gesture.dx < 0 ? 1 : -1;
             Animated.timing(fade, { toValue: 0, duration: 110, useNativeDriver: true }).start(() => {
-              if (step === 1) nextRef.current();
-              else previousRef.current();
+              if (step === 1) nextUserRef.current();
+              else previousUserRef.current();
               Animated.timing(fade, { toValue: 1, duration: 170, useNativeDriver: true }).start();
             });
             return;
@@ -670,9 +739,13 @@ export default function StoryViewerScreen() {
           volume={story.musicMuted ? 0 : story.musicVolume ?? 1} startTime={story.music.startTime}
           loop={story.kind === 'video' || story.kind === 'boomerang'}
           duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : barMs / 1000}
-          playing={focused && !muted && !paused && !moreOpen && !viewersOpen && !shareOpen} /> : null}
-        <StoryMedia story={story} muted={muted} volume={story.videoVolume ?? 1}
-          paused={!focused || paused || moreOpen || viewersOpen || shareOpen} />
+          playing={focused && !muted && !isPaused && !moreOpen && !viewersOpen && !shareOpen} /> : null}
+        <StoryMedia key={slideToken} story={story} muted={muted} volume={story.videoVolume ?? 1}
+          paused={!focused || isPaused || moreOpen || viewersOpen || shareOpen}
+          onReady={() => setReadyToken(slideToken)}
+          onError={() => setErrorToken(slideToken)}
+          onProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / durationMs)); }}
+          onEnded={() => nextRef.current()} />
       </View>
 
       {/* The editor filter, redrawn from the same numbers, at the same intensity. */}
@@ -727,22 +800,23 @@ export default function StoryViewerScreen() {
         style={styles.bottomFade}
       />
 
-      {/* Tap zones: right = next, left = previous, hold = pause. They sit
-          under the header, the stickers and the bottom bar, so those controls
-          still take their own taps. */}
+      {/* Tap zones: right 70% = next, left 30% = previous, hold = pause and
+          hide the chrome. They sit under the header, the stickers and the
+          bottom bar, so those controls still take their own taps. */}
       <View style={styles.tapRow}>
         <Pressable
           style={styles.tapLeft}
           accessibilityLabel="Previous story"
+          delayLongPress={180}
           onPressIn={() => {
             held.current = false;
           }}
           onLongPress={() => {
             held.current = true;
-            setPaused(true);
+            setHolding(true);
           }}
           onPressOut={() => {
-            if (held.current) setPaused(false);
+            if (held.current) setHolding(false);
           }}
           onPress={() => {
             if (!held.current) previous();
@@ -751,15 +825,16 @@ export default function StoryViewerScreen() {
         <Pressable
           style={styles.tapRight}
           accessibilityLabel="Next story"
+          delayLongPress={180}
           onPressIn={() => {
             held.current = false;
           }}
           onLongPress={() => {
             held.current = true;
-            setPaused(true);
+            setHolding(true);
           }}
           onPressOut={() => {
-            if (held.current) setPaused(false);
+            if (held.current) setHolding(false);
           }}
           onPress={() => {
             if (!held.current) next();
@@ -770,13 +845,13 @@ export default function StoryViewerScreen() {
       {/* Text links sit above the story navigation tap zones. */}
       {story.texts?.map((layer) => (
         <View key={layer.id} pointerEvents={parseCaption(layer.text).some((part) => part.type !== 'text') ? 'box-none' : 'none'} style={[styles.textLayer, { left: `${layer.x * 100}%`, top: `${layer.y * 100}%` }]}>
-          <StoryText layer={layer} interactive paused={!focused || paused || moreOpen || viewersOpen || shareOpen} />
+          <StoryText layer={layer} interactive paused={!focused || isPaused || moreOpen || viewersOpen || shareOpen} />
         </View>
       ))}
 
       {/* Top: progress, avatar, username, time, close, more. */}
-      <View style={[styles.top, { paddingTop: insets.top + 6 }]}>
-        <StoryProgress count={stories.length} index={index} progress={progress} paused={paused} />
+      <View style={[styles.top, { paddingTop: insets.top + 6 }, holding ? styles.chromeHidden : null]}>
+        <StoryProgress count={stories.length} index={index} progress={progress} paused={isPaused} />
         <View style={styles.header}>
           <Pressable
             onPress={() => go(`/profile/${owner}`)}
@@ -795,7 +870,7 @@ export default function StoryViewerScreen() {
           </Pressable>
           <View style={styles.headerRight}>
             {story.music || story.kind === 'video' || story.kind === 'boomerang' ? (
-              <Pressable onPress={() => setMuted((value) => !value)} style={styles.circleButton} accessibilityRole="button" accessibilityLabel={muted ? 'Turn story sound on' : 'Mute story sound'}>
+              <Pressable onPress={toggleMute} style={styles.circleButton} accessibilityRole="button" accessibilityLabel={muted ? 'Turn story sound on' : 'Mute story sound'}>
                 <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={22} color={STORY.text} />
               </Pressable>
             ) : null}
@@ -861,6 +936,7 @@ export default function StoryViewerScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[
           styles.bottom,
+          holding ? styles.chromeHidden : null,
           {
             paddingBottom:
               Math.max(insets.bottom, 14) + 6 + (Platform.OS === 'ios' ? 0 : keyboardHeight),
@@ -1267,10 +1343,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   tapLeft: {
-    flex: 0.4,
+    flex: 0.3,
   },
   tapRight: {
-    flex: 0.6,
+    flex: 0.7,
+  },
+  chromeHidden: {
+    opacity: 0,
   },
   stickers: {
     ...StyleSheet.absoluteFillObject,

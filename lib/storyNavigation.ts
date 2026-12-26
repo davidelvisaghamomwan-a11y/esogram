@@ -123,8 +123,10 @@ export type StoryQueueOptions<T> = {
 };
 
 /**
- * The story viewer queue: followed accounts only, never strangers. Unseen
- * stories come first, then seen stories. Inside both groups the oldest story
+ * The story viewer queue: followed accounts only, never strangers. Each
+ * person's stories form one run, oldest first, so the viewer walks one
+ * person's slides before the next. Persons with unseen stories come first,
+ * then persons who are fully seen; inside both groups the oldest story time
  * plays first. The order uses story time only, never account registration time.
  */
 export function orderStoryQueue<T extends { id: string; createdAt: string; remoteId?: string }>(
@@ -135,22 +137,32 @@ export function orderStoryQueue<T extends { id: string; createdAt: string; remot
   const me = options.me ?? null;
   const following = new Set(options.following ?? []);
   const seen = options.seen ?? {};
-  const entries: StoryQueueEntry<T>[] = [];
+  const groups: { owner: string; items: StoryQueueEntry<T>[] }[] = [];
   for (const [owner, list] of Object.entries(storiesByUser)) {
     if (!owner) continue;
     const own = Boolean(me && owner === me);
     if (own ? options.includeOwn !== true : !following.has(owner)) continue;
+    const items: StoryQueueEntry<T>[] = [];
     for (const story of liveStories(list, now)) {
       if (options.isEligible && !options.isEligible(owner, story)) continue;
-      entries.push({ owner, story, seen: isStorySeen(story, seen) });
+      items.push({ owner, story, seen: isStorySeen(story, seen) });
     }
+    if (items.length) groups.push({ owner, items });
   }
-  return entries.sort((a, b) => {
-    if (a.seen !== b.seen) return Number(a.seen) - Number(b.seen);
-    const ageOrder = Date.parse(a.story.createdAt) - Date.parse(b.story.createdAt);
-    if (ageOrder !== 0) return ageOrder;
-    return a.owner.localeCompare(b.owner) || String(a.story.id).localeCompare(String(b.story.id));
+  const byStoryTime = (a: StoryQueueEntry<T>, b: StoryQueueEntry<T>) =>
+    Date.parse(a.story.createdAt) - Date.parse(b.story.createdAt) ||
+    String(a.story.id).localeCompare(String(b.story.id));
+  for (const group of groups) group.items.sort(byStoryTime);
+  const rank = (group: { items: StoryQueueEntry<T>[] }) => ({
+    unseen: group.items.some((item) => !item.seen) ? 0 : 1,
+    oldest: Date.parse(group.items[0].story.createdAt),
   });
+  groups.sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    return ra.unseen - rb.unseen || ra.oldest - rb.oldest || a.owner.localeCompare(b.owner);
+  });
+  return groups.flatMap((group) => group.items);
 }
 
 /** Open the first unseen story, or the first story when all have been seen. */

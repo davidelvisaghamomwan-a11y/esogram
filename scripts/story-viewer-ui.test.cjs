@@ -39,9 +39,9 @@ assert.ok(storyApi.includes('reply_privacy?: string | null;'));
 assert.ok(storyApi.includes('can_reply?: boolean | null;'));
 
 // Progress segmented per story; tap right/left, hold to pause, swipe down to close.
-assert.ok(viewer.includes('<StoryProgress') && viewer.includes('count={stories.length} index={index} progress={progress} paused={paused}'));
+assert.ok(viewer.includes('<StoryProgress') && viewer.includes('count={stories.length} index={index} progress={progress} paused={isPaused}'));
 assert.ok(viewer.includes('if (!held.current) previous();') && viewer.includes('if (!held.current) next();'));
-assert.ok(viewer.includes('held.current = true;') && viewer.includes('if (held.current) setPaused(false);'));
+assert.ok(viewer.includes('held.current = true;') && viewer.includes('if (held.current) setHolding(false);'));
 assert.ok(viewer.includes('onMoveShouldSetPanResponder'));
 assert.ok(viewer.includes('Animated.timing(fade, { toValue: 0, duration: 150, useNativeDriver: true }).start(close);'));
 
