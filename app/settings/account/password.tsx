@@ -50,6 +50,8 @@ export default function ChangePasswordScreen() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [askLogout, setAskLogout] = useState(false);
+  const [loggingOutOthers, setLoggingOutOthers] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
 
   const rules = passwordRules(next);
   const strength = checkPassword(next);
@@ -260,24 +262,39 @@ export default function ChangePasswordScreen() {
         icon="lock-closed-outline"
       />
 
-      <Sheet visible={askLogout} onClose={() => setAskLogout(false)} title="Log out other devices?">
+      <Sheet visible={askLogout} onClose={() => { if (!loggingOutOthers) setAskLogout(false); }} title="Log out other devices?">
         <Text style={[styles.sheetBody, { color: palette.secondary }]}>
           The new password is on this account. Log out the other devices so they must use it.
         </Text>
+        {logoutError ? <Text accessibilityRole="alert" style={[styles.sheetBody, { color: palette.danger }]}>{logoutError}</Text> : null}
         <View style={styles.sheetActions}>
           <SettingsButton
-            label="Log out other devices"
+            label={loggingOutOthers ? 'Logging out…' : 'Log out other devices'}
             variant="danger"
-            onPress={() => {
-              logoutOtherDevices();
-              setAskLogout(false);
-              show('Other devices logged out');
-              setTimeout(() => goBack('/settings'), 500);
+            disabled={loggingOutOthers}
+            onPress={async () => {
+              setLoggingOutOthers(true);
+              setLogoutError('');
+              try {
+                const result = await logoutOtherDevices();
+                if (!result.ok) {
+                  setLogoutError(result.message || 'Could not log out the other devices.');
+                  return;
+                }
+                setAskLogout(false);
+                show('Other devices logged out');
+                setTimeout(() => goBack('/settings'), 500);
+              } catch {
+                setLogoutError('Could not log out the other devices. Please try again.');
+              } finally {
+                setLoggingOutOthers(false);
+              }
             }}
           />
           <SettingsButton
             label="No, keep them signed in"
             variant="secondary"
+            disabled={loggingOutOthers}
             onPress={() => {
               setAskLogout(false);
               setTimeout(() => goBack('/settings'), 200);

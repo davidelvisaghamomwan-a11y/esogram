@@ -41,6 +41,8 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
+      - name: Test account verification and logout
+        run: node --test scripts/account-lifecycle-confirmation.test.cjs scripts/account-reauthentication.test.cjs scripts/account-removal-flow.test.cjs scripts/account-social-reauth.test.cjs scripts/logout-session-order.test.cjs scripts/settings-session-revocation.test.cjs scripts/platform-ad-identity.test.mjs
       - name: Test gallery drafts
         run: node --test scripts/gallery-drafts.test.cjs scripts/gallery-pager.test.cjs
       - name: Test Story auto-cut

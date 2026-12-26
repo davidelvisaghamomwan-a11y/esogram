@@ -18,16 +18,17 @@ import { useProfileStore } from '@/store/profileStore';
 export async function endDeletedAccountSession(info: DeletedInfo): Promise<void> {
   const accounts = useAccountStore.getState();
   const active = accounts.active();
+  if (active && active.username.toLowerCase() !== info.username.toLowerCase()) return;
+  await signOut().catch(() => {});
   if (active && active.username === info.username) {
     await accounts.removeAccount(active.id).catch(() => {});
   } else if (active) {
     await accounts.logout().catch(() => {});
   }
   await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
-  // Another saved account may have taken over: keep its real login intact.
+  // Keep another saved account's session intact.
   if (useAccountStore.getState().active()) return;
   await clearSecureTokens().catch(() => {});
-  await signOut().catch(() => {});
 }
 
 /**

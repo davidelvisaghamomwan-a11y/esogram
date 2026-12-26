@@ -2135,3 +2135,9 @@ Signed-in `GET /api/home?view=for_you` and `GET /api/reels` score eligible posts
 <!-- /coderabbit-ai-generated:v1 -->
 - `POST /api/ranking/locale` — body `{ language?, country?, city? }`. Updates the coarse locale for language boosts and local ranking. `PATCH /api/settings/language` also updates it.
 - `GET /api/ranking/interests`, `DELETE /api/ranking/interests/:topic`, `POST /api/ranking/reset` — manage or reset learned topics. Editing selected interests is `POST /api/ranking/onboarding` again; resetting suggested content keeps selected interests.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+## Account removal verification
+
+Deactivation and deletion require a Firebase ID token with an `auth_time` within the last five minutes. Stale authentication returns 403 `recent_login_required`. A supplied username must match the signed-in account or the Worker returns 409 `account_mismatch`. The client reauthenticates through Firebase and waits for server confirmation; passwords are sent only to Firebase. Older clients must reauthenticate to use these endpoints.

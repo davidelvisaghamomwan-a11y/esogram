@@ -7489,6 +7489,17 @@ async function requireIdentityUser(request, env) {
   if (!user) throw new HttpError(401, 'unauthorized', 'Sign in first');
   return user;
 }
+
+/** Require a recently authenticated Firebase session for account removal. */
+async function requireRecentAccountAuth(request, env) {
+  const claims = await requireClaims(request, env);
+  const authenticatedAt = claims.auth_time;
+  const currentTime = Math.floor(Date.now() / 1000);
+  if (typeof authenticatedAt !== 'number' || !Number.isFinite(authenticatedAt) ||
+      authenticatedAt > currentTime + 60 || currentTime - authenticatedAt > 300) {
+    throw new HttpError(403, 'recent_login_required', 'Please verify your sign-in again.');
+  }
+}
 async function activeAccountEnforcement(env, userId) {
   const row = await one(env, `SELECT id, action, reason, expires_at, status, created_at
     FROM moderation_enforcements
@@ -7613,8 +7624,12 @@ function hiddenAccountClause(alias) {
 }
 
 async function deactivateMyAccount(request, env) {
+  await requireRecentAccountAuth(request, env);
   const user = await requireIdentityUser(request, env);
   const body = await request.json().catch(() => ({}));
+  if (body.username && String(body.username).trim().toLowerCase() !== String(user.username).toLowerCase()) {
+    throw new HttpError(409, 'account_mismatch', 'The signed-in account changed. Please try again.');
+  }
   if (user.deletion_requested_at) {
     throw new HttpError(409, 'deletion_pending', 'This account is already scheduled for deletion');
   }
@@ -7630,8 +7645,12 @@ async function deactivateMyAccount(request, env) {
 }
 
 async function deleteMyAccount(request, env) {
+  await requireRecentAccountAuth(request, env);
   const user = await requireIdentityUser(request, env);
   const body = await request.json().catch(() => ({}));
+  if (body.username && String(body.username).trim().toLowerCase() !== String(user.username).toLowerCase()) {
+    throw new HttpError(409, 'account_mismatch', 'The signed-in account changed. Please try again.');
+  }
   const confirmation = String(body.confirmation ?? body.typedConfirmation ?? '').trim();
   if (!confirmation) throw new HttpError(400, 'confirmation_required', 'Confirm the deletion to continue');
   await run(
@@ -9465,7 +9484,8 @@ async function deliverAds(request,env) {
   if(!staff && Boolean(settings?.hide_ads)) return json({ads:[]});
   const hidden=new Set(staff?[]:adList(settings?.hidden_ads));
   const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.target_audience_json,a.pricing,a.bid_cents,a.source,
-      a.advertiser_label,a.advertiser_avatar_key AS advertiser_logo_key,u.username AS advertiser_username
+      a.advertiser_label,a.advertiser_avatar_key AS advertiser_logo_key,CASE WHEN a.source='PLATFORM' THEN NULL ELSE u.username END AS advertiser_username
+
     FROM ads a LEFT JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
     LEFT JOIN users u ON u.id=a.advertiser_id
     WHERE a.status='ACTIVE' AND (a.source='PLATFORM' OR (p.id IS NOT NULL AND a.advertiser_id<>?))

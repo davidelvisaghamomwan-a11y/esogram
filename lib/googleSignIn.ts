@@ -13,3 +13,5 @@ export type GoogleSignInResult =
 export async function signInWithGoogleNative(): Promise<GoogleSignInResult> {
   return { status: 'failed', message: 'Google sign-in is not available on this platform.' };
 }
+
+export async function signOutGoogleNative(): Promise<void> {}
