@@ -2002,12 +2002,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
             void videoRef.current?.pauseAsync().catch(() => {});
             return;
           }
-          const sameSource = clip?.uri === next.uri;
-          resumePositionRef.current = sameSource ? null : next.start;
-          resumeWasPlayingRef.current = !sameSource;
+          const needsNewPlayer = multiTrackOpen || clip?.uri !== next.uri;
+          resumePositionRef.current = needsNewPlayer ? next.start : null;
+          resumeWasPlayingRef.current = needsNewPlayer;
           state.setCurrentClip(state.currentClip + 1);
           setPlaying(true);
-          if (sameSource) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(next.start * 1000), shouldPlay: true }).catch(() => {});
+          if (!needsNewPlayer) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(next.start * 1000), shouldPlay: true }).catch(() => {});
           return;
         }
         if (mixedPost) {
@@ -2019,19 +2019,20 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         }
         const nextIndex = state.currentClip + 1 < clips.length ? state.currentClip + 1 : 0;
         if (nextIndex !== state.currentClip) {
-          // Play through the timeline: move to the next clip (or back to the first at the end).
+          // A new source (or timeline player) must load before it can seek.
+          const next = clips[nextIndex];
+          const nextPlan = next?.type === 'video' && !storySelected
+            ? autoCutForClip(autoCutOpen ? autoCutPreviewPlan : state.autoCutPlan, next.id) : null;
+          const target = next?.type === 'video'
+            ? Math.max(0, next.start * 1000, nextPlan?.segments[0]?.startMs ?? 0) : 0;
+          const needsNewPlayer = next?.type === 'video' && (multiTrackOpen || clip?.uri !== next.uri);
+          resumePositionRef.current = needsNewPlayer ? target / 1000 : null;
+          resumeWasPlayingRef.current = Boolean(needsNewPlayer);
           state.setCurrentClip(nextIndex);
           setPlaying(true);
           if (nextIndex === 0) setPlaybackCycle((value) => value + 1);
-          const next = clips[nextIndex];
-          if (next?.type === 'video') {
-            const nextPlan = storySelected ? null : autoCutForClip(autoCutOpen ? autoCutPreviewPlan : state.autoCutPlan, next.id);
-            const target = Math.max(0, next.start * 1000, nextPlan?.segments[0]?.startMs ?? 0);
-            void videoRef.current?.setPositionAsync(target).catch(() => {});
-            setTimeout(() => {
-              void videoRef.current?.setPositionAsync(target).catch(() => {});
-              void videoRef.current?.playAsync().catch(() => {});
-            }, 120);
+          if (next?.type === 'video' && !needsNewPlayer) {
+            void videoRef.current?.setStatusAsync({ positionMillis: target, shouldPlay: true }).catch(() => {});
           }
           return;
         }
@@ -2044,7 +2045,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       // Loading, buffering and loop seeks can report isPlaying=false without a pause request.
       setPlayhead(timelineAtSource(clips, state.currentClip, Math.max(trimStart, position), speed));
     },
-    [autoCutOpen, autoCutPreviewPlan, clip, clips, currentClip, mixedPost, playbackKey, setPlayhead, speed, storySelected, trimEnd, trimStart]
+    [autoCutOpen, autoCutPreviewPlan, clip, clips, currentClip, mixedPost, multiTrackOpen, playbackKey, setPlayhead, speed, storySelected, trimEnd, trimStart]
   );
 
   useEffect(() => {
@@ -2069,18 +2070,19 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
 
   const togglePlay = useCallback(() => {
     const player = videoRef.current;
-    if (!player) return;
+    if (resumePositionRef.current !== null) resumeWasPlayingRef.current = !playing;
     if (playing) {
       setPlaying(false);
-      void player.pauseAsync().catch(() => {});
+      void player?.pauseAsync().catch(() => {});
     } else {
       setPlaying(true);
-      void player.playAsync().catch(() => {});
+      void player?.playAsync().catch(() => {});
     }
   }, [playing]);
 
   const pauseVideo = useCallback(() => {
     cancelBeatPostPreview();
+    resumeWasPlayingRef.current = false;
     setPlaying(false);
     void videoRef.current?.pauseAsync().catch(() => {});
   }, [cancelBeatPostPreview]);

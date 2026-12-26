@@ -454,13 +454,14 @@ test('AutoCut preview respects the trim and advances to the next clip', () => {
   const plan = { ...buildAutoCutPlanForRange('fast_punch', 8000, 15000), clipId: 'a' };
   const state = { clips, currentClip: 0, autoCutPlan: plan, setCurrentClip(index) { this.currentClip = index; } };
   const seeks = [];
+  const statuses = [];
   const context = {
     useCallback: fn => fn, useEditorStore: { getState: () => state }, clips, clip: clips[0], currentClip: 0,
     appActiveRef: { current: false }, timelineSeekInFlight: { current: false }, pendingTimelineSeek: { current: false },
-    playingRef: { current: true }, storySelected: false, mixedPost: false, autoCutOpen: false, autoCutPreviewPlan: null, speed: 1, trimStart: 9, trimEnd: 14,
+    playingRef: { current: true }, storySelected: false, mixedPost: false, multiTrackOpen: false, autoCutOpen: false, autoCutPreviewPlan: null, speed: 1, trimStart: 9, trimEnd: 14,
     beatPostPreview: { current: false }, resumePositionRef: { current: null }, resumeWasPlayingRef: { current: false },
     setPlaying() {}, setPlaybackCycle() {}, setPlayhead() {}, setVideoStatus() {}, playbackKey: 'sample',
-    videoRef: { current: { pauseAsync: async () => {}, setStatusAsync: async status => { seeks.push(status.positionMillis); },
+    videoRef: { current: { pauseAsync: async () => {}, setStatusAsync: async status => { statuses.push(status); seeks.push(status.positionMillis); },
       setPositionAsync: async position => { seeks.push(position); } } },
     autoCutForClip, timelineAtSource: (_clips, _index, source) => source, timelineStartOf: () => 0,
     setTimeout() {},
@@ -470,7 +471,29 @@ test('AutoCut preview respects the trim and advances to the next clip', () => {
   assert.equal(seeks.at(-1), 9000);
   callback()({ isLoaded: true, isPlaying: true, positionMillis: 14000, durationMillis: 30000 });
   assert.equal(state.currentClip, 1);
-  assert.equal(seeks.at(-1), 1000);
+  assert.equal(seeks.at(-1), 9000, 'the old player must not be asked to seek to the new clip');
+  assert.equal(context.resumePositionRef.current, 1);
+  assert.equal(context.resumeWasPlayingRef.current, true);
+  const parsed = ts.createSourceFile('editor.tsx', editor, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let loadHandler;
+  function findLoad(node) {
+    if (ts.isJsxAttribute(node) && node.name.getText(parsed) === 'onLoad' && node.initializer &&
+        node.initializer.getText(parsed).includes('resumePositionRef') && node.initializer.getText(parsed).includes('mountedRef')) {
+      loadHandler = node.initializer.expression.getText(parsed);
+    }
+    ts.forEachChild(node, findLoad);
+  }
+  findLoad(parsed);
+  assert.ok(loadHandler, 'find the real canvas player load handler');
+  const loadJs = ts.transpileModule(`const onLoad = ${loadHandler};\nreturn onLoad;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  Object.assign(context, { syncWebVideoSettings() {}, markMedia() {}, mediaKey: 'b', mountedRef: { current: true },
+    soundOpenRef: { current: false }, musicLiveRef: { current: false }, musicSound: { current: null } });
+  context.appActiveRef.current = true;
+  const onLoad = new Function('context', `with (context) { ${loadJs} }`)(context);
+  onLoad();
+  assert.equal(seeks.at(-1), 1000, 'the loaded player seeks to the next clip trim');
+  assert.equal(context.resumePositionRef.current, null);
+  context.appActiveRef.current = false;
   context.clip = clips[1];
   context.currentClip = 1;
   context.trimStart = 1;
@@ -492,6 +515,44 @@ test('AutoCut preview respects the trim and advances to the next clip', () => {
   context.autoCutOpen = false;
   callback()({ isLoaded: true, isPlaying: true, positionMillis: 8500, durationMillis: 30000 });
   assert.equal(seeks.length, previewSeeks);
+  // A same-source canvas player is reused, while the timeline player remounts by clip ID.
+  const originalUri = clips[1].uri;
+  clips[1].uri = clips[0].uri;
+  const beforeSame = seeks.length;
+  callback()({ isLoaded: true, isPlaying: true, positionMillis: 14000, durationMillis: 30000 });
+  assert.equal(state.currentClip, 1);
+  assert.equal(seeks.length, beforeSame + 1);
+  assert.equal(seeks.at(-1), 1000);
+  assert.equal(context.resumePositionRef.current, null);
+  state.currentClip = 0;
+  context.multiTrackOpen = true;
+  const beforeRemount = seeks.length;
+  callback()({ isLoaded: true, isPlaying: true, positionMillis: 14000, durationMillis: 30000 });
+  assert.equal(seeks.length, beforeRemount, 'a keyed timeline player must wait for its load');
+  assert.equal(context.resumePositionRef.current, 1);
+  assert.equal(context.resumeWasPlayingRef.current, true);
+  // Pausing during a remount must retain the target but keep the next player paused.
+  const toggleStart = editor.indexOf('  const togglePlay = useCallback(');
+  const toggleEnd = editor.indexOf('\n  const pauseVideo', toggleStart);
+  assert.ok(toggleStart >= 0 && toggleEnd > toggleStart);
+  const toggleJs = ts.transpileModule(`${editor.slice(toggleStart, toggleEnd)}\nreturn togglePlay;`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  context.playing = true;
+  const pendingPlayer = context.videoRef.current;
+  context.videoRef.current = null;
+  new Function('context', `with (context) { ${toggleJs} }`)(context)();
+  assert.equal(context.resumePositionRef.current, 1);
+  assert.equal(context.resumeWasPlayingRef.current, false);
+  context.videoRef.current = pendingPlayer;
+  context.appActiveRef.current = true;
+  onLoad();
+  assert.equal(statuses.at(-1).positionMillis, 1000);
+  assert.equal(statuses.at(-1).shouldPlay, false);
+  context.appActiveRef.current = false;
+  context.multiTrackOpen = false;
+  clips[1].uri = originalUri;
+  state.currentClip = 0;
   context.mixedPost = true;
   context.beatPostPreview.current = true;
   callback()({ isLoaded: true, isPlaying: true, positionMillis: 14000, durationMillis: 30000 });
