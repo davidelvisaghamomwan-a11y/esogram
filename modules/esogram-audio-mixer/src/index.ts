@@ -336,6 +336,10 @@ export function supportsFourEffect(): boolean {
   return NativeMixer?.supportsFourEffect?.() === true && typeof NativeMixer?.setFourEffectPreview === 'function';
 }
 
+export function supportsSpeedCurve(): boolean {
+  return NativeMixer?.supportsSpeedCurve?.() === true;
+}
+
 export function supportsVoicePitch(): boolean {
   return NativeMixer?.supportsVoicePitch?.() === true;
 }
@@ -372,7 +376,7 @@ export function isAudioMixerAvailable(): boolean {
 function validateSpeedCurves(segments: VideoExportSegment[]): void {
   const withCurves = segments.filter((segment) => segment.speedCurve !== undefined);
   if (!withCurves.length) return;
-  if (!NativeMixer?.supportsSpeedCurve?.()) throw new Error('Speed curve export is not available in this app build.');
+  if (!supportsSpeedCurve()) throw new Error('Speed curve export is not available in this app build.');
   if (withCurves.some((segment) => {
     const curve = segment.speedCurve!;
     const playbackSpeed = (segment as VideoExportSegment & { playbackSpeed?: number }).playbackSpeed;

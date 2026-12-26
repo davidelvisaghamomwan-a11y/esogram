@@ -27,7 +27,7 @@ new Function('require', 'module', 'exports', js)((id) => {
     push: (route) => calls.push(['push', route]), replace: (route) => calls.push(['replace', route]),
   } };
   if (id === '@esogram/audio-mixer') return {
-    supportsMotionBlur: () => false, supportsVoicePitch: () => false, supportsVoiceFilter: () => false,
+    supportsMotionBlur: () => false, supportsSpeedCurve: () => false, supportsVoicePitch: () => false, supportsVoiceFilter: () => false,
   };
   if (id === '@/lib/restrictedActions') return { guardRestrictedAction: () => postingAllowed };
   if (id === '@/lib/media/curveAvailability') return curveGuard.exports;

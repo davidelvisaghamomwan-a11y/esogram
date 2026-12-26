@@ -4,7 +4,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { TOUCH_TARGET } from '@/lib/layout';
 import type { SpeedCurvePoint } from '@/lib/media/speedCurve';
-import { defaultSpeedCurve } from '@/lib/media/speedCurveEditing';
+import { curveYAtRate, defaultSpeedCurve, sameSpeedCurve, speedCurvePresets } from '@/lib/media/speedCurveEditing';
 import { editorChromeColors as chrome } from '@/lib/theme';
 import type { EditorClip } from '@/src/types/create';
 import { SpeedCurveGraph } from './SpeedCurveGraph';
@@ -20,17 +20,8 @@ export type CurveSpeedSession = {
   onFinish: (apply: boolean) => void;
 };
 
-// These are artwork only; the reference preset curves have not yet been implemented.
-const unavailablePresets = [
-  { name: 'Montage', shape: [0.52, 0.49, 0.35, 0.19, 0.18, 0.42, 0.78, 0.84, 0.63, 0.53, 0.52] },
-  { name: 'Highlight', shape: [0.48, 0.35, 0.22, 0.38, 0.79, 0.82, 0.37, 0.20, 0.28, 0.46, 0.49] },
-  { name: 'Bullet', shape: [0.24, 0.24, 0.29, 0.58, 0.81, 0.83, 0.68, 0.35, 0.25, 0.24, 0.24] },
-  { name: 'Jump Cut', shape: [0.79, 0.79, 0.74, 0.46, 0.22, 0.19, 0.34, 0.67, 0.78, 0.79, 0.79] },
-  { name: 'Flash In', shape: [0.23, 0.23, 0.24, 0.28, 0.38, 0.50, 0.59, 0.63, 0.64, 0.64, 0.64] },
-  { name: 'Flash Out', shape: [0.64, 0.64, 0.63, 0.59, 0.50, 0.38, 0.28, 0.24, 0.23, 0.23, 0.23] },
-] as const;
-
-function PresetArtwork({ shape }: { shape: readonly number[] }) {
+function PresetArtwork({ points }: { points: readonly SpeedCurvePoint[] }) {
+  const shape = points.map((point) => curveYAtRate(point.rate));
   const width = 48, height = 48, inset = 5;
   return <View pointerEvents="none" style={{ width: width + inset * 2, height: height + inset * 2 }}>
     {[0.25, 0.75].map((y) => <View key={y} style={[styles.artGuide, { top: inset + y * height }]} />)}
@@ -55,6 +46,7 @@ export function CurveSpeedSheet({ clip, session, value, baseRate, onChangeSpeed,
     setNotice(ok ? '' : 'This curve is unavailable for this clip.');
     return ok;
   };
+  const customSelected = Boolean(session.points) && !speedCurvePresets.some((preset) => sameSpeedCurve(session.points, preset.points));
   if (screen === 'normal') return <SpeedSheet value={value} onChange={onChangeSpeed} onDone={onDone} onCurve={() => setScreen('curve')} />;
   if (screen === 'custom' && session.points) return <View>
     <SpeedCurveGraph points={session.points} sourceDuration={clip.sourceDuration} start={clip.start} end={clip.end}
@@ -74,12 +66,17 @@ export function CurveSpeedSheet({ clip, session, value, baseRate, onChangeSpeed,
       <Pressable accessibilityRole="button" accessibilityLabel="None" accessibilityState={{ selected: !session.points }} onPress={() => change(null)} style={styles.preset}>
         <View style={[styles.tile, !session.points && styles.activeTile]}><Ionicons name="ban-outline" size={32} color={chrome.text} /></View><Text style={styles.label}>None</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Custom" accessibilityState={{ selected: !!session.points }} onPress={() => { if (session.points || change(defaultSpeedCurve())) { onCustomChange(true); setScreen('custom'); } }} style={styles.preset}>
-        <View style={[styles.tile, session.points && styles.activeTile]}><Ionicons name="options-outline" size={32} color={chrome.text} /></View><Text style={styles.label}>Custom</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Custom" accessibilityState={{ selected: customSelected }} onPress={() => { if (session.points || change(defaultSpeedCurve())) { onCustomChange(true); setScreen('custom'); } }} style={styles.preset}>
+        <View style={[styles.tile, customSelected && styles.activeTile]}><Ionicons name="options-outline" size={32} color={chrome.text} /></View><Text style={styles.label}>Custom</Text>
       </Pressable>
-      {unavailablePresets.map(({ name, shape }) => <Pressable key={name} accessibilityRole="button" accessibilityLabel={`${name}, not yet available`} accessibilityState={{ disabled: true }} disabled style={styles.preset}>
-        <View style={styles.tile}><PresetArtwork shape={shape} /></View><Text style={styles.label}>{name}</Text>
-      </Pressable>)}
+      {speedCurvePresets.map(({ name, points }) => {
+        const selected = sameSpeedCurve(session.points, points);
+        return <Pressable key={name} accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ selected }}
+          onPress={() => change(points.map((point) => ({ ...point })))} style={styles.preset}>
+          <View style={[styles.tile, selected && styles.activeTile]}><PresetArtwork points={points} /></View>
+          <Text style={styles.label}>{name}</Text>
+        </Pressable>;
+      })}
     </ScrollView>
     {notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
   </View>;

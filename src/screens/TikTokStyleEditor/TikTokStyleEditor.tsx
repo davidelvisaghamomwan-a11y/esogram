@@ -60,13 +60,13 @@ import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsMotionBlur, supportsVideoAdjustments, supportsVideoBackground, supportsVideoLayers, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
+import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsMotionBlur, supportsSpeedCurve, supportsVideoAdjustments, supportsVideoBackground, supportsVideoLayers, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, restorePhotoBeatDraft, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
 import { exportStoryCut } from '@/lib/media/exportStoryCut';
 import { uploadMessageFile, uploadStoryMedia, validateMedia } from '@/lib/uploads';
-import { assertNoUnsupportedSpeedCurves, CURVE_EDITING_READY } from '@/lib/media/curveAvailability';
+import { assertNoUnsupportedSpeedCurves } from '@/lib/media/curveAvailability';
 import { assertNoUnsupportedVoiceEffects } from '@/lib/media/voiceEffectAvailability';
 import { assertNoUnsupportedMotionBlur } from '@/lib/media/motionBlurAvailability';
 import { clipCurveClock } from '@/lib/media/clipCurveTiming';
@@ -2621,7 +2621,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     useEditorStore.getState().setPlayhead(targetTime);
   }, [pauseVideo]);
 
-  const curveSession = useCurveSpeedSession(CURVE_EDITING_READY && !storySelected, clips, currentClip, speed, playhead,
+  const curveSession = useCurveSpeedSession(supportsSpeedCurve() && !storySelected, clips, currentClip, speed, playhead,
     seekTimeline, () => setError('Could not restore the previous speed edit.'));
 
   const nudgeTrim = useCallback(
@@ -3056,7 +3056,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       slideSpan?: { start: number; end: number },
       storyReleases?: (() => void)[]
     ): Promise<CreateMedia> => {
-      assertNoUnsupportedSpeedCurves(state.clips);
+      assertNoUnsupportedSpeedCurves(state.clips, supportsSpeedCurve());
       assertNoUnsupportedVoiceEffects(state.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(state.clips, supportsMotionBlur());
       const original = state.clips[0];
@@ -3433,7 +3433,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setProgress({ value: 0, label: 'Preparing' });
     try {
       const state = useEditorStore.getState();
-      assertNoUnsupportedSpeedCurves(state.clips);
+      assertNoUnsupportedSpeedCurves(state.clips, supportsSpeedCurve());
       assertNoUnsupportedVoiceEffects(state.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(state.clips, supportsMotionBlur());
       const metadata = { title: '', linkUrl: postDetails.linkUrl,
@@ -4795,7 +4795,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     };
     try {
       const state = useEditorStore.getState();
-      assertNoUnsupportedSpeedCurves(state.clips);
+      assertNoUnsupportedSpeedCurves(state.clips, supportsSpeedCurve());
       assertNoUnsupportedVoiceEffects(state.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(state.clips, supportsMotionBlur());
       const allPhotos = state.clips.every((item) => item.type === 'photo');
@@ -4997,7 +4997,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     const publishedFiles: string[] = [];
     try {
       const original = useEditorStore.getState();
-      assertNoUnsupportedSpeedCurves(original.clips);
+      assertNoUnsupportedSpeedCurves(original.clips, supportsSpeedCurve());
       assertNoUnsupportedVoiceEffects(original.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(original.clips, supportsMotionBlur());
       const state = { ...original, clips: original.clips.map(storyClip), speed: 1, autoCutPlan: null };

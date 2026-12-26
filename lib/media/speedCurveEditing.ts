@@ -4,6 +4,30 @@ export function defaultSpeedCurve(): SpeedCurvePoint[] {
   return [0, 0.25, 0.5, 0.75, 1].map((source) => ({ source, rate: 1 }));
 }
 
+export type SpeedCurvePreset = { name: string; points: readonly SpeedCurvePoint[] };
+
+function preset(name: string, rates: readonly number[]): SpeedCurvePreset {
+  return {
+    name,
+    points: rates.map((rate, index) => ({ source: index / (rates.length - 1), rate })),
+  };
+}
+
+/** Reference-shaped curves kept inside the Android exporter's 0.25x–4x range. */
+export const speedCurvePresets: readonly SpeedCurvePreset[] = [
+  preset('Montage', [1, 1, 1.8, 3.2, 3.5, 1.8, 0.35, 0.3, 0.6, 1, 1]),
+  preset('Highlight', [0.9, 1.2, 2.4, 1.4, 0.35, 0.35, 1.6, 3.4, 2.6, 1.2, 1]),
+  preset('Bullet', [3.2, 3.2, 2.6, 0.8, 0.35, 0.35, 0.45, 1.9, 3.1, 3.2, 3.2]),
+  preset('Jump Cut', [0.35, 0.35, 0.35, 1.1, 3, 3.5, 2, 0.55, 0.35, 0.35, 0.35]),
+  preset('Flash In', [3.5, 3.5, 3.2, 2.4, 1.5, 1, 0.7, 0.5, 0.5, 0.5, 0.5]),
+  preset('Flash Out', [0.5, 0.5, 0.5, 0.7, 1, 1.5, 2.4, 3.2, 3.5, 3.5, 3.5]),
+];
+
+export function sameSpeedCurve(a: readonly SpeedCurvePoint[] | null | undefined, b: readonly SpeedCurvePoint[]): boolean {
+  return Boolean(a && a.length === b.length && a.every((point, index) =>
+    point.source === b[index].source && point.rate === b[index].rate));
+}
+
 /** Convert a graph touch to source seconds within the visible trim. */
 export function curveSourceAtX(x: number, width: number, start: number, end: number): number | null {
   if (![x, width, start, end].every(Number.isFinite) || width <= 0 || start < 0 || end <= start) return null;
