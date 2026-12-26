@@ -66,6 +66,7 @@ export function r2AdminRoutes({ requireAdmin, json }) {
     const rawCursor = url.searchParams.get('cursor');
     const result = await env.FILES.list({
       limit: 40,
+      include: ['httpMetadata'],
       ...(rawCursor ? { cursor: rawCursor } : {}),
     });
     return json({
