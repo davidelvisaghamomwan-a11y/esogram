@@ -55,6 +55,7 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { confirm } from '@/utils/confirm';
 import { goReplace } from '@/utils/navigation';
 import { restoreAndroidHome } from '@/lib/androidHomeLaunch';
+import { launchedFromDeepLink, readBackgroundResume } from '@/lib/backgroundResume';
 import { auth } from '@/lib/firebase';
 import { dobProblem, isoFromParts, partsFromISO, type DobParts } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
@@ -191,14 +192,24 @@ export default function App() {
               router.replace(profile?.emailVerified ? '/home' : '/verify-email');
               return;
             }
-            router.replace('/home');
+            let destination = '/home';
+            if (Platform.OS !== 'web' && !(await launchedFromDeepLink())) {
+              destination = (await readBackgroundResume(auth?.currentUser?.uid ?? '')) ?? '/home';
+            }
+            router.replace(destination as never);
             return;
           }
         }
         const profile = await (Platform.OS === 'android' && !reactivateMode && !cancelDeletionMode
           ? restoreAndroidHome(fetchSessionUser, () => active)
           : fetchSessionUser());
-        if (active && profile) router.replace('/home');
+        if (active && profile) {
+          let destination = '/home';
+          if (Platform.OS !== 'web' && !(await launchedFromDeepLink())) {
+            destination = (await readBackgroundResume(auth?.currentUser?.uid ?? '')) ?? '/home';
+          }
+          router.replace(destination as never);
+        }
       } catch (err) {
         // A temporary network/server failure must not erase the saved Firebase session.
         // A 403 disabled/suspended account is not temporary: open the reason page.

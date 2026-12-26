@@ -63,6 +63,7 @@ import { cancelBackgroundSync } from "@/lib/backgroundContentSync";
 import { markResumeActive, markResumeBackground, markResumeFrame } from "@/lib/resumeTiming";
 import { resumeBackgroundBucket } from "@/lib/resumeState";
 import { ensureLaunchCleanup } from "@/lib/launchCleanup";
+import { saveBackgroundResume } from "@/lib/backgroundResume";
 import { useEmailVerificationHandler } from '@/hooks/useEmailVerificationHandler';
 
 // Keep the native splash up until the branded one is mounted, so there is no
@@ -617,13 +618,26 @@ function RootNavigator() {
 
   useDeepLinks();
   useEmailVerificationHandler();
+  const pathname = usePathname();
+
+  // Keep the last ordinary screen so a process kill while another app is open
+  // returns to it after the next verified sign-in. Auth and create flows skip.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const save = (state: string) => {
+      if (state !== 'inactive' && state !== 'background') return;
+      const owner = auth?.currentUser?.uid ?? '';
+      if (owner) void saveBackgroundResume(pathname, owner);
+    };
+    const subscription = AppState.addEventListener('change', save);
+    return () => subscription.remove();
+  }, [pathname]);
 
   /*
    * Suspension guard. A temporary or permanent suspension blocks every normal
    * route and opens /account/suspended. A deep-link preview does not lock the
    * device. The white cover hides the old screen until the replace finishes.
    */
-  const pathname = usePathname();
   useEffect(() => {
     setDiagnosticScreen(pathname);
   }, [pathname]);
