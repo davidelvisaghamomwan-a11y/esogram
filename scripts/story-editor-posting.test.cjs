@@ -113,6 +113,7 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
       useCallback: (fn) => fn, setError: (error) => { if (error) calls.errors.push(error); },
       ...curveGuard.exports,
       ...voiceGuard.exports,
+      supportsVoicePitch: () => false, supportsVoiceFilter: () => false,
       ...motionGuard.exports,
       setNotice: () => {}, setProgress: () => {}, setCapture: () => {}, setPhotoNode: () => {},
       postedStoryClips: { current: new Set() },

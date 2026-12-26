@@ -336,6 +336,14 @@ export function supportsFourEffect(): boolean {
   return NativeMixer?.supportsFourEffect?.() === true && typeof NativeMixer?.setFourEffectPreview === 'function';
 }
 
+export function supportsVoicePitch(): boolean {
+  return NativeMixer?.supportsVoicePitch?.() === true;
+}
+
+export function supportsVoiceFilter(): boolean {
+  return NativeMixer?.supportsVoiceFilter?.() === true;
+}
+
 export function supportsMotionBlur(): boolean {
   return NativeMixer?.supportsMotionBlur?.() === true && typeof NativeMixer?.setMotionBlurPreview === 'function';
 }
@@ -402,7 +410,7 @@ function validateNoiseReduction(segments: VideoExportSegment[]): void {
 function validateVoicePitch(segments: VideoExportSegment[]): void {
   const altered = segments.filter((segment) => segment.voicePitch !== undefined);
   if (!altered.length) return;
-  if (!NativeMixer?.supportsVoicePitch?.()) throw new Error('Voice effect export is not available in this app build.');
+  if (!supportsVoicePitch()) throw new Error('Voice effect export is not available in this app build.');
   if (altered.some((segment) => segment.still || typeof segment.voicePitch !== 'number' ||
       !Number.isFinite(segment.voicePitch) || segment.voicePitch < 0.5 || segment.voicePitch > 2)) {
     throw new Error('Invalid voice effect pitch.');
@@ -412,7 +420,7 @@ function validateVoicePitch(segments: VideoExportSegment[]): void {
 function validateVoiceFilter(segments: VideoExportSegment[]): void {
   const altered = segments.filter((segment) => segment.voiceFilter !== undefined);
   if (!altered.length) return;
-  if (!NativeMixer?.supportsVoiceFilter?.()) throw new Error('Voice effect export is not available in this app build.');
+  if (!supportsVoiceFilter()) throw new Error('Voice effect export is not available in this app build.');
   if (altered.some((segment) => segment.still || segment.voicePitch !== undefined ||
       !['robot', 'megaphone', 'echo', 'vibrato'].includes(segment.voiceFilter as string))) {
     throw new Error('Invalid voice effect filter.');

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { getVoiceFilterPreviewView } from '@esogram/audio-mixer';
+import { getVoiceFilterPreviewView, type VideoVoiceFilter } from '@esogram/audio-mixer';
 import { ResizeMode, Video } from 'expo-av';
 import { createElement, useEffect, useRef, useState } from 'react';
 import { Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -36,14 +36,18 @@ function canProcessAudio(uri: string): boolean {
   catch { return false; }
 }
 
-export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorClip; onClose: () => void; onRecord: (sourceSeconds: number) => void }) {
+export function VoiceEffectsSheet({ clip, onClose, onRecord, onSave }: {
+  clip: EditorClip; onClose: () => void; onRecord: (sourceSeconds: number) => void;
+  onSave: (filter: VideoVoiceFilter | null) => boolean;
+}) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const webVideo = useRef<HTMLVideoElement | null>(null);
   const nativeVideo = useRef<Video | null>(null);
   const graph = useRef<{ context: AudioContext; source: MediaElementAudioSourceNode; disconnect?: () => void } | null>(null);
-  const [selected, setSelected] = useState<WebVoiceEffect>('original');
+  const [selected, setSelected] = useState<WebVoiceEffect>(clip.voiceFilter ?? 'original');
   const [error, setError] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [starting, setStarting] = useState(false);
   const pendingPlayback = useRef(false);
@@ -55,6 +59,12 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
   const canProcess = canProcessAudio(clip.uri) || NativePreview !== null;
   const request = useRef(0);
   const previewPlaying = NativePreview ? nativeControl.playing : playing || starting;
+  const canSave = selected === 'original' || canProcess;
+  const save = () => {
+    setSaveFailed(false);
+    if (!onSave(selected === 'original' ? null : selected)) { setSaveFailed(true); return; }
+    onClose();
+  };
   const auditionPosition = (time: number) =>
     Number.isFinite(time) && time >= clip.start && time < clip.end ? time : clip.start;
 
@@ -77,6 +87,7 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
     const attempt = ++request.current;
     setSelected(preset);
     setError(false);
+    setSaveFailed(false);
     try {
       if (NativePreview) {
         const target = auditionPosition(position);
@@ -172,8 +183,8 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
         <Pressable accessibilityRole="button" accessibilityLabel="Cancel voice effects" onPress={onClose} style={styles.headerButton}>
           <Text style={styles.headerText}>Cancel</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Save voice effects" accessibilityState={{ disabled: selected !== 'original' }}
-          disabled={selected !== 'original'} onPress={onClose} style={[styles.headerButton, selected !== 'original' && styles.unavailable]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Save voice effects" accessibilityState={{ disabled: !canSave }}
+          disabled={!canSave} onPress={save} style={[styles.headerButton, !canSave && styles.unavailable]}>
           <Text style={styles.headerText}>Save</Text>
         </Pressable>
       </View>
@@ -226,7 +237,7 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
       <ScrollView style={{ maxHeight: Math.max(110, height * 0.34) }} contentContainerStyle={styles.grid}>
         {presets.map(([name, icon, color, effect]) => {
           const enabled = canProcess && effect !== null;
-          const active = enabled && selected === effect;
+          const active = selected === effect;
           return <Pressable key={name} accessibilityRole="button" accessibilityLabel={name}
             accessibilityState={{ disabled: !enabled, selected: active }} disabled={!enabled}
             onPress={() => { if (effect) void audition(effect); }} style={[styles.tile, !enabled && styles.unavailable]}>
@@ -238,7 +249,11 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
         })}
       </ScrollView>
       <Text accessibilityLiveRegion="polite" style={styles.notice}>
-        {error ? 'Could not preview this clip.' : selected !== 'original' ? 'Effects can be previewed but cannot be saved yet. Clear the effect to continue.' : !canProcess ? 'Voice filters are not available on this device yet.' : 'Select an effect to preview it.'}
+        {saveFailed ? 'Could not save this voice effect. Try again.'
+          : error ? 'Could not preview this clip.'
+            : selected !== 'original' ? (!canProcess ? 'Voice filters are not available on this device yet.' : 'Select Save to apply this effect to the clip.')
+              : clip.voiceFilter ? 'Select Save to remove the current voice effect.'
+                : !canProcess ? 'Voice filters are not available on this device yet.' : 'Select an effect to preview it.'}
       </Text>
       <View style={styles.footer}>
         <Pressable accessibilityRole="button" accessibilityLabel="Record voiceover" accessibilityState={{ disabled: selected !== 'original' }}

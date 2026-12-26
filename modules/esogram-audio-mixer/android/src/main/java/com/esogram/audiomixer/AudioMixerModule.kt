@@ -58,12 +58,10 @@ class AudioMixerModule : Module() {
     Function("supportsVideoLayers") { BuildConfig.DEBUG }
     // Enable only after real device playback and export timing are verified.
     Function("supportsSpeedCurve") { false }
-    // Keep gated until pitch preview and audio/video export are tested on a device.
-    Function("supportsVoicePitch") { false }
-    // Enable only after preview and processed exports have been tested on a device.
-    Function("supportsVoiceFilter") { false }
-    // The preview remains disabled until playback and lifecycle are verified on a device.
-    Function("supportsVoiceFilterPreview") { false }
+    // Debug builds allow device verification; release builds stay gated.
+    Function("supportsVoicePitch") { BuildConfig.DEBUG }
+    Function("supportsVoiceFilter") { BuildConfig.DEBUG }
+    Function("supportsVoiceFilterPreview") { BuildConfig.DEBUG }
     View(VoicePreviewView::class) {
       Events("onStatus")
       Prop("sourceUri") { view: VoicePreviewView, value: String? -> view.sourceUri = value }

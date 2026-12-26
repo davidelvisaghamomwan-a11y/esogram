@@ -60,7 +60,7 @@ import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsMotionBlur, supportsVideoAdjustments, supportsVideoBackground, supportsVideoLayers } from '@esogram/audio-mixer';
+import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsMotionBlur, supportsVideoAdjustments, supportsVideoBackground, supportsVideoLayers, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, restorePhotoBeatDraft, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
@@ -3057,7 +3057,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       storyReleases?: (() => void)[]
     ): Promise<CreateMedia> => {
       assertNoUnsupportedSpeedCurves(state.clips);
-      assertNoUnsupportedVoiceEffects(state.clips);
+      assertNoUnsupportedVoiceEffects(state.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(state.clips);
       const original = state.clips[0];
       // AutoCut is applied on export: trim the active clip to the plan window and
@@ -3434,7 +3434,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     try {
       const state = useEditorStore.getState();
       assertNoUnsupportedSpeedCurves(state.clips);
-      assertNoUnsupportedVoiceEffects(state.clips);
+      assertNoUnsupportedVoiceEffects(state.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(state.clips);
       const metadata = { title: '', linkUrl: postDetails.linkUrl,
         highQualityUpload: postDetails.moreOptions.highQualityUpload };
@@ -4796,7 +4796,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     try {
       const state = useEditorStore.getState();
       assertNoUnsupportedSpeedCurves(state.clips);
-      assertNoUnsupportedVoiceEffects(state.clips);
+      assertNoUnsupportedVoiceEffects(state.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(state.clips);
       const allPhotos = state.clips.every((item) => item.type === 'photo');
       const allVideos = state.clips.every((item) => item.type === 'video');
@@ -4998,7 +4998,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     try {
       const original = useEditorStore.getState();
       assertNoUnsupportedSpeedCurves(original.clips);
-      assertNoUnsupportedVoiceEffects(original.clips);
+      assertNoUnsupportedVoiceEffects(original.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(original.clips);
       const state = { ...original, clips: original.clips.map(storyClip), speed: 1, autoCutPlan: null };
       for (const [index, item] of state.clips.entries()) {
