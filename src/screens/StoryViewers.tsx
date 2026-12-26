@@ -1,3 +1,4 @@
+import { EMPTY_ARRAY } from '@/lib/stableEmpty';
 /**
  * Esogram STORY — VIEWERS Page (new design, MAIN; owner only, inside Story Flow).
  *
@@ -71,7 +72,7 @@ export default function StoryViewers() {
     typeof params.photoUri === 'string' && params.photoUri ? params.photoUri : null;
 
   const me = useProfileStore((state) => state.me);
-  const allStories = useStoryStore((state) => (me ? state.stories[me] ?? [] : []));
+  const allStories = useStoryStore((state) => (me ? state.stories[me] ?? EMPTY_ARRAY : EMPTY_ARRAY));
   const stories = useMemo(() => liveStories(allStories), [allStories]);
   const story = useMemo(() => {
     if (typeof params.storyId === 'string' && params.storyId) {

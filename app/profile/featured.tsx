@@ -1,3 +1,4 @@
+import { EMPTY_ARRAY } from '@/lib/stableEmpty';
 /**
  * Edit featured — /profile/featured
  *
@@ -37,7 +38,7 @@ function shortUrl(url: string): string {
 
 export default function EditFeaturedScreen() {
   const theme = useTheme();
-  const links = useProfileStore((state) => state.users[state.me]?.links ?? []);
+  const links = useProfileStore((state) => state.users[state.me]?.links ?? EMPTY_ARRAY);
   const addLink = useProfileStore((state) => state.addLink);
   const removeLink = useProfileStore((state) => state.removeLink);
   const toggleLinkVisible = useProfileStore((state) => state.toggleLinkVisible);

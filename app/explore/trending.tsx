@@ -1,3 +1,4 @@
+import { EMPTY_ARRAY } from '@/lib/stableEmpty';
 /**
  * Trending Now (/explore/trending, esogram://explore/trending).
  *
@@ -40,7 +41,7 @@ export default function TrendingScreen() {
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const reels = useProfileStore((state) => state.reels);
-  const following = useProfileStore((state) => state.following[state.me] ?? []);
+  const following = useProfileStore((state) => state.following[state.me] ?? EMPTY_ARRAY);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
   const [loadedAt, setLoadedAt] = useState(Date.now());
 
