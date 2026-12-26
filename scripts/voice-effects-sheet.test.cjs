@@ -95,6 +95,20 @@ test('Vibrato can be auditioned in the video editor and cleared', async () => {
   assert.equal(f.button(tree, 'Save voice effects').props.disabled, false);
 });
 
+test('switching or clearing an effect keeps the current frame and restarts only at the end', async () => {
+  const f = fixture('web'); let tree = f.render();
+  f.getPlayerProps().onLoadedMetadata();
+  f.slider(tree).props.onChangeEnd(4.5); await flush(); tree = f.render();
+  f.button(tree, 'Vibrato').props.onPress(); await flush(); tree = f.render();
+  assert.equal(f.player.currentTime, 4.5);
+  f.player.currentTime = 5;
+  f.button(tree, 'Clear voice effect').props.onPress(); await flush(); tree = f.render();
+  assert.equal(f.player.currentTime, 5);
+  f.player.currentTime = 6;
+  f.button(tree, 'Echo').props.onPress(); await flush();
+  assert.equal(f.player.currentTime, 2);
+});
+
 test('pause wins over a pending effect preview', async () => {
   const f = fixture('web'); let tree = f.render();
   f.button(tree, 'Echo').props.onPress(); await flush(); tree = f.render();
@@ -140,6 +154,13 @@ test('native preview keeps unsupported filters disabled and stops at the trim en
   f.slider(tree).props.onChangeEnd(4.5); await flush(); assert.deepEqual(f.nativePlayer.positions, [2000, 4500]);
 });
 
+test('clearing on older Android keeps the current source position', async () => {
+  const f = fixture('android'); let tree = f.render();
+  f.getNativeProps().onPlaybackStatusUpdate({ isLoaded: true, isPlaying: false, positionMillis: 4500 });
+  tree = f.render(); f.button(tree, 'Clear voice effect').props.onPress(); await flush();
+  assert.deepEqual(f.nativePlayer.status.at(-1), { positionMillis: 4500, shouldPlay: true });
+});
+
 test('a supported Android preview sends effect, seek and playback commands and ignores old status', async () => {
   const f = fixture('android', true); let tree = f.render();
   assert.equal(f.button(tree, 'Echo').props.disabled, false);
@@ -169,11 +190,24 @@ test('a supported Android preview sends effect, seek and playback commands and i
   f.button(tree, 'Clear voice effect').props.onPress(); await flush(); tree = f.render();
   props = f.getPreviewProps();
   assert.equal(props.effect, 'original');
-  assert.equal(props.seekMs, 2000);
+  assert.equal(props.seekMs, 3000);
   assert.equal(props.playing, true);
   assert.equal(f.button(tree, 'Save voice effects').props.disabled, false);
   props.onStatus({ nativeEvent: { revision: props.revision, positionMs: 2000, playing: false, ended: false, error: true, suspended: false } });
   tree = f.render(); assert.equal(f.button(tree, 'Play preview').props.accessibilityLabel, 'Play preview');
+});
+
+test('Android effect switches preserve the current source position and restart at the end', async () => {
+  const f = fixture('android', true); let tree = f.render();
+  let props = f.getPreviewProps();
+  props.onStatus({ nativeEvent: { revision: props.revision, positionMs: 4500, playing: false, ended: false, error: false, suspended: false } });
+  tree = f.render(); f.button(tree, 'Vibrato').props.onPress(); await flush(); tree = f.render();
+  props = f.getPreviewProps();
+  assert.equal(props.effect, 'vibrato');
+  assert.equal(props.seekMs, 4500);
+  props.onStatus({ nativeEvent: { revision: props.revision, positionMs: 6000, playing: false, ended: true, error: false, suspended: false } });
+  tree = f.render(); f.button(tree, 'Echo').props.onPress(); await flush(); tree = f.render();
+  assert.equal(f.getPreviewProps().seekMs, 2000);
 });
 
 test('Record from the effects sheet is connected to the timeline voiceover flow', () => {

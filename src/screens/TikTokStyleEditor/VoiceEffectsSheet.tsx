@@ -53,6 +53,8 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
   const canProcess = canProcessAudio(clip.uri) || NativePreview !== null;
   const request = useRef(0);
   const previewPlaying = NativePreview ? nativeControl.playing : playing;
+  const auditionPosition = (time: number) =>
+    Number.isFinite(time) && time >= clip.start && time < clip.end ? time : clip.start;
 
   const updateNativeControl = (patch: Partial<typeof nativeControl>) => {
     const next = { ...nativeControlRef.current, ...patch, revision: nativeControlRef.current.revision + 1 };
@@ -74,13 +76,14 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
     setError(false);
     try {
       if (NativePreview) {
-        setPosition(clip.start);
-        updateNativeControl({ seekMs: Math.round(clip.start * 1000), seekToken: nativeControlRef.current.seekToken + 1, playing: true });
+        const target = auditionPosition(position);
+        setPosition(target);
+        updateNativeControl({ seekMs: Math.round(target * 1000), seekToken: nativeControlRef.current.seekToken + 1, playing: true });
         return;
       }
       const player = webVideo.current;
       if (!player) {
-        await nativeVideo.current?.setStatusAsync({ positionMillis: Math.round(clip.start * 1000), shouldPlay: true });
+        await nativeVideo.current?.setStatusAsync({ positionMillis: Math.round(auditionPosition(position) * 1000), shouldPlay: true });
         return;
       }
       if (canProcess && (preset !== 'original' || graph.current)) {
@@ -95,7 +98,8 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
         await current.context.resume();
       }
       if (request.current !== attempt) return;
-      player.currentTime = clip.start;
+      const target = auditionPosition(player.currentTime);
+      if (target !== player.currentTime) player.currentTime = target;
       await player.play();
     } catch {
       if (request.current === attempt) setError(true);
