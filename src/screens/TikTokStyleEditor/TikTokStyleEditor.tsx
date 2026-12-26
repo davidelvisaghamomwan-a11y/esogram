@@ -60,7 +60,7 @@ import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsMotionBlur, supportsVideoAdjustments, supportsVideoLayers } from '@esogram/audio-mixer';
-import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
+import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, restorePhotoBeatDraft, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
 import { exportStoryCut } from '@/lib/media/exportStoryCut';
@@ -1332,6 +1332,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       setPhotoRatios(draft.photoRatios);
       setSlideFilters(draft.slideFilters);
       setMusic(draft.music);
+      setAppliedPhotoBeat(restorePhotoBeatDraft(draft.photoBeat, draft.clips, draft.music?.id));
       setMusicVolume(draft.musicLevel);
       setMusicMuted(draft.musicMuted || draft.musicLevel <= 0);
       setVideoVolume(draft.videoVolume);
@@ -5432,6 +5433,10 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, start: voiceStart, sourceStart: voiceSourceStart, keepsOriginal: keepOriginalSound } : undefined,
     cover: cover ? { ...cover, text: coverText, color: coverColor } : undefined,
     autoCutPlan, rotationDeg, duckingEnabled, coverTimeMs,
+    photoBeat: savedPhotoBeat && originalClips.length === savedPhotoBeat.ids.length &&
+      originalClips.every((item, index) => item.type === 'photo' && item.id === savedPhotoBeat.ids[index] && item.uri === savedPhotoBeat.uris[index])
+      ? { audioId: savedPhotoBeat.audioId, clipIds: [...savedPhotoBeat.ids], boundaries: [...savedPhotoBeat.boundaries],
+          startMs: savedPhotoBeat.startMs, durationMs: savedPhotoBeat.durationMs } : null,
   };
 
   useEffect(() => {
@@ -5445,7 +5450,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       });
     }, 400);
     return () => clearTimeout(timer);
-  }, [appActive, clips, videoOverlays, texts, stickers, slideFilters, effectId, effectStrength, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms, autoCutPlan, rotationDeg, duckingEnabled, coverTimeMs, soundCues, adjustments, magicLook, voiceUri, voiceDurationSec, voiceSourceStart, voiceStart, voiceVolume, keepOriginalSound]);
+  }, [appActive, clips, videoOverlays, texts, stickers, slideFilters, effectId, effectStrength, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms, autoCutPlan, savedPhotoBeat, rotationDeg, duckingEnabled, coverTimeMs, soundCues, adjustments, magicLook, voiceUri, voiceDurationSec, voiceSourceStart, voiceStart, voiceVolume, keepOriginalSound]);
 
   useTimelineAudioPreview({
     enabled: (multiTrackOpen || postPreview) && appActive && playing && mediaReady && !videoWaiting,

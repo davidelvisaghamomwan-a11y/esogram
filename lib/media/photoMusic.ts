@@ -115,3 +115,24 @@ export function photoPageAtBeat(schedule: readonly number[], positionMs: number)
   const next = schedule.findIndex((beat) => beat > positionMs);
   return next < 0 ? schedule.length : next;
 }
+
+/** Drafts store photo identities instead of temporary file paths. */
+export type PhotoBeatDraft = {
+  audioId: string;
+  clipIds: string[];
+  boundaries: number[];
+  startMs: number;
+  durationMs: number;
+};
+
+export function restorePhotoBeatDraft(value: PhotoBeatDraft | null | undefined,
+  clips: readonly { id: string; uri: string; type: string }[], audioId?: string):
+  { audioId: string; ids: string[]; uris: string[]; boundaries: number[]; startMs: number; durationMs: number; token: number } | null {
+  if (!value || !audioId || value.audioId !== audioId || !Array.isArray(value.clipIds) ||
+      value.clipIds.length !== clips.length || new Set(value.clipIds).size !== clips.length ||
+      !Number.isFinite(value.startMs) || value.startMs < 0 || !Number.isFinite(value.durationMs) ||
+      clips.some((clip, index) => clip.type !== 'photo' || !clip.uri || clip.id !== value.clipIds[index]) ||
+      !readPhotoBeatSchedule(value.boundaries, clips.length, value.durationMs / 1000)) return null;
+  return { audioId, ids: [...value.clipIds], uris: clips.map((clip) => clip.uri),
+    boundaries: [...value.boundaries], startMs: value.startMs, durationMs: value.durationMs, token: 0 };
+}

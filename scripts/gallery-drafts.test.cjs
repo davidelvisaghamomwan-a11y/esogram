@@ -74,7 +74,7 @@ test('loading an existing video project preserves active clip, playhead and edit
 
 test('draft storage preserves candidate curve metadata across save, reload and a failed overwrite', async () => {
   const values = new Map();
-  const files = new Map([['file:///source.mp4', 'original video']]);
+  const files = new Map([['file:///source.mp4', 'original video'], ['file:///a.jpg', 'photo a'], ['file:///b.jpg', 'photo b']]);
   let sequence = 0, failCopy = false;
   const storage = {
     getItem: async key => values.get(key) ?? null,
@@ -125,4 +125,19 @@ test('draft storage preserves candidate curve metadata across save, reload and a
   assert.equal(values.get([...values.keys()][0]), persistedBefore);
   const [afterFailure] = await module.listProjects('owner', 'name');
   assert.deepEqual((await module.loadSharedEditorDraft(afterFailure)).clips.map(clip => clip.speedCurve), [firstCurve, secondCurve]);
+  failCopy = false;
+  const beat = { audioId: 'song', clipIds: ['photo-a', 'photo-b'], boundaries: [2500], startMs: 1000, durationMs: 5000 };
+  const photos = { clips: [{ id: 'photo-a', type: 'photo', uri: 'file:///a.jpg' },
+    { id: 'photo-b', type: 'photo', uri: 'file:///b.jpg' }], photoBeat: beat };
+  await module.saveSharedEditorDraft('photo-owner', photos, 'name');
+  const [savedPhoto] = await module.listProjects('photo-owner', 'name');
+  const restoredPhoto = await module.loadSharedEditorDraft(savedPhoto);
+  const { restorePhotoBeatDraft } = load('lib/media/photoMusic.ts', () => { throw Error('unexpected import'); });
+  const restoredBeat = restorePhotoBeatDraft(restoredPhoto.photoBeat, restoredPhoto.clips, 'song');
+  assert.deepEqual(restoredBeat.boundaries, [2500]);
+  assert.deepEqual(restoredBeat.uris, restoredPhoto.clips.map(clip => clip.uri));
+  assert.notEqual(restoredBeat.uris[0], photos.clips[0].uri);
+  assert.equal(restorePhotoBeatDraft(restoredPhoto.photoBeat, [...restoredPhoto.clips].reverse(), 'song'), null);
+  assert.equal(restorePhotoBeatDraft(restoredPhoto.photoBeat, restoredPhoto.clips, 'different-song'), null);
+  assert.equal(restorePhotoBeatDraft({ ...beat, boundaries: [6000] }, restoredPhoto.clips, 'song'), null);
 });
