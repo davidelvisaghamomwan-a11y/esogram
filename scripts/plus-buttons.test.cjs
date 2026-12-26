@@ -2,9 +2,9 @@
  * Plus button checks.
  *
  * The centre + in the bottom bar is the reference Create action. The
- * top-right + on your own Profile and the "Your story" plus on Home must call
- * the same shared function and open the same screen, with the same options in
- * the same order. There is no second Create menu.
+ * "Your story" plus on Home calls the same shared function for Story mode.
+ * The top-right button on your own Profile is a Live icon that opens the
+ * live stream setup, not the Create camera.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -56,18 +56,23 @@ assert.match(bottomBar, /import \{ openCreateCamera \} from '@\/src\/navigation\
 assert.match(bottomBar, /const openCamera = \(\) => openCreateCamera\(\)/, 'bottom + calls the shared Create action with no mode override');
 assert.match(bottomBar, /renderCreate\(openCamera,/, 'the centre + uses that action');
 
-// ---- Profile page top-right + ---------------------------------------------
+// ---- Profile page top-right Live button -----------------------------------
 const profile = read('components/profile/ProfileScreen.tsx');
-assert.match(profile, /import \{ openCreateCamera \} from '@\/src\/navigation\/createFlow'/, 'profile page reuses the same function as the bottom +');
-assert.match(profile, /onCreate=\{\(\) => openCreateCamera\(\)\}/, 'the top-right + calls the same Create action');
+assert.ok(!profile.includes('openCreateCamera'), 'the profile header no longer opens the Create camera');
+assert.match(
+  profile,
+  /onLive=\{\(\) => \{[\s\S]{0,120}guardRestrictedAction\('live'\)[\s\S]{0,80}go\('\/live\/go'\)/,
+  'ProfileHeader onLive opens the live stream setup behind the live restriction guard'
+);
 assert.ok(!profile.includes('createSheet'), 'the profile page has no separate Create menu');
 assert.ok(!profile.includes('title="Create"'), 'the duplicate Create sheet is gone from the profile page');
 assert.ok(!profile.includes('/create/post/picker'), 'the profile page does not keep old Post menu routes');
 assert.ok(!profile.includes("go('/create/live')"), 'the profile page does not keep old Live menu routes');
 
 const header = read('components/ProfileHeader.tsx');
-assert.match(header, /onPress=\{onCreate\}[\s\S]{0,160}accessibilityLabel="Create"[\s\S]{0,160}add-circle-outline/, 'the profile top-right + still calls onCreate');
-assert.match(profile, /<ProfileHeader[\s\S]{0,3000}onCreate=\{\(\) => openCreateCamera\(\)\}/, 'ProfileHeader onCreate is wired to the shared action');
+assert.match(header, /onPress=\{onLive\}[\s\S]{0,160}accessibilityLabel="Live"[\s\S]{0,160}radio-outline/, 'the profile top-right button is the Live icon wired to onLive');
+assert.ok(!header.includes('add-circle-outline'), 'the profile top-right plus icon is gone');
+assert.match(profile, /<ProfileHeader[\s\S]{0,3000}onLive=\{\(\) => \{/, 'ProfileHeader onLive is passed from the profile screen');
 
 // ---- Home "Your story" plus -----------------------------------------------
 const home = read('app/(tabs)/home.jsx');
