@@ -113,6 +113,8 @@ test('voice filter changes reject invalid targets and replace pitch only when se
   assert.equal(store.getState().setActiveClipVoicePitch(id, 1.25), true);
   assert.equal(store.getState().clips[0].voiceFilter, undefined);
   assert.equal(store.getState().setActiveClipVoiceFilter(id, 'megaphone'), true);
+  assert.equal(store.getState().setActiveClipVoiceFilter(id, 'vibrato'), true);
+  assert.equal(store.getState().clips[0].voiceFilter, 'vibrato');
   assert.equal(store.getState().setActiveClipVoiceFilter(id, null), true);
   assert.equal(store.getState().clips[0].voiceFilter, undefined);
   store.getState().initEditor([{ ...asset('photo'), type: 'photo' }], 'post');

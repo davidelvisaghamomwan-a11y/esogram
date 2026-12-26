@@ -95,6 +95,21 @@ class VoiceFilterProcessorTest {
     assertTrue(power(1300) > power(100) * 6)
   }
 
+  @Test fun vibratoModulatesStereoWithoutChangingLengthOrMixingChannels() {
+    val rate = 48000
+    val input = ShortArray(rate * 2) { i ->
+      if (i % 2 == 0) (12000 * sin(2 * PI * 440 * (i / 2) / rate)).toInt().toShort() else 0
+    }
+    val processor = configured("vibrato", channels = 2, rate = rate)
+    val output = process(processor, input, 1000)
+    assertEquals(input.size, output.size)
+    assertTrue(output.indices.filter { it % 2 == 1 }.all { output[it].toInt() == 0 })
+    val meanDifference = (rate / 10 until rate).sumOf { frame -> abs(output[frame * 2].toDouble() - input[frame * 2]) } / (rate * 0.9)
+    assertTrue(meanDifference > 1000)
+    processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+    assertArrayEquals(output, process(processor, input, input.size))
+  }
+
   @Test fun rejectsUnknownEffectsAndUnsupportedFormats() {
     assertThrows(IllegalArgumentException::class.java) { VoiceFilterProcessor("unknown") }
     val processor = VoiceFilterProcessor("robot")

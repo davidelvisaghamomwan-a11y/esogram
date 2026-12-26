@@ -117,7 +117,7 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     if (hasMappedFilter && hasClipFilter) throw new Error('A voice effect has conflicting sources.');
     const hasVoiceFilter = hasMappedFilter || hasClipFilter;
     const voiceFilter = hasMappedFilter ? timeline.voiceFilters?.[clip.id] : clip.voiceFilter;
-    if (hasVoiceFilter && (hasVoicePitch || !['robot', 'megaphone', 'echo'].includes(voiceFilter as string))) {
+    if (hasVoiceFilter && (hasVoicePitch || !['robot', 'megaphone', 'echo', 'vibrato'].includes(voiceFilter as string))) {
       throw new Error('Invalid voice effect filter.');
     }
     const bounds = curvePoints ? speedCurveBoundsMs(clip.sourceDuration, clip.start, clip.end) : {

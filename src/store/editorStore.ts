@@ -513,7 +513,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     const state = get();
     const clip = state.clips[state.currentClip];
     if (!clip || clip.id !== clipId || clip.type !== 'video' ||
-      (filter !== null && !['robot', 'megaphone', 'echo'].includes(filter))) return false;
+      (filter !== null && !['robot', 'megaphone', 'echo', 'vibrato'].includes(filter))) return false;
     const nextClip: EditorClip = { ...clip };
     if (filter === null) delete nextClip.voiceFilter;
     else { nextClip.voiceFilter = filter; delete nextClip.voicePitch; }

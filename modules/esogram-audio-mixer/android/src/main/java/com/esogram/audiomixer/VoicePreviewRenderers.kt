@@ -13,7 +13,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 @androidx.annotation.OptIn(UnstableApi::class)
 @Suppress("DEPRECATION")
 internal fun voicePreviewAudioSink(effect: String): AudioSink {
-  require(effect in setOf("original", "robot", "megaphone", "echo"))
+  require(effect in setOf("original", "robot", "megaphone", "echo", "vibrato"))
   val processors = mutableListOf<AudioProcessor>(ToInt16PcmAudioProcessor())
   if (effect != "original") processors.add(VoiceFilterProcessor(effect))
 
@@ -29,7 +29,7 @@ internal fun voicePreviewAudioSink(effect: String): AudioSink {
 /** Keeps video and filtered audio on the same ExoPlayer clock. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun voicePreviewRenderers(context: Context, effect: String): DefaultRenderersFactory {
-  require(effect in setOf("original", "robot", "megaphone", "echo"))
+  require(effect in setOf("original", "robot", "megaphone", "echo", "vibrato"))
   return object : DefaultRenderersFactory(context) {
     override fun buildAudioSink(
       context: Context,

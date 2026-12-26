@@ -85,6 +85,16 @@ test('an audition cannot be saved or recorded until cleared', async () => {
   f.button(tree, 'Save voice effects').props.onPress(); assert.equal(f.closed, 1);
 });
 
+test('Vibrato can be auditioned in the video editor and cleared', async () => {
+  const f = fixture('web'); let tree = f.render();
+  assert.equal(f.button(tree, 'Vibrato').props.disabled, false);
+  f.button(tree, 'Vibrato').props.onPress(); await flush(); tree = f.render();
+  assert.equal(f.button(tree, 'Vibrato').props.accessibilityState.selected, true);
+  assert.equal(f.button(tree, 'Save voice effects').props.disabled, true);
+  f.button(tree, 'Clear voice effect').props.onPress(); await flush(); tree = f.render();
+  assert.equal(f.button(tree, 'Save voice effects').props.disabled, false);
+});
+
 test('pause wins over a pending effect preview', async () => {
   const f = fixture('web'); let tree = f.render();
   f.button(tree, 'Echo').props.onPress(); await flush(); tree = f.render();
@@ -140,6 +150,7 @@ test('a supported Android preview sends effect, seek and playback commands and i
   assert.equal(props.seekMs, 2000);
   assert.equal(props.seekToken, 1);
   assert.equal(f.button(tree, 'Save voice effects').props.disabled, true);
+  assert.equal(f.button(tree, 'Vibrato').props.disabled, false);
   const firstRevision = props.revision;
   f.slider(tree).props.onChangeEnd(4.5); await flush(); tree = f.render();
   props = f.getPreviewProps();

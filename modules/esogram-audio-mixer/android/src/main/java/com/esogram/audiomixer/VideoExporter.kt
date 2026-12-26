@@ -61,7 +61,7 @@ object VideoExporter {
         it.endMs - it.startMs <= 10.0 || (it.sourceUri ?: videoUri).isNullOrBlank() ||
         (it.playbackSpeed ?: speed) !in 0.25..4.0 ||
         (it.voicePitch != null && (it.still || !it.voicePitch!!.isFinite() || it.voicePitch!! !in 0.5..2.0)) ||
-        (it.voiceFilter != null && (it.still || it.voicePitch != null || it.voiceFilter !in listOf("robot", "megaphone", "echo"))) ||
+        (it.voiceFilter != null && (it.still || it.voicePitch != null || it.voiceFilter !in listOf("robot", "megaphone", "echo", "vibrato"))) ||
         (it.backgroundImageUri != null && (it.still ||
           Uri.parse(it.backgroundImageUri).scheme !in listOf("file", "content"))) }
     ) {

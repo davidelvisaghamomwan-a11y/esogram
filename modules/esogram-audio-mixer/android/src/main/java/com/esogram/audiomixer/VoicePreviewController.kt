@@ -3,7 +3,7 @@ package com.esogram.audiomixer
 internal data class VoicePreviewConfig(val uri: String, val effect: String, val startMs: Long, val endMs: Long) {
   fun validate() {
     require(uri.startsWith("file://") || uri.startsWith("content://"))
-    require(effect in setOf("original", "robot", "megaphone", "echo"))
+    require(effect in setOf("original", "robot", "megaphone", "echo", "vibrato"))
     require(startMs >= 0 && endMs > startMs)
   }
 }

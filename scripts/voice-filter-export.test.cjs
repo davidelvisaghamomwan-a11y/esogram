@@ -34,7 +34,7 @@ test('older or gated native builds reject filters but still accept ordinary expo
 
 test('a compatible module receives the selected filters on both export routes', async () => {
   const { mixer, calls } = bridge(true);
-  const options = timeline([segment(), segment('robot'), segment('megaphone'), segment('echo')]);
+  const options = timeline([segment(), segment('robot'), segment('megaphone'), segment('echo'), segment('vibrato')]);
   await mixer.exportTimeline(options);
   await mixer.exportVideo('file:///sample.mp4', { segments: [segment('echo')] });
   assert.deepEqual(calls[0], ['timeline', options]);

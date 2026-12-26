@@ -56,7 +56,7 @@ class VoicePreviewPlaybackTest {
       instrumentation.context.assets.open("voice-preview-sample.mp4").use { input ->
         sample.outputStream().use { output -> input.copyTo(output) }
       }
-      for (effect in listOf("original", "robot", "megaphone", "echo")) {
+      for (effect in listOf("original", "robot", "megaphone", "echo", "vibrato")) {
         val failure = AtomicReference<PlaybackException>()
         val rendered = AtomicBoolean(false)
         val frames = ImageReader.newInstance(160, 284, ImageFormat.YUV_420_888, 3)

@@ -65,6 +65,24 @@ test('changing Robot to Megaphone stops modulation and replaces the signal path'
   assert.deepEqual(source.outputs, []);
 });
 
+test('vibrato modulates the delay and releases its oscillator', () => {
+  const { source, context, nodes } = fixture();
+  const disconnect = connectVoiceEffect(context, source, 'vibrato');
+  const [, speaker, delay, depth, oscillator] = nodes;
+  assert.equal(delay.delayTime.value, 0.012);
+  assert.equal(depth.gain.value, 0.006);
+  assert.equal(oscillator.frequency.value, 5);
+  assert.deepEqual(source.outputs, [delay]);
+  assert.deepEqual(delay.outputs, [speaker]);
+  assert.deepEqual(oscillator.outputs, [depth]);
+  assert.deepEqual(depth.outputs, [delay.delayTime]);
+  assert.equal(oscillator.starts, 1);
+  disconnect();
+  assert.equal(oscillator.stops, 1);
+  assert.deepEqual(source.outputs, []);
+  assert.deepEqual(delay.outputs, []);
+});
+
 test('a failed echo connection releases its partial graph', () => {
   const { source, context, nodes } = fixture();
   const connect = source.connect;

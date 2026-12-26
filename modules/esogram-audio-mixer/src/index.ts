@@ -33,7 +33,7 @@ export type VideoDetailOptions = {
   grain?: number;
 };
 
-export type VideoVoiceFilter = 'robot' | 'megaphone' | 'echo';
+export type VideoVoiceFilter = 'robot' | 'megaphone' | 'echo' | 'vibrato';
 
 export type VideoExportSegment = {
   startMs: number;
@@ -330,7 +330,7 @@ function validateVoiceFilter(segments: VideoExportSegment[]): void {
   if (!altered.length) return;
   if (!NativeMixer?.supportsVoiceFilter?.()) throw new Error('Voice effect export is not available in this app build.');
   if (altered.some((segment) => segment.still || segment.voicePitch !== undefined ||
-      !['robot', 'megaphone', 'echo'].includes(segment.voiceFilter as string))) {
+      !['robot', 'megaphone', 'echo', 'vibrato'].includes(segment.voiceFilter as string))) {
     throw new Error('Invalid voice effect filter.');
   }
 }

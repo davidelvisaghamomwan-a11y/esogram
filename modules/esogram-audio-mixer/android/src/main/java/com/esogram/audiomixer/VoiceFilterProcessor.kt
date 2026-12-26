@@ -7,6 +7,8 @@ import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -25,7 +27,7 @@ internal class VoiceFilterProcessor(private val effect: String) : BaseAudioProce
   private var a1 = 0.0
   private var a2 = 0.0
 
-  init { require(effect in setOf("robot", "megaphone", "echo")) }
+  init { require(effect in setOf("robot", "megaphone", "echo", "vibrato")) }
 
   override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
     if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.sampleRate !in 8000..192000 ||
@@ -38,7 +40,12 @@ internal class VoiceFilterProcessor(private val effect: String) : BaseAudioProce
     delayIndex = 0
     val channels = inputAudioFormat.channelCount
     val rate = inputAudioFormat.sampleRate
-    delay = if (effect == "echo") IntArray((rate * 0.24).roundToInt().coerceAtLeast(1) * channels) else IntArray(0)
+    val delayFrames = when (effect) {
+      "echo" -> (rate * 0.24).roundToInt().coerceAtLeast(1)
+      "vibrato" -> ceil(rate * 0.018).toInt() + 2
+      else -> 0
+    }
+    delay = IntArray(delayFrames * channels)
     x1 = DoubleArray(channels); x2 = DoubleArray(channels); y1 = DoubleArray(channels); y2 = DoubleArray(channels)
     val omega = 2.0 * PI * 1300.0 / rate
     val alpha = sin(omega) / (2.0 * 0.8)
@@ -60,6 +67,9 @@ internal class VoiceFilterProcessor(private val effect: String) : BaseAudioProce
     val output = replaceOutputBuffer(byteCount)
     repeat(byteCount / frameBytes) {
       val gain = if (effect == "robot") sin(phase) else 1.0
+      val delayedFrames = if (effect == "vibrato") (0.012 + 0.006 * sin(phase)) * inputAudioFormat.sampleRate else 0.0
+      val wholeFrames = floor(delayedFrames).toInt()
+      val fraction = delayedFrames - wholeFrames
       repeat(channels) { channel ->
         val input = inputBuffer.short.toInt()
         val sample = when (effect) {
@@ -70,6 +80,15 @@ internal class VoiceFilterProcessor(private val effect: String) : BaseAudioProce
             delayIndex = (delayIndex + 1) % delay.size
             input + previous * 0.42
           }
+          "vibrato" -> {
+            val frames = delay.size / channels
+            val writeFrame = delayIndex / channels
+            delay[delayIndex] = input
+            val recent = ((writeFrame - wholeFrames + frames) % frames) * channels + channel
+            val older = ((writeFrame - wholeFrames - 1 + frames) % frames) * channels + channel
+            delayIndex = (delayIndex + 1) % delay.size
+            delay[recent] * (1.0 - fraction) + delay[older] * fraction
+          }
           else -> {
             val filtered = b0 * input + b2 * x2[channel] - a1 * y1[channel] - a2 * y2[channel]
             x2[channel] = x1[channel]; x1[channel] = input.toDouble()
@@ -79,8 +98,9 @@ internal class VoiceFilterProcessor(private val effect: String) : BaseAudioProce
         }
         output.putShort(sample.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
       }
-      if (effect == "robot") {
-        phase += 2.0 * PI * 42.0 / inputAudioFormat.sampleRate
+      if (effect == "robot" || effect == "vibrato") {
+        val frequency = if (effect == "robot") 42.0 else 5.0
+        phase += 2.0 * PI * frequency / inputAudioFormat.sampleRate
         if (phase >= 2.0 * PI) phase -= 2.0 * PI
       }
     }

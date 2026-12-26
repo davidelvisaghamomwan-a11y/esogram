@@ -1,4 +1,6 @@
-export type WebVoiceEffect = 'original' | 'robot' | 'megaphone' | 'echo';
+import type { VideoVoiceFilter } from '@esogram/audio-mixer';
+
+export type WebVoiceEffect = 'original' | VideoVoiceFilter;
 
 /** Build a short-lived audio graph for the preview. Video timing is unchanged. */
 export function connectVoiceEffect(context: AudioContext, source: MediaElementAudioSourceNode, effect: WebVoiceEffect): () => void {
@@ -46,6 +48,21 @@ export function connectVoiceEffect(context: AudioContext, source: MediaElementAu
         level.gain.value = 0.42;
         source.connect(context.destination);
         source.connect(delay).connect(level).connect(context.destination);
+        break;
+      }
+      case 'vibrato': {
+        const delay = context.createDelay();
+        nodes.push(delay);
+        const depth = context.createGain();
+        nodes.push(depth);
+        oscillator = context.createOscillator();
+        nodes.push(oscillator);
+        delay.delayTime.value = 0.012;
+        depth.gain.value = 0.006;
+        oscillator.frequency.value = 5;
+        oscillator.connect(depth).connect(delay.delayTime);
+        source.connect(delay).connect(context.destination);
+        oscillator.start();
         break;
       }
       default:

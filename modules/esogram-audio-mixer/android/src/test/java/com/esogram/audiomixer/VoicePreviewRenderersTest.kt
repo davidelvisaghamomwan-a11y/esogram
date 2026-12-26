@@ -20,7 +20,7 @@ class VoicePreviewRenderersTest {
       .setPcmEncoding(C.ENCODING_PCM_16BIT).setChannelCount(2).setSampleRate(48000).build()
     val aac = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC)
       .setChannelCount(2).setSampleRate(48000).build()
-    for (effect in listOf("original", "robot", "megaphone", "echo")) {
+    for (effect in listOf("original", "robot", "megaphone", "echo", "vibrato")) {
       val sink = voicePreviewAudioSink(effect)
       assertEquals(AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY, sink.getFormatSupport(pcm))
       assertEquals(AudioSink.SINK_FORMAT_UNSUPPORTED, sink.getFormatSupport(aac))

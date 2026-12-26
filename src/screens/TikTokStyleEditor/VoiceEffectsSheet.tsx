@@ -16,7 +16,7 @@ const presets = [
   ['Equalizer', 'options-outline', colors.sparkle, null],
   ['Echo', 'pulse-outline', colors.prism, 'echo'],
   ['Mic', 'mic-outline', colors.dreamy, null],
-  ['Vibrato', 'swap-vertical-outline', colors.prism, null],
+  ['Vibrato', 'swap-vertical-outline', colors.prism, 'vibrato'],
   ['Synth', 'musical-notes-outline', colors.glow, null],
   ['Magnetic', 'magnet-outline', colors.sparkle, null],
   ['Church', 'business-outline', colors.dreamy, null],
