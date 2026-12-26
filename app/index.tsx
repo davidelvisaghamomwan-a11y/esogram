@@ -31,20 +31,13 @@ import {
   signIn,
   signInWithGoogleIdToken,
   beginGoogleRedirectSignIn,
-  beginFacebookRedirectSignIn,
   completeGoogleRedirectSignIn,
-  signInWithFacebookAccessToken,
   signOut,
   fetchSessionUser,
   verifyLoginTwoFactor,
 } from '@/lib/api';
 import { signInWithGoogleNative } from '@/lib/googleSignIn';
-import { isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
-import {
-  facebookAccessTokenFromResult,
-  facebookAuthErrorMessage,
-  useFacebookAuthRequest,
-} from '@/lib/facebookAuth';
+import { isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
 import { isAccountDisabledError } from '@/lib/disabledApi';
 import { suspendedInfoFromError } from '@/lib/suspendedApi';
 import { useSuspendedStore } from '@/store/suspendedStore';
@@ -98,8 +91,6 @@ export default function App() {
   const [profileDob, setProfileDob] = useState<DobParts>(partsFromISO(''));
   const [profileGender, setProfileGender] = useState('Prefer not to say');
   const [googleBusy, setGoogleBusy] = useState(false);
-  const [facebookBusy, setFacebookBusy] = useState(false);
-  const [facebookRequest, , promptFacebook] = useFacebookAuthRequest();
   const [checkingSession, setCheckingSession] = useState(true);
   // Shown when the Worker answers `two_factor_required` after a good password.
   const [twoFactorPrompt, setTwoFactorPrompt] = useState(false);
@@ -222,7 +213,7 @@ export default function App() {
   }, [router, reactivateMode, cancelDeletionMode, addMode]);
 
   const onGoogleLoginPress = async () => {
-    if (busy || googleBusy || facebookBusy) return;
+    if (busy || googleBusy) return;
     setError('');
     if (Platform.OS !== 'web' && !isGoogleConfigured) {
       setError('Google sign-in needs the Android and Web OAuth client IDs to be configured for Esogram.');
@@ -270,69 +261,6 @@ export default function App() {
       setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
     } finally {
       setGoogleBusy(false);
-    }
-  };
-
-  const onFacebookLoginPress = async () => {
-    if (busy || googleBusy || facebookBusy) return;
-    setError('');
-    if (Platform.OS === 'web') {
-      if (!isFirebaseConfigured) {
-        setError(t.login.notConfigured);
-        return;
-      }
-      setFacebookBusy(true);
-      try {
-        await beginFacebookRedirectSignIn();
-      } catch (err) {
-        if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
-        if (openDisabledPage(err, identifier.trim() || 'this account')) return;
-        setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
-      } finally {
-        setFacebookBusy(false);
-      }
-      return;
-    }
-    if (!isFacebookConfigured) {
-      setError('Facebook sign-in is not configured yet. Add the Facebook App ID to the Esogram Android build configuration.');
-      return;
-    }
-    if (!facebookRequest) {
-      setError('Facebook sign-in is still loading. Try again in a moment.');
-      return;
-    }
-    setFacebookBusy(true);
-    try {
-      await captureActiveAccountAuth();
-      const result = await promptFacebook();
-      const resultError = facebookAuthErrorMessage(result);
-      if (resultError) throw new Error(resultError);
-      const accessToken = facebookAccessTokenFromResult(result);
-      if (!accessToken) return;
-      const signedIn = await signInWithFacebookAccessToken(accessToken);
-      if (signedIn.profile) {
-        await rememberAccountProfile(signedIn.profile).catch(() => false);
-        router.replace('/home');
-      } else {
-        // A new Facebook account has no username and no date of birth. Both are
-        // required, so the app opens the finish page instead of the feed.
-        router.replace({
-          pathname: '/finish-signup',
-          params: { name: signedIn.displayName },
-        });
-      }
-    } catch (err) {
-      if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
-      if (openDisabledPage(err, identifier.trim() || 'this account')) return;
-      if (err instanceof ApiError && err.code === 'two_factor_required') {
-        setError('');
-        setTwoFactorCode('');
-        setTwoFactorPrompt(true);
-        return;
-      }
-      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
-    } finally {
-      setFacebookBusy(false);
     }
   };
 
@@ -843,9 +771,9 @@ export default function App() {
         {!twoFactorPrompt && !linking ? (
           <>
             <TouchableOpacity
-              style={[styles.loginButton, (busy || googleBusy || facebookBusy) && styles.loginButtonBusy]}
+              style={[styles.loginButton, (busy || googleBusy) && styles.loginButtonBusy]}
               onPress={onLoginPress}
-              disabled={busy || googleBusy || facebookBusy}>
+              disabled={busy || googleBusy}>
               {busy ? (
                 <ActivityIndicator color={theme.onAccent} />
               ) : (
@@ -866,25 +794,13 @@ export default function App() {
             <TouchableOpacity
               style={styles.googleRow}
               onPress={onGoogleLoginPress}
-              disabled={busy || googleBusy || facebookBusy}>
+              disabled={busy || googleBusy}>
               {googleBusy ? (
                 <ActivityIndicator color={theme.google} />
               ) : (
                 <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
               )}
               <Text style={[styles.googleLabel, type.bodyStrong]}>Continue with Google</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.facebookRow}
-              onPress={onFacebookLoginPress}
-              disabled={busy || googleBusy || facebookBusy}>
-              {facebookBusy ? <ActivityIndicator color={theme.facebook} /> : (
-                <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
-                  <Text style={styles.facebookBadgeText}>f</Text>
-                </View>
-              )}
-              <Text style={[styles.facebookLabel, type.bodyStrong]}>{t.login.facebook}</Text>
             </TouchableOpacity>
           </>
         ) : null}
@@ -1045,37 +961,6 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   },
   googleG: { fontSize: 20, fontWeight: '700' },
   googleLabel: { color: theme.text, fontSize: 15, fontWeight: '600' },
-  facebookRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    minHeight: TOUCH_TARGET,
-  },
-  facebookBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  facebookBadgeText: {
-    color: theme.onAccent,
-    fontSize: 15,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  facebookLabel: {
-    color: theme.text,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  facebookNote: {
-    color: theme.textMuted,
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: 6,
-  },
   linkTap: {
     minHeight: TOUCH_TARGET,
     justifyContent: 'center',
