@@ -6600,12 +6600,23 @@ async function serveMedia(request, env, params) {
        AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')`,
       ownerId, key, key, key, key
     );
-    if (!post || post.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
-    if (Number(post.author_private) === 1 || post.audience !== 'EVERYONE') {
-      const viewer = await currentUser(request, env);
-      if (!viewer || !(await one(env, `SELECT p.id ${VISIBLE_POSTS} AND p.id = ?`, ...visiblePostParams(viewer.id), post.id))) {
-        return new Response('Not found', { status: 404, headers: CORS });
+    if (post) {
+      if (post.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
+      if (Number(post.author_private) === 1 || post.audience !== 'EVERYONE') {
+        const viewer = await currentUser(request, env);
+        if (!viewer || !(await one(env, `SELECT p.id ${VISIBLE_POSTS} AND p.id = ?`, ...visiblePostParams(viewer.id), post.id))) {
+          return new Response('Not found', { status: 404, headers: CORS });
+        }
       }
+    } else {
+      // Admin advert media and logos are uploaded under post/<admin id>/ without
+      // a post row. Serve them only when a platform advert references the key.
+      const ad = await one(
+        env,
+        "SELECT id FROM ads WHERE source='PLATFORM' AND advertiser_id=? AND (media_key=? OR advertiser_avatar_key=?) LIMIT 1",
+        ownerId, key, key
+      );
+      if (!ad) return new Response('Not found', { status: 404, headers: CORS });
     }
   } else if (kind === 'story') {
     const viewer = await currentUser(request, env);
