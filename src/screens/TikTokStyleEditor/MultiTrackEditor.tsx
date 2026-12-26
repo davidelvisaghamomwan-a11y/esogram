@@ -26,6 +26,7 @@ import {
   timelineRulerSteps,
 } from './multiTrackLayout';
 import { readWebFilmstrip } from './webFilmstrip';
+import { VoiceEffectsSheet } from './VoiceEffectsSheet';
 import { SpeedSheet } from './SpeedSheet';
 import { CurveSpeedSheet, type CurveSpeedSession } from './CurveSpeedSheet';
 
@@ -40,6 +41,7 @@ type Props = {
   onTool: (tool: Tool) => void; onTrim: (start: number, end: number) => void; onTrimInteraction: (active: boolean) => void; onUndo: () => void; onRedo: () => void;
   onSplit: () => Promise<'ok' | 'edge' | 'unavailable'>;
   onDelete: (clipId: string) => boolean;
+  onOpenVoiceEffects: () => void;
   onOpenSpeed: () => Promise<string | null>;
   onChangeSpeed: (clipId: string, speed: number) => boolean;
   canUndo: boolean; canRedo: boolean;
@@ -105,7 +107,7 @@ async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string
 }
 
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession }: Props) {
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession }: Props) {
   const { width, height } = useWindowDimensions();
   const keyboardPad = useKeyboardPadding();
   const insets = useSafeAreaInsets();
@@ -118,6 +120,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const [editMode, setEditMode] = useState(false);
   const [editNotice, setEditNotice] = useState('');
   const [splitting, setSplitting] = useState(false);
+  const [voiceClipId, setVoiceClipId] = useState<string | null>(null);
   const [speedClipId, setSpeedClipId] = useState<string | null>(null);
   const [curveCustomOpen, setCurveCustomOpen] = useState(false);
   const curveSessionRef = useRef(curveSession);
@@ -506,6 +509,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         </View> : null}
       </View>
     </View>
+    {active && voiceClipId && activeClip?.id === voiceClipId ? <VoiceEffectsSheet key={voiceClipId} clip={activeClip} onClose={() => setVoiceClipId(null)} /> : null}
     {renderMagic?.(frames[clips[currentClip]?.id]?.[0])}
     {captionSheet ? <View style={[styles.captionSheetOverlay, { height: sheetHeight, bottom: keyboardPad }]}>{captionSheet}</View> : null}
     {editNotice && editMode ? <Text accessibilityLiveRegion="polite" style={styles.editNotice}>{editNotice}</Text> : null}
@@ -520,12 +524,18 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         { id: 'voice', icon: 'mic-outline', name: editNames[3] },
         { id: 'motion', icon: 'walk-outline', name: editNames[4] },
       ] as const).map((item) => {
-        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : item.id === 'speed' ? activeClip?.type !== 'video' : item.id !== 'split');
+        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
         return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ disabled }} disabled={disabled}
           onPress={() => {
             if (splitPending.current) return;
             if (item.id === 'delete') {
               if (activeClip && onDelete(activeClip.id)) setEditNotice('');
+              return;
+            }
+            if (item.id === 'voice') {
+              if (activeClip?.type !== 'video') return;
+              onOpenVoiceEffects();
+              setVoiceClipId(activeClip.id);
               return;
             }
             if (item.id === 'speed') {

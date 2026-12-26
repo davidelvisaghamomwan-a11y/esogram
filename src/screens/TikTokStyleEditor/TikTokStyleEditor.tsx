@@ -5338,7 +5338,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         }
       }} muted={originalLevel <= 0} active={appActive}
       canUndo={editHistory.canUndo} canRedo={editHistory.canRedo} onUndo={editHistory.undo} onRedo={editHistory.redo}
-      onSeek={seekTimeline} onPlay={togglePlay} onTrim={trimActiveClip} onTrimInteraction={setHistoryGesture} onSplit={split} onDelete={removeClipById} onOpenSpeed={openClipSpeed} onChangeSpeed={changeClipSpeed}
+      onSeek={seekTimeline} onPlay={togglePlay} onTrim={trimActiveClip} onTrimInteraction={setHistoryGesture} onSplit={split} onDelete={removeClipById} onOpenVoiceEffects={pauseVideo} onOpenSpeed={openClipSpeed} onChangeSpeed={changeClipSpeed}
       onMute={() => setVideoVolume((value) => { if (value > 0) { lastOriginalVolume.current = value; return 0; } return lastOriginalVolume.current; })}
       onBack={() => { if (captionsOpen) closeCaptions(); else if (magicOpen) setMagicOpen(false); else if (panel === 'effects') setPanel(null); else leaveMultiTrack(); }} onNext={() => { leaveMultiTrack(false); goNext(); }}
       onAdd={() => { returnToMultiTrack.current = true; leaveMultiTrack(); setGalleryOpen(true); }}
