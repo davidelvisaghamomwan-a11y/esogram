@@ -12,7 +12,6 @@ import { loadSession } from '@/lib/session';
  *     video. A tap opens the full-screen Reel; Back returns to the same feed spot.
  *   - One tap opens the full-screen Reel player on this post; a double tap
  *     likes. With Auto-play turned off, the first tap starts the clip instead.
- *   - The 2px progress bar sits at the bottom. Tap it to seek.
  *   - A clip longer than 60s offers "Watch more" → the full-screen player.
  *   - A failed clip keeps the poster and offers Retry.
  *
@@ -37,8 +36,6 @@ import {
   StyleSheet,
   Text,
   View,
-  type GestureResponderEvent,
-  type LayoutChangeEvent,
 } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Icon } from '@/components/Icon';
@@ -51,9 +48,7 @@ import { canReuseFeedVideoCache, feedVideoSource, isWorkerVideo } from '@/lib/me
 import { prepareFeedReelOpen } from '@/lib/feedReelOpen';
 import { API_BASE_URL } from '@/lib/config';
 import { getCachedVideoUri, getCachedVideoUriSync } from '@/lib/videoCache';
-import { formatVideoTime,
-  needsWatchMore,
-} from '@/lib/mockFeedVideo';
+import { needsWatchMore } from '@/lib/mockFeedVideo';
 import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
@@ -153,7 +148,6 @@ export function PostVideoPlayer({
   // Only used when Auto-play is off: the first tap starts this card.
   const [startedByUser, setStartedByUser] = useState(false);
   const [showTags, setShowTags] = useState(false);
-  const [trackWidth, setTrackWidth] = useState(0);
   const [failed, setFailed] = useState(false);
   const lastTap = useRef(0);
   // A single tap waits for the double-tap window before it opens the Reel.
@@ -181,7 +175,7 @@ export function PostVideoPlayer({
     currentTime: 0, currentLiveTimestamp: null, currentOffsetFromLive: null, bufferedPosition: 0,
   });
   // The player reports every 250ms, so the bar and the clock move smoothly.
-  const { currentTime, bufferedPosition } = useEvent(player, 'timeUpdate', {
+  const { currentTime } = useEvent(player, 'timeUpdate', {
     currentTime: 0,
     currentLiveTimestamp: null,
     currentOffsetFromLive: null,
@@ -198,8 +192,6 @@ export function PostVideoPlayer({
   }, [active, audio?.loopToFit, audioPlayer, audioReady, currentTime]);
 
   const duration = Number.isFinite(player.duration) ? player.duration : 0;
-  const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
-  const buffered = duration > 0 ? Math.min(1, bufferedPosition / duration) : 0;
   // A tall file is the 1080-class source; the Worker may still send 480.
   const isHd = height >= 900;
   const longClip = needsWatchMore(duration);
@@ -449,17 +441,6 @@ export function PostVideoPlayer({
     }, 280);
   };
 
-  /** Tap the thin bar to jump. A 18px touch area wraps the 2px line. */
-  const seek = (event: GestureResponderEvent) => {
-    if (!duration || !trackWidth) return;
-    const ratio = Math.max(0, Math.min(1, event.nativeEvent.locationX / trackWidth));
-    try {
-      player.currentTime = ratio * duration;
-    } catch {
-      player.seekBy(0);
-    }
-  };
-
   const retry = async () => {
     if (!source) return;
     // A broken saved copy or a quality override can mask a working original.
@@ -581,29 +562,11 @@ export function PostVideoPlayer({
         </Pressable>
       ) : null}
 
-      <Text style={styles.duration} pointerEvents="none">
-        {formatVideoTime(currentTime || duration)}
-      </Text>
-
       <MuteButton
         muted={isMutedGlobal}
         onPress={toggleMute}
         label={isMutedGlobal ? labels.unmute : labels.mute}
       />
-
-      {/* Progress: 2px white fill on a grey track; tap to seek. */}
-      <RNPressable
-        onPress={seek}
-        onLayout={(event: LayoutChangeEvent) => setTrackWidth(event.nativeEvent.layout.width)}
-        style={styles.progressTouch}
-        accessibilityRole="adjustable"
-        accessibilityLabel="Video progress"
-        accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}>
-        <View style={styles.track}>
-          <View style={[styles.buffered, { width: `${buffered * 100}%` }]} />
-          <View style={[styles.fill, { width: `${progress * 100}%` }]} />
-        </View>
-      </RNPressable>
     </View>
   );
 }
@@ -642,16 +605,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.55)',
   },
   hdText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
-  duration: {
-    position: 'absolute',
-    right: 54,
-    bottom: 10,
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-    textShadowColor: 'rgba(0,0,0,0.5)',
-    textShadowRadius: 3,
-  },
   watchMore: {
     position: 'absolute',
     left: 12,
@@ -681,15 +634,4 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.6)',
   },
   tagText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
-  progressTouch: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 18,
-    justifyContent: 'flex-end',
-  },
-  track: { height: 2, backgroundColor: 'rgba(115,115,115,0.8)', overflow: 'hidden' },
-  buffered: { position: 'absolute', height: 2, backgroundColor: 'rgba(255,255,255,0.4)' },
-  fill: { height: 2, backgroundColor: '#FFFFFF' },
 });
