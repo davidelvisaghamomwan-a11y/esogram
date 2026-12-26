@@ -8,12 +8,13 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { colors, radius, TOUCH } from '../theme';
 
 /** Review the actual rendered image before sending it to the shared editor. */
-export default function PhotoBackgroundReview({ uri, hasEditorEffects, onRetake, onContinue, onAdjust }: {
+export default function PhotoBackgroundReview({ uri, hasEditorEffects, onRetake, onContinue, onAdjust, onChangeBackground }: {
   uri: string;
   hasEditorEffects: boolean;
   onRetake: () => void;
   onContinue: () => void;
   onAdjust?: (transform: PersonTransform) => Promise<boolean>;
+  onChangeBackground?: (transform: PersonTransform) => Promise<boolean | null>;
 }) {
   const insets = useSafeAreaInsets();
   const [loadedUri, setLoadedUri] = useState<string | null>(null);
@@ -46,6 +47,21 @@ export default function PhotoBackgroundReview({ uri, hasEditorEffects, onRetake,
     const value = Math.round(Math.max(min, Math.min(max, transform[field] + delta)) * 100) / 100;
     if (value !== transform[field]) void adjust({ ...transform, [field]: value });
   };
+  const changeBackground = async () => {
+    if (!onChangeBackground || busy.current || !loaded) return;
+    busy.current = true;
+    setAdjusting(true);
+    setAdjustError(false);
+    try {
+      const changed = await onChangeBackground(transform);
+      if (changed === false && mounted.current) setAdjustError(true);
+    } catch {
+      if (mounted.current) setAdjustError(true);
+    } finally {
+      busy.current = false;
+      if (mounted.current) setAdjusting(false);
+    }
+  };
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 }]}>
       <Text accessibilityRole="header" style={styles.title}>Review your photo</Text>
@@ -56,6 +72,12 @@ export default function PhotoBackgroundReview({ uri, hasEditorEffects, onRetake,
         {!loaded && !failed ? <ActivityIndicator color={colors.text} accessibilityLabel="Loading photo" /> : null}
         {failed ? <Text style={styles.error}>Could not load this photo. Please retake it.</Text> : null}
       </View>
+      {onChangeBackground ? <Pressable accessibilityRole="button" accessibilityLabel="Change photo background"
+        accessibilityState={{ disabled: adjusting || !loaded }} disabled={adjusting || !loaded}
+        onPress={() => void changeBackground()} style={styles.changeBackground}>
+        <Ionicons name="images-outline" size={18} color={colors.text} />
+        <Text style={styles.buttonText}>Change background</Text>
+      </Pressable> : null}
       {onAdjust ? <View>
         <Text style={styles.subtitle}>{adjusting ? 'Updating photo…' : 'Move and resize the person'}</Text>
         <View style={styles.controls}>
@@ -96,6 +118,7 @@ const styles = StyleSheet.create({
   error: { color: colors.text, backgroundColor: colors.overlaySurface, textAlign: 'center', padding: 12 },
   controls: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap' },
   control: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
+  changeBackground: { minHeight: TOUCH, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
   actions: { flexDirection: 'row', gap: 12 },
   button: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   secondaryButton: { backgroundColor: colors.card },

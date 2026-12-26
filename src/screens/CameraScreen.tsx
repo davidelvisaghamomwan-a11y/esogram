@@ -389,12 +389,12 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     openEditorWithAsset(asset);
   };
 
-  const adjustPhotoReview = async (transform: PersonTransform): Promise<boolean> => {
+  const adjustPhotoReview = async (transform?: PersonTransform, background?: string): Promise<boolean> => {
     const session = photoReviewSessionRef.current;
     const previous = photoReviewRef.current;
     if (!session || !previous) return false;
     const generation = captureGeneration.current;
-    const result = await session.render(transform);
+    const result = background ? await session.render(transform, background) : await session.render(transform);
     if (!mountedRef.current || generation !== captureGeneration.current || photoReviewSessionRef.current !== session || photoReviewRef.current !== previous) {
       await deleteAsync(result.uri, { idempotent: true }).catch(() => {});
       return false;
@@ -404,6 +404,17 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     setPhotoReview(next);
     void deleteAsync(previous.uri, { idempotent: true }).catch(() => {});
     return true;
+  };
+
+  const changeReviewBackground = async (transform: PersonTransform): Promise<boolean | null> => {
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'], quality: 1, allowsMultipleSelection: false,
+    });
+    const uri = !picked.canceled && picked.assets?.[0]?.uri;
+    if (!uri || !mountedRef.current) return null;
+    const changed = await adjustPhotoReview(supportsPersonPhotoTransform() ? transform : undefined, uri);
+    if (changed) setPhotoBackground(uri);
+    return changed;
   };
 
   /* ------------------------------- Photo ---------------------------------- */
@@ -745,6 +756,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       hasEditorEffects={Boolean(photoReview.initialFilter || photoReview.initialEffectId)}
       onRetake={discardPhotoReview}
       onAdjust={supportsPersonPhotoTransform() ? adjustPhotoReview : undefined}
+      onChangeBackground={changeReviewBackground}
       onContinue={keepPhotoReview} />;
   }
 

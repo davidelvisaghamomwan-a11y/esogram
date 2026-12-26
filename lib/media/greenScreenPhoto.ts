@@ -15,19 +15,22 @@ export async function renderPhotoBackground(foreground: string, background: stri
 /** A review reuses one mask; dispose waits for in-flight renders before removing it. */
 export async function createPhotoBackgroundSession(foreground: string, background: string) {
   const mask = await createPersonMask(foreground);
+  let currentBackground = background;
   let closed = false;
   let disposal: Promise<void> | undefined;
   const pending = new Set<Promise<PersonMaskResult>>();
   return {
-    render(transform?: PersonTransform): Promise<PersonMaskResult> {
+    render(transform?: PersonTransform, nextBackground?: string): Promise<PersonMaskResult> {
       if (closed) return Promise.reject(new Error('Photo review was closed.'));
+      const backgroundToRender = nextBackground ?? currentBackground;
       const request = (async () => {
-        const result = transform ? await compositePersonPhotoWithTransform(foreground, background, mask.uri, transform)
-          : await compositePersonPhoto(foreground, background, mask.uri);
+        const result = transform ? await compositePersonPhotoWithTransform(foreground, backgroundToRender, mask.uri, transform)
+          : await compositePersonPhoto(foreground, backgroundToRender, mask.uri);
         if (closed) {
           await deleteAsync(result.uri, { idempotent: true }).catch(() => {});
           throw new Error('Photo review was closed.');
         }
+        if (nextBackground) currentBackground = nextBackground;
         return result;
       })();
       pending.add(request);

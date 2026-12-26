@@ -81,6 +81,33 @@ test('review reuses one mask and safely disposes an in-flight adjustment', async
   assert.deepEqual(deleted, ['file:///late.jpg', 'file:///mask.png']);
 });
 
+test('review changes backgrounds without losing the person placement or last successful background', async () => {
+  const calls = [], exports = {};
+  new Function('require', 'exports', transpile(fs.readFileSync('lib/media/greenScreenPhoto.ts', 'utf8')))((id) => {
+    if (id === '@esogram/audio-mixer') return {
+      createPersonMask: async () => { calls.push(['mask']); return { uri: 'file:///mask.png' }; },
+      compositePersonPhoto: async (...args) => { calls.push(args); return { uri: 'file:///initial.jpg' }; },
+      compositePersonPhotoWithTransform: async (...args) => {
+        calls.push(args);
+        if (args[1] === 'content://broken') throw Error('bad background');
+        return { uri: 'file:///result.jpg' };
+      },
+    };
+    if (id === 'expo-file-system/legacy') return { deleteAsync: async () => {} };
+    throw Error(id);
+  }, exports);
+  const session = await exports.createPhotoBackgroundSession('file:///person.jpg', 'content://first');
+  const transform = { scale: 0.8, x: 0.2, y: -0.1 };
+  await session.render();
+  await session.render(transform, 'content://second');
+  await assert.rejects(session.render(transform, 'content://broken'), /bad background/);
+  await session.render(transform);
+  assert.deepEqual(calls[2], ['file:///person.jpg', 'content://second', 'file:///mask.png', transform]);
+  assert.deepEqual(calls[4], ['file:///person.jpg', 'content://second', 'file:///mask.png', transform]);
+  assert.equal(calls.filter(call => call[0] === 'mask').length, 1);
+  await session.dispose();
+});
+
 test('camera reviews the composed photo, discards stale results, and sends ordinary photos to the editor', async () => {
   const file = ts.createSourceFile('CameraScreen.tsx', fs.readFileSync('src/screens/CameraScreen.tsx', 'utf8'),
     ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
