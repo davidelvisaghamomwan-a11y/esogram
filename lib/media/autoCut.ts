@@ -75,6 +75,73 @@ export function autoCutPunchCenters(plan: AutoCutPlan, startMs: number, endMs: n
 /** An estimated beat grid relative to the start of an analyzed music segment. */
 export type AutoCutBeatGrid = { bpm: number; beatsMs: number[]; confidence: number };
 
+/** Arrange selected videos without changing their sources, ending each clip on a song beat. */
+export function arrangeAutoCutVideos<T extends AutoCutClip>(
+  items: readonly { clip: T; speed: number }[], beatsMs: readonly number[], durationMs: number,
+): T[] {
+  if (!items.length || items.length > 30 || !Number.isFinite(durationMs) || durationMs <= 0 || durationMs > 30_000 ||
+      beatsMs.length > 200 || beatsMs.some((beat, index) => !Number.isFinite(beat) || beat <= 0 || beat > durationMs || (index > 0 && beat <= beatsMs[index - 1]))) {
+    throw new Error('The song or selected clips cannot be synced.');
+  }
+  const ids = new Set<string>();
+  const available = items.map(({ clip, speed }) => {
+    if (clip.type !== 'video' || !clip.id || ids.has(clip.id) || clip.speedCurve || !Number.isFinite(speed) || speed < 0.25 || speed > 4 ||
+        !Number.isFinite(clip.start) || !Number.isFinite(clip.end) || !Number.isFinite(clip.sourceDuration) ||
+        clip.start < 0 || clip.end > clip.sourceDuration || clip.end <= clip.start) {
+      throw new Error('Choose valid videos without speed curves for AutoCut.');
+    }
+    ids.add(clip.id);
+    return { maxLength: (clip.end - clip.start) * 1000 / speed, minLength: Math.max(500, 500 / speed) };
+  });
+  const boundaries = [0, ...beatsMs];
+  const target = Math.min(durationMs, available.reduce((sum, value) => sum + value.maxLength, 0)) / items.length;
+  let states = new Map<number, { cost: number; ends: number[] }>([[0, { cost: 0, ends: [] }]]);
+  for (const { maxLength, minLength } of available) {
+    const next = new Map<number, { cost: number; ends: number[] }>();
+    for (const [previousIndex, previous] of states) {
+      for (let index = previousIndex + 1; index < boundaries.length; index += 1) {
+        const length = boundaries[index] - boundaries[previousIndex];
+        if (length < minLength) continue;
+        if (length > maxLength + 0.001) break;
+        const cost = previous.cost + Math.abs(length - target);
+        const existing = next.get(index);
+        if (!existing || cost < existing.cost) next.set(index, { cost, ends: [...previous.ends, boundaries[index]] });
+      }
+    }
+    states = next;
+    if (!states.size) throw new Error('Choose longer videos or a different song to match its beats.');
+  }
+  const result = [...states.values()].reduce((best, state) => {
+    const score = state.cost + (durationMs - state.ends[state.ends.length - 1]) * 0.1;
+    const bestScore = best.cost + (durationMs - best.ends[best.ends.length - 1]) * 0.1;
+    return score < bestScore ? state : best;
+  });
+  let previous = 0;
+  return items.map(({ clip, speed }, index) => {
+    const lengthMs = result.ends[index] - previous;
+    previous = result.ends[index];
+    return { ...clip, end: Math.min(clip.end, clip.start + lengthMs * speed / 1000) };
+  });
+}
+
+/** Analyze a selected song segment and arrange videos against its estimated beat grid. */
+export async function analyzeAutoCutSong<T extends AutoCutClip>(
+  items: readonly { clip: T; speed: number }[], source: string, startMs: number, durationMs: number,
+  readEnvelope: (source: string, startMs: number, durationMs: number) => Promise<{ intervalMs: number; levels: number[] }>,
+  signal?: AbortSignal,
+): Promise<{ clips: T[]; grid: AutoCutBeatGrid }> {
+  if (!source || !Number.isFinite(startMs) || startMs < 0 || !Number.isFinite(durationMs) || durationMs < 2000 || durationMs > 15_000) {
+    throw new Error('Choose a song segment at least two seconds long.');
+  }
+  if (signal?.aborted) throw new Error('Song analysis cancelled.');
+  const envelope = await readEnvelope(source, startMs, durationMs);
+  if (signal?.aborted) throw new Error('Song analysis cancelled.');
+  if (!envelope || !Array.isArray(envelope.levels)) throw new Error('Could not analyze the selected audio.');
+  const grid = detectAutoCutBeats(envelope.levels, envelope.intervalMs);
+  if (!grid) throw new Error('Could not find a steady beat in this song segment.');
+  return { clips: arrangeAutoCutVideos(items, grid.beatsMs, durationMs), grid };
+}
+
 /**
  * Find a regular beat grid from short-window RMS levels decoded from a song.
  * Returns null for silence, sparse transients, or timing without a clear grid.

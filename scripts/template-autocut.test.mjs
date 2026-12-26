@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlan, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, detectAutoCutBeats } from '../lib/media/autoCut.ts';
+import { analyzeAutoCutSong, arrangeAutoCutVideos, autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlan, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, detectAutoCutBeats } from '../lib/media/autoCut.ts';
 import { resolvePlaybackSpeed } from '../lib/media/playbackSpeed.ts';
 
 test('beat detection estimates timing from audio energy and rejects unusable input', () => {
@@ -27,6 +27,62 @@ test('beat detection estimates timing from audio energy and rejects unusable inp
   assert.equal(detectAutoCutBeats(Array(10).fill(1), 20), null);
   assert.equal(detectAutoCutBeats(Array(500).fill(1), 100), null);
   assert.equal(detectAutoCutBeats([NaN, ...Array(500).fill(1)], 20), null);
+});
+
+test('multiple video boundaries land on song beats without changing sources or clip edits', () => {
+  const clips = [
+    { id: 'a', type: 'video', start: 1, end: 9, sourceDuration: 12, effect: { id: 'sparkle' } },
+    { id: 'b', type: 'video', start: 0, end: 12, sourceDuration: 12, effect: null },
+    { id: 'c', type: 'video', start: 2, end: 10, sourceDuration: 10 },
+  ];
+  const original = structuredClone(clips);
+  const beats = Array.from({ length: 29 }, (_, index) => (index + 1) * 500);
+  const speeds = [1, 2, 0.5];
+  const result = arrangeAutoCutVideos(clips.map((clip, index) => ({ clip, speed: speeds[index] })), beats, 15000);
+  assert.deepEqual(clips, original);
+  assert.deepEqual(result.map((clip) => clip.id), ['a', 'b', 'c']);
+  assert.equal(result[0].effect, clips[0].effect);
+  let cursor = 0;
+  result.forEach((clip, index) => {
+    assert.equal(clip.start, clips[index].start);
+    assert.ok(clip.end <= clips[index].end);
+    cursor += (clip.end - clip.start) * 1000 / speeds[index];
+    assert.ok(beats.some((beat) => Math.abs(beat - cursor) < 0.01));
+  });
+  const slowClip = { ...clips[0], end: 1.6 };
+  const slowResult = arrangeAutoCutVideos([{ clip: slowClip, speed: 0.25 }], beats, 15000);
+  assert.ok(slowResult[0].end - slowResult[0].start >= 0.5);
+  assert.throws(() => arrangeAutoCutVideos([{ clip: { ...clips[0], end: 1.2 }, speed: 1 }], beats, 15000), /longer videos/);
+  assert.throws(() => arrangeAutoCutVideos([{ clip: clips[0], speed: 1 }, { clip: clips[0], speed: 1 }], beats, 15000), /valid videos/);
+  assert.throws(() => arrangeAutoCutVideos([{ clip: { ...clips[0], speedCurve: [] }, speed: 1 }], beats, 15000), /speed curves/);
+  assert.throws(() => arrangeAutoCutVideos([{ clip: clips[0], speed: 1 }], [1000, 500], 15000), /cannot be synced/);
+});
+
+test('song analysis arranges videos using decoded beats and ignores cancelled results', async () => {
+  const clips = [
+    { id: 'a', type: 'video', start: 0, end: 8, sourceDuration: 8 },
+    { id: 'b', type: 'video', start: 1, end: 9, sourceDuration: 10 },
+  ];
+  const items = clips.map((clip) => ({ clip, speed: 1 }));
+  const levels = Array(500).fill(0.002);
+  for (let index = 20; index < levels.length; index += 25) levels[index] = 0.8;
+  const calls = [];
+  const decode = async (...args) => { calls.push(args); return { intervalMs: 20, levels }; };
+  const result = await analyzeAutoCutSong(items, 'file:///song', 2300, 10000, decode);
+  assert.deepEqual(calls, [['file:///song', 2300, 10000]]);
+  assert.equal(clips[0].end, 8);
+  let cursor = 0;
+  for (const clip of result.clips) {
+    cursor += (clip.end - clip.start) * 1000;
+    assert.ok(result.grid.beatsMs.some((beat) => Math.abs(beat - cursor) < 0.01));
+  }
+  await assert.rejects(analyzeAutoCutSong(items, 'file:///song', 0, 10000, async () => ({ intervalMs: 20, levels: Array(500).fill(0) })), /steady beat/);
+  const controller = new AbortController();
+  await assert.rejects(analyzeAutoCutSong(items, 'file:///song', 0, 10000, async () => {
+    controller.abort();
+    return { intervalMs: 20, levels };
+  }, controller.signal), /cancelled/);
+  assert.equal(clips[1].end, 9);
 });
 
 test('template cuts stay within the selected source range and retain playback speed', () => {

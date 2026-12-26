@@ -119,6 +119,28 @@ const project = {
   exportSettings: { resolution: '1080p', frameRate: 30 },
 };
 
+test('beat-aligned video arrangement keeps its timing in the export plan', () => {
+  const module = {};
+  const js = ts.transpileModule(fs.readFileSync('lib/media/autoCut.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  new Function('exports', js)(module);
+  const source = [
+    { ...clip('a', 1, 9), id: 'a' },
+    { ...clip('b', 0, 10), id: 'b', initialSpeed: 2 },
+  ];
+  const beats = Array.from({ length: 16 }, (_, index) => (index + 1) * 500);
+  const clips = module.arrangeAutoCutVideos(source.map((item) => ({ clip: item, speed: item.initialSpeed ?? 1 })), beats, 8000);
+  const result = load().makeTimelineExportPlan({ ...project, clips, speed: 1, audio: null }, []);
+  assert.equal(result.durationMs, 8000);
+  assert.deepEqual(result.options.segments.map(({ startMs, endMs, playbackSpeed }) => ({ startMs, endMs, playbackSpeed })), [
+    { startMs: 1000, endMs: 5000, playbackSpeed: undefined },
+    { startMs: 0, endMs: 8000, playbackSpeed: 2 },
+  ]);
+  assert.equal(source[0].end, 9);
+  assert.equal(source[1].end, 10);
+});
+
 test('exports color adjustments only for changed values and preserves overlay timing', async () => {
   const editor = load();
   const layers = [{ uri: 'file:///title.png', start: 1, end: 2 }];
