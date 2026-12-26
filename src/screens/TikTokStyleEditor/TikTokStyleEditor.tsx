@@ -6049,6 +6049,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       {autoCutOpen && step === 'edit' && !drawing && clip.type === 'video' ? (
         <AutoCutSheet
           sourceDurationMs={Math.max(0, Math.round((Math.min(clip.end, clip.sourceDuration) - clip.start) * 1000))}
+          sourceThumbnail={thumbnails[clip.uri]}
           selected={autoCutPreset} titleFor={(id) => autoCutTitle(t, id)}
           labels={{ ...t.editor.autocut, done: t.soundPicker.done }}
           bottomInset={insetBottom} busy={busy} canReset={autoCutPlan !== null}
