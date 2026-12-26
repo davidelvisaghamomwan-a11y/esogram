@@ -11,7 +11,7 @@ import type { CreateMedia, CreateMusic } from '@/store/createStore';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
 
 /** Upload a video and publish its server-owned post before reporting success. */
-export async function publishVideoReel(input: {
+async function publishVideoReelInner(input: {
   /** The shared Post editor can publish the full source video. */
   allowLongVideo?: boolean;
   media: CreateMedia;
@@ -255,4 +255,25 @@ export async function publishVideoReel(input: {
         ? { id: input.audioId, name: input.audioName ?? 'Audio', artist: input.audioArtist ?? '', artworkUrl: null }
         : null,
   });
+}
+
+export function publishVideoReel(
+  input: Parameters<typeof publishVideoReelInner>[0]
+): ReturnType<typeof publishVideoReelInner> {
+  return runWithUploadBackground(() => publishVideoReelInner(input));
+}
+
+async function runWithUploadBackground<T>(task: () => Promise<T>): Promise<T> {
+  let release: (() => void) | undefined;
+  try {
+    const mod = await import('@/lib/backgroundWork');
+    release = mod.startBackgroundWork('upload', 'Uploading reel', 'Your reel keeps uploading while you use other apps.');
+  } catch {
+    // Background keep-alive is optional.
+  }
+  try {
+    return await task();
+  } finally {
+    release?.();
+  }
 }

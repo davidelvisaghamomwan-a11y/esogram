@@ -196,8 +196,8 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   personAvatar: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#EFEFEF' },
-  personNameLine: { flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: '100%' },
-  personName: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
+  personNameLine: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%', minWidth: 0 },
+  personName: { fontSize: 12, fontWeight: '700', flexShrink: 1, minWidth: 0 },
   personMeta: { fontSize: 10, maxWidth: '100%' },
   audioCard: {
     width: 118,

@@ -26,7 +26,7 @@ import {
   verifyBeforeUpdateEmail,
   type User,
 } from 'firebase/auth';
-import { auth } from './firebase';
+import { auth, authPersistenceReady, prepareAuthForSignIn } from './firebase';
 import { openGooglePopup } from './googlePopup';
 import { loadSession } from './session';
 import { getAuthSessionToken, setAuthSessionToken, deleteAuthSessionToken, getSecureToken, setSecureToken, deleteSecureToken } from './secureTokens';
@@ -259,6 +259,8 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
       }
       if (code === 'session_revoked' || code === 'session_required') {
         await deleteAuthSessionToken();
+        setTwoFactorDeviceToken(null);
+        await deleteSecureToken('twoFactorDevice');
         if (auth) await firebaseSignOut(auth).catch(() => {});
       }
       throw new ApiError(message, response.status, code);
@@ -383,7 +385,27 @@ export async function signInWithGoogleIdToken(
 ): Promise<{ profile: UserProfile | null; displayName: string }> {
   const instance = authInstance();
   try {
+    await prepareAuthForSignIn();
     const credential = GoogleAuthProvider.credential(idToken);
+    const result = await signInWithCredential(instance, credential);
+    return await resolveOAuthProfile(result.user);
+  } catch (err) {
+    throw firebaseError(err);
+  }
+}
+
+/** Exchanges Google ID/access tokens from a callback deep link for a Firebase session. */
+export async function signInWithGoogleTokens(
+  tokens: { idToken?: string; accessToken?: string }
+): Promise<{ profile: UserProfile | null; displayName: string }> {
+  const instance = authInstance();
+  const idToken = tokens.idToken?.trim() || null;
+  const accessToken = tokens.accessToken?.trim() || null;
+  if (!idToken && !accessToken) {
+    throw new ApiError('Google did not return a sign-in token.', 401, 'google_token_missing');
+  }
+  try {
+    const credential = GoogleAuthProvider.credential(idToken, accessToken);
     const result = await signInWithCredential(instance, credential);
     return await resolveOAuthProfile(result.user);
   } catch (err) {
@@ -399,6 +421,7 @@ export async function beginGoogleRedirectSignIn(): Promise<void> {
   provider.addScope('openid');
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
+    await prepareAuthForSignIn();
     await signInWithRedirect(instance, provider);
   } catch (err) {
     throw firebaseError(err);
@@ -430,6 +453,7 @@ export async function beginFacebookRedirectSignIn(): Promise<void> {
 export async function completeGoogleRedirectSignIn(): Promise<{ profile: UserProfile | null; displayName: string } | null> {
   const instance = authInstance();
   try {
+    await authPersistenceReady;
     const result = await getRedirectResult(instance);
     if (!result) return null;
     return await resolveOAuthProfile(result.user);
@@ -459,6 +483,7 @@ export const completeOAuthRedirectSignIn = completeGoogleRedirectSignIn;
 export async function signInWithGooglePopup(): Promise<{ profile: UserProfile | null; displayName: string }> {
   const instance = authInstance();
   try {
+    await prepareAuthForSignIn();
     const result = await openGooglePopup(instance);
     return await resolveOAuthProfile(result.user);
   } catch (err) {
@@ -477,6 +502,7 @@ export async function signInWithFacebookAccessToken(
   const cleanToken = accessToken.trim();
   if (!cleanToken) throw new ApiError('Facebook did not return an access token.', 401, 'facebook_token_missing');
   try {
+    await prepareAuthForSignIn();
     const credential = FacebookAuthProvider.credential(cleanToken);
     const result = await signInWithCredential(instance, credential);
     return await resolveOAuthProfile(result.user);
@@ -523,6 +549,7 @@ export async function signIn(email: string, password: string): Promise<UserProfi
   const instance = authInstance();
   let credential: Awaited<ReturnType<typeof signInWithEmailAndPassword>>;
   try {
+    await prepareAuthForSignIn();
     credential = await signInWithEmailAndPassword(instance, email.trim(), password);
     const authenticatedEmail = credential.user.email?.trim().toLowerCase() ?? '';
     if (authenticatedEmail !== email.trim().toLowerCase()) {
@@ -611,6 +638,7 @@ export async function signUp(
   if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
   let credential;
   try {
+    await prepareAuthForSignIn();
     credential = await createUserWithEmailAndPassword(instance, email.trim(), password);
   } catch (err) {
     throw firebaseError(err);
@@ -777,7 +805,20 @@ export async function sendEmailVerificationLink(nextEmail: string): Promise<{ se
 export async function sendPasswordReset(email: string): Promise<void> {
   const instance = authInstance();
   try {
-    await firebaseSendPasswordResetEmail(instance, email.trim());
+    const actionCodeSettings = {
+      // Return to the Esogram reset page instead of the default Firebase page.
+      url: 'https://esogram.com/reset-password',
+      handleCodeInApp: true,
+      android: {
+        packageName: 'com.esogram.app',
+        installApp: true,
+        minimumVersion: '1',
+      },
+      ...(process.env.EXPO_PUBLIC_IOS_BUNDLE_ID
+        ? { iOS: { bundleId: process.env.EXPO_PUBLIC_IOS_BUNDLE_ID } }
+        : {}),
+    };
+    await firebaseSendPasswordResetEmail(instance, email.trim(), actionCodeSettings);
   } catch (err) {
     if ((err as { code?: string })?.code === 'auth/user-not-found') return;
     throw firebaseError(err);
@@ -814,7 +855,7 @@ export async function fetchSessionUser(): Promise<UserProfile | null> {
   // Wait for Firebase to finish restoring its AsyncStorage-backed session
   // before checking currentUser. On a cold app launch it is initially null.
   if (!auth) return null;
-  await auth.authStateReady().catch(() => {});
+  await authPersistenceReady;
   if (!auth.currentUser) return null;
   try {
     const data = await apiRequest<{ user: UserRow }>('/api/me');
@@ -1668,10 +1709,10 @@ export async function fetchComments(postId: string): Promise<FeedComment[]> {
  * Permanently deletes a post and its media. The Worker can retain a hidden
  * row for retry if storage cleanup fails; a successful response confirms removal.
  */
-export async function deletePost(postId: string, reason?: string): Promise<void> {
+export async function deletePost(postId: string, reason?: string, note?: string): Promise<void> {
   if (!isApiConfigured) return;
   const result = await apiRequest<{ deleted: boolean; permanent: boolean; media_deleted: boolean; id: string }>(
-    `/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE', ...(reason ? { body: JSON.stringify({ reason }) } : {}) }
+    `/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE', ...(reason ? { body: JSON.stringify({ reason, ...(note ? { note } : {}) }) } : {}) }
   );
   if (result?.deleted !== true || result.permanent !== true || result.media_deleted !== true || result.id !== postId) {
     throw new ApiError('The server did not confirm permanent deletion.', 502, 'delete_unconfirmed');
@@ -2002,10 +2043,10 @@ export async function deleteLiveHistory(id: string): Promise<void> {
 }
 
 export type PlatformReportInput = {
-  content_type: 'user' | 'post' | 'reel' | 'comment' | 'message' | 'live';
+  content_type: 'user' | 'post' | 'reel' | 'comment' | 'message' | 'live' | 'story' | 'hashtag';
   content_id?: string;
   target_user_id?: string;
-  reason: 'spam' | 'harassment' | 'hate' | 'nudity' | 'violence' | 'scam' | 'impersonation' | 'self_harm' | 'other';
+  reason: 'spam' | 'harassment' | 'hate' | 'nudity' | 'violence' | 'scam' | 'impersonation' | 'self_harm' | 'false_info' | 'intellectual_property' | 'other';
   details?: string;
 };
 
@@ -2107,9 +2148,9 @@ export async function translateText(input: { text: string; targetLanguage: strin
 }
 
 
-export type DeliveredAd = { id:string; title:string; description:string|null; media_url:string; media_type:'IMAGE'|'VIDEO'; cta_type:string; cta_url:string; placement:string; sponsored:true; advertiser_label:string; advertiser_username?:string|null; advertiser_avatar_url?:string|null };
+export type DeliveredAd = { id:string; title:string; description:string|null; media_url:string; media_type:'IMAGE'|'VIDEO'; cta_type:string; cta_url:string; placement:string; sponsored:true; advertiser_label:string; advertiser_username?:string|null; advertiser_avatar_url?:string|null; advertiser_logo_url?:string|null };
 export async function fetchDeliveredAds(placement:'FEED'|'REELS'|'STORY'|'EXPLORE'='FEED') {
-  return apiRequest<{ads:DeliveredAd[]}>(`/api/ads/delivery?placement=${placement}`);
+  return apiRequest<{ads:DeliveredAd[]}>(`/api/ads/delivery?placement=${placement}`, { cache: 'no-store' });
 }
 export async function recordAdEvent(adId:string,event:'impression'|'click'|'hide'|'report',placement:string) {
   const idempotencyKey=`${adId}:${event}:${Date.now()}:${Math.random().toString(36).slice(2)}`;

@@ -10,6 +10,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { ensureLaunchCleanup } from '@/lib/launchCleanup';
+import { resolvePlaybackSpeed } from '@/lib/media/playbackSpeed';
+import { clipCurveClock } from '@/lib/media/clipCurveTiming';
+import type { SpeedCurvePoint } from '@/lib/media/speedCurve';
+import type { VideoVoiceFilter } from '@esogram/audio-mixer';
 import { getAudiusStreamUrl, getTrendingAudiusTracks } from '@/lib/audius';
 import {
   CAPTION_TRANSLATIONS,
@@ -61,11 +65,31 @@ function nextId(prefix: string): string {
 }
 
 export function effectiveClipSpeed(clip: EditorClip, speed: number): number {
-  return clamp(speed * (clip.type === 'video' ? clip.initialSpeed ?? 1 : 1), 0.25, 4);
+  return resolvePlaybackSpeed(speed, clip.type === 'video' ? clip.initialSpeed : undefined,
+    clip.type === 'video' ? clip.editSpeed : undefined);
 }
 
 export function clipOutputDuration(clip: EditorClip, speed: number): number {
+  const curve = clipCurveClock(clip, speed);
+  if (curve) return curve.durationMs / 1000;
   return (clip.end - clip.start) / effectiveClipSpeed(clip, speed);
+}
+
+export function sourceForClipTime(clip: EditorClip, localSeconds: number, speed: number): number {
+  const curve = clipCurveClock(clip, speed);
+  return curve ? curve.sourceAtOutput(localSeconds * 1000) / 1000 : clip.start + localSeconds * effectiveClipSpeed(clip, speed);
+}
+
+function outputForClipSource(clip: EditorClip, sourceSeconds: number, speed: number): number {
+  const curve = clipCurveClock(clip, speed);
+  return curve ? curve.atSource(sourceSeconds * 1000).outputMs / 1000 : (sourceSeconds - clip.start) / effectiveClipSpeed(clip, speed);
+}
+
+/** Where a source frame falls on the finished timeline. */
+export function timelineAtSource(clips: EditorClip[], index: number, sourceSeconds: number, speed: number): number {
+  const clip = clips[index];
+  if (!clip) return 0;
+  return timelineStartOf(clips, index, speed) + outputForClipSource(clip, sourceSeconds, speed);
 }
 
 /**
@@ -115,12 +139,14 @@ export function sourceAtTimeline(
   const clip = clips[index];
   if (!clip) return { index: 0, source: 0 };
   const start = timelineStartOf(clips, index, speed);
-  return { index, source: clip.start + Math.max(0, time - start) * effectiveClipSpeed(clip, speed) };
+  return { index, source: sourceForClipTime(clip, Math.max(0, time - start), speed) };
 }
 
 export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background' | 'backgroundStyle' | 'align' | 'appearance'>;
 
 export type OverlayTransformPatch = { x?: number; y?: number; scale?: number; rotation?: number };
+
+export type ClipSpeedEditSnapshot = Pick<EditorClip, 'id' | 'uri' | 'sourceDuration' | 'editSpeed' | 'speedCurve'>;
 
 export type EditorState = {
   projectName: string;
@@ -173,6 +199,12 @@ export type EditorState = {
   initEditor: (assets: MediaAsset[], type: CreateType, options?: { speed?: number }) => void;
   setProjectName: (name: string) => void;
   setSpeed: (speed: number) => void;
+  setActiveClipSpeed: (clipId: string, speed: number) => boolean;
+  setActiveClipCurve: (clipId: string, points: readonly SpeedCurvePoint[] | null) => boolean;
+  setActiveClipVoicePitch: (clipId: string, pitch: number | null) => boolean;
+  setActiveClipVoiceFilter: (clipId: string, filter: VideoVoiceFilter | null) => boolean;
+  setActiveClipMotionBlur: (clipId: string, strength: number | null) => boolean;
+  restoreClipSpeedEdit: (snapshot: ClipSpeedEditSnapshot) => boolean;
   setPlayhead: (time: number) => void;
   setPlaying: (playing: boolean) => void;
   setCurrentClip: (index: number) => void;
@@ -424,10 +456,103 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     // Keep the same source frame under the playhead after the time scale changes.
     const oldStart = timelineStartOf(state.clips, state.currentClip, state.speed);
     const localOutput = clamp(state.playhead - oldStart, 0, clipOutputDuration(clip, state.speed));
-    const sourceOffset = localOutput * effectiveClipSpeed(clip, state.speed);
-    const newStart = timelineStartOf(state.clips, state.currentClip, safe);
-    const total = timelineDuration(state.clips, safe);
-    set({ speed: safe, playhead: clamp(newStart + sourceOffset / effectiveClipSpeed(clip, safe), 0, total) });
+    const source = sourceForClipTime(clip, localOutput, state.speed);
+    try {
+      const total = timelineDuration(state.clips, safe);
+      set({ speed: safe, playhead: clamp(timelineAtSource(state.clips, state.currentClip, source, safe), 0, total) });
+    } catch { /* A curve may not be playable at the requested combined speed. */ }
+  },
+
+  setActiveClipSpeed: (clipId, speed) => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || !Number.isFinite(speed) || speed < 0.25 || speed > 4) return false;
+    if ((clip.editSpeed ?? 1) === speed) return true;
+    const start = timelineStartOf(state.clips, state.currentClip, state.speed);
+    const local = clamp(state.playhead - start, 0, clipOutputDuration(clip, state.speed));
+    const source = sourceForClipTime(clip, local, state.speed);
+    const nextClip = { ...clip, editSpeed: speed };
+    const clips = state.clips.map((item, index) => index === state.currentClip ? nextClip : item);
+    try {
+      const playhead = clamp(timelineAtSource(clips, state.currentClip, source, state.speed), 0, timelineDuration(clips, state.speed));
+      set({ clips, isPlaying: false, playhead });
+      return true;
+    } catch { return false; }
+  },
+
+  setActiveClipCurve: (clipId, points) => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || (points !== null && !Array.isArray(points))) return false;
+    const start = timelineStartOf(state.clips, state.currentClip, state.speed);
+    const local = clamp(state.playhead - start, 0, clipOutputDuration(clip, state.speed));
+    const source = sourceForClipTime(clip, local, state.speed);
+    const nextClip: EditorClip = { ...clip };
+    if (points === null) delete nextClip.speedCurve;
+    else nextClip.speedCurve = points.map((point) => ({ ...point }));
+    const clips = state.clips.map((item, index) => index === state.currentClip ? nextClip : item);
+    try {
+      const playhead = clamp(timelineAtSource(clips, state.currentClip, source, state.speed), 0, timelineDuration(clips, state.speed));
+      set({ clips, playhead, isPlaying: false });
+      return true;
+    } catch { return false; }
+  },
+
+  setActiveClipVoicePitch: (clipId, pitch) => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip || clip.id !== clipId || clip.type !== 'video' ||
+      (pitch !== null && (typeof pitch !== 'number' || !Number.isFinite(pitch) || pitch < 0.5 || pitch > 2))) return false;
+    const nextClip: EditorClip = { ...clip };
+    if (pitch === null) delete nextClip.voicePitch;
+    else { nextClip.voicePitch = pitch; delete nextClip.voiceFilter; }
+    set({ clips: state.clips.map((item, index) => index === state.currentClip ? nextClip : item), isPlaying: false });
+    return true;
+  },
+
+  setActiveClipVoiceFilter: (clipId, filter) => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip || clip.id !== clipId || clip.type !== 'video' ||
+      (filter !== null && !['robot', 'megaphone', 'echo', 'vibrato'].includes(filter))) return false;
+    const nextClip: EditorClip = { ...clip };
+    if (filter === null) delete nextClip.voiceFilter;
+    else { nextClip.voiceFilter = filter; delete nextClip.voicePitch; }
+    set({ clips: state.clips.map((item, index) => index === state.currentClip ? nextClip : item), isPlaying: false });
+    return true;
+  },
+
+  setActiveClipMotionBlur: (clipId, strength) => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip || clip.id !== clipId || clip.type !== 'video' ||
+      (strength !== null && (typeof strength !== 'number' || !Number.isFinite(strength) || strength < 0 || strength > 1))) return false;
+    const nextClip: EditorClip = { ...clip };
+    if (strength === null || strength === 0) delete nextClip.motionBlur;
+    else nextClip.motionBlur = strength;
+    set({ clips: state.clips.map((item, index) => index === state.currentClip ? nextClip : item), isPlaying: false });
+    return true;
+  },
+
+  restoreClipSpeedEdit: (snapshot) => {
+    const state = get();
+    const index = state.clips.findIndex((item) => item.id === snapshot.id);
+    const target = state.clips[index];
+    const active = state.clips[state.currentClip];
+    if (!target || !active || target.type !== 'video' || target.uri !== snapshot.uri || target.sourceDuration !== snapshot.sourceDuration) return false;
+    try {
+      const start = timelineStartOf(state.clips, state.currentClip, state.speed);
+      const local = clamp(state.playhead - start, 0, clipOutputDuration(active, state.speed));
+      const source = sourceForClipTime(active, local, state.speed);
+      const restored: EditorClip = { ...target };
+      if (snapshot.editSpeed === undefined) delete restored.editSpeed; else restored.editSpeed = snapshot.editSpeed;
+      if (snapshot.speedCurve === undefined) delete restored.speedCurve;
+      else restored.speedCurve = snapshot.speedCurve.map((point) => ({ ...point }));
+      const clips = state.clips.map((item, itemIndex) => itemIndex === index ? restored : item);
+      const playhead = clamp(timelineAtSource(clips, state.currentClip, source, state.speed), 0, timelineDuration(clips, state.speed));
+      set({ clips, playhead, isPlaying: false });
+      return true;
+    } catch { return false; }
   },
 
   setPlayhead: (time) => {
@@ -478,7 +603,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     if (localOutput <= SPLIT_MARGIN_SECONDS || localOutput >= clipOutput - SPLIT_MARGIN_SECONDS) {
       return false;
     }
-    const splitSource = clip.start + localOutput * effectiveClipSpeed(clip, state.speed);
+    const splitSource = sourceForClipTime(clip, localOutput, state.speed);
     if (
       splitSource - clip.start < SPLIT_MARGIN_SECONDS ||
       clip.end - splitSource < SPLIT_MARGIN_SECONDS
@@ -597,7 +722,13 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     const length = type === 'video' ? Math.max(sourceDuration, MIN_CLIP_SECONDS) : PHOTO_CLIP_SECONDS;
     const clips = state.clips.map((clip, itemIndex) =>
       itemIndex === index
-        ? { ...clip, uri, type, sourceDuration: length, start: 0, end: length }
+        ? { ...clip, uri, type, sourceDuration: length, start: 0, end: length,
+            effect: clip.uri === uri && clip.type === type ? clip.effect : clip.effect === undefined ? undefined : null,
+            effects: clip.uri === uri && clip.type === type ? clip.effects : clip.effects === undefined ? undefined : [],
+            speedCurve: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.speedCurve : undefined,
+            voicePitch: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voicePitch : undefined,
+            voiceFilter: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voiceFilter : undefined,
+            motionBlur: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.motionBlur : undefined }
         : clip
     );
     const next: Partial<EditorState> = { clips, isPlaying: false };

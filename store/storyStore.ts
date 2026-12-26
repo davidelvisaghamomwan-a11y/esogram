@@ -148,7 +148,7 @@ export type StoryState = {
   /** GET /api/stories/feed. Keeps the device rows when the call fails. */
   syncFromServer: () => Promise<boolean>;
   addStory: (input: NewStoryInput) => Promise<PublishStoryResult>;
-  deleteStory: (id: string, reason?: string) => Promise<boolean>;
+  deleteStory: (id: string, reason?: string, note?: string) => Promise<boolean>;
   archiveStory: (id: string) => void;
   markSeen: (id: string) => void;
   /** Marks all live stories for one account as seen and moves the ring back. */
@@ -727,8 +727,18 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       return { status: 'failed', message: 'Moving photos is not available on the server yet. Try again after updating.' };
     }
     let created: Awaited<ReturnType<typeof publishStory>> = null;
+    let releaseUpload: (() => void) | undefined;
+    if (isApiConfigured) {
+      try {
+        const mod = await import('@/lib/backgroundWork');
+        releaseUpload = mod.startBackgroundWork('upload', 'Uploading story', 'Your story keeps uploading while you use other apps.');
+      } catch {
+        // Background keep-alive is optional.
+      }
+    }
     try { created = isApiConfigured ? await publishStory(story) : null; }
     catch (error) { return { status: 'failed', message: error instanceof Error ? error.message : 'Could not share your story. Try again.' }; }
+    finally { releaseUpload?.(); }
     if (isApiConfigured && !created) return { status: 'failed', message: 'Could not share your story. Check your connection and try again.' };
     if (created?.moderation) {
       return created.moderation.status === 'review'
@@ -754,7 +764,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     return { status: created ? 'published' : 'local', id };
   },
 
-  deleteStory: async (id, reason) => {
+  deleteStory: async (id, reason, note) => {
     const story = get().storyById(id);
     if (!story) return false;
     const viewer = useProfileStore.getState().me;
@@ -775,7 +785,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     });
     let deleted = true;
     try {
-      if (remoteId) deleted = await deleteStoryRemote(remoteId, reason);
+      if (remoteId) deleted = await deleteStoryRemote(remoteId, reason, note);
     } catch {
       deleted = false;
     }

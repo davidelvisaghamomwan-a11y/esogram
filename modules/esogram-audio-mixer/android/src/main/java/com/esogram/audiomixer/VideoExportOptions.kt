@@ -3,11 +3,24 @@ package com.esogram.audiomixer
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
 
+class VideoSpeedChangeOption : Record {
+  /** Milliseconds from the beginning of the clipped source. */
+  @Field var offsetMs: Double = 0.0
+  @Field var speed: Double = 1.0
+}
+
 class VideoSegmentOption : Record {
   @Field var still: Boolean = false
   @Field var sourceUri: String? = null
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = 0.0
+  @Field var playbackSpeed: Double? = null
+  @Field var speedCurve: List<VideoSpeedChangeOption>? = null
+  @Field var voicePitch: Double? = null
+  @Field var voiceFilter: String? = null
+  /** Per-clip motion trail strength from zero to one. */
+  @Field var motionBlur: Double? = null
+  @Field var backgroundImageUri: String? = null
   @Field var colorMatrix: List<Double>? = null
   @Field var detail: VideoDetailOptions? = null
 }
@@ -29,15 +42,36 @@ class VideoOverlayOption : Record {
   @Field var fadeOutMs: Double = 0.0
 }
 
+class VideoLayerOption : Record {
+  @Field var uri: String = ""
+  @Field var sourceStartMs: Double = 0.0
+  @Field var startMs: Double = 0.0
+  @Field var endMs: Double = 0.0
+  @Field var width: Double = 0.0
+  @Field var height: Double = 0.0
+  @Field var x: Double = 0.5
+  @Field var y: Double = 0.5
+  @Field var scale: Double = 1.0
+  @Field var rotation: Double = 0.0
+}
+
 class VideoDetailOptions : Record {
   @Field var sharpen: Double = 0.0
   @Field var vignette: Double = 0.0
   @Field var grain: Double = 0.0
 }
 
+/** A Four effect window in the finished timeline, expressed in milliseconds. */
+class FourEffectWindow : Record {
+  @Field var startMs: Double = 0.0
+  @Field var endMs: Double = 0.0
+  @Field var strength: Double = 1.0
+}
+
 class VideoExportOptions : Record {
   @Field var segments: List<VideoSegmentOption>? = null
   @Field var overlays: List<VideoOverlayOption>? = null
+  @Field var videoLayers: List<VideoLayerOption>? = null
   @Field var speed: Double = 1.0
   @Field var width: Int = 0
   @Field var height: Int = 0
@@ -55,4 +89,5 @@ class VideoExportOptions : Record {
   @Field var magicZoomCentersMs: List<Double>? = null
   @Field var magicZoomStrength: Double = 0.0
   @Field var magicDriftStrength: Double = 0.0
+  @Field var fourEffectWindows: List<FourEffectWindow>? = null
 }

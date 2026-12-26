@@ -18,21 +18,18 @@ import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { type } from '@/lib/typography';
 import { LanguageMenu } from '@/components/LanguageMenu';
+import { EsogramLogo } from '@/components/EsogramLogo';
 import {
   ApiError,
-  beginFacebookRedirectSignIn,
+  beginGoogleRedirectSignIn,
   checkUsernameAvailability,
   completeGoogleRedirectSignIn,
   isApiConfigured,
-  signInWithFacebookAccessToken,
+  signInWithGoogleIdToken,
   signUp,
 } from '@/lib/api';
-import { isFacebookConfigured, isFirebaseConfigured } from '@/lib/config';
-import {
-  facebookAccessTokenFromResult,
-  facebookAuthErrorMessage,
-  useFacebookAuthRequest,
-} from '@/lib/facebookAuth';
+import { signInWithGoogleNative } from '@/lib/googleSignIn';
+import { isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
 import { isAccountDisabledError } from '@/lib/disabledApi';
 import { suspendedInfoFromError } from '@/lib/suspendedApi';
 import { useSuspendedStore } from '@/store/suspendedStore';
@@ -51,7 +48,8 @@ const Createaccount = () => {
   const theme = useTheme();
   const styles = makeStyles(theme);
   const { width, gutter } = useLayout();
-  const logoSize = Math.round(Math.min(96, Math.max(64, width * 0.22)));
+  const logoWidth = Math.round(Math.min(160, Math.max(112, width * 0.4)));
+  const logoFont = Math.round(Math.min(44, Math.max(32, width * 0.12)));
 
   const { t } = useLanguage();
 
@@ -65,14 +63,13 @@ const Createaccount = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [facebookBusy, setFacebookBusy] = useState(false);
-  const [facebookRequest, , promptFacebook] = useFacebookAuthRequest();
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [usernameStatus, setUsernameStatus] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
   // The rule answers as you type, before any request goes out.
   const handleProblem = username.length ? usernameError(normalizeUsername(username)) : null;
 
-  // Complete a Firebase web OAuth redirect (e.g. Facebook) when returning to /createaccount.
+  // Complete a Firebase web Google redirect when returning to /createaccount.
   useEffect(() => {
     if (Platform.OS !== 'web' || !isApiConfigured || !isFirebaseConfigured) return;
     let active = true;
@@ -97,7 +94,7 @@ const Createaccount = () => {
           router.replace('/');
           return;
         }
-        setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
+        setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
       }
     })();
     return () => {
@@ -202,47 +199,33 @@ const Createaccount = () => {
     }
   };
 
-  const handleFacebookLogin = async () => {
-    if (busy || facebookBusy) return;
+  const handleGoogleLogin = async () => {
+    if (busy || googleBusy) return;
     setError('');
-    if (Platform.OS === 'web') {
-      if (!isFirebaseConfigured) {
-        setError(t.login.notConfigured);
-        return;
-      }
-      setFacebookBusy(true);
-      try {
-        await beginFacebookRedirectSignIn();
-      } catch (err) {
-        if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
-        if (isAccountDisabledError(err)) {
-          useSuspendedStore.getState().setSuspended(suspendedInfoFromError(err, 'this account'));
-          router.replace('/account/suspended');
-          return;
-        }
-        setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
-      } finally {
-        setFacebookBusy(false);
-      }
+    if (Platform.OS !== 'web' && !isGoogleConfigured) {
+      setError('Google sign-in needs the Android and Web OAuth client IDs to be configured for Esogram.');
       return;
     }
-    if (!isFacebookConfigured) {
-      setError('Facebook sign-in is not configured. Check the Facebook App ID in the build configuration.');
+    if (Platform.OS === 'web' && !isFirebaseConfigured) {
+      setError(t.login.notConfigured);
       return;
     }
-    if (!facebookRequest) {
-      setError('Facebook sign-in is still loading. Try again in a moment.');
-      return;
-    }
-    setFacebookBusy(true);
+    setGoogleBusy(true);
     try {
       await captureActiveAccountAuth();
-      const result = await promptFacebook();
-      const resultError = facebookAuthErrorMessage(result);
-      if (resultError) throw new Error(resultError);
-      const accessToken = facebookAccessTokenFromResult(result);
-      if (!accessToken) return;
-      const signedIn = await signInWithFacebookAccessToken(accessToken);
+      let signedIn;
+      if (Platform.OS === 'web') {
+        await beginGoogleRedirectSignIn();
+        return;
+      }
+      const outcome = await signInWithGoogleNative();
+      if (outcome.status === 'cancelled') return;
+      if (outcome.status === 'failed') {
+        setError(outcome.message);
+        return;
+      }
+      if (!outcome.idToken) throw new Error('Google did not return an ID token.');
+      signedIn = await signInWithGoogleIdToken(outcome.idToken);
       if (signedIn.profile) {
         await rememberAccountProfile(signedIn.profile).catch(() => false);
         await useAccountDeleteStore.getState().reset();
@@ -261,9 +244,9 @@ const Createaccount = () => {
         router.replace('/');
         return;
       }
-      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
+      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
     } finally {
-      setFacebookBusy(false);
+      setGoogleBusy(false);
     }
   };
 
@@ -310,26 +293,29 @@ const Createaccount = () => {
         contentContainerStyle={[styles.content, { paddingHorizontal: gutter }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-        <Image
-          source={require('../assets/images/icon.png')}
-          style={[styles.logo, { width: logoSize, height: logoSize }]}
-          resizeMode="contain"
-          accessibilityLabel="Esogram"
-        />
+        <View style={styles.logo}>
+          <EsogramLogo
+            markWidth={logoWidth}
+            fontSize={logoFont}
+            tone={theme.isDark ? 'light' : 'dark'}
+            stacked
+          />
+        </View>
 
         <Text style={styles.helper}>{t.createAccount.helper}</Text>
 
         <TouchableOpacity
-          style={styles.facebookRow}
-          onPress={handleFacebookLogin}
-          disabled={busy || facebookBusy}
-          accessibilityRole="button">
-          {facebookBusy ? <ActivityIndicator color={theme.facebook} /> : (
-            <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
-              <Text style={styles.facebookBadgeText}>f</Text>
-            </View>
+          style={styles.googleRow}
+          onPress={handleGoogleLogin}
+          disabled={busy || googleBusy}
+          accessibilityRole="button"
+          accessibilityLabel="Continue with Google">
+          {googleBusy ? (
+            <ActivityIndicator color={theme.google} />
+          ) : (
+            <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
           )}
-          <Text style={[styles.facebookLabel, type.bodyStrong]}>{t.login.facebook}</Text>
+          <Text style={[styles.googleLabel, type.bodyStrong]}>Continue with Google</Text>
         </TouchableOpacity>
 
         <View style={styles.orRow}>
@@ -507,7 +493,6 @@ const makeStyles = (theme) => ({
     paddingBottom: 24,
   },
   logo: {
-    borderRadius: 20,
     alignSelf: 'center',
   },
   helper: {
@@ -518,36 +503,25 @@ const makeStyles = (theme) => ({
     marginBottom: 18,
     lineHeight: 19,
   },
-  facebookRow: {
+  googleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 10,
     minHeight: TOUCH_TARGET,
+    backgroundColor: theme.elevated,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 8,
   },
-  facebookBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  facebookBadgeText: {
-    color: theme.onAccent,
-    fontSize: 15,
+  googleG: {
+    fontSize: 20,
     fontWeight: '700',
-    lineHeight: 18,
   },
-  facebookLabel: {
+  googleLabel: {
     color: theme.text,
     fontSize: 15,
     fontWeight: '600',
-  },
-  facebookNote: {
-    color: theme.textMuted,
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: 6,
   },
   orRow: {
     flexDirection: 'row',

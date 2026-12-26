@@ -532,3 +532,19 @@ export const editorEffectColors = {
   confettiPreviewGradient: ['#04A987', '#8057D8'] as const,
   confettiColors: ['#FFDD57', '#FF6DA8', '#65F2CE', '#A98CFF'] as const,
 } as const;
+
+/** Vivid thumbnail colors for the camera effect picker and carousel. */
+export const cameraEffectSwatches = {
+  normal: ['#20262E', '#55616D'],
+  sparkle: ['#5121AE', '#F343D6'],
+  glow: ['#C51D76', '#FF8490'],
+  vintage: ['#8E3C17', '#F6A13E'],
+  blur: ['#1154BF', '#31CBE2'],
+  neon: ['#4B1BB4', '#14D6B8'],
+  dreamy: ['#6840CD', '#FF80B9'],
+  film: ['#61401E', '#DDAA3D'],
+  sunset: ['#B72E55', '#F99530'],
+  confetti: ['#008B81', '#8A4CE1'],
+  prism: ['#075DC7', '#EE36B9'],
+  aurora: ['#087F72', '#7660DE'],
+} as const;

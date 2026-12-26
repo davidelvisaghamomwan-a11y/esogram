@@ -34,6 +34,7 @@ import {
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { submitPlatformReport } from '@/lib/api';
 import { useLayout } from '@/lib/layout';
 import { useRequestActions, useRequestLists, type RequestView } from '@/store/requestStore';
 import { RequestRow } from '@/components/dm/RequestRow';
@@ -391,8 +392,20 @@ export function RequestsScreen({ initialTab = 'all' }: { initialTab?: RequestTab
               icon="flag-outline"
               destructive
               onPress={() => {
+                const request = menuFor;
                 setMenuFor(null);
-                show('Report sent');
+                if (!request?.username) {
+                  show('Could not send report');
+                  return;
+                }
+                void submitPlatformReport({
+                  content_type: 'user',
+                  content_id: request.username,
+                  reason: 'other',
+                  details: `Reported a message request from @${request.username}.`,
+                })
+                  .then(() => show('Report sent. Thanks for telling us.'))
+                  .catch((error) => show(error?.message || 'Could not send report'));
               }}
             />
           </>

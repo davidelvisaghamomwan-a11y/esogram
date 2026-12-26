@@ -1,7 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, Text } from 'react-native';
-import { go } from '@/utils/navigation';
 import { auth } from '@/lib/firebase';
 import { isApiConfigured } from '@/lib/config';
 import { useProfileStore } from '@/store/profileStore';
@@ -51,6 +48,7 @@ export function useProjects() {
   const posts = useCreateStore(s => s.drafts);
   const [saved, setSaved] = useState<{ owner: string; rows: Project[] }>();
   const [failed, setFailed] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   useEffect(() => {
     let version = 0;
     const refresh = () => {
@@ -62,23 +60,11 @@ export function useProjects() {
     refresh();
     const unsubscribe = subscribeDrafts(refresh);
     return () => { version++; unsubscribe(); };
-  }, [owner, username]);
+  }, [owner, username, retryKey]);
   const projects = useMemo(() => !owner || saved?.owner !== owner ? [] :
     [...saved.rows, ...[...stories, ...posts]
       .filter(item => item.ownerId ? item.ownerId === owner : !isApiConfigured)
       .map(legacyDraft)].sort((a,b) => b.updatedAt - a.updatedAt),
   [owner, saved, stories, posts]);
-  return { projects, owner, username, failed, loading: saved?.owner !== owner };
-}
-
-export function DraftPill({ onPress, always = false }: { onPress?: () => void; always?: boolean }) {
-  const { projects } = useProjects();
-  if (!projects.length && !always) return null;
-  return <Pressable accessibilityRole="button" accessibilityLabel={`Drafts (${projects.length})`} onPress={onPress ?? (() => go('/create/drafts'))}
-    style={{ flexDirection: 'row', alignSelf: 'flex-start', alignItems: 'center', gap: 7, paddingHorizontal: 12,
-      minHeight: 48, backgroundColor: '#242424', borderRadius: 14 }}>
-    <Ionicons name="layers-outline" size={19} color="white" />
-    <Text style={{ color: 'white', fontWeight: '600' }}>Drafts ({projects.length})</Text>
-    <Ionicons name="chevron-forward" size={15} color="white" />
-  </Pressable>;
+  return { projects, owner, username, failed, loading: saved?.owner !== owner, retry: () => setRetryKey(key => key + 1) };
 }

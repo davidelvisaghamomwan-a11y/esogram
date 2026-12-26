@@ -8,8 +8,8 @@
  * profile, personal details, password, security, privacy, notifications,
  * content and login rows all sit in one list with no duplicates.
  *
- * Log Out clears the Firebase session and every secure token, then replaces the
- * screen with /login so Back cannot return to a signed-out Settings page.
+ * Log Out clears the active Firebase session, then replaces the screen with
+ * /login. An explicitly enabled biometric credential remains protected on the device.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
@@ -124,15 +124,12 @@ export default function SettingsMainScreen() {
       destructive: true,
     });
     if (!ok) return;
+    // Revoke the departing session before activating another account.
+    await signOut().catch(() => {});
     await useAccountStore.getState().logout();
     const nextAccount = useAccountStore.getState().active();
-    // Firebase keeps its own session in AsyncStorage; signOut clears it.
     await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
-    if (!nextAccount) {
-      // The 2FA key and saved-login token must not survive the last logout.
-      await clearSecureTokens();
-      await signOut().catch(() => {});
-    }
+    if (!nextAccount) await clearSecureTokens();
     // The badge belongs to the signed-in account.
     useNotificationStore.setState({ toast: null });
     show(`Logged out of @${me}`);

@@ -48,7 +48,7 @@ type SafetyState = {
   status: 'idle' | 'ready';
 
   hydrate: () => Promise<void>;
-  /** POST /report, also hides the content for you. */
+  /** POST /api/reports, also hides the content for you. */
   report: (input: {
     type: ReportType;
     targetId: string;
@@ -59,7 +59,7 @@ type SafetyState = {
     hasScreenshot: boolean;
     blockNow: boolean;
     muteNow: boolean;
-  }) => SafetyReport;
+  }) => Promise<SafetyReport>;
   hasReported: (type: ReportType, targetId: string) => boolean;
 
   block: (username: string) => void;
@@ -142,7 +142,7 @@ export const useSafetyStore = create<SafetyState>((set, get) => ({
     set({ ...next, status: 'ready' });
   },
 
-  report: (input) => {
+  report: async (input) => {
     const record: SafetyReport = {
       id: newId('report'),
       type: input.type,
@@ -159,7 +159,7 @@ export const useSafetyStore = create<SafetyState>((set, get) => ({
     };
     set((state) => ({ reports: [record, ...state.reports] }));
     save(get());
-    void submitReport({
+    const result = await submitReport({
       type: input.type,
       targetId: input.targetId,
       reason: input.reason,
@@ -168,7 +168,12 @@ export const useSafetyStore = create<SafetyState>((set, get) => ({
       hasScreenshot: input.hasScreenshot,
       blocked: input.blockNow,
       muted: input.muteNow,
-    }).catch(() => {});
+    });
+    if (!result.ok) {
+      set((state) => ({ reports: state.reports.filter((item) => item.id !== record.id) }));
+      save(get());
+      throw new Error(result.message || 'Could not send report. Try again.');
+    }
     return record;
   },
 

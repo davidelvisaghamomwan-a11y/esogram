@@ -8,10 +8,8 @@
  *   GET  /account/status
  *   POST /data/download
  *
- * As with the disabled-account API, every request is best effort. The Worker
- * may not have these routes yet; the local fixtures keep the whole flow usable
- * in Expo Go. A 404/405/5xx falls back to the local answer. A real 400/401/409
- * is passed to the screen, because that is a decision the user must see.
+ * Deactivation and deletion succeed only after the Worker confirms them.
+ * Status, reactivation and download retain their existing offline behavior.
  */
 import { ApiError, apiRequest } from '@/lib/api';
 import { isApiConfigured } from '@/lib/config';
@@ -102,7 +100,7 @@ export async function deactivateDeletedAccountRemote(input: {
   local.reason = input.reason;
   local.otherReason = input.otherReason;
   local.email = input.email;
-  if (!isApiConfigured) return offline({ info: local });
+  if (!isApiConfigured) return { ok: false, message: 'Connect to your account to deactivate it.' };
   try {
     const data = await apiRequest<StatusResponse>('/api/account/deactivate', {
       method: 'POST',
@@ -113,12 +111,14 @@ export async function deactivateDeletedAccountRemote(input: {
         email: input.email,
       }),
     });
-    return { ok: true, data: { info: deletedInfoFromRow(data.info ?? data.account, local) ?? local }, offline: false };
-  } catch (error) {
-    if (error instanceof ApiError && [400, 401, 409, 422].includes(error.status)) {
-      return { ok: false, message: error.message, status: error.status };
+    const row = data.info ?? data.account;
+    const info = deletedInfoFromRow(row, local);
+    if (!row?.username || row.username.toLowerCase() !== input.username.toLowerCase() || info?.status !== 'deactivated') {
+      return { ok: false, message: 'Could not confirm account deactivation. Check your account status.' };
     }
-    return offline({ info: local });
+    return { ok: true, data: { info }, offline: false };
+  } catch (error) {
+    return { ok: false, message: messageOf(error), ...(error instanceof ApiError ? { status: error.status } : {}) };
   }
 }
 
@@ -134,7 +134,7 @@ export async function deleteDeletedAccountRemote(input: {
   local.reason = input.reason;
   local.otherReason = input.otherReason;
   local.email = input.email;
-  if (!isApiConfigured) return offline({ info: local });
+  if (!isApiConfigured) return { ok: false, message: 'Connect to your account to delete it.' };
   try {
     const data = await apiRequest<StatusResponse>('/api/account/delete', {
       method: 'POST',
@@ -146,12 +146,14 @@ export async function deleteDeletedAccountRemote(input: {
         confirmation: input.typedConfirmation,
       }),
     });
-    return { ok: true, data: { info: deletedInfoFromRow(data.info ?? data.account, local) ?? local }, offline: false };
-  } catch (error) {
-    if (error instanceof ApiError && [400, 401, 409, 422].includes(error.status)) {
-      return { ok: false, message: error.message, status: error.status };
+    const row = data.info ?? data.account;
+    const info = deletedInfoFromRow(row, local);
+    if (!row?.username || row.username.toLowerCase() !== input.username.toLowerCase() || info?.status !== 'pending_deletion') {
+      return { ok: false, message: 'Could not confirm account deletion. Check your account status.' };
     }
-    return offline({ info: local });
+    return { ok: true, data: { info }, offline: false };
+  } catch (error) {
+    return { ok: false, message: messageOf(error), ...(error instanceof ApiError ? { status: error.status } : {}) };
   }
 }
 

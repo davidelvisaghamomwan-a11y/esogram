@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useTheme } from '@/lib/theme';
+import { useBackgroundAudio } from '@/lib/useBackgroundAudio';
 import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks, type AudiusTrack } from '@/lib/audius';
 import { isApiConfigured } from '@/lib/config';
 import { MUSIC_CATEGORIES } from '@/lib/musicDiscovery';
@@ -33,6 +34,11 @@ export default function NoteMusicScreen() {
   const [playing, setPlaying] = useState<string | null>(null);
   const player = useAudioPlayer(null);
   useAudioPlayerStatus(player);
+  const previewTrack = rows.find((track) => track.id === playing);
+  useBackgroundAudio(player, Boolean(playing), {
+    title: previewTrack?.name ?? 'Music preview',
+    artist: previewTrack?.artist,
+  });
 
   useEffect(() => {
     return () => player.pause();

@@ -110,7 +110,7 @@ export function EditorPhotoCrop({
 }) {
   const { top, bottom } = useSafeAreaInsets();
   const { width: screenW } = useWindowDimensions();
-  const [ratio, setRatio] = useState<PhotoRatio>(OPTIONS.some((o) => o.id === value) ? value : 'original');
+  const [ratio, setRatio] = useState<PhotoRatio>(value === '4:5' || OPTIONS.some((o) => o.id === value) ? value : 'original');
   const [straightenOpen, setStraightenOpen] = useState(false);
   const [rotation, setRotation] = useState(transform.rotation ?? 0);
   const [flipX, setFlipX] = useState(Boolean(transform.flipX));

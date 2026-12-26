@@ -22,6 +22,7 @@ import {
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { submitPlatformReport } from '@/lib/api';
 import { useLayout } from '@/lib/layout';
 import { DM_THEMES, type DmTheme } from '@/lib/dmData';
 import { themeById } from '@/data/mockThemes';
@@ -330,7 +331,25 @@ export default function ChatInfoScreen() {
             }}
           />
         )}
-        <ListRow title="Report" destructive icon="flag-outline" onPress={() => show('Report sent')} />
+        <ListRow
+          title="Report"
+          destructive
+          icon="flag-outline"
+          onPress={() => {
+            if (!other) {
+              show('Could not send report');
+              return;
+            }
+            void submitPlatformReport({
+              content_type: 'user',
+              content_id: other,
+              reason: 'other',
+              details: `Reported conversation ${thread.id}`,
+            })
+              .then(() => show('Report sent. Thanks for telling us.'))
+              .catch((error) => show(error?.message || 'Could not send report'));
+          }}
+        />
         <ListRow
           title="Delete chat"
           subtitle="Remove every message from your inbox."

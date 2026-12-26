@@ -335,7 +335,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 8, gap: 11 },
   rowText: { flex: 1, minWidth: 0 },
   nameLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  rowTitle: { fontSize: 14, fontWeight: '700' },
+  rowTitle: { fontSize: 14, fontWeight: '700', flexShrink: 1, minWidth: 0 },
   rowSubtitle: { fontSize: 12, marginTop: 2 },
   avatar: { width: 46, height: 46, borderRadius: 23 },
   hashtagIcon: {

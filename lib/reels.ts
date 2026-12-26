@@ -650,6 +650,6 @@ export async function sendReelReport(reelId: string, reason: string) {
   });
 }
 
-export async function deleteReelRemote(reelId: string, reason?: string) {
-  return write(`/api/reels/${encodeURIComponent(reelId)}`, { method: 'DELETE', ...(reason ? { body: JSON.stringify({ reason }) } : {}) });
+export async function deleteReelRemote(reelId: string, reason?: string, note?: string) {
+  return write(`/api/reels/${encodeURIComponent(reelId)}`, { method: 'DELETE', ...(reason ? { body: JSON.stringify({ reason, ...(note ? { note } : {}) }) } : {}) });
 }

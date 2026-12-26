@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { orderStoryQueue, orderStoryTray } from '../lib/storyNavigation.ts';
+import { isStoryLive, orderStoryQueue, orderStoryTray } from '../lib/storyNavigation.ts';
 
 const now = Date.parse('2026-12-25T12:00:00Z');
 const at = (hoursAgo) => new Date(now - hoursAgo * 3600000).toISOString();
@@ -94,6 +94,29 @@ test('Home ring order matches the viewer queue: followed only, oldest unseen rin
     ['me', 'older_follow', 'newer_follow', 'seen_follow'],
     'own first, then unseen oldest first, then seen oldest first; stranger removed'
   );
+});
+
+test('Home ring liveness uses the latest story; orderAt only orders the ring', () => {
+  const nowMs = now;
+  const ring = {
+    ...entry('newer_live', 'live-ring', 24.5, { seen: false }),
+    createdAt: at(1),
+    expiresAt: new Date(nowMs - 3600000 + 86400000).toISOString(),
+    orderAt: at(23.9),
+  };
+  const olderOrder = entry('older_order', 'older-ring', 2, { seen: false, orderAt: at(20) });
+  assert.equal(isStoryLive(ring, nowMs), true, 'old orderAt must not expire a ring with a live latest story');
+  const tray = orderStoryTray([ring, olderOrder], {
+    me: 'me',
+    following: ['newer_live', 'older_order'],
+    now: nowMs,
+  });
+  assert.deepEqual(tray.map((item) => item.id), ['live-ring', 'older-ring'], 'ring order still uses orderAt');
+  const stale = { ...ring, createdAt: at(25), expiresAt: new Date(nowMs - 25 * 3600000 + 86400000).toISOString() };
+  assert.equal(isStoryLive(stale, nowMs), false, 'ring expires when the latest story reaches 24 hours');
+  const home = fs.readFileSync('app/(tabs)/home.jsx', 'utf8');
+  assert.ok(home.includes('createdAt: latest.createdAt'), 'ring liveness uses the latest story time');
+  assert.ok(home.includes('orderAt: orderAnchor.createdAt'), 'ring order uses a separate anchor time');
 });
 
 test('viewer marks only the current story after it plays, and blocks non-followed stories', () => {

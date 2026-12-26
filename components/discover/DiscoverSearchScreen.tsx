@@ -23,6 +23,7 @@ import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useBackgroundAudio } from '@/lib/useBackgroundAudio';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -165,6 +166,7 @@ export function DiscoverSearchScreen({
   const player = useAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
   const playingAudioId = status.playing ? activeAudioId : null;
+  useBackgroundAudio(player, status.playing, { title: 'Sound preview', artist: 'Esogram' });
 
   useEffect(() => {
     void hydrateSearch();

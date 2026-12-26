@@ -25,7 +25,18 @@ async function send(path: string, init?: RequestInit): Promise<RemoteResult> {
   }
 }
 
-/** POST /report — one report for a post, comment, account, reel or story. */
+const API_REPORT_REASON: Record<ReportReasonId, string> = {
+  spam: 'spam',
+  nudity: 'nudity',
+  violence: 'violence',
+  harassment: 'harassment',
+  hate: 'hate',
+  false_info: 'false_info',
+  intellectual_property: 'intellectual_property',
+  other: 'other',
+};
+
+/** POST /api/reports — one report for a post, comment, account, reel, story or tag. */
 export function submitReport(input: {
   type: ReportType;
   targetId: string;
@@ -36,17 +47,18 @@ export function submitReport(input: {
   blocked: boolean;
   muted: boolean;
 }): Promise<RemoteResult> {
-  return send('/report', {
+  const details = [
+    input.subReason,
+    input.details.trim(),
+    input.hasScreenshot ? 'Screenshot attached.' : '',
+  ].filter(Boolean).join('\n');
+  return send('/api/reports', {
     method: 'POST',
     body: JSON.stringify({
-      type: input.type,
-      target_id: input.targetId,
-      reason: input.reason,
-      sub_reason: input.subReason,
-      details: input.details,
-      has_screenshot: input.hasScreenshot,
-      blocked: input.blocked,
-      muted: input.muted,
+      content_type: input.type,
+      content_id: input.targetId,
+      reason: API_REPORT_REASON[input.reason] || 'other',
+      ...(details ? { details } : {}),
     }),
   });
 }

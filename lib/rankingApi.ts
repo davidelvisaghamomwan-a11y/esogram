@@ -17,6 +17,7 @@ export type RankingSignal =
   | 'share'
   | 'copy_link'
   | 'profile_tap'
+  | 'audio_tap'
   | 'follow'
   | 'search'
   | 'interested'
@@ -31,6 +32,7 @@ export type RankingSignalInput = {
   seconds?: number;
   percent?: number;
   rewatched?: boolean;
+  loops?: number;
   query?: string;
 };
 

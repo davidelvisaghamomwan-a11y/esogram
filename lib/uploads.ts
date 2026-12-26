@@ -275,6 +275,85 @@ export async function uploadAiMedia(
  * reports how much of a 40 MB video has left the device. Abort works the same
  * way, so a cancelled upload stops at once.
  */
+/** Holds background work for the length of a network upload. */
+async function startUploadKeepAlive(): Promise<() => void> {
+  if (Platform.OS === 'web') return () => {};
+  try {
+    const mod = await import('./backgroundWork');
+    return mod.startBackgroundWork('upload', 'Uploading to Esogram', 'Your upload keeps going while you use other apps.');
+  } catch {
+    return () => {};
+  }
+}
+
+/**
+ * Native upload through expo-file-system. On iOS this uses a background
+ * URLSession (`FileSystemSessionType.BACKGROUND`) so the transfer continues
+ * while the app is not active. Returns null when the legacy module or a
+ * file:// URI is not available, so the XHR path can run instead.
+ */
+async function postFileNative(
+  url: string,
+  uri: string,
+  fileName: string,
+  mimeType: string,
+  fields: Record<string, string>,
+  token: string | null,
+  options: UploadOptions
+): Promise<{ status: number; body: string } | null> {
+  if (Platform.OS === 'web' || !/^file:\/\//i.test(uri)) return null;
+  let fs: typeof import('expo-file-system/legacy');
+  let task: {
+    uploadAsync: () => Promise<{ status: number; body?: string } | null | undefined>;
+    cancelAsync: () => Promise<void>;
+  };
+  try {
+    fs = await import('expo-file-system/legacy');
+    if (typeof fs.createUploadTask !== 'function') return null;
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const deviceToken = getTwoFactorDeviceToken();
+    if (deviceToken) headers['x-2fa-device'] = deviceToken;
+    task = fs.createUploadTask(
+      url,
+      uri,
+      {
+        httpMethod: 'POST',
+        uploadType: fs.FileSystemUploadType.MULTIPART,
+        fieldName: 'file',
+        mimeType,
+        parameters: fields,
+        headers,
+        sessionType: fs.FileSystemSessionType.BACKGROUND,
+      },
+      (progress) => {
+        if (progress.totalBytesExpectedToSend > 0) {
+          options.onProgress?.(Math.min(1, progress.totalBytesSent / progress.totalBytesExpectedToSend));
+        }
+      }
+    );
+  } catch {
+    return null;
+  }
+  if (options.signal?.aborted) {
+    void task.cancelAsync().catch(() => {});
+    throw new Error('cancelled');
+  }
+  const abort = () => { void task.cancelAsync().catch(() => {}); };
+  options.signal?.addEventListener('abort', abort);
+  try {
+    const result = await task.uploadAsync();
+    if (options.signal?.aborted) throw new Error('cancelled');
+    if (!result) throw new Error('network error');
+    return { status: result.status, body: result.body ?? '' };
+  } catch (error) {
+    if (options.signal?.aborted) throw new Error('cancelled');
+    throw error;
+  } finally {
+    options.signal?.removeEventListener('abort', abort);
+  }
+}
+
 async function postFile(
   url: string,
   form: FormData,
@@ -324,7 +403,19 @@ async function uploadMediaAs(
   if (!isUploadApiConfigured) {
     return { key: `local/${media.fileName}`, url: media.uri, mocked: true };
   }
+  const release = await startUploadKeepAlive();
+  try {
+    return await uploadMediaWithForm(media, kind, options);
+  } finally {
+    release();
+  }
+}
 
+async function uploadMediaWithForm(
+  media: PickedMedia,
+  kind: 'post' | 'story' | 'ai-character' | 'ai-scheduled',
+  options: UploadOptions = {}
+): Promise<UploadResult> {
   const form = new FormData();
   if (Platform.OS === 'web') {
     const blob = await (await fetch(media.uri)).blob();
@@ -340,7 +431,16 @@ async function uploadMediaAs(
   form.append('kind', kind);
 
   const token = await loadSession();
-  const response = await postFile(`${API_BASE}/api/uploads`, form, token, options);
+  const native = await postFileNative(
+    `${API_BASE}/api/uploads`,
+    media.uri,
+    media.fileName,
+    media.mimeType,
+    { kind },
+    token,
+    options
+  );
+  const response = native ?? await postFile(`${API_BASE}/api/uploads`, form, token, options);
   if (response.status < 200 || response.status >= 300) {
     throw new Error(`upload failed with ${response.status}`);
   }
@@ -363,6 +463,20 @@ export async function uploadMessageFile(
   options: UploadOptions = {}
 ): Promise<UploadResult> {
   if (!isUploadApiConfigured) throw new Error('Messaging uploads require the Esogram API');
+  const release = await startUploadKeepAlive();
+  try {
+    return await uploadMessageFileWithForm(uri, fileName, mimeType, options);
+  } finally {
+    release();
+  }
+}
+
+async function uploadMessageFileWithForm(
+  uri: string,
+  fileName: string,
+  mimeType: string,
+  options: UploadOptions = {}
+): Promise<UploadResult> {
   const form = new FormData();
   if (Platform.OS === 'web') {
     const blob = await (await fetch(uri)).blob();
@@ -372,7 +486,16 @@ export async function uploadMessageFile(
   }
   form.append('kind', 'message');
   const token = await loadSession();
-  const response = await postFile(`${API_BASE}/api/uploads`, form, token, options);
+  const native = await postFileNative(
+    `${API_BASE}/api/uploads`,
+    uri,
+    fileName,
+    mimeType,
+    { kind: 'message' },
+    token,
+    options
+  );
+  const response = native ?? await postFile(`${API_BASE}/api/uploads`, form, token, options);
   if (response.status < 200 || response.status >= 300) {
     throw new Error(`message attachment upload failed with ${response.status}`);
   }
@@ -393,25 +516,30 @@ export async function uploadAvatar(media: PickedMedia): Promise<UploadResult> {
     return { key: `local/${media.fileName}`, url: media.uri, mocked: true };
   }
 
-  const form = new FormData();
-  if (Platform.OS === 'web') {
-    const blob = await (await fetch(media.uri)).blob();
-    form.append('file', blob, media.fileName);
-  } else {
-    form.append('file', {
-      uri: media.uri,
-      name: media.fileName,
-      type: media.mimeType,
-    } as unknown as Blob);
-  }
+  const release = await startUploadKeepAlive();
+  try {
+    const form = new FormData();
+    if (Platform.OS === 'web') {
+      const blob = await (await fetch(media.uri)).blob();
+      form.append('file', blob, media.fileName);
+    } else {
+      form.append('file', {
+        uri: media.uri,
+        name: media.fileName,
+        type: media.mimeType,
+      } as unknown as Blob);
+    }
 
-  const data = await apiRequest<{ avatar_key: string; avatar_url?: string }>('/api/me/avatar', {
-    method: 'POST',
-    body: form,
-  }, 60000);
-  return {
-    key: data.avatar_key,
-    url: data.avatar_url ?? `${API_BASE}/media/${data.avatar_key.replace(/^\/+/, '')}`,
-    mocked: false,
-  };
+    const data = await apiRequest<{ avatar_key: string; avatar_url?: string }>('/api/me/avatar', {
+      method: 'POST',
+      body: form,
+    }, 60000);
+    return {
+      key: data.avatar_key,
+      url: data.avatar_url ?? `${API_BASE}/media/${data.avatar_key.replace(/^\/+/, '')}`,
+      mocked: false,
+    };
+  } finally {
+    release();
+  }
 }

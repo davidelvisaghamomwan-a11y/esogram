@@ -21,6 +21,9 @@ import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
 import { LimitedGalleryAccess } from './LimitedGalleryAccess';
 import { getGalleryAssets } from '@/src/lib/galleryLibrary';
+import { galleryEntries } from '@/src/lib/galleryDrafts';
+import { DraftShortcutTile } from './DraftShortcutTile';
+import { useProjects } from '@/src/screens/TikTokStyleEditor/DraftPill';
 import { StatusBar } from 'expo-status-bar';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -68,6 +71,8 @@ type Props = {
   maxSelect?: number;
   onClose: () => void;
   onPick: (assets: MediaAsset[]) => void;
+  /** Opens the saved drafts screen. */
+  onOpenDrafts?: () => void;
   /** Opens the camera page. Omitted when the picker already sits in the camera. */
   onCamera?: () => void;
   /** Web fallback that opens the browser file chooser. */
@@ -177,6 +182,7 @@ export default function MediaGalleryPicker({
   maxSelect = 10,
   onClose,
   onPick,
+  onOpenDrafts,
   onChooseFiles,
   validate,
 }: Props) {
@@ -203,6 +209,7 @@ export default function MediaGalleryPicker({
   const [multiSelect, setMultiSelect] = useState(false);
   const [selected, setSelected] = useState<MediaAsset[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
+  const { projects, failed: draftsFailed, retry: retryDrafts } = useProjects();
 
   const albumRequest = useRef(0);
   const gridRequest = useRef(0);
@@ -212,6 +219,7 @@ export default function MediaGalleryPicker({
   const activeAlbum = albums.find((album) => album.id === albumId) ?? albums[0];
   const tileSize = Math.floor((winW - GRID_GAP * 2) / 3);
   const multiOn = allowMultiple && multiSelect;
+  const draftsEnabled = Boolean(onOpenDrafts);
 
   useEffect(() => {
     return () => {
@@ -299,7 +307,14 @@ export default function MediaGalleryPicker({
   /* ---------------------------------- Grid ---------------------------------- */
 
   useEffect(() => {
-    if (isWeb || !granted) return;
+    if (isWeb) return;
+    if (!granted) {
+      gridRequest.current += 1;
+      setAssets([]);
+      setHasMore(false);
+      setLoading(false);
+      return;
+    }
     const request = ++gridRequest.current;
     setLoading(true);
     setLoadingMore(false);
@@ -411,6 +426,8 @@ export default function MediaGalleryPicker({
 
   const orderOf = (id: string) => selected.findIndex((item) => item.id === id) + 1;
 
+  const grid = galleryEntries(assets, projects, draftsEnabled && tab === 'all');
+
   /* --------------------------------- Render --------------------------------- */
 
   if (isWeb) {
@@ -439,7 +456,7 @@ export default function MediaGalleryPicker({
     );
   }
 
-  if (!permission.granted) {
+  if (!permission.granted && !(onOpenDrafts && (projects.length || draftsFailed))) {
     return (
       <View style={styles.root}>
         <StatusBar style="dark" />
@@ -492,6 +509,11 @@ export default function MediaGalleryPicker({
         </View>
         <View style={styles.iconBtn} />
       </View>
+
+      {!permission.granted ? <Pressable style={styles.permBtn} accessibilityRole="button"
+        onPress={() => { if (permission.canAskAgain) void requestPermission().catch(() => {}); else void Linking.openSettings(); }}>
+        <Text style={styles.permBtnText}>Allow access to photos and videos</Text>
+      </Pressable> : null}
 
       {permission.accessPrivileges === 'limited' ? (
         <LimitedGalleryAccess
@@ -553,6 +575,11 @@ export default function MediaGalleryPicker({
             })}
           </View>
 
+          {draftsEnabled && tab === 'all' && draftsFailed ? <Pressable style={styles.hintWrap}
+            accessibilityRole="button" onPress={retryDrafts}>
+            <Text style={styles.hintText}>Could not load drafts. Tap to retry.</Text>
+          </Pressable> : null}
+
           {hint ? (
             <View style={styles.hintWrap}>
               <Text style={styles.hintText}>{hint}</Text>
@@ -562,8 +589,8 @@ export default function MediaGalleryPicker({
           <View style={styles.gridWrap}>
           <FlatList
             key={`${albumId}-${tab}`}
-            data={assets}
-            keyExtractor={(item) => item.id}
+            data={grid}
+            keyExtractor={(item) => item.kind === 'drafts' ? 'drafts' : `media:${item.media.id}`}
             numColumns={3}
             columnWrapperStyle={styles.gridRow}
             ItemSeparatorComponent={GridRowGap}
@@ -572,17 +599,22 @@ export default function MediaGalleryPicker({
             onEndReached={() => void loadMore()}
             onEndReachedThreshold={0.6}
             renderItem={({ item }) => {
-              const order = orderOf(item.id);
-              const badge = storyMode ? (item.type === 'photo' ? '15s' : formatBadge(storyDuration(item.type, item.duration))) : item.type === 'video' ? formatBadge(item.duration) : null;
-              const mediaLabel = `${item.type === 'video' ? 'Video' : 'Photo'}${badge ? `, ${badge}` : ''}`;
+              if (item.kind === 'drafts') {
+                return <DraftShortcutTile latest={item.latest} count={item.count} size={tileSize}
+                  onPress={() => onOpenDrafts?.()} />;
+              }
+              const asset = item.media;
+              const order = orderOf(asset.id);
+              const badge = storyMode ? (asset.type === 'photo' ? '15s' : formatBadge(storyDuration(asset.type, asset.duration))) : asset.type === 'video' ? formatBadge(asset.duration) : null;
+              const mediaLabel = `${asset.type === 'video' ? 'Video' : 'Photo'}${badge ? `, ${badge}` : ''}`;
               return (
                 <Pressable
                   style={[styles.tile, { width: tileSize, height: tileSize }]}
-                  onPress={() => (multiOn ? toggleSelect(item) : finish([item]))}
+                  onPress={() => (multiOn ? toggleSelect(asset) : finish([asset]))}
                   accessibilityRole="button"
                   accessibilityLabel={`${mediaLabel}${order ? `, selected ${order}` : ''}`}
                   accessibilityState={{ selected: order > 0 }}>
-                  <Thumb uri={item.uri} type={item.type} />
+                  <Thumb uri={asset.uri} type={asset.type} />
                   {badge ? (
                     <Text style={styles.duration}>{badge}</Text>
                   ) : null}

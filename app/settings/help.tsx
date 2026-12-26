@@ -5,7 +5,6 @@
  *
  * Every row opens an in-app screen. No external browser page is needed.
  */
-import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import { HELP_ARTICLES, HELP_LINKS } from '@/lib/mockSafety';
@@ -90,12 +89,6 @@ export default function HelpScreen() {
           subtitle="A form for bugs, abuse and ideas"
           icon="bug-outline"
           onPress={() => go('/help/report-problem')}
-        />
-        <SettingsRow
-          title="Send diagnostics"
-          subtitle="Freeze and crash log, Report ID, copy or share"
-          icon="pulse-outline"
-          onPress={() => go('/help/diagnostics')}
         />
       </SettingsGroup>
       <SettingsNote

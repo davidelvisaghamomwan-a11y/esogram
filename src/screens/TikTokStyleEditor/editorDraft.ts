@@ -8,7 +8,8 @@ import type { VideoSize, VideoTransform } from '@/lib/media/editorTimeline';
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
-import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/types/create';
+import type { PhotoBeatDraft } from '@/lib/media/photoMusic';
+import type { EditorClip, FilterName, StickerOverlay, TextOverlay, VideoOverlay } from '@/src/types/create';
 import type { CaptionItem, CaptionStyleSettings, DrawStroke, MusicChoice } from './editorData';
 import type { PostPrivacySettings } from '@/lib/postPrivacy';
 
@@ -28,6 +29,8 @@ export type SharedEditorDraft = {
   trayExpanded?: boolean;
   magicLook?: import('./magicStyles').MagicLook;
   clips: EditorClip[];
+  /** Missing from drafts created before video overlays were introduced. */
+  videoOverlays?: VideoOverlay[];
   texts: TextOverlay[];
   stickers: StickerOverlay[];
   currentClip: number;
@@ -55,6 +58,7 @@ export type SharedEditorDraft = {
   photoTransforms: Record<string, VideoTransform>;
   slideFilters: Record<string, { name: FilterName; intensity: number }>;
   effectId: string;
+  effectStrength?: number;
   transition: 'none' | 'fade' | 'flash' | 'zoom';
   strokes: DrawStroke[];
   captions: CaptionItem[];
@@ -65,6 +69,7 @@ export type SharedEditorDraft = {
   voiceover?: { uri: string; seconds: number; start?: number; sourceStart?: number; volume: number; keepsOriginal: boolean };
   cover?: { kind: 'frame' | 'picture'; uri: string; text: string; color: string };
   autoCutPlan?: AutoCutPlan | null;
+  photoBeat?: PhotoBeatDraft | null;
   rotationDeg?: 0 | 90 | 180 | 270;
   duckingEnabled?: boolean;
   coverTimeMs?: number;
@@ -99,7 +104,7 @@ export function writeEditorCheckpoint(uid: string, draft: SharedEditorDraft | nu
   checkpointWrites = checkpointWrites.then(async () => {
     if (!draft) return AsyncStorage.removeItem(storageKey);
     const value = JSON.stringify(draft);
-    assertSmallDraftPayload(value, [...draft.clips.map((clip) => clip.uri), draft.cover?.uri]);
+    assertSmallDraftPayload(value, [...draft.clips.map((clip) => clip.uri), ...(draft.videoOverlays ?? []).map((layer) => layer.uri), draft.cover?.uri]);
     await AsyncStorage.setItem(storageKey, value);
   }).catch(() => {});
   return checkpointWrites;
@@ -165,9 +170,12 @@ async function mapFiles(draft: SharedEditorDraft, convert: (uri: string, ext: st
   const clips = await Promise.all(draft.clips.map(async (clip) => ({
     ...clip, uri: await convert(clip.uri, clip.type === 'video' ? 'mp4' : 'jpg'),
   })));
+  const videoOverlays = await Promise.all((draft.videoOverlays ?? []).map(async (layer) => ({
+    ...layer, uri: await convert(layer.uri, 'mp4'),
+  })));
   const voiceover = draft.voiceover && { ...draft.voiceover, uri: await convert(draft.voiceover.uri, 'm4a') };
   const cover = draft.cover && { ...draft.cover, uri: await convert(draft.cover.uri, 'jpg') };
-  return { ...draft, clips, voiceover, cover };
+  return { ...draft, clips, ...(draft.videoOverlays ? { videoOverlays } : {}), voiceover, cover };
 }
 
 export async function draftMediaUri(uri: string) {
@@ -205,10 +213,6 @@ export async function loadSharedEditorDraft(project: Project) {
     throw error;
   });
   if (urls.length) draftUrls.set(draft, urls);
-  if (draft.clips.every((clip) => clip.type === 'video')) {
-    draft.currentClip = 0;
-    draft.playhead = 0;
-  }
   return draft;
 }
 
@@ -222,7 +226,7 @@ export async function saveSharedEditorDraft(owner: string, draft: SharedEditorDr
   const copies = new Map<string, Promise<string>>();
   const copy = async (uri: string, fallback: string) => {
     if (!web && /^https?:\/\//i.test(uri)) return uri;
-    const ext = uri.split('?')[0].match(/\.(mp4|mov|webm|jpg|jpeg|png|gif|heic|heif|webp|m4a|wav)$/i)?.[1] ?? fallback;
+    const ext = uri.split('?')[0].match(/\.(mp4|mov|webm|jpg|jpeg|png|gif|heic|heif|webp|m4a|wav|mp3|aac|ogg|opus|flac)$/i)?.[1] ?? fallback;
     const target = folder + randomUUID() + '.' + ext;
     if (web) {
       const cache = await caches.open(cacheName);
@@ -241,7 +245,7 @@ export async function saveSharedEditorDraft(owner: string, draft: SharedEditorDr
       return copies.get(uri)!;
     });
     const payload = JSON.stringify({ ...stored, draftId: id, folder, updatedAt: Date.now() });
-    assertSmallDraftPayload(payload, [...stored.clips.map(c => c.uri), stored.cover?.uri, stored.voiceover?.uri]);
+    assertSmallDraftPayload(payload, [...stored.clips.map(c => c.uri), ...(stored.videoOverlays ?? []).map(layer => layer.uri), stored.cover?.uri, stored.voiceover?.uri]);
     await AsyncStorage.setItem(key, payload);
   } catch (error) {
     await Promise.allSettled(copies.values());

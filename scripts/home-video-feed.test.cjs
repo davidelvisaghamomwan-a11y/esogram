@@ -103,7 +103,11 @@ assert.match(aiCard, /<Pressable\s+onPress=\{openReel\}\s+style=\{StyleSheet\.ab
 /* ---- 4. Home wiring: visibility, scroll hand-off and one playing video ---- */
 const home = read('app/(tabs)/home.jsx');
 assert.match(home, /<AiCharacterPostCard\s+post=\{item\.post\}\s+author=\{item\.author\}\s+isVisible=\{visibleId === item\.id\}/, 'Home passes visibility to AI cards');
-assert.match(home, /<PostCard\s+post=\{item\.post\}[\s\S]{0,180}?isVisible=\{visibleId === item\.id\}/, 'Home passes visibility to real post cards');
+  assert.match(home, /<PostCard\s+post=\{item\.post\}[\s\S]{0,180}?isVisible=\{visibleId === item\.id\}/, 'Home passes visibility to real post cards');
+assert.match(home, /<NativeAdCard[\s\S]{0,120}?active=\{visibleId === item\.id\}/, 'Home passes visibility to advert cards');
+const nativeAd = read('components/ads/NativeAdCard.tsx');
+assert.match(nativeAd, /useEvent\(player, 'statusChange'/, 'the advert player follows its loading status');
+assert.match(nativeAd, /if \(status === 'readyToPlay'\) player\.play\(\);/, 'an advert video starts when the first frame is ready');
 assert.match(home, /const \{ visibleId, onViewableItemsChanged, viewabilityConfig \} = useVideoVisibility\(\);/, 'Home keeps the video visibility hook');
 const hook = read('lib/hooks/useVideoVisibility.ts');
 assert.match(hook, /viewAreaCoveragePercentThreshold: 60,/, 'a post plays when it covers most of the feed viewport');
@@ -114,7 +118,8 @@ assert.match(hook, /const playing = focused\.current && appActive\.current \? ne
 
 const feedReelOpen = read('lib/feedReelOpen.ts');
 assert.match(feedReelOpen, /preserveHomeFeedOnReturn\(\);/, 'opening a feed video keeps Home posts and scroll offset');
-assert.match(feedReelOpen, /useReelsStore\.getState\(\)\.setMuted\(useFeedVideoStore\.getState\(\)\.isMutedGlobal\);/, 'the Reel opens with the feed mute choice');
+assert.ok(!feedReelOpen.includes('useReelsStore.getState().setMuted'), 'opening a Reel does not force the feed mute choice onto it');
+assert.ok(!read('store/reelsStore.ts').includes('muted: typeof saved.muted'), 'Reels start a new launch with sound on');
 
 const reelFeed = read('components/reels/ReelFeed.tsx');
 assert.match(reelFeed, /useFeedVideoStore\.getState\(\)\.setMuted\(useReelsStore\.getState\(\)\.muted\);/, 'Back from the Reel keeps the mute choice for the feed video');

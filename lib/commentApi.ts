@@ -24,13 +24,23 @@ export type CommentApiRow = {
   text?: string;
   parent_id?: string | null;
   created_at: string;
+  like_count?: number | null;
+  liked_by_me?: boolean | number | null;
+  pinned?: boolean | number | null;
+};
+
+export type CommentPage = {
+  rows: CommentApiRow[];
+  nextCursor: string | null;
 };
 
 export type CommentResult =
   | { ok: true; row?: CommentApiRow | null }
   | { ok: false; offline: boolean; message: string };
 
-function failure(error: unknown): CommentResult {
+type FailureResult = { ok: false; offline: boolean; message: string };
+
+function failure(error: unknown): FailureResult {
   if (error instanceof ApiError) {
     return {
       ok: false,
@@ -83,6 +93,33 @@ export function fetchComments(postId: string): Promise<CommentApiRow[]> {
   return fetchThreadComments('posts', postId);
 }
 
+/** One page of comments, oldest first, with the pinned comment first. */
+export async function fetchCommentPage(
+  resource: CommentResource,
+  postId: string,
+  cursor?: string | null,
+  limit = 30
+): Promise<CommentPage> {
+  const query = `?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+  const read = async (kind: CommentResource): Promise<CommentPage> => {
+    const data = await apiRequest<CommentApiRow[] | { comments?: CommentApiRow[]; next_cursor?: string | null }>(
+      `/api/${kind}/${encodeURIComponent(postId)}/comments${query}`
+    );
+    if (Array.isArray(data)) return { rows: data, nextCursor: null };
+    const rows = Array.isArray(data?.comments) ? data.comments : [];
+    const nextCursor = typeof data?.next_cursor === 'string' && data.next_cursor ? data.next_cursor : null;
+    return { rows, nextCursor };
+  };
+  if (resource === 'posts') return read('posts');
+  try {
+    const page = await read('reels');
+    if (page.rows.length || !page.nextCursor) return page;
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) throw error;
+  }
+  return read('posts');
+}
+
 /** Convert one Worker comment row into the single comment shape the UI uses. */
 export function commentFromApiRow(row: CommentApiRow, postId: string): Comment | null {
   if (!row || typeof row !== 'object') return null;
@@ -104,7 +141,9 @@ export function commentFromApiRow(row: CommentApiRow, postId: string): Comment |
     isAi: Boolean(Number(row.is_ai ?? 0)),
     createdAt: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
     likedBy: [],
-    pinned: false,
+    likeCount: Number(row.like_count ?? 0),
+    serverSynced: true,
+    pinned: Boolean(Number(row.pinned ?? 0)),
     hidden: false,
     reported: false,
   };
@@ -143,15 +182,39 @@ export function postReply(
   return postComment(postId, text, parentId, resource);
 }
 
-export function likeCommentRequest(commentId: string, liked: boolean): Promise<CommentResult> {
-  return send(`/api/comments/${encodeURIComponent(commentId)}/like`, {
-    method: 'POST',
-    body: JSON.stringify({ liked }),
+export type CommentLikeResult =
+  | { ok: true; liked: boolean; likeCount: number }
+  | { ok: false; offline: boolean; message: string };
+
+/** POST /api/comments/:id/like — one row per user; repeats are idempotent. */
+export async function likeCommentRequest(commentId: string, liked: boolean): Promise<CommentLikeResult> {
+  try {
+    const data = await apiRequest<{ liked?: boolean; like_count?: number }>(
+      `/api/comments/${encodeURIComponent(commentId)}/like`,
+      { method: 'POST', body: JSON.stringify({ liked }) }
+    );
+    return {
+      ok: true,
+      liked: Boolean(data?.liked ?? liked),
+      likeCount: Math.max(0, Number(data?.like_count ?? 0) || 0),
+    };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** POST or DELETE /api/comments/:id/pin — the post owner pins one comment. */
+export function pinCommentRequest(commentId: string, pinned: boolean): Promise<CommentResult> {
+  return send(`/api/comments/${encodeURIComponent(commentId)}/pin`, {
+    method: pinned ? 'POST' : 'DELETE',
   });
 }
 
-export function deleteCommentRequest(commentId: string): Promise<CommentResult> {
-  return send(`/api/comments/${encodeURIComponent(commentId)}`, { method: 'DELETE' });
+export function deleteCommentRequest(commentId: string, reason?: string, note?: string): Promise<CommentResult> {
+  return send(`/api/comments/${encodeURIComponent(commentId)}`, {
+    method: 'DELETE',
+    ...(reason ? { body: JSON.stringify({ reason, ...(note ? { note } : {}) }) } : {}),
+  });
 }
 
 export function reportCommentRequest(commentId: string, reason: string): Promise<CommentResult> {

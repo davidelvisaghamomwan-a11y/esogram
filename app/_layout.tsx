@@ -24,6 +24,7 @@ import * as ScreenOrientation from "expo-screen-orientation";
 import { useNotificationStore } from "@/store/notificationStore";
 import { NotificationToast } from "@/components/notifications/NotificationToast";
 import { AudioPreviewPlayer } from "@/components/audio/AudioPreviewPlayer";
+import { BackgroundCallKeeper } from "@/components/BackgroundCallKeeper";
 import { useStoryViewersStore } from "@/store/storyViewersStore";
 import { usePrivateStore } from "@/store/privateStore";
 import { useFollowStore } from "@/store/followStore";
@@ -52,8 +53,6 @@ import { InterstitialHost } from "@/components/ads/InterstitialHost";
 import { DailyCheckInPrompt } from "@/components/earn/DailyCheckInPrompt";
 import { initializeMobileAds } from "@/lib/ads/mobileAds";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
-import { DiagnosticsToast } from "@/components/DiagnosticsToast";
-import { initDiagnostics, installGlobalErrorHandler, setDiagnosticScreen, track, trackResumeFrame, trackResumeStarted } from "@/lib/diagnostics";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { auth } from "@/lib/firebase";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -61,17 +60,13 @@ import { queryClient } from "@/lib/queryClient";
 import { observeStartupSession, startupSplashPolicy, type StartupSession } from "@/lib/startupSplash";
 import { cancelBackgroundSync } from "@/lib/backgroundContentSync";
 import { markResumeActive, markResumeBackground, markResumeFrame } from "@/lib/resumeTiming";
-import { resumeBackgroundBucket } from "@/lib/resumeState";
 import { ensureLaunchCleanup } from "@/lib/launchCleanup";
 import { useEmailVerificationHandler } from '@/hooks/useEmailVerificationHandler';
 
-// Keep the native splash up until the branded one is mounted, so there is no
-// white flash between them.
-const reelVideoCacheReady = initReelVideoCache();
+// Keep the native splash until the first app frame, then reveal the loading UI.
+void initReelVideoCache();
 
 if (Platform.OS !== 'web') NativeSplash.preventAutoHideAsync().catch(() => {});
-// Capture early resume/startup JS errors synchronously, before hydration awaits.
-if (Platform.OS !== 'web') installGlobalErrorHandler();
 // Drop legacy route snapshots and clear transient draft state after an app update.
 void ensureLaunchCleanup().catch(() => {});
 
@@ -516,6 +511,10 @@ function isAccountFlowRoute(pathname: string): boolean {
     pathname === '/signup' ||
     pathname === '/createaccount' ||
     pathname === '/forgot-password' ||
+    pathname === '/reset-password' ||
+    pathname === '/verify-email' ||
+    pathname === '/email-verified' ||
+    pathname === '/auth/callback' ||
     pathname.startsWith('/account/deactivated') ||
     pathname.startsWith('/account/deleted') ||
     pathname.startsWith('/account/reactivate') ||
@@ -557,12 +556,10 @@ function RootNavigator() {
   useEffect(() => {
     let frame: number | null = null;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
-    let diagnostics: ReturnType<typeof InteractionManager.runAfterInteractions> | undefined;
     const clear = () => {
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
       clearTimeout(watchdog);
-      diagnostics?.cancel();
       inFlightResumeRef.current = false;
     };
     const subscription = AppState.addEventListener('change', (state) => {
@@ -578,11 +575,9 @@ function RootNavigator() {
       if (state !== 'active' || backgroundAtRef.current === null || inFlightResumeRef.current) return;
       inFlightResumeRef.current = true;
       const started = Date.now();
-      const awayMs = Math.max(0, started - backgroundAtRef.current);
       backgroundAtRef.current = null;
       markResumeActive();
       cancelBackgroundSync();
-      const bucket = resumeBackgroundBucket(awayMs);
       watchdog = setTimeout(() => {
         console.warn('[resume] watchdog', { resume_duration_ms: Date.now() - started });
       }, 4000);
@@ -593,11 +588,9 @@ function RootNavigator() {
           inFlightResumeRef.current = false;
           markResumeFrame();
           const resumeDuration = Date.now() - started;
-          diagnostics = InteractionManager.runAfterInteractions(() => {
+          InteractionManager.runAfterInteractions(() => {
             if (AppState.currentState !== 'active') return;
             console.info('[resume]', { resume_duration_ms: resumeDuration });
-            trackResumeStarted(awayMs, bucket);
-            trackResumeFrame(awayMs, bucket);
           });
         });
       });
@@ -624,9 +617,6 @@ function RootNavigator() {
    * device. The white cover hides the old screen until the replace finishes.
    */
   const pathname = usePathname();
-  useEffect(() => {
-    setDiagnosticScreen(pathname);
-  }, [pathname]);
   const suspendedInfo = useSuspendedStore((state) => state.suspendedInfo);
   const suspendedStatus = useSuspendedStore((state) => state.status);
   const suspendedPreview = useSuspendedStore((state) => state.preview);
@@ -638,6 +628,10 @@ function RootNavigator() {
     pathname === '/signup' ||
     pathname === '/createaccount' ||
     pathname === '/forgot-password' ||
+    pathname === '/reset-password' ||
+    pathname === '/verify-email' ||
+    pathname === '/email-verified' ||
+    pathname === '/auth/callback' ||
     pathname.startsWith('/settings/account-status') ||
     pathname.startsWith('/settings/account/delete') ||
     pathname.startsWith('/settings/data/download') ||
@@ -742,17 +736,16 @@ function RootNavigator() {
   );
 
   useEffect(() => {
-    if (Platform.OS === 'web' || !instagramFontsLoaded || !brandFontReady || !iconsReady || nativeSplashHidden.current) return;
+    if (Platform.OS === 'web' || nativeSplashHidden.current) return;
     const hide = () => {
       if (nativeSplashHidden.current) return;
       nativeSplashHidden.current = true;
       NativeSplash.hideAsync().catch(() => {});
     };
-    // Keep the native launch window visible until every required font is ready;
-    // this prevents system-font flashes and text reflow on the first screen.
+    // Font loading continues in the background; it must not hide the first screen.
     const frame = requestAnimationFrame(hide);
     return () => cancelAnimationFrame(frame);
-  }, [instagramFontsLoaded, brandFontReady, iconsReady]);
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === 'web' || !splashReady) return;
@@ -842,19 +835,13 @@ const InputAny = TextInput as unknown as { defaultProps?: Record<string, unknown
 InputAny.defaultProps = { ...(InputAny.defaultProps ?? {}), allowFontScaling: false };
 
 export default function RootLayout() {
-  const [videoCacheReady, setVideoCacheReady] = useState(Platform.OS === 'web');
-  useEffect(() => {
-    let mounted = true;
-    void reelVideoCacheReady.then(() => { if (mounted) setVideoCacheReady(true); });
-    return () => { mounted = false; };
-  }, []);
+  // The video cache size is configured in the background (started at module
+  // load). Nothing on the first screen needs it, so it must not hold the app
+  // behind a blank splash.
   // The ad store and the AdMob SDK start once, beside the other stores.
   useEffect(() => {
     void useAdStore.getState().hydrate();
     void initializeMobileAds();
-    // Start the crash/freeze logger and upload any report saved on this phone.
-    track('root_layout_mounted');
-    void initDiagnostics();
   }, []);
   return (
     // Swipe-to-delete on a recent search needs one root for the gesture tree.
@@ -867,17 +854,17 @@ export default function RootLayout() {
             <BottomSheetModalProvider>
               {/* A screen that throws shows a message instead of closing the app. */}
               <AppErrorBoundary>
-                {videoCacheReady ? <RootNavigator /> : <SplashScreen />}
+                <RootNavigator />
               </AppErrorBoundary>
             </BottomSheetModalProvider>
             {/* One host for every interstitial, so no screen draws its own. */}
             <InterstitialHost />
             {/* The same banner on every screen: `flash` from any store. */}
             <NotificationToast />
-            {/* "Freeze report sent, Report ID …" after a freeze or crash. */}
-            <DiagnosticsToast />
-            {/* Music preview keeps playing when its screen closes. */}
+            {/* Music preview keeps playing when its screen closes or the app is backgrounded. */}
             <AudioPreviewPlayer />
+            {/* Active calls keep audio and the process alive in the background. */}
+            <BackgroundCallKeeper />
             {/* The daily check-in asks once a day, from one place. */}
             <DailyCheckInPrompt />
             </LanguageProvider>

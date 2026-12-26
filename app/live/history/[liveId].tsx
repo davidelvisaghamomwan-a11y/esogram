@@ -12,9 +12,16 @@ export default function LiveHistoryDetail() {
   const layout = useLayout();
   const [entry, setEntry] = useState<LiveHistoryEntry | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   useEffect(() => {
-    fetchLiveHistory().then((items) => setEntry(items.find((item) => item.live_id === liveId) ?? null))
-      .finally(() => setLoading(false));
+    let active = true;
+    setLoading(true);
+    setError('');
+    fetchLiveHistory()
+      .then((items) => { if (active) setEntry(items.find((item) => item.live_id === liveId) ?? null); })
+      .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : 'Could not load live insights.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [liveId]);
   const metrics = entry ? [
     ['Duration', `${Math.floor(entry.duration_seconds / 60)}m ${entry.duration_seconds % 60}s`],
@@ -35,7 +42,7 @@ export default function LiveHistoryDetail() {
         <Text style={[styles.date, { color: theme.textMuted }]}>{new Date(entry.created_at).toLocaleString()}</Text>
         <View style={styles.grid}>{metrics.map(([label, value]) => <View key={label} style={[styles.metric, { backgroundColor: theme.surface, borderColor: theme.border }]}><Text style={[styles.value, { color: theme.text }]}>{value}</Text><Text style={[styles.label, { color: theme.textMuted }]}>{label}</Text></View>)}</View>
         {!!entry.replay_url && <Pressable onPress={() => router.push(`/live/${liveId}/replay`)} style={[styles.button, { backgroundColor: theme.accent }]}><Text style={{ color: theme.onAccent, fontWeight: '800' }}>Watch replay</Text></Pressable>}
-      </ScrollView> : <View style={styles.empty}><Text style={{ color: theme.textMuted }}>Live insights were not found.</Text></View>}
+      </ScrollView> : <View style={styles.empty}><Text style={{ color: theme.textMuted }}>{error || 'Live insights were not found.'}</Text></View>}
     </SafeAreaView>
   );
 }

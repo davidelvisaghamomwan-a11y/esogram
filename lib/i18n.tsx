@@ -568,7 +568,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         trim: 'Trim',
         title: 'Sound start',
         use: 'Use',
-        windowHint: 'Choose where the song starts (0:00–0:30).',
+        windowHint: 'Choose where the song starts.',
       },
       attach: {
         title: 'Add to video',
@@ -846,7 +846,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         trim: 'Recortar',
         title: 'Inicio del sonido',
         use: 'Usar',
-        windowHint: 'Elige dónde empieza la canción (0:00–0:30).',
+        windowHint: 'Elige dónde empieza la canción.',
       },
       attach: {
         title: 'Añadir al video',
@@ -1124,7 +1124,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         trim: 'Rogner',
         title: 'Début du son',
         use: 'Utiliser',
-        windowHint: 'Choisis où la chanson commence (0:00–0:30).',
+        windowHint: 'Choisis où la chanson commence.',
       },
       attach: {
         title: 'Ajouter à la vidéo',
@@ -1402,7 +1402,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         trim: 'Trimmen',
         title: 'Start des Tons',
         use: 'Verwenden',
-        windowHint: 'Wähle, wo der Song startet (0:00–0:30).',
+        windowHint: 'Wähle, wo der Song startet.',
       },
       attach: {
         title: 'Zum Video hinzufügen',

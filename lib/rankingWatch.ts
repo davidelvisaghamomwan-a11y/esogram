@@ -5,6 +5,7 @@ export function createRankingWatch() {
   let played = 0;
   let seconds = 0;
   let rewatched = false;
+  let loops = 0;
 
   return {
     sample(position: number, duration: number, rate: number, at: number, playing: boolean) {
@@ -24,12 +25,15 @@ export function createRankingWatch() {
       if (advance <= 0 || advance > elapsed * speed + 0.15) return; // Scrubs aren't watches.
       seconds += Math.min(elapsed, advance / speed);
       played += advance / duration;
-      if (loop && played >= 0.8) rewatched = true;
+      if (loop && played >= 0.8) {
+        rewatched = true;
+        loops += 1;
+      }
     },
     result() {
       if (seconds <= 0) return null;
       const percent = Math.min(2, played);
-      return { signal: percent < 0.25 && seconds < 2 ? 'skip' as const : 'watch' as const, seconds, percent, rewatched };
+      return { signal: percent < 0.25 && seconds < 2.5 ? 'skip' as const : 'watch' as const, seconds, percent, rewatched, loops };
     },
   };
 }

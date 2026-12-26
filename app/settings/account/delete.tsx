@@ -38,15 +38,19 @@ import {
 } from '@/components/deleted/ui';
 import { DELETE_REASONS } from '@/data/mockDeleted';
 import { endDeletedAccountSession } from '@/lib/deletedActions';
+import { useAccountReauthentication } from '@/lib/accountReauthentication';
 import { useAccountStore } from '@/store/accountStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useNotificationStore } from '@/store/notificationStore';
+import { useProfileStore } from '@/store/profileStore';
 import { confirm } from '@/utils/confirm';
 import { go, goBack, goReplace } from '@/utils/navigation';
 
 export default function DeleteAccountScreen() {
   const accounts = useAccountStore((state) => state.accounts);
   const activeId = useAccountStore((state) => state.activeId);
+  const profileUsername = useProfileStore((state) => state.me);
+  const { user, ready, method, verify } = useAccountReauthentication();
   const deleteAccount = useAccountDeleteStore((state) => state.deleteAccount);
   const busy = useAccountDeleteStore((state) => state.busy);
   const [reason, setReason] = useState(DELETE_REASONS[0].value);
@@ -56,11 +60,13 @@ export default function DeleteAccountScreen() {
   const [error, setError] = useState<string | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
 
-  const account = accounts.find((item) => item.id === activeId);
+  const savedAccount = accounts.find((item) => item.id === activeId);
+  const username = profileUsername || savedAccount?.username;
+  const account = user && username ? { username, email: user.email ?? savedAccount?.email ?? '' } : null;
   const reasonLabel = DELETE_REASONS.find((item) => item.value === reason)?.label ?? reason;
   const needsOther = reason === 'other';
   const step1Done = Boolean(reason) && (!needsOther || otherReason.trim().length >= 2);
-  const step2Done = password.length >= 4;
+  const step2Done = ready && method !== 'unsupported' && (method !== 'password' || password.length > 0);
   const step3Done = typed === 'DELETE';
   const canSubmit = Boolean(account) && step1Done && step2Done && step3Done;
 
@@ -75,7 +81,7 @@ export default function DeleteAccountScreen() {
       return;
     }
     if (!step2Done) {
-      setError('Enter your password.');
+      setError(method === 'password' ? 'Enter your password.' : 'This sign-in method cannot be verified in this app.');
       return;
     }
     if (!step3Done) {
@@ -104,6 +110,14 @@ export default function DeleteAccountScreen() {
     if (!second) return;
 
     setLocalBusy(true);
+    try {
+      await verify(password);
+    } catch (verificationError) {
+      setLocalBusy(false);
+      setError(verificationError instanceof Error ? verificationError.message : 'Could not verify your sign-in.');
+      return;
+    }
+    setPassword('');
     const result = await deleteAccount({
       username: account.username,
       email: account.email,
@@ -146,9 +160,9 @@ export default function DeleteAccountScreen() {
         />
         <DeletedStep
           number={2}
-          title="Confirm with your password"
-          detail="This proves the account is yours."
-          done={step2Done}
+          title={method === 'password' ? 'Confirm with your password' : `Verify with ${method === 'google' ? 'Google' : method === 'facebook' ? 'Facebook' : 'your sign-in'}`}
+          detail={method === 'password' ? 'Enter your password below.' : 'You will be asked to verify your sign-in.'}
+          done={method === 'password' && step2Done}
         />
         <DeletedStep
           number={3}
@@ -188,12 +202,11 @@ export default function DeleteAccountScreen() {
           ) : null}
         </View>
 
-        <DeletedPasswordField
-          label="Step 2 · Password"
-          value={password}
-          onChangeText={setPassword}
-          error={password.length > 0 && password.length < 4 ? 'Use at least 4 characters.' : undefined}
-        />
+        {method === 'password' ? (
+          <DeletedPasswordField label="Step 2 · Password" value={password} onChangeText={setPassword} />
+        ) : method === 'unsupported' && ready ? (
+          <DeletedError message="This sign-in method cannot be verified in this app." />
+        ) : null}
 
         <View style={styles.field}>
           <DeletedLabel>Step 3 · Type DELETE to confirm</DeletedLabel>

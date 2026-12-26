@@ -26,3 +26,8 @@ test('each imported video keeps its own speed', () => {
   assert.deepEqual(mixedSlideSpan(imported, 1, 2), { start: 1.5, end: 9.5 });
   assert.deepEqual(mixedSlideSpan(imported, 2, 2), { start: 9.5, end: 11 });
 });
+test('a video speed edit changes only its own slide span', () => {
+  const edited = [slides[0], { ...slides[1], initialSpeed: 0.5, editSpeed: 2 }, slides[2]];
+  assert.deepEqual(mixedSlideSpan(edited, 1, 1), { start: 3, end: 11 });
+  assert.deepEqual(mixedSlideSpan(edited, 2, 1), { start: 11, end: 14 });
+});

@@ -550,7 +550,17 @@ Content appeals use the production AI media moderation routes below. Device reco
 | PATCH | `/api/me` | `{ display_name, bio, website, is_private, email }` |
 | POST | `/api/me/avatar` | multipart → R2 `avatar_key` |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7b241fddc5dd8b0c992a1d8e441dcfe71fcaeddfc04c2aa4d73a9e1597209799 -->
+
+### Photo carousel beat timing
+
+Photo posts may include `editor_data.photo_beat_ms` in the existing post payload and response. It contains one transition offset in milliseconds for every change of slide, measured from the saved audio start. Clients advance eligible all-photo carousels from the audio clock and allow manual swiping.
+
 ## Auth (built) — Firebase Authentication
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Firebase owns accounts, passwords and password reset. Cloudflare owns all data. The Worker
 verifies the Firebase ID token and maps its `uid` to a D1 `users` row; no password reaches
@@ -561,10 +571,20 @@ the Worker, and the `sessions` table is no longer used.
 | POST | `/api/auth/register` | `Authorization: Bearer <idToken>`, body `{ username, display_name? }` → `{ user }`; writes `users.id = users.firebase_uid = token.sub`, `email = token.email`, `password_hash = ''`; username `[a-z0-9._]{3,30}` unique, email unique; 409 `username_taken` or `email_taken`; idempotent, so a repeat call for the same uid returns 200 with the row it already made |
 | POST | `/api/auth/link` | attaches an old D1 row to the caller's Firebase account by matching its email; see "Old accounts" below |
 
-- Client: `lib/firebase.ts` starts the SDK (`firebase/app` + `firebase/auth`, AsyncStorage
-  persistence); `lib/session.ts` gives `lib/api.ts` the current ID token; `lib/api.ts` holds
-  `signIn`, `signUp`, `sendPasswordReset` and `signOut`. The token is sent on every request,
-  so `lib/feed.ts` and `lib/uploads.ts` add nothing themselves.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:56af48fd2ea874c80a746363a88dfc947d343c534027f0a18dcbe279356b1e3b -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:59d6f410da992d3020287a2ff9f109afa198073607b454a9f249b422dde5a65b -->
+
+- Client: `lib/firebase.ts` starts Firebase Auth. Newly saved native sessions and account snapshots use protected device storage; legacy snapshots are migrated when accessed. Disabling saved login keeps account snapshots only for the current session and removes known persisted snapshots. On web the active Firebase session uses browser persistence. `lib/session.ts` supplies the current ID token to `lib/api.ts`.
+- Biometric login is opt-in on supported native devices. It retains a separately protected Firebase credential after logout; the Worker session and any two-factor challenge still apply. Turning biometric login off removes that credential.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 - Server: `verifyIdToken` in `worker/src/index.js` downloads Google's RS256 keys
   (`https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`,
   cached one hour), checks the signature, `iss = https://securetoken.google.com/<project>`,
@@ -593,10 +613,14 @@ first four the app builds, and the sign-in screens say sign-in is not set up.
 
 ### Password reset (built — `app/forgot-password.jsx`)
 
-The screen asks for the email address and calls Firebase `sendPasswordResetEmail`. Firebase
-mails the link and hosts the page where the user picks a new password. The Worker takes no
-part, so `RESEND_API_KEY`, `RESET_FROM`, `RESET_CODE_IN_RESPONSE`, the code table and the two
-reset endpoints are gone. An unknown address gets the same message, so accounts cannot be
+The screen asks for the email address and calls Firebase `sendPasswordResetEmail` with the
+Esogram continue URL `https://esogram.com/reset-password`. Firebase mails the link; the app
+route `app/reset-password.tsx` verifies the action code, lets the user set a new password and
+shows the Esogram-branded "Password changed" page. For the emailed action link itself to use
+Esogram, set Firebase Console → Authentication → Templates → Password reset → Customize
+action URL to `https://esogram.com/reset-password`. The Worker takes no part, so
+`RESEND_API_KEY`, `RESET_FROM`, `RESET_CODE_IN_RESPONSE`, the code table and the two reset
+endpoints are gone. An unknown address gets the same message, so accounts cannot be
 enumerated from this screen.
 
 ### Old accounts (one command, no SQL)
@@ -1624,6 +1648,7 @@ Client: `config/ads.ts` (units and placement rules), `store/adStore.ts`,
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/ads/config` | unit ids from env, placement rules, reward table, daily cap (5) |
+| GET | `/api/ads/delivery?placement=` | active campaigns; returns `advertiser_logo_url` (uploaded advert logo only, never a personal profile picture) and `advertiser_avatar_url` set to that same logo or null |
 | POST | `/api/ads/impression` | `{ adUnitId, placement, type, rewardType?, rewardAmount? }` → `{ id }` |
 | POST | `/api/ads/click` | `{ adUnitId, placement, type, impressionId? }` |
 | POST | `/api/ads/reward/claim` | `{ adUnitId, placement, rewardType }`; Worker grants +50 coins or +1 AI credit |
@@ -2103,11 +2128,6 @@ Reels clients may request the first 640 KiB of `low_url` with a single byte rang
 - `lib/profilePrefetch.ts`: fetches the next page once (`prefetchNextProfilePage`), prefetches only thumbnails with `expo-image` `Image.prefetch`, and serves a prefetched page to the scroll without a network wait.
 - `app/profile/[username]/index.tsx` seeds the header from the cache/AI directory and refreshes in the background; `components/profile/ProfileScreen.tsx` paints cached tiles at once, fetches 12 at a time, prefetches the next page and refreshes quietly on focus after 15 s; `components/ProfileGrid.tsx` uses `expo-image` with `cachePolicy="memory-disk"` and loads full photos/videos only in the viewer on tap. The same path serves normal accounts and AI characters; no layout was changed.
 
-## Diagnostics (crash + freeze log)
-
-- `POST /api/diagnostics` — anonymous upload from the phone. Body: `report_id` (optional, `DG-…`), `kind` (`freeze` | `crash` | `manual`), `created_at`, `duration_ms`, `message`, `stack`, `screen`, `app_version`, `android_version`, `device_model`, `device_name`, `platform`, `memory_level`, `breadcrumbs` (last 50), `threads`. Max body 300 KB. Returns `{ ok, report_id, reportId }`. Stored in D1 `app_diagnostics`.
-- `GET /api/diagnostics` — staff (administrator / moderator) list, newest 30.
-- `GET /api/diagnostics/:id` — staff (administrator / moderator) full report with stack, threads and breadcrumbs.
 
 ## Cold-start ranking and onboarding
 
@@ -2134,3 +2154,9 @@ Signed-in `GET /api/home?view=for_you` and `GET /api/reels` score eligible posts
 <!-- /coderabbit-ai-generated:v1 -->
 - `POST /api/ranking/locale` — body `{ language?, country?, city? }`. Updates the coarse locale for language boosts and local ranking. `PATCH /api/settings/language` also updates it.
 - `GET /api/ranking/interests`, `DELETE /api/ranking/interests/:topic`, `POST /api/ranking/reset` — manage or reset learned topics. Editing selected interests is `POST /api/ranking/onboarding` again; resetting suggested content keeps selected interests.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+## Account removal verification
+
+Deactivation and deletion require a Firebase ID token with an `auth_time` within the last five minutes. Stale authentication returns 403 `recent_login_required`. A supplied username must match the signed-in account or the Worker returns 409 `account_mismatch`. The client reauthenticates through Firebase and waits for server confirmation; passwords are sent only to Firebase. Older clients must reauthenticate to use these endpoints.

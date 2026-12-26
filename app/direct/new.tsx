@@ -225,8 +225,8 @@ const styles = StyleSheet.create({
   input: { minWidth: 120, fontSize: 15, paddingVertical: 8 },
   section: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6, padding: 16 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 66 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  name: { fontSize: 14, fontWeight: '600' },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 },
+  name: { fontSize: 14, fontWeight: '600', flexShrink: 1, minWidth: 0 },
   sub: { fontSize: 13, marginTop: 2 },
   circle: {
     width: 24,

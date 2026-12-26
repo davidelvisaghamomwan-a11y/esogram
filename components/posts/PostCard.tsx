@@ -573,8 +573,8 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         visible={moderationOpen}
         username={post.author.username}
         onClose={() => setModerationOpen(false)}
-        onDelete={async (reason) => {
-          const deleted = await deleteModeratedPostOptimistically(post.id, reason);
+        onDelete={async (reason, note) => {
+          const deleted = await deleteModeratedPostOptimistically(post.id, reason, note);
           if (deleted) showToast('Post deleted by moderator');
           else showDeleteError('post');
           return deleted;

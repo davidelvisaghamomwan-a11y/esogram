@@ -29,6 +29,7 @@ import {
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { submitPlatformReport } from '@/lib/api';
 import { useLayout } from '@/lib/layout';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import type { DmMessage } from '@/lib/dmData';
@@ -915,7 +916,18 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
         onDelete={() => {
           if (actionsFor) deleteMessage(thread.id, actionsFor.id);
         }}
-        onReport={() => show('Report sent')}
+        onReport={() => {
+          const message = actionsFor;
+          if (!message) return;
+          void submitPlatformReport({
+            content_type: 'message',
+            content_id: message.id,
+            reason: 'other',
+            ...(message.text ? { details: `Reported message: ${message.text}`.slice(0, 1000) } : {}),
+          })
+            .then(() => show('Report sent. Thanks for telling us.'))
+            .catch((error) => show(error?.message || 'Could not send report'));
+        }}
       />
 
       {/* Attachment options */}

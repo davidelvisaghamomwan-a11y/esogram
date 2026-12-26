@@ -147,17 +147,23 @@ export default function ReportWizardScreen() {
   const finish = async () => {
     if (!reason) return;
     setSending(true);
-    report({
-      type,
-      targetId,
-      reason: reason.id,
-      reasonLabel: reason.label,
-      subReason,
-      details,
-      hasScreenshot: Boolean(screenshot),
-      blockNow: blockNow && canBlock,
-      muteNow: muteNow && canBlock,
-    });
+    try {
+      await report({
+        type,
+        targetId,
+        reason: reason.id,
+        reasonLabel: reason.label,
+        subReason,
+        details,
+        hasScreenshot: Boolean(screenshot),
+        blockNow: blockNow && canBlock,
+        muteNow: muteNow && canBlock,
+      });
+    } catch (error) {
+      setSending(false);
+      show(error instanceof Error ? error.message : 'Could not send report. Try again.');
+      return;
+    }
 
     // Hide the content for you now. A report is not a block, but it removes the
     // item from your own view until the review ends.

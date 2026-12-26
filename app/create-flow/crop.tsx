@@ -9,10 +9,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
 import PostCrop from '@/src/screens/PostCrop';
 import { peekPostDraft } from '@/src/navigation/PostFlow';
-import { track } from '@/lib/diagnostics';
 
 export default function CreateFlowCropRoute() {
-  useEffect(() => { track('crop_opened'); }, []);
   const search = useLocalSearchParams<{ uri?: string; createdAt?: string }>();
   const uri = typeof search.uri === 'string' ? search.uri : '';
   const createdRaw = typeof search.createdAt === 'string' ? Number(search.createdAt) : 0;

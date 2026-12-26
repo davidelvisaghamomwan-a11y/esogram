@@ -95,12 +95,12 @@ test('profile retries only failed queries after the screen paints', () => {
 test('video players resume the active card only and never re-create the player', () => {
   const feedVideo = read('components/posts/PostVideoPlayer.tsx');
   const appState = feedVideo.slice(feedVideo.indexOf("const subscription = AppState.addEventListener('change'"), feedVideo.indexOf('// Stop the outgoing media'));
-  assert.match(appState, /if \(state !== 'active' \|\| !active \|\| failed \|\| \(!autoplay && !startedByUser\)\) return;/);
+  assert.match(appState, /if \(state !== 'active' \|\| !active \|\| failed \|\| loadTimedOut \|\| \(!autoplay && !startedByUser\)\) return;/);
   assert.match(appState, /if \(!player\.playing\) player\.play\(\);/);
   assert.ok(!appState.includes('replace'), 'resume does not reload the video source');
   const reel = read('components/reels/ReelVideo.tsx');
-  assert.match(reel, /if \(!player\.playing\) player\.play\(\);/);
-  assert.match(reel, /if \(musicUrl && !audioPlayer\.playing\) audioPlayer\.play\(\);/);
+  assert.match(reel, /if \(!canPlay\(\)\) \{[\s\S]*?player\.pause\(\);[\s\S]*?player\.play\(\);/);
+  assert.match(reel, /if \(canPlay\(\)\) audioPlayer\.play\(\);\s*else audioPlayer\.pause\(\);/);
 });
 
 test('the DM socket closes in the background and reconnects after the first frame', () => {

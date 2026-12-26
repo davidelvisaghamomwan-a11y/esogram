@@ -65,10 +65,12 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
 
+      - name: Test gallery drafts
+        run: node --test scripts/gallery-drafts.test.cjs scripts/gallery-pager.test.cjs
       - name: Test Story auto-cut
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
-          node --test scripts/story-auto-cut.test.cjs scripts/story-playback-duration.test.cjs scripts/story-editor-posting.test.cjs scripts/reel-publishing.test.cjs scripts/mixed-post-publication.test.cjs
+          node --test scripts/story-auto-cut.test.cjs scripts/story-playback-duration.test.cjs scripts/story-editor-posting.test.cjs scripts/reel-publishing.test.cjs scripts/mixed-post-publication.test.cjs scripts/voiceover-slides.test.cjs scripts/voiceover-preview-race.test.cjs scripts/timeline-voiceover-sync.test.cjs scripts/voice-effect-audition.test.cjs scripts/voice-effects-sheet.test.cjs scripts/editor-timeline.test.cjs scripts/voice-pitch-export.test.cjs scripts/voice-filter-export.test.cjs scripts/clip-speed.test.cjs scripts/shared-editor-navigation.test.cjs
       - name: Verify expo-video Media3 1.9.0 patch
         run: |
           node --test scripts/android/patch-expo-video-media3.test.mjs
@@ -108,6 +110,23 @@ jobs:
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@v4
 
+      - name: Test Android voice preview audio
+        working-directory: android
+        run: ./gradlew :esogram-audio-mixer:testDebugUnitTest --tests "*VoicePreviewControllerTest" --tests "*VoicePreviewRenderersTest" --tests "*VoiceFilterProcessorTest" -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=1
+
+      - name: Compile isolated voice playback device test
+        working-directory: android
+        run: |
+          ./gradlew :esogram-audio-mixer:assembleDebugAndroidTest -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=1
+          APK=../modules/esogram-audio-mixer/android/build/outputs/apk/androidTest/debug/esogram-audio-mixer-debug-androidTest.apk
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          "$AAPT" dump permissions "$APK" > /tmp/esogram-voice-test-permissions.txt
+          grep -Fx "package: com.esogram.audiomixer.test" /tmp/esogram-voice-test-permissions.txt
+          if grep -Fx "uses-permission: name='android.permission.INTERNET'" /tmp/esogram-voice-test-permissions.txt; then
+            echo "::error::Voice playback test must not have internet access"
+            exit 1
+          fi
+
       - name: Install and validate the release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -132,7 +151,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        # Keep x86_64 so the APK also runs on x86_64 Android emulators (such as Emuly phones), which translate ARM code but cannot load arm64-only native libraries kept inside the APK.
+        # Keep x86_64 for Android emulators that cannot load arm64-only native libraries.
         run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64 --build-cache --parallel --max-workers=2 --stacktrace
 
       - name: Verify the release APK signature
