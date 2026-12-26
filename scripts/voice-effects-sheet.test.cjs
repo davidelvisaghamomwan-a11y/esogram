@@ -49,7 +49,7 @@ function fixture(platform) {
       const result = find(child, match); if (result) return result;
     }
   }
-  return { render, player, nativePlayer, getNativeProps: () => nativeProps, getPlayerProps: () => playerProps,
+  return { render, player, nativePlayer, contexts: contextInstances, getNativeProps: () => nativeProps, getPlayerProps: () => playerProps,
     button: (tree, label) => { const node = find(tree, (item) => item.props?.accessibilityLabel === label); assert.ok(node, label); return node; },
     slider: (tree) => { const node = find(tree, (item) => item.type === 'Slider'); assert.ok(node); return node; },
     get closed() { return closed; }, recorded };
@@ -80,6 +80,38 @@ test('an audition cannot be saved or recorded until cleared', async () => {
   f.slider(tree).props.onChangeEnd(4.5); await flush(); tree = f.render();
   f.button(tree, 'Record voiceover').props.onPress(); assert.deepEqual(f.recorded, [4.5]);
   f.button(tree, 'Save voice effects').props.onPress(); assert.equal(f.closed, 1);
+});
+
+test('pause wins over a pending effect preview', async () => {
+  const f = fixture('web'); let tree = f.render();
+  f.button(tree, 'Echo').props.onPress(); await flush(); tree = f.render();
+  assert.equal(f.player.paused, false);
+  let resume;
+  f.contexts[0].resume = () => new Promise((resolve) => { resume = resolve; });
+  f.button(tree, 'Robot').props.onPress();
+  tree = f.render(); f.button(tree, 'Pause preview').props.onPress(); await flush();
+  assert.equal(f.player.paused, true);
+  resume(); await flush();
+  assert.equal(f.player.paused, true);
+});
+
+test('seeking cancels a pending audition and later play resumes the audio context', async () => {
+  const f = fixture('web'); let tree = f.render();
+  f.button(tree, 'Echo').props.onPress(); await flush(); tree = f.render();
+  f.button(tree, 'Pause preview').props.onPress(); await flush(); tree = f.render();
+  let resume;
+  f.contexts[0].resume = () => new Promise((resolve) => { resume = resolve; });
+  f.button(tree, 'Robot').props.onPress();
+  tree = f.render(); f.slider(tree).props.onChangeEnd(4.5); await flush();
+  resume(); await flush();
+  assert.equal(f.player.currentTime, 4.5);
+  assert.equal(f.player.paused, true);
+  let resumes = 0;
+  f.contexts[0].resume = async () => { resumes++; };
+  tree = f.render(); f.button(tree, 'Play preview').props.onPress(); await flush();
+  assert.equal(resumes, 1);
+  assert.equal(f.player.paused, false);
+  assert.equal(f.player.currentTime, 4.5);
 });
 
 test('native preview keeps unsupported filters disabled and stops at the trim end', async () => {

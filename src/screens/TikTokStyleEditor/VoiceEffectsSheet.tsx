@@ -87,11 +87,14 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
   };
 
   const togglePlayback = async () => {
+    const attempt = ++request.current;
     try {
       const player = webVideo.current;
       if (player) {
         if (playing) player.pause();
         else {
+          if (graph.current) await graph.current.context.resume();
+          if (request.current !== attempt) return;
           if (player.currentTime >= clip.end) player.currentTime = clip.start;
           await player.play();
         }
@@ -101,16 +104,17 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
           ...(position >= clip.end ? { positionMillis: Math.round(clip.start * 1000) } : {}), shouldPlay: true,
         });
       }
-    } catch { setError(true); }
+    } catch { if (request.current === attempt) setError(true); }
   };
 
   const seek = async (seconds: number) => {
+    const attempt = ++request.current;
     const target = Math.max(clip.start, Math.min(clip.end, seconds));
     setPosition(target);
     try {
       if (webVideo.current) webVideo.current.currentTime = target;
       else if (nativeVideo.current) await nativeVideo.current.setPositionAsync(Math.round(target * 1000));
-    } catch { setError(true); }
+    } catch { if (request.current === attempt) setError(true); }
   };
 
   return <Modal animationType="slide" onRequestClose={onClose}>
