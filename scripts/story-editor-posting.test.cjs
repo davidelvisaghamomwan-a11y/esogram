@@ -121,6 +121,7 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
       autoCutPlan: null, editorDraft: null, draftPublishMetadata: (value) => value,
       voiceover: type === 'video' ? { uri: 'file:///voice.m4a', startMs: 0, sourceStartMs: 0, durationMs: 2500, volume: 0.7 } : null,
       keepOriginalSound: false,
+      videoOverlays: [],
       previewSoundCues: type === 'video' ? [{ id: 'cue', soundId: 'pop', startMs: 1300, gain: 0.7 }] : [],
       AudioMixer: { mix: async (uri, voiceUri, options) => {
         calls.mixes.push(['voice', uri, voiceUri, options]);

@@ -69,6 +69,8 @@ test('lifecycle retries failed registration without prompting again, and protect
       registerForPushToken: (prompt) => { calls.push([auth.currentUser.uid, prompt]); return new Promise((resolve) => { finishRegistration = resolve; }); },
       savePushToken: async () => {}, setAppBadge: async () => {}, markNotificationRead: async () => {},
     },
+    '@/lib/backgroundPush': { ensurePushChannels: async () => {}, registerBackgroundNotificationTask: async () => {} },
+    '@/lib/browserPush': { startBrowserPushLifecycle: () => { throw Error('Unexpected browser push on Android'); } },
     '@/lib/pushPresentation': { dismissReadPushNotifications: async () => {} },
     '@/lib/tagMessaging': { startTagMessaging: () => () => {} },
     '@/store/dmStore': { useDmStore: { getState: () => ({ syncThreads() {} }) } },

@@ -112,10 +112,15 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
     clipOutputDuration: (clip, speed) => (clip.end - clip.start) / speed, TIMELINE_SOUND_EFFECTS: { pop: { durationMs: 160 } },
     musicWindowRef: { current: { startMs: 2000, durationMs: 15000 } },
     useEditorStore: { getState: () => state, setState: patch => Object.assign(state, patch) },
-    editorMusicStreamUrl: () => 'https://example.test/audio', timelineDuration: () => 16,
+    editorMusicStreamUrl: () => 'https://example.test/audio', timelineDuration: clips => clips.reduce((sum, clip) => sum + clip.end - clip.start, 0),
     effectiveClipSpeed: () => 1, readAudioEnvelope: async () => ({}),
-    analyzeAutoCutSong: async (_items, _uri, startMs, durationMs) => {
-      assert.equal(startMs, 2000); assert.equal(durationMs, 15000); return { clips: edited };
+    analyzeAutoCutSong: async (items, _uri, startMs, durationMs) => {
+      assert.equal(startMs, 2000);
+      if (items.length === 1) {
+        assert.equal(durationMs, 8000);
+        return { clips: arrangeAutoCutVideos(items, [2000, 4000, 6000, 7500], durationMs) };
+      }
+      assert.equal(durationMs, 15000); return { clips: edited };
     },
     autoCutRequest: { current: null }, mountedRef: { current: true }, appActiveRef: { current: true },
     beatPostPreview: { current: false }, setNotice() {},
@@ -181,6 +186,15 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
   callbacks.applyBeatSync();
   assert.deepEqual(lastSeek, { positionMillis: 0, shouldPlay: true });
   assert.equal(context.resumePositionRef.current, null);
+
+  state.clips = [clips[0]];
+  state.createType = 'post';
+  await callbacks.previewBeatSync();
+  assert.deepEqual(state.clips, [clips[0]], 'preview does not apply the trim');
+  callbacks.applyBeatSync();
+  assert.deepEqual(state.clips, [{ ...clips[0], end: 7.5 }]);
+  assert.equal(context.beatPostPreview.current, false);
+  assert.equal(clips[0].end, 8);
 });
 
 test('before-Apply beat preview handles seeking, buffering and cancellation', async () => {

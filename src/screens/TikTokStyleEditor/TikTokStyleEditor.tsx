@@ -2216,8 +2216,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     if (Platform.OS !== 'android') { setError('Beat sync is available in the Android app.'); return; }
     if (!music || !source) { setError('Choose a sound before using beat sync.'); return; }
     if (state.autoCutPlan) { setError('Reset the current AutoCut before using beat sync.'); return; }
-    if (state.clips.length < 2 || state.clips.some((item) => item.type !== 'video')) {
-      setError('Choose at least two videos for beat sync.'); return;
+    if (state.clips.length === 0 || state.clips.some((item) => item.type !== 'video')) {
+      setError('Choose a video timeline for beat sync.'); return;
     }
     const startMs = musicWindowRef.current.startMs;
     const availableMs = music.trackDuration != null ? Math.max(0, music.trackDuration * 1000 - startMs) : 15000;
@@ -2273,7 +2273,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     timelineSeekVersion.current += 1;
     pendingTimelineSeek.current = null;
     const samePlayer = state.clips[state.currentClip]?.uri === first.uri;
-    beatPostPreview.current = state.createType === 'post';
+    beatPostPreview.current = state.createType === 'post' && candidate.clips.length > 1;
     if (beatPostPreview.current) setNotice('Post shares separate slides; this previews their cut order.');
     resumePositionRef.current = samePlayer ? null : first.start;
     resumeWasPlayingRef.current = !samePlayer;

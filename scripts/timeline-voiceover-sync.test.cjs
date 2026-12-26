@@ -109,9 +109,9 @@ test('sound effects continue from the timeline and release on pause', async () =
 function editorPlaybackFixture() {
   const editor = fs.readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
   const start = editor.indexOf('(status: AVPlaybackStatus) => {', editor.indexOf('const onPlaybackStatus = useCallback'));
-  const end = editor.indexOf('\n    [clip, clips,', start);
+  const end = editor.indexOf('\n    },\n    [', start);
   assert.ok(start >= 0 && end > start, 'find the actual video status callback');
-  const callback = editor.slice(start, end).trim().replace(/,\s*$/, '');
+  const callback = editor.slice(start, end) + '\n}';
   const compiled = ts.transpileModule(`const onStatus = ${callback};`, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -121,10 +121,10 @@ function editorPlaybackFixture() {
   let videoStatus = null, playhead = 0;
   const status = new Function('useEditorStore', 'currentClip', 'clip', 'clips', 'playbackKey', 'setVideoStatus',
     'appActiveRef', 'timelineSeekInFlight', 'pendingTimelineSeek', 'storySelected', 'trimStart', 'trimEnd', 'playingRef',
-    'mixedPost', 'speed', 'timelineAtSource', 'setPlayhead', `${compiled}\nreturn onStatus;`)(
+    'mixedPost', 'speed', 'autoCutOpen', 'autoCutForClip', 'timelineAtSource', 'setPlayhead', `${compiled}\nreturn onStatus;`)(
     { getState: () => state }, 0, clip, state.clips, 'one|video|timeline|edit',
     (change) => { videoStatus = change(videoStatus); }, appActiveRef, { current: false }, { current: null }, false, 0, 10,
-    { current: true }, false, 1, (_clips, _index, position) => position, (position) => { playhead = position; },
+    { current: true }, false, 1, false, (plan) => plan, (_clips, _index, position) => position, (position) => { playhead = position; },
   );
   const bufferedExpression = editor.match(/const videoWaiting = ([^;]+);/);
   const enabledExpression = editor.match(/enabled: ([^\n]+),\n\s*cycle: playbackCycle/);
