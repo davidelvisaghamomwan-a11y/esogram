@@ -114,6 +114,20 @@ export function buildAutoCutPlan(
   return { presetId, maxDurationMs: targetMs, segments };
 }
 
+/** Apply a preset within the user's current source trim. */
+export function buildAutoCutPlanForRange(presetId: AutoCutPresetId, startMs: number, endMs: number): AutoCutPlan | null {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
+  const start = Math.max(0, Math.round(startMs));
+  const duration = Math.round(endMs) - start;
+  if (duration <= 0) return null;
+  const plan = buildAutoCutPlan(presetId, duration);
+  const segments = plan.segments.flatMap((segment) => {
+    const end = Math.min(duration, segment.endMs);
+    return end > segment.startMs ? [{ ...segment, startMs: start + segment.startMs, endMs: start + end }] : [];
+  });
+  return segments.length ? { ...plan, maxDurationMs: Math.min(duration, plan.maxDurationMs), segments } : null;
+}
+
 /** Build cuts inside a template's existing source range without changing its speed. */
 export function buildTemplateAutoCutPlan(startMs: number, endMs: number, playbackRate: number): AutoCutPlan | null {
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || !Number.isFinite(playbackRate) || playbackRate <= 0) return null;

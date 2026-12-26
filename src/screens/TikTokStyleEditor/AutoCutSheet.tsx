@@ -40,7 +40,7 @@ export function AutoCutSheet({
               const active = preset.id === selected;
               const plan = buildAutoCutPlan(preset.id, sourceDurationMs);
               const duration = preset.id === 'original' ? sourceDurationMs
-                : plan.maxDurationMs / (plan.segments[0]?.playbackRate ?? 1);
+                : Math.min(sourceDurationMs, plan.maxDurationMs) / (plan.segments[0]?.playbackRate ?? 1);
               return (
                 <Pressable key={preset.id} accessibilityRole="button" accessibilityLabel={`AutoCut ${titleFor(preset.id)}`}
                   accessibilityState={{ selected: active, disabled: busy }} disabled={busy} onPress={() => onSelect(preset.id)}

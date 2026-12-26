@@ -103,7 +103,7 @@ import {
   timelineStartOf,
 } from '@/src/store/editorStore';
 import type { EditorClip, FilterName, MediaAsset, StickerKind, StickerOverlay, TextOverlay } from '@/src/types/create';
-import { autoCutPunchStrength, buildAutoCutPlan, buildTemplateAutoCutPlan, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
+import { autoCutPunchStrength, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
 import { buildEditorDraft, draftPublishMetadata } from './unifiedDraft';
 import { CaptionTranscribeError, transcribeCaptions } from './captionTranscribe';
 import MediaGalleryPicker from '@/src/components/MediaGalleryPicker';
@@ -2056,8 +2056,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   }, [captions, playhead]);
 
   const applyAutoCut = useCallback((preset: AutoCutPresetId) => {
-    const sourceMs = Math.max(1_000, Math.round((clip?.sourceDuration ?? 0) * 1000));
-    const plan = buildAutoCutPlan(preset, sourceMs);
+    if (clip?.type !== 'video') return;
+    const plan = buildAutoCutPlanForRange(preset, clip.start * 1000, Math.min(clip.end, clip.sourceDuration) * 1000);
+    if (!plan) { setError('Choose a valid video range before using AutoCut.'); return; }
     setAutoCutPlan(preset === 'original' ? null : plan);
     setAutoCutPreset(preset);
     setAutoCutOpen(false);
@@ -2067,7 +2068,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       const positionMillis = preset === 'original' ? Math.round(clip.start * 1000) : plan.segments[0]?.startMs ?? 0;
       void videoRef.current?.setStatusAsync({ positionMillis, shouldPlay: true }).catch(() => {});
     }
-  }, [clip?.sourceDuration, clip?.start, clip?.type, setAutoCutPlan]);
+  }, [clip?.sourceDuration, clip?.start, clip?.end, clip?.type, setAutoCutPlan]);
 
   const resetAutoCut = useCallback(() => {
     setAutoCutPlan(null);
@@ -6035,7 +6036,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
 
       {autoCutOpen && step === 'edit' && !drawing && clip.type === 'video' ? (
         <AutoCutSheet
-          sourceDurationMs={Math.round(clip.sourceDuration * 1000)}
+          sourceDurationMs={Math.max(0, Math.round((Math.min(clip.end, clip.sourceDuration) - clip.start) * 1000))}
           selected={autoCutPreset} titleFor={(id) => autoCutTitle(t, id)}
           labels={{ ...t.editor.autocut, done: t.soundPicker.done }}
           bottomInset={insetBottom} busy={busy} canReset={autoCutPlan !== null}

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { autoCutPunchStrength, buildAutoCutPlan, buildTemplateAutoCutPlan } from '../lib/media/autoCut.ts';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import { autoCutPunchStrength, buildAutoCutPlan, buildAutoCutPlanForRange, buildTemplateAutoCutPlan } from '../lib/media/autoCut.ts';
 
 test('template cuts stay within the selected source range and retain playback speed', () => {
   for (const [start, end, rate] of [[4000, 11000, 0.5], [300, 800, 1], [2000, 62000, 1.5]]) {
@@ -24,6 +26,48 @@ test('existing manual AutoCut keeps its original budget and rate', () => {
   assert.equal(plan.maxDurationMs, 30000);
   assert.equal(plan.segments[0].startMs, 0);
   assert.equal(plan.segments[0].playbackRate, 1.15);
+});
+
+test('manual AutoCut stays inside the selected trim, including clips shorter than one second', () => {
+  for (const [start, end] of [[8000, 13500], [8500, 9000], [12000, 60000]]) {
+    for (const preset of ['beat_15s', 'fast_punch', 'slow_cinematic', 'original']) {
+      const plan = buildAutoCutPlanForRange(preset, start, end);
+      assert.ok(plan);
+      assert.equal(plan.segments[0].startMs, start);
+      assert.ok(plan.segments.at(-1).endMs <= end);
+      assert.ok(plan.maxDurationMs <= end - start);
+      for (const segment of plan.segments) assert.ok(segment.endMs > segment.startMs);
+    }
+  }
+  assert.equal(buildAutoCutPlanForRange('beat_15s', 5000, 5000), null);
+  assert.equal(buildAutoCutPlanForRange('beat_15s', NaN, 5000), null);
+});
+
+test('applying a preset starts the preview inside the trimmed clip', async () => {
+  const editor = readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
+  const start = editor.indexOf('  const applyAutoCut = useCallback(');
+  const end = editor.indexOf('\n  const resetAutoCut =', start);
+  assert.ok(start >= 0 && end > start);
+  const js = ts.transpileModule(`${editor.slice(start, end)}\nreturn applyAutoCut;`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const state = { plan: null, position: null, playing: false, error: null };
+  const ctx = {
+    useCallback: fn => fn, clip: { type: 'video', start: 8, end: 10, sourceDuration: 60 }, buildAutoCutPlanForRange,
+    setAutoCutPlan: plan => { state.plan = plan; }, setAutoCutPreset() {}, setAutoCutOpen() {},
+    setPlaying: value => { state.playing = value; }, setError: value => { state.error = value; },
+    videoRef: { current: { setStatusAsync: async value => { state.position = value.positionMillis; } } },
+  };
+  const apply = new Function('context', `with (context) { ${js} }`)(ctx);
+  apply('beat_15s');
+  assert.equal(state.position, 8000);
+  assert.equal(state.plan.segments[0].startMs, 8000);
+  assert.equal(state.plan.segments.at(-1).endMs, 10000);
+  assert.equal(state.playing, true);
+  apply('original');
+  assert.equal(state.plan, null);
+  assert.equal(state.position, 8000);
+  assert.equal(state.error, null);
 });
 
 test('punch zoom preview follows cut boundaries at the template playback speed', () => {
