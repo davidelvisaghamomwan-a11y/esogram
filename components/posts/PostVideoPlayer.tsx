@@ -13,7 +13,7 @@ import { loadSession } from '@/lib/session';
  *   - One tap opens the full-screen Reel player on this post; a double tap
  *     likes. With Auto-play turned off, the first tap starts the clip instead.
  *   - A clip longer than 60s offers "Watch more" → the full-screen player.
- *   - A failed clip keeps the poster and offers Retry.
+ *   - A failed clip keeps the poster and retries quietly (no text, no button).
  *
  * The project uses `expo-video` (already installed and used by Reels), not the
  * older `expo-av`. The behaviour is the same: one player per card, no native
@@ -52,6 +52,9 @@ import { needsWatchMore } from '@/lib/mockFeedVideo';
 import { useProfileViewer } from '@/components/profile/ProfileViewerContext';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
+
+/** Quiet automatic retries per clip before the card rests on its poster. */
+const MAX_SILENT_RETRIES = 3;
 
 type Props = {
   source: VideoSource;
@@ -146,13 +149,16 @@ export function PostVideoPlayer({
   const [startedByUser, setStartedByUser] = useState(false);
   const [showTags, setShowTags] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [loadTimedOut, setLoadTimedOut] = useState(false);
   const lastTap = useRef(0);
   // A single tap waits for the double-tap window before it opens the Reel.
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tagTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const feedback = useRef(new Animated.Value(0)).current;
   const fade = useRef(new Animated.Value(0)).current;
+  // Silent recovery: a few quiet reloads with a short back-off. Nothing is
+  // written on screen; the poster stays until a frame plays.
+  const retryAttempts = useRef(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // useEvent retains its last value when the source creates a new player.
   // Read the current player so an old cache error cannot poison its fallback.
@@ -222,22 +228,73 @@ export function PostVideoPlayer({
     return () => { alive = false; };
   }, [cacheable, localUri, networkUri, player, shouldLoad]);
 
+  // A new clip starts with a fresh set of quiet retries.
   useEffect(() => {
     setFailed(false);
-    setLoadTimedOut(false);
     fade.setValue(0);
-  }, [fade, player]);
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
+    retryAttempts.current = 0;
+  }, [fade, networkUri, player]);
 
-  // A stalled request on a weak network must not look like a frozen frame at
-  // 0:00 forever: show Retry after 15 seconds without playback.
+  // Request the clip again. Back-off is 1s, 2s, 4s; after the last try the card
+  // rests on its poster until the viewer scrolls back to it or taps it.
+  const reloadClip = async () => {
+    if (!source) return;
+    // A broken saved copy or a quality override can mask a working original.
+    const original = typeof source === 'string' ? { uri: source } : source;
+    setFailed(false);
+    try {
+      let next = original;
+      if (Platform.OS !== 'web' && typeof original === 'object' && isWorkerVideo(original, API_BASE_URL)) {
+        const token = await loadSession(true);
+        if (token) next = { ...original, headers: { ...original.headers, Authorization: `Bearer ${token}` } };
+      }
+      await player.replaceAsync(next);
+      // The ready-to-play effect checks current visibility after the reload.
+    } catch {
+      scheduleRetry();
+    }
+  };
+
+  const scheduleRetry = () => {
+    if (retryTimer.current) return;
+    if (retryAttempts.current >= MAX_SILENT_RETRIES) {
+      setFailed(true);
+      return;
+    }
+    retryAttempts.current += 1;
+    const delay = 1000 * 2 ** (retryAttempts.current - 1);
+    retryTimer.current = setTimeout(() => {
+      retryTimer.current = null;
+      void reloadClip();
+    }, delay);
+  };
+
+  // Latest retry handlers for effects and timers, so they never act on a stale render.
+  const retryHandlers = useRef({ failed, reloadClip, scheduleRetry });
+  retryHandlers.current = { failed, reloadClip, scheduleRetry };
+
+  // A stalled request on a weak network retries quietly instead of freezing
+  // on the first frame.
   useEffect(() => {
-    if (!active || failed || loadTimedOut || (!autoplay && !startedByUser)) return;
+    if (!active || failed || (!autoplay && !startedByUser)) return;
     if (isPlaying || status === 'readyToPlay') return;
     const timer = setTimeout(() => {
-      if (active && !player.playing && player.status !== 'readyToPlay') setLoadTimedOut(true);
+      if (active && !player.playing && player.status !== 'readyToPlay') retryHandlers.current.scheduleRetry();
     }, 15000);
     return () => clearTimeout(timer);
-  }, [active, autoplay, failed, isPlaying, loadTimedOut, player, startedByUser, status]);
+  }, [active, autoplay, failed, isPlaying, player, startedByUser, status]);
+
+  // Scrolling back to a card retries it quietly, with a fresh set of attempts.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const becameActive = active && !wasActive.current;
+    wasActive.current = active;
+    if (!becameActive) return;
+    retryAttempts.current = 0;
+    if (retryHandlers.current.failed) void retryHandlers.current.reloadClip();
+  }, [active]);
 
   // The optional soundtrack (a licensed track) starts with the video.
   // No pause in cleanup: expo-video releases its player on unmount, and a call
@@ -300,14 +357,14 @@ export function PostVideoPlayer({
         return;
       }
       if (state === 'active') setAppActive(true);
-      if (state !== 'active' || !active || failed || loadTimedOut || (!autoplay && !startedByUser)) return;
+      if (state !== 'active' || !active || failed || (!autoplay && !startedByUser)) return;
       try {
         if (!player.playing) player.play();
         if (audioReady && !audioPlayer.playing) audioPlayer.play();
       } catch { /* The player may still be preparing after resume. */ }
     });
     return () => subscription.remove();
-  }, [active, audioPlayer, audioReady, autoplay, failed, loadTimedOut, player, startedByUser]);
+  }, [active, audioPlayer, audioReady, autoplay, failed, player, startedByUser]);
 
   // Stop the outgoing media before the next card starts or Expo releases it.
   useLayoutEffect(() => {
@@ -320,7 +377,7 @@ export function PostVideoPlayer({
 
   useEffect(() => {
     try {
-      if (active && (autoplay || startedByUser) && !failed && !loadTimedOut) {
+      if (active && (autoplay || startedByUser) && !failed) {
         player.play();
         if (audioReady) audioPlayer.play();
       } else {
@@ -330,32 +387,33 @@ export function PostVideoPlayer({
     } catch {
       // The card may be unmounting; expo-video owns the release.
     }
-  }, [active, audioReady, audioPlayer, autoplay, failed, loadTimedOut, player, startedByUser]);
+  }, [active, audioReady, audioPlayer, autoplay, failed, player, startedByUser]);
 
   // The first play() can arrive before the file is ready, and the player drops
   // it. Once the first frame is ready the visible card starts itself, so the
   // video plays without a tap.
   useEffect(() => {
-    if (status !== 'readyToPlay' || !active || failed || loadTimedOut) return;
+    if (status !== 'readyToPlay' || !active || failed) return;
     if (!autoplay && !startedByUser) return;
     player.play();
     if (audioReady) audioPlayer.play();
-  }, [status, active, audioReady, audioPlayer, autoplay, failed, loadTimedOut, player, startedByUser]);
+  }, [status, active, audioReady, audioPlayer, autoplay, failed, player, startedByUser]);
 
   // Browsers block an autoplay that carries sound. If the play call did not
   // start, the feed falls back to the muted default instead of staying still.
   useEffect(() => {
     if (Platform.OS !== 'web' || isMutedGlobal) return;
-    if (!active || failed || loadTimedOut || (!autoplay && !startedByUser)) return;
+    if (!active || failed || (!autoplay && !startedByUser)) return;
     const timer = setTimeout(() => {
       if (!player.playing) setMuted(true);
     }, 700);
     return () => clearTimeout(timer);
-  }, [active, autoplay, failed, isMutedGlobal, loadTimedOut, player, setMuted, startedByUser]);
+  }, [active, autoplay, failed, isMutedGlobal, player, setMuted, startedByUser]);
 
   // Fade the video in when the first frame is ready.
   useEffect(() => {
     if (status === 'readyToPlay') {
+      retryAttempts.current = 0;
       Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: true }).start();
     }
     if (status === 'error') {
@@ -363,7 +421,7 @@ export function PostVideoPlayer({
         rejectedCache.current = networkUri;
         setCacheHit(null);
       } else {
-        setFailed(true);
+        retryHandlers.current.scheduleRetry();
       }
     }
   }, [fade, localUri, networkUri, status]);
@@ -372,6 +430,7 @@ export function PostVideoPlayer({
     () => () => {
       if (tagTimer.current) clearTimeout(tagTimer.current);
       if (openTimer.current) clearTimeout(openTimer.current);
+      if (retryTimer.current) clearTimeout(retryTimer.current);
     },
     []
   );
@@ -399,6 +458,10 @@ export function PostVideoPlayer({
    * still counts as a like. With Auto-play off, the first tap starts the clip.
    */
   const handlePress = () => {
+    if (failed) {
+      retryAttempts.current = 0;
+      void reloadClip();
+    }
     if (profileViewer.active) {
       const now = Date.now();
       if (now - lastTap.current < 300) {
@@ -450,26 +513,6 @@ export function PostVideoPlayer({
     }, 280);
   };
 
-  const retry = async () => {
-    if (!source) return;
-    // A broken saved copy or a quality override can mask a working original.
-    const original = typeof source === 'string' ? { uri: source } : source;
-    setFailed(false);
-    setLoadTimedOut(false);
-    setStartedByUser(true);
-    try {
-      let next = original;
-      if (Platform.OS !== 'web' && typeof original === 'object' && isWorkerVideo(original, API_BASE_URL)) {
-        const token = await loadSession(true);
-        if (token) next = { ...original, headers: { ...original.headers, Authorization: `Bearer ${token}` } };
-      }
-      await player.replaceAsync(next);
-      // The ready-to-play effect checks current visibility after the reload.
-    } catch {
-      setFailed(true);
-    }
-  };
-
   return (
     <View style={{ width, height, backgroundColor: '#000000' }}>
       {visiblePoster ? (
@@ -501,22 +544,13 @@ export function PostVideoPlayer({
         style={[StyleSheet.absoluteFill, { width, height }]}
       />
 
-      {failed || loadTimedOut ? (
-        <View style={styles.centered}>
-          <Text style={styles.errorText}>This video could not play.</Text>
-          <Pressable onPress={retry} style={styles.retry} accessibilityRole="button">
-            <Text style={styles.retryText}>Retry</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {!failed && !loadTimedOut && active && (autoplay || startedByUser) && !isPlaying && status !== 'error' ? (
+      {!failed && active && (autoplay || startedByUser) && !isPlaying && status !== 'error' ? (
         <View style={styles.centered} pointerEvents="none">
           <ActivityIndicator size="large" color="#FFFFFF" />
         </View>
       ) : null}
 
-      {!failed && !loadTimedOut && !isPlaying && status !== 'loading' && !(active && (autoplay || startedByUser)) ? (
+      {!failed && !isPlaying && status !== 'loading' && status !== 'error' && !(active && (autoplay || startedByUser)) ? (
         <View style={styles.centered} pointerEvents="none">
           <Animated.View style={[styles.playCircle, { opacity: feedback.interpolate({ inputRange: [0, 1], outputRange: [1, 0.4] }) }]}>
             <Icon name="play" size={26} color="#FFFFFF" />
@@ -603,14 +637,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  errorText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
-  retry: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-  },
-  retryText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
   hd: {
     position: 'absolute',
     right: 8,
