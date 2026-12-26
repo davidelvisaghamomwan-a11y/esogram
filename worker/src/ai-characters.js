@@ -802,10 +802,33 @@ async function downloadMedia(urls, kind, deadline) {
   for (const url of urls.filter((value) => typeof value === 'string' && /^https?:\/\//.test(value))) {
     if (deadline?.aborted) break;
     try {
-      const response = await fetch(url, {
+      const request = {
         headers: { 'user-agent': 'Mozilla/5.0 (compatible; EsogramImport/1.0)', accept: '*/*' },
-        redirect: 'follow', signal: instagramTimeout(40000, deadline),
-      });
+        redirect: 'follow',
+        signal: instagramTimeout(40000, deadline),
+      };
+      // Cloudflare Image Resizing runs at the edge before the bytes enter R2.
+      // Imported profile photos, post photos, carousel slides and story covers
+      // all pass through this same path. If the zone does not have image
+      // transformations enabled, retry the source URL without the cf option;
+      // never mislabel an untransformed response as WebP.
+      let response;
+      if (kind === 'image') {
+        try {
+          response = await fetch(url, {
+            ...request,
+            cf: { image: { width: 2560, fit: 'scale-down', quality: 82, format: 'webp' } },
+          });
+          const transformedType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+          if (!response.ok || transformedType !== 'image/webp') {
+            response = await fetch(url, request);
+          }
+        } catch {
+          response = await fetch(url, request);
+        }
+      } else {
+        response = await fetch(url, request);
+      }
       if (!response.ok) continue;
       const declared = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
       const length = Number(response.headers.get('content-length') ?? 0);
