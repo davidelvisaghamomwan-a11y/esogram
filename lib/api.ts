@@ -49,30 +49,70 @@ import { API_BASE_URL as API_BASE, MEDIA_CDN_URL, isApiConfigured } from './conf
 export { isApiConfigured };
 
 /**
- * Proof that this device passed the two-factor step. The Worker asks for a
- * code once per device, then accepts this token on every signed-in call.
+ * Proof that this account passed the two-factor step on this device. Each
+ * Firebase uid keeps its own token, so switching accounts never reuses
+ * another account's trusted device. The Worker still checks the token owner.
  */
-let twoFactorDeviceToken: string | null = null;
+let twoFactorDeviceTokens: Record<string, string> = {};
+let twoFactorTokensHydrated: Promise<void> | null = null;
+
+function twoFactorUid(): string | null {
+  return auth?.currentUser?.uid ?? null;
+}
+
+function twoFactorTokenForCurrentUser(): string | null {
+  const uid = twoFactorUid();
+  return uid ? twoFactorDeviceTokens[uid] ?? null : null;
+}
+
+async function persistTwoFactorDeviceTokens(): Promise<void> {
+  await setSecureToken('twoFactorDevices', JSON.stringify(twoFactorDeviceTokens));
+}
+
+/** Reads the per-account trusted device tokens once after a restart. */
+async function ensureTwoFactorTokensLoaded(): Promise<void> {
+  if (twoFactorTokensHydrated) {
+    await twoFactorTokensHydrated;
+    return;
+  }
+  twoFactorTokensHydrated = getSecureToken('twoFactorDevices')
+    .then((raw) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+        const stored: Record<string, string> = {};
+        for (const [uid, value] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof value === 'string' && value) stored[uid] = value;
+        }
+        twoFactorDeviceTokens = { ...stored, ...twoFactorDeviceTokens };
+      } catch {
+        // A corrupt cache means this device must prove the code again.
+      }
+    })
+    .catch(() => {});
+  await twoFactorTokensHydrated;
+}
 
 export function setTwoFactorDeviceToken(token: string | null): void {
-  twoFactorDeviceToken = token;
+  const uid = twoFactorUid();
+  if (!uid) return;
+  if (token) twoFactorDeviceTokens[uid] = token;
+  else delete twoFactorDeviceTokens[uid];
+  void persistTwoFactorDeviceTokens().catch(() => {});
 }
 
 export function getTwoFactorDeviceToken(): string | null {
-  return twoFactorDeviceToken;
+  return twoFactorTokenForCurrentUser();
 }
 
-let twoFactorTokenHydrated: Promise<void> | null = null;
-
-/** Reads the saved device token once so the first call after a restart carries it. */
-async function ensureTwoFactorTokenLoaded(): Promise<void> {
-  if (twoFactorDeviceToken) return;
-  twoFactorTokenHydrated ??= getSecureToken('twoFactorDevice')
-    .then((token) => {
-      if (token && !twoFactorDeviceToken) twoFactorDeviceToken = token;
-    })
-    .catch(() => {});
-  await twoFactorTokenHydrated;
+/** Logout or removing an account forgets its trusted devices on this phone. */
+export async function forgetTwoFactorDevice(uid?: string): Promise<void> {
+  const target = uid ?? twoFactorUid();
+  if (target) delete twoFactorDeviceTokens[target];
+  // Old builds kept one account-agnostic token under this key.
+  await deleteSecureToken('twoFactorDevice').catch(() => {});
+  await persistTwoFactorDeviceTokens().catch(() => {});
 }
 
 /** What a username check answers: may I use it, and what else is free. */
@@ -170,7 +210,8 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
   try {
     const token = await abortable(loadSession(forceTokenRefresh), controller.signal);
     if (requireAuth && !token) throw new ApiError('Sign in to continue.', 401, 'session_required');
-    if (token) await ensureTwoFactorTokenLoaded();
+    if (token) await ensureTwoFactorTokensLoaded();
+    const deviceToken = token ? twoFactorTokenForCurrentUser() : null;
     setMediaAuthToken(token);
     let serverSession: string | null = null;
     if (token && path !== '/api/auth/sessions') {
@@ -191,7 +232,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
         Accept: 'application/json',
         ...(init?.body && !(typeof FormData !== 'undefined' && init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : null),
         ...(token ? { Authorization: `Bearer ${token}` } : null),
-        ...(token && twoFactorDeviceToken ? { 'x-2fa-device': twoFactorDeviceToken } : null),
+        ...(deviceToken ? { 'x-2fa-device': deviceToken } : null),
         ...(serverSession ? { 'x-esogram-session': serverSession } : null),
         ...init?.headers,
       },
@@ -459,40 +500,10 @@ export async function signInWithFacebookAccessToken(
   }
 }
 
-export type LoginTwoFactorInfo = {
-  method: 'authenticator' | 'sms' | 'whatsapp';
-  sent: boolean;
-  phone: string | null;
-  message?: string;
-};
-
 /**
- * After a sign-in that needs a second step, learns the method and asks the
- * Worker to send an SMS or WhatsApp code when that is the active method.
- */
-export async function beginLoginTwoFactor(): Promise<LoginTwoFactorInfo | null> {
-  try {
-    const data = await apiRequest<{ method?: string; sent?: boolean; phone?: string | null }>(
-      '/api/auth/two-factor',
-      { method: 'POST', body: JSON.stringify({ action: 'begin' }) },
-      20000,
-      true
-    );
-    const method = data?.method === 'sms' || data?.method === 'whatsapp' ? data.method : 'authenticator';
-    return { method, sent: Boolean(data?.sent), phone: data?.phone ?? null };
-  } catch (error) {
-    return {
-      method: 'authenticator',
-      sent: false,
-      phone: null,
-      message: error instanceof ApiError ? error.message : 'Could not send a code. Try again.',
-    };
-  }
-}
-
-/**
- * Sends the 6-digit code (or a spare code) after a Firebase sign-in.
- * Stores the returned device token, so the next calls are accepted.
+ * Sends the 6-digit authenticator code (or a spare code) after a Firebase
+ * sign-in. Stores the returned per-account device token, so the next calls
+ * are accepted.
  */
 export async function verifyLoginTwoFactor(code: string): Promise<void> {
   const data = await apiRequest<{ token: string; used_backup_code: boolean }>(
@@ -502,8 +513,9 @@ export async function verifyLoginTwoFactor(code: string): Promise<void> {
     true
   );
   if (!data?.token) throw new ApiError('The server did not trust this device', 502, 'no_device_token');
+  await ensureTwoFactorTokensLoaded();
   setTwoFactorDeviceToken(data.token);
-  await setSecureToken('twoFactorDevice', data.token);
+  await persistTwoFactorDeviceTokens();
 }
 
 /** Signs in with email and password, then loads the profile from the Worker. */
@@ -775,6 +787,7 @@ export async function sendPasswordReset(email: string): Promise<void> {
 /** Signs out of Firebase. The Worker keeps no session to revoke. */
 export async function signOut(): Promise<void> {
   if (!auth) return;
+  const uid = auth.currentUser?.uid ?? null;
   const firebaseToken = await loadSession().catch(() => null);
   const storedSession = await getAuthSessionToken();
   const serverSession = storedSession?.split(':').slice(1).join(':') || null;
@@ -785,6 +798,7 @@ export async function signOut(): Promise<void> {
     }).catch(() => {});
   }
   await deleteAuthSessionToken();
+  if (uid) await forgetTwoFactorDevice(uid);
   await firebaseSignOut(auth).catch(() => {});
   if (Platform.OS === 'android' || Platform.OS === 'ios') {
     void import('./androidHomeBackground').then(({ clearAndroidHomeRefreshOnSignOut }) => clearAndroidHomeRefreshOnSignOut()).catch(() => {});
@@ -855,7 +869,7 @@ export async function getAuthenticatedMediaHeaders(): Promise<Record<string, str
   const serverSession = token ? await ensureServerLoginSession(token) : null;
   return {
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(token && twoFactorDeviceToken ? { 'x-2fa-device': twoFactorDeviceToken } : {}),
+    ...(token && twoFactorTokenForCurrentUser() ? { 'x-2fa-device': twoFactorTokenForCurrentUser() as string } : {}),
     ...(serverSession ? { 'x-esogram-session': serverSession } : {}),
   };
 }

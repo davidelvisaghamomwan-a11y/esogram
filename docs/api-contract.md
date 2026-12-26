@@ -818,26 +818,25 @@ Keys are free-form except for the routes below, which have their own logic.
 | GET | `/api/settings` | `{ ...savedKeys, is_private, twoFactor, twoFactorMethod }` |
 | PATCH | `/api/settings/:key` | body `{ value }`; stored as JSON in `user_settings`. `theme` accepts `light` or `dark` only. |
 | PATCH | `/api/settings/account` | body `{ field, value }`; `phone` or `birthday` only |
-| GET | `/api/settings/two-factor` | `{ enabled, method, methods: { authenticator, sms, whatsapp }, phone, has_phone, phone_verified }`; capabilities come from the real Worker secrets |
-| POST | `/api/settings/two-factor/setup` | body `{ method }`; `authenticator` returns `{ secret, otpauth }`; `sms` or `whatsapp` sends a code to the account phone and returns `{ sent, method, phone }` (masked). Replaces any set-up that is not yet on. |
-| POST | `/api/settings/two-factor/send` | sends a fresh SMS or WhatsApp code for the active method (turn off, new backup codes) |
-| POST | `/api/settings/two-factor` | body `{ method, code, device_name }`; checks the 6-digit code, turns 2FA on, returns `{ backup_codes, device_token }` once. A new factor clears old trusted devices. |
+| GET | `/api/settings/two-factor` | `{ enabled, method }`; `method` is `authenticator` when 2FA is on, otherwise `null` |
+| POST | `/api/settings/two-factor/setup` | body `{ method: 'authenticator' }`; returns `{ secret, otpauth }` for a TOTP app. Replaces any set-up that is not yet on. |
+| POST | `/api/settings/two-factor` | body `{ method: 'authenticator', code, device_name }`; checks the 6-digit authenticator code, turns 2FA on, returns `{ backup_codes, device_token }` once. A new factor clears old trusted devices. |
 | DELETE | `/api/settings/two-factor` | body `{ code }`; needs a current code or a spare code. Also clears trusted devices. |
 | POST | `/api/settings/two-factor/backup-codes` | body `{ code }`; new spare codes replace the old hashes |
 | GET | `/api/settings/two-factor/devices` | `{ devices: [{ id, name, created_at }] }` |
 | DELETE | `/api/settings/two-factor/devices/:id` | forgets one trusted device |
-| POST | `/api/auth/two-factor` | body `{ action: 'begin' }` returns `{ method, sent, phone }` and sends an SMS/WhatsApp code when that is the active method; body `{ code, device_name }` proves the code and returns `{ token }` for the `x-2fa-device` header |
+| POST | `/api/auth/two-factor` | body `{ code, device_name }`; proves the authenticator code or a spare code after a Firebase sign-in and returns `{ token }` for the `x-2fa-device` header |
 
 **Enforcement.** When `user_two_factor.enabled = 1`, every signed-in `/api/` call needs a
 known device: the client sends `x-2fa-device: <token>`. Without it the Worker answers
 `403 two_factor_required`. Only `/api/auth/two-factor`, `/api/health` and the account
 recovery routes stay open, so a user can always complete the step or appeal.
 
-SMS uses `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` (or `TWILIO_API_KEY` and
-`TWILIO_API_SECRET`), and `TWILIO_FROM` or `TWILIO_MESSAGING_SERVICE_SID`.
-WhatsApp uses the same Twilio account with `TWILIO_WHATSAPP_FROM` (an E.164
-number or its `whatsapp:` form). A missing sender keeps that method unavailable
-and answers `503 sms_unconfigured` or `503 whatsapp_unconfigured`.
+Two-factor authentication supports only an authenticator app (TOTP). No SMS or
+WhatsApp method is offered, and 2FA never loads Twilio settings. The trusted device
+token is saved per Firebase account on the phone; switching accounts, logout and
+session restoration check the Worker, so another account's token cannot skip the
+code.
 
 ### Contact verification (SMS and email)
 
@@ -865,8 +864,9 @@ route answers `503 sms_unconfigured` or `503 email_unconfigured`, and the app sh
 never a false "code sent". A different number or address saved later clears its flag.
 
 The secret never leaves the server. The app shows the setup key once, and stores only the
-device token (SecureStore). Spare codes are stored as SHA-256 hashes and each one works
-once. SMS and WhatsApp methods are refused (`method_unavailable`) until a provider exists.
+device token (SecureStore, one per account). Spare codes are stored as SHA-256 hashes
+and each one works once. The 2FA setup route refuses any method other than
+`authenticator` (`method_unavailable`).
 
 ### Live translation (built)
 

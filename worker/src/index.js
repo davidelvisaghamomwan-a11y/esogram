@@ -2173,9 +2173,12 @@ async function health(_request, env) {
       openai: Boolean(env.OPENAI_API_KEY),
       ai_comment_media: Boolean(env.GEMINI_API_KEY),
       workers_ai: Boolean(env.AI),
-      // Contact verification and 2FA: true only when a send can really leave.
-      sms: smsConfigured(env),
-      whatsapp: whatsAppConfigured(env),
+      // Contact verification: true only when a send can really leave.
+      sms: Boolean(
+        env.TWILIO_ACCOUNT_SID &&
+          (env.TWILIO_AUTH_TOKEN || (env.TWILIO_API_KEY && env.TWILIO_API_SECRET)) &&
+          (env.TWILIO_FROM || env.TWILIO_MESSAGING_SERVICE_SID)
+      ),
       email_brevo: Boolean(env.BREVO_API_KEY && env.MAIL_FROM),
       email_resend: Boolean(env.RESEND_API_KEY && env.MAIL_FROM),
       support_email_webhook: Boolean(env.RESEND_WEBHOOK_SECRET),
@@ -8421,19 +8424,6 @@ function twilioAuth(env) {
   return null;
 }
 
-function smsConfigured(env) {
-  return Boolean(
-    twilioAuth(env) &&
-      env.TWILIO_ACCOUNT_SID &&
-      (env.TWILIO_FROM || env.TWILIO_MESSAGING_SERVICE_SID)
-  );
-}
-
-/** WhatsApp uses a Twilio WhatsApp sender, separate from the SMS sender. */
-function whatsAppConfigured(env) {
-  return Boolean(twilioAuth(env) && env.TWILIO_ACCOUNT_SID && String(env.TWILIO_WHATSAPP_FROM ?? '').trim());
-}
-
 /** Sends one SMS. A missing secret is a clear 503, never a silent success. */
 async function sendSms(env, to, body) {
   const auth = twilioAuth(env);
@@ -8463,34 +8453,6 @@ async function sendSms(env, to, body) {
     const detail = await response.text().catch(() => '');
     console.error('sms_send_failed', response.status, detail.slice(0, 300));
     throw new HttpError(502, 'sms_failed', 'The SMS could not be sent. Try again.');
-  }
-}
-
-/** Sends one WhatsApp message through Twilio. */
-async function sendWhatsApp(env, to, body) {
-  const auth = twilioAuth(env);
-  const accountSid = env.TWILIO_ACCOUNT_SID;
-  const rawFrom = String(env.TWILIO_WHATSAPP_FROM ?? '').trim();
-  if (!auth || !accountSid || !rawFrom) {
-    throw new HttpError(503, 'whatsapp_unconfigured', 'WhatsApp verification is not configured yet.');
-  }
-  const from = rawFrom.startsWith('whatsapp:') ? rawFrom : `whatsapp:${rawFrom}`;
-  const form = new URLSearchParams({ To: `whatsapp:${to}`, From: from, Body: body });
-  const response = await fetch(
-    `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
-    {
-      method: 'POST',
-      headers: {
-        authorization: `Basic ${btoa(`${auth.user}:${auth.pass}`)}`,
-        'content-type': 'application/x-www-form-urlencoded',
-      },
-      body: form.toString(),
-    }
-  );
-  if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    console.error('whatsapp_send_failed', response.status, detail.slice(0, 300));
-    throw new HttpError(502, 'whatsapp_failed', 'The WhatsApp code could not be sent. Try again.');
   }
 }
 
@@ -8539,7 +8501,7 @@ async function sendEmail(env, to, code) {
 }
 
 /** Makes a code, keeps its hash, sends it once and reports the real result. */
-async function issueCode(env, user, channel, target, deliver, extra = {}) {
+async function issueCode(env, user, channel, target, deliver) {
   const nowMs = Date.now();
   const previous = await one(
     env,
@@ -8585,7 +8547,7 @@ async function issueCode(env, user, channel, target, deliver, extra = {}) {
     ).catch(() => {});
     throw error;
   }
-  return json({ sent: true, target, ...extra });
+  return json({ sent: true, target });
 }
 
 /** Only the right, fresh code marks the contact as verified. */
@@ -8766,94 +8728,9 @@ async function hashBackupCodes(codes) {
   return Promise.all(codes.map((code) => sha256Hex(normaliseBackupCode(code))));
 }
 
-/** Last four digits only, so the screen can name the phone without exposing it. */
-function maskPhone(phone) {
-  const clean = String(phone ?? '');
-  if (clean.length <= 4) return clean;
-  return `${'•'.repeat(clean.length - 4)}${clean.slice(-4)}`;
-}
-
-function twoFactorCapabilities(env) {
-  return {
-    authenticator: true,
-    sms: smsConfigured(env),
-    whatsapp: whatsAppConfigured(env),
-  };
-}
-
-/** The number on the account, in E.164 form, or null when it is missing or bad. */
-async function twoFactorPhone(env, userId) {
-  const row = await one(env, 'SELECT phone FROM users WHERE id = ?', userId);
-  const raw = String(row?.phone ?? '').trim();
-  if (!raw) return null;
-  try {
-    return e164(raw);
-  } catch {
-    return null;
-  }
-}
-
-/** Sends a one-time 2FA code through Twilio SMS or WhatsApp. */
-async function sendTwoFactorCode(env, user, method, extra = {}) {
-  const capabilities = twoFactorCapabilities(env);
-  if (method !== 'sms' && method !== 'whatsapp') {
-    throw new HttpError(400, 'method_unavailable', 'Choose the authenticator app, SMS or WhatsApp');
-  }
-  if (!capabilities[method]) {
-    throw new HttpError(
-      503,
-      `${method}_unconfigured`,
-      method === 'sms' ? 'SMS verification is not configured yet.' : 'WhatsApp verification is not configured yet.'
-    );
-  }
-  const phone = await twoFactorPhone(env, user.id);
-  if (!phone) {
-    throw new HttpError(400, 'phone_required', 'Add a phone number in Edit profile before using this method.');
-  }
-  const masked = maskPhone(phone);
-  const deliver =
-    method === 'sms'
-      ? (code) => sendSms(env, phone, `Esogram two-factor code ${code}. It expires in 10 minutes.`)
-      : (code) => sendWhatsApp(env, phone, `Esogram two-factor code ${code}. It expires in 10 minutes.`);
-  return await issueCode(env, user, `twofa_${method}`, phone, deliver, {
-    target: masked,
-    method,
-    phone: masked,
-    ...extra,
-  });
-}
-
-/** Checks a code sent by SMS or WhatsApp for a 2FA step and uses it up. */
-async function consumeTwoFactorCode(env, user, method, rawCode) {
-  const code = String(rawCode ?? '').replace(/\D/g, '');
-  if (code.length !== 6) return false;
-  const phone = await twoFactorPhone(env, user.id);
-  if (!phone) return false;
-  const channel = `twofa_${method}`;
-  const row = await one(env, 'SELECT * FROM verification_codes WHERE user_id = ? AND channel = ?', user.id, channel);
-  if (!row || row.target !== phone) return false;
-  if (Date.parse(row.expires_at) < Date.now()) {
-    await run(env, 'DELETE FROM verification_codes WHERE user_id = ? AND channel = ?', user.id, channel);
-    return false;
-  }
-  if (Number(row.attempts) >= CODE_MAX_TRIES) {
-    await run(env, 'DELETE FROM verification_codes WHERE user_id = ? AND channel = ?', user.id, channel);
-    return false;
-  }
-  if ((await codeHash(user.id, channel, code)) !== row.code_hash) {
-    await run(env, 'UPDATE verification_codes SET attempts = attempts + 1 WHERE user_id = ? AND channel = ?', user.id, channel);
-    return false;
-  }
-  await run(env, 'DELETE FROM verification_codes WHERE user_id = ? AND channel = ?', user.id, channel);
-  return true;
-}
-
-/** A current code from the active method, or a spare code that has not been used yet. */
-async function checkSecondFactor(env, user, row, code) {
+/** A current code from the authenticator app, or a spare code that has not been used yet. */
+async function checkSecondFactor(row, code) {
   if (row.method === 'authenticator' && (await totpMatches(row.secret, code))) {
-    return { ok: true, usedBackup: false };
-  }
-  if ((row.method === 'sms' || row.method === 'whatsapp') && (await consumeTwoFactorCode(env, user, row.method, code))) {
     return { ok: true, usedBackup: false };
   }
   let hashes = [];
@@ -8869,52 +8746,25 @@ async function checkSecondFactor(env, user, row, code) {
   return { ok: false, usedBackup: false };
 }
 
-/** GET /api/settings/two-factor — server truth plus what this deployment can send. */
+/** GET /api/settings/two-factor — the server truth for the authenticator method. */
 async function getTwoFactorState(request, env) {
   const user = await requireUser(request, env);
-  const row = await one(env, 'SELECT enabled, method FROM user_two_factor WHERE user_id = ?', user.id);
-  const contact = await one(env, 'SELECT phone, phone_verified FROM users WHERE id = ?', user.id);
-  let phone = null;
-  try {
-    if (String(contact?.phone ?? '').trim()) phone = e164(contact.phone);
-  } catch {
-    phone = null;
-  }
-  return json({
-    enabled: Number(row?.enabled ?? 0) === 1,
-    method: row?.method ?? null,
-    methods: twoFactorCapabilities(env),
-    phone: phone ? maskPhone(phone) : null,
-    has_phone: Boolean(phone),
-    phone_verified: Number(contact?.phone_verified ?? 0) === 1,
-  });
+  const row = await one(env, 'SELECT enabled FROM user_two_factor WHERE user_id = ?', user.id);
+  const enabled = Number(row?.enabled ?? 0) === 1;
+  return json({ enabled, method: enabled ? 'authenticator' : null });
 }
 
-/** POST /api/settings/two-factor/send — a fresh code for turning 2FA off or making codes. */
-async function sendTwoFactorMessage(request, env) {
-  const user = await requireUser(request, env);
-  const row = await one(env, 'SELECT enabled, method FROM user_two_factor WHERE user_id = ?', user.id);
-  if (!row || Number(row.enabled) !== 1) throw new HttpError(400, 'not_enabled', 'Two-factor authentication is off');
-  if (row.method !== 'sms' && row.method !== 'whatsapp') {
-    throw new HttpError(400, 'method_unavailable', 'Enter the 6-digit code from your authenticator app.');
-  }
-  return await sendTwoFactorCode(env, user, row.method);
-}
-
-/** Starts (or restarts) setup. Not on until a code proves it. */
+/** Starts (or restarts) authenticator setup. Not on until a code proves it. */
 async function setupTwoFactor(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const method = String(body.method ?? 'authenticator');
-  if (method !== 'authenticator' && method !== 'sms' && method !== 'whatsapp') {
-    throw new HttpError(400, 'invalid_method', 'Choose the authenticator app, SMS or WhatsApp');
+  if (method !== 'authenticator') {
+    throw new HttpError(400, 'method_unavailable', 'Only the authenticator app is supported');
   }
   const existing = await one(env, 'SELECT enabled FROM user_two_factor WHERE user_id = ?', user.id);
   if (Number(existing?.enabled ?? 0) === 1) {
-    throw new HttpError(409, 'already_enabled', 'Two-factor authentication is already on. Turn it off to change the method.');
-  }
-  if (method !== 'authenticator') {
-    return await sendTwoFactorCode(env, user, method, { setup: true });
+    throw new HttpError(409, 'already_enabled', 'Two-factor authentication is already on');
   }
   const secret = randomBase32(20);
   await run(
@@ -8943,62 +8793,37 @@ async function enableTwoFactor(request, env) {
   if (row && Number(row.enabled) === 1) {
     throw new HttpError(409, 'already_enabled', 'Two-factor authentication is already on');
   }
-  const method = String(body.method ?? row?.method ?? 'authenticator');
-  if (method !== 'authenticator' && method !== 'sms' && method !== 'whatsapp') {
-    throw new HttpError(400, 'invalid_method', 'Choose the authenticator app, SMS or WhatsApp');
-  }
-  if (method === 'authenticator') {
-    if (!row || row.method !== 'authenticator') throw new HttpError(400, 'not_set_up', 'Start the set-up first');
-    if (!(await totpMatches(row.secret, body.code))) {
-      throw new HttpError(400, 'invalid_code', 'That code is not correct. Try the next one.');
-    }
-  } else {
-    if (!twoFactorCapabilities(env)[method]) {
-      throw new HttpError(
-        503,
-        `${method}_unconfigured`,
-        method === 'sms' ? 'SMS verification is not configured yet.' : 'WhatsApp verification is not configured yet.'
-      );
-    }
-    if (!(await consumeTwoFactorCode(env, user, method, body.code))) {
-      throw new HttpError(400, 'invalid_code', 'That code is not correct. Try again or send a new code.');
-    }
+  if (!row || row.method !== 'authenticator') throw new HttpError(400, 'not_set_up', 'Start the set-up first');
+  if (!(await totpMatches(row.secret, body.code))) {
+    throw new HttpError(400, 'invalid_code', 'That code is not correct. Try the next one.');
   }
   const codes = makeBackupCodes();
-  const stamp = now();
   await run(
     env,
-    `INSERT INTO user_two_factor (user_id, method, secret, enabled, backup_codes, created_at, updated_at)
-     VALUES (?, ?, ?, 1, ?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET method = excluded.method, secret = excluded.secret,
-       enabled = 1, backup_codes = excluded.backup_codes, updated_at = excluded.updated_at`,
-    user.id,
-    method,
-    method === 'authenticator' ? row.secret : '',
+    'UPDATE user_two_factor SET enabled = 1, backup_codes = ?, updated_at = ? WHERE user_id = ?',
     JSON.stringify(await hashBackupCodes(codes)),
-    stamp,
-    stamp
+    now(),
+    user.id
   );
   // A fresh factor cancels every earlier trusted device.
   await run(env, 'DELETE FROM two_factor_devices WHERE user_id = ?', user.id);
   // This device just proved the code, so trust it and skip the next prompt.
   const token = await issueDeviceToken(request, env, user.id, body.device_name);
-  return json({ enabled: true, method, backup_codes: codes, device_token: token });
+  return json({ enabled: true, method: 'authenticator', backup_codes: codes, device_token: token });
 }
 
-/** DELETE /api/settings/two-factor — needs a current code. */
+/** DELETE /api/settings/two-factor — needs a current authenticator code or spare code. */
 async function disableTwoFactor(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const row = await one(env, 'SELECT * FROM user_two_factor WHERE user_id = ?', user.id);
   if (!row || Number(row.enabled) !== 1) return json({ enabled: false });
-  if (!(await checkSecondFactor(env, user, row, body.code)).ok) {
+  if (!(await checkSecondFactor(row, body.code)).ok) {
     throw new HttpError(400, 'invalid_code', 'That code is not correct');
   }
   await run(env, 'DELETE FROM user_two_factor WHERE user_id = ?', user.id);
   // Old trusted devices must never skip a later set-up.
   await run(env, 'DELETE FROM two_factor_devices WHERE user_id = ?', user.id);
-  await run(env, "DELETE FROM verification_codes WHERE user_id = ? AND channel IN ('twofa_sms', 'twofa_whatsapp')", user.id);
   return json({ enabled: false });
 }
 
@@ -9008,7 +8833,7 @@ async function regenerateBackupCodes(request, env) {
   const body = await request.json().catch(() => ({}));
   const row = await one(env, 'SELECT * FROM user_two_factor WHERE user_id = ?', user.id);
   if (!row || Number(row.enabled) !== 1) throw new HttpError(400, 'not_enabled', 'Two-factor authentication is off');
-  if (!(await checkSecondFactor(env, user, row, body.code)).ok) {
+  if (!(await checkSecondFactor(row, body.code)).ok) {
     throw new HttpError(400, 'invalid_code', 'That code is not correct');
   }
   const codes = makeBackupCodes();
@@ -9076,7 +8901,7 @@ async function removeTwoFactorDevice(request, env, params) {
   return json({ removed: true });
 }
 
-/** POST /api/auth/two-factor — sends a code for an SMS/WhatsApp account or proves a code. */
+/** POST /api/auth/two-factor — proves the authenticator or spare code after sign-in. */
 async function verifyLoginTwoFactor(request, env) {
   const claims = await requireClaims(request, env);
   const user = await userForClaims(claims, env);
@@ -9084,12 +8909,7 @@ async function verifyLoginTwoFactor(request, env) {
   const row = await one(env, 'SELECT * FROM user_two_factor WHERE user_id = ?', user.id);
   if (!row || Number(row.enabled) !== 1) throw new HttpError(400, 'not_enabled', 'Two-factor authentication is not on');
   const body = await request.json().catch(() => ({}));
-  if (body.action === 'begin') {
-    const method = row.method === 'sms' || row.method === 'whatsapp' ? row.method : 'authenticator';
-    if (method === 'authenticator') return json({ method, sent: false, phone: null });
-    return await sendTwoFactorCode(env, user, method, { login: true });
-  }
-  const result = await checkSecondFactor(env, user, row, body.code);
+  const result = await checkSecondFactor(row, body.code);
   if (!result.ok) throw new HttpError(401, 'invalid_code', 'That code is not correct');
   if (result.usedBackup) {
     // A spare code works one time only.
@@ -13997,7 +13817,6 @@ const ROUTES = [
   ['POST', /^\/api\/verify\/email\/send$/, sendEmailCode],
   ['POST', /^\/api\/verify\/email\/check$/, checkEmailCode],
   ['POST', /^\/api\/settings\/two-factor\/setup$/, setupTwoFactor],
-  ['POST', /^\/api\/settings\/two-factor\/send$/, sendTwoFactorMessage],
   ['POST', /^\/api\/settings\/two-factor\/backup-codes$/, regenerateBackupCodes],
   ['GET', /^\/api\/settings\/two-factor\/devices$/, listTwoFactorDevices],
   ['DELETE', /^\/api\/settings\/two-factor\/devices\/(?<id>[^/]+)$/, removeTwoFactorDevice],

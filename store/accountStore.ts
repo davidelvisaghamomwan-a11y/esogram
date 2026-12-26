@@ -25,8 +25,10 @@ import {
   clearFirebaseAuthState,
   deleteAccountAuth,
   findAccountForCurrentFirebaseUid,
+  readFirebaseSnapshot,
   saveCurrentAuthForAccount,
 } from '@/lib/accountAuth';
+import { forgetTwoFactorDevice } from '@/lib/api';
 import { useProfileStore } from '@/store/profileStore';
 
 const STORAGE_KEY = 'instaclone.accounts.v1';
@@ -215,6 +217,10 @@ export const useAccountStore = create<AccountState>((set, get) => ({
   removeAccount: async (id) => {
     const state = get();
     const remaining = state.accounts.filter((account) => account.id !== id);
+    const removedUid = (await readFirebaseSnapshot(id).catch(() => null))?.uid;
+    if (removedUid || state.activeId === id) {
+      await forgetTwoFactorDevice(removedUid).catch(() => {});
+    }
     await deleteAccountToken(id);
     await deleteAccountAuth(id);
 
@@ -258,6 +264,10 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     const active = state.active();
     if (!active) return;
     const remaining = state.accounts.filter((account) => account.id !== active.id);
+    // A logout forgets this account's trusted device, so the next sign-in
+    // asks for its authenticator code again. Read the uid before deleting auth.
+    const leavingUid = (await readFirebaseSnapshot(active.id).catch(() => null))?.uid;
+    await forgetTwoFactorDevice(leavingUid).catch(() => {});
     await deleteAccountToken(active.id);
     await deleteAccountAuth(active.id);
     let next: AccountRecord | undefined;
@@ -302,8 +312,10 @@ export const useAccountStore = create<AccountState>((set, get) => ({
   clearAll: async () => {
     const ids = get().accounts.map((account) => account.id);
     await Promise.all(ids.map(async (id) => {
+      const uid = (await readFirebaseSnapshot(id).catch(() => null))?.uid;
       await deleteAccountToken(id);
       await deleteAccountAuth(id);
+      await forgetTwoFactorDevice(uid).catch(() => {});
     }));
     set({ accounts: [], activeId: '' });
     await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});

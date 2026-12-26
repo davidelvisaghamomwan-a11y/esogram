@@ -18,6 +18,7 @@ import { Image, StyleSheet, Text, View } from 'react-native';
 import { useSettingsPalette } from '@/lib/settingsTheme';
 import { MAX_ACCOUNTS } from '@/lib/mockAccount';
 import { useAccountStore } from '@/store/accountStore';
+import { ApiError, fetchSessionUser } from '@/lib/api';
 import {
   SectionHeader,
   SettingsButton,
@@ -49,6 +50,17 @@ export default function SwitchAccountScreen() {
     if (!ok) {
       show(`@${username} has no saved login. Log in to this account again to restore it.`);
       return;
+    }
+    // The Worker decides whether this phone is trusted for the new account.
+    // A two-factor account that is not trusted must prove its code first.
+    try {
+      await fetchSessionUser();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'two_factor_required') {
+        show(`Enter the authenticator code to finish switching to @${username}`);
+        goReplace('/login');
+        return;
+      }
     }
     show(`Switched to @${username}`);
     goReplace(`/profile/${username}`);

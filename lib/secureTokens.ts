@@ -9,7 +9,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
-export type SecureTokenKey = 'twoFactorSecret' | 'twoFactorDevice' | 'savedLoginToken' | 'authSession';
+export type SecureTokenKey = 'twoFactorSecret' | 'twoFactorDevice' | 'twoFactorDevices' | 'savedLoginToken' | 'authSession';
 
 const WEB_PREFIX = 'instaclone.secure.';
 
@@ -96,6 +96,7 @@ export async function clearSecureTokens(): Promise<void> {
   await Promise.all([
     deleteSecureToken('twoFactorSecret'),
     deleteSecureToken('twoFactorDevice'),
+    deleteSecureToken('twoFactorDevices'),
     deleteSecureToken('savedLoginToken'),
     deleteAuthSessionToken(),
   ]);

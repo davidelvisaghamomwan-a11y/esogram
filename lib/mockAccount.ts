@@ -86,7 +86,7 @@ export const ACCOUNT_CENTER_GROUPS: AccountGroup[] = [
   {
     title: 'Security',
     rows: [
-      { key: 'two-factor', title: 'Two-factor authentication', icon: 'shield-checkmark-outline', path: '/settings/security/2fa', valueKey: 'twoFactor', keywords: '2fa authenticator sms whatsapp backup codes' },
+      { key: 'two-factor', title: 'Two-factor authentication', icon: 'shield-checkmark-outline', path: '/settings/security/2fa', valueKey: 'twoFactor', keywords: '2fa authenticator totp backup codes' },
       { key: 'login-activity', title: 'Login activity', icon: 'phone-portrait-outline', path: '/settings/security/login-activity', keywords: 'devices sessions where logged in' },
       { key: 'saved-login', title: 'Saved login info', icon: 'save-outline', path: '/settings/security', keywords: 'password save device autofill' },
     ],

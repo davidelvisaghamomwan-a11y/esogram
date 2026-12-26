@@ -67,11 +67,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       {
         key: 'two-factor',
         title: 'Two-factor authentication',
-        subtitle: 'Authenticator, SMS, WhatsApp and backup codes',
+        subtitle: 'Authenticator app and backup codes',
         icon: 'shield-checkmark-outline',
         path: '/settings/security/2fa',
         valueKey: 'twoFactor',
-        keywords: '2fa authenticator sms whatsapp backup codes',
+        keywords: '2fa authenticator totp backup codes',
       },
       {
         key: 'login-activity',

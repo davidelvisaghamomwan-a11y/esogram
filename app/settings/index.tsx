@@ -18,7 +18,7 @@ import { Image, Linking, Pressable, ScrollView, Share, StyleSheet, Text, View } 
 import { useTheme } from '@/lib/theme';
 import { type } from '@/lib/typography';
 import { SESSION_STORAGE_KEY } from '@/lib/session';
-import { signOut } from '@/lib/api';
+import { ApiError, fetchSessionUser, signOut } from '@/lib/api';
 import { clearSecureTokens } from '@/lib/secureTokens';
 import {
   ACCOUNT_LINKS,
@@ -137,6 +137,15 @@ export default function SettingsMainScreen() {
     useNotificationStore.setState({ toast: null });
     show(`Logged out of @${me}`);
     if (nextAccount) {
+      // The next account may need its authenticator code on this phone.
+      try {
+        await fetchSessionUser();
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'two_factor_required') {
+          goReplace('/login');
+          return;
+        }
+      }
       goReplace(`/profile/${nextAccount.username}`);
       return;
     }
