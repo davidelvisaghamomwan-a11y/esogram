@@ -108,6 +108,10 @@ jobs:
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@v4
 
+      - name: Test Android voice preview audio
+        working-directory: android
+        run: ./gradlew :esogram-audio-mixer:testDebugUnitTest --tests "*VoicePreviewRenderersTest" --tests "*VoiceFilterProcessorTest" -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=1
+
       - name: Install and validate the release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
