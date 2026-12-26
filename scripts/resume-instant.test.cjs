@@ -95,7 +95,7 @@ test('profile retries only failed queries after the screen paints', () => {
 test('video players resume the active card only and never re-create the player', () => {
   const feedVideo = read('components/posts/PostVideoPlayer.tsx');
   const appState = feedVideo.slice(feedVideo.indexOf("const subscription = AppState.addEventListener('change'"), feedVideo.indexOf('// Stop the outgoing media'));
-  assert.match(appState, /if \(state !== 'active' \|\| !active \|\| failed \|\| loadTimedOut \|\| \(!autoplay && !startedByUser\)\) return;/);
+  assert.match(appState, /if \(state !== 'active' \|\| !active \|\| failed \|\| \(!autoplay && !startedByUser\)\) return;/);
   assert.match(appState, /if \(!player\.playing\) player\.play\(\);/);
   assert.ok(!appState.includes('replace'), 'resume does not reload the video source');
   const reel = read('components/reels/ReelVideo.tsx');
