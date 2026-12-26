@@ -17,6 +17,9 @@ export function BeatCutPreview({ clips, speed, song, songStartMs, musicVolume, v
   const active = useRef(true);
   const runningIndex = useRef(-1);
   const advancing = useRef(false);
+  const buffering = useRef(false);
+  const audioSyncVersion = useRef(0);
+  const audioSync = useRef<Promise<unknown>>(Promise.resolve());
   const errorHandler = useRef(onError);
   errorHandler.current = onError;
   const starts = useMemo(() => {
@@ -48,6 +51,7 @@ export function BeatCutPreview({ clips, speed, song, songStartMs, musicVolume, v
       clearTimeout(timeout);
       active.current = false;
       runningIndex.current = -1;
+      audioSyncVersion.current += 1;
       const loaded = sound.current;
       sound.current = null;
       if (loaded) {
@@ -63,6 +67,8 @@ export function BeatCutPreview({ clips, speed, song, songStartMs, musicVolume, v
     const video = player.current;
     const audio = sound.current;
     runningIndex.current = -1;
+    buffering.current = false;
+    audioSyncVersion.current += 1;
     void (async () => {
       await Promise.all([
         video.setStatusAsync({ positionMillis: Math.round(clip.start * 1000), shouldPlay: false, rate: effectiveClipSpeed(clip, speed), shouldCorrectPitch: true }),
@@ -71,21 +77,51 @@ export function BeatCutPreview({ clips, speed, song, songStartMs, musicVolume, v
       if (cancelled || !active.current) return;
       advancing.current = false;
       runningIndex.current = index;
-      await Promise.all([video.playAsync(), audio.playAsync()]);
+      audioSync.current = audioSync.current.then(() => {
+        if (!cancelled && active.current && runningIndex.current === index) return audio.playAsync();
+      });
+      await Promise.all([video.playAsync(), audioSync.current]);
     })().catch(() => { if (!cancelled && active.current) errorHandler.current(); });
-    return () => { cancelled = true; runningIndex.current = -1; };
+    return () => { cancelled = true; runningIndex.current = -1; buffering.current = false; audioSyncVersion.current += 1; };
   }, [audioReady, clip, index, songStartMs, speed, starts, videoReady]);
 
   const onStatus = (status: AVPlaybackStatus) => {
-    if (!status.isLoaded || runningIndex.current !== index || advancing.current ||
-        (!status.didJustFinish && (!status.isPlaying || status.positionMillis < clip.end * 1000 - 50))) return;
-    advancing.current = true;
-    runningIndex.current = -1;
-    const video = player.current;
+    if (!status.isLoaded || runningIndex.current !== index || advancing.current) return;
+    const ended = status.didJustFinish || (!status.isBuffering && status.isPlaying && status.positionMillis >= clip.end * 1000 - 50);
+    if (ended) {
+      advancing.current = true;
+      runningIndex.current = -1;
+      buffering.current = false;
+      audioSyncVersion.current += 1;
+      const video = player.current;
+      const audio = sound.current;
+      void Promise.all([video?.pauseAsync(), audioSync.current]).then(() => audio?.pauseAsync()).then(() => {
+        if (active.current && index < clips.length - 1) setIndex(index + 1);
+      }).catch(() => { if (active.current) errorHandler.current(); });
+      return;
+    }
     const audio = sound.current;
-    void Promise.all([video?.pauseAsync(), audio?.pauseAsync()]).then(() => {
-      if (active.current && index < clips.length - 1) setIndex(index + 1);
-    }).catch(() => { if (active.current) errorHandler.current(); });
+    if (!audio) return;
+    if (status.isBuffering && !buffering.current) {
+      buffering.current = true;
+      const version = ++audioSyncVersion.current;
+      audioSync.current = audioSync.current.then(() => {
+        if (active.current && sound.current === audio) return audio.pauseAsync();
+      }).catch(() => {
+        if (active.current && audioSyncVersion.current === version) errorHandler.current();
+      });
+    } else if (!status.isBuffering && status.isPlaying && buffering.current) {
+      buffering.current = false;
+      const version = ++audioSyncVersion.current;
+      const localSeconds = Math.max(0, Math.min(clip.end - clip.start, status.positionMillis / 1000 - clip.start)) /
+        effectiveClipSpeed(clip, speed);
+      const positionMs = songStartMs + Math.round((starts[index] + localSeconds) * 1000);
+      audioSync.current = audioSync.current.then(async () => {
+        if (!active.current || runningIndex.current !== index || audioSyncVersion.current !== version) return;
+        await audio.setPositionAsync(positionMs);
+        if (active.current && runningIndex.current === index && audioSyncVersion.current === version) await audio.playAsync();
+      }).catch(() => { if (active.current && audioSyncVersion.current === version) errorHandler.current(); });
+    }
   };
 
   if (!clip) return null;

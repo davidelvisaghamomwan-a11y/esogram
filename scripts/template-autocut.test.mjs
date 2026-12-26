@@ -183,7 +183,7 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
   assert.equal(context.resumePositionRef.current, null);
 });
 
-test('before-Apply beat preview seeks the song with each clip and stops when cancelled', async () => {
+test('before-Apply beat preview handles seeking, buffering and cancellation', async () => {
   const source = readFileSync('src/screens/TikTokStyleEditor/BeatCutPreview.tsx', 'utf8');
   const start = source.indexOf('  useEffect(() => {\n    if (!clip || !audioReady');
   const end = source.indexOf('\n\n  const onStatus =', start);
@@ -195,6 +195,7 @@ test('before-Apply beat preview seeks the song with each clip and stops when can
     useEffect: fn => { cleanup = fn(); }, clip: { start: 1, end: 5 }, index: 1,
     audioReady: true, videoReady: 1, speed: 2, starts: [0, 3], songStartMs: 2000,
     active: { current: true }, runningIndex: { current: -1 }, advancing: { current: true },
+    buffering: { current: false }, audioSyncVersion: { current: 0 }, audioSync: { current: Promise.resolve() },
     effectiveClipSpeed: () => 2, errorHandler: { current: () => { throw new Error('unexpected error'); } },
     player: { current: { setStatusAsync: async value => { calls.push(['video', value]); }, playAsync: async () => { calls.push(['video play']); } } },
     sound: { current: { setPositionAsync: async value => { calls.push(['audio', value]); }, playAsync: async () => { calls.push(['audio play']); } } },
@@ -220,12 +221,28 @@ test('before-Apply beat preview seeks the song with each clip and stops when can
   assert.ok(statusStart >= 0 && statusEnd > statusStart);
   const statusJs = ts.transpileModule(`${source.slice(statusStart, statusEnd)}\nreturn onStatus;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   let next = null;
-  Object.assign(context, { clips: [{}, {}], index: 0, clip: { end: 4 }, runningIndex: { current: 0 }, advancing: { current: false },
-    setIndex: value => { next = value; }, player: { current: { pauseAsync: async () => {} } }, sound: { current: { pauseAsync: async () => {} } } });
+  calls.length = 0;
+  Object.assign(context, { clips: [{}, {}], index: 0, clip: { start: 1, end: 4 }, runningIndex: { current: 0 }, advancing: { current: false },
+    setIndex: value => { next = value; }, player: { current: { pauseAsync: async () => {} } },
+    sound: { current: { pauseAsync: async () => { calls.push(['pause']); }, setPositionAsync: async value => { calls.push(['seek', value]); }, playAsync: async () => { calls.push(['play']); } } } });
   const onStatus = new Function('context', `with (context) { ${statusJs} }`)(context);
+  onStatus({ isLoaded: true, isPlaying: false, isBuffering: true, positionMillis: 3000, didJustFinish: false });
+  await context.audioSync.current;
+  onStatus({ isLoaded: true, isPlaying: true, isBuffering: false, positionMillis: 3000, didJustFinish: false });
+  await context.audioSync.current;
+  assert.deepEqual(calls, [['pause'], ['seek', 3000], ['play']]);
+  calls.length = 0;
+  onStatus({ isLoaded: true, isPlaying: false, isBuffering: true, positionMillis: 3000, didJustFinish: false });
+  await context.audioSync.current;
+  let finishResync;
+  context.sound.current.setPositionAsync = value => { calls.push(['seek', value]); return new Promise(resolve => { finishResync = resolve; }); };
+  onStatus({ isLoaded: true, isPlaying: true, isBuffering: false, positionMillis: 3000, didJustFinish: false });
+  await new Promise(resolve => setImmediate(resolve));
   onStatus({ isLoaded: true, isPlaying: true, positionMillis: 4000, didJustFinish: false });
+  finishResync();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(next, 1);
+  assert.equal(calls.some(([name]) => name === 'play'), false);
 });
 
 test('template cuts stay within the selected source range and retain playback speed', () => {
