@@ -31,9 +31,10 @@ type Props = {
   overlay?: boolean;
   /** Mixed carousels share their mute setting with the video slides. */
   sharedMute?: boolean;
+  onClipPosition?: (positionMs: number) => void;
 };
 
-export function PostAudioRow({ audio, active, playable, overlay = false, sharedMute = false }: Props) {
+export function PostAudioRow({ audio, active, playable, overlay = false, sharedMute = false, onClipPosition }: Props) {
   const theme = useTheme();
   const profileViewer = useProfileViewer();
   // A photo post made with Sound off starts silent; the music label stays visible.
@@ -44,6 +45,7 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
   const [failed, setFailed] = useState(false);
   const [progress, setProgress] = useState(0);
   const timing = useRef({ played: 0, previous: 0 });
+  const followsBeats = Boolean(onClipPosition);
   const loopToFit = audio.loopToFit === true;
   const startTime = Math.max(0, Number(audio.startTime ?? 0) || 0);
   const duration =
@@ -63,6 +65,10 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
     currentOffsetFromLive: null,
     bufferedPosition: 0,
   });
+
+  useEffect(() => {
+    player.timeUpdateEventInterval = followsBeats ? 0.05 : 0.25;
+  }, [followsBeats, player]);
 
   // Load the track once per id.
   const trackId = audio.id;
@@ -106,7 +112,6 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
   useEffect(() => {
     if (!playable) return;
     try {
-      player.muted = effectiveMuted;
       if (active && !failed && status !== 'error') {
         if (startTime > 0 && Math.abs(player.currentTime - startTime) > 0.25) {
           player.currentTime = startTime;
@@ -114,7 +119,7 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
         if (!loopToFit || timing.current.played < duration) player.play();
       } else {
         player.pause();
-        if (loopToFit && !active) {
+        if ((loopToFit || followsBeats) && !active) {
           player.currentTime = 0;
           timing.current = { played: 0, previous: 0 };
         }
@@ -122,7 +127,7 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
     } catch {
       // The player can be gone during a route change; nothing to stop.
     }
-  }, [active, duration, failed, effectiveMuted, loopToFit, playable, player, startTime, status]);
+  }, [active, duration, failed, followsBeats, loopToFit, playable, player, startTime, status]);
 
   // Keep the selected clip inside [startTime, startTime + duration], loop it,
   // and move the progress bar at the same length.
@@ -158,6 +163,13 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
     }
     setProgress(Math.min(1, Math.max(0, (time - startTime) / duration)));
   }, [active, clipEnd, duration, failed, loopToFit, playable, player, startTime, status, time]);
+
+  useEffect(() => {
+    if (active && playable && !loopToFit && !failed && status === 'readyToPlay' &&
+        !effectiveMuted && time >= startTime && time < clipEnd) {
+      onClipPosition?.((time - startTime) * 1000);
+    }
+  }, [active, clipEnd, effectiveMuted, failed, loopToFit, onClipPosition, playable, startTime, status, time]);
 
   // A video post: just the track name under the card. No "Use audio" button.
   if (!playable && !overlay) {

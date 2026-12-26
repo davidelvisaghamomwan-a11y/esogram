@@ -15,7 +15,7 @@ export type MediaAssetItem = Pick<EditorClip, 'type' | 'uri'> & { thumbnail?: st
 type TemplateTile = { preset: TemplatePreset | null; key: string };
 const accents = [editorEffectColors.sunset, editorEffectColors.glow, editorEffectColors.neon, editorEffectColors.sparkle, editorEffectColors.blur];
 
-export function TemplateSelector({ presets, selectedId, asset, clipIndex, width, height, failed, busy, photoBeat, onSelect, onClose, renderLook }: {
+export function TemplateSelector({ presets, selectedId, asset, clipIndex, width, height, failed, busy, photoBeat, beatApplied, onApplyBeat, onClearBeat, onSelect, onClose, renderLook }: {
   presets: TemplatePreset[];
   selectedId: string | null;
   asset: MediaAssetItem;
@@ -25,6 +25,9 @@ export function TemplateSelector({ presets, selectedId, asset, clipIndex, width,
   failed: boolean;
   busy: boolean;
   photoBeat?: { active: boolean; loading: boolean; error: string | null; onPreview: () => void; onStop: () => void };
+  beatApplied?: boolean;
+  onApplyBeat?: () => void;
+  onClearBeat?: () => void;
   onSelect: (preset: TemplatePreset | null) => void;
   onClose: () => void;
   renderLook: (name: FilterName, intensity: number) => { style: ImageStyle; tint?: string };
@@ -61,7 +64,17 @@ export function TemplateSelector({ presets, selectedId, asset, clipIndex, width,
             onPress={photoBeat.active ? photoBeat.onStop : photoBeat.onPreview} style={styles.photoBeatButton}>
             <Text style={styles.photoBeatText}>{photoBeat.loading ? 'Analyzing sound…' : photoBeat.active ? 'Stop preview' : 'Preview to beat'}</Text>
           </Pressable>
-          <Text style={styles.photoBeatHint}>Preview only. Viewers swipe photos.</Text>
+          <Text style={styles.photoBeatHint}>{beatApplied ? 'Beat timing applied. Viewers can still swipe.' : 'Preview before applying to this post.'}</Text>
+        </View>
+      ) : null}
+      {photoBeat && (onApplyBeat || onClearBeat) ? (
+        <View style={styles.photoBeatRow}>
+          {onApplyBeat ? <Pressable accessibilityRole="button" disabled={busy || photoBeat.loading} onPress={onApplyBeat} style={styles.photoBeatButton}>
+            <Text style={styles.photoBeatText}>Apply beat timing</Text>
+          </Pressable> : null}
+          {onClearBeat ? <Pressable accessibilityRole="button" disabled={busy} onPress={onClearBeat} style={styles.photoBeatButton}>
+            <Text style={styles.photoBeatText}>Remove beat timing</Text>
+          </Pressable> : null}
         </View>
       ) : null}
       {photoBeat?.error ? <Text accessibilityRole="alert" style={styles.status}>{photoBeat.error}</Text> : null}
