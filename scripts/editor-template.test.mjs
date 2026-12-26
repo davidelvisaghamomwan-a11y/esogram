@@ -118,3 +118,45 @@ test('retry returns the original post only to its owner and reports a blocked po
   await assert.rejects(replay(null, {}, 'deleted', 'owner'), { status: 409 });
   await assert.rejects(replay(null, {}, 'approved', 'another user'), { status: 409 });
 });
+
+test('photo template preview allows carousel swipes while keeping editing guards', async () => {
+  const { readFileSync } = await import('node:fs');
+  const ts = (await import('typescript')).default;
+  const source = ts.createSourceFile('editor.tsx', readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let scroll, canvasClose, sheet;
+  function visit(node) {
+    if (ts.isJsxAttribute(node) && node.name.getText(source) === 'scrollEnabled' && node.getText(source).includes('photoPinching')) scroll = node.initializer.expression.getText(source);
+    if (ts.isJsxExpression(node) && node.expression && node.expression.getText(source).includes('Close editor sheet') && node.expression.getText(source).includes('canvasSheetOpen')) canvasClose = node.expression;
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'SwipeSheet') sheet = node.getText(source);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  assert.ok(scroll && canvasClose && sheet);
+  const evalScroll = new Function('textEditing', 'photoPinching', 'dragging', 'overlayGesture', 'drawing', 'busy', 'clips', `return (${scroll});`);
+  assert.equal(evalScroll(false, false, false, false, false, false, [{}, {}]), true);
+  assert.equal(evalScroll(false, false, false, false, false, true, [{}, {}]), false);
+  assert.equal(evalScroll(false, true, false, false, false, false, [{}, {}]), false);
+  assert.equal(evalScroll(false, false, false, false, false, false, [{}]), false);
+  assert.match(canvasClose.getText(source), /canvasSheetOpen\s*\|\|\s*templatesOpen/);
+
+  const js = ts.transpileModule(`${sheet}\nreturn SwipeSheet;`, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const make = (type, props) => ({ type, props: props ?? {} });
+  const gesture = { activeOffsetY() { return this; }, failOffsetX() { return this; }, runOnJS() { return this; }, onUpdate() { return this; }, onFinalize() { return this; } };
+  const context = {
+    require: name => { if (name === 'react/jsx-runtime') return { jsx: make, jsxs: make }; throw Error(name); }, exports: {},
+    useRef: value => ({ current: value }), useMemo: fn => fn(),
+    Animated: { Value: class { setValue() {} }, View: 'AnimatedView' },
+    PanResponder: { create: () => ({ panHandlers: {} }) }, Gesture: { Pan: () => gesture }, GestureDetector: 'GestureDetector',
+    View: 'View', Pressable: 'Pressable', GlassBackdrop: 'GlassBackdrop', Modal: 'Modal',
+  };
+  const SwipeSheet = new Function('context', `with (context) { ${js} }`)(context);
+  const props = { styles: { inlineSheet: {}, sheetBackdrop: {}, templateSheet: {} }, onClose() {}, bottomInset: 0, closeLabel: 'Close', inline: true, variant: 'templates', children: 'content' };
+  const children = node => node?.props?.children ? (Array.isArray(node.props.children) ? node.props.children : [node.props.children]) : [];
+  const photo = SwipeSheet({ ...props, allowCanvasSwipe: true });
+  const video = SwipeSheet(props);
+  assert.equal(children(photo).some(child => child?.type === 'Pressable'), false, 'photo canvas receives swipes');
+  const backdrop = children(video).find(child => child?.type === 'Pressable');
+  assert.equal(backdrop?.props.accessibilityLabel, 'Close', 'video sheet retains its dismiss backdrop');
+});
