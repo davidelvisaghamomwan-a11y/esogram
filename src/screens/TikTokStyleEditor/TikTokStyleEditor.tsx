@@ -128,6 +128,7 @@ import { hasVideoAdjustments, normalizeVideoAdjustments, videoAdjustmentFilterAr
 import { MultiTrackEditor } from './MultiTrackEditor';
 import { VideoOverlayPreview } from './VideoOverlayPreview';
 import { AutoCutSheet } from './AutoCutSheet';
+import { BeatCutPreview } from './BeatCutPreview';
 import { useTimelineAudioPreview } from './useTimelineAudioPreview';
 import { useEditHistory } from './useEditHistory';
 import { useCurveSpeedSession } from './useCurveSpeedSession';
@@ -922,6 +923,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const [autoCutPreviewPlan, setAutoCutPreviewPlan] = useState<AutoCutPlan | null>(null);
   const [autoCutAnalyzing, setAutoCutAnalyzing] = useState(false);
   const [beatCandidate, setBeatCandidate] = useState<{ source: EditorClip[]; clips: EditorClip[]; speed: number; plan: AutoCutPlan | null; musicKey: string; startMs: number } | null>(null);
+  const [beatPreviewActive, setBeatPreviewActive] = useState(false);
+  const [beatPreviewKey, setBeatPreviewKey] = useState(0);
   // Post slides normally loop independently. After beat sync, play one pass
   // through the selected videos so their cuts can be reviewed together.
   const beatPostPreview = useRef(false);
@@ -2154,6 +2157,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     autoCutRequest.current = null;
     setAutoCutAnalyzing(false);
     setBeatCandidate(null);
+    setBeatPreviewActive(false);
     setAutoCutPlan(null);
     setAutoCutPreset('original');
     setAutoCutOpen(false);
@@ -2177,6 +2181,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     autoCutRequest.current = null;
     setAutoCutAnalyzing(false);
     setBeatCandidate(null);
+    setBeatPreviewActive(false);
   }, []);
 
   useEffect(() => () => { autoCutRequest.current?.abort(); }, []);
@@ -2234,6 +2239,11 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       }
       setBeatCandidate({ source: state.clips, clips: result.clips, speed: state.speed, plan: state.autoCutPlan, musicKey: JSON.stringify(music), startMs });
       setAutoCutPreset('beat_15s');
+      setPlaying(false);
+      void videoRef.current?.pauseAsync().catch(() => {});
+      void musicSound.current?.pauseAsync().catch(() => {});
+      setBeatPreviewActive(true);
+      setBeatPreviewKey((value) => value + 1);
     } catch (error) {
       if (!controller.signal.aborted && mountedRef.current) setError(error instanceof Error ? error.message : 'Could not analyze this sound.');
     } finally {
@@ -2268,6 +2278,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     useEditorStore.setState({ clips: candidate.clips, currentClip: 0, trimStart: first.start, trimEnd: first.end, playhead: 0, autoCutPlan: null });
     setAutoCutOpen(false);
     setBeatCandidate(null);
+    setBeatPreviewActive(false);
     setPlaying(true);
     setPlaybackCycle((value) => value + 1);
     if (samePlayer) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(first.start * 1000), shouldPlay: true }).catch(() => {});
@@ -5953,6 +5964,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                 onResponderTerminate={onDrawEnd}
               />
             ) : null}
+            {appActive && autoCutOpen && beatPreviewActive && beatCandidate && beatCandidate.source === originalClips && music && editorMusicStreamUrl(music) ? (
+              <BeatCutPreview key={beatPreviewKey} clips={beatCandidate.clips} speed={beatCandidate.speed}
+                song={editorMusicStreamUrl(music)!} songStartMs={beatCandidate.startMs}
+                musicVolume={effectiveMusicVolume} videoVolume={originalLevel}
+                onError={() => { setBeatPreviewActive(false); setError('Could not preview the cuts and sound. Try Replay.'); }} />
+            ) : null}
           </View>
         </View>
       ) : null}
@@ -6325,6 +6342,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           onSelect={(preset) => { if (preset === 'beat_15s') void previewBeatSync(); else { cancelBeatAnalysis(); previewAutoCut(preset); } }}
           onClose={() => { cancelBeatAnalysis(); setAutoCutOpen(false); }}
           onApply={() => { if (beatCandidate && autoCutPreset === 'beat_15s') applyBeatSync(); else applyAutoCut(autoCutPreset); }} onReset={resetAutoCut}
+          onReplayBeat={() => { setError(null); setBeatPreviewActive(true); setBeatPreviewKey((value) => value + 1); }}
         />
       ) : null}
 

@@ -25,10 +25,11 @@ type Props = {
   onClose: () => void;
   onApply: () => void;
   onReset: () => void;
+  onReplayBeat?: () => void;
 };
 
 export function AutoCutSheet({
-  sourceDurationMs, sourceThumbnail, selected, titleFor, labels, bottomInset, busy, error, canReset, beatReady, beatDurationMs, analyzing, canApply = true, onSelect, onClose, onApply, onReset,
+  sourceDurationMs, sourceThumbnail, selected, titleFor, labels, bottomInset, busy, error, canReset, beatReady, beatDurationMs, analyzing, canApply = true, onSelect, onClose, onApply, onReset, onReplayBeat,
 }: Props) {
   const { width } = useWindowDimensions();
   const cardWidth = Math.max(64, Math.min(92, width * 0.2));
@@ -43,7 +44,12 @@ export function AutoCutSheet({
         </View>
         <Text style={styles.hint}>{labels.hint}</Text>
         {analyzing ? <Text style={styles.hint}>Analyzing sound…</Text> : null}
-        {beatReady ? <Text style={styles.hint}>Beat sync is ready. Apply to preview the edited timeline.</Text> : null}
+        {beatReady ? <View style={styles.previewRow}>
+          <Text style={[styles.hint, styles.previewHint]}>Preview cuts and sound. Other edits appear after Apply.</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Replay beat sync preview" onPress={onReplayBeat} disabled={busy} style={styles.done}>
+            <Text style={styles.actionText}>Replay</Text>
+          </Pressable>
+        </View> : null}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         <ScrollView horizontal bounces={false} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
             {cards.map((preset) => {
@@ -87,6 +93,8 @@ const styles = StyleSheet.create({
   title: { color: chrome.text, fontSize: 22, fontWeight: '700', flexShrink: 1 },
   done: { minHeight: TOUCH_TARGET, minWidth: TOUCH_TARGET, alignItems: 'flex-end', justifyContent: 'center' },
   hint: { color: chrome.muted, fontSize: 13, lineHeight: 18 },
+  previewRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  previewHint: { flex: 1 },
   error: { color: chrome.primary, fontSize: 13 },
   cards: { flexDirection: 'row', gap: 10, paddingVertical: 4 },
   card: { minHeight: TOUCH_TARGET, gap: 4 },
