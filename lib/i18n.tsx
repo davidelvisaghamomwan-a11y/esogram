@@ -1,8 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { getLocales } from 'expo-localization';
 import { apiRequest } from '@/lib/api';
+import {
+  loadLanguagePreference,
+  phoneLanguageCode,
+  resolveLanguage,
+  saveLanguagePreference,
+  type LanguagePreference,
+} from '@/lib/languagePreference';
 
 /**
  * 20 supported languages. English, Spanish, French and German use bundled
@@ -324,6 +331,20 @@ export type Strings = {
       unavailable: string;
     };
   };
+  // Optional so the static tables that predate it still typecheck; the screen falls back to English.
+  languageSettings?: {
+    title: string;
+    search: string;
+    sectionTitle: string;
+    phoneDefault: string;
+    phoneDefaultSubtitle: string;
+    current: string;
+    noMatch: string;
+    footer: string;
+    noteFollowingPhone: string;
+    noteManual: string;
+    changed: string;
+  };
 };
 
 export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
@@ -603,6 +624,19 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
         unconfigured: 'Auto captions are not set up on the server. Type the captions below.',
         unavailable: 'Auto captions are not available right now. Try again later or type the captions below.',
       },
+    },
+    languageSettings: {
+      title: 'Language',
+      search: 'Search languages',
+      sectionTitle: 'Languages',
+      phoneDefault: 'Phone default (System)',
+      phoneDefaultSubtitle: 'Follows your phone language',
+      current: 'Current',
+      noMatch: 'No language matches that search.',
+      footer: 'Translations load in the background when available. English is used if a translation cannot be loaded.',
+      noteFollowingPhone: 'The app follows your phone language. Phone languages that are not supported use English.',
+      noteManual: 'Your choice is kept on this device. Choose Phone default to follow your phone again.',
+      changed: 'App language updated.',
     },
   },
   'Español': {
@@ -1492,40 +1526,66 @@ async function loadTranslatedStrings(code: string): Promise<Strings> {
   return output as Strings;
 }
 
-const LANGUAGE_STORAGE_KEY = 'esogram.language';
-
 // Maps a system locale (e.g. "es-MX", "fr_CA") onto one of the supported languages.
 export function detectLanguage(locale: string | null | undefined): Language {
   const code = (locale || '').split(/[-_]/)[0].toLowerCase();
   return LANGUAGES.find((item) => item.code === code) ?? LANGUAGES[0];
 }
 
-function getDeviceLocale(): string | null {
+// The phone's two-letter language code, e.g. "it" for "it-IT". Null when unknown.
+function getDeviceLanguageCode(): string | null {
   if (Platform.OS === 'web') {
-    return typeof navigator !== 'undefined' ? navigator.language || null : null;
+    const tag = typeof navigator !== 'undefined' ? navigator.language : null;
+    return tag ? tag.split(/[-_]/)[0] : null;
   }
-  return getLocales()[0]?.languageTag ?? null;
+  return getLocales()[0]?.languageCode ?? null;
+}
+
+const LANGUAGE_STORAGE = {
+  getItem: (key: string) => AsyncStorage.getItem(key),
+  setItem: (key: string, value: string) => AsyncStorage.setItem(key, value),
+};
+
+function languageForCode(code: string): Language {
+  return LANGUAGES.find((item) => item.code === code) ?? LANGUAGES[0];
 }
 
 type LanguageContextValue = {
+  /** The language the app is showing right now. */
   language: Language;
+  /** True when the app follows the phone language (no manual choice). */
+  followsPhone: boolean;
+  /** Manual choice: stored on this device until the user picks Phone default. */
   setLanguage: (language: Language) => void;
+  /** Phone default: clears the manual choice and follows the phone language. */
+  setPhoneDefault: () => void;
   t: Strings;
 };
 
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguageState] = useState<Language>(() => detectLanguage(getDeviceLocale()));
+  const [preference, setPreference] = useState<LanguagePreference>({ mode: 'system' });
+  const [phoneCode, setPhoneCode] = useState<string | null>(() => phoneLanguageCode(getDeviceLanguageCode()));
   const [dynamicStrings, setDynamicStrings] = useState<Partial<Record<LanguageKey, Strings>>>({});
 
+  const supportedCodes = useMemo(() => LANGUAGES.map((item) => item.code), []);
+  const resolved = resolveLanguage(preference, phoneCode, supportedCodes);
+  const language = languageForCode(resolved.code);
+
   useEffect(() => {
-    AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
-      .then((saved) => {
-        const match = LANGUAGES.find((item) => item.short === saved);
-        if (match) setLanguageState(match);
-      })
+    // Old installs stored the display name under esogram.language; loadLanguagePreference migrates it.
+    loadLanguagePreference(LANGUAGE_STORAGE, (name) => LANGUAGES.find((item) => item.short === name)?.code ?? null)
+      .then(setPreference)
       .catch(() => {});
+  }, []);
+
+  // Re-read the phone language when the app comes back to the foreground.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setPhoneCode(phoneLanguageCode(getDeviceLanguageCode()));
+    });
+    return () => subscription.remove();
   }, []);
 
   useEffect(() => {
@@ -1533,6 +1593,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     const staticStrings = STRINGS[language.short];
     if (staticStrings) return () => { cancelled = true; };
     const storageKey = 'esogram.ui-strings.' + language.code;
+    // Reuse the cached translation before asking the Worker again.
     AsyncStorage.getItem(storageKey).then(async (cached) => {
       if (cancelled) return;
       if (cached) {
@@ -1556,14 +1617,22 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   const value = useMemo<LanguageContextValue>(
     () => ({
       language,
+      followsPhone: preference.mode === 'system',
       setLanguage: (next: Language) => {
-        setLanguageState(next);
-        AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, next.short).catch(() => {});
+        const manual: LanguagePreference = { mode: 'manual', code: next.code };
+        setPreference(manual);
+        void saveLanguagePreference(LANGUAGE_STORAGE, manual);
+      },
+      setPhoneDefault: () => {
+        const system: LanguagePreference = { mode: 'system' };
+        setPreference(system);
+        setPhoneCode(phoneLanguageCode(getDeviceLanguageCode()));
+        void saveLanguagePreference(LANGUAGE_STORAGE, system);
       },
       // Static tables take priority; other languages are translated and cached on demand.
       t: STRINGS[language.short] ?? dynamicStrings[language.short] ?? STRINGS['English(US)']!,
     }),
-    [language, dynamicStrings]
+    [language, preference, dynamicStrings]
   );
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;

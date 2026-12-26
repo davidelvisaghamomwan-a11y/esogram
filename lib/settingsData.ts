@@ -41,6 +41,15 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     title: 'Account',
     rows: [
       {
+        key: 'language',
+        title: 'Language',
+        subtitle: 'Phone default or a language of your choice',
+        icon: 'language-outline',
+        path: '/settings/language',
+        valueKey: 'language',
+        keywords: 'english spanish french german italian phone default system',
+      },
+      {
         key: 'edit-profile',
         title: 'Edit profile',
         subtitle: 'Name, username, bio, links and photo',
@@ -288,15 +297,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         icon: 'cellular-outline',
         path: '/settings/data-usage',
         keywords: 'cache storage download data saver',
-      },
-      {
-        key: 'language',
-        title: 'Language',
-        subtitle: 'Language of the app',
-        icon: 'language-outline',
-        path: '/settings/language',
-        valueKey: 'language',
-        keywords: 'english spanish french german',
       },
       {
         key: 'theme',

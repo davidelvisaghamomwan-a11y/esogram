@@ -3,13 +3,15 @@
  *
  * Deep link: esogram://settings/language
  *
- * 20 languages. Four use bundled strings; the rest are translated on demand
- * through the Worker and cached on-device. The choice is stored by the
- * LanguageProvider and mirrored in the settings store.
+ * Precedence: manual choice > Phone default > English. The checkmark and the
+ * active language come from LanguageProvider, the single source of truth. The
+ * account settings store only mirrors the effective code for ranking.
  */
 import { useMemo, useState } from 'react';
 import { ScrollView } from 'react-native';
-import { LANGUAGES, useLanguage } from '@/lib/i18n';
+import { getLocales } from 'expo-localization';
+import { LANGUAGES, STRINGS, useLanguage } from '@/lib/i18n';
+import { phoneLanguageCode, resolveLanguage } from '@/lib/languagePreference';
 import { SETTINGS_LANGUAGES } from '@/lib/settingsData';
 import { useSettingsStore } from '@/store/settingsStore';
 import {
@@ -24,9 +26,12 @@ import {
 import { Notice, useNotice } from '@/components/profile/ui';
 import { updateRankingLocale } from '@/lib/rankingApi';
 
+const SUPPORTED_CODES = LANGUAGES.map((item) => item.code);
+
 export default function LanguageScreen() {
-  const { language, setLanguage } = useLanguage();
-  const stored = useSettingsStore((state) => state.language);
+  const { language, followsPhone, setLanguage, setPhoneDefault, t } = useLanguage();
+  // Languages whose table predates these keys show the English text until they are translated.
+  const strings = (t.languageSettings ?? STRINGS['English(US)']!.languageSettings)!;
   const updateSetting = useSettingsStore((state) => state.updateSetting);
   const { notice, show } = useNotice();
   const [query, setQuery] = useState('');
@@ -42,42 +47,60 @@ export default function LanguageScreen() {
     );
   }, [query]);
 
+  // Mirrors the effective code into the account settings and ranking locale.
+  const mirror = (code: string) => {
+    updateSetting('language', code);
+    void updateRankingLocale({ language: code });
+  };
+
   const choose = (code: string) => {
-    const item = SETTINGS_LANGUAGES.find((candidate) => candidate.code === code);
-    if (!item) return;
-    const match = LANGUAGES.find((candidate) => candidate.code === item.code);
-    if (match) setLanguage(match);
-    updateSetting('language', item.code);
-    void updateRankingLocale({ language: item.code });
-    show(`App language: ${item.label}. Translation loads in the background when available.`);
+    const match = LANGUAGES.find((candidate) => candidate.code === code);
+    if (!match) return;
+    setLanguage(match);
+    mirror(code);
+    show(strings.changed);
+  };
+
+  const choosePhoneDefault = () => {
+    setPhoneDefault();
+    const phone = phoneLanguageCode(getLocales()[0]?.languageCode);
+    mirror(resolveLanguage({ mode: 'system' }, phone, SUPPORTED_CODES).code);
+    show(strings.changed);
   };
 
   return (
-    <SettingsScreen title="Language" scroll={false}>
-      <SettingsSearchField value={query} onChangeText={setQuery} placeholder="Search languages" />
+    <SettingsScreen title={strings.title} scroll={false}>
+      <SettingsSearchField value={query} onChangeText={setQuery} placeholder={strings.search} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
-        <SectionHeader title={`${SETTINGS_LANGUAGES.length} languages`} />
-        <SettingsGroup footer="Translations load in the background when the provider is configured. English remains available if a translation cannot be loaded.">
+        <SettingsGroup>
+          <SettingsChoiceRow
+            title={strings.phoneDefault}
+            subtitle={strings.phoneDefaultSubtitle}
+            selected={followsPhone}
+            onPress={choosePhoneDefault}
+          />
+        </SettingsGroup>
+        <SectionHeader title={strings.sectionTitle} />
+        <SettingsGroup footer={strings.footer}>
           {rows.length === 0 ? (
-            <SettingsEmpty text="No language matches that search." icon="language-outline" />
+            <SettingsEmpty text={strings.noMatch} icon="language-outline" />
           ) : (
-            rows.map((item) => (
-              <SettingsChoiceRow
-                key={item.code}
-                title={item.label}
-                subtitle={
-                  item.code === stored
-                    ? `Current · ${item.english}`
-                    : item.english
-                }
-                selected={item.code === stored}
-                onPress={() => choose(item.code)}
-              />
-            ))
+            rows.map((item) => {
+              const selected = !followsPhone && item.code === language.code;
+              return (
+                <SettingsChoiceRow
+                  key={item.code}
+                  title={item.label}
+                  subtitle={selected ? `${strings.current} · ${item.english}` : item.english}
+                  selected={selected}
+                  onPress={() => choose(item.code)}
+                />
+              );
+            })
           )}
         </SettingsGroup>
         <SettingsNote
-          text={`The app language is ${language.label}. Device language changes do not override this choice.`}
+          text={followsPhone ? strings.noteFollowingPhone : strings.noteManual}
           icon="globe-outline"
         />
       </ScrollView>
