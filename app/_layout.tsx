@@ -480,25 +480,40 @@ void ensureLaunchCleanup().catch(() => {});
  */
 function useDeepLinks() {
   const pathname = usePathname();
+  const pathnameRef = useRef(pathname);
   const handled = useRef<string | null>(null);
 
+  // Keep the latest route available to the one long-lived native URL listener.
   useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
+
+  useEffect(() => {
+    // Expo Router owns browser URL synchronization. Replaying Linking URLs on
+    // web competes with its history handling and can send users back to stale
+    // routes after they click a button.
+    if (Platform.OS === "web") return;
+
+    let mounted = true;
     const open = (url: string | null) => {
+      if (!mounted) return;
       const link = parseDeepLink(url);
       if (!link) return;
       if (handled.current === link.path) return;
       handled.current = link.path;
       // Already there (Expo Router may have opened it first): do not push twice.
-      if (pathname === link.path.split("?")[0]) return;
+      if (pathnameRef.current === link.path.split("?")[0]) return;
       router.push(link.path as Href);
     };
 
-    Linking.getInitialURL()
-      .then(open)
-      .catch(() => {});
+    // Read the cold-start URL once. Do not re-read it after every route change.
+    void Linking.getInitialURL().then(open).catch(() => {});
     const subscription = Linking.addEventListener("url", ({ url }) => open(url));
-    return () => subscription.remove();
-  }, [pathname]);
+    return () => {
+      mounted = false;
+      subscription.remove();
+    };
+  }, []);
 }
 
 /**
