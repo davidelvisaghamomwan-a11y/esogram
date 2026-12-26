@@ -166,6 +166,7 @@ import { fonts2026 } from '@/src/theme/fonts2026';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
 import { TextEditor, type TextEditorPanel } from './TextEditor';
+import { StickerDurationSheet } from './StickerDurationSheet';
 import { EDITOR_TEXT_FONT_ASSETS } from './textEditorConfig';
 import { fitMediaFrame, placeMediaFrame, stableTextEditorWindow } from './textEditorLayout';
 
@@ -1297,6 +1298,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
   }, []);
   const [longPressOverlay, setLongPressOverlay] = useState<{ kind: 'text' | 'sticker'; id: string } | null>(null);
+  const [stickerDurationId, setStickerDurationId] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   // Clear the undo toast timer when the editor closes.
@@ -1470,6 +1472,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const photoMode = clips.length > 0 && clips.every((item) => item.type === 'photo');
   const mixedPost = !storySelected && createType === 'post' && clips.some((item) => item.type === 'video');
   const totalSeconds = timelineDuration(clips, speed);
+  const durationSticker = stickerDurationId ? stickers.find((item) => item.id === stickerDurationId) ?? null : null;
   const magicCuts = useMemo(() => clips.slice(1).map((_, i) => timelineStartOf(clips, i + 1, speed)), [clips, speed]);
   const magicPlan = useMemo(() => buildMagicPlan(magicLook, totalSeconds, magicCuts), [magicLook, totalSeconds, magicCuts]);
   const magicMotion = magicFrame(magicPlan, playhead, totalSeconds);
@@ -7489,6 +7492,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         />
       ) : null}
 
+      {durationSticker && !textEditing ? (
+        <StickerDurationSheet
+          item={durationSticker}
+          totalDuration={totalSeconds}
+          onUpdate={(patch) => setStickerSpan(
+            durationSticker.id,
+            patch.start ?? durationSticker.start,
+            patch.end ?? durationSticker.end,
+          )}
+          onClose={() => setStickerDurationId(null)}
+        />
+      ) : null}
+
       {soundOpen ? <View pointerEvents="none" style={{ height: storyFooterHeight, marginTop: 'auto' }} /> : null}
       {captionStatus === 'generating' && step === 'edit' && !drawing ? (
         <View pointerEvents="none" style={[styles.captionProgressPill, { top: 64 + insetTop }]}>
@@ -7639,6 +7655,27 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               <Ionicons name={longPressOverlay.kind === 'text' ? 'pencil-outline' : 'swap-horizontal'} size={20} color="#111111" />
               <Text style={styles.overlayMenuEdit}>{longPressOverlay.kind === 'text' ? 'Edit' : 'Replace'}</Text>
             </Pressable>
+            {longPressOverlay.kind === 'sticker' ? (
+              <>
+                <View style={styles.overlayMenuDivider} />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Set sticker duration"
+                  onPress={() => {
+                    const target = longPressOverlay;
+                    const sticker = stickers.find((item) => item.id === target.id);
+                    setLongPressOverlay(null);
+                    if (sticker) {
+                      seekTimeline(sticker.start);
+                      setStickerDurationId(sticker.id);
+                    }
+                  }}
+                  style={styles.overlayMenuButton}>
+                  <Ionicons name="time-outline" size={20} color="#111111" />
+                  <Text style={styles.overlayMenuEdit}>Duration</Text>
+                </Pressable>
+              </>
+            ) : null}
             <View style={styles.overlayMenuDivider} />
             <Pressable
               accessibilityRole="button"

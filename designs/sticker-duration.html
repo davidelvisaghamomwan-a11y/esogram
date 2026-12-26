@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Esogram sticker duration sheet — design mockup</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #000; }
+  body { width: 860px; height: 1864px; overflow: hidden; }
+  .phone { position: absolute; left: 0; top: 0; width: 430px; height: 932px; transform: scale(2); transform-origin: top left; overflow: hidden;
+    background: #000; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #fff; }
+  .stage { position: absolute; inset: 0; background: #0B0B0C; }
+  .header { position: absolute; left: 0; right: 0; top: 0; height: 52px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; z-index: 2; }
+  .header span { font-size: 16px; font-weight: 600; }
+  .preview { position: absolute; left: 50%; top: 62px; width: 238px; height: 340px; margin-left: -119px; overflow: hidden; background: #1A1B20; }
+  .scene { position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 76% 17%, rgba(255,220,160,0.98) 0, rgba(255,180,100,0.62) 7%, rgba(255,160,90,0) 24%),
+      linear-gradient(180deg, #142959 0%, #24508C 22%, #4F82B4 38%, #F4B780 47%, #E39A64 48%, #B06E4C 63%, #5C3D30 82%, #2D1D18 100%); }
+  .mountain { position: absolute; left: -8%; right: -8%; top: 39%; height: 15%;
+    background: linear-gradient(180deg, #314D72, #20324F); clip-path: polygon(0 74%, 12% 44%, 24% 68%, 38% 24%, 51% 62%, 65% 34%, 79% 66%, 92% 38%, 100% 60%, 100% 100%, 0 100%); opacity: 0.8; }
+  .person { position: absolute; left: 50%; top: 33%; width: 88px; height: 178px; transform: translateX(-50%); }
+  .head { position: absolute; left: 50%; top: 0; width: 42px; height: 46px; margin-left: -21px; border-radius: 47%; background: linear-gradient(135deg, #F0BD96, #C88862); }
+  .hair { position: absolute; left: 50%; top: -3px; width: 46px; height: 22px; margin-left: -23px; border-radius: 23px 23px 8px 8px; background: #2A1913; }
+  .neck { position: absolute; left: 50%; top: 40px; width: 16px; height: 15px; margin-left: -8px; background: #C68B65; }
+  .body { position: absolute; left: 50%; top: 51px; width: 86px; height: 128px; margin-left: -43px; border-radius: 33px 33px 12px 12px; background: linear-gradient(135deg, #F4EFE6, #FFFDF8 42%, #D5CCC0); }
+  .ground { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 64%, rgba(18,10,8,0.35) 100%); }
+  .sticker { position: absolute; left: 50%; top: 188px; transform: translateX(-50%) rotate(-4deg); display: flex; align-items: center; gap: 6px;
+    padding: 8px 13px 8px 10px; border-radius: 14px; background: #FFFDF6; color: #17130E; font-size: 14px; font-weight: 800; letter-spacing: -0.2px;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.34); border: 2px solid #17130E; }
+  .sticker em { font-style: normal; font-size: 17px; }
+  .selectionBox { position: absolute; left: 50%; top: 182px; width: 148px; height: 50px; margin-left: -74px; border: 1.5px dashed rgba(255,255,255,0.8); border-radius: 6px; transform: rotate(-4deg); }
+  .playheadRow { position: absolute; left: 24px; right: 24px; top: 412px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-variant-numeric: tabular-nums; color: rgba(255,255,255,0.72); }
+  .timelineBack { position: absolute; left: 24px; right: 24px; top: 432px; height: 46px; border-radius: 4px; overflow: hidden; background: #1C1D22; display: flex; }
+  .timelineBack span { flex: 1; border-right: 1px solid rgba(0,0,0,0.28); background:
+      linear-gradient(180deg, rgba(25,45,90,0.5), rgba(210,170,130,0.32)),
+      repeating-linear-gradient(90deg, #47689a 0 22px, #d9ad7f 22px 34px, #6d8fb0 34px 58px, #c69a6f 58px 72px); }
+  .stickerTrack { position: absolute; left: 24px; right: 24px; top: 486px; height: 22px; }
+  .stickerTrack .range { position: absolute; left: 25%; width: 47%; top: 0; bottom: 0; border-radius: 5px; background: #FE2C55; display: flex; align-items: center; padding-left: 8px; font-size: 10px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; }
+  .stickerTrack .line { position: absolute; left: 0; right: 0; top: 50%; height: 2px; background: rgba(255,255,255,0.14); z-index: -1; }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; border-top-left-radius: 26px; border-top-right-radius: 26px; background: rgba(16,16,17,0.97);
+    border-top: 1px solid rgba(255,255,255,0.12); padding: 8px 16px 34px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 -18px 40px rgba(0,0,0,0.5); }
+  .handle { align-self: center; width: 38px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.32); }
+  .sheetHeader { min-height: 48px; display: flex; align-items: center; gap: 10px; margin: 0 -4px; }
+  .iconButton { width: 40px; height: 40px; border-radius: 20px; background: rgba(255,255,255,0.14); display: flex; align-items: center; justify-content: center; flex: none; }
+  .iconButton svg { width: 22px; height: 22px; }
+  .heading { flex: 1; display: flex; flex-direction: column; gap: 1px; }
+  .title { font-size: 17px; font-weight: 700; line-height: 1.25; }
+  .subtitle { font-size: 12px; color: rgba(255,255,255,0.62); line-height: 1.3; }
+  .doneButton { min-height: 40px; min-width: 54px; padding: 0 10px; border-radius: 20px; background: rgba(255,255,255,0.14); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; }
+  .timelineCard { background: rgba(255,255,255,0.07); border-radius: 16px; padding: 18px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+  .timelineTrack { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.16); position: relative; }
+  .timelineRange { position: absolute; top: 0; bottom: 0; left: 25%; width: 47%; border-radius: 4px; background: #FE2C55; }
+  .timelineRange::before, .timelineRange::after { content: ''; position: absolute; top: -5px; bottom: -5px; width: 6px; border-radius: 3px; background: #fff; }
+  .timelineRange::before { left: -3px; }
+  .timelineRange::after { right: -3px; }
+  .timelineLabels { display: flex; align-items: center; justify-content: space-between; }
+  .timelineLabel { font-size: 11px; color: rgba(255,255,255,0.55); font-variant-numeric: tabular-nums; }
+  .timelineRangeLabel { font-size: 12px; font-weight: 700; }
+  .sliderGroup { display: flex; flex-direction: column; gap: 2px; }
+  .sliderHeader { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
+  .sliderLabelRow { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 4px; }
+  .dot.start { background: #FFFFFF; }
+  .dot.end { background: #FE2C55; }
+  .sliderLabel { font-size: 14px; font-weight: 600; }
+  .sliderValue { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .slider { height: 40px; display: flex; align-items: center; padding: 0 10px; }
+  .sliderTrack { position: relative; width: 100%; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.22); }
+  .sliderFill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: #FFFFFF; }
+  .sliderThumb { position: absolute; top: 50%; width: 20px; height: 20px; margin-top: -10px; margin-left: -10px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 1px 4px rgba(0,0,0,0.4); }
+  .note { font-size: 12px; line-height: 18px; color: rgba(255,255,255,0.62); }
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="stage">
+    <div class="header"><span>Cancel</span><span>Save</span></div>
+    <div class="preview">
+      <div class="scene"></div>
+      <div class="mountain"></div>
+      <div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div>
+      <div class="ground"></div>
+    </div>
+    <div class="selectionBox"></div>
+    <div class="sticker"><em>✨</em>Good vibes</div>
+    <div class="playheadRow"><span>0:03.6</span><span>Sticker selected</span><span>0:15.0</span></div>
+    <div class="timelineBack"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="stickerTrack"><div class="line"></div><div class="range">Sticker · 7.4s</div></div>
+  </div>
+
+  <div class="sheet">
+    <div class="handle"></div>
+    <div class="sheetHeader">
+      <div class="iconButton"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></div>
+      <div class="heading"><div class="title">Sticker duration</div><div class="subtitle">Choose when your sticker appears</div></div>
+      <div class="doneButton">Done</div>
+    </div>
+    <div class="timelineCard">
+      <div class="timelineTrack"><div class="timelineRange"></div></div>
+      <div class="timelineLabels"><span class="timelineLabel">0:00.0</span><span class="timelineRangeLabel">7.4s on screen</span><span class="timelineLabel">0:15.0</span></div>
+    </div>
+    <div class="sliderGroup">
+      <div class="sliderHeader"><div class="sliderLabelRow"><span class="dot start"></span><span class="sliderLabel">Start</span></div><span class="sliderValue">0:03.6</span></div>
+      <div class="slider"><div class="sliderTrack"><div class="sliderFill" style="width:24%"></div><div class="sliderThumb" style="left:24%"></div></div></div>
+    </div>
+    <div class="sliderGroup">
+      <div class="sliderHeader"><div class="sliderLabelRow"><span class="dot end"></span><span class="sliderLabel">End</span></div><span class="sliderValue">0:11.0</span></div>
+      <div class="slider"><div class="sliderTrack"><div class="sliderFill" style="width:73%"></div><div class="sliderThumb" style="left:73%"></div></div></div>
+    </div>
+    <div class="note">Sticker stays on screen from 0:03.6 to 0:11.0 (7.4s). The preview updates as you drag.</div>
+  </div>
+</div>
+</body>
+</html>
