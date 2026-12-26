@@ -10,7 +10,9 @@ test('auto music guards initial load and preserves explicit choices', () => {
   assert.match(effect, /preference\.userHasSelectedAudio \|\| preference\.userDismissedAutoAudio\) return;/);
   assert.match(effect, /rememberAutoMusic\(userId, primaryTrack\)/);
   assert.match(editor, /if \(!options\?\.automaticPreview\) autoMusicState\.current\.userHasSelectedAudio = true;/);
-  assert.match(editor, /track\('auto_music_dismissed', \{ trackId: music\.id \}\)/);
+  const removeSound = editor.slice(editor.indexOf('  const removeSound = '), editor.indexOf('  const toggleMusicMuted = '));
+  assert.match(removeSound, /if \(music && preference\.autoTrackId === music\.id\) \{\s*preference\.userDismissedAutoAudio = true;\s*preference\.autoTrackId = undefined;\s*reportAutoMusicDismissal\([^;]+, music\);\s*\}/,
+    'only removing an automatic recommendation records its dismissal for future ranking');
 });
 
 test('pill look: dark rounded pill, white note, white bold one-line title, divider, X, all centred', () => {
