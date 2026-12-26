@@ -1336,6 +1336,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     });
   }, [mediaKey]);
   const mediaReady = Boolean(clip && mediaState.key === mediaKey && mediaState.status === 'ready' && (editorFontsReady || texts.length === 0));
+  const playbackKey = `${mediaKey}|${multiTrackOpen ? 'timeline' : 'canvas'}|${postPreview ? 'post' : 'edit'}`;
+  const [videoStatus, setVideoStatus] = useState<{ key: string; playing: boolean } | null>(null);
+  const videoWaiting = clip?.type === 'video' && (videoStatus?.key !== playbackKey || !videoStatus.playing);
   const filter = clip ? slideFilters[clip.id]?.name ?? 'Normal' : 'Normal';
   const filterIntensity = clip ? slideFilters[clip.id]?.intensity ?? 100 : 100;
   const selectedClipAdjustments = normalizeVideoAdjustments(clip?.adjustments ?? adjustments);
@@ -1881,8 +1884,14 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   // Timeline time = start of this clip on the timeline + how far into its trimmed part we are.
   const onPlaybackStatus = useCallback(
     (status: AVPlaybackStatus) => {
-      if (!status.isLoaded || timelineSeekInFlight.current || pendingTimelineSeek.current) return;
+      if (!status.isLoaded) return;
       const state = useEditorStore.getState();
+      if (appActiveRef.current && state.currentClip === currentClip && state.clips[currentClip]?.id === clip?.id) {
+        const actuallyPlaying = status.isPlaying && !status.isBuffering;
+        setVideoStatus((previous) => previous?.key === playbackKey && previous.playing === actuallyPlaying
+          ? previous : { key: playbackKey, playing: actuallyPlaying });
+      }
+      if (timelineSeekInFlight.current || pendingTimelineSeek.current) return;
       if (storySelected && status.durationMillis && state.clips[currentClip]?.sourceDuration <= 1 && status.durationMillis > 1000) {
         const duration = status.durationMillis / 1000;
         useEditorStore.setState({ clips: state.clips.map((item, index) => index === currentClip ? { ...item, sourceDuration: duration, end: duration } : item), trimEnd: duration });
@@ -1956,7 +1965,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       // Loading, buffering and loop seeks can report isPlaying=false without a pause request.
       setPlayhead(timelineAtSource(clips, state.currentClip, Math.max(trimStart, position), speed));
     },
-    [clip, clips, currentClip, mixedPost, setPlayhead, speed, storySelected, trimEnd, trimStart]
+    [clip, clips, currentClip, mixedPost, playbackKey, setPlayhead, speed, storySelected, trimEnd, trimStart]
   );
 
   useEffect(() => {
@@ -4007,7 +4016,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   lifecycleRef.current = (nextActive) => {
     if (appActiveRef.current === nextActive) return;
     appActiveRef.current = nextActive;
-    if (!nextActive) { timelineSeekVersion.current += 1; pendingTimelineSeek.current = null; }
+    if (!nextActive) { timelineSeekVersion.current += 1; pendingTimelineSeek.current = null; setVideoStatus(null); }
     setAppActive(nextActive);
     if (nextActive) {
       previewRequests.current = new AbortController();
@@ -5018,7 +5027,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   }, [appActive, clips, texts, stickers, slideFilters, effectId, effectStrength, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms, autoCutPlan, rotationDeg, duckingEnabled, coverTimeMs, soundCues, adjustments, magicLook, voiceUri, voiceDurationSec, voiceSourceStart, voiceStart, voiceVolume, keepOriginalSound]);
 
   useTimelineAudioPreview({
-    enabled: (multiTrackOpen || postPreview) && appActive && playing && mediaReady,
+    enabled: (multiTrackOpen || postPreview) && appActive && playing && mediaReady && !videoWaiting,
     cycle: playbackCycle, playhead, durationMs: Math.round(totalSeconds * 1000), cues: timelinePreviewCues,
     voiceUri, voiceStartMs: Math.round(voiceStart * 1000), voiceSourceStartMs: Math.round(voiceSourceStart * 1000), voiceDurationMs: Math.round(voiceDurationSec * 1000), voiceVolume,
   });

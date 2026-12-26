@@ -105,3 +105,63 @@ test('sound effects continue from the timeline and release on pause', async () =
   f.render({ playhead: 6 });
   assert.deepEqual(f.players[0].statuses, []);
 });
+
+function editorPlaybackFixture() {
+  const editor = fs.readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
+  const start = editor.indexOf('(status: AVPlaybackStatus) => {', editor.indexOf('const onPlaybackStatus = useCallback'));
+  const end = editor.indexOf('\n    [clip, clips,', start);
+  assert.ok(start >= 0 && end > start, 'find the actual video status callback');
+  const callback = editor.slice(start, end).trim().replace(/,\s*$/, '');
+  const compiled = ts.transpileModule(`const onStatus = ${callback};`, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const clip = { id: 'one', type: 'video', sourceDuration: 10 };
+  const state = { currentClip: 0, clips: [clip], autoCutPlan: null };
+  const appActiveRef = { current: true };
+  let videoStatus = null, playhead = 0;
+  const status = new Function('useEditorStore', 'currentClip', 'clip', 'clips', 'playbackKey', 'setVideoStatus',
+    'appActiveRef', 'timelineSeekInFlight', 'pendingTimelineSeek', 'storySelected', 'trimStart', 'trimEnd', 'playingRef',
+    'mixedPost', 'speed', 'timelineAtSource', 'setPlayhead', `${compiled}\nreturn onStatus;`)(
+    { getState: () => state }, 0, clip, state.clips, 'one|video|timeline|edit',
+    (change) => { videoStatus = change(videoStatus); }, appActiveRef, { current: false }, { current: null }, false, 0, 10,
+    { current: true }, false, 1, (_clips, _index, position) => position, (position) => { playhead = position; },
+  );
+  const bufferedExpression = editor.match(/const videoWaiting = ([^;]+);/);
+  const enabledExpression = editor.match(/enabled: ([^\n]+),\n\s*cycle: playbackCycle/);
+  assert.ok(bufferedExpression && enabledExpression, 'find actual buffering and audio enable conditions');
+  const isWaiting = new Function('clip', 'videoStatus', 'playbackKey', `return ${bufferedExpression[1]};`);
+  const isEnabled = new Function('multiTrackOpen', 'postPreview', 'appActive', 'playing', 'mediaReady', 'videoWaiting',
+    `return ${enabledExpression[1]};`);
+  assert.match(editor, /if \(!nextActive\) \{[^\n]*setVideoStatus\(null\)/, 'backgrounding clears the last video status');
+  return { status, state, appActiveRef, getPlayhead: () => playhead,
+    enabled: (item = clip, key = 'one|video|timeline|edit', playing = true) => isEnabled(true, false, true, playing, true, isWaiting(item, videoStatus, key)) };
+}
+
+test('video buffering pauses voice and effects, then resumes them at the current frame', async () => {
+  const editor = editorPlaybackFixture(), f = fixture();
+  const update = (isBuffering, positionMillis, isPlaying = !isBuffering) => editor.status({ isLoaded: true, isBuffering, isPlaying, positionMillis, durationMillis: 10000, didJustFinish: false });
+  assert.equal(editor.enabled(), false, 'a newly mounted video must start before audio plays');
+  update(false, 5500);
+  f.render({ enabled: editor.enabled(), playhead: editor.getPlayhead(), cues: [{ id: 'cue' }] }); f.advance(0); await flush();
+  assert.deepEqual(f.players[0].statuses, [{ positionMillis: 1700, shouldPlay: true }]);
+  update(true, 5600);
+  f.render({ enabled: editor.enabled(), playhead: editor.getPlayhead() }); await flush();
+  assert.equal(f.players[0].unloads, 1);
+  assert.equal(f.players[1].unloads, 1);
+  assert.equal(editor.enabled({ id: 'photo', type: 'photo' }, 'photo|image'), true);
+  assert.equal(editor.enabled({ id: 'other', type: 'video' }, 'other|video'), false);
+  update(false, 5600, false);
+  assert.equal(editor.enabled(), false, 'web reports a stalled player through isPlaying');
+  update(false, 5600);
+  assert.equal(editor.enabled(undefined, undefined, false), false, 'finishing buffering cannot override a user pause');
+  f.render({ enabled: editor.enabled(), playhead: editor.getPlayhead() }); f.advance(0); await flush();
+  assert.deepEqual(f.players[2].statuses, [{ positionMillis: 1800, shouldPlay: true }]);
+  assert.deepEqual(f.players[3].statuses, [{ positionMillis: 5600, shouldPlay: true }]);
+  editor.state.currentClip = 1;
+  update(true, 5700);
+  assert.equal(editor.enabled(), true, 'a late event from the previous clip cannot pause the active timeline');
+  editor.state.currentClip = 0;
+  editor.appActiveRef.current = false;
+  update(true, 5700);
+  assert.equal(editor.enabled(), true, 'a late background event cannot restore a stale video status');
+});
