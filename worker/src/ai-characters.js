@@ -378,22 +378,33 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
     addChanges(result, 'follows');
   } catch { /* Social activity is best effort. */ }
 
-  // Characters like each other's posts, including imported posts and text posts.
+  // Keep AI-to-AI engagement bounded. The previous whole-table cross join
+  // re-scanned every AI post against every active character on every cron tick.
+  // New posts already receive their initial likes in addAutomaticLikes().
+  // This small recent window adds a little ongoing activity without quadratic reads.
   try {
-    const result = await env.DB.prepare(`INSERT OR IGNORE INTO likes (post_id, user_id, created_at)
-      SELECT p.id, c.id, ? FROM ai_character_posts p
+    const recentPosts = await socialAll(env, `SELECT p.id, p.character_id
+      FROM ai_character_posts p
       JOIN ai_characters author ON author.id=p.character_id AND author.active=1
-      JOIN ai_characters c ON c.active=1 AND c.id != author.id`).bind(timestamp).run();
-    addChanges(result, 'likes');
-  } catch { /* Social activity is best effort. */ }
-
-  // Characters view each other's posts.
-  try {
-    const result = await env.DB.prepare(`INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at)
-      SELECT p.id, c.id, ? FROM ai_character_posts p
-      JOIN ai_characters author ON author.id=p.character_id AND author.active=1
-      JOIN ai_characters c ON c.active=1 AND c.id != author.id`).bind(timestamp).run();
-    addChanges(result, 'views');
+      ORDER BY p.created_at DESC, p.id DESC LIMIT 10`);
+    const interactions = [];
+    for (const post of recentPosts) {
+      const candidates = rotateCharacters(
+        characters.filter((character) => character.id !== post.character_id),
+        textSeed(post.id),
+      ).slice(0, 3);
+      for (const character of candidates) interactions.push([post.id, character.id, timestamp]);
+    }
+    if (interactions.length) {
+      const values = interactions.map(() => '(?,?,?)').join(',');
+      const params = interactions.flat();
+      const [likesResult, viewsResult] = await env.DB.batch([
+        env.DB.prepare(`INSERT OR IGNORE INTO likes (post_id, user_id, created_at) VALUES ${values}`).bind(...params),
+        env.DB.prepare(`INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at) VALUES ${values}`).bind(...params),
+      ]);
+      addChanges(likesResult, 'likes');
+      addChanges(viewsResult, 'views');
+    }
   } catch { /* Social activity is best effort. */ }
 
   // Keep existing views, likes and follows independent of comment generation.
