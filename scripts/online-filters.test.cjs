@@ -164,3 +164,16 @@ test('curated open-source manifest has verified sources, categories and checksum
   assert.equal(OPEN_LUT_SOURCES.filter((entry) => entry.source === 'gtg').length, 3);
   assert.equal(OPEN_LUT_SOURCES.filter((entry) => entry.source === 'daedal').length, 16);
 });
+
+test('online filters sit in the existing editor and camera filter sheets', () => {
+  const editor = fs.readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
+  const cameraPicker = fs.readFileSync('src/screens/CameraFilterPicker.tsx', 'utf8');
+  const camera = fs.readFileSync('src/screens/CameraScreen.tsx', 'utf8');
+  assert.match(editor, /<OnlineFiltersPanel/);
+  assert.match(editor, /initialOnlineFilter/);
+  assert.match(cameraPicker, /<OnlineFiltersPanel/);
+  assert.match(cameraPicker, /Online Filters/);
+  assert.match(camera, /<CameraFilterPicker/);
+  assert.match(camera, /initialOnlineFilter/);
+  assert.match(camera, /chooseOnlineFilter/);
+});

@@ -1376,8 +1376,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         }
         setPhotoRatios(Object.fromEntries(initialClips.flatMap((item, index) =>
           picked[index].initialPhotoRatio ? [[item.id, picked[index].initialPhotoRatio]] : [])));
-        setSlideFilters(Object.fromEntries(initialClips.flatMap((item, index) =>
-          picked[index].initialFilter ? [[item.id, { name: picked[index].initialFilter, intensity: 100 }]] : [])));
+        setSlideFilters(Object.fromEntries(initialClips.flatMap((item, index) => {
+          const asset = picked[index];
+          const online = asset?.initialOnlineFilter;
+          if (online) return [[item.id, { name: 'Normal' as FilterName, intensity: 100, online }]];
+          return asset?.initialFilter ? [[item.id, { name: asset.initialFilter, intensity: 100 }]] : [];
+        })));
         setSlideRetouch(Object.fromEntries(initialClips.flatMap((item, index) =>
           item.type === 'photo' && picked[index].initialRetouch ? [[item.id, { ...GLAM_GLOW_RETOUCH }]] : [])));
         if (initialClips.some((item, index) => item.type === 'video' && picked[index]?.initialRetouch)) {

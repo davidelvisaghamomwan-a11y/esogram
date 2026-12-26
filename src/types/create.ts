@@ -14,6 +14,15 @@ export type CreateMode = 'reel' | 'post' | 'story' | 'live' | 'edits-pro';
 /** Part of a video picked in the "Trim on Import" popup. Seconds in the source file. */
 export type ImportTrim = { start: number; end: number };
 
+/** A downloaded online LUT chosen in the camera before capture. */
+export type InitialOnlineFilter = {
+  id: string;
+  name: string;
+  lutText: string;
+  licence: string;
+  attribution: string;
+};
+
 /** One asset picked in the gallery or captured in the camera. */
 export type MediaAsset = {
   id: string;
@@ -35,6 +44,8 @@ export type MediaAsset = {
   /** Edits applied in the picker before entering the editor. */
   initialPhotoRatio?: 'original' | '1:1' | '4:5' | '9:16';
   initialFilter?: FilterName;
+  /** Online LUT chosen in the camera before capture. */
+  initialOnlineFilter?: InitialOnlineFilter;
   /** Camera effect chosen before recording. */
   initialEffectId?: string;
   /** Strength of the camera effect, 0–100. Missing means full strength. */
