@@ -75,8 +75,8 @@ class AudioMixerModule : Module() {
       OnViewDidUpdateProps { view -> view.updatePreview() }
       OnViewDestroys { view -> view.releasePreview() }
     }
-    // Keep gated until the live preview and device export have been verified.
-    Function("supportsFourEffect") { false }
+    // Debug builds allow device verification; release builds stay gated.
+    Function("supportsFourEffect") { BuildConfig.DEBUG }
     // Debug builds allow device verification; release builds stay gated.
     Function("supportsMotionBlur") { BuildConfig.DEBUG }
     AsyncFunction("setMotionBlurPreview") Coroutine { videoPlayer: VideoPlayer, strength: Double ->

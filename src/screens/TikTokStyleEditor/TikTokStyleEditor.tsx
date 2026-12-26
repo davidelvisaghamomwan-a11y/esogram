@@ -60,7 +60,7 @@ import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsMotionBlur, supportsSpeedCurve, supportsVideoAdjustments, supportsVideoBackground, supportsVideoLayers, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
+import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsFourEffect, supportsMotionBlur, supportsSpeedCurve, supportsVideoAdjustments, supportsVideoBackground, supportsVideoLayers, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, restorePhotoBeatDraft, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
@@ -5948,7 +5948,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
             { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
           ] }} /> : null}
-        {appActive && panel !== 'effects' && clipEffects(clip, fallbackEffect).some((effect) => effect.id === 'four') ? <FourVideoPreview uri={clip.uri}
+        {appActive && panel !== 'effects' && (Platform.OS === 'web' || supportsFourEffect()) && clipEffects(clip, fallbackEffect).some((effect) => effect.id === 'four') ? <FourVideoPreview uri={clip.uri}
           position={sourceAtTimeline(clips, playhead, speed).source} playing={playing} rate={activeClipSpeed}
           strength={visibleEffect?.id === 'four' ? visibleEffectStrength : 0} onError={onFourPreviewError} style={{ transform: [
             { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
@@ -6092,7 +6092,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 { translateX: videoTransform.x * previewFrameWidth }, { translateY: videoTransform.y * previewFrameHeight },
                 { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
               ] }} /> : null}
-            {appActive && panel !== 'effects' && clipEffects(clip, fallbackEffect).some((effect) => effect.id === 'four') ? <FourVideoPreview uri={clip.uri}
+            {appActive && panel !== 'effects' && (Platform.OS === 'web' || supportsFourEffect()) && clipEffects(clip, fallbackEffect).some((effect) => effect.id === 'four') ? <FourVideoPreview uri={clip.uri}
               position={sourceAtTimeline(clips, playhead, speed).source} playing={playing && (step === 'edit' || postPreview)}
               rate={activeClipSpeed} fit={originalPortrait ? 'contain' : 'cover'}
               strength={visibleEffect?.id === 'four' ? visibleEffectStrength : 0} onError={onFourPreviewError} style={{ transform: [
