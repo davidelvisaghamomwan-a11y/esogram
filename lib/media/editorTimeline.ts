@@ -126,6 +126,15 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       !/^(file|content):\/\//.test(clip.backgroundImageUri))) {
       throw new Error('Choose a local photo as the video background.');
     }
+    const backgroundTransform = clip.backgroundTransform;
+    if (backgroundTransform !== undefined && (!clip.backgroundImageUri ||
+      typeof backgroundTransform.scale !== 'number' || !Number.isFinite(backgroundTransform.scale) || backgroundTransform.scale < 0.5 || backgroundTransform.scale > 1.5 ||
+      typeof backgroundTransform.x !== 'number' || !Number.isFinite(backgroundTransform.x) || Math.abs(backgroundTransform.x) > 0.5 ||
+      typeof backgroundTransform.y !== 'number' || !Number.isFinite(backgroundTransform.y) || Math.abs(backgroundTransform.y) > 0.5)) {
+      throw new Error('Invalid green-screen position.');
+    }
+    const hasBackgroundTransform = backgroundTransform !== undefined &&
+      (backgroundTransform.scale !== 1 || backgroundTransform.x !== 0 || backgroundTransform.y !== 0);
     if (hasVoiceFilter && (hasVoicePitch || !['robot', 'megaphone', 'echo', 'vibrato'].includes(voiceFilter as string))) {
       throw new Error('Invalid voice effect filter.');
     }
@@ -155,6 +164,9 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       ...(hasVoiceFilter ? { voiceFilter } : {}),
       ...(clip.motionBlur !== undefined ? { motionBlur: clip.motionBlur } : {}),
       ...(clip.backgroundImageUri !== undefined ? { backgroundImageUri: clip.backgroundImageUri } : {}),
+      ...(hasBackgroundTransform ? {
+        backgroundScale: backgroundTransform.scale, backgroundX: backgroundTransform.x, backgroundY: backgroundTransform.y,
+      } : {}),
       ...(noiseReduction > 0 ? { noiseReduction } : {}),
       ...(colorMatrix ? { colorMatrix } : {}),
       ...(detail.sharpen || detail.vignette || detail.grain ? { detail } : {}),

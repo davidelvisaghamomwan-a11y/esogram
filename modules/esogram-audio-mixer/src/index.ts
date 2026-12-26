@@ -50,6 +50,10 @@ export type VideoExportSegment = {
   motionBlur?: number;
   /** Local photo used behind the person; supported only by updated Android builds. */
   backgroundImageUri?: string;
+  /** Person position and size over that photo; native capability gated. */
+  backgroundScale?: number;
+  backgroundX?: number;
+  backgroundY?: number;
   /** Original-audio noise reduction strength from zero to one. */
   noiseReduction?: number;
   /** Column-major RGBA matrix for this segment. */
@@ -147,7 +151,9 @@ type NativeAudioMixer = {
   setMotionBlurPreview?(player: VideoPlayer, strength: number): Promise<void>;
   supportsVideoBackground?(): boolean;
   supportsNoiseReduction?(): boolean;
+  supportsVideoBackgroundTransform?(): boolean;
   setVideoBackgroundPreview?(player: VideoPlayer, backgroundUri: string | null): Promise<void>;
+  setVideoBackgroundPreviewTransform?(player: VideoPlayer, backgroundUri: string, scale: number, x: number, y: number): Promise<void>;
   createPersonMask?(imageUri: string): Promise<PersonMaskResult>;
   compositePersonPhoto?(foreground: string, background: string, mask: string): Promise<PersonMaskResult>;
   compositePersonPhotoWithTransform?(foreground: string, background: string, mask: string, scale: number, x: number, y: number): Promise<PersonMaskResult>;
@@ -157,6 +163,16 @@ type NativeAudioMixer = {
 /** An alpha PNG in app cache. The caller owns and must delete the file. */
 export type PersonMaskResult = { uri: string; width: number; height: number };
 export type PersonTransform = { scale: number; x: number; y: number };
+
+function isValidPersonTransform(transform: PersonTransform): boolean {
+  return Number.isFinite(transform.scale) && transform.scale >= 0.5 && transform.scale <= 1.5 &&
+    Number.isFinite(transform.x) && Math.abs(transform.x) <= 0.5 &&
+    Number.isFinite(transform.y) && Math.abs(transform.y) <= 0.5;
+}
+
+function isDefaultPersonTransform(transform: PersonTransform): boolean {
+  return transform.scale === 1 && transform.x === 0 && transform.y === 0;
+}
 
 /** Decode bounded RMS windows for song timing analysis. */
 export async function readAudioEnvelope(source: string, startMs: number, durationMs: number): Promise<{ intervalMs: number; levels: number[] }> {
@@ -176,13 +192,31 @@ export function supportsVideoBackground(): boolean {
   return NativeMixer?.supportsVideoBackground?.() === true;
 }
 
+/** True when the Android build can size and move the person over a green-screen background. */
+export function supportsVideoBackgroundTransform(): boolean {
+  return supportsVideoBackground() && NativeMixer?.supportsVideoBackgroundTransform?.() === true &&
+    typeof NativeMixer?.setVideoBackgroundPreviewTransform === 'function';
+}
+
 /** Apply or clear the green-screen background on a preview player. */
-export async function setVideoBackgroundPreview(player: VideoPlayer, backgroundUri: string | null): Promise<void> {
+export async function setVideoBackgroundPreview(player: VideoPlayer, backgroundUri: string | null, transform: PersonTransform = { scale: 1, x: 0, y: 0 }): Promise<void> {
   if (!supportsVideoBackground() || !NativeMixer?.setVideoBackgroundPreview) {
     throw new Error('Video background preview is not available in this build.');
   }
   if (backgroundUri !== null && !/^(file|content):\/\//.test(backgroundUri)) {
     throw new Error('Choose a local photo as the video background.');
+  }
+  if (backgroundUri === null) {
+    await NativeMixer.setVideoBackgroundPreview(player, null);
+    return;
+  }
+  if (!isValidPersonTransform(transform)) throw new Error('Invalid green-screen position.');
+  if (!isDefaultPersonTransform(transform)) {
+    if (!supportsVideoBackgroundTransform() || !NativeMixer?.setVideoBackgroundPreviewTransform) {
+      throw new Error('Green-screen position is not available in this build.');
+    }
+    await NativeMixer.setVideoBackgroundPreviewTransform(player, backgroundUri, transform.scale, transform.x, transform.y);
+    return;
   }
   await NativeMixer.setVideoBackgroundPreview(player, backgroundUri);
 }
@@ -389,13 +423,24 @@ function validateSpeedCurves(segments: VideoExportSegment[]): void {
 }
 
 function validateVideoBackground(segments: VideoExportSegment[]): void {
-  if (!segments.some((segment) => segment.backgroundImageUri !== undefined)) return;
+  const withTransform = segments.filter((segment) =>
+    segment.backgroundScale !== undefined || segment.backgroundX !== undefined || segment.backgroundY !== undefined);
+  if (!segments.some((segment) => segment.backgroundImageUri !== undefined) && !withTransform.length) return;
   if (!supportsVideoBackground()) {
     throw new Error('Video backgrounds are not available in this build yet.');
   }
   if (segments.some((segment) => segment.backgroundImageUri !== undefined &&
       (segment.still || !/^(file|content):\/\//.test(segment.backgroundImageUri)))) {
     throw new Error('Choose a local photo as the video background.');
+  }
+  if (!withTransform.length) return;
+  if (!supportsVideoBackgroundTransform()) {
+    throw new Error('Green-screen position is not available in this build.');
+  }
+  if (withTransform.some((segment) => segment.still || segment.backgroundImageUri === undefined ||
+      typeof segment.backgroundScale !== 'number' || typeof segment.backgroundX !== 'number' || typeof segment.backgroundY !== 'number' ||
+      !isValidPersonTransform({ scale: segment.backgroundScale, x: segment.backgroundX, y: segment.backgroundY }))) {
+    throw new Error('Invalid green-screen position.');
   }
 }
 

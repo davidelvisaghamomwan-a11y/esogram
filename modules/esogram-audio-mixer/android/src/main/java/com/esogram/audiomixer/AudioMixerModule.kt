@@ -97,6 +97,7 @@ class AudioMixerModule : Module() {
       }
     }
     Function("supportsVideoBackground") { true }
+    Function("supportsVideoBackgroundTransform") { BuildConfig.DEBUG }
     Function("supportsNoiseReduction") { true }
     AsyncFunction("setVideoBackgroundPreview") Coroutine { videoPlayer: VideoPlayer, backgroundUri: String? ->
       backgroundUri?.let {
@@ -107,6 +108,17 @@ class AudioMixerModule : Module() {
         val effects = if (backgroundUri == null) emptyList()
         else listOf(PersonBackgroundVideoEffect(context.applicationContext, backgroundUri))
         videoPlayer.player.setVideoEffects(effects)
+      }
+    }
+    AsyncFunction("setVideoBackgroundPreviewTransform") Coroutine { videoPlayer: VideoPlayer, backgroundUri: String, scale: Double, x: Double, y: Double ->
+      val uri = Uri.parse(backgroundUri)
+      require(uri.scheme == "file" || uri.scheme == "content") { "Choose a local photo as the video background." }
+      require(scale.isFinite() && scale in 0.5..1.5 && x.isFinite() && x in -0.5..0.5 && y.isFinite() && y in -0.5..0.5) {
+        "Invalid green-screen position."
+      }
+      val transform = PersonTransform(scale.toFloat(), x.toFloat(), y.toFloat())
+      withContext(Dispatchers.Main) {
+        videoPlayer.player.setVideoEffects(listOf(PersonBackgroundVideoEffect(context.applicationContext, backgroundUri, transform)))
       }
     }
 

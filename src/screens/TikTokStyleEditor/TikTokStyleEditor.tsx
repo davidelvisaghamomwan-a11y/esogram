@@ -60,7 +60,7 @@ import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsFourEffect, supportsMotionBlur, supportsSpeedCurve, supportsVideoAdjustments, supportsVideoBackground, supportsVideoLayers, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
+import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsFourEffect, supportsMotionBlur, supportsSpeedCurve, supportsVideoAdjustments, supportsVideoBackground, supportsVideoBackgroundTransform, supportsVideoLayers, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, restorePhotoBeatDraft, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
@@ -5943,6 +5943,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           onPlaybackStatusUpdate={onPlaybackStatus} /> : null}
         {appActive && clip.backgroundImageUri && supportsVideoBackground() ? <VideoBackgroundPreview
           key={`${clip.id}-${clip.backgroundImageUri}`} uri={clip.uri} backgroundUri={clip.backgroundImageUri}
+          transform={clip.backgroundTransform ?? { scale: 1, x: 0, y: 0 }}
           position={sourceAtTimeline(clips, playhead, speed).source} playing={playing} rate={activeClipSpeed}
           onError={onGreenScreenPreviewError} style={{ transform: [
             { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
@@ -6086,6 +6087,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             </GestureDetector>
             {appActive && clip.backgroundImageUri && supportsVideoBackground() ? <VideoBackgroundPreview
               key={`${clip.id}-${clip.backgroundImageUri}`} uri={clip.uri} backgroundUri={clip.backgroundImageUri}
+              transform={clip.backgroundTransform ?? { scale: 1, x: 0, y: 0 }}
               position={sourceAtTimeline(clips, playhead, speed).source} playing={playing && (step === 'edit' || postPreview)}
               rate={activeClipSpeed} fit={originalPortrait ? 'contain' : 'cover'} onError={onGreenScreenPreviewError}
               style={{ transform: [
@@ -7450,6 +7452,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
       {greenScreenOpen && clip.type === 'video' && supportsVideoBackground() ? <GreenScreenSheet
         backgroundUri={clip.backgroundImageUri} busy={busy}
+        transform={clip.backgroundTransform} canTransform={supportsVideoBackgroundTransform()}
+        onTransform={(next) => { useEditorStore.getState().setClipBackgroundTransform(clip.id, next); }}
         onChoose={() => void chooseGreenScreenBackground()} onRemove={removeGreenScreenBackground}
         onClose={() => setGreenScreenOpen(false)} /> : null}
 

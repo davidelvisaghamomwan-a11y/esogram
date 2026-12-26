@@ -504,6 +504,59 @@ test('video backgrounds are gated on both export paths and only accept local pho
   assert.deepEqual(calls, [['timeline', options], ['video', 'file:///clip.mp4', options]]);
 });
 
+test('green-screen person position is exported, previewed and gated on native support', async () => {
+  const editor = load();
+  const clips = [{ ...clip('first', 1, 4), id: 'first', backgroundImageUri: 'content://photo/1',
+    backgroundTransform: { scale: 0.8, x: 0.1, y: -0.2 } }];
+  const plan = editor.makeTimelineExportPlan({ ...project, clips }, []).options;
+  assert.equal(plan.segments[0].backgroundScale, 0.8);
+  assert.equal(plan.segments[0].backgroundX, 0.1);
+  assert.equal(plan.segments[0].backgroundY, -0.2);
+  assert.throws(() => editor.makeTimelineExportPlan({ ...project,
+    clips: [{ ...clips[0], backgroundTransform: { scale: 2, x: 0, y: 0 } }] }, []), /Invalid green-screen position/);
+  assert.throws(() => editor.makeTimelineExportPlan({ ...project,
+    clips: [{ ...clips[0], backgroundImageUri: undefined }] }, []), /Invalid green-screen position/);
+
+  const calls = [];
+  const bridge = (transformSupported) => loadExports('modules/esogram-audio-mixer/src/index.ts', (id) => {
+    if (id === 'react-native') return { Platform: { OS: 'android' } };
+    if (id === 'expo-modules-core') return { requireOptionalNativeModule: () => ({
+      supportsVideoBackground: () => true,
+      supportsVideoBackgroundTransform: () => transformSupported,
+      setVideoBackgroundPreview: async (...args) => { calls.push(['preview', ...args]); },
+      ...(transformSupported ? {
+        setVideoBackgroundPreviewTransform: async (...args) => { calls.push(['transform', ...args]); },
+      } : {}),
+      exportTimeline: async (options) => { calls.push(['timeline', options]); },
+    }) };
+    throw Error(id);
+  });
+  const segment = { sourceUri: 'file:///clip.mp4', startMs: 0, endMs: 2000,
+    backgroundImageUri: 'content://photo/1', backgroundScale: 0.8, backgroundX: 0.1, backgroundY: -0.2 };
+  const options = { segments: [segment], overlays: [], speed: 1 };
+  const player = { id: 'player' };
+  const old = bridge(false), current = bridge(true);
+  assert.equal(old.supportsVideoBackgroundTransform(), false);
+  assert.equal(current.supportsVideoBackgroundTransform(), true);
+  await assert.rejects(old.default.exportTimeline(options), /position is not available/);
+  await assert.rejects(current.default.exportTimeline({ ...options, segments: [{ ...segment, backgroundY: undefined }] }),
+    /Invalid green-screen position/);
+  await assert.rejects(current.default.exportTimeline({ ...options,
+    segments: [{ ...segment, backgroundImageUri: undefined }] }), /Invalid green-screen position/);
+  await current.default.exportTimeline(options);
+  await old.setVideoBackgroundPreview(player, 'content://photo/1');
+  await assert.rejects(old.setVideoBackgroundPreview(player, 'content://photo/1', { scale: 0.8, x: 0.1, y: -0.2 }),
+    /position is not available/);
+  await assert.rejects(current.setVideoBackgroundPreview(player, 'content://photo/1', { scale: 2, x: 0, y: 0 }),
+    /Invalid green-screen position/);
+  await current.setVideoBackgroundPreview(player, 'content://photo/1', { scale: 0.8, x: 0.1, y: -0.2 });
+  assert.deepEqual(calls, [
+    ['timeline', options],
+    ['preview', player, 'content://photo/1'],
+    ['transform', player, 'content://photo/1', 0.8, 0.1, -0.2],
+  ]);
+});
+
 test('person masking requires a supported native build and a local image', async () => {
   const calls = [];
   const loadBridge = (platform, native) => loadExports('modules/esogram-audio-mixer/src/index.ts', (id) => {

@@ -38,6 +38,7 @@ internal fun uprightArgbFromRgba(bytes: ByteBuffer, width: Int, height: Int): In
 internal class PersonBackgroundVideoEffect(
   private val context: Context,
   private val backgroundUri: String,
+  private val transform: PersonTransform = PersonTransform(),
 ) : GlEffect {
   override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram {
     if (useHdr) throw VideoFrameProcessingException("Video backgrounds do not support HDR yet.")
@@ -47,7 +48,7 @@ internal class PersonBackgroundVideoEffect(
       throw VideoFrameProcessingException("Could not read the background photo.", error)
     }
     return try {
-      PersonBackgroundProgram(background)
+      PersonBackgroundProgram(background, transform)
     } catch (error: Exception) {
       background.recycle()
       throw VideoFrameProcessingException("Could not prepare the video background.", error)
@@ -56,7 +57,7 @@ internal class PersonBackgroundVideoEffect(
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private class PersonBackgroundProgram(private val background: Bitmap) : BaseGlShaderProgram(false, 1) {
+private class PersonBackgroundProgram(private val background: Bitmap, private val transform: PersonTransform) : BaseGlShaderProgram(false, 1) {
   private val program: GlProgram
   private val processor: VideoPersonFrameProcessor
   private var width = 0
@@ -100,7 +101,7 @@ private class PersonBackgroundProgram(private val background: Bitmap) : BaseGlSh
       GlUtil.checkGlError()
       val input = Bitmap.createBitmap(uprightArgbFromRgba(rgba, width, height), width, height, Bitmap.Config.ARGB_8888)
       foreground = input
-      val output = processor.process(input)
+      val output = processor.process(input, transform)
       composited = output
       GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, destination[0])
       texture = GlUtil.createTexture(output)

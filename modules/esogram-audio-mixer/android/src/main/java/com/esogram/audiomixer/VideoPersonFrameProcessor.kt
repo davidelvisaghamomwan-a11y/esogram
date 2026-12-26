@@ -33,7 +33,7 @@ internal class VideoPersonFrameProcessor(
 ) : Closeable {
   private var closed = false
 
-  @Synchronized fun process(frame: Bitmap): Bitmap {
+  @Synchronized fun process(frame: Bitmap, transform: PersonTransform = PersonTransform()): Bitmap {
     check(!closed) { "The video background processor is closed." }
     require(!frame.isRecycled && !background.isRecycled)
     val matte = maskFor(frame).toBitmap()
@@ -41,7 +41,7 @@ internal class VideoPersonFrameProcessor(
     try {
       val result = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)
       output = result
-      drawPersonComposite(frame, background, matte, result)
+      drawPersonComposite(frame, background, matte, result, transform)
       return result
     } catch (error: Throwable) {
       output?.recycle()

@@ -1,7 +1,7 @@
 /** Shared types for the Create flow: gallery -> camera -> editor -> export. */
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { SpeedCurvePoint } from '@/lib/media/speedCurve';
-import type { VideoVoiceFilter } from '@esogram/audio-mixer';
+import type { PersonTransform, VideoVoiceFilter } from '@esogram/audio-mixer';
 
 export type MediaKind = 'photo' | 'video';
 
@@ -106,6 +106,8 @@ export type EditorClip = {
   enhance?: boolean;
   /** Local photo used behind the person in this video clip. */
   backgroundImageUri?: string;
+  /** Person position and size over the green-screen background. */
+  backgroundTransform?: PersonTransform;
 };
 
 export type TextFont = import('@/src/screens/TikTokStyleEditor/textEditorConfig').EditorTextFont | 'Modern' | 'Bold' | 'Comic';

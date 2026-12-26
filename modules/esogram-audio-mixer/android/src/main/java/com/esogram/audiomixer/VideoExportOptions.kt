@@ -21,6 +21,10 @@ class VideoSegmentOption : Record {
   /** Per-clip motion trail strength from zero to one. */
   @Field var motionBlur: Double? = null
   @Field var backgroundImageUri: String? = null
+  /** Person size and position over the green-screen photo. */
+  @Field var backgroundScale: Double? = null
+  @Field var backgroundX: Double? = null
+  @Field var backgroundY: Double? = null
   /** Original-audio noise reduction strength from zero to one. */
   @Field var noiseReduction: Double? = null
   @Field var colorMatrix: List<Double>? = null

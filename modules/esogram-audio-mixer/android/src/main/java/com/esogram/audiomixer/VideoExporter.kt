@@ -66,7 +66,12 @@ object VideoExporter {
         (it.motionBlur != null && (it.still || !it.motionBlur!!.isFinite() || it.motionBlur!! !in 0.0..1.0)) ||
         (it.noiseReduction != null && (it.still || !it.noiseReduction!!.isFinite() || it.noiseReduction!! !in 0.0..1.0)) ||
         (it.backgroundImageUri != null && (it.still ||
-          Uri.parse(it.backgroundImageUri).scheme !in listOf("file", "content"))) }
+          Uri.parse(it.backgroundImageUri).scheme !in listOf("file", "content"))) ||
+        ((it.backgroundScale != null || it.backgroundX != null || it.backgroundY != null) &&
+          (it.still || it.backgroundImageUri == null || it.backgroundScale == null || it.backgroundX == null || it.backgroundY == null ||
+            !it.backgroundScale!!.isFinite() || it.backgroundScale!! !in 0.5..1.5 ||
+            !it.backgroundX!!.isFinite() || it.backgroundX!! !in -0.5..0.5 ||
+            !it.backgroundY!!.isFinite() || it.backgroundY!! !in -0.5..0.5)) }
     ) {
       promise.reject("ERR_VIDEO_EXPORT", "Choose valid video clips to export.", null)
       return
@@ -198,7 +203,12 @@ object VideoExporter {
           }
         }
         segment.backgroundImageUri?.let { background ->
-          effects.add(PersonBackgroundVideoEffect(context.applicationContext, background))
+          val personTransform = PersonTransform(
+            (segment.backgroundScale ?: 1.0).toFloat(),
+            (segment.backgroundX ?: 0.0).toFloat(),
+            (segment.backgroundY ?: 0.0).toFloat()
+          )
+          effects.add(PersonBackgroundVideoEffect(context.applicationContext, background, personTransform))
         }
         if (options.maxFrameRate in 1..60) {
           effects.add(FrameDropEffect.createDefaultFrameDropEffect(options.maxFrameRate.toFloat()))
