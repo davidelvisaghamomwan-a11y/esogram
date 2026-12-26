@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
@@ -13,6 +14,7 @@ import { pickMedia, toPickedMedia, validateMedia, type PickedMedia } from '@/lib
 import { cancelAiUpload, enqueueAiPost, resumeAiUploads, retryAiUpload } from '@/lib/aiUploadQueue';
 import { useAiUploadStore } from '@/store/aiUploadStore';
 import { AiCharacterPostBrowser } from '@/components/AiCharacterPostBrowser';
+import { groupCharacterProfiles, isCharacterFolderOpen, toggleOpenCharacterFolder } from '@/lib/characterProfileFolders';
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
 
@@ -37,6 +39,9 @@ export default function AiCharactersScreen() {
   const [posts, setPosts] = useState<AiCharacterEntry[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
+  const [characterSearch, setCharacterSearch] = useState('');
+  const [openLetter, setOpenLetter] = useState<string | null>(null);
+  const [closedSearchLetters, setClosedSearchLetters] = useState<Record<string, boolean>>({});
   const [postsRevision, setPostsRevision] = useState(0);
   const [postsJump, setPostsJump] = useState<{ id: string } | null>(null);
   const [postsVisited, setPostsVisited] = useState(false);
@@ -94,6 +99,25 @@ export default function AiCharactersScreen() {
   const effectiveTab: CenterTab = managed === null && tab !== 'posts' ? 'posts' : tab;
   const isStaff = managed !== null;
   const filterCharacters: (AiCharacter & { active?: number | boolean })[] = managed ?? characters;
+  const characterFolders = useMemo(
+    () => groupCharacterProfiles(managed ?? [], characterSearch),
+    [managed, characterSearch]
+  );
+
+  // Android Back closes an open folder before it leaves the screen.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || (!openLetter && !characterSearch.trim())) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (openLetter) {
+        setOpenLetter(null);
+        return true;
+      }
+      setCharacterSearch('');
+      setClosedSearchLetters({});
+      return true;
+    });
+    return () => subscription.remove();
+  }, [openLetter, characterSearch]);
 
   const load = useCallback(async (character = '') => {
     const admin = await aiCharacters.manage().catch((problem) => {
@@ -174,6 +198,10 @@ export default function AiCharactersScreen() {
   const goTab = (nextTab: CenterTab) => {
     if (managed === null && nextTab !== 'posts') return;
     if (nextTab === 'posts') setPostsVisited(true);
+    if (nextTab === 'overview') {
+      setOpenLetter(null);
+      setClosedSearchLetters({});
+    }
     if (nextTab === 'overview' || nextTab === 'compose') void load().catch((problem) => setError(message(problem)));
     setTab(nextTab);
     scroll.current?.scrollTo({ y: 0, animated: false });
@@ -652,8 +680,34 @@ export default function AiCharactersScreen() {
               </View>
             ) : null}
             <Text style={[styles.heading, { color: theme.text }]}>Character profiles</Text>
+            {input('Search character profiles', characterSearch, (value) => {
+              setCharacterSearch(value);
+              setClosedSearchLetters({});
+            }, 100)}
             {!managed.length ? <Text style={{ color: theme.textMuted }}>No characters yet. Open Create to add one or import an Instagram profile.</Text> : null}
-            {managed.map((character) => (
+            {managed.length > 0 && !characterFolders.length ? <Text style={{ color: theme.textMuted }}>No character profiles match your search.</Text> : null}
+            {characterFolders.map((folder) => {
+              const searchActive = Boolean(characterSearch.trim());
+              const expanded = isCharacterFolderOpen(folder.letter, openLetter, searchActive, closedSearchLetters);
+              const count = folder.profiles.length;
+              const countLabel = `${count} ${count === 1 ? 'profile' : 'profiles'}`;
+              return (
+                <View key={folder.letter} style={box}>
+                  <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+                    accessibilityLabel={`${folder.letter} folder, ${countLabel}`}
+                    onPress={() => {
+                      if (searchActive) {
+                        setClosedSearchLetters((current) => ({ ...current, [folder.letter]: !current[folder.letter] }));
+                      } else {
+                        setOpenLetter((current) => toggleOpenCharacterFolder(current, folder.letter));
+                      }
+                    }}
+                    style={styles.folderRow}>
+                    <Ionicons name={expanded ? 'folder-open-outline' : 'folder-outline'} size={22} color={theme.ai} />
+                    <Text style={[styles.folderLabel, { color: theme.text }]}>{`${folder.letter}  •  ${countLabel}`}</Text>
+                    <Ionicons name={expanded ? 'chevron-down' : 'chevron-forward'} size={20} color={theme.textMuted} />
+                  </Pressable>
+                  {expanded ? folder.profiles.map((character) => (
               <View key={character.id} style={[box, styles.profileCard]}>
                 <View style={styles.profileHead}>
                   {character.avatar_url
@@ -781,7 +835,10 @@ export default function AiCharactersScreen() {
                   {isStaff ? button('Delete profile', () => deleteProfile(character), false, false, true) : null}
                 </View>
               </View>
-            ))}
+                  )) : null}
+                </View>
+              );
+            })}
           </>
         )}
 
@@ -828,10 +885,13 @@ export default function AiCharactersScreen() {
                 setName(''); setBio(''); setHandle(''); setConcept(''); setAvatar(null);
                 setActor(character.id);
                 resetComposer();
+                setCharacterSearch('');
+                setClosedSearchLetters({});
                 await load(filter);
                 setPostsRevision((value) => value + 1);
                 setNotice('Character created.');
                 goTab('overview');
+                setOpenLetter(groupCharacterProfiles([character])[0]?.letter ?? null);
               }), !name.trim() || !handle.trim() || !bio.trim()) : <Text style={{ color: theme.text }}>This character was created by the profile import. Its imported posts are listed in Posts.</Text>}
             </View>
           </>
@@ -1215,6 +1275,8 @@ const styles = StyleSheet.create({
   previewThumb: { width: 56, height: 56, borderRadius: 8 },
   profileCard: { gap: 10 },
   profileHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  folderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48 },
+  folderLabel: { flex: 1, fontSize: 16, fontWeight: '700' },
   badge: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' },
   tabs: { gap: 8, paddingVertical: 4 },
   tab: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
