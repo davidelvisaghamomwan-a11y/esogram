@@ -23,7 +23,7 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { useTheme } from '@/lib/theme';
 import type { Comment } from '@/lib/mockComments';
-import { commentTimeAgo } from '@/lib/mockComments';
+import { commentTimeAgo, formatCount } from '@/lib/mockComments';
 import { CommentText } from '@/components/comments/CommentText';
 import { partialProfileFromAuthor, profileRoute, usePrefetchProfile } from '@/lib/profileQueries';
 import { useProfileStore } from '@/store/profileStore';
@@ -185,6 +185,12 @@ export function CommentRow({
           size={22}
           color={liked ? theme.danger : theme.textMuted}
         />
+        {/* Like the post itself: the count is shown, not a list of who liked. */}
+        {comment.likedBy.length > 0 ? (
+          <Text style={[styles.heartCount, { color: theme.textMuted }]}>
+            {formatCount(comment.likedBy.length)}
+          </Text>
+        ) : null}
       </Pressable>
     </View>
   );
@@ -207,4 +213,5 @@ const styles = StyleSheet.create({
   viewRepliesRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
   viewReplies: { fontSize: 12, fontWeight: '600' },
   heart: { paddingTop: 2, minWidth: 32, alignItems: 'center' },
+  heartCount: { fontSize: 11, marginTop: 2 },
 });
