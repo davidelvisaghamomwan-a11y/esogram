@@ -54,8 +54,10 @@ import type { FeedComment } from '@/lib/feed';
 import { useCommentThread } from '@/lib/useCommentThread';
 import type { PickedMedia } from '@/lib/uploads';
 import { go } from '@/utils/navigation';
-import { confirm } from '@/utils/confirm';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { translateText } from '@/lib/api';
+import { deviceLanguage } from '@/lib/liveTranslationApi';
+import { guessLanguage } from '@/lib/languageGuess';
 
 export function CommentSheet({
   postId,
@@ -92,9 +94,6 @@ export function CommentSheet({
 
   const addComment = useCommentStore((state) => state.addComment);
   const likeComment = useCommentStore((state) => state.likeComment);
-  const deleteComment = useCommentStore((state) => state.deleteComment);
-  const pinComment = useCommentStore((state) => state.pinComment);
-  const hideComment = useCommentStore((state) => state.hideComment);
   const settingsMap = useCommentStore((state) => state.settings);
   const settings = settingsMap[postId] ?? {
     disabled: false,
@@ -126,6 +125,11 @@ export function CommentSheet({
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
   const [menuFor, setMenuFor] = useState<Comment | null>(null);
+  // Threads opened in place: a tap on "View replies" expands the replies under
+  // the comment, inside this sheet, instead of opening another screen.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // Translations shown under a comment; `original` flips back to the text.
+  const [translations, setTranslations] = useState<Record<string, { text: string; original: boolean }>>({});
   const [sortOpen, setSortOpen] = useState(false);
   const [giftOpen, setGiftOpen] = useState(false);
   const [sending, setSending] = useState(false);
@@ -209,30 +213,45 @@ export function CommentSheet({
       }
       pictureUrl = uploaded.url;
     }
-    const created = addComment(postId, withPictureToken(body, pictureUrl), replyTo?.id ?? null);
+    // Replies always attach to the top-level comment, so the thread stays one level deep.
+    const parentId = replyTo ? replyTo.parentId ?? replyTo.id : null;
+    // Like Instagram, a reply starts with the @username it answers, which notifies them.
+    const mention = replyTo && !body.startsWith(`@${replyTo.username}`) ? `@${replyTo.username} ` : '';
+    const created = addComment(postId, withPictureToken(mention + body, pictureUrl), parentId);
     if (!created) return;
     setDraft('');
     setReplyTo(null);
     show(replyTo ? 'Reply posted' : 'Comment posted');
   };
 
+  /** Copy closes the menu and copies only the comment text. */
   const copy = async (comment: Comment) => {
     setMenuFor(null);
-    await Clipboard.setStringAsync(`${comment.username}: ${comment.text}`);
+    await Clipboard.setStringAsync(comment.text);
     show('Comment copied');
   };
 
-  const askDelete = async (comment: Comment) => {
+  /** True when the language is known and differs from the phone's language. */
+  const needsTranslation = (text: string) => {
+    const language = guessLanguage(text);
+    return language !== null && language !== deviceLanguage();
+  };
+
+  /** Translate closes the menu, then shows the translation under the comment. */
+  const translate = async (comment: Comment) => {
     setMenuFor(null);
-    const ok = await confirm({
-      title: 'Delete this comment?',
-      message: 'Your comment and its replies are removed.',
-      confirmLabel: 'Delete',
-      destructive: true,
-    });
-    if (!ok) return;
-    deleteComment(comment.id);
-    show('Comment deleted');
+    const target = deviceLanguage();
+    // Already in the phone's language: nothing to translate, no request.
+    if (guessLanguage(comment.text) === target) {
+      show('This comment is already in your language');
+      return;
+    }
+    try {
+      const result = await translateText({ text: comment.text, targetLanguage: target });
+      setTranslations((current) => ({ ...current, [comment.id]: { text: result.translatedText, original: false } }));
+    } catch {
+      show('Could not translate this comment');
+    }
   };
 
   const openMenu = (comment: Comment) => setMenuFor(comment);
@@ -294,6 +313,13 @@ export function CommentSheet({
       }
       renderItem={({ item }) => {
         const showReply = Boolean(highlightReply && item.id === highlightRootId);
+        const visibleReplies = repliesFor(allComments, item.id).filter(
+          (reply) =>
+            !goneAccounts[reply.username] &&
+            publicStatuses[reply.username]?.status !== 'suspended'
+        );
+        const isExpanded = Boolean(expanded[item.id]);
+        const translation = translations[item.id];
         return (
           <View>
             <CommentRow
@@ -302,11 +328,7 @@ export function CommentSheet({
               myAvatar={users[me]?.avatar}
               liked={item.likedBy.includes(me)}
               highlighted={item.id === highlightRootId}
-              replies={repliesFor(allComments, item.id).filter(
-                (reply) =>
-                  !goneAccounts[reply.username] &&
-                  publicStatuses[reply.username]?.status !== 'suspended'
-              )}
+              replies={isExpanded ? [] : visibleReplies}
               replyAvatars={{
                 ...Object.fromEntries(
                   Object.keys(users).map((username) => [username, users[username]?.avatar])
@@ -324,9 +346,73 @@ export function CommentSheet({
               }}
               onMenu={() => openMenu(item)}
               onLongPress={() => openMenu(item)}
-              onOpenReplies={() => go(`/post/${postId}/comments/${item.id}/replies`)}
-              onOpenLikes={() => go(`/comments/${item.id}/likes`)}
+              onOpenReplies={() => setExpanded((current) => ({ ...current, [item.id]: !current[item.id] }))}
             />
+            {/* Like Instagram: the link appears only when the comment is in another language. */}
+            {!translation && needsTranslation(item.text) ? (
+              <Pressable
+                onPress={() => void translate(item)}
+                style={styles.translation}
+                accessibilityRole="button"
+                accessibilityLabel="See translation">
+                <Text style={[styles.translationLink, { color: theme.accent }]}>See translation</Text>
+              </Pressable>
+            ) : null}
+            {translation ? (
+              <View style={styles.translation}>
+                <Text style={[styles.translationLabel, { color: theme.textMuted }]}>
+                  {translation.original ? 'Original' : 'Translated'}
+                </Text>
+                <CommentText text={translation.original ? item.text : translation.text} size={14} />
+                <Pressable
+                  onPress={() =>
+                    setTranslations((current) => ({
+                      ...current,
+                      [item.id]: { ...translation, original: !translation.original },
+                    }))
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={translation.original ? 'Show translation' : 'See original'}>
+                  <Text style={[styles.translationLink, { color: theme.accent }]}>
+                    {translation.original ? 'Show translation' : 'See original'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {isExpanded && visibleReplies.length > 0 ? (
+              <View style={styles.repliesBlock}>
+                {visibleReplies.map((reply) => (
+                  <CommentRow
+                    key={reply.id}
+                    dense
+                    comment={reply}
+                    avatar={reply.avatarUrl ?? users[reply.username]?.avatar}
+                    myAvatar={users[me]?.avatar}
+                    liked={reply.likedBy.includes(me)}
+                    replies={[]}
+                    replyAvatars={{}}
+                    onLike={() => likeComment(reply.id)}
+                    onReply={() => {
+                      setReplyTo(reply);
+                      setDraft('');
+                    }}
+                    onMenu={() => openMenu(reply)}
+                    onLongPress={() => openMenu(reply)}
+                    onOpenReplies={() => {}}
+                  />
+                ))}
+                <Pressable
+                  onPress={() => setExpanded((current) => ({ ...current, [item.id]: false }))}
+                  hitSlop={4}
+                  style={styles.hideReplies}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Hide ${visibleReplies.length} replies`}>
+                  <Text style={[styles.viewReplies, { color: theme.textMuted }]}>
+                    Hide {visibleReplies.length} {visibleReplies.length === 1 ? 'reply' : 'replies'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
             {showReply && highlightReply ? (
               <View
                 testID="notification-highlight-reply"
@@ -438,78 +524,20 @@ export function CommentSheet({
         ))}
       </Sheet>
 
-      {/* The 3-dot menu. Actions follow the rules, never a dead row. */}
+      {/* The 3-dot menu: Copy and Translate. Choosing either closes the menu. */}
       <Sheet visible={menuFor !== null} onClose={() => setMenuFor(null)} title="Comment options">
         {menuFor ? (
           <>
             <MenuRow
-              icon="return-down-back-outline"
-              label="Reply"
-              onPress={() => {
-                const target = menuFor;
-                setMenuFor(null);
-                setReplyTo(target);
-                setDraft('');
-              }}
-            />
-            {menuFor.username !== me ? (
-              <>
-                <MenuRow
-                  icon="flag-outline"
-                  label="Report this comment"
-                  onPress={() => {
-                    const id = menuFor.id;
-                    setMenuFor(null);
-                    go(`/comments/${id}/report`);
-                  }}
-                />
-                {/* Block hides this comment at once (the render filter reads the
-                    blocked list) and keeps the account out of the feed. */}
-                <MenuRow
-                  icon="ban-outline"
-                  label={`Block @${menuFor.username}`}
-                  destructive
-                  onPress={() => {
-                    const username = menuFor.username;
-                    setMenuFor(null);
-                    setBlockTarget(username);
-                  }}
-                />
-              </>
-            ) : null}
-            {isPostOwner ? (
-              <MenuRow
-                icon="pin-outline"
-                label={menuFor.pinned ? 'Unpin comment' : 'Pin to the top'}
-                onPress={() => {
-                  pinComment(menuFor.id);
-                  setMenuFor(null);
-                  show(menuFor.pinned ? 'Comment unpinned' : 'Comment pinned');
-                }}
-              />
-            ) : null}
-            <MenuRow
               icon="copy-outline"
-              label="Copy text"
+              label="Copy"
               onPress={() => void copy(menuFor)}
             />
             <MenuRow
-              icon="eye-off-outline"
-              label="Hide for me"
-              onPress={() => {
-                hideComment(menuFor.id);
-                setMenuFor(null);
-                show('Comment hidden');
-              }}
+              icon="language-outline"
+              label="Translate"
+              onPress={() => void translate(menuFor)}
             />
-            {menuFor.username === me || isPostOwner ? (
-              <MenuRow
-                icon="trash-outline"
-                label="Delete comment"
-                destructive
-                onPress={() => void askDelete(menuFor)}
-              />
-            ) : null}
           </>
         ) : null}
       </Sheet>
@@ -666,4 +694,10 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   menuLabel: { fontSize: 15 },
+  translation: { marginLeft: 52, marginRight: 16, marginBottom: 8, gap: 4 },
+  translationLabel: { fontSize: 11, fontWeight: '600' },
+  translationLink: { fontSize: 12, fontWeight: '600', marginTop: 2 },
+  repliesBlock: { marginLeft: 52, paddingRight: 8, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: '#2A2A2A', paddingLeft: 8 },
+  viewReplies: { fontSize: 12, fontWeight: '600' },
+  hideReplies: { minHeight: 36, justifyContent: 'center', paddingVertical: 4 },
 });
