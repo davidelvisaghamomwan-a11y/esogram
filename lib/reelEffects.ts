@@ -21,6 +21,16 @@ export type ReelEffectKind =
   | 'prism'
   | 'aurora';
 
+export type ReelEffectCategory = 'forYou' | 'glow' | 'retro' | 'fun' | 'nature';
+
+export const REEL_EFFECT_CATEGORIES: { id: ReelEffectCategory; label: string }[] = [
+  { id: 'forYou', label: 'For You' },
+  { id: 'glow', label: 'Glow' },
+  { id: 'retro', label: 'Retro' },
+  { id: 'fun', label: 'Fun' },
+  { id: 'nature', label: 'Nature' },
+];
+
 /** The reference's Four effect is enabled in the editor only when supported. */
 export const FOUR_EFFECT: ReelEffectItem = { id: 'four', name: 'Four', kind: 'normal' };
 
@@ -28,6 +38,8 @@ export type ReelEffectItem = {
   id: string;
   name: string;
   kind: ReelEffectKind;
+  /** One category in the editor picker; For You and Normal show in every list. */
+  category?: Exclude<ReelEffectCategory, 'forYou'>;
 };
 
 export type ReelEffect = {
@@ -37,17 +49,17 @@ export type ReelEffect = {
 
 export const REEL_EFFECTS: ReelEffectItem[] = [
   { id: 'normal', name: 'Normal', kind: 'normal' },
-  { id: 'sparkle', name: 'Sparkle', kind: 'sparkle' },
-  { id: 'glow', name: 'Glow', kind: 'glow' },
-  { id: 'vintage', name: 'Vintage', kind: 'vintage' },
-  { id: 'blur', name: 'Blur', kind: 'blur' },
-  { id: 'neon', name: 'Neon', kind: 'neon' },
-  { id: 'dreamy', name: 'Dreamy', kind: 'dreamy' },
-  { id: 'film', name: 'Film', kind: 'film' },
-  { id: 'sunset', name: 'Sunset', kind: 'sunset' },
-  { id: 'confetti', name: 'Confetti', kind: 'confetti' },
-  { id: 'prism', name: 'Prism', kind: 'prism' },
-  { id: 'aurora', name: 'Aurora', kind: 'aurora' },
+  { id: 'sparkle', name: 'Sparkle', kind: 'sparkle', category: 'glow' },
+  { id: 'glow', name: 'Glow', kind: 'glow', category: 'glow' },
+  { id: 'vintage', name: 'Vintage', kind: 'vintage', category: 'retro' },
+  { id: 'blur', name: 'Blur', kind: 'blur', category: 'retro' },
+  { id: 'neon', name: 'Neon', kind: 'neon', category: 'fun' },
+  { id: 'dreamy', name: 'Dreamy', kind: 'dreamy', category: 'glow' },
+  { id: 'film', name: 'Film', kind: 'film', category: 'retro' },
+  { id: 'sunset', name: 'Sunset', kind: 'sunset', category: 'nature' },
+  { id: 'confetti', name: 'Confetti', kind: 'confetti', category: 'fun' },
+  { id: 'prism', name: 'Prism', kind: 'prism', category: 'nature' },
+  { id: 'aurora', name: 'Aurora', kind: 'aurora', category: 'nature' },
 ];
 
 /** Effect lookup for the preview overlay. */

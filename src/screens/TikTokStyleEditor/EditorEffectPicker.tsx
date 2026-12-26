@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useEffectFavorites } from '@/lib/hooks/useEffectFavorites';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
-import { findReelEffect, FOUR_EFFECT, REEL_EFFECTS } from '@/lib/reelEffects';
+import { findReelEffect, FOUR_EFFECT, REEL_EFFECT_CATEGORIES, REEL_EFFECTS, type ReelEffectCategory } from '@/lib/reelEffects';
 import { supportsFourEffect } from '@esogram/audio-mixer';
 import { editorChromeColors as chrome } from '@/lib/theme';
 import EffectOverlay from '@/src/components/reel/EffectOverlay';
@@ -55,6 +55,7 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
   const [fourError, setFourError] = useState(false);
   const onFourError = useCallback(() => setFourError(true), []);
   const [tab, setTab] = useState<'visual' | 'favorites'>('visual');
+  const [category, setCategory] = useState<ReelEffectCategory>('forYou');
   const [playing, setPlaying] = useState(false);
   const [holdingId, setHoldingId] = useState<string | null>(null);
   const holdRef = useRef<{ id: string; start: number; startedAt: number; minEnd: number; maxEnd: number; speed: number; timer: ReturnType<typeof setInterval> } | null>(null);
@@ -76,7 +77,9 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
   }, [active]);
   const availableEffects = clip.type === 'video' && !clip.motionBlur && (Platform.OS === 'web' || supportsFourEffect())
     ? [REEL_EFFECTS[0], FOUR_EFFECT, ...REEL_EFFECTS.slice(1)] : REEL_EFFECTS;
-  const visible = tab === 'visual' ? availableEffects : availableEffects.filter((item) => favorites.includes(item.id));
+  const visible = tab === 'favorites'
+    ? availableEffects.filter((item) => favorites.includes(item.id))
+    : availableEffects.filter((item) => item.id === 'normal' || category === 'forYou' || item.category === category);
   const span = Math.max(0, clip.end - clip.start);
   const frameHeight = Math.min(height * 0.38, Math.max(140, height - insets.top - insets.bottom - 310));
   const sourceRatio = clip.width && clip.height ? clip.width / clip.height : 9 / 16;
@@ -306,6 +309,18 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
             <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={21} color={chrome.text} />
           </Pressable> : null}
         </View>
+        {tab === 'visual' ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categories} contentContainerStyle={styles.categoryRow}>
+            {REEL_EFFECT_CATEGORIES.map(item => (
+              <Pressable key={item.id} accessibilityRole="tab" accessibilityLabel={`Effect category ${item.label}`}
+                accessibilityState={{ selected: category === item.id }}
+                onPress={() => { setCategory(item.id); setStrengthOpen(false); }}
+                style={[styles.categoryChip, category === item.id && styles.categoryChipSelected]}>
+                <Text style={[styles.categoryText, category === item.id && styles.categoryTextSelected]}>{item.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
         {clip.motionBlur ? <Text style={styles.addNote}>Remove motion blur to use the Four effect.</Text> : null}
         {strengthOpen && chosenEffect ? <View style={styles.strengthRow}>
           <Text style={styles.message}>Strength</Text>
@@ -341,7 +356,7 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
               </Pressable>
             </View>
           ))}
-          {!visible.length && !busy ? <Text style={styles.message}>Saved effects appear here.</Text> : null}
+          {!visible.length && !busy ? <Text style={styles.message}>{tab === 'favorites' ? 'Saved effects appear here.' : 'No effects in this category.'}</Text> : null}
         </ScrollView>
         </View>
         {confirmDiscard ? <View style={styles.confirmBackdrop} accessibilityViewIsModal>
@@ -394,6 +409,12 @@ const styles = StyleSheet.create({
   tabText: { color: chrome.subtle, fontWeight: '600' },
   tabTextSelected: { color: chrome.text },
   favorite: { marginLeft: 'auto', minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
+  categories: { flexGrow: 0 },
+  categoryRow: { paddingHorizontal: 16, paddingVertical: 6, gap: 8 },
+  categoryChip: { minHeight: TOUCH, paddingHorizontal: 16, borderRadius: 24, backgroundColor: chrome.surfaceRaised, justifyContent: 'center', alignItems: 'center' },
+  categoryChipSelected: { backgroundColor: chrome.text },
+  categoryText: { color: chrome.subtle, fontSize: 13, fontWeight: '600' },
+  categoryTextSelected: { color: chrome.canvas },
   strengthRow: { flexDirection: 'row', alignItems: 'center' },
   strengthSlider: { flex: 1 },
   list: { flex: 1 },
