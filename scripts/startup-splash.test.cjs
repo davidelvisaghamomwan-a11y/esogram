@@ -86,7 +86,7 @@ function rootTree(platform, session, fontsReady) {
     useFonts: () => [fontsReady], fonts2026Assets: {}, useTheme: () => ({ background: 'white' }),
     useState: initial => [typeof initial === 'string' && (initial === 'pending' || initial === 'unknown') ? session : initial, () => {}],
     useRef: value => ({ current: value }), Animated: { Value: class {}, View: 'AnimatedView' },
-    useBrandFont: () => fontsReady, useIconFont: () => fontsReady, useEffect: () => {},
+    useBrandFont: () => fontsReady, useIconFont: () => fontsReady, useEffect: () => {}, useEmailVerificationHandler: () => {},
     Platform: { OS: platform }, useDeepLinks: () => {}, usePathname: () => '/',
     usePushLifecycle: () => {},
     useSuspendedStore: selector => selector({ status: 'active', suspendedInfo: null, preview: false }),
@@ -136,8 +136,8 @@ test('Home waits for profile verification and restricted sessions do not enter',
   const response = deferred();
   const routes = [], checks = [], twoFactor = [];
   const mod = { exports: null };
-  new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
-    mod, { OS: 'android' }, false, false, verify => verify(), true, null, async () => null, true, true, () => response.promise, { replace: path => routes.push(path) }, error => checks.push(error.code), ApiError, () => {}, value => twoFactor.push(value)
+  new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'addMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', 'setError', restoreJs)(
+    mod, { OS: 'android' }, false, false, false, verify => verify(), true, null, async () => null, true, true, () => response.promise, { replace: path => routes.push(path) }, error => { checks.push(error.code); return false; }, ApiError, () => {}, value => twoFactor.push(value), () => {}
   );
   const pending = mod.exports();
   await tick();
@@ -146,8 +146,8 @@ test('Home waits for profile verification and restricted sessions do not enter',
   await pending;
   assert.deepEqual(routes, ['/home']);
   const blocked = { exports: null };
-  new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
-    blocked, { OS: 'android' }, false, false, verify => verify(), true, null, async () => null, true, true, async () => { throw new ApiError('two_factor_required'); }, { replace: path => routes.push(path) }, error => checks.push(error.code), ApiError, () => {}, value => twoFactor.push(value)
+  new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'addMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', 'setError', restoreJs)(
+    blocked, { OS: 'android' }, false, false, false, verify => verify(), true, null, async () => null, true, true, async () => { throw new ApiError('two_factor_required'); }, { replace: path => routes.push(path) }, error => { checks.push(error.code); return false; }, ApiError, () => {}, value => twoFactor.push(value), () => {}
   );
   await blocked.exports();
   assert.deepEqual(routes, ['/home']);
@@ -160,12 +160,12 @@ test('Home waits for profile verification and restricted sessions do not enter',
   ]) {
     const target = { exports: null };
     const recorded = [], checking = [];
-    new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
-      target, { OS: 'android' }, false, false, verify => verify(), true, null, async () => null, true, true,
+    new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'addMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', 'setError', restoreJs)(
+      target, { OS: 'android' }, false, false, false, verify => verify(), true, null, async () => null, true, true,
       async () => { if (outcome instanceof Error) throw outcome; return outcome; },
       { replace: path => recorded.push(path) },
       error => { if (error.code === 'account_disabled') recorded.push('/account/suspended'); },
-      ApiError, value => checking.push(value), () => {}
+      ApiError, value => checking.push(value), () => {}, () => {}
     );
     await target.exports();
     assert.deepEqual(recorded, expectedRoutes);
