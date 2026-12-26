@@ -145,7 +145,7 @@ test('voice filter changes reject invalid targets and replace pitch only when se
 
 test('a voice filter and imported audio survive saving and loading a shared draft', async () => {
   const values = new Map();
-  const files = new Map([['file:///one.mp4', 'source'], ['file:///music.mp3', 'audio']]);
+  const files = new Map([['file:///one.mp4', 'source'], ['file:///music.mp3', 'audio'], ['file:///sound-video.mp4', 'video sound']]);
   let sequence = 0;
   const storage = { getItem: async key => values.get(key) ?? null, getAllKeys: async () => [...values.keys()],
     setItem: async (key, value) => values.set(key, value), removeItem: async key => values.delete(key) };
@@ -169,6 +169,13 @@ test('a voice filter and imported audio survive saving and loading a shared draf
   assert.match(restored.voiceover.uri, /\.mp3$/);
   assert.equal(files.get(restored.voiceover.uri), 'audio');
   assert.equal(draft.clips[0].uri, 'file:///one.mp4');
+  const videoSoundDraft = { ...draft, voiceover: { ...draft.voiceover, uri: 'file:///sound-video.mp4' } };
+  await service.saveSharedEditorDraft('video-owner', videoSoundDraft, 'name');
+  const [savedVideoSound] = await service.listProjects('video-owner', 'name');
+  const restoredVideoSound = await service.loadSharedEditorDraft(savedVideoSound);
+  assert.match(restoredVideoSound.voiceover.uri, /\.mp4$/);
+  assert.equal(files.get(restoredVideoSound.voiceover.uri), 'video sound');
+  assert.equal(videoSoundDraft.voiceover.uri, 'file:///sound-video.mp4');
 });
 
 test('a speed edit affects only the selected video and keeps the source frame', () => {

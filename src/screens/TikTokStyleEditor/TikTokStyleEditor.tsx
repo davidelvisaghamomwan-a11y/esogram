@@ -4236,7 +4236,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     if (wasRecording || held) await stopVoice();
   }, [stopVoice]);
 
-  const importVoiceFile = useCallback(async () => {
+  const importVoiceFile = useCallback(async (kind: 'audio' | 'video' = 'audio') => {
     if (voiceStartPending.current || voiceRecordingRef.current || !appActiveRef.current) return;
     if (voiceCap <= 0) { setVoiceError('Move the playhead before the end to add audio.'); return; }
     voiceStartPending.current = true;
@@ -4246,8 +4246,16 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     const request = ++voiceRequest.current;
     const isCurrent = () => mountedRef.current && request === voiceRequest.current;
     try {
-      const picked = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true, multiple: false });
+      const picked = await DocumentPicker.getDocumentAsync({ type: kind === 'video' ? 'video/*' : 'audio/*', copyToCacheDirectory: true, multiple: false });
       if (!isCurrent() || picked.canceled || !picked.assets[0]?.uri) return;
+      if (kind === 'video') {
+        const hasAudio = await probeVideoAudio(picked.assets[0].uri);
+        if (!isCurrent()) return;
+        if (hasAudio !== true) {
+          setVoiceError(hasAudio === false ? 'This video has no audio. Choose another video.' : 'Could not check this video’s audio. Try another video.');
+          return;
+        }
+      }
       await stopVoicePlayback();
       if (!isCurrent()) return;
       const { sound, status } = await Audio.Sound.createAsync({ uri: picked.assets[0].uri }, { shouldPlay: false });
@@ -4264,7 +4272,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         await sound.unloadAsync().catch(() => {});
       }
     } catch {
-      if (isCurrent()) setVoiceError('Could not import this audio. Try another file.');
+      if (isCurrent()) setVoiceError(kind === 'video' ? 'Could not import audio from this video. Try another video.' : 'Could not import this audio. Try another file.');
     } finally {
       voiceStartPending.current = false;
       voiceImportPending.current = false;
@@ -6302,6 +6310,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
               <ToolButton label={voiceImporting ? 'Importing audio…' : 'Import audio'}
                 accessibilityLabel="Import audio as voiceover" disabled={busy || voiceRecording || voiceImporting}
                 onPress={() => void importVoiceFile()} />
+              <ToolButton label="Import audio from video"
+                accessibilityLabel="Import audio from video as voiceover" disabled={busy || voiceRecording || voiceImporting}
+                onPress={() => void importVoiceFile('video')} />
               <Text style={styles.hint}>Importing replaces the current voiceover. Audio is limited to 60 seconds and the available video time.</Text>
             </> : null}
             <Pressable

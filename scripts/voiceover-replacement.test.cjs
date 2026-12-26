@@ -85,13 +85,14 @@ test('imported audio replaces the voiceover only after a valid file loads', asyn
   }).outputText;
   const loadImport = new Function('context', `with (context) { ${js} }`);
   const previous = { uri: 'file:///old.m4a', duration: 3, start: 1, error: null };
-  let state, picked, duration, unloaded;
+  let state, picked, duration, unloaded, hasAudio, pickerOptions;
   const ctx = {
     useCallback: fn => fn, voiceStartPending: { current: false }, voiceImportPending: { current: false },
     voiceRecordingRef: { current: false }, appActiveRef: { current: true }, mountedRef: { current: true },
     voiceRequest: { current: 0 }, voiceRecordPosition: { current: 4 }, voiceCap: 8,
     setVoiceImporting() {}, setVoiceError: value => { state.error = value; }, stopVoicePlayback: async () => {},
-    DocumentPicker: { getDocumentAsync: async () => picked },
+    DocumentPicker: { getDocumentAsync: async options => { pickerOptions = options; return picked; } },
+    probeVideoAudio: async () => hasAudio,
     Audio: { Sound: { createAsync: async () => ({ status: { isLoaded: true, durationMillis: duration }, sound: { unloadAsync: async () => { unloaded++; } } }) } },
     setVoiceUri: value => { state.uri = value; }, setVoiceStart: value => { state.start = value; },
     setVoiceSourceStart() {}, setVoiceDurationSec: value => { state.duration = value; }, setVoiceSeconds() {},
@@ -110,6 +111,21 @@ test('imported audio replaces the voiceover only after a valid file loads', asyn
   assert.equal(unloaded, 2);
   assert.equal(ctx.voiceImportPending.current, false);
   state = { ...previous };
+  picked = { canceled: false, assets: [{ uri: 'file:///clip.mp4' }] };
+  hasAudio = false;
+  await run('video');
+  assert.equal(pickerOptions.type, 'video/*');
+  assert.equal(state.uri, previous.uri);
+  assert.match(state.error, /no audio/);
+  hasAudio = null;
+  await run('video');
+  assert.equal(state.uri, previous.uri);
+  assert.match(state.error, /Could not check/);
+  hasAudio = true;
+  await run('video');
+  assert.deepEqual(state, { uri: 'file:///clip.mp4', duration: 8, start: 4, error: null });
+  assert.equal(unloaded, 3);
+  state = { ...previous };
   let finish;
   ctx.Audio.Sound.createAsync = () => new Promise(resolve => { finish = resolve; });
   const pending = run();
@@ -118,5 +134,5 @@ test('imported audio replaces the voiceover only after a valid file loads', asyn
   finish({ status: { isLoaded: true, durationMillis: 2000 }, sound: { unloadAsync: async () => { unloaded++; } } });
   await pending;
   assert.deepEqual(state, previous);
-  assert.equal(unloaded, 3);
+  assert.equal(unloaded, 4);
 });
