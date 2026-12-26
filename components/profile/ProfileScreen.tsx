@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { cacheMediaUri, freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
 /**
  * The profile screen, shared by both routes that show a profile:
@@ -30,7 +30,8 @@ import { showDeleteError } from '@/utils/deleteError';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { AdBanner } from '@/components/ads/AdBanner';
-import { ApiError, apiRequest, deletePost, fetchPostById } from '@/lib/api';
+import { ApiError, apiRequest, deletePost, fetchPostById, setPostPinned, type ProfileGridPage } from '@/lib/api';
+import { MAX_PROFILE_PINS, orderProfileItems } from '@/lib/profilePins';
 import { loadProfileReels } from '@/lib/media/profileReels';
 import { refreshOwnBio } from '@/lib/profileBio';
 import { PROFILE_PREFETCH_THRESHOLD_PX } from '@/lib/profileFast';
@@ -144,6 +145,7 @@ export function ProfileScreen() {
     publishedPostId?: string;
   }>();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const theme = useTheme();
   const { contentMax } = useLayout();
   const scrollRef = useRef<ScrollView>(null);
@@ -330,6 +332,10 @@ export function ProfileScreen() {
     params.tab === 'reels' ? 'reels' : params.tab === 'tagged' ? 'tagged' : 'posts';
   const [tab, setTab] = useState<ProfileTabKey>(initialTab);
   const [visibleGridCount, setVisibleGridCount] = useState(GRID_PAGE_SIZE);
+  // Optimistic profile pins. The server grid stays the source of truth on load.
+  const [pinOverrides, setPinOverrides] = useState<Record<string, boolean>>({});
+  const [recentPinIds, setRecentPinIds] = useState<string[]>([]);
+  const [pinSheetItem, setPinSheetItem] = useState<GridItem | null>(null);
   const [profileReelsLoading, setProfileReelsLoading] = useState(false);
   const [profileReelsError, setProfileReelsError] = useState(false);
   // Tagged tab: other people's posts that carry this account as a tagged
@@ -485,8 +491,9 @@ export function ProfileScreen() {
         : [],
     [account, me, posts]
   );
-  // Only this account's Reels: the Worker rows first, then device reels, newest
-  // first. Photos and carousel posts never appear on this tab.
+  // Only this account's Reels: the Worker rows first, then device reels. Pinned
+  // reels come first (newest pin first), then newest first. Photos and
+  // carousel posts never appear on this tab.
   const myReels = useMemo(() => {
     if (!account) return [];
     const name = account.username;
@@ -500,6 +507,8 @@ export function ProfileScreen() {
         image: sourceUri(reel.poster),
         videoUrl: reel.video,
         duration: Math.max(1, Math.round(reel.duration ?? 15)) * 1000,
+        pinned: Boolean(reel.pinned),
+        pinnedAt: reel.pinnedAt ?? null,
       }));
     const seen = new Set(fromServer.map((reel) => reel.id));
     const fromDevice = reels
@@ -511,12 +520,14 @@ export function ProfileScreen() {
         image: sourceUri(reel.image),
         videoUrl: reel.video,
         duration: 15_000,
+        pinned: false,
+        pinnedAt: null as string | null,
       }));
-    return [...fromServer, ...fromDevice].sort(
-      (left, right) =>
-        new Date(right.createdAt ?? 0).getTime() - new Date(left.createdAt ?? 0).getTime()
-    );
-  }, [account, reels, storeReels, pendingDeleteIds]);
+    return orderProfileItems([...fromServer, ...fromDevice], isMe ? pinOverrides : {}, isMe ? recentPinIds : []).map((reel) => ({
+      ...reel,
+      pinned: isMe ? (pinOverrides[reel.id] ?? Boolean(reel.pinned)) : Boolean(reel.pinned),
+    }));
+  }, [account, reels, storeReels, pendingDeleteIds, isMe, pinOverrides, recentPinIds]);
   const myReelOrder = useMemo(() => myReels.map((reel) => reel.id), [myReels]);
   const accountName = account?.username;
 
@@ -641,6 +652,13 @@ export function ProfileScreen() {
   const syncViewerGridRef = useRef<() => void>(() => {});
   const deletingPostIds = useRef(new Set<string>());
   const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
+
+  // Switching profiles or accounts starts with the server pin state only.
+  useEffect(() => {
+    setPinOverrides({});
+    setRecentPinIds([]);
+    setPinSheetItem(null);
+  }, [username, me]);
 
   // Runs after every render; the callback below returns at once unless the
   // profile viewer needs new grid pages added to its list.
@@ -933,6 +951,9 @@ export function ProfileScreen() {
         sensitive: publishedPost.sensitive,
         audience: publishedPost.audience === 'only_me' ? 'ONLY_ME' : undefined,
         image: profileGridThumbnail(publishedPost),
+        pinned: false,
+        pinnedAt: null,
+        createdAt: publishedPost.createdAt,
       });
     }
     for (const item of slimGridItems) {
@@ -945,6 +966,9 @@ export function ProfileScreen() {
         privacyLabels: item.privacyLabels,
         video: false,
         image: item.thumbUrl,
+        pinned: Boolean(item.pinned),
+        pinnedAt: item.pinnedAt ?? null,
+        createdAt: item.createdAt,
       });
     }
     if (isMe) {
@@ -958,33 +982,51 @@ export function ProfileScreen() {
           carousel: (post.media?.length ?? 1) > 1,
           video: false,
           image: post.media?.length ? profileGridThumbnail(mapped) : post.image,
+          pinned: false,
+          pinnedAt: null,
+          createdAt: post.createdAt ? String(post.createdAt) : undefined,
         });
       }
     }
     return result;
   })();
+  // Pinned photos first, newest pin first; after an unpin the post returns to
+  // its usual newest-first position. Visitors already receive this order.
+  const orderedPostTiles: GridItem[] = (
+    isMe ? orderProfileItems(postTiles, pinOverrides, recentPinIds) : postTiles
+  ).map((item) => ({
+    ...item,
+    pinned: isMe ? (pinOverrides[item.id] ?? Boolean(item.pinned)) : Boolean(item.pinned),
+  }));
+
+  const reelTiles: GridItem[] = (tab === 'reels' ? myReels : []).map((reel) => ({
+    key: `reel-${reel.id}`,
+    id: reel.id,
+    type: 'reel' as const,
+    image: reel.image,
+    videoUrl: reel.videoUrl,
+    views: reel.views,
+    pinned: reel.pinned,
+    pinnedAt: reel.pinnedAt ?? null,
+    createdAt: reel.createdAt,
+  }));
 
   // The server is the source of truth for tag approval and privacy.
   const gridItems: GridItem[] =
     tab === 'reels'
-      ? myReels.map((reel) => ({
-          key: `reel-${reel.id}`,
-          id: reel.id,
-          type: 'reel' as const,
-          image: reel.image,
-          videoUrl: reel.videoUrl,
-          views: reel.views,
-        }))
+      ? reelTiles
       : tab === 'tagged'
         ? taggedLoaded && taggedTiles.length
           ? taggedTiles.filter((tile) => !hiddenTagged.includes(tile.id))
           : taggedLoaded
             ? []
             : []
-        : postTiles;
+        : orderedPostTiles;
 
   const hiddenGridPosts = new Set([...hiddenFeedIds, ...pendingDeletions]);
   const availableGridItems = gridItems.filter((item) => item.type === 'reel' || !hiddenGridPosts.has(item.id));
+  const pinnedPostIds = orderedPostTiles.filter((item) => item.pinned && !hiddenGridPosts.has(item.id)).map((item) => item.id);
+  const pinnedReelIds = myReels.filter((reel) => reel.pinned).map((reel) => reel.id);
 
   const gridError = gridQuery.isError || (!gridEnabled && profileQuery.isError);
   const gridEmptyText =
@@ -1094,6 +1136,70 @@ export function ProfileScreen() {
       })
       .catch(() => show('Could not open that post. Try again.'))
       .finally(() => setViewerLoadingPostId((current) => (current === postId ? null : current)));
+  };
+
+  /** Optimistic pin/unpin with server rollback and a caller-visible message. */
+  const togglePin = async (postId: string, desired: boolean): Promise<{ ok: boolean; message?: string }> => {
+    if (!isMe) return { ok: false, message: 'Only you can pin posts on your profile.' };
+    const effectivePinnedIds = new Set<string>([
+      ...orderedPostTiles.filter((item) => item.pinned).map((item) => item.id),
+      ...myReels.filter((reel) => reel.pinned).map((reel) => reel.id),
+    ]);
+    if (effectivePinnedIds.has(postId) === desired) return { ok: true };
+    if (desired && effectivePinnedIds.size >= MAX_PROFILE_PINS) {
+      return { ok: false, message: 'You can pin up to 3 posts. Unpin one first.' };
+    }
+    const beforeOverride = pinOverrides[postId];
+    const beforeRecent = recentPinIds;
+    setPinOverrides((previous) => ({ ...previous, [postId]: desired }));
+    setRecentPinIds((previous) =>
+      desired ? [postId, ...previous.filter((id) => id !== postId)] : previous.filter((id) => id !== postId)
+    );
+    try {
+      const result = await setPostPinned(postId, desired);
+      const nextPinned = result.pinned;
+      const nextPinnedAt = result.pinnedAt ?? null;
+      queryClient.setQueriesData<InfiniteData<ProfileGridPage>>({ queryKey: ['profile-posts'] }, (old) => {
+        if (!old?.pages) return old;
+        return {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) =>
+              item.id === postId ? { ...item, pinned: nextPinned, pinnedAt: nextPinnedAt } : item
+            ),
+          })),
+        };
+      });
+      useReelsStore.setState((state) => ({
+        reels: state.reels.map((reel) =>
+          reel.id === postId ? { ...reel, pinned: nextPinned, pinnedAt: nextPinnedAt } : reel
+        ),
+      }));
+      if (nextPinned !== desired) {
+        setPinOverrides((previous) => ({ ...previous, [postId]: nextPinned }));
+        if (!nextPinned) setRecentPinIds((previous) => previous.filter((id) => id !== postId));
+      }
+      return { ok: true };
+    } catch (error) {
+      // Roll back the optimistic grid order and badge.
+      setPinOverrides((previous) => {
+        const next = { ...previous };
+        if (beforeOverride === undefined) delete next[postId];
+        else next[postId] = beforeOverride;
+        return next;
+      });
+      setRecentPinIds(beforeRecent);
+      const message =
+        error instanceof ApiError && error.code === 'pin_limit'
+          ? 'You can pin up to 3 posts. Unpin one first.'
+          : error instanceof ApiError && error.code === 'private_post'
+            ? 'Only public posts can be pinned to your profile.'
+            : error instanceof ApiError && error.code === 'private_account'
+              ? 'Make your account public before pinning posts.'
+              : 'Could not update pin. Try again.';
+      return { ok: false, message };
+    }
   };
 
   return (
@@ -1253,6 +1359,11 @@ export function ProfileScreen() {
             setReelsViewerStartId(reelId);
             setReelsViewerOpen(true);
           }}
+          onLongPressItem={
+            isMe && (tab === 'posts' || tab === 'reels')
+              ? (item) => setPinSheetItem(item)
+              : undefined
+          }
         />
       </ScrollView>
 
@@ -1648,6 +1759,8 @@ export function ProfileScreen() {
             onClose={closeViewer}
             onEndReached={tab === 'posts' ? loadNextGridPage : undefined}
             onDelete={(post) => void deleteProfilePost(post)}
+            pinnedIds={tab === 'posts' && isMe ? pinnedPostIds : []}
+            onTogglePin={tab === 'posts' && isMe ? togglePin : undefined}
             loading={tab === 'posts' && gridQuery.isFetchingNextPage}
             title={tab === 'tagged' ? 'Tagged' : 'Posts'}
             username={username}
@@ -1671,12 +1784,39 @@ export function ProfileScreen() {
               initialReelId={reelsViewerStartId}
               profileUsername={account.username}
               profileReelOrder={myReelOrder}
+              profilePinnedIds={pinnedReelIds}
+              onTogglePinProfile={isMe ? togglePin : undefined}
               onExit={closeReelsViewer}
               onBeforeLeave={suspendReelsForRoute}
             />
           </>
         ) : null}
       </Modal>
+
+      {/* Own profile grid: long-press a photo or reel shows Pin / Unpin. */}
+      <Sheet
+        visible={pinSheetItem !== null}
+        onClose={() => setPinSheetItem(null)}
+        title={pinSheetItem?.type === 'reel' ? 'Reel options' : 'Post options'}>
+        {pinSheetItem ? (
+          <>
+            <ListRow
+              title={pinSheetItem.pinned ? 'Unpin from profile' : 'Pin to profile'}
+              subtitle={pinSheetItem.pinned ? 'Return it to its normal place in the grid' : 'Keep it first on your profile grid'}
+              icon="pin-outline"
+              onPress={() => {
+                const item = pinSheetItem;
+                setPinSheetItem(null);
+                void togglePin(item.id, !item.pinned).then((result) => {
+                  if (!result.ok) show(result.message ?? 'Could not update pin. Try again.');
+                  else show(item.pinned ? 'Unpinned from profile' : 'Pinned to profile');
+                });
+              }}
+            />
+            <ListRow title="Cancel" onPress={() => setPinSheetItem(null)} />
+          </>
+        ) : null}
+      </Sheet>
 
       <Notice message={giftToast || notice} icon={giftToast ? 'gift' : undefined} />
 

@@ -91,6 +91,10 @@ type Props = {
   canDelete?: boolean;
   /** The caller removes the post from its list and calls the Worker. */
   onDelete?: (post: FeedPost) => void;
+  /** True when this own post is pinned on the owner's profile grid. */
+  pinned?: boolean;
+  /** Own profile only: the caller updates the pin state and returns the result. */
+  onTogglePin?: (postId: string, pinned: boolean) => Promise<{ ok: boolean; message?: string }> | void;
   /** Draw the small Tagged context label and profile-only hide action. */
   isTaggedView?: boolean;
 };
@@ -101,7 +105,7 @@ type Props = {
  * The card owns every link inside it, so a caption hashtag, a place tag, a
  * commenter name and the three-dot menu all land on their own deep-link route.
  */
-export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, onPlaybackStarted, labels: overrides, canDelete, onDelete, isTaggedView = false }: Props) {
+export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, onPlaybackStarted, labels: overrides, canDelete, onDelete, pinned = false, onTogglePin, isTaggedView = false }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const labels = { ...DEFAULT_LABELS, ...overrides };
@@ -149,7 +153,16 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   }));
   const changePrivacy = (patch: Partial<PostPrivacySettings>) => {
     setPrivacy((previous) => normalizePostPrivacy({ ...previous, ...patch }));
-    if (isOwn) void updatePostPrivacy(post.id, patch).catch(() => showToast('Could not save privacy settings'));
+    if (!isOwn) return;
+    void updatePostPrivacy(post.id, patch)
+      .then(async () => {
+        // A post made private leaves the pinned list at once.
+        if (patch.audience && patch.audience !== 'EVERYONE' && pinned && onTogglePin) {
+          const result = await onTogglePin(post.id, false);
+          if (result && !result.ok) showToast(result.message || 'Could not update pin. Try again.');
+        }
+      })
+      .catch(() => showToast('Could not save privacy settings'));
   };
   const privacyLabels = postPrivacyLabels(privacy);
   const commentsAllowed = privacy.allowComments;
@@ -339,6 +352,15 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const openBlock = () => {
     setOptionsOpen(false);
     setBlockOpen(true);
+  };
+
+  const togglePin = async () => {
+    setOptionsOpen(false);
+    if (!onTogglePin) return;
+    const next = !pinned;
+    const result = await onTogglePin(post.id, next);
+    if (result && !result.ok) showToast(result.message || 'Could not update pin. Try again.');
+    else showToast(next ? 'Pinned to profile' : 'Unpinned from profile');
   };
 
   const archive = () => {
@@ -603,6 +625,8 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
           openPostEditor(post);
         }}
         onPrivacy={isOwn ? () => { setOptionsOpen(false); setPrivacyOpen(true); } : undefined}
+        pinned={pinned}
+        onTogglePin={isOwn && onTogglePin ? () => void togglePin() : undefined}
         onDelete={isOwn ? confirmDelete : moderatorDelete}
         onArchive={archive}
         canModerate={canModerate}

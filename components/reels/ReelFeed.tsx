@@ -106,6 +106,10 @@ type Props = {
   profileUsername?: string;
   /** Profile grid order of reel ids; the viewer stops at the end of this list. */
   profileReelOrder?: string[];
+  /** Profile viewer: ids pinned on the owner's profile grid. */
+  profilePinnedIds?: string[];
+  /** Own profile Reels viewer: pin or unpin this reel on the profile. */
+  onTogglePinProfile?: (reelId: string, pinned: boolean) => Promise<{ ok: boolean; message?: string }> | void;
   /** Profile viewer: close the modal instead of navigating back. */
   onExit?: () => void;
   /** Profile viewer: close before an allowed external page opens. */
@@ -119,7 +123,7 @@ type FeedPage =
   | { kind: 'reel'; key: string; reel: Reel; reelIndex: number }
   | { kind: 'ad'; key: string; ad: DeliveredAd; anchorReelId: string; slot: number };
 
-export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = false, reelOrder, fromCreate = false, profileUsername, profileReelOrder, onExit, onBeforeLeave }: Props) {
+export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = false, reelOrder, fromCreate = false, profileUsername, profileReelOrder, profilePinnedIds, onTogglePinProfile, onExit, onBeforeLeave }: Props) {
   const router = useRouter();
   const profileMode = Boolean(profileUsername);
   const insets = useSafeAreaInsets();
@@ -275,7 +279,18 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const changeReelPrivacy = (reelId: string, patch: Partial<PostPrivacySettings>) => {
     setReelPrivacy((previous) => normalizePostPrivacy({ ...previous, ...patch }));
     setPrivacyReelId(reelId);
-    void updatePostPrivacy(reelId, patch).catch(() => showToast('Could not save privacy settings'));
+    void updatePostPrivacy(reelId, patch)
+      .then(async () => {
+        // A reel made private leaves the pinned list at once.
+        const wasPinned = Boolean(
+          profilePinnedIds?.includes(reelId) || useReelsStore.getState().reels.find((item) => item.id === reelId)?.pinned
+        );
+        if (patch.audience && patch.audience !== 'EVERYONE' && wasPinned && onTogglePinProfile) {
+          const result = await Promise.resolve(onTogglePinProfile(reelId, false));
+          if (result && !result.ok) showToast(result.message || 'Could not update pin. Try again.');
+        }
+      })
+      .catch(() => showToast('Could not save privacy settings'));
   };
   const [commentReel, setCommentReel] = useState<Reel | null>(null);
   const openComments = (reel: Reel) => {
@@ -1203,6 +1218,21 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               setPrivacyReelId(currentReel.id);
               setSheet('privacy');
             }}
+            pinned={Boolean(profilePinnedIds?.includes(currentReel.id) || currentReel.pinned)}
+            onTogglePin={
+              profileMode && currentReel.username === me && onTogglePinProfile
+                ? () => {
+                    setSheet(null);
+                    const desired = !Boolean(profilePinnedIds?.includes(currentReel.id) || currentReel.pinned);
+                    void Promise.resolve(onTogglePinProfile(currentReel.id, desired))
+                      .then((result) => {
+                        if (result && !result.ok) showToast(result.message || 'Could not update pin. Try again.');
+                        else showToast(desired ? 'Pinned to profile' : 'Unpinned from profile');
+                      })
+                      .catch((error) => showToast(error instanceof Error ? error.message : 'Could not update pin. Try again.'));
+                  }
+                : undefined
+            }
             onFollow={() => {
               followAuthor(currentReel);
               setSheet(null);

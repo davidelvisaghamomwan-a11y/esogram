@@ -296,7 +296,16 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
     if (useProfileStore.getState().me !== viewer || state.loadedFor !== viewer) return state;
     const known = new Set(state.reels.map((item) => item.id));
     const fresh = reels.filter((item) => !known.has(item.id) && !state.hiddenIds.includes(item.id) && !state.pendingDeleteIds.includes(item.id));
-    return { reels: [...state.reels, ...decorate(fresh, state)] };
+    // A reel already in the feed store gets the profile pin state from the grid.
+    const pins = new Map(reels.map((item) => [item.id, item]));
+    const updated = state.reels.map((item) => {
+      const row = pins.get(item.id);
+      if (!row) return item;
+      const pinned = Boolean(row.pinned);
+      const pinnedAt = row.pinnedAt ?? null;
+      return item.pinned === pinned && (item.pinnedAt ?? null) === pinnedAt ? item : { ...item, pinned, pinnedAt };
+    });
+    return { reels: [...updated, ...decorate(fresh, state)] };
   }),
 
   mergeReels: (reels) => set((state) => {

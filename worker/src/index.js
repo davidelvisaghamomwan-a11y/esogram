@@ -369,6 +369,8 @@ async function initializeSchema(env) {
   // also stay out of the home feed while it lives on the Reels tab.
   await addColumn("ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'");
   await addColumn('ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0');
+  // Profile grid pin: newest pinned_at first; NULL means not pinned.
+  await addColumn('ALTER TABLE posts ADD COLUMN pinned_at TEXT');
   // Reels default to downloadable; the author can turn the Download button off.
   await addColumn('ALTER TABLE posts ADD COLUMN allow_downloads INTEGER NOT NULL DEFAULT 1');
   // Post privacy: comments, reuse, content disclosure, AI label and subscriber preview.
@@ -1937,6 +1939,28 @@ function encodeCursor(createdAt, id) {
   return btoa(`${createdAt}|${id}`);
 }
 
+/** Profile grid cursor: pinned rows sort by pinned_at, then all rows by created_at. */
+function encodeProfileGridCursor(row) {
+  return btoa(JSON.stringify({ v: 2, createdAt: row.created_at, id: row.id, pinnedAt: row.pinned_at ?? null }));
+}
+
+function decodeProfileGridCursor(cursor) {
+  if (!cursor) return null;
+  try {
+    const parsed = JSON.parse(atob(cursor));
+    if (parsed?.v === 2 && typeof parsed.createdAt === 'string' && typeof parsed.id === 'string') {
+      return {
+        createdAt: parsed.createdAt,
+        id: parsed.id,
+        pinnedAt: typeof parsed.pinnedAt === 'string' && parsed.pinnedAt ? parsed.pinnedAt : null,
+      };
+    }
+  } catch { /* older cursor format */ }
+  const old = decodeCursor(cursor);
+  if (old?.createdAt && old?.id) return { createdAt: old.createdAt, id: old.id, pinnedAt: null };
+  return null;
+}
+
 /** Home cursor for signed-in views: unseen/seen group plus the last post key. */
 function decodeSeenCursor(cursor) {
   if (!cursor) return null;
@@ -3280,7 +3304,7 @@ async function getUserPosts(request, env, params) {
   const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
     ? Math.min(Math.floor(requestedLimit), 60)
     : 12;
-  const cursor = decodeCursor(url.searchParams.get('cursor'));
+  const cursor = decodeProfileGridCursor(url.searchParams.get('cursor'));
   const viewerId = viewer?.id ?? '';
   if (viewer) {
     const blocked = await one(
@@ -3311,21 +3335,37 @@ async function getUserPosts(request, env, params) {
   const carousel = `(((p.media_type<>'video') + ${slideCount}) > 1 OR COALESCE((SELECT CASE WHEN json_valid(ai.media_keys) AND json_type(ai.media_keys) = 'array' THEN json_array_length(ai.media_keys) ELSE 1 END FROM ai_character_posts ai WHERE ai.id=p.id), 1) > 1)`;
   const tab = url.searchParams.get('tab');
   const filter = tab === 'reels' ? ` AND ${isReel}` : tab === 'posts' ? ` AND ${isPhoto}` : '';
-  const gridColumns = `p.id, CASE WHEN ${isReel} THEN 'video' ELSE 'image' END AS media_type, ${carousel} AS carousel, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at, p.audience, p.content_disclosure, p.ai_generated`;
-  // (created_at DESC, id DESC) matches idx_posts_user_created_id and keeps
-  // two posts with one timestamp from being skipped between pages.
-  const rows = cursor?.createdAt && cursor?.id
-    ? await all(
+  // A pin only counts while the post is public. Deleted and private posts
+  // drop off the pinned list even if an older row still holds a timestamp.
+  const pinSql = "(CASE WHEN p.pinned_at IS NOT NULL AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE' THEN p.pinned_at ELSE NULL END)";
+  const gridColumns = `p.id, CASE WHEN ${isReel} THEN 'video' ELSE 'image' END AS media_type, ${carousel} AS carousel, p.thumb_key, p.poster_key, p.preview_key, p.image_key, p.duration_ms, p.created_at, p.audience, p.content_disclosure, p.ai_generated, ${pinSql} AS pinned_at`;
+  // Pinned posts come first, newest pin first. Unpinned posts keep the normal
+  // newest-first order. The cursor carries both keys so no row is skipped.
+  const orderBy = `ORDER BY (CASE WHEN ${pinSql} IS NOT NULL THEN 1 ELSE 0 END) DESC, COALESCE(${pinSql}, '') DESC, p.created_at DESC, p.id DESC`;
+  let rows;
+  if (cursor?.createdAt && cursor?.id) {
+    if (cursor.pinnedAt) {
+      rows = await all(
         env,
-        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ?${filter} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ?${filter} AND ((((${pinSql} IS NOT NULL)) AND (${pinSql} < ? OR (${pinSql} = ? AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))))) OR ${pinSql} IS NULL) ${orderBy} LIMIT ?`,
+        ...visiblePostParams(viewerId), row.id,
+        cursor.pinnedAt, cursor.pinnedAt, cursor.createdAt, cursor.createdAt, cursor.id, limit + 1
+      );
+    } else {
+      rows = await all(
+        env,
+        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ?${filter} AND ${pinSql} IS NULL AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ${orderBy} LIMIT ?`,
         ...visiblePostParams(viewerId), row.id,
         cursor.createdAt, cursor.createdAt, cursor.id, limit + 1
-      )
-    : await all(
-        env,
-        `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ?${filter} ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        ...visiblePostParams(viewerId), row.id, limit + 1
       );
+    }
+  } else {
+    rows = await all(
+      env,
+      `SELECT ${gridColumns} ${VISIBLE_POSTS} AND p.user_id = ?${filter} ${orderBy} LIMIT ?`,
+      ...visiblePostParams(viewerId), row.id, limit + 1
+    );
+  }
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
   const last = pageRows[pageRows.length - 1];
@@ -3338,6 +3378,9 @@ async function getUserPosts(request, env, params) {
         : profileGridThumbUrl(request, env, post),
       type: post.media_type === 'video' ? 'video' : 'image',
       carousel: Boolean(Number(post.carousel)),
+      pinned: Boolean(post.pinned_at),
+      pinnedAt: post.pinned_at ?? null,
+      createdAt: post.created_at,
       audience: post.audience ?? 'EVERYONE',
       privacyLabels: [
         ...(post.content_disclosure === 'own_brand' ? ['Paid partnership'] : post.content_disclosure === 'third_party' ? ['Promotional content'] : []),
@@ -3348,7 +3391,7 @@ async function getUserPosts(request, env, params) {
         ? null
         : Number(post.duration_ms),
     })),
-    nextCursor: hasMore && last ? encodeCursor(last.created_at, last.id) : null,
+    nextCursor: hasMore && last ? encodeProfileGridCursor(last) : null,
   });
 }
 
@@ -4456,7 +4499,7 @@ async function createPost(request, env) {
 async function permanentlyDeletePostMedia(env, post, notice = null) {
   // Mark first: the media route immediately stops serving this post, including
   // while an R2 retry is pending. Keep the tombstone until every object is gone.
-  await run(env, 'UPDATE posts SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?', now(), post.id);
+  await run(env, 'UPDATE posts SET deleted_at = COALESCE(deleted_at, ?), pinned_at = NULL WHERE id = ?', now(), post.id);
 
   // Every object the post owns: the file the feed plays, the video poster, the
   // 320 px thumbnail, the 1080 px preview and (Original Quality) the original
@@ -4669,6 +4712,67 @@ async function updatePost(request, env, params) {
   return json(await postPayload(request, env, post.id, user.id));
 }
 
+/**
+ * POST /api/posts/:id/pin — pin or unpin your own public post on your profile.
+ * At most three posts stay pinned; the newest pin comes first.
+ */
+async function setPostPinned(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const pinned = !(body?.pinned === false || body?.pinned === 0 || body?.pinned === 'false' || body?.pinned === '0');
+  const post = await one(
+    env,
+    "SELECT id, user_id, COALESCE(audience, 'EVERYONE') AS audience, pinned_at FROM posts WHERE id = ? AND deleted_at IS NULL",
+    params.id
+  );
+  if (!post) throw new HttpError(404, 'not_found', 'No such post');
+  if (post.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That post is not yours');
+  // Drop stale pins left by deleted or private posts before counting.
+  await run(
+    env,
+    "UPDATE posts SET pinned_at = NULL WHERE user_id = ? AND pinned_at IS NOT NULL AND (deleted_at IS NOT NULL OR COALESCE(audience, 'EVERYONE') <> 'EVERYONE')",
+    user.id
+  ).catch(() => {});
+  if (!pinned) {
+    await run(env, 'UPDATE posts SET pinned_at = NULL WHERE id = ? AND user_id = ?', post.id, user.id);
+    return json({ pinned: false, pinned_at: null });
+  }
+  if (post.audience !== 'EVERYONE') {
+    throw new HttpError(400, 'private_post', 'Only public posts can be pinned to your profile.');
+  }
+  const owner = await one(env, 'SELECT is_private FROM users WHERE id = ?', user.id);
+  if (Number(owner?.is_private ?? 0) === 1) {
+    throw new HttpError(400, 'private_account', 'Make your account public before pinning posts.');
+  }
+  // Count and write in one SQL statement so concurrent requests cannot both
+  // take the last slot. The timestamp is also allocated inside that write.
+  const stamp = new Date().toISOString();
+  await run(env, `UPDATE posts SET pinned_at = CASE
+      WHEN COALESCE((SELECT MAX(pinned_at) FROM posts WHERE user_id = ?), '') >= ?
+      THEN strftime('%Y-%m-%dT%H:%M:%fZ', (SELECT MAX(pinned_at) FROM posts WHERE user_id = ?), '+0.001 seconds')
+      ELSE ? END
+    WHERE id = ? AND user_id = ? AND pinned_at IS NULL AND deleted_at IS NULL
+      AND COALESCE(audience, 'EVERYONE') = 'EVERYONE'
+      AND EXISTS (SELECT 1 FROM users WHERE id = ? AND COALESCE(is_private, 0) = 0)
+      AND (SELECT COUNT(*) FROM posts WHERE user_id = ? AND pinned_at IS NOT NULL
+        AND deleted_at IS NULL AND COALESCE(audience, 'EVERYONE') = 'EVERYONE') < 3`,
+    user.id, stamp, user.id, stamp, post.id, user.id, user.id, user.id);
+  // Another request may have pinned this same post; report the current state.
+  const current = await one(env,
+    "SELECT COALESCE(audience, 'EVERYONE') AS audience, pinned_at FROM posts WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+    post.id, user.id);
+  if (!current) throw new HttpError(404, 'not_found', 'No such post');
+  if (current.audience !== 'EVERYONE') throw new HttpError(400, 'private_post', 'Only public posts can be pinned to your profile.');
+  const currentOwner = await one(env, 'SELECT is_private FROM users WHERE id = ?', user.id);
+  if (Number(currentOwner?.is_private ?? 0) === 1) throw new HttpError(400, 'private_account', 'Make your account public before pinning posts.');
+  if (current.pinned_at) return json({ pinned: true, pinned_at: current.pinned_at });
+  const count = await one(env,
+    "SELECT COUNT(*) AS total FROM posts WHERE user_id = ? AND pinned_at IS NOT NULL AND deleted_at IS NULL AND COALESCE(audience, 'EVERYONE') = 'EVERYONE'",
+    user.id);
+  if (Number(count?.total ?? 0) >= 3) throw new HttpError(409, 'pin_limit', 'You can pin up to 3 posts. Unpin one first.');
+  throw new HttpError(409, 'pin_state_changed', 'The post changed. Please try again.');
+}
+
 /** PATCH /api/posts/:id/privacy — save privacy choices on your own post at once. */
 async function updatePostPrivacy(request, env, params) {
   const user = await requireUser(request, env);
@@ -4682,6 +4786,8 @@ async function updatePostPrivacy(request, env, params) {
     const audience = String(body.audience ?? 'EVERYONE').toUpperCase();
     if (!POST_AUDIENCES.has(audience)) throw new HttpError(400, 'invalid_audience', 'Choose a valid audience');
     sets.push('audience = ?'); values.push(audience);
+    // A post that is no longer public leaves the pinned list at once.
+    if (audience !== 'EVERYONE') sets.push('pinned_at = NULL');
   }
   if (Object.prototype.hasOwnProperty.call(body, 'allow_comments')) {
     const value = body.allow_comments;
@@ -8691,6 +8797,8 @@ async function saveSetting(request, env, params) {
   if (key === 'privateAccount') {
     if (typeof body.value !== 'boolean') throw new HttpError(400, 'invalid_settings', 'Private account must be true or false');
     await run(env, 'UPDATE users SET is_private = ? WHERE id = ?', body.value ? 1 : 0, user.id);
+    // A private account stops showing profile pins, so clear them when it becomes private.
+    if (body.value) await run(env, 'UPDATE posts SET pinned_at = NULL WHERE user_id = ? AND pinned_at IS NOT NULL', user.id);
     return json({ saved: true, key, value: body.value });
   }
   // The app theme is saved on the account and must never follow the phone.
@@ -14469,6 +14577,7 @@ const ROUTES = [
   ['DELETE', /^\/api\/posts\/(?<id>[^/]+)$/, deletePost],
   ['PATCH', /^\/api\/posts\/(?<id>[^/]+)$/, updatePost],
   ['PATCH', /^\/api\/posts\/(?<id>[^/]+)\/privacy$/, updatePostPrivacy],
+  ['POST', /^\/api\/posts\/(?<id>[^/]+)\/pin$/, setPostPinned],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/reuse$/, reusePost],
   ['GET', /^\/api\/users\/(?<username>[^/]+)\/mutual$/, mutualFriends],
 
