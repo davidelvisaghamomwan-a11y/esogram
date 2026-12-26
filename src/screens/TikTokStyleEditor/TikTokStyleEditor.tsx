@@ -6061,7 +6061,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             directionalLockEnabled
             keyboardShouldPersistTaps="always"
             showsHorizontalScrollIndicator={false}
-            scrollEnabled={!templatesOpen && !textEditing && !photoPinching && !dragging && !overlayGesture && !drawing && !busy && clips.length > 1}
+            scrollEnabled={!textEditing && !photoPinching && !dragging && !overlayGesture && !drawing && !busy && clips.length > 1}
             scrollEventThrottle={16}
             onMomentumScrollEnd={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
             onScrollEndDrag={(event) => syncPhotoCarousel(event.nativeEvent.contentOffset.x)}
@@ -6111,7 +6111,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       onError={() => markMedia(mediaKey, false)}
                     />
                   )}
-                  {canvasSheetOpen ? (
+                  {canvasSheetOpen || templatesOpen ? (
                     <Pressable accessibilityRole="button" accessibilityLabel="Close editor sheet"
                       style={StyleSheet.absoluteFill} onPress={onCanvasPress} />
                   ) : null}
@@ -6249,7 +6249,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
       {sheetMode === 'templates' ? (
         <SwipeSheet inline variant="templates" styles={styles} topInset={56 + insetTop}
-          bottomInset={insetBottom}
+          allowCanvasSwipe={clip.type === 'photo'} bottomInset={insetBottom}
           closeLabel="Dismiss templates from canvas" onClose={closeTemplates}>
           <TemplateSelector presets={templateChoices} selectedId={template}
             asset={{ type: clip.type, uri: clip.uri, thumbnail: thumbnails[clip.uri] }}
@@ -7394,6 +7394,7 @@ function SwipeSheet({
   inline = false,
   variant = 'default',
   topInset = 0,
+  allowCanvasSwipe = false,
   children,
 }: {
   styles: EditorStyles;
@@ -7403,6 +7404,7 @@ function SwipeSheet({
   inline?: boolean;
   variant?: 'default' | 'templates';
   topInset?: number;
+  allowCanvasSwipe?: boolean;
   children: ReactNode;
 }) {
   const translateY = useRef(new Animated.Value(0)).current;
@@ -7452,7 +7454,7 @@ function SwipeSheet({
   const content = (
       <View pointerEvents={inline ? 'box-none' : 'auto'}
         style={[inline ? styles.inlineSheet : styles.sheetScrim, { paddingBottom: bottomInset, top: topInset }]}>
-        {!inline || templateSheet ? <Pressable
+        {(!inline || templateSheet) && !allowCanvasSwipe ? <Pressable
           style={styles.sheetBackdrop}
           accessibilityRole="button"
           accessibilityLabel={closeLabel}
