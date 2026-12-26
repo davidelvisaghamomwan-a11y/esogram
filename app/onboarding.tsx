@@ -31,6 +31,8 @@ import {
   type OnboardingCreator,
 } from '@/lib/rankingApi';
 import { followRemote } from '@/lib/followApi';
+import { useProfileStore } from '@/store/profileStore';
+import { usePrivateStore } from '@/store/privateStore';
 
 type Step = 'interests' | 'people';
 
@@ -118,8 +120,40 @@ export default function OnboardingScreen() {
       if (!result.ok) throw new Error('follow_failed');
       if (result.requested) {
         setRequested((current) => ({ ...current, [username]: true }));
+        usePrivateStore.getState().recordRequested(username);
       } else {
         setFollowed((current) => ({ ...current, [username]: true }));
+        // A follow tap is the only way this screen follows someone. Keep the
+        // shared profile store in step, so the account shows as Following in
+        // the feed, profile and Follow lists after leaving onboarding.
+        const profile = useProfileStore.getState();
+        const viewer = profile.me;
+        if (viewer) {
+          const known = profile.users[username];
+          const users = known ? profile.users : {
+            ...profile.users,
+            [username]: {
+              id: creator.id || username,
+              username,
+              displayName: creator.name || username,
+              avatar: creator.avatarUrl || '',
+              bio: '',
+              website: null,
+              pronouns: '',
+              gender: '',
+              isPrivate: false,
+              isVerified: Boolean(creator.isVerified),
+              links: [],
+            },
+          };
+          const current = profile.following[viewer] ?? [];
+          useProfileStore.setState({
+            users,
+            following: current.includes(username)
+              ? profile.following
+              : { ...profile.following, [viewer]: [...current, username] },
+          });
+        }
       }
     } catch {
       setError(`Could not follow @${username}. Check your connection and try again.`);
