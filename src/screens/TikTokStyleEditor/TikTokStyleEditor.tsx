@@ -2929,17 +2929,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // One picker serves adding and replacing. A new sticker lands centre picture as a free layer;
   // there is no sticker mode, box, Remove or Done step.
   const onPickSticker = useCallback(
-    (emoji: string, label: string, art?: boolean) => {
+    (emoji: string, label: string, art?: boolean, stickerKind?: StickerKind) => {
+      const kind: StickerKind = stickerKind ?? 'Emoji';
       if (replaceStickerId) {
         // Replace keeps the exact position, size and rotation of the old sticker.
-        updateSticker(replaceStickerId, { kind: 'Emoji', label, emoji, ...(art ? { art: true } : {}) });
+        updateSticker(replaceStickerId, { kind, label, emoji, ...(art ? { art: true } : {}) });
         if (isImageStickerValue(emoji)) updateSticker(replaceStickerId, { kind: 'GIF' });
         setReplaceStickerId(null);
         setPanel(null);
         setSelection(null);
         return;
       }
-      const id = addSticker('Emoji', label, emoji);
+      const id = addSticker(kind, label, emoji);
       if (isImageStickerValue(emoji)) updateSticker(id, { kind: 'GIF', ...(art ? { art: true } : {}) });
       // Both photos and videos keep stickers on the selected slide.
       if (clip?.type === 'video') {

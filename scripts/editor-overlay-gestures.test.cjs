@@ -39,7 +39,7 @@ assert.match(liveStyle, /\{ scale: pinch\.value \}/, 'live pinch scales around t
 assert.match(liveStyle, /\{ rotate: `\$\{baseRotation \+ twist\.value\}rad` \}/, 'live twist adds to the committed rotation');
 
 /* Every sticker kind draws; GIF URLs draw an image, other kinds draw a readable card. */
-for (const kind of ['GIF', 'Poll', 'Location', 'Mention', 'Hashtag', 'Music', 'Timer', 'Question', 'Emoji']) {
+for (const kind of ['GIF', 'Poll', 'Location', 'Mention', 'Hashtag', 'Music', 'Timer', 'Question', 'Weather', 'Emoji']) {
   assert.ok(overlays.includes(`${kind}:`), `${kind} sticker has a look`);
 }
 assert.match(overlays, /source=\{\{ uri: gifUri \}\}/, 'GIF stickers can draw an image URL');

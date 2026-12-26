@@ -328,6 +328,7 @@ const CATEGORY_LABELS: Record<StickerKind, string> = {
   Music: 'Add music',
   Timer: '00:00',
   Question: 'Ask me a question',
+  Weather: 'Weather',
   Emoji: 'Sticker',
   Link: 'Add link',
 };

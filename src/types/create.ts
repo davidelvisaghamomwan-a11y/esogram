@@ -163,6 +163,7 @@ export type StickerKind =
   | 'Music'
   | 'Timer'
   | 'Question'
+  | 'Weather'
   | 'Emoji';
 
 export type StickerOverlay = {

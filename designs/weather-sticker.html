@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;background:#0b0b0e;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.phone{width:430px;height:932px;overflow:hidden;position:relative;background:#111}
+.scene{position:absolute;inset:0;background:radial-gradient(circle at 68% 24%,rgba(255,196,120,.4),transparent 28%),linear-gradient(180deg,#1d2e4d,#4b4552 55%,#181820)}
+.hill{position:absolute;left:-20px;right:-20px;bottom:440px;height:130px;background:#262b42;clip-path:polygon(0 100%,12% 35%,25% 70%,42% 20%,60% 65%,78% 28%,100% 75%,100% 100%)}
+.person{position:absolute;left:50%;top:160px;transform:translateX(-50%);width:130px;text-align:center}
+.head{width:66px;height:76px;margin:0 auto;border-radius:32px 32px 26px 26px;background:#9b6b54;border-top:14px solid #2d2520}
+.body{width:132px;height:210px;border-radius:56px 56px 0 0;background:#a7a7b0;margin:-4px auto 0}
+.weatherCard{position:absolute;left:26px;top:132px;display:flex;align-items:center;gap:9px;padding:10px 15px;border-radius:18px;background:rgba(13,20,38,.8);box-shadow:0 6px 18px rgba(0,0,0,.3)}
+.weatherCard .icon{font-size:30px;line-height:1}.weatherCard b{display:block;color:#fff;font-size:18px;font-weight:800;line-height:1.05}.weatherCard small{display:block;color:#DCE4F5;font-size:11.5px;font-weight:700;margin-top:2px}
+.topbar{position:absolute;top:24px;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:0 24px;color:#ddd}
+.topbar span{font-size:24px}.topbar b{font-size:17px;letter-spacing:.2px}
+.sheet{position:absolute;left:0;right:0;bottom:0;height:500px;background:#111114;border-radius:26px 26px 0 0;border-top:1px solid #2c2c31;padding:10px 0 12px}
+.handle{width:36px;height:4px;border-radius:2px;background:#5c5c63;margin:0 auto 10px}
+.tabs{display:flex;align-items:center;gap:10px;padding:0 14px 6px;color:#fff}
+.icon{width:34px;height:34px;border-radius:17px;background:#26262b;display:flex;align-items:center;justify-content:center;font-size:16px}
+.icon.on{background:#fff;color:#111}
+.title{margin-left:4px;line-height:1.05}.title b{display:block;font-size:17px}.title small{display:block;font-size:11px;color:#9b9ba1;margin-top:3px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;padding:12px 12px 0}
+.tile{aspect-ratio:1;border-radius:12px;background:#1e1e23;display:flex;align-items:center;justify-content:center;border:1px solid transparent}
+.tile.sel{border-color:#fff}
+.wcard{width:100%;height:100%;border-radius:12px;background:#1E2A44;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
+.wcard .wIcon{font-size:31px;line-height:34px}.wcard b{color:#fff;font-size:16px;font-weight:900}.wcard small{color:#C8D4EA;font-size:10px;font-weight:700;text-align:center;padding:0 3px}
+.foot{position:absolute;left:18px;right:18px;bottom:22px;color:#a5a5ad;font-size:12px;line-height:1.35;text-align:center}
+.bar{position:absolute;bottom:7px;left:50%;transform:translateX(-50%);width:136px;height:4px;border-radius:2px;background:#d8d8dd}
+</style></head><body><div class="phone"><div class="scene"></div><div class="hill"></div><div class="person"><div class="head"></div><div class="body"></div></div>
+<div class="weatherCard"><span class="icon">☀️</span><div><b>24°</b><small>Sunny</small></div></div>
+<div class="topbar"><span>‹</span><span>A</span><span>◉</span><span>▣</span><span>☰</span><span>◷</span><span>♪</span><span>▧</span><b>Done</b></div>
+<div class="sheet"><div class="handle"></div><div class="tabs"><div class="icon">⌕</div><div class="icon">☆</div><div class="icon on">☺</div><div class="icon">🎨</div><div class="icon">😍</div><div class="icon">🍂</div><div class="icon">✨</div><div class="title"><b>Stickers</b><small>Weather · choose a card</small></div></div>
+<div class="grid">
+<div class="tile sel"><div class="wcard"><span class="wIcon">☀️</span><b>24°</b><small>Sunny</small></div></div>
+<div class="tile"><div class="wcard"><span class="wIcon">⛅</span><b>21°</b><small>Partly cloudy</small></div></div>
+<div class="tile"><div class="wcard"><span class="wIcon">☁️</span><b>18°</b><small>Cloudy</small></div></div>
+<div class="tile"><div class="wcard"><span class="wIcon">🌧️</span><b>17°</b><small>Rain</small></div></div>
+<div class="tile"><div class="wcard"><span class="wIcon">⛈️</span><b>15°</b><small>Thunder</small></div></div>
+<div class="tile"><div class="wcard"><span class="wIcon">❄️</span><b>-2°</b><small>Snow</small></div></div>
+<div class="tile"><div class="wcard"><span class="wIcon">🌙</span><b>16°</b><small>Clear night</small></div></div>
+<div class="tile"><div class="wcard"><span class="wIcon">🌬️</span><b>19°</b><small>Windy</small></div></div>
+</div><div class="foot">Tap a weather card to add it to your video.<br>Drag, pinch and trim it like any other sticker.</div><div class="bar"></div></div></div></body></html>

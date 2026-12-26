@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { EMOJIS, STICKERS } from '@/data/mockStickers';
 import { gifPreview, isGiphyConfigured, searchGifs, trending, trendingStickers, type GiphyGif } from '@/lib/giphy';
+import type { StickerKind } from '@/src/types/create';
 
 const LEGACY_EMOJI = [
   ['😀', 'Smile'], ['🔥', 'Fire'], ['❤️', 'Heart'], ['⭐', 'Star'], ['🎉', 'Celebrate'], ['✨', 'Sparkle'],
@@ -36,7 +37,10 @@ type GridEntry =
   | { kind: 'date'; month: string; day: string }
   | { kind: 'glyph'; glyph: string; label: string; favoriteKey: string }
   | { kind: 'giphy'; gif: GiphyGif; isGif: boolean }
-  | { kind: 'art'; id: string; label: string; source: number };
+  | { kind: 'art'; id: string; label: string; source: number }
+  | { kind: 'weather' }
+  | { kind: 'weatherBack' }
+  | { kind: 'weatherOption'; id: string; glyph: string; label: string };
 
 const GIPHY_CACHE = new Map<string, GiphyGif>();
 
@@ -99,6 +103,17 @@ const ART_ITEMS = [
   { id: 'thumbs', label: 'Thumbs up', keywords: ['like', 'yes', 'good'], source: require('../../../assets/stickers/art/thumbs.png') },
 ] as const;
 
+const WEATHER_OPTIONS = [
+  { id: 'sunny', glyph: '☀️', label: 'Sunny · 24°', keywords: ['weather', 'sun', 'warm', 'hot'] },
+  { id: 'partly', glyph: '⛅', label: 'Partly cloudy · 21°', keywords: ['weather', 'sun', 'cloud', 'mild'] },
+  { id: 'cloudy', glyph: '☁️', label: 'Cloudy · 18°', keywords: ['weather', 'cloud', 'cool'] },
+  { id: 'rain', glyph: '🌧️', label: 'Rain · 17°', keywords: ['weather', 'rain', 'wet', 'umbrella'] },
+  { id: 'thunder', glyph: '⛈️', label: 'Thunder · 15°', keywords: ['weather', 'storm', 'lightning'] },
+  { id: 'snow', glyph: '❄️', label: 'Snow · -2°', keywords: ['weather', 'snow', 'cold', 'winter'] },
+  { id: 'night', glyph: '🌙', label: 'Clear night · 16°', keywords: ['weather', 'night', 'moon', 'clear'] },
+  { id: 'windy', glyph: '🌬️', label: 'Windy · 19°', keywords: ['weather', 'wind', 'breeze'] },
+] as const;
+
 type TopTab = 'art' | 'stickers' | 'favorites' | 'emoji' | 'seasonal' | 'sparkle';
 
 function formatClock(date: Date) {
@@ -131,7 +146,7 @@ function matchesQuery(label: string, keywords: readonly string[], query: string)
 export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: {
   favorites: readonly string[];
   onFavorite: (item: string) => void;
-  onPick: (emoji: string, label: string, art?: boolean) => void;
+  onPick: (emoji: string, label: string, art?: boolean, kind?: StickerKind) => void;
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -147,6 +162,7 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
   const [giphyLoading, setGiphyLoading] = useState(false);
   const [giphyError, setGiphyError] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [weatherOpen, setWeatherOpen] = useState(false);
   const searchInput = useRef<TextInput>(null);
 
   const stripHeight = Math.max(64, insets.top + 56);
@@ -247,6 +263,13 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
   }), []);
 
   const entries = useMemo<GridEntry[]>(() => {
+    if (weatherOpen && !gifMode) {
+      const matches = WEATHER_OPTIONS.filter((item) => matchesQuery(item.label, item.keywords, term));
+      return [
+        ...(term ? [] : [{ kind: 'weatherBack' } as const]),
+        ...matches.map((item) => ({ kind: 'weatherOption' as const, id: item.id, glyph: item.glyph, label: item.label })),
+      ];
+    }
     if (topTab === 'art' && !gifMode) {
       return ART_ITEMS
         .filter((item) => matchesQuery(item.label, item.keywords, term))
@@ -304,13 +327,14 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
       { kind: 'upload' },
       { kind: 'time', hours: clock.hours, minutes: clock.minutes },
       { kind: 'date', month: date.month, day: date.day },
+      { kind: 'weather' },
     ];
     const normal = localMatches[0];
     if (normal) list.push(glyphEntry(normal));
     list.push(...giphyMatches.map((gif) => gifEntry(gif, false)));
     list.push(...localMatches.slice(normal ? 1 : 0).map(glyphEntry));
     return list;
-  }, [clock.hours, clock.minutes, date.day, date.month, favorites, gifEntry, gifMode, giphyGifs, giphyStickers, glyphEntry, searchResults, term, topTab]);
+  }, [clock.hours, clock.minutes, date.day, date.month, favorites, gifEntry, gifMode, giphyGifs, giphyStickers, glyphEntry, searchResults, term, topTab, weatherOpen]);
 
   const pickUpload = useCallback(async () => {
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
@@ -333,6 +357,7 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
 
   const selectTopTab = useCallback((next: TopTab) => {
     setGifMode(false);
+    setWeatherOpen(false);
     setTopTab(next);
   }, []);
 
@@ -513,6 +538,45 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
                     <Text style={styles.dateMonth}>{entry.month}</Text>
                     <Text style={styles.dateDay}>{entry.day}</Text>
                   </View>
+                </Pressable>
+              );
+            }
+            if (entry.kind === 'weather') {
+              return (
+                <Pressable
+                  key="action:weather"
+                  accessibilityRole="button"
+                  accessibilityLabel="Add weather sticker"
+                  onPress={() => { setWeatherOpen(true); setQuery(''); }}
+                  style={[styles.tile, { width: tileSize, height: tileSize }]}>
+                  <View style={styles.weatherTile}><Text style={styles.weatherTileIcon}>☀️</Text><Text style={styles.weatherTileLabel}>Weather</Text></View>
+                </Pressable>
+              );
+            }
+            if (entry.kind === 'weatherBack') {
+              return (
+                <Pressable
+                  key="action:weather-back"
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to stickers"
+                  onPress={() => { setWeatherOpen(false); setQuery(''); }}
+                  style={[styles.tile, { width: tileSize, height: tileSize }]}>
+                  <View style={styles.weatherBack}><Ionicons name="arrow-back" size={24} color="#FFFFFF" /><Text style={styles.actionLabel}>Back</Text></View>
+                </Pressable>
+              );
+            }
+            if (entry.kind === 'weatherOption') {
+              const [condition, temperature] = entry.label.split(' · ');
+              return (
+                <Pressable
+                  key={`weather:${entry.id}:${index}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${entry.label} weather sticker`}
+                  onPress={() => onPick(entry.glyph, entry.label, false, 'Weather')}
+                  style={[styles.tile, { width: tileSize, height: tileSize }]}>
+                  <View style={styles.weatherOption}><Text style={styles.weatherOptionIcon}>{entry.glyph}</Text>
+                    <Text style={styles.weatherOptionTemp}>{temperature}</Text>
+                    <Text style={styles.weatherOptionCondition}>{condition}</Text></View>
                 </Pressable>
               );
             }
@@ -713,4 +777,14 @@ const styles = StyleSheet.create({
   favoriteMark: { position: 'absolute', right: 5, top: 5 },
   loadingRow: { width: '100%', paddingVertical: 28, alignItems: 'center' },
   emptyText: { width: '100%', color: '#B8B8BC', fontSize: 14, fontWeight: '600', textAlign: 'center', paddingVertical: 32, paddingHorizontal: 24 },
+
+  weatherTile: { alignItems: 'center', justifyContent: 'center', gap: 3 },
+  weatherTileIcon: { fontSize: 30 },
+  weatherTileLabel: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  weatherBack: { alignItems: 'center', justifyContent: 'center', gap: 4 },
+  weatherOption: { width: '100%', height: '100%', borderRadius: 12, backgroundColor: '#1E2A44', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  weatherOptionIcon: { fontSize: 28, lineHeight: 32 },
+  weatherOptionTemp: { color: '#FFFFFF', fontSize: 15, fontWeight: '900', marginTop: 2 },
+  weatherOptionCondition: { color: '#C8D4EA', fontSize: 9.5, fontWeight: '700', marginTop: 1, textAlign: 'center' },
 });
+

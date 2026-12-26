@@ -291,6 +291,7 @@ const STICKER_LOOKS: Record<StickerKind, { glyph: string; card: boolean }> = {
   Music: { glyph: '♫', card: true },
   Timer: { glyph: '⏱', card: true },
   Question: { glyph: '?', card: true },
+  Weather: { glyph: '☀️', card: false },
   Emoji: { glyph: '😀', card: false },
 };
 
@@ -328,6 +329,22 @@ export function StickerOverlayNode({
           style={item.art ? { width: 88 * size, height: 88 * size } : { width: 96 * size, height: 72 * size, borderRadius: 10 * size }}
           resizeMode={item.art ? 'contain' : 'cover'}
         />
+      </View>
+    );
+  }
+
+  if (item.kind === 'Weather') {
+    const [condition, ...temperature] = ((item.label ?? '').split(' · ').length > 1 ? item.label.split(' · ') : [item.label ?? 'Weather', '']);
+    return (
+      <View style={styles.sticker}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 * size, paddingHorizontal: 14 * size,
+          paddingVertical: 9 * size, borderRadius: 16 * size, backgroundColor: 'rgba(13,20,38,0.8)' }}>
+          <Text style={{ fontSize: 28 * size }}>{emoji || look.glyph}</Text>
+          <View>
+            <Text style={{ color: '#FFFFFF', fontSize: 17 * size, fontWeight: '800', lineHeight: 20 * size }}>{temperature.join(' · ') || condition}</Text>
+            <Text style={{ color: '#DCE4F5', fontSize: 11 * size, fontWeight: '700', marginTop: 1 * size }}>{temperature.length ? condition : 'Weather'}</Text>
+          </View>
+        </View>
       </View>
     );
   }
