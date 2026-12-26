@@ -43,7 +43,7 @@ function fixture(platform, nativePreview = false) {
     (name) => { if (!(name in imports)) throw Error(name); return imports[name]; }, module, module.exports, AudioContext,
     { location: { href: 'https://example.test/editor', origin: 'https://example.test' } });
   const clip = { id: 'a', uri: platform === 'web' ? 'https://example.test/a.mp4' : 'file:///a.mp4', type: 'video', start: 2, end: 6, sourceDuration: 10 };
-  function render() { cursor = 0; return module.exports.VoiceEffectsSheet({ clip, onClose: () => closed++, onRecord: (position) => recorded.push(position) }); }
+  function render() { cursor = 0; return module.exports.VoiceEffectsSheet({ clip, onClose: () => closed++, onRecord: (position) => recorded.push(position), onSave: () => true }); }
   function find(tree, match) {
     if (!tree || typeof tree !== 'object') return undefined;
     if (match(tree)) return tree;
@@ -71,11 +71,11 @@ test('preview plays and pauses, and seeking stays inside the trimmed clip', asyn
   f.button(tree, 'Cancel voice effects').props.onPress(); assert.equal(f.closed, 1);
 });
 
-test('an audition cannot be saved or recorded until cleared', async () => {
+test('an audition can be saved, but a voiceover cannot be recorded until cleared', async () => {
   const f = fixture('web'); let tree = f.render();
   f.button(tree, 'Echo').props.onPress(); await flush(); tree = f.render();
   assert.equal(f.button(tree, 'Echo').props.accessibilityState.selected, true);
-  assert.equal(f.button(tree, 'Save voice effects').props.disabled, true);
+  assert.equal(f.button(tree, 'Save voice effects').props.disabled, false);
   assert.equal(f.button(tree, 'Record voiceover').props.disabled, true);
   f.button(tree, 'Clear voice effect').props.onPress(); await flush(); tree = f.render();
   assert.equal(f.button(tree, 'Save voice effects').props.disabled, false);
@@ -85,12 +85,12 @@ test('an audition cannot be saved or recorded until cleared', async () => {
   f.button(tree, 'Save voice effects').props.onPress(); assert.equal(f.closed, 1);
 });
 
-test('Vibrato can be auditioned in the video editor and cleared', async () => {
+test('Vibrato can be auditioned, saved, and cleared in the video editor', async () => {
   const f = fixture('web'); let tree = f.render();
   assert.equal(f.button(tree, 'Vibrato').props.disabled, false);
   f.button(tree, 'Vibrato').props.onPress(); await flush(); tree = f.render();
   assert.equal(f.button(tree, 'Vibrato').props.accessibilityState.selected, true);
-  assert.equal(f.button(tree, 'Save voice effects').props.disabled, true);
+  assert.equal(f.button(tree, 'Save voice effects').props.disabled, false);
   f.button(tree, 'Clear voice effect').props.onPress(); await flush(); tree = f.render();
   assert.equal(f.button(tree, 'Save voice effects').props.disabled, false);
 });
@@ -196,7 +196,7 @@ test('a supported Android preview sends effect, seek and playback commands and i
   assert.equal(props.playing, true);
   assert.equal(props.seekMs, 2000);
   assert.equal(props.seekToken, 1);
-  assert.equal(f.button(tree, 'Save voice effects').props.disabled, true);
+  assert.equal(f.button(tree, 'Save voice effects').props.disabled, false);
   assert.equal(f.button(tree, 'Vibrato').props.disabled, false);
   const firstRevision = props.revision;
   f.slider(tree).props.onChangeEnd(4.5); await flush(); tree = f.render();
