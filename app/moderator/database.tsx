@@ -93,7 +93,7 @@ export default function AdminDatabase() {
             <Text style={{ color: t.textMuted, marginTop: 4, fontSize: 11 }}>Last refreshed: {new Date(overview.refreshedAt).toLocaleString()}</Text>
           </View>
           <Text style={[s.heading, { color: t.text }]}>Database tables</Text>
-          <Text style={{ color: t.textMuted, fontSize: 12, marginBottom: 10 }}>Select a table to inspect up to 30 latest available rows. Credential-like columns are hidden.</Text>
+          <Text style={{ color: t.textMuted, fontSize: 12, marginBottom: 10 }}>Select a table to inspect up to 30 rows. Credential-like columns are hidden.</Text>
           <View style={s.tableList}>
             {overview.tables.map((name) => <Pressable key={name} onPress={() => void openTable(name)} style={[s.tableButton, { backgroundColor: selected === name ? t.accent : t.surface, borderColor: selected === name ? t.accent : t.border }]}>
               <Text numberOfLines={1} style={{ color: selected === name ? t.onAccent : t.text, fontWeight: '700', flex: 1 }}>{name}</Text>
