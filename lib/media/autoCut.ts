@@ -24,6 +24,52 @@ export interface AutoCutPlan {
   presetId: AutoCutPresetId;
   segments: AutoCutSegment[];
   maxDurationMs: number;
+  /** Missing on older drafts, which use the active clip. */
+  clipId?: string;
+}
+
+type AutoCutClip = { id: string; type: string; start: number; end: number; sourceDuration: number; initialSpeed?: number; editSpeed?: number; speedCurve?: unknown };
+
+/** Apply an AutoCut plan only to its source clip, preserving the other clips' speeds and trims. */
+export function autoCutExportClips<T extends AutoCutClip>(clips: T[], plan: AutoCutPlan | null, currentIndex: number, speed: number): T[] {
+  if (!plan || plan.presetId === 'original') return clips;
+  if (!Number.isFinite(speed) || speed <= 0 || !plan.segments.length) throw new Error('The AutoCut plan is invalid. Reset AutoCut and try again.');
+  if (plan.clipId && clips.filter((clip) => clip.id === plan.clipId).length !== 1) {
+    throw new Error('The AutoCut clip is missing or duplicated. Reset AutoCut and try again.');
+  }
+  const index = plan.clipId ? clips.findIndex((clip) => clip.id === plan.clipId) : currentIndex;
+  const clip = clips[index];
+  if (!clip || clip.type !== 'video') throw new Error('The AutoCut clip is missing. Reset AutoCut and try again.');
+  if (clip.speedCurve) throw new Error('Reset the speed curve before applying AutoCut.');
+  const first = plan.segments[0], last = plan.segments[plan.segments.length - 1];
+  const rate = first.playbackRate;
+  if (plan.segments.some((segment, at) => !Number.isFinite(segment.startMs) || !Number.isFinite(segment.endMs) ||
+      segment.endMs <= segment.startMs || segment.playbackRate !== rate ||
+      (at > 0 && segment.startMs !== plan.segments[at - 1].endMs))) {
+    throw new Error('The AutoCut plan is invalid. Reset AutoCut and try again.');
+  }
+  const start = Math.max(0, clip.start, first.startMs / 1000);
+  const end = Math.min(clip.sourceDuration, clip.end, last.endMs / 1000);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || !Number.isFinite(rate) || rate < 0.25 || rate > 4) {
+    throw new Error('The AutoCut plan no longer matches this clip. Reset AutoCut and try again.');
+  }
+  return clips.map((item, at) => at === index
+    ? { ...item, start, end, initialSpeed: rate / speed, editSpeed: undefined }
+    : item);
+}
+
+export function autoCutForClip(plan: AutoCutPlan | null, clipId: string | undefined): AutoCutPlan | null {
+  return plan && (!plan.clipId || plan.clipId === clipId) ? plan : null;
+}
+
+/** Convert punch boundaries that survive trimming to positions on the output timeline. */
+export function autoCutPunchCenters(plan: AutoCutPlan, startMs: number, endMs: number, timelineStartMs: number): number[] {
+  const rate = plan.segments[0]?.playbackRate;
+  if (!rate || !Number.isFinite(rate) || rate <= 0) return [];
+  return plan.segments.slice(0, -1).flatMap((segment) =>
+    segment.transition === 'punch_zoom' && segment.endMs > startMs && segment.endMs < endMs
+      ? [timelineStartMs + (segment.endMs - startMs) / rate]
+      : []);
 }
 
 export const AUTOCUT_MAX_BUDGET_MS = 30_000;

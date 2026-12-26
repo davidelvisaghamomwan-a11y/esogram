@@ -103,7 +103,7 @@ import {
   timelineStartOf,
 } from '@/src/store/editorStore';
 import type { EditorClip, FilterName, MediaAsset, StickerKind, StickerOverlay, TextOverlay } from '@/src/types/create';
-import { autoCutPunchStrength, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
+import { autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
 import { buildEditorDraft, draftPublishMetadata } from './unifiedDraft';
 import { CaptionTranscribeError, transcribeCaptions } from './captionTranscribe';
 import MediaGalleryPicker from '@/src/components/MediaGalleryPicker';
@@ -1398,8 +1398,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const duckedOriginalLevel = originalPreviewLevel * (duckingEnabled && (voiceRecording || voicePlaying) ? 0.3 : 1);
   const clipSpeed = clip ? effectiveClipSpeed(clip, speed) : speed;
   // Presets use a uniform playback rate in the export. Apply it to both preview surfaces.
-  const activeClipSpeed = autoCutPlan && autoCutPlan.presetId !== 'original'
-    ? autoCutPlan.segments[0]?.playbackRate ?? clipSpeed
+  const currentAutoCut = autoCutForClip(autoCutPlan, clip?.id);
+  const activeClipSpeed = currentAutoCut && currentAutoCut.presetId !== 'original'
+    ? currentAutoCut.segments[0]?.playbackRate ?? clipSpeed
     : clipSpeed;
   const syncWebVideoSettings = useCallback(() => {
     if (Platform.OS === 'web') {
@@ -1881,7 +1882,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     return strongest;
   }, [clips, playhead, speed, transitionId]);
   const autoCutZoom = clip?.type === 'video'
-    ? autoCutPunchStrength(autoCutPlan, clip.start * 1000, (playhead - timelineStartOf(clips, currentClip, speed)) * 1000)
+    ? autoCutPunchStrength(currentAutoCut, clip.start * 1000, (sourceAtTimeline(clips, playhead, speed).source - clip.start) * 1000 / activeClipSpeed)
     : 0;
 
   // A photo slide shows its overlays for the whole slide; a video shows them at the playhead.
@@ -1914,39 +1915,36 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         const clock = clipCurveClock(clip, speed);
         if (clock) curveRateController.current?.request(clock.atSource(position * 1000).rate);
       }
-      // AutoCut preview: seek and loop through the active segment schedule without
-      // touching the source file. The sheet and playback stay live.
-      const plan = storySelected ? null : state.autoCutPlan;
+      // AutoCut previews only the selected source clip and its current trim.
+      const plan = storySelected ? null : autoCutForClip(state.autoCutPlan, clip?.id);
+      let previewStart = trimStart;
+      let previewEnd = trimEnd;
       if (plan && plan.presetId !== 'original' && plan.segments.length > 0 && clip?.type === 'video') {
+        const startMs = Math.max(clip.start * 1000, plan.segments[0].startMs);
+        const endMs = Math.min(clip.end * 1000, plan.segments[plan.segments.length - 1].endMs);
         const posMs = Math.round(position * 1000);
-        const active = plan.segments.find((segment) => posMs >= segment.startMs && posMs < segment.endMs);
-        if (!active || posMs >= plan.segments[plan.segments.length - 1].endMs) {
-          const next = active
-            ? plan.segments[(plan.segments.indexOf(active) + 1) % plan.segments.length]
-            : plan.segments[0];
-          if (next) {
-            void videoRef.current?.setStatusAsync({
-              positionMillis: next.startMs,
-              shouldPlay: playingRef.current,
-              rate: next.playbackRate,
-            }).catch(() => {});
-            setPlayhead(timelineStartOf(clips, state.currentClip, speed) + Math.max(0, next.startMs / 1000 - trimStart) / effectiveClipSpeed(clips[state.currentClip], speed));
+        if (endMs > startMs) {
+          previewStart = startMs / 1000;
+          previewEnd = endMs / 1000;
+          if (posMs < startMs) {
+            void videoRef.current?.setStatusAsync({ positionMillis: startMs, shouldPlay: playingRef.current,
+              rate: plan.segments[0].playbackRate }).catch(() => {});
+            setPlayhead(timelineAtSource(clips, state.currentClip, previewStart, speed));
+            return;
+          }
+          if (!status.didJustFinish && posMs < endMs - 50) {
+            setPlayhead(timelineAtSource(clips, state.currentClip, position, speed));
             return;
           }
         }
-        if (active) {
-          const base = timelineStartOf(clips, state.currentClip, speed);
-          setPlayhead(base + Math.max(0, position - trimStart) / effectiveClipSpeed(clips[state.currentClip], speed));
-          return;
-        }
       }
-      const endsBeforeSource = !status.durationMillis || trimEnd * 1000 < status.durationMillis - 50;
-      if (playingRef.current && (status.didJustFinish || (endsBeforeSource && status.isPlaying && position >= trimEnd - 0.05))) {
+      const endsBeforeSource = !status.durationMillis || previewEnd * 1000 < status.durationMillis - 50;
+      if (playingRef.current && (status.didJustFinish || (endsBeforeSource && status.isPlaying && position >= previewEnd - 0.05))) {
         if (mixedPost) {
           setPlaying(true);
           setPlaybackCycle((value) => value + 1);
           setPlayhead(timelineStartOf(clips, state.currentClip, speed));
-          void videoRef.current?.setStatusAsync({ positionMillis: trimStart * 1000, shouldPlay: true }).catch(() => {});
+          void videoRef.current?.setStatusAsync({ positionMillis: previewStart * 1000, shouldPlay: true }).catch(() => {});
           return;
         }
         const nextIndex = state.currentClip + 1 < clips.length ? state.currentClip + 1 : 0;
@@ -1957,7 +1955,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           if (nextIndex === 0) setPlaybackCycle((value) => value + 1);
           const next = clips[nextIndex];
           if (next?.type === 'video') {
-            const target = Math.max(0, next.start) * 1000;
+            const nextPlan = storySelected ? null : autoCutForClip(state.autoCutPlan, next.id);
+            const target = Math.max(0, next.start * 1000, nextPlan?.segments[0]?.startMs ?? 0);
             void videoRef.current?.setPositionAsync(target).catch(() => {});
             setTimeout(() => {
               void videoRef.current?.setPositionAsync(target).catch(() => {});
@@ -1969,7 +1968,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         setPlaying(true);
         setPlaybackCycle((value) => value + 1);
         setPlayhead(timelineStartOf(clips, state.currentClip, speed));
-        void videoRef.current?.setStatusAsync({ positionMillis: trimStart * 1000, shouldPlay: true }).catch(() => {});
+        void videoRef.current?.setStatusAsync({ positionMillis: previewStart * 1000, shouldPlay: true }).catch(() => {});
         return;
       }
       // Loading, buffering and loop seeks can report isPlaying=false without a pause request.
@@ -2057,9 +2056,10 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
 
   const applyAutoCut = useCallback((preset: AutoCutPresetId) => {
     if (clip?.type !== 'video') return;
+    if (preset !== 'original' && clip.speedCurve) { setError('Reset the speed curve before applying AutoCut.'); return; }
     const plan = buildAutoCutPlanForRange(preset, clip.start * 1000, Math.min(clip.end, clip.sourceDuration) * 1000);
     if (!plan) { setError('Choose a valid video range before using AutoCut.'); return; }
-    setAutoCutPlan(preset === 'original' ? null : plan);
+    setAutoCutPlan(preset === 'original' ? null : { ...plan, clipId: clip.id });
     setAutoCutPreset(preset);
     setAutoCutOpen(false);
     // Playback stays looping; restart from the first segment so the cut starts at once.
@@ -2068,7 +2068,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       const positionMillis = preset === 'original' ? Math.round(clip.start * 1000) : plan.segments[0]?.startMs ?? 0;
       void videoRef.current?.setStatusAsync({ positionMillis, shouldPlay: true }).catch(() => {});
     }
-  }, [clip?.sourceDuration, clip?.start, clip?.end, clip?.type, setAutoCutPlan]);
+  }, [clip?.id, clip?.sourceDuration, clip?.start, clip?.end, clip?.type, clip?.speedCurve, setAutoCutPlan]);
 
   const resetAutoCut = useCallback(() => {
     setAutoCutPlan(null);
@@ -2758,15 +2758,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       // AutoCut is applied on export: trim the active clip to the plan window and
       // use the preset playback rate. Mixed carousel slides keep their own trim.
       const plan = !slideSpan ? state.autoCutPlan : null;
-      const activeClip = state.clips[state.currentClip] ?? original;
-      const autoCut = Boolean(plan && plan.presetId !== 'original' && plan.segments.length > 0 && activeClip?.type === 'video');
-      const exportClips = autoCut && plan && activeClip
-        ? state.clips.map((item) => item.id === activeClip.id
-          ? { ...item, start: Math.max(0, plan.segments[0].startMs / 1000), end: Math.min(item.sourceDuration, plan.segments[plan.segments.length - 1].endMs / 1000), initialSpeed: 1, editSpeed: undefined }
-          : item)
-        : state.clips;
-      const presetRate = autoCut && plan ? plan.segments[0]?.playbackRate ?? 1 : 1;
-      const exportSpeed = autoCut ? (Number.isFinite(presetRate) && presetRate > 0 ? presetRate : 1) : state.speed;
+      const autoCut = Boolean(plan && plan.presetId !== 'original');
+      const exportClips = autoCutExportClips(state.clips, plan, state.currentClip, state.speed);
+      const exportSpeed = state.speed;
       const total = timelineDuration(exportClips, exportSpeed);
       const effectWindows = effectTimelineWindows(exportClips, exportSpeed, fallbackEffect)
         .filter((window) => findReelEffect(window.id));
@@ -2829,16 +2823,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         return { ...media, uri: cut.uri, duration: cut.durationSec, mimeType: cut.mimeType, editedExport: true };
       }
       // Punch-zoom transitions peak at each AutoCut cut boundary in output time.
-      const autoCutIndex = autoCut && activeClip ? exportClips.findIndex((item) => item.id === activeClip.id) : -1;
+      const autoCutIndex = autoCut && plan ? (plan.clipId ? exportClips.findIndex((item) => item.id === plan.clipId) : state.currentClip) : -1;
       const punchZoomCentersMs: number[] = [];
-      if (autoCut && plan) {
-        let elapsedMs = autoCutIndex > 0 ? timelineStartOf(exportClips, autoCutIndex, exportSpeed) * 1000 : 0;
-        plan.segments.forEach((segment, index) => {
-          elapsedMs += Math.max(0, segment.endMs - segment.startMs) / exportSpeed;
-          if (index < plan.segments.length - 1 && segment.transition === 'punch_zoom') {
-            punchZoomCentersMs.push(elapsedMs);
-          }
-        });
+      if (autoCut && plan && autoCutIndex >= 0) {
+        const target = exportClips[autoCutIndex];
+        punchZoomCentersMs.push(...autoCutPunchCenters(plan, target.start * 1000, target.end * 1000,
+          timelineStartOf(exportClips, autoCutIndex, exportSpeed) * 1000));
       }
       // The Zoom transition uses the same native punch zoom at every clip cut.
       const zoomTransitionCentersMs: number[] = [];
@@ -5007,7 +4997,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       kind: 'Emoji', label: 'Template sticker',
     })) : [];
     useEditorStore.setState({
-      clips: fitted, speed: rate, autoCutPlan: choice && cutClip ? templateCut : baseline.autoCutPlan,
+      clips: fitted, speed: rate, autoCutPlan: choice && cutClip ? (templateCut ? { ...templateCut, clipId: cutClip.id } : null) : baseline.autoCutPlan,
       texts: [...layoutTexts, ...baseline.texts.slice(layoutTexts.length)],
       stickers: [...layoutStickers, ...baseline.stickers.slice(layoutStickers.length)],
     });

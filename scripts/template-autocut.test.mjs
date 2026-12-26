@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { autoCutPunchStrength, buildAutoCutPlan, buildAutoCutPlanForRange, buildTemplateAutoCutPlan } from '../lib/media/autoCut.ts';
+import { autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlan, buildAutoCutPlanForRange, buildTemplateAutoCutPlan } from '../lib/media/autoCut.ts';
+import { resolvePlaybackSpeed } from '../lib/media/playbackSpeed.ts';
 
 test('template cuts stay within the selected source range and retain playback speed', () => {
   for (const [start, end, rate] of [[4000, 11000, 0.5], [300, 800, 1], [2000, 62000, 1.5]]) {
@@ -53,7 +54,7 @@ test('applying a preset starts the preview inside the trimmed clip', async () =>
   }).outputText;
   const state = { plan: null, position: null, playing: false, error: null };
   const ctx = {
-    useCallback: fn => fn, clip: { type: 'video', start: 8, end: 10, sourceDuration: 60 }, buildAutoCutPlanForRange,
+    useCallback: fn => fn, clip: { id: 'clip-a', type: 'video', start: 8, end: 10, sourceDuration: 60 }, buildAutoCutPlanForRange,
     setAutoCutPlan: plan => { state.plan = plan; }, setAutoCutPreset() {}, setAutoCutOpen() {},
     setPlaying: value => { state.playing = value; }, setError: value => { state.error = value; },
     videoRef: { current: { setStatusAsync: async value => { state.position = value.positionMillis; } } },
@@ -62,12 +63,84 @@ test('applying a preset starts the preview inside the trimmed clip', async () =>
   apply('beat_15s');
   assert.equal(state.position, 8000);
   assert.equal(state.plan.segments[0].startMs, 8000);
+  assert.equal(state.plan.clipId, 'clip-a');
   assert.equal(state.plan.segments.at(-1).endMs, 10000);
   assert.equal(state.playing, true);
   apply('original');
   assert.equal(state.plan, null);
   assert.equal(state.position, 8000);
   assert.equal(state.error, null);
+});
+
+test('AutoCut stays on the selected source clip and preserves other clips at export', () => {
+  const clips = [
+    { id: 'a', type: 'video', start: 9, end: 14, sourceDuration: 30, initialSpeed: 2, editSpeed: 0.5 },
+    { id: 'b', type: 'video', start: 1, end: 10, sourceDuration: 20, initialSpeed: 0.5, editSpeed: 1.2 },
+  ];
+  const plan = { ...buildAutoCutPlanForRange('fast_punch', 8000, 15000), clipId: 'a' };
+  const result = autoCutExportClips(clips, plan, 1, 1.5);
+  assert.deepEqual([result[0].start, result[0].end], [9, 14]);
+  assert.equal(resolvePlaybackSpeed(1.5, result[0].initialSpeed, result[0].editSpeed), 1.15);
+  assert.equal(result[1], clips[1]);
+  assert.equal(autoCutForClip(plan, 'b'), null);
+  assert.equal(autoCutForClip(plan, 'a'), plan);
+  assert.deepEqual(autoCutPunchCenters(plan, 9000, 14000, 4000), [4000 + 1500 / 1.15, 4000 + 4000 / 1.15]);
+  const legacy = { ...plan, clipId: undefined };
+  assert.equal(autoCutForClip(legacy, 'b'), legacy);
+  assert.equal(autoCutExportClips(clips, legacy, 1, 1)[0], clips[0]);
+});
+
+test('AutoCut refuses missing, incompatible or stale source clips', () => {
+  const clip = { id: 'a', type: 'video', start: 0, end: 10, sourceDuration: 10 };
+  const plan = { ...buildAutoCutPlanForRange('fast_punch', 0, 10000), clipId: 'a' };
+  assert.throws(() => autoCutExportClips([], plan, 0, 1), /missing or duplicated/);
+  assert.throws(() => autoCutExportClips([clip, clip], plan, 0, 1), /missing or duplicated/);
+  assert.throws(() => autoCutExportClips([{ ...clip, start: 10, end: 11 }], plan, 0, 1), /no longer matches/);
+  assert.throws(() => autoCutExportClips([{ ...clip, speedCurve: [{ time: 0 }] }], plan, 0, 1), /speed curve/);
+  const segments = plan.segments.map((segment, index) => index === 1 ? { ...segment, startMs: segment.startMs + 1 } : segment);
+  assert.throws(() => autoCutExportClips([clip], { ...plan, segments }, 0, 1), /invalid/);
+  const mixedRate = plan.segments.map((segment, index) => index === 1 ? { ...segment, playbackRate: 2 } : segment);
+  assert.throws(() => autoCutExportClips([clip], { ...plan, segments: mixedRate }, 0, 1), /invalid/);
+});
+
+test('AutoCut preview respects the trim and advances to the next clip', () => {
+  const editor = readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
+  const start = editor.indexOf('  const onPlaybackStatus = useCallback(');
+  const end = editor.indexOf('\n  useEffect(', start);
+  assert.ok(start >= 0 && end > start);
+  const js = ts.transpileModule(`${editor.slice(start, end)}\nreturn onPlaybackStatus;`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const clips = [
+    { id: 'a', type: 'video', start: 9, end: 14, sourceDuration: 30 },
+    { id: 'b', type: 'video', start: 1, end: 10, sourceDuration: 20 },
+  ];
+  const plan = { ...buildAutoCutPlanForRange('fast_punch', 8000, 15000), clipId: 'a' };
+  const state = { clips, currentClip: 0, autoCutPlan: plan, setCurrentClip(index) { this.currentClip = index; } };
+  const seeks = [];
+  const context = {
+    useCallback: fn => fn, useEditorStore: { getState: () => state }, clips, clip: clips[0], currentClip: 0,
+    appActiveRef: { current: false }, timelineSeekInFlight: { current: false }, pendingTimelineSeek: { current: false },
+    playingRef: { current: true }, storySelected: false, mixedPost: false, speed: 1, trimStart: 9, trimEnd: 14,
+    setPlaying() {}, setPlaybackCycle() {}, setPlayhead() {}, setVideoStatus() {}, playbackKey: 'sample',
+    videoRef: { current: { setStatusAsync: async status => { seeks.push(status.positionMillis); },
+      setPositionAsync: async position => { seeks.push(position); } } },
+    autoCutForClip, timelineAtSource: (_clips, _index, source) => source, timelineStartOf: () => 0,
+    setTimeout() {},
+  };
+  const callback = () => new Function('context', `with (context) { ${js} }`)(context);
+  callback()({ isLoaded: true, isPlaying: true, positionMillis: 8500, durationMillis: 30000 });
+  assert.equal(seeks.at(-1), 9000);
+  callback()({ isLoaded: true, isPlaying: true, positionMillis: 14000, durationMillis: 30000 });
+  assert.equal(state.currentClip, 1);
+  assert.equal(seeks.at(-1), 1000);
+  context.clip = clips[1];
+  context.currentClip = 1;
+  context.trimStart = 1;
+  context.trimEnd = 10;
+  const previousSeeks = seeks.length;
+  callback()({ isLoaded: true, isPlaying: true, positionMillis: 3000, durationMillis: 20000 });
+  assert.equal(seeks.length, previousSeeks);
 });
 
 test('punch zoom preview follows cut boundaries at the template playback speed', () => {
