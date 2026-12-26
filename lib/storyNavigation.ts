@@ -5,6 +5,8 @@ type TrayStoryLike = {
   author: { username: string };
   createdAt?: string;
   expiresAt?: string;
+  /** Oldest unseen (or oldest) story time used only to order this ring. */
+  orderAt?: string;
   seen?: boolean;
   isMine?: boolean;
   audience?: string;
@@ -54,8 +56,8 @@ export function orderStoryTray<T extends TrayStoryLike>(
   const isOwn = (story: T) => story.isMine === true || (Boolean(me) && story.author.username === me);
   const own = stories.find((story) => isOwn(story) && isStoryLive(story, now));
   const time = (story: T) => {
-    const created = Date.parse(story.createdAt ?? '');
-    return Number.isFinite(created) ? created : 0;
+    const ordered = Date.parse(story.orderAt ?? story.createdAt ?? '');
+    return Number.isFinite(ordered) ? ordered : 0;
   };
   const others = stories.filter((story) => {
     if (isOwn(story)) return false;

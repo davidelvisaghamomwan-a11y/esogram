@@ -20,7 +20,16 @@ import {
 import { commentById, useCommentStore } from '@/store/commentStore';
 import { useProfileStore } from '@/store/profileStore';
 import { Notice, useNotice } from '@/components/profile/ui';
+import { submitPlatformReport, type PlatformReportInput } from '@/lib/api';
 import { goBack } from '@/utils/navigation';
+
+const API_REASON: Record<CommentReportReason, PlatformReportInput['reason']> = {
+  spam: 'spam',
+  harassment: 'harassment',
+  hate: 'hate',
+  false: 'false_info',
+  other: 'other',
+};
 
 export default function ReportCommentScreen() {
   const { commentId: raw } = useLocalSearchParams<{ commentId?: string }>();
@@ -33,13 +42,28 @@ export default function ReportCommentScreen() {
   const { notice, show } = useNotice();
 
   const [reason, setReason] = useState<CommentReportReason | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
   const comment = commentById(comments, commentId);
 
-  const submit = () => {
-    if (!reason || !comment) return;
-    reportComment(comment.id, reason);
-    show('Thanks for reporting. We will review it.');
-    setTimeout(() => goBack('/home'), 700);
+  const submit = async () => {
+    if (!reason || !comment || sending) return;
+    setSending(true);
+    setError('');
+    try {
+      await submitPlatformReport({
+        content_type: 'comment',
+        content_id: comment.id,
+        reason: API_REASON[reason],
+      });
+      reportComment(comment.id, reason);
+      show('Thanks for reporting. We will review it.');
+      setTimeout(() => goBack('/home'), 700);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not send report. Try again.');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -98,19 +122,20 @@ export default function ReportCommentScreen() {
           );
         })}
 
+        {error ? <Text style={{ color: theme.danger, marginTop: 12 }}>{error}</Text> : null}
         <Pressable
-          onPress={submit}
-          disabled={!reason || !comment}
+          onPress={() => void submit()}
+          disabled={!reason || !comment || sending}
           accessibilityRole="button"
           accessibilityLabel="Submit report"
           style={({ pressed }) => [
             styles.submit,
             {
               backgroundColor: theme.accent,
-              opacity: !reason || !comment ? 0.45 : pressed ? 0.85 : 1,
+              opacity: !reason || !comment || sending ? 0.45 : pressed ? 0.85 : 1,
             },
           ]}>
-          <Text style={styles.submitText}>Submit</Text>
+          <Text style={styles.submitText}>{sending ? 'Sending…' : 'Submit'}</Text>
         </Pressable>
 
         <View style={styles.noteRow}>

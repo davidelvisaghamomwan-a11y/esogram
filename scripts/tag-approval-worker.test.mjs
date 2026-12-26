@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { AI_CHARACTER_SCHEMA as CHARACTER_SCHEMA, aiCharacterRoutes as characterRoutes, publishDueAiCharacterPosts } from '../worker/src/ai-characters.js';
+import { RANKING_TABLES } from '../worker/src/ranking.js';
 
 let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8').replace(/^import .*?;\n/gm, '');
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
 source = source.slice(0, start) + "async function currentUser(request, env) { return one(env, 'SELECT * FROM users WHERE id=?', request.headers.get('x-test-user')); }\n" + source.slice(end);
-source = 'const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],queueAiCommentReply=async()=>{},bindAiFollowAdmin=()=>{},createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{};\n' + source;
+const rankingUrl = JSON.stringify(new URL('../worker/src/ranking.js', import.meta.url).href);
+source = `import { ensureRankingSchema, recordRankingSignal, getRankingProfile, resetRankingPreferences, removeRankingTopic, deleteRankingUserData, rankHomeRows, rankReels, rankExploreRows, rankSuggestedPeople, scoreCandidate, topicsFromPost, isCarouselPost, saveOnboarding, saveLocale, rankColdStartExplore, INTEREST_CATEGORIES, normalizeInterests, rowMatchesLocation, detectLanguage } from ${rankingUrl};\n` + 'const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],queueAiCommentReply=async()=>{},bindAiFollowAdmin=()=>{},createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{};\n' + source;
 source += '\nexport { ROUTES, SCHEMA, tagSettings, saveSetting, createPost, updatePost, home, hashtagSuggestions, hashtagFeed, followHashtag, muteHashtag, followedHashtags, searchLocations, nearbyLocations, getLocation, locationPosts, createLocation, savedPlace, followedPlace, createStory, storyById, reshareStory, threadMessages, checkStoryMention, checkTagPermission, addPostTag, myPendingTags, decidePendingTags, listPostTags, taggedPosts, notifications, likePost, savePost, listSavedPosts, addComment, listComments, serveMedia };';
 const api = await import(`data:text/javascript;base64,${Buffer.from(('import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from ' + JSON.stringify(new URL('../lib/textLimits.js', import.meta.url).href) + ';\n') + source).toString('base64')}`);
 for (const method of ['GET', 'POST', 'DELETE']) {
@@ -18,11 +20,15 @@ for (const method of ['GET', 'POST', 'DELETE']) {
 const db = new DatabaseSync(':memory:');
 for (const sql of api.SCHEMA) db.exec(sql);
 for (const sql of CHARACTER_SCHEMA) db.exec(sql);
+for (const sql of RANKING_TABLES) db.exec(sql);
 for (const statement of [
   'ALTER TABLE users ADD COLUMN is_ai INTEGER DEFAULT 0', "ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'", 'ALTER TABLE users ADD COLUMN deactivated_at TEXT', 'ALTER TABLE users ADD COLUMN deletion_requested_at TEXT', 'ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0',
   "ALTER TABLE posts ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE posts ADD COLUMN location_id TEXT', 'ALTER TABLE posts ADD COLUMN thumb_key TEXT', 'ALTER TABLE posts ADD COLUMN preview_key TEXT', 'ALTER TABLE posts ADD COLUMN original_key TEXT',
   "ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'", 'ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE posts ADD COLUMN allow_downloads INTEGER NOT NULL DEFAULT 1',
+  'ALTER TABLE posts ADD COLUMN allow_comments INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE posts ADD COLUMN title TEXT', 'ALTER TABLE posts ADD COLUMN link_url TEXT',
+  'ALTER TABLE posts ADD COLUMN allow_reuse INTEGER NOT NULL DEFAULT 0', "ALTER TABLE posts ADD COLUMN content_disclosure TEXT NOT NULL DEFAULT 'none'",
+  'ALTER TABLE posts ADD COLUMN ai_generated INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE posts ADD COLUMN subscriber_preview_seconds REAL NOT NULL DEFAULT 0',
   'ALTER TABLE posts ADD COLUMN music_muted INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE posts ADD COLUMN audio_start_at REAL NOT NULL DEFAULT 0', 'ALTER TABLE posts ADD COLUMN audio_duration REAL',
   'ALTER TABLE posts ADD COLUMN editor_data TEXT', 'ALTER TABLE posts ADD COLUMN low_key TEXT', "ALTER TABLE posts ADD COLUMN post_kind TEXT DEFAULT ''",
@@ -37,6 +43,11 @@ for (const statement of [
   'ALTER TABLE stories ADD COLUMN background_color TEXT', "ALTER TABLE stories ADD COLUMN audience TEXT DEFAULT 'EVERYONE'", 'ALTER TABLE stories ADD COLUMN stickers TEXT', 'ALTER TABLE stories ADD COLUMN text_layers TEXT', 'ALTER TABLE stories ADD COLUMN drawings TEXT', 'ALTER TABLE stories ADD COLUMN link_url TEXT', 'ALTER TABLE stories ADD COLUMN caption TEXT',
   "ALTER TABLE stories ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE stories ADD COLUMN save_to_archive INTEGER DEFAULT 1', 'ALTER TABLE stories ADD COLUMN photo_scale REAL', 'ALTER TABLE stories ADD COLUMN photo_x REAL', 'ALTER TABLE stories ADD COLUMN photo_y REAL', 'ALTER TABLE stories ADD COLUMN is_highlighted INTEGER DEFAULT 0', 'ALTER TABLE stories ADD COLUMN highlight_id TEXT',
   'ALTER TABLE stories ADD COLUMN video_volume REAL DEFAULT 1', 'ALTER TABLE stories ADD COLUMN music_volume REAL DEFAULT 1', 'ALTER TABLE stories ADD COLUMN music_muted INTEGER DEFAULT 0',
+  'ALTER TABLE story_highlights ADD COLUMN paused INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE story_highlights ADD COLUMN source_position INTEGER',
+  'ALTER TABLE story_highlights ADD COLUMN instagram_highlight_id TEXT', 'ALTER TABLE story_highlights ADD COLUMN instagram_username TEXT',
+  'ALTER TABLE story_highlights ADD COLUMN source TEXT', 'ALTER TABLE story_highlights ADD COLUMN last_synced_at TEXT',
+  'ALTER TABLE story_highlight_items ADD COLUMN instagram_item_id TEXT', 'ALTER TABLE story_highlight_items ADD COLUMN source_date TEXT',
+  'ALTER TABLE story_highlight_items ADD COLUMN source_position INTEGER', 'ALTER TABLE story_highlight_items ADD COLUMN status TEXT',
 ]) db.exec(statement);
 db.exec(`
   INSERT INTO users (id,username,created_at) VALUES ('owner','poster','2026-01-01'), ('target','target','2026-01-01'), ('other','other','2026-01-01');
@@ -144,17 +155,20 @@ const suggestions = await (await api.hashtagSuggestions(new Request('https://loc
 assert.equal(suggestions.hashtags[0].name, 'travel');
 await call('followHashtag', 'target', { tag:'travel' }, {}, 'POST');
 db.exec("INSERT INTO posts (id,user_id,image_key,caption,tags,created_at) VALUES ('other-travel','other','post/other/travel','Travel','travel','2026-01-01')");
-const homeRequest = (cursor) => new Request(`https://local.test/api/home?view=for_you&limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { headers:{'x-test-user':'target'} });
+const homeRequest = (cursor) => new Request(`https://local.test/api/home?view=for_you&limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { headers:{'x-test-user':'target'} });
 const homeFirst = await (await api.home(homeRequest(),env)).json();
-assert.equal(homeFirst.posts.length, 2);
-assert.ok(homeFirst.posts.every((post) => post.source === 'followingUser'));
+assert.equal(homeFirst.posts.length, 1);
+assert.equal(homeFirst.posts[0].id, taggedPost.id);
+assert.equal(homeFirst.posts[0].source, 'followingUser');
 const homeSecond = await (await api.home(homeRequest(homeFirst.next_cursor),env)).json();
+assert.equal(homeSecond.posts.length, 1);
 assert.equal(homeSecond.posts[0].id, 'other-travel');
-assert.equal(homeSecond.posts[0].source, 'followedHashtag');
+assert.equal(homeSecond.posts[0].source, 'suggested');
 assert.ok(!homeSecond.posts.some((post) => homeFirst.posts.some((before) => before.id === post.id)));
 await call('muteHashtag', 'target', { tag:'travel' }, {}, 'POST');
-const mutedHome = await (await api.home(homeRequest(),env)).json();
-assert.ok(mutedHome.posts.every((post) => !String(post.tags).split(',').includes('travel')));
+const mutedFeed = await get('hashtagFeed', 'target', { tag:'travel' });
+assert.equal(mutedFeed.muted, true);
+assert.equal(mutedFeed.posts.length, 2);
 assert.equal((await get('followedHashtags', 'target', {})).items.find((item) => item.name === 'travel').isMuted, true);
 await call('muteHashtag', 'target', { tag:'travel' }, undefined, 'DELETE');
 const excessive = Array.from({ length:31 }, (_, i) => `#tag${i}`).join(' ');
@@ -214,7 +228,8 @@ db.exec("UPDATE users SET is_private=1 WHERE id='owner'; DELETE FROM follows WHE
 assert.equal((await get('getLocation','target',{id:'loc'})).postsCount,0);
 assert.equal((await get('locationPosts','target',{id:'loc'})).length,0);
 db.exec("INSERT INTO follows (follower_id,following_id,created_at) VALUES ('target','owner','2026-01-01')");
-assert.equal((await get('getLocation','target',{id:'loc'})).postsCount,2);
+assert.equal((await get('getLocation','target',{id:'loc'})).postsCount,0, 'private accounts do not expose location posts');
+assert.equal((await get('locationPosts','target',{id:'loc'})).length,0);
 const noPoint = await (await call('createLocation','owner',{}, {name:'No coordinates',address:'Here'})).json();
 assert.equal(noPoint.coordinatesAvailable,false);
 

@@ -136,6 +136,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS notification_migration_markers (name TEXT PRIMARY KEY, completed_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS comment_likes (comment_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (comment_id, user_id))`,
   `CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes (comment_id)`,
+  `CREATE TABLE IF NOT EXISTS comment_pins (post_id TEXT PRIMARY KEY, comment_id TEXT NOT NULL, pinned_by TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS comment_thread_backfill (id INTEGER PRIMARY KEY CHECK (id = 1), completed_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS stories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, shared_story_id TEXT, allow_reshare INTEGER NOT NULL DEFAULT 0, source TEXT, source_story_id TEXT)`,
   `CREATE TABLE IF NOT EXISTS story_archive (story_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, archived_at TEXT NOT NULL, is_archived INTEGER NOT NULL DEFAULT 1)`,
@@ -167,8 +168,6 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_account_data_requests_user ON account_data_requests (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS support_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, topic TEXT NOT NULL, message TEXT NOT NULL, has_screenshot INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC)`,
-  `CREATE TABLE IF NOT EXISTS app_diagnostics (id TEXT PRIMARY KEY, kind TEXT NOT NULL, created_at TEXT NOT NULL, received_at TEXT NOT NULL, app_version TEXT, platform TEXT, os_version TEXT, device_model TEXT, device_name TEXT, screen TEXT, duration_ms INTEGER NOT NULL DEFAULT 0, memory_level TEXT, stack TEXT, log_json TEXT NOT NULL DEFAULT '{}', user_agent TEXT)`,
-  `CREATE INDEX IF NOT EXISTS idx_app_diagnostics_received ON app_diagnostics (received_at DESC)`,
   `CREATE TABLE IF NOT EXISTS support_email_notifications (report_id TEXT PRIMARY KEY, support_status TEXT NOT NULL DEFAULT 'pending', support_email_id TEXT, requester_status TEXT NOT NULL DEFAULT 'pending', requester_email_id TEXT, last_error TEXT, updated_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_support_email_ids ON support_email_notifications (support_email_id, requester_email_id)`,
   `CREATE TABLE IF NOT EXISTS resend_webhook_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, email_id TEXT, recipient TEXT, payload_json TEXT NOT NULL, received_at TEXT NOT NULL)`,
@@ -646,13 +645,12 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
     ${home ? 'AND (p.user_id = ? OR COALESCE(p.hide_from_feed, 0) = 0)' : "AND p.media_type = 'video'"}`;
   const params = [id, id, id, ...(home ? [id] : [])];
   const batchSize = 250;
-  const scoreLimit = offset + limit + 1;
   const now = new Date().toISOString();
   let after;
-  let best = [];
+  const rankedRows = [];
   for (;;) {
     const pool = await all(env, `SELECT p.id, p.user_id, p.created_at, p.caption, p.tags, p.media_type, p.duration_ms,
-      p.audio_title, p.audio_artist, (SELECT name FROM locations WHERE id = p.location_id) AS location_name,
+      p.audio_track_id, p.audio_title, p.audio_artist, (SELECT name FROM locations WHERE id = p.location_id) AS location_name,
       (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
       (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
       (SELECT json_object('impressions', r.impressions, 'watch_seconds', r.watch_seconds,
@@ -670,17 +668,60 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
       is_following: row.user_id === id || follows.has(row.user_id),
       is_mutual: follows.has(row.user_id) && followers.has(row.user_id),
     }));
-    const options = { limit: scoreLimit, now, scoreOrder: true };
-    // Keep only the requested prefix plus one row to detect another page.
+    const options = { limit: batchSize, now, scoreOrder: true, diversify: false };
     const scored = home ? rankHomeRows(enriched, profile, options) : rankReels(enriched, profile, options);
-    best = [...best, ...scored.rows]
-      .sort((a, b) => (home ? Number(Boolean(a.seen)) - Number(Boolean(b.seen)) : 0) || b.ranking.score - a.ranking.score ||
-        (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : a.id < b.id ? 1 : -1))
-      .slice(0, scoreLimit);
+    for (const row of scored.rows) {
+      rankedRows.push({
+        id: row.id, seen: Boolean(row.seen), created_at: row.created_at, user_id: row.user_id,
+        audio_track_id: row.audio_track_id ?? null, audio_title: row.audio_title ?? '', audio_artist: row.audio_artist ?? '',
+        score: Number(row.ranking?.score ?? 0), feed_source: row.feed_source,
+      });
+    }
     if (pool.length < batchSize) break;
     after = pool[pool.length - 1];
   }
-  const page = best.slice(offset, offset + limit);
+  rankedRows.sort((a, b) => (home ? Number(a.seen) - Number(b.seen) : 0) || b.score - a.score ||
+    (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+  // Diversity pass: keep score order but avoid back-to-back repeats from one
+  // creator or sound. Reels also cap one creator at 2 per 6 rows.
+  const soundOf = (row) => String(row.audio_track_id ?? '').trim();
+  const diversify = (list, creatorCap = 0, after = null) => {
+    const remaining = [...list];
+    const result = [];
+    while (remaining.length) {
+      const last = result.length ? result[result.length - 1] : after;
+      const lastCreator = last?.user_id ?? '';
+      const lastSound = last ? soundOf(last) : '';
+      let chosen = 0;
+      for (let i = 0; i < remaining.length; i += 1) {
+        const candidate = remaining[i];
+        const creator = candidate.user_id ?? '';
+        const sound = soundOf(candidate);
+        if (lastCreator && creator === lastCreator) continue;
+        if (lastSound && sound && sound === lastSound) continue;
+        if (creatorCap && creator) {
+          let count = 0;
+          for (let j = Math.max(0, result.length - 5); j < result.length; j += 1) {
+            if ((result[j].user_id ?? '') === creator) count += 1;
+          }
+          if (count >= creatorCap) continue;
+        }
+        chosen = i;
+        break;
+      }
+      result.push(remaining.splice(chosen, 1)[0]);
+    }
+    return result;
+  };
+  let ordered;
+  if (home) {
+    const unseenOrdered = diversify(rankedRows.filter((row) => !row.seen));
+    const seenOrdered = diversify(rankedRows.filter((row) => row.seen), 0, unseenOrdered.at(-1) ?? null);
+    ordered = [...unseenOrdered, ...seenOrdered];
+  } else {
+    ordered = diversify(rankedRows, 2);
+  }
+  const page = ordered.slice(offset, offset + limit);
   if (!page.length) return { rows: [], more: false };
   // Recheck access before hydrating the full rows to handle changes during the scan.
   const rows = await all(env, `${home ? POST_SELECT : REEL_SELECT}${visibility}
@@ -692,7 +733,7 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
       const row = byId.get(ranked.id);
       return row ? [{ ...row, feed_source: ranked.feed_source }] : [];
     }),
-    more: best.length > offset + limit,
+    more: ordered.length > offset + limit,
   };
 }
 
@@ -722,6 +763,11 @@ async function rankingSignal(request, env) {
   // Never learn from or return topics of a post this account cannot view.
   if (body?.postId) await assertCanViewPost(env, String(body.postId), user.id);
   if (['like', 'unlike', 'save', 'unsave', 'comment', 'send'].includes(body?.signal)) return json({ ok: true });
+  if (body?.signal === 'share') {
+    // Native share sheets report here; Direct shares are recorded by sendMessage.
+    await recordRankingSignal(env, user.id, { postId: body.postId, signal: 'share' });
+    return json({ ok: true, signal: 'share' });
+  }
   try {
     const result = await recordRankingSignal(env, user.id, body);
     return json({ ok: true, signal: result.signal, delta: result.delta, immediate: result.immediate });
@@ -1559,25 +1605,67 @@ const COMMENT_AUTHORS = `LEFT JOIN users cu ON cu.id = c.user_id
 const VISIBLE_COMMENT = `c.deleted_at IS NULL AND (
   (ac.id IS NOT NULL AND ac.active = 1) OR (ac.id IS NULL AND cu.id IS NOT NULL)
 )`;
+// Likes, the viewer's own like and the one pinned comment travel with every row.
+const COMMENT_SELECT = `SELECT c.id, c.post_id, c.user_id, COALESCE(ac.handle, cu.username) AS username,
+            COALESCE(ac.name, cu.display_name) AS display_name, COALESCE(ac.avatar_key, cu.avatar_key) AS avatar_key,
+            cu.is_verified, (ac.id IS NOT NULL) AS is_ai, c.body, c.parent_id, c.created_at,
+            (SELECT COUNT(*) FROM comment_likes cl WHERE cl.comment_id = c.id) AS like_count,
+            EXISTS(SELECT 1 FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id = ?) AS liked_by_me,
+            EXISTS(SELECT 1 FROM comment_pins cp WHERE cp.post_id = c.post_id AND cp.comment_id = c.id) AS pinned
+       FROM comments c ${COMMENT_AUTHORS}`;
 
 /**
  * The one read path for every comment view: feed preview, post/reel detail and
  * the Comments sheet. AI characters and people are both ordinary users in this
  * table, and replies point at their top-level parent through parent_id.
  */
-async function commentRowsForPostIds(env, postIds) {
+async function commentRowsForPostIds(env, postIds, viewerId = null) {
   if (!postIds.length) return [];
   const placeholders = postIds.map(() => '?').join(',');
   return all(
     env,
-    `SELECT c.id, c.post_id, c.user_id, COALESCE(ac.handle, cu.username) AS username,
-            COALESCE(ac.name, cu.display_name) AS display_name, COALESCE(ac.avatar_key, cu.avatar_key) AS avatar_key,
-            cu.is_verified, (ac.id IS NOT NULL) AS is_ai, c.body, c.parent_id, c.created_at
-       FROM comments c ${COMMENT_AUTHORS}
+    `${COMMENT_SELECT}
       WHERE ${VISIBLE_COMMENT} AND c.post_id IN (${placeholders})
       ORDER BY c.created_at ASC, c.id ASC`,
+    viewerId ?? '',
     ...postIds
   );
+}
+
+/** One page of comments, oldest first, with the pinned comment always on top. */
+async function commentPageRows(env, postId, viewerId, { limit, cursor }) {
+  const pin = await one(env, 'SELECT comment_id FROM comment_pins WHERE post_id = ?', postId);
+  const pinnedId = pin?.comment_id ?? '';
+  const params = [viewerId ?? '', postId, pinnedId];
+  let where = `${VISIBLE_COMMENT} AND c.post_id = ? AND c.id != ?`;
+  if (cursor) {
+    where += ' AND (c.created_at > ? OR (c.created_at = ? AND c.id > ?))';
+    params.push(cursor.created_at, cursor.created_at, cursor.id);
+  }
+  let rows = await all(
+    env,
+    `${COMMENT_SELECT} WHERE ${where} ORDER BY c.created_at ASC, c.id ASC LIMIT ?`,
+    ...params,
+    limit + 1
+  );
+  const hasMore = rows.length > limit;
+  if (hasMore) rows = rows.slice(0, limit);
+  let pinnedRow = null;
+  if (pinnedId) {
+    const pinnedRows = await all(
+      env,
+      `${COMMENT_SELECT} WHERE ${VISIBLE_COMMENT} AND c.post_id = ? AND c.id = ? LIMIT 1`,
+      viewerId ?? '',
+      postId,
+      pinnedId
+    );
+    pinnedRow = pinnedRows[0] ?? null;
+  }
+  return {
+    rows: pinnedRow ? [pinnedRow, ...rows.filter((row) => row.id !== pinnedRow.id)] : rows,
+    hasMore,
+    last: rows.at(-1) ?? null,
+  };
 }
 
 function commentAvatarUrl(request, env, row) {
@@ -1604,13 +1692,20 @@ function mapCommentRow(request, env, row) {
     text: row.body,
     parent_id: row.parent_id ?? null,
     created_at: row.created_at,
+    like_count: Number(row.like_count ?? 0),
+    liked_by_me: Boolean(Number(row.liked_by_me ?? 0)),
+    pinned: Boolean(Number(row.pinned ?? 0)),
   };
 }
 
-async function commentsFor(env, postIds, request) {
+async function commentsFor(env, postIds, request, viewerId) {
   const grouped = new Map();
   if (!postIds.length) return grouped;
-  const rows = await commentRowsForPostIds(env, postIds);
+  let resolvedViewer = viewerId;
+  if (resolvedViewer === undefined) {
+    resolvedViewer = request ? await currentUser(request, env).then((user) => user?.id ?? null).catch(() => null) : null;
+  }
+  const rows = await commentRowsForPostIds(env, postIds, resolvedViewer ?? null);
   for (const row of rows) {
     const list = grouped.get(row.post_id) ?? [];
     list.push(request ? mapCommentRow(request, env, row) : {
@@ -1627,6 +1722,9 @@ async function commentsFor(env, postIds, request) {
       text: row.body,
       parent_id: row.parent_id ?? null,
       created_at: row.created_at,
+      like_count: Number(row.like_count ?? 0),
+      liked_by_me: Boolean(Number(row.liked_by_me ?? 0)),
+      pinned: Boolean(Number(row.pinned ?? 0)),
     });
     grouped.set(row.post_id, list);
   }
@@ -1657,7 +1755,7 @@ function parseEditorData(raw) {
 
 async function mapPosts(request, env, rows, viewerId) {
   const ids = rows.map((row) => row.id);
-  const comments = await commentsFor(env, ids, request);
+  const comments = await commentsFor(env, ids, request, viewerId ?? null);
   // The extra slides of a carousel, in the order they were picked.
   const slideRows = ids.length
     ? await all(
@@ -3637,10 +3735,62 @@ async function listSavedPosts(request, env) {
 
 async function listComments(request, env, params) {
   const viewer = await currentUser(request, env);
+  const url = new URL(request.url);
+  const limitRaw = url.searchParams.get('limit');
+  const paged = limitRaw !== null && limitRaw !== '';
+  const empty = () => json(paged ? { comments: [], next_cursor: null } : []);
   const post = await assertCanViewPost(env, params.id, viewer?.id ?? null);
-  if (Number(post.allow_comments ?? 1) === 0) return json([]);
-  const rows = await commentRowsForPostIds(env, [params.id]);
-  return json(rows.map((row) => mapCommentRow(request, env, row)));
+  if (Number(post.allow_comments ?? 1) === 0) return empty();
+  const viewerId = viewer?.id ?? null;
+  if (!paged) {
+    const rows = await commentRowsForPostIds(env, [params.id], viewerId);
+    return json(rows.map((row) => mapCommentRow(request, env, row)));
+  }
+  const limit = Math.min(100, Math.max(1, Number(limitRaw) || 30));
+  const cursorRaw = url.searchParams.get('cursor') ?? '';
+  let cursor = null;
+  if (cursorRaw) {
+    try {
+      const parsed = JSON.parse(atob(cursorRaw));
+      if (parsed && typeof parsed.created_at === 'string' && typeof parsed.id === 'string') {
+        cursor = { created_at: parsed.created_at, id: parsed.id };
+      }
+    } catch { cursor = null; }
+  }
+  const page = await commentPageRows(env, params.id, viewerId, { limit, cursor });
+  return json({
+    comments: page.rows.map((row) => mapCommentRow(request, env, row)),
+    next_cursor: page.hasMore && page.last
+      ? btoa(JSON.stringify({ created_at: page.last.created_at, id: page.last.id }))
+      : null,
+  });
+}
+
+/** POST or DELETE /api/comments/:id/pin — the post owner pins one top-level comment. */
+async function pinComment(request, env, params) {
+  const user = await requireUser(request, env);
+  const comment = await one(env, 'SELECT id, post_id, parent_id, deleted_at FROM comments WHERE id = ?', params.id);
+  if (!comment || comment.deleted_at) throw new HttpError(404, 'not_found', 'No such comment');
+  if (comment.parent_id) throw new HttpError(400, 'invalid_pin', 'Only top-level comments can be pinned');
+  const post = await one(env, 'SELECT user_id FROM posts WHERE id = ? AND deleted_at IS NULL', comment.post_id);
+  if (!post || post.user_id !== user.id) {
+    throw new HttpError(403, 'forbidden', 'Only the post owner can pin comments');
+  }
+  const wanted = request.method !== 'DELETE';
+  if (wanted) {
+    await run(
+      env,
+      `INSERT INTO comment_pins (post_id, comment_id, pinned_by, created_at) VALUES (?,?,?,?)
+       ON CONFLICT(post_id) DO UPDATE SET comment_id = excluded.comment_id, pinned_by = excluded.pinned_by, created_at = excluded.created_at`,
+      comment.post_id,
+      comment.id,
+      user.id,
+      now()
+    );
+  } else {
+    await run(env, 'DELETE FROM comment_pins WHERE post_id = ? AND comment_id = ?', comment.post_id, comment.id);
+  }
+  return json({ pinned: wanted, comment_id: comment.id });
 }
 
 async function addComment(request, env, params) {
@@ -3706,9 +3856,45 @@ async function addComment(request, env, params) {
       text,
       parent_id: parentId,
       created_at: createdAt,
+      like_count: 0,
+      liked_by_me: false,
+      pinned: false,
     },
     201
   );
+}
+
+/** DELETE /api/comments/:id — the author, post owner or staff can remove it. */
+async function deleteComment(request, env, params) {
+  const user = await requireUser(request, env);
+  const comment = await one(env, 'SELECT id, post_id, user_id, parent_id, deleted_at FROM comments WHERE id = ?', params.id);
+  if (!comment || comment.deleted_at) throw new HttpError(404, 'not_found', 'No such comment');
+  const ownsComment = comment.user_id === user.id;
+  const post = await one(env, 'SELECT user_id FROM posts WHERE id = ?', comment.post_id);
+  const ownsPost = post?.user_id === user.id;
+  const staff = !ownsComment && !ownsPost ? await isStaffAccount(env, user.email) : false;
+  if (!ownsComment && !ownsPost && !staff) throw new HttpError(403, 'forbidden', 'That comment is not yours');
+  const notice = await moderationRemovalNotice(request, staff, user, 'comment');
+  const ts = now();
+  if (notice) {
+    const audit = moderationAuditReason(`Removed comment ${comment.id} on post ${comment.post_id}`, notice);
+    const results = await env.DB.batch([
+      env.DB.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,comment_id,moderation_reason,moderation_content_type,created_at)
+        SELECT ?,user_id,?,'moderation_removed',NULL,?,?,?,? FROM comments WHERE id=? AND deleted_at IS NULL`)
+        .bind(notice.id, notice.actorId, comment.id, notice.storedReason, 'comment', ts, comment.id),
+      env.DB.prepare(`INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at)
+        SELECT ?,?,user_id,'comment_deleted',?,? FROM comments WHERE id=? AND deleted_at IS NULL`)
+        .bind(crypto.randomUUID(), notice.actorId, audit, ts, comment.id),
+      env.DB.prepare('UPDATE comments SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').bind(ts, comment.id),
+    ]);
+    if (Number(results[2]?.meta?.changes ?? 0) !== 1) throw new HttpError(404, 'not_found', 'This comment was already removed.');
+    inBackground(request, sendPush(env, comment.user_id, user.id, 'moderation_removed', null, { notificationId: notice.id }));
+  } else {
+    await run(env, 'UPDATE comments SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL', ts, comment.id);
+  }
+  // A deleted pinned comment (and its replies) leaves no pin behind.
+  await run(env, 'DELETE FROM comment_pins WHERE comment_id = ? OR comment_id IN (SELECT id FROM comments WHERE parent_id = ?)', comment.id, comment.id).catch(() => {});
+  return json({ deleted: true, id: comment.id });
 }
 
 
@@ -4406,10 +4592,10 @@ async function permanentlyDeletePostMedia(env, post, notice = null) {
     const results = await env.DB.batch([
       env.DB.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,moderation_reason,moderation_content_type,created_at)
         SELECT ?,p.user_id,?,'moderation_removed',NULL,?,?,? FROM posts p WHERE p.id=? AND p.user_id=?`)
-        .bind(notice.id, notice.actorId, notice.reason, notice.contentType, now(), post.id, post.user_id),
+        .bind(notice.id, notice.actorId, notice.storedReason, notice.contentType, now(), post.id, post.user_id),
       env.DB.prepare(`INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at)
         SELECT ?,?,p.user_id,?,?,? FROM posts p WHERE p.id=? AND p.user_id=?`)
-        .bind(crypto.randomUUID(), notice.actorId, notice.contentType + '_deleted', 'Removed ' + notice.contentType + ' ' + post.id + ': ' + notice.reason, now(), post.id, post.user_id),
+        .bind(crypto.randomUUID(), notice.actorId, notice.contentType + '_deleted', moderationAuditReason('Removed ' + notice.contentType + ' ' + post.id, notice), now(), post.id, post.user_id),
       env.DB.prepare('DELETE FROM posts WHERE id = ? AND user_id = ?').bind(post.id, post.user_id),
     ]);
     if (Number(results[0]?.meta?.changes ?? 0) !== 1) throw new HttpError(404, 'not_found', 'This post was already removed.');
@@ -4422,8 +4608,21 @@ async function moderationRemovalNotice(request, staff, user, contentType) {
   if (!staff) return null;
   const body = await request.json().catch(() => ({}));
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
-  if (!reason || reason.length > 500) throw new HttpError(400, 'invalid_reason', 'Enter a reason of up to 500 characters.');
-  return { id: crypto.randomUUID(), actorId: user.id, reason, contentType };
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '';
+  if (!reason || reason.length > 500) throw new HttpError(400, 'invalid_reason', 'Choose a reason of up to 500 characters.');
+  if (reason === 'Other' && !note) throw new HttpError(400, 'invalid_note', 'Add a note when you choose Other.');
+  return {
+    id: crypto.randomUUID(),
+    actorId: user.id,
+    reason,
+    note,
+    storedReason: note ? `${reason}\n${note}` : reason,
+    contentType,
+  };
+}
+
+function moderationAuditReason(prefix, notice) {
+  return `${prefix}: ${notice.reason}${notice.note ? `. ${notice.note}` : ''}`;
 }
 
 async function deletePost(request, env, params) {
@@ -5269,7 +5468,7 @@ async function createStory(request, env) {
     link,
     caption,
     createdAt,
-    new Date(Date.now() + 86_400_000).toISOString(),
+    new Date(new Date(createdAt).getTime() + 86_400_000).toISOString(),
     moderationStatus,
     body.save_to_archive === false ? 0 : 1,
     mediaType === 'IMAGE' && typeof body.photo_scale === 'number' && Number.isFinite(body.photo_scale)
@@ -5347,10 +5546,10 @@ async function deleteStoriesRigid(env, userId, ids, notice = null) {
     statements.push(
       env.DB.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,story_id,moderation_reason,moderation_content_type,created_at)
         SELECT ?,?,?,'moderation_removed',NULL,NULL,?,?,? FROM stories WHERE user_id=? AND id IN (${idPlaceholders}) LIMIT 1`)
-        .bind(notice.id, userId, notice.actorId, notice.reason, 'story', now(), userId, ...deletedIds),
+        .bind(notice.id, userId, notice.actorId, notice.storedReason, 'story', now(), userId, ...deletedIds),
       env.DB.prepare(`INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at)
         SELECT ?,?,?,'story_deleted',?,? FROM stories WHERE user_id=? AND id IN (${idPlaceholders}) LIMIT 1`)
-        .bind(crypto.randomUUID(), notice.actorId, userId, 'Removed story ' + deletedIds.join(',') + ': ' + notice.reason, now(), userId, ...deletedIds)
+        .bind(crypto.randomUUID(), notice.actorId, userId, moderationAuditReason('Removed story ' + deletedIds.join(','), notice), now(), userId, ...deletedIds)
     );
   }
   statements.push(
@@ -6168,7 +6367,7 @@ async function threadMessages(request, env, params) {
       created_at: row.created_at,
       kind,
       story_id: active || highlightActive ? (source?.id ?? row.story_id) : null,
-      story_thumbnail: source ? mediaUrl(request, thumbKey) : null,
+      story_thumbnail: source && (active || highlightActive) ? mediaUrl(request, thumbKey) : null,
       story_caption: source?.caption ?? null,
       story_reply: kind === 'story_reply',
       story_like: action === 'like',
@@ -6500,12 +6699,23 @@ async function serveMedia(request, env, params) {
        AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')`,
       ownerId, key, key, key, key
     );
-    if (!post || post.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
-    if (Number(post.author_private) === 1 || post.audience !== 'EVERYONE') {
-      const viewer = await currentUser(request, env);
-      if (!viewer || !(await one(env, `SELECT p.id ${VISIBLE_POSTS} AND p.id = ?`, ...visiblePostParams(viewer.id), post.id))) {
-        return new Response('Not found', { status: 404, headers: CORS });
+    if (post) {
+      if (post.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
+      if (Number(post.author_private) === 1 || post.audience !== 'EVERYONE') {
+        const viewer = await currentUser(request, env);
+        if (!viewer || !(await one(env, `SELECT p.id ${VISIBLE_POSTS} AND p.id = ?`, ...visiblePostParams(viewer.id), post.id))) {
+          return new Response('Not found', { status: 404, headers: CORS });
+        }
       }
+    } else {
+      // Admin advert media and logos are uploaded under post/<admin id>/ without
+      // a post row. Serve them only when a platform advert references the key.
+      const ad = await one(
+        env,
+        "SELECT id FROM ads WHERE source='PLATFORM' AND advertiser_id=? AND (media_key=? OR advertiser_avatar_key=?) LIMIT 1",
+        ownerId, key, key
+      );
+      if (!ad) return new Response('Not found', { status: 404, headers: CORS });
     }
   } else if (kind === 'story') {
     const viewer = await currentUser(request, env);
@@ -6630,27 +6840,53 @@ async function savePushToken(request, env) {
 /* -------------------------------------------------------------------------- */
 
 async function streamApi(env, path, method = 'GET', body) {
-  if (!env.CLOUDFLARE_STREAM_API_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) {
-    throw new HttpError(503, 'live_not_configured', 'Live streaming is not configured on the server');
+  const accountId = String(env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
+  const apiToken = String(env.CLOUDFLARE_STREAM_API_TOKEN ?? '').trim();
+  if (!apiToken || !accountId) {
+    throw new HttpError(503, 'live_not_configured', 'Live streaming is not available right now. Please try again later.');
   }
   let response;
   try {
-    response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/stream${path}`, {
+    response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/stream${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${env.CLOUDFLARE_STREAM_API_TOKEN}`,
+        Authorization: `Bearer ${apiToken}`,
         Accept: 'application/json',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-  } catch {
-    throw new HttpError(502, 'stream_unavailable', 'Cloudflare Stream could not be reached');
+  } catch (error) {
+    console.error('Cloudflare Stream network error', String(error?.message ?? error));
+    throw new HttpError(502, 'stream_unavailable', 'Live video is unavailable right now. Check your connection and try again.');
   }
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.success) {
-    console.error('Cloudflare Stream API error', response.status, payload?.errors?.map((e) => e.code));
-    throw new HttpError(response.status === 429 ? 429 : 502, 'stream_upstream_error', 'Cloudflare Stream could not complete the request');
+    const upstreamCodes = Array.isArray(payload?.errors) ? payload.errors.map((item) => item?.code).filter((code) => code !== undefined) : [];
+    console.error('Cloudflare Stream API error', response.status, upstreamCodes, payload?.errors?.map((item) => item?.message).filter(Boolean).join('; '));
+    let status = 502;
+    let code = 'stream_upstream_error';
+    let message = 'Live video could not be started right now. Please try again in a moment.';
+    if (response.status === 401 || response.status === 403) {
+      status = 503;
+      code = 'live_not_configured';
+      message = 'Live streaming is unavailable right now. Please try again later.';
+    } else if (response.status === 429) {
+      status = 429;
+      code = 'stream_busy';
+      message = 'Live streaming is busy right now. Please try again in a moment.';
+    } else if (response.status === 404) {
+      status = 404;
+      code = 'stream_not_found';
+      message = 'This live video is no longer available.';
+    } else if (response.status === 400 || response.status === 422) {
+      code = 'stream_rejected';
+      message = 'Live video could not be started. Please try again.';
+    }
+    const error = new HttpError(status, code, message);
+    error.upstreamStatus = response.status;
+    error.upstreamCodes = upstreamCodes;
+    throw error;
   }
   return payload.result;
 }
@@ -6695,8 +6931,16 @@ async function createLiveSession(request, env) {
     "SELECT * FROM live_sessions WHERE owner_id = ? AND status IN ('created','live','reconnecting') LIMIT 1",
     user.id);
   if (existing) {
-    const currentInput = await streamApi(env, `/live_inputs/${encodeURIComponent(existing.stream_uid)}`);
-    if (['connected', 'reconnected', 'reconnecting'].includes(currentInput.status)) {
+    let currentInput = null;
+    try {
+      currentInput = await streamApi(env, `/live_inputs/${encodeURIComponent(existing.stream_uid)}`);
+    } catch (error) {
+      if (error instanceof HttpError && (error.status === 503 || error.status === 429)) throw error;
+      if (!(error instanceof HttpError) || error.status !== 404) {
+        console.error('Could not check existing live input; closing its local session', error?.code ?? error?.message);
+      }
+    }
+    if (currentInput && ['connected', 'reconnected', 'reconnecting'].includes(currentInput.status)) {
       throw new HttpError(409, 'live_already_exists', 'End your current live session before starting another');
     }
     await run(env, "UPDATE live_sessions SET status = 'ended', ended_at = COALESCE(ended_at, ?) WHERE id = ?", now(), existing.id);
@@ -6707,7 +6951,8 @@ async function createLiveSession(request, env) {
     preferLowLatency: true,
   });
   if (!input?.uid || !input?.webRTC?.url || !input?.webRTCPlayback?.url) {
-    throw new HttpError(502, 'stream_invalid_response', 'Cloudflare did not return WebRTC broadcast details');
+    console.error('Cloudflare Stream create response did not include WebRTC details', Boolean(input?.uid), Boolean(input?.webRTC?.url), Boolean(input?.webRTCPlayback?.url));
+    throw new HttpError(502, 'stream_invalid_response', 'Live video could not be started right now. Please try again in a moment.');
   }
   const id = crypto.randomUUID();
   const createdAt = now();
@@ -6730,7 +6975,13 @@ async function getLiveSession(request, env, params) {
   if (row.owner_id !== viewer.id && !(await canViewPrivateAccount(env, row.owner_id, viewer.id))) {
     throw new HttpError(404, 'not_found', 'No live session found');
   }
-  const input = await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}`);
+  let input;
+  try {
+    input = await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}`);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) input = { status: 'ended' };
+    else throw error;
+  }
   const status = input.status === 'connected' || input.status === 'reconnected' ? 'live'
     : input.status === 'reconnecting' ? 'reconnecting'
     : ['client_disconnect', 'ttl_exceeded', 'failed_to_connect', 'failed_to_reconnect'].includes(input.status)
@@ -6911,8 +7162,26 @@ async function updateLiveActivities(request, env, params) {
   return getLiveActivities(request, env, params);
 }
 
+async function ensureLiveHistory(env, session) {
+  if (!session || session.status !== 'ended') return;
+  const endedAt = session.ended_at ?? now();
+  const duration = Math.max(0, Math.floor((Date.parse(endedAt) - Date.parse(session.created_at)) / 1000));
+  await run(env, `INSERT OR IGNORE INTO live_history
+    (id, live_id, owner_id, title, duration_seconds, viewers_count, peak_viewers, comments_count, gifts_count, gifts_coins, created_at, replay_url)
+    SELECT ?, l.id, l.owner_id, l.title, ?,
+      MAX(COALESCE(s.total_viewers, 0), (SELECT COUNT(*) FROM live_viewers WHERE live_id = l.id AND user_id <> l.owner_id)),
+      COALESCE(s.peak_viewers, 0),
+      (SELECT COUNT(*) FROM live_comments WHERE live_id = l.id),
+      (SELECT COUNT(*) FROM live_gifts WHERE live_id = l.id),
+      (SELECT COALESCE(SUM(coins), 0) FROM live_gifts WHERE live_id = l.id), ?, NULL
+    FROM live_sessions l LEFT JOIN live_stats s ON s.live_id = l.id WHERE l.id = ?`,
+    crypto.randomUUID(), duration, endedAt, session.id);
+}
+
 async function getLiveSummary(request, env, params) {
   const user = await requireUser(request, env);
+  const session = await one(env, 'SELECT * FROM live_sessions WHERE id = ? AND owner_id = ?', params.id, user.id);
+  if (session?.status === 'ended') await ensureLiveHistory(env, session);
   const summary = await one(env, 'SELECT * FROM live_history WHERE live_id = ? AND owner_id = ?', params.id, user.id);
   if (!summary) throw new HttpError(404, 'not_found', 'Live insights are not available');
   return json({ summary });
@@ -6923,8 +7192,14 @@ async function endLiveSession(request, env, params) {
   const row = await one(env, 'SELECT * FROM live_sessions WHERE id = ?', params.id);
   if (!row) throw new HttpError(404, 'not_found', 'No live session found');
   if (row.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the broadcaster can end this live session');
-  if (row.status !== 'ended') {
-    await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}/disable`, 'POST');
+  if (row.status !== 'ended' && row.stream_uid) {
+    try {
+      await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}/disable`, 'POST');
+    } catch (error) {
+      // The local session and its history must still close when the upstream
+      // input is already gone or temporarily unreachable.
+      console.error('Could not disable live input while ending session', error?.code ?? error?.message);
+    }
   }
   const endedAt = row.ended_at ?? now();
   const duration = Math.max(0, Math.floor((Date.parse(endedAt) - Date.parse(row.created_at)) / 1000));
@@ -7318,7 +7593,7 @@ async function saveLiveReplay(request, env, params) {
   if (!ready) throw new HttpError(409, 'replay_processing', 'Your replay is still processing. Try again shortly.');
   const id = crypto.randomUUID();
   const createdAt = now();
-  if (!ready.playback?.hls) throw new HttpError(502, 'replay_playback_missing', 'Cloudflare did not return a replay playback URL');
+  if (!ready.playback?.hls) throw new HttpError(502, 'replay_playback_missing', 'The replay is not ready yet. Try again shortly.');
   const videoUrl = ready.playback.hls;
   await run(env, `INSERT OR REPLACE INTO live_replays
     (id, live_id, owner_id, title, video_url, thumbnail_url, duration_seconds, created_at, expires_at)
@@ -7375,6 +7650,12 @@ async function creatorInsights(request, env) {
 
 async function getLiveHistory(request, env) {
   const user = await requireUser(request, env);
+  // End a session that stopped on Cloudflare and backfill a missing history row.
+  const missing = await all(env, `SELECT l.* FROM live_sessions l
+    LEFT JOIN live_history h ON h.live_id = l.id
+    WHERE l.owner_id = ? AND l.status = 'ended' AND h.id IS NULL
+    ORDER BY l.created_at DESC LIMIT 100`, user.id);
+  for (const session of missing) await ensureLiveHistory(env, session);
   const rows = await all(env, 'SELECT * FROM live_history WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100', user.id);
   return json({ history: rows.map((r) => ({ id: r.id, live_id: r.live_id, title: r.title, duration_seconds: r.duration_seconds, viewers_count: r.viewers_count, peak_viewers: r.peak_viewers, comments_count: r.comments_count, gifts_count: r.gifts_count, gifts_coins: r.gifts_coins, created_at: r.created_at, replay_url: r.replay_url })) });
 }
@@ -7384,7 +7665,13 @@ async function deleteLiveHistory(request, env, params) {
   const replay = await one(env, 'SELECT r.video_url FROM live_replays r JOIN live_sessions l ON l.id = r.live_id WHERE r.live_id = ? AND l.owner_id = ?', params.id, user.id);
   if (replay?.video_url) {
     const match = replay.video_url.match(/cloudflarestream\.com\/([a-f0-9]{32})\/manifest\//i);
-    if (match?.[1]) await streamApi(env, `/videos/${encodeURIComponent(match[1])}`, 'DELETE');
+    if (match?.[1]) {
+      try {
+        await streamApi(env, `/videos/${encodeURIComponent(match[1])}`, 'DELETE');
+      } catch (error) {
+        console.error('Could not delete live replay video from Cloudflare Stream', error?.code ?? error?.message);
+      }
+    }
   }
   await run(env, 'DELETE FROM live_replays WHERE live_id = ? AND owner_id = ?', params.id, user.id);
   await run(env, 'DELETE FROM live_history WHERE live_id = ? AND owner_id = ?', params.id, user.id);
@@ -7402,10 +7689,10 @@ async function requireAdmin(request, env) {
 async function requireModerator(request, env) {
   const user = await requireUser(request, env);
   const email = normalizedEmail(user.email);
-  if (email !== ADMIN_EMAIL && !(await one(env, 'SELECT id FROM platform_moderators WHERE email = ? LIMIT 1', email))) {
-    throw new HttpError(403, 'moderator_required', 'Moderator access is restricted');
-  }
-  return user;
+  const role = String(user.role ?? '').toLowerCase();
+  if (email === ADMIN_EMAIL || role === 'admin' || role === 'moderator') return user;
+  if (await one(env, 'SELECT id FROM platform_moderators WHERE email = ? LIMIT 1', email)) return user;
+  throw new HttpError(403, 'moderator_required', 'Moderator access is restricted');
 }
 async function listPlatformModerators(request, env) {
   const admin = await requireAdmin(request, env);
@@ -7444,26 +7731,212 @@ async function moderationOverview(request, env) {
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='open'"),
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='reviewing'"),
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='resolved'"),
-    one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE priority='high' AND status!='resolved'"),
+    one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE priority='high' AND status NOT IN ('resolved','dismissed')"),
     all(env, `SELECT r.id,r.content_type,r.reason,r.status,r.priority,r.created_at, p.username AS reporter_username,t.username AS target_username FROM platform_reports r LEFT JOIN users p ON p.id=r.reporter_id LEFT JOIN users t ON t.id=r.target_user_id ORDER BY r.created_at DESC LIMIT 8`),
     one(env, "SELECT COUNT(*) AS count FROM ai_moderation_items WHERE status='review'"),
     one(env, "SELECT COUNT(*) AS count FROM ai_moderation_items WHERE status='blocked'")
   ]);
-  return json({is_admin: normalizedEmail(moderator.email) === ADMIN_EMAIL,counts:{open:Number(open?.count??0),reviewing:Number(reviewing?.count??0),resolved:Number(resolved?.count??0),urgent:Number(urgent?.count??0),ai_pending:Number(aiPending?.count??0),ai_blocked:Number(aiBlocked?.count??0)},recent_reports:recent});
+  const email = normalizedEmail(moderator.email);
+  const role = String(moderator.role ?? '').toLowerCase();
+  return json({is_admin: email === ADMIN_EMAIL || role === 'admin',counts:{open:Number(open?.count??0),reviewing:Number(reviewing?.count??0),resolved:Number(resolved?.count??0),urgent:Number(urgent?.count??0),ai_pending:Number(aiPending?.count??0),ai_blocked:Number(aiBlocked?.count??0)},recent_reports:recent});
 }
+
+function moderationAiReportRow(row) {
+  const score = Number(row.score ?? 0);
+  const category = String(row.category ?? 'content').replaceAll('_', ' ');
+  return {
+    id: row.id,
+    source: 'ai',
+    reporter_id: null,
+    reporter_username: 'AI scan',
+    target_user_id: row.user_id,
+    target_username: row.target_username ?? null,
+    target_email: row.target_email ?? null,
+    target_created_at: row.target_created_at ?? null,
+    content_type: row.content_type,
+    content_id: row.content_id,
+    reason: row.category,
+    details: `AI flagged ${category} with ${Math.round(score * 100)}% confidence.`,
+    status: row.status,
+    priority: score >= 0.85 ? 'high' : 'normal',
+    media_type: row.media_type,
+    category: row.category,
+    score,
+    created_at: row.created_at,
+    updated_at: row.reviewed_at || row.created_at,
+  };
+}
+
 async function moderationReports(request, env) {
   await requireModerator(request, env);
-  const status=new URL(request.url).searchParams.get('status')||'all';
-  const sql=`SELECT r.*,p.username AS reporter_username,t.username AS target_username,t.email AS target_email,t.created_at AS target_created_at FROM platform_reports r LEFT JOIN users p ON p.id=r.reporter_id LEFT JOIN users t ON t.id=r.target_user_id ${status==='all'?'':'WHERE r.status=?'} ORDER BY r.created_at DESC LIMIT 200`;
-  return json({reports:await all(env,sql,...(status==='all'?[]:[status]))});
+  const status = new URL(request.url).searchParams.get('status') || 'all';
+  if (status === 'ai_pending' || status === 'ai_blocked') {
+    const itemStatus = status === 'ai_pending' ? 'review' : 'blocked';
+    const rows = await all(env,
+      `SELECT i.*, u.username AS target_username, u.email AS target_email, u.created_at AS target_created_at
+         FROM ai_moderation_items i LEFT JOIN users u ON u.id=i.user_id
+        WHERE i.status=? ORDER BY i.created_at DESC LIMIT 200`,
+      itemStatus);
+    return json({ reports: rows.map(moderationAiReportRow) });
+  }
+  let where = '';
+  const params = [];
+  if (status === 'urgent') {
+    where = "WHERE r.priority='high' AND r.status NOT IN ('resolved','dismissed')";
+  } else if (['open', 'reviewing', 'resolved', 'dismissed'].includes(status)) {
+    where = 'WHERE r.status=?';
+    params.push(status);
+  }
+  const sql = `SELECT r.*,p.username AS reporter_username,p.email AS reporter_email,t.username AS target_username,t.email AS target_email,t.created_at AS target_created_at FROM platform_reports r LEFT JOIN users p ON p.id=r.reporter_id LEFT JOIN users t ON t.id=r.target_user_id ${where} ORDER BY CASE WHEN r.priority='high' THEN 0 ELSE 1 END, r.created_at DESC LIMIT 200`;
+  const rows = await all(env, sql, ...params);
+  return json({ reports: rows.map((row) => ({ ...row, source: 'report' })) });
+}
+
+async function moderationReportDetail(request, env, params) {
+  await requireModerator(request, env);
+  const id = String(params.id ?? '');
+  let report = await one(env,
+    `SELECT r.*, p.username AS reporter_username, p.email AS reporter_email,
+            t.username AS target_username, t.email AS target_email, t.created_at AS target_created_at,
+            m.username AS assigned_username
+       FROM platform_reports r
+       LEFT JOIN users p ON p.id=r.reporter_id
+       LEFT JOIN users t ON t.id=r.target_user_id
+       LEFT JOIN users m ON m.id=r.assigned_to
+      WHERE r.id=?`,
+    id);
+  let source = 'report';
+  let mediaKey = null;
+  if (!report) {
+    const ai = await one(env,
+      `SELECT i.*, u.username AS target_username, u.email AS target_email, u.created_at AS target_created_at
+         FROM ai_moderation_items i LEFT JOIN users u ON u.id=i.user_id WHERE i.id=?`,
+      id);
+    if (!ai) throw new HttpError(404, 'not_found', 'Report not found');
+    report = { ...moderationAiReportRow(ai), assigned_to: ai.reviewed_by ?? null, resolution: ai.review_note ?? null, media_key: ai.media_key, preview_key: ai.preview_key };
+    mediaKey = ai.preview_key || ai.media_key || null;
+    source = 'ai';
+  }
+  let preview = {
+    text: report.content_type === 'user'
+      ? (report.target_username ? `Reported account @${report.target_username}` : 'Reported account')
+      : (report.details || 'No content text is available for this report.'),
+    media_url: null,
+    available: false,
+    deleted: false,
+  };
+  if (report.content_id) {
+    const contentType = report.content_type;
+    if (contentType === 'post' || contentType === 'reel') {
+      const row = await one(env, 'SELECT * FROM posts WHERE id=?', report.content_id);
+      if (row) {
+        mediaKey = mediaKey || row.thumb_key || row.poster_key || row.image_key || null;
+        preview = {
+          text: row.caption || row.title || (row.deleted_at ? 'This post was removed.' : 'Post with no caption.'),
+          media_url: !row.deleted_at ? mediaUrl(request, mediaKey, env) : null,
+          available: !row.deleted_at,
+          deleted: Boolean(row.deleted_at),
+          media_type: row.media_type,
+        };
+      }
+    } else if (contentType === 'comment') {
+      const row = await one(env, 'SELECT * FROM comments WHERE id=?', report.content_id);
+      if (row) preview = {
+        text: row.body || 'Comment has no text.',
+        media_url: null,
+        available: !row.deleted_at,
+        deleted: Boolean(row.deleted_at),
+      };
+    } else if (contentType === 'story') {
+      const row = await one(env, 'SELECT * FROM stories WHERE id=?', report.content_id);
+      if (row) {
+        mediaKey = mediaKey || row.preview_key || row.poster_key || row.media_key || null;
+        preview = {
+          text: row.caption || 'Story media',
+          media_url: mediaUrl(request, mediaKey, env),
+          available: true,
+          deleted: false,
+          media_type: row.media_type,
+        };
+      }
+    } else if (contentType === 'message') {
+      const row = await one(env, 'SELECT * FROM messages WHERE id=?', report.content_id);
+      if (row) {
+        mediaKey = mediaKey || row.media_key || null;
+        preview = {
+          text: row.body || (mediaKey ? 'Message attachment' : 'Message has no text.'),
+          media_url: mediaUrl(request, mediaKey, env),
+          available: true,
+          deleted: false,
+        };
+      }
+    } else if (contentType === 'live') {
+      const row = await one(env, 'SELECT * FROM live_sessions WHERE id=?', report.content_id);
+      if (row) preview = {
+        text: `Live broadcast: ${row.title || 'Untitled live'}`,
+        media_url: null,
+        available: row.status !== 'ended',
+        deleted: false,
+      };
+    }
+  }
+  if (source === 'ai' && !preview.media_url && mediaKey) preview.media_url = mediaUrl(request, mediaKey, env);
+  return json({ report: { ...report, source, content_preview: preview } });
 }
 async function createPlatformReport(request, env) {
-  const user=await requireUser(request,env),b=await request.json().catch(()=>({}));
-  if(!['user','post','reel','comment','message','live'].includes(b.content_type)||!['spam','harassment','hate','nudity','violence','scam','impersonation','self_harm','other'].includes(b.reason)) throw new HttpError(400,'invalid_report','Invalid report type or reason');
-  const id=crypto.randomUUID(),ts=now(),target=b.target_user_id?String(b.target_user_id):null;
-  if(target&&!(await one(env,'SELECT id FROM users WHERE id=?',target))) throw new HttpError(404,'target_not_found','Reported user not found');
-  await run(env,`INSERT INTO platform_reports (id,reporter_id,target_user_id,content_type,content_id,reason,details,status,priority,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'open',?,?,?)`,id,user.id,target,b.content_type,b.content_id??null,b.reason,String(b.details??'').slice(0,3000),b.priority==='high'?'high':'normal',ts,ts);
-  return json({report:{id,status:'open',created_at:ts}},201);
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const contentTypes = ['user', 'post', 'reel', 'comment', 'message', 'live', 'story', 'hashtag'];
+  const reasons = ['spam', 'harassment', 'hate', 'nudity', 'violence', 'scam', 'impersonation', 'self_harm', 'false_info', 'intellectual_property', 'other'];
+  if (!contentTypes.includes(body.content_type) || !reasons.includes(body.reason)) {
+    throw new HttpError(400, 'invalid_report', 'Invalid report type or reason');
+  }
+  const contentType = String(body.content_type);
+  let contentId = body.content_id !== undefined && body.content_id !== null ? String(body.content_id) : null;
+  let target = body.target_user_id ? String(body.target_user_id) : null;
+  // Fill in the reported account from the content itself so every report is
+  // useful in User investigations, even when the client only knows a username
+  // or a post, comment, story, message or live ID.
+  if (!target && contentId) {
+    if (contentType === 'user') {
+      const account = await one(env, 'SELECT id FROM users WHERE id = ? OR lower(username) = lower(?) LIMIT 1', contentId, contentId);
+      if (account) {
+        target = account.id;
+        contentId = account.id;
+      }
+    } else if (contentType === 'post' || contentType === 'reel') {
+      const post = await one(env, 'SELECT user_id FROM posts WHERE id = ?', contentId);
+      if (post?.user_id) target = post.user_id;
+    } else if (contentType === 'comment') {
+      const comment = await one(env, 'SELECT user_id FROM comments WHERE id = ?', contentId);
+      if (comment?.user_id) target = comment.user_id;
+    } else if (contentType === 'story') {
+      const story = await one(env, `SELECT s.id, s.user_id FROM stories s JOIN users u ON u.id = s.user_id
+        WHERE s.id = ? OR lower(u.username) = lower(?) ORDER BY s.created_at DESC LIMIT 1`, contentId, contentId);
+      if (story) {
+        target = story.user_id;
+        contentId = story.id;
+      }
+    } else if (contentType === 'message') {
+      const message = await one(env, 'SELECT sender_id FROM messages WHERE id = ?', contentId)
+        || await one(env, 'SELECT sender_id FROM voice_messages WHERE id = ?', contentId);
+      if (message?.sender_id) target = message.sender_id;
+    } else if (contentType === 'live') {
+      const live = await one(env, 'SELECT owner_id FROM live_sessions WHERE id = ?', contentId);
+      if (live?.owner_id) target = live.owner_id;
+    }
+  }
+  if (target && !(await one(env, 'SELECT id FROM users WHERE id = ?', target))) {
+    throw new HttpError(404, 'target_not_found', 'Reported user not found');
+  }
+  const id = crypto.randomUUID(), timestamp = now();
+  const priority = body.priority === 'high' || ['violence', 'self_harm'].includes(body.reason) ? 'high' : 'normal';
+  await run(env,
+    `INSERT INTO platform_reports (id,reporter_id,target_user_id,content_type,content_id,reason,details,status,priority,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,'open',?,?,?)`,
+    id, user.id, target, contentType, contentId, body.reason,
+    String(body.details ?? '').slice(0, 3000), priority, timestamp, timestamp);
+  return json({ report: { id, status: 'open', created_at: timestamp } }, 201);
 }
 async function updatePlatformReport(request,env,params){
   const mod=await requireModerator(request,env),b=await request.json().catch(()=>({})),r=await one(env,'SELECT * FROM platform_reports WHERE id=?',params.id);
@@ -7510,6 +7983,17 @@ async function requireIdentityUser(request, env) {
   const user = await currentUser(request, env);
   if (!user) throw new HttpError(401, 'unauthorized', 'Sign in first');
   return user;
+}
+
+/** Require a recently authenticated Firebase session for account removal. */
+async function requireRecentAccountAuth(request, env) {
+  const claims = await requireClaims(request, env);
+  const authenticatedAt = claims.auth_time;
+  const currentTime = Math.floor(Date.now() / 1000);
+  if (typeof authenticatedAt !== 'number' || !Number.isFinite(authenticatedAt) ||
+      authenticatedAt > currentTime + 60 || currentTime - authenticatedAt > 300) {
+    throw new HttpError(403, 'recent_login_required', 'Please verify your sign-in again.');
+  }
 }
 async function activeAccountEnforcement(env, userId) {
   const row = await one(env, `SELECT id, action, reason, expires_at, status, created_at
@@ -7635,8 +8119,12 @@ function hiddenAccountClause(alias) {
 }
 
 async function deactivateMyAccount(request, env) {
+  await requireRecentAccountAuth(request, env);
   const user = await requireIdentityUser(request, env);
   const body = await request.json().catch(() => ({}));
+  if (body.username && String(body.username).trim().toLowerCase() !== String(user.username).toLowerCase()) {
+    throw new HttpError(409, 'account_mismatch', 'The signed-in account changed. Please try again.');
+  }
   if (user.deletion_requested_at) {
     throw new HttpError(409, 'deletion_pending', 'This account is already scheduled for deletion');
   }
@@ -7652,8 +8140,12 @@ async function deactivateMyAccount(request, env) {
 }
 
 async function deleteMyAccount(request, env) {
+  await requireRecentAccountAuth(request, env);
   const user = await requireIdentityUser(request, env);
   const body = await request.json().catch(() => ({}));
+  if (body.username && String(body.username).trim().toLowerCase() !== String(user.username).toLowerCase()) {
+    throw new HttpError(409, 'account_mismatch', 'The signed-in account changed. Please try again.');
+  }
   const confirmation = String(body.confirmation ?? body.typedConfirmation ?? '').trim();
   if (!confirmation) throw new HttpError(400, 'confirmation_required', 'Confirm the deletion to continue');
   await run(
@@ -7758,62 +8250,6 @@ async function sendResendSupportEmail(env, { to, subject, text, html, idempotenc
     if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
   }
   throw new Error(lastError);
-}
-
-async function diagnosticsUpload(request, env) {
-  const length = Number(request.headers.get('content-length') ?? 0);
-  if (length > 300000) throw new HttpError(413, 'too_large', 'Diagnostics report is too large');
-  const body = await request.json().catch(() => null);
-  if (!body || typeof body !== 'object') throw new HttpError(400, 'invalid_json', 'Send a diagnostics report');
-  const rawId = typeof body.report_id === 'string' ? body.report_id.trim() : '';
-  const id = /^[A-Za-z0-9_-]{4,64}$/.test(rawId) ? rawId : `DG-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-  const kind = ['freeze', 'crash', 'manual'].includes(body.kind) ? body.kind : 'manual';
-  const clip = (value, max) => typeof value === 'string' ? value.slice(0, max) : '';
-  const createdAt = clip(body.created_at, 40) || now();
-  const receivedAt = now();
-  const stack = clip(body.stack, 20000);
-  const logJson = JSON.stringify({
-    message: clip(body.message, 2000),
-    stack,
-    threads: clip(body.threads, 30000),
-    breadcrumbs: Array.isArray(body.breadcrumbs) ? body.breadcrumbs.slice(-50) : [],
-  });
-  if (logJson.length > 250000) throw new HttpError(413, 'too_large', 'Diagnostics report is too large');
-  await run(
-    env,
-    `INSERT INTO app_diagnostics (id, kind, created_at, received_at, app_version, platform, os_version, device_model, device_name, screen, duration_ms, memory_level, stack, log_json, user_agent)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-     ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, received_at=excluded.received_at, stack=excluded.stack, log_json=excluded.log_json`,
-    id, kind, createdAt, receivedAt, clip(body.app_version, 80), clip(body.platform, 20),
-    clip(body.android_version, 60), clip(body.device_model, 120), clip(body.device_name, 120),
-    clip(body.screen, 200), Math.max(0, Math.min(3600000, Number(body.duration_ms) || 0)),
-    clip(body.memory_level, 80), stack, logJson, clip(request.headers.get('user-agent') ?? '', 300)
-  );
-  return json({ ok: true, report_id: id, reportId: id });
-}
-
-async function requireStaffCaller(request, env) {
-  const claims = await requireClaims(request, env);
-  const user = await userForClaims(claims, env);
-  if (!user) throw new HttpError(401, 'unauthorized', 'Sign in first');
-  if (!(await isStaffAccount(env, user.email))) throw new HttpError(403, 'staff_required', 'Only Esogram staff can read diagnostics');
-  return user;
-}
-
-async function diagnosticsList(request, env) {
-  await requireStaffCaller(request, env);
-  const rows = await all(env, `SELECT id, kind, created_at, received_at, app_version, platform, os_version, device_model, screen, duration_ms, memory_level, stack
-    FROM app_diagnostics ORDER BY received_at DESC LIMIT 30`);
-  return json({ reports: rows });
-}
-
-async function diagnosticsRead(request, env, params) {
-  await requireStaffCaller(request, env);
-  const row = await one(env, 'SELECT * FROM app_diagnostics WHERE id = ?', params.id);
-  if (!row) throw new HttpError(404, 'not_found', 'No diagnostics report with that ID');
-  let log = {};
-  try { log = JSON.parse(row.log_json); } catch { /* Keep the raw columns. */ }
-  return json({ report: { ...row, log_json: undefined, ...log } });
 }
 
 async function supportReport(request, env) {
@@ -9087,13 +9523,13 @@ async function listMyAds(request, env) {
 }
 async function adEvent(request,env,params,eventType) {
   const user=await requireUser(request,env), id=params.id;
-  const ad=await one(env,'SELECT id,status,placement,budget_cents,spent_cents FROM ads WHERE id=?',id);
+  const ad=await one(env,'SELECT id,status,placement,target_audience_json,budget_cents,spent_cents FROM ads WHERE id=?',id);
   if(!ad || ad.status!=='ACTIVE') throw new HttpError(404,'ad_unavailable','This ad is not available');
   const body=await request.json().catch(()=>({}));
   const key=String(body.idempotencyKey ?? request.headers.get('idempotency-key') ?? '').trim();
   if(!/^[A-Za-z0-9._:-]{12,128}$/.test(key)) throw new HttpError(400,'idempotency_required','A unique idempotency key is required');
-  const placement=String(body.placement ?? ad.placement);
-  if(placement!==ad.placement) throw new HttpError(400,'placement_mismatch','Ad placement does not match');
+  const placement=String(body.placement ?? ad.placement).toUpperCase();
+  if(!adPlacementList(ad).includes(placement)) throw new HttpError(400,'placement_mismatch','Ad placement does not match');
   const existing=await one(env,'SELECT id FROM ad_events WHERE idempotency_key=?',key);
   if(existing) return json({recorded:true,duplicate:true});
   const eventId=growthId('evt');
@@ -9387,6 +9823,15 @@ async function advertiserCheckout(request,env) {
   const user=await requireUser(request,env);
   return createAdvertiserCheckout(request,env,user);
 }
+function adPlacementList(row) {
+  let data = {};
+  try { data = JSON.parse(String(row?.target_audience_json || '{}')); } catch {}
+  const allowed = ['FEED', 'REELS', 'STORY', 'EXPLORE'];
+  const list = Array.isArray(data?.placements)
+    ? [...new Set(data.placements.map((value) => String(value).toUpperCase()).filter((value) => allowed.includes(value)))]
+    : [];
+  return list.length ? list : [String(row?.placement ?? '').toUpperCase()].filter((value) => allowed.includes(value));
+}
 async function requirePlatformAdsAdmin(request, env) {
   const moderator = await requireModerator(request, env);
   if (normalizedEmail(moderator.email) !== ADMIN_EMAIL) throw new HttpError(403, 'admin_required', 'Only the platform administrator can manage Esogram advertisements');
@@ -9394,8 +9839,8 @@ async function requirePlatformAdsAdmin(request, env) {
 }
 async function listPlatformAds(request, env) {
   await requirePlatformAdsAdmin(request, env);
-  const rows = await all(env, "SELECT id,title,description,media_url,media_type,cta_type,cta_url,placement,status,start_at,end_at,impressions,clicks,created_at,updated_at,advertiser_label,advertiser_avatar_key FROM ads WHERE source='PLATFORM' ORDER BY created_at DESC LIMIT 100");
-  return json({ ads: rows.map(row => ({...row, advertiser_label: row.advertiser_label || 'Esogram', advertiser_avatar_url: row.advertiser_avatar_key ? mediaUrl(request, row.advertiser_avatar_key, env) : null, ctr: Number(row.impressions) ? Number(row.clicks)/Number(row.impressions) : 0})) });
+  const rows = await all(env, "SELECT id,title,description,media_url,media_type,cta_type,cta_url,placement,target_audience_json,status,start_at,end_at,impressions,clicks,created_at,updated_at,advertiser_label,advertiser_avatar_key FROM ads WHERE source='PLATFORM' ORDER BY created_at DESC LIMIT 100");
+  return json({ ads: rows.map(row => ({...row, placements: adPlacementList(row), advertiser_label: row.advertiser_label || 'Esogram', advertiser_avatar_url: row.advertiser_avatar_key ? mediaUrl(request, row.advertiser_avatar_key, env) : null, ctr: Number(row.impressions) ? Number(row.clicks)/Number(row.impressions) : 0})) });
 }
 async function createPlatformAd(request, env) {
   const admin = await requirePlatformAdsAdmin(request, env);
@@ -9406,13 +9851,17 @@ async function createPlatformAd(request, env) {
   const mediaType = String(body.mediaType ?? '').toUpperCase();
   const ctaUrl = String(body.ctaUrl ?? '').trim();
   const ctaType = String(body.ctaType ?? 'LEARN_MORE').toUpperCase();
-  const placement = String(body.placement ?? 'REELS').toUpperCase();
+  const requestedPlacements = Array.isArray(body.placements)
+    ? body.placements
+    : body.placement ? [body.placement] : ['REELS'];
+  const placements = [...new Set(requestedPlacements.map((value) => String(value).toUpperCase()))];
+  const placement = placements.includes('REELS') ? 'REELS' : placements[0] || '';
   const startAt = body.startAt ? String(body.startAt) : now();
   const endAt = body.endAt ? String(body.endAt) : null;
   const advertiserLabel = String(body.advertiserLabel ?? body.advertiser_label ?? 'Esogram').trim().slice(0, 60) || 'Esogram';
   const advertiserAvatarKey = String(body.advertiserAvatarKey ?? body.advertiser_avatar_key ?? '').trim() || null;
   if (!title || !mediaKey || !['IMAGE','VIDEO'].includes(mediaType) || !safeHttpUrl(ctaUrl)) throw new HttpError(400, 'invalid_platform_ad', 'Title, uploaded media and a valid HTTPS destination are required');
-  if (!['REELS','FEED'].includes(placement) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType)) throw new HttpError(400, 'invalid_platform_ad_options', 'Choose a supported placement and button');
+  if (!placements.length || placements.some((value) => !['REELS','FEED'].includes(value)) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType)) throw new HttpError(400, 'invalid_platform_ad_options', 'Choose a supported placement and button');
   if (!mediaKey.startsWith('post/'+admin.id+'/')) throw new HttpError(400, 'invalid_media_key', 'Upload this advert media from the admin account first');
   if (advertiserAvatarKey) {
     if (!advertiserAvatarKey.startsWith('post/'+admin.id+'/')) throw new HttpError(400, 'invalid_logo_key', 'Upload this advertiser logo from the admin account first');
@@ -9441,20 +9890,159 @@ async function createPlatformAd(request, env) {
   }
   const mediaUrl = new URL('/media/'+mediaKey, new URL(request.url).origin).toString();
   const createdAt = now();
-  await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,advertiser_avatar_key,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', advertiserLabel, advertiserAvatarKey, mediaKey);
-  await growthAudit(env, admin.id, 'PLATFORM_AD_CREATED', 'AD', id, {placement, mediaType});
-  return json({ad:{id,title,placement,status:'ACTIVE',advertiser_label:advertiserLabel}},201);
+  await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,advertiser_avatar_key,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18,placements}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', advertiserLabel, advertiserAvatarKey, mediaKey);
+  await growthAudit(env, admin.id, 'PLATFORM_AD_CREATED', 'AD', id, {placement, placements, mediaType});
+  return json({ad:{id,title,placement,placements,status:'ACTIVE',advertiser_label:advertiserLabel}},201);
 }
 async function updatePlatformAd(request, env, params) {
   const admin = await requirePlatformAdsAdmin(request, env);
   const body = await request.json().catch(() => ({}));
-  const ad = await one(env, "SELECT id FROM ads WHERE id=? AND source='PLATFORM'", params.id);
+  const ad = await one(env, "SELECT id,title,description,media_url,media_type,media_key,cta_type,cta_url,placement,target_audience_json,status,advertiser_label,advertiser_avatar_key FROM ads WHERE id=? AND source='PLATFORM'", params.id);
   if (!ad) throw new HttpError(404, 'ad_not_found', 'Platform advert not found');
-  const status = String(body.status ?? '').toUpperCase();
-  if (!['ACTIVE','PAUSED','ENDED'].includes(status)) throw new HttpError(400, 'invalid_status', 'Choose ACTIVE, PAUSED or ENDED');
-  await run(env, 'UPDATE ads SET status=?,updated_at=? WHERE id=?', status, now(), params.id);
-  await growthAudit(env, admin.id, 'PLATFORM_AD_'+status, 'AD', params.id);
-  return json({updated:true,id:params.id,status});
+  const has = (key) => Object.prototype.hasOwnProperty.call(body, key);
+  const hasAny = (...keys) => keys.some(has);
+
+  let status = String(ad.status || 'ACTIVE').toUpperCase();
+  if (has('status')) {
+    status = String(body.status ?? '').toUpperCase();
+    if (!['ACTIVE','PAUSED','ENDED'].includes(status)) throw new HttpError(400, 'invalid_status', 'Choose ACTIVE, PAUSED or ENDED');
+  }
+
+  let title = String(ad.title ?? '');
+  if (has('title')) {
+    title = String(body.title ?? '').trim().slice(0, 100);
+    if (!title) throw new HttpError(400, 'invalid_platform_ad', 'A title is required');
+  }
+
+  let description = ad.description ?? null;
+  if (has('description')) description = String(body.description ?? '').trim().slice(0, 1500) || null;
+
+  let ctaUrl = String(ad.cta_url ?? '');
+  if (hasAny('ctaUrl', 'cta_url')) {
+    ctaUrl = String(body.ctaUrl ?? body.cta_url ?? '').trim();
+    if (!safeHttpUrl(ctaUrl)) throw new HttpError(400, 'invalid_platform_ad', 'A valid HTTPS destination is required');
+  }
+
+  let ctaType = String(ad.cta_type ?? 'LEARN_MORE').toUpperCase();
+  if (hasAny('ctaType', 'cta_type')) {
+    ctaType = String(body.ctaType ?? body.cta_type ?? 'LEARN_MORE').toUpperCase();
+    if (!['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType)) {
+      throw new HttpError(400, 'invalid_platform_ad_options', 'Choose a supported button');
+    }
+  }
+
+  let placements = adPlacementList(ad).filter((value) => ['REELS','FEED'].includes(value));
+  if (hasAny('placements', 'placement')) {
+    const requested = Array.isArray(body.placements)
+      ? body.placements
+      : body.placement ? [body.placement] : [];
+    placements = [...new Set(requested.map((value) => String(value).toUpperCase()))];
+    if (!placements.length || placements.some((value) => !['REELS','FEED'].includes(value))) {
+      throw new HttpError(400, 'invalid_platform_ad_options', 'Choose Reels, Home Feed, or both');
+    }
+  }
+  if (!placements.length) placements = ['REELS'];
+  const placement = placements.includes('REELS') ? 'REELS' : placements[0];
+
+  let advertiserLabel = String(ad.advertiser_label ?? '').trim().slice(0, 60) || 'Esogram';
+  if (hasAny('advertiserLabel', 'advertiser_label')) {
+    advertiserLabel = String(body.advertiserLabel ?? body.advertiser_label ?? '').trim().slice(0, 60) || 'Esogram';
+  }
+
+  let advertiserAvatarKey = ad.advertiser_avatar_key ?? null;
+  if (hasAny('advertiserAvatarKey', 'advertiser_avatar_key')) {
+    advertiserAvatarKey = String(body.advertiserAvatarKey ?? body.advertiser_avatar_key ?? '').trim() || null;
+    if (advertiserAvatarKey) {
+      if (!advertiserAvatarKey.startsWith('post/' + admin.id + '/')) {
+        throw new HttpError(400, 'invalid_logo_key', 'Upload this advertiser logo from the admin account first');
+      }
+      const logoObject = await env.FILES.head(advertiserAvatarKey);
+      if (!logoObject || !String(logoObject.httpMetadata?.contentType ?? '').startsWith('image/')) {
+        throw new HttpError(400, 'logo_missing', 'The uploaded advertiser logo was not found in R2');
+      }
+    }
+  }
+
+  const previousMediaKey = String(ad.media_key ?? '');
+  let mediaKey = previousMediaKey.trim();
+  let mediaType = String(ad.media_type ?? '').toUpperCase();
+  let storedMediaUrl = String(ad.media_url ?? '');
+  if (hasAny('mediaKey', 'media_key')) {
+    mediaKey = String(body.mediaKey ?? body.media_key ?? '').trim();
+    const requestedMediaType = String(body.mediaType ?? body.media_type ?? mediaType).toUpperCase();
+    if (!mediaKey || !['IMAGE','VIDEO'].includes(requestedMediaType)) {
+      throw new HttpError(400, 'invalid_platform_ad', 'Uploaded media and its type are required');
+    }
+    mediaType = requestedMediaType;
+    if (!mediaKey.startsWith('post/' + admin.id + '/')) {
+      throw new HttpError(400, 'invalid_media_key', 'Upload this advert media from the admin account first');
+    }
+    const mediaObject = await env.FILES.head(mediaKey);
+    if (!mediaObject) throw new HttpError(400, 'media_missing', 'The uploaded advert media was not found in R2');
+    const contentType = String(mediaObject.httpMetadata?.contentType ?? '');
+    if (mediaType === 'VIDEO' ? !contentType.startsWith('video/') : !contentType.startsWith('image/')) {
+      throw new HttpError(400, 'media_type_mismatch', 'The uploaded media type does not match your selection');
+    }
+    const moderation = await inspectR2Media(env, mediaKey, mediaType === 'VIDEO' ? 'video/mp4' : 'image/jpeg');
+    if (moderation.decision !== 'approved') {
+      await saveAiModerationItem(env, {
+        userId: admin.id,
+        contentType: 'sponsored_ad',
+        contentId: params.id,
+        mediaKey,
+        previewKey: null,
+        mediaType: mediaType === 'VIDEO' ? 'video' : 'image',
+        result: moderation,
+      });
+      throw new HttpError(422, 'ad_media_moderation', 'Sponsored media must pass AI moderation before it can be delivered.');
+    }
+    storedMediaUrl = new URL('/media/' + mediaKey, new URL(request.url).origin).toString();
+  }
+
+  let targetAudience = {};
+  try { targetAudience = JSON.parse(String(ad.target_audience_json || '{}')); } catch {}
+  if (!targetAudience || typeof targetAudience !== 'object' || Array.isArray(targetAudience)) targetAudience = {};
+  const updatedAt = now();
+  await run(
+    env,
+    'UPDATE ads SET title=?,description=?,media_url=?,media_type=?,cta_type=?,cta_url=?,target_audience_json=?,placement=?,status=?,updated_at=?,advertiser_label=?,advertiser_avatar_key=?,media_key=? WHERE id=? AND source=?',
+    title,
+    description,
+    storedMediaUrl,
+    mediaType,
+    ctaType,
+    ctaUrl,
+    JSON.stringify({ ...targetAudience, placements }),
+    placement,
+    status,
+    updatedAt,
+    advertiserLabel,
+    advertiserAvatarKey,
+    mediaKey,
+    params.id,
+    'PLATFORM'
+  );
+  await growthAudit(env, admin.id, 'PLATFORM_AD_UPDATED', 'AD', params.id, {
+    status,
+    placement,
+    placements,
+    mediaChanged: mediaKey !== previousMediaKey,
+  });
+  return json({
+    updated: true,
+    id: params.id,
+    status,
+    title,
+    description,
+    cta_url: ctaUrl,
+    cta_type: ctaType,
+    placement,
+    placements,
+    advertiser_label: advertiserLabel,
+    advertiser_avatar_key: advertiserAvatarKey,
+    media_url: storedMediaUrl,
+    media_type: mediaType,
+  });
 }
 async function deletePlatformAd(request, env, params) {
   const admin = await requirePlatformAdsAdmin(request, env);
@@ -9470,23 +10058,35 @@ async function deliverAds(request,env) {
   const viewer=await requireUser(request,env), url=new URL(request.url);
   const placement=String(url.searchParams.get('placement')||'FEED').toUpperCase();
   if(!['FEED','REELS','STORY','EXPLORE'].includes(placement)) throw new HttpError(400,'invalid_placement','Unsupported ad placement');
-  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents,a.source,
-      a.advertiser_label,u.username AS advertiser_username,u.avatar_key AS advertiser_avatar_key
+  const staff=await isStaffAccount(env,viewer.email);
+  const settings=await adSettingsFor(env,viewer.id);
+  // Premium accounts never receive ads. Staff still receive them for monitoring.
+  if(!staff && Boolean(settings?.hide_ads)) return json({ads:[]});
+  const hidden=new Set(staff?[]:adList(settings?.hidden_ads));
+  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.target_audience_json,a.pricing,a.bid_cents,a.source,
+      a.advertiser_label,a.advertiser_avatar_key AS advertiser_logo_key,CASE WHEN a.source='PLATFORM' THEN NULL ELSE u.username END AS advertiser_username
+
     FROM ads a LEFT JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
     LEFT JOIN users u ON u.id=a.advertiser_id
-    WHERE a.status='ACTIVE' AND a.placement=? AND (a.source='PLATFORM' OR (p.id IS NOT NULL AND a.advertiser_id<>?))
+    WHERE a.status='ACTIVE' AND (a.source='PLATFORM' OR (p.id IS NOT NULL AND a.advertiser_id<>?))
       AND (a.start_at IS NULL OR a.start_at<=?) AND (a.end_at IS NULL OR a.end_at>?)
       AND a.spent_cents<a.budget_cents
-    ORDER BY CASE WHEN a.source='PLATFORM' THEN 0 ELSE 1 END,a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
-  return json({ads:rows.map(a=>{
+    ORDER BY CASE WHEN a.source='PLATFORM' THEN 0 ELSE 1 END,a.created_at ASC LIMIT 200`,viewer.id,now(),now());
+  return json({ads:rows.filter(a=>adPlacementList(a).includes(placement)&&!hidden.has(a.id)).slice(0,20).map(a=>{
     const label=String(a.advertiser_label||'').trim();
     const username=String(a.advertiser_username||'').trim();
+    // Only the uploaded advert logo is shown. Never join the moderator's or
+    // advertiser's personal profile picture into a sponsored card.
+    const logoUrl=a.advertiser_logo_key?mediaUrl(request,a.advertiser_logo_key,env):null;
+    const ad={...a};
+    delete ad.target_audience_json;
     return {
-      ...a,
+      ...ad,
       sponsored:true,
       advertiser_label:a.source==='PLATFORM'?(label||'Esogram'):(username||label||'Advertiser'),
       advertiser_username:a.advertiser_username||null,
-      advertiser_avatar_url:a.advertiser_avatar_key?mediaUrl(request,a.advertiser_avatar_key,env):null,
+      advertiser_logo_url:logoUrl,
+      advertiser_avatar_url:logoUrl,
       identity_label:'Sponsored',
     };
   })});
@@ -9580,7 +10180,7 @@ async function adConfigRoute(request, env) {
     units,
     placements: {
       feedEvery: 5,
-      reelsEvery: 7,
+      reelsEvery: 8,
       showBannerIn: ['feed', 'profile', 'shop'],
       hideBannerIn: ['live', 'reels', 'stories', 'camera'],
       interstitialMinGapMs: 3 * 60 * 1000,
@@ -9781,23 +10381,19 @@ async function adRemoveAdsRoute(request, env) {
   return json({ adsRemoved: true, premiumUntil: null });
 }
 
-/** POST /api/ads/hide — hide one ad unit and optionally mute its advertiser. */
+/** POST /api/ads/hide — hide one advert for this account only. */
 async function adHideRoute(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const adUnitId = String(body.adUnitId ?? '').trim().slice(0, 200);
   const placement = String(body.placement ?? 'feed').trim().toLowerCase();
-  const advertiser = String(body.advertiser ?? '').trim().slice(0, 120);
   const row = await adSettingsFor(env, user.id);
   const hidden = adList(row?.hidden_ads);
   if (adUnitId && !hidden.includes(adUnitId)) hidden.push(adUnitId);
-  const muted = adList(row?.muted_advertisers);
-  if (advertiser && !muted.includes(advertiser)) muted.push(advertiser);
   await run(
     env,
-    'UPDATE ad_settings SET hidden_ads = ?, muted_advertisers = ?, updated_at = ? WHERE user_id = ?',
+    'UPDATE ad_settings SET hidden_ads = ?, updated_at = ? WHERE user_id = ?',
     JSON.stringify(hidden),
-    JSON.stringify(muted),
     now(),
     user.id
   );
@@ -13815,9 +14411,6 @@ const ROUTES = [
   ['POST', /^\/api\/settings\/data-download$/, requestAccountDataDownload],
   ['POST', /^\/api\/webhooks\/resend$/, resendWebhook],
   ['POST', /^\/api\/settings\/report$/, supportReport],
-  ['POST', /^\/api\/diagnostics$/, diagnosticsUpload],
-  ['GET', /^\/api\/diagnostics$/, diagnosticsList],
-  ['GET', /^\/api\/diagnostics\/(?<id>[A-Za-z0-9_-]{4,64})$/, diagnosticsRead],
   ['POST', /^\/api\/ai\/caption$/, (r, e) => aiGenerate(r, e, 'CAPTION')],
   ['POST', /^\/api\/ai\/hashtags$/, (r, e) => aiGenerate(r, e, 'HASHTAGS')],
   ['POST', /^\/api\/ai\/reel-edit$/, (r, e) => aiGenerate(r, e, 'REEL_EDIT')],
@@ -13846,6 +14439,7 @@ const ROUTES = [
   ['PATCH', /^\/api\/moderation\/ai\/(?<id>[^/]+)$/, reviewAiModerationItem],
   ['POST', /^\/api\/moderation\/ai\/(?<id>[^/]+)\/appeal$/, createAiModerationAppeal],
   ['GET', /^\/api\/moderation\/reports$/, moderationReports],
+  ['GET', /^\/api\/moderation\/reports\/(?<id>[^/]+)$/, moderationReportDetail],
   ['POST', /^\/api\/reports$/, createPlatformReport],
   ['PATCH', /^\/api\/moderation\/reports\/(?<id>[^/]+)$/, updatePlatformReport],
   ['GET', /^\/api\/moderation\/users$/, moderationUsers],
@@ -13865,6 +14459,7 @@ const ROUTES = [
   ['GET', /^\/api\/live$/, listLiveSessions],
   ['GET', /^\/api\/live\/settings$/, getLiveSettings],
   ['PATCH', /^\/api\/live\/settings$/, updateLiveSettings],
+  ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['POST', /^\/api\/live$/, createLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)$/, getLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/translation-token$/, liveTranslationToken],
@@ -13895,7 +14490,6 @@ const ROUTES = [
   ['GET', /^\/api\/gifts\/history$/, giftHistory],
   ['POST', /^\/api\/gifts\/send$/, giftSend],
   ['POST', /^\/api\/gifts\/buy-coins$/, giftBuyCoins],
-  ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['DELETE', /^\/api\/live\/history\/(?<id>[^/]+)$/, deleteLiveHistory],
   ['POST', /^\/api\/music\/recommendations$/, autoMusicRecommendations],
   ['POST', /^\/api\/music\/recommendations\/dismiss$/, autoMusicDismissed],
@@ -13966,6 +14560,9 @@ const ROUTES = [
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/seen$/, markPostSeen],
   ['POST', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['DELETE', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
+  ['POST', /^\/api\/comments\/(?<id>[^/]+)\/pin$/, pinComment],
+  ['DELETE', /^\/api\/comments\/(?<id>[^/]+)\/pin$/, pinComment],
+  ['DELETE', /^\/api\/comments\/(?<id>[^/]+)$/, deleteComment],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, listComments],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, addComment],

@@ -1,5 +1,7 @@
 /** Shared types for the Create flow: gallery -> camera -> editor -> export. */
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
+import type { SpeedCurvePoint } from '@/lib/media/speedCurve';
+import type { VideoVoiceFilter } from '@esogram/audio-mixer';
 
 export type MediaKind = 'photo' | 'video';
 
@@ -35,12 +37,33 @@ export type MediaAsset = {
   initialFilter?: FilterName;
   /** Camera effect chosen before recording. */
   initialEffectId?: string;
+  /** Strength of the camera effect, 0–100. Missing means full strength. */
+  initialEffectStrength?: number;
   /** Text composed on a camera text card; edits continue in the shared editor. */
   initialText?: string;
   initialMuted?: boolean;
   initialSpeed?: number;
   /** Captured with the LOG video mode in the camera. */
   isLog?: boolean;
+};
+
+/** An effect's bounds are in the clip's source seconds so split, trim and speed preserve it. */
+export type TimedClipEffect = { id: string; strength: number; start: number; end: number };
+
+/** A video layer, positioned on the output timeline. Times are seconds. */
+export type VideoOverlay = {
+  id: string;
+  uri: string;
+  sourceDuration: number;
+  sourceStart: number;
+  start: number;
+  end: number;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
 };
 
 /**
@@ -56,11 +79,25 @@ export type EditorClip = {
   /** Picker chose to mute this video slide. */
   initialMuted?: boolean;
   initialSpeed?: number;
+  /** Speed adjustment made to this video in the editor; missing means 1x. */
+  editSpeed?: number;
+  /** Source-relative speed points. Editing remains unavailable until playback and export are verified. */
+  speedCurve?: readonly SpeedCurvePoint[];
+  /** Original-audio pitch factor; editing is gated until preview and export are verified. */
+  voicePitch?: number;
+  /** Original-audio filter; editing is gated until preview and export are verified. */
+  voiceFilter?: VideoVoiceFilter;
+  /** Source clip motion blur strength, between zero and one. */
+  motionBlur?: number;
   /** Natural size of the source file in pixels, when known. */
   width?: number;
   height?: number;
   start: number;
   end: number;
+  /** Undefined inherits the camera effect; null explicitly clears it for this clip. */
+  effect?: TimedClipEffect | null;
+  /** Source-time effects; an empty list explicitly clears the inherited effect. */
+  effects?: TimedClipEffect[];
   /** Per-clip colour adjustments used by the preview and the export. */
   adjustments?: Partial<VideoAdjustments>;
   /** Video quality Enhance switch state for this clip. */

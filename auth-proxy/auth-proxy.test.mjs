@@ -24,6 +24,28 @@ test('preserves POST method and body for Firebase auth helper requests', async (
   assert.equal(await forwarded.text(), 'credential=sample');
 });
 
+test('sends password reset action links to the Esogram reset page', async () => {
+  const response = await worker.fetch(
+    new Request('https://esogram.com/__/auth/action?mode=resetPassword&oobCode=abc')
+  );
+  assert.equal(response.status, 302);
+  assert.equal(
+    response.headers.get('location'),
+    'https://esogram.com/reset-password?mode=resetPassword&oobCode=abc'
+  );
+});
+
+test('sends email verification action links to the Esogram verified page', async () => {
+  const response = await worker.fetch(
+    new Request('https://esogram.com/__/auth/action?mode=verifyEmail&oobCode=abc')
+  );
+  assert.equal(response.status, 302);
+  assert.equal(
+    response.headers.get('location'),
+    'https://esogram.com/email-verified?mode=verifyEmail&oobCode=abc'
+  );
+});
+
 test('does not proxy paths outside the reserved Firebase auth namespace', async () => {
   const response = await worker.fetch(new Request('https://esogram.com/api/health'));
   assert.equal(response.status, 404);

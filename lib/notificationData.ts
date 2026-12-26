@@ -7,6 +7,19 @@
  * `GET /api/notifications` answers; without that route the device keeps them.
  */
 
+function parseStoredModerationReason(stored: unknown): { reason: string; note: string } {
+  const value = String(stored ?? '');
+  const index = value.indexOf('\n');
+  if (index < 0) return { reason: value.trim(), note: '' };
+  return { reason: value.slice(0, index).trim(), note: value.slice(index + 1).trim() };
+}
+
+function moderationNoticeText(kind: 'post' | 'reel' | 'story' | 'comment', reason: string, note: string): string {
+  const cleanReason = reason.trim().replace(/\.+$/, '');
+  const base = `Your ${kind} was removed: ${cleanReason}.`;
+  return note ? `${base} ${note}` : base;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Types                                                                      */
 /* -------------------------------------------------------------------------- */
@@ -239,13 +252,24 @@ export function notificationFromRow(row: NotificationRow): AppNotification | nul
   const type = String(row.type ?? '').toLowerCase();
   const kind = SERVER_KIND[type];
   if (!kind || !isAllowedNotificationKind(kind)) return null;
+  let text = SERVER_TEXT[kind] ?? 'sent you an update';
+  let detail: string | undefined;
+  if (kind === 'moderation_removed') {
+    const contentType = String(row.moderation_content_type ?? 'post').toLowerCase();
+    const contentKind = contentType === 'reel' || contentType === 'story' || contentType === 'comment' ? contentType : 'post';
+    const stored = parseStoredModerationReason(row.moderation_reason);
+    text = stored.reason
+      ? moderationNoticeText(contentKind, stored.reason, stored.note)
+      : `Your ${contentKind} was removed`;
+    detail = stored.note || stored.reason || undefined;
+  }
   return {
     id: String(row.id),
     kind,
     actor: kind === 'moderation_removed' ? undefined : row.actor?.username || undefined,
     actorAvatar: kind === 'moderation_removed' ? undefined : row.actor?.avatar_url ?? undefined,
-    text: kind === 'moderation_removed' && row.moderation_content_type === 'reel' ? 'Your reel was removed' : SERVER_TEXT[kind] ?? 'sent you an update',
-    detail: kind === 'moderation_removed' ? row.moderation_reason ?? undefined : undefined,
+    text,
+    detail,
     at: row.created_at,
     read: Boolean(row.read_at),
     postId: row.post_id ?? undefined,

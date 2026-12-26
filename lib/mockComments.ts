@@ -25,6 +25,10 @@ export type Comment = {
   createdAt: string;
   /** Usernames that liked it. The signed-in user can be one of them. */
   likedBy: string[];
+  /** Total likes from the Worker; may be larger than `likedBy.length`. */
+  likeCount?: number;
+  /** True once the row came from the Worker comments table. */
+  serverSynced?: boolean;
   pinned: boolean;
   /** Hidden from this user after a report or "Hide". */
   hidden: boolean;
@@ -286,6 +290,19 @@ export function parseCommentText(text: string): TextPart[] {
 /** "1,234" with a thin separator, as the header shows it. */
 export function formatCount(count: number): string {
   return count.toLocaleString('en-US');
+}
+
+/** Total likes of a comment, including likes that came from other devices. */
+export function commentLikeCount(comment: Pick<Comment, 'likedBy' | 'likeCount'>): number {
+  return Math.max(0, comment.likeCount ?? comment.likedBy.length);
+}
+
+/** Compact like count: 12, 999, 1.2K, 3.4M. */
+export function formatLikeCount(count: number): string {
+  const value = Math.max(0, Number(count) || 0);
+  if (value < 1000) return String(value);
+  if (value < 1000000) return `${(value / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+  return `${(value / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
 }
 
 /** The @query at the end of a draft, or null. Drives the mention list. */

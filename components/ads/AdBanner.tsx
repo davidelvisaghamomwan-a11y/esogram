@@ -13,6 +13,7 @@ import { AD_COLORS, AD_SIZES, AD_UNITS } from '@/config/ads';
 import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { getMobileAds } from '@/lib/ads/mobileAds';
 import { useAdStore } from '@/store/adStore';
+import { useStaffStore } from '@/store/staffStore';
 import { useTheme } from '@/lib/theme';
 import { AdBadge } from './AdBadge';
 
@@ -30,18 +31,24 @@ export function AdBanner({ placement }: Props) {
   const isPremium = useAdStore((state) => state.isPremium);
   const hiddenAds = useAdStore((state) => state.hiddenAds);
   const hideAd = useAdStore((state) => state.hideAd);
+  const staffAccess = useStaffStore((state) => state.hasAccess) === true;
+  const checkStaff = useStaffStore((state) => state.check);
   const unitId = UNIT_FOR[placement];
   const recorded = useRef(false);
   const [dismissed, setDismissed] = useState(false);
 
+  useEffect(() => {
+    void checkStaff();
+  }, [checkStaff]);
+
   const allowed =
-    !adsRemoved && !isPremium && !hiddenAds.includes(unitId) && !dismissed;
+    !hiddenAds.includes(unitId) && !dismissed && (staffAccess || (!adsRemoved && !isPremium));
 
   useEffect(() => {
     if (!allowed || recorded.current) return;
     recorded.current = true;
     void recordAdImpression({ adUnitId: unitId, placement, type: 'BANNER' });
-  }, [allowed, placement, unitId]);
+  }, [allowed, placement, unitId, staffAccess]);
 
   const ads = getMobileAds() as
     | { BannerAd?: unknown; BannerAdSize?: { BANNER?: string }; AdEventType?: { CLICKED?: string } }

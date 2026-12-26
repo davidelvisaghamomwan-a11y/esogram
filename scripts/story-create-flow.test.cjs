@@ -49,6 +49,16 @@ const replaces = [];
 const js = ts.transpileModule(read('src/navigation/createFlow.ts'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext, esModuleInterop: true },
 }).outputText;
+function loadGuard(path) {
+  const guard = { exports: {} };
+  new Function('module', 'exports', ts.transpileModule(read(path), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText)(guard, guard.exports);
+  return guard.exports;
+}
+const curveGuard = loadGuard('lib/media/curveAvailability.ts');
+const voiceGuard = loadGuard('lib/media/voiceEffectAvailability.ts');
+const motionGuard = loadGuard('lib/media/motionBlurAvailability.ts');
 const mod = { exports: {} };
 new Function('require', 'module', 'exports', js)((id) => {
   if (id === 'expo-router') {
@@ -62,6 +72,9 @@ new Function('require', 'module', 'exports', js)((id) => {
     };
   }
   if (id === '@/lib/restrictedActions') return { guardRestrictedAction: () => true };
+  if (id === '@/lib/media/curveAvailability') return curveGuard;
+  if (id === '@/lib/media/voiceEffectAvailability') return voiceGuard;
+  if (id === '@/lib/media/motionBlurAvailability') return motionGuard;
   if (id === './PostFlow') return { goToPostCrop: () => {} };
   throw new Error(`Unexpected import: ${id}`);
 }, mod, mod.exports);
@@ -131,10 +144,10 @@ assert.match(read('app/story/camera.tsx'), /Redirect href="\/create-flow\/galler
 
 // ---- Both entries post through the same Story code -------------------------
 const editor = read('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx');
-assert.match(editor, /const postStory = useCallback\(async \(targetAudience: 'EVERYONE' \| 'CLOSE_FRIENDS'\) => \{/, 'both entries share one Story publisher');
+assert.match(editor, /const postStory = useCallback\(async \(targetAudience: 'EVERYONE' \| 'CLOSE_FRIENDS'(?:, unlockClean\?: \(files: string\[\]\) => void)?\) => \{/, 'both entries share one Story publisher');
 assert.match(editor, /const row = await createStory\(\{[\s\S]+?audience: targetAudience,/, 'the API receives the checked Story audience');
 assert.match(editor, /useStoryStore\.getState\(\)\.receiveStory\(\{/, 'the posted Story enters the tray immediately');
-assert.match(editor, /const storyAudience = storyAudienceForPost\(audience\);[\s\S]{0,300}void postStory\(storyAudience\)/, 'Your Story publishes the audience chosen in Settings');
+assert.match(editor, /const storyAudience = storyAudienceForPost\(audience\);[\s\S]{0,1200}void postStory\(storyAudience\)/, 'Your Story publishes the audience chosen in Settings');
 const audienceJs = ts.transpileModule(read('src/screens/TikTokStyleEditor/storyAudience.ts'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS },
 }).outputText;

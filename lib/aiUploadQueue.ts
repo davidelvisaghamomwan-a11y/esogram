@@ -126,6 +126,13 @@ async function runJob(id: string): Promise<void> {
 export async function pumpAiUploads(): Promise<void> {
   if (running) return;
   running = true;
+  let release: (() => void) | undefined;
+  try {
+    const mod = await import('@/lib/backgroundWork');
+    release = mod.startBackgroundWork('upload', 'Uploading AI post', 'Your post keeps uploading while you use other apps.');
+  } catch {
+    // Background keep-alive is optional.
+  }
   try {
     for (;;) {
       const next = useAiUploadStore.getState().jobs.find((item) => item.status === 'queued');
@@ -133,6 +140,7 @@ export async function pumpAiUploads(): Promise<void> {
       await runJob(next.id);
     }
   } finally {
+    release?.();
     running = false;
   }
 }

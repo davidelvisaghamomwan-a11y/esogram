@@ -8,10 +8,17 @@ version = '1.0.0'
 
 android {
   namespace "com.esogram.audiomixer"
+  testOptions {
+    unitTests.all {
+      // Robolectric fetches Android runtime artifacts separately from Gradle.
+      systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    }
+  }
   defaultConfig {
     minSdkVersion 24
     versionCode 1
     versionName "1.0.0"
+    testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
   }
 }
 
@@ -19,9 +26,17 @@ dependencies {
   compileOnly project(':expo-video')
   implementation "androidx.media3:media3-datasource-okhttp:1.9.0"
   implementation "com.squareup.okhttp3:okhttp:4.9.2"
+  // On-device person masks used by the camera effects pipeline.
+  implementation "com.google.mlkit:segmentation-selfie:16.0.0-beta6"
+  testImplementation "junit:junit:4.13.2"
+  testImplementation "org.robolectric:robolectric:4.14.1"
+  androidTestImplementation "androidx.test:runner:1.6.2"
+  androidTestImplementation "androidx.test.ext:junit:1.2.1"
   // Match the Media3 version used by the installed native editor and expo-video.
   def media3Version = "1.9.0"
   implementation "androidx.media3:media3-common:${media3Version}"
+  implementation "androidx.media3:media3-exoplayer:${media3Version}"
+  implementation "androidx.media3:media3-ui:${media3Version}"
   implementation "androidx.media3:media3-transformer:${media3Version}"
   implementation "androidx.media3:media3-effect:${media3Version}"
 }

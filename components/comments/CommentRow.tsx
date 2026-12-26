@@ -23,7 +23,7 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { useTheme } from '@/lib/theme';
 import type { Comment } from '@/lib/mockComments';
-import { commentTimeAgo, formatCount } from '@/lib/mockComments';
+import { commentLikeCount, commentTimeAgo, formatLikeCount } from '@/lib/mockComments';
 import { CommentText } from '@/components/comments/CommentText';
 import { partialProfileFromAuthor, profileRoute, usePrefetchProfile } from '@/lib/profileQueries';
 import { useProfileStore } from '@/store/profileStore';
@@ -108,7 +108,7 @@ export function CommentRow({
         {comment.pinned ? (
           <View style={styles.pinRow}>
             <Ionicons name="pin" size={11} color={theme.textMuted} />
-            <Text style={[styles.pinLabel, { color: theme.textMuted }]}>Pinned</Text>
+            <Text style={[styles.pinLabel, { color: theme.textMuted }]}>Pinned by creator</Text>
           </View>
         ) : null}
 
@@ -180,6 +180,7 @@ export function CommentRow({
             onLike();
           }}
           style={styles.heart}
+          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel={liked ? 'Unlike comment' : 'Like comment'}
           accessibilityState={{ selected: liked }}>
@@ -190,14 +191,14 @@ export function CommentRow({
           />
         </Pressable>
         {/* The count opens the list of who liked it. */}
-        {comment.likedBy.length > 0 ? (
+        {commentLikeCount(comment) > 0 ? (
           <Pressable
             onPress={onOpenLikes}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel={`View ${comment.likedBy.length} ${comment.likedBy.length === 1 ? 'like' : 'likes'}`}>
+            accessibilityLabel={`View ${commentLikeCount(comment)} ${commentLikeCount(comment) === 1 ? 'like' : 'likes'}`}>
             <Text style={[styles.heartCount, { color: theme.textMuted }]}>
-              {formatCount(comment.likedBy.length)}
+              {formatLikeCount(commentLikeCount(comment))}
             </Text>
           </Pressable>
         ) : null}

@@ -41,10 +41,16 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
+      - name: Test saved login and biometrics
+        run: node --test scripts/account-snapshot-persistence.test.cjs scripts/saved-login-persistence.test.cjs scripts/secure-auth-storage.test.cjs scripts/biometric-firebase-sdk.test.cjs scripts/biometric-login-flow.test.cjs scripts/biometric-login.test.cjs
+      - name: Test account verification and logout
+        run: node --test scripts/account-lifecycle-confirmation.test.cjs scripts/account-reauthentication.test.cjs scripts/account-removal-flow.test.cjs scripts/account-social-reauth.test.cjs scripts/logout-session-order.test.cjs scripts/settings-session-revocation.test.cjs scripts/platform-ad-identity.test.mjs
+      - name: Test gallery drafts
+        run: node --test scripts/gallery-drafts.test.cjs scripts/gallery-pager.test.cjs
       - name: Test Story auto-cut
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
-          node --test scripts/story-auto-cut.test.cjs scripts/story-playback-duration.test.cjs scripts/story-editor-posting.test.cjs scripts/reel-publishing.test.cjs scripts/mixed-post-publication.test.cjs
+          node --test scripts/story-auto-cut.test.cjs scripts/story-playback-duration.test.cjs scripts/story-editor-posting.test.cjs scripts/reel-publishing.test.cjs scripts/mixed-post-publication.test.cjs scripts/voiceover-slides.test.cjs scripts/voiceover-preview-race.test.cjs scripts/timeline-voiceover-sync.test.cjs scripts/voice-effect-audition.test.cjs scripts/voice-effects-sheet.test.cjs scripts/editor-timeline.test.cjs scripts/voice-pitch-export.test.cjs scripts/voice-filter-export.test.cjs scripts/clip-speed.test.cjs scripts/shared-editor-navigation.test.cjs
       - name: TypeScript
         run: npx tsc --noEmit
       - name: ESLint
@@ -55,8 +61,10 @@ jobs:
         run: node scripts/ai-characters.test.mjs && node scripts/ai-characters-social.test.mjs && node scripts/ai-character-automation.test.mjs && node scripts/comment-unification.test.mjs && node scripts/profile-post-count.test.mjs
       - name: Profile pin checks
         run: node scripts/profile-pins.test.cjs
+      - name: For You ranking tests
+        run: node --test scripts/ranking-algorithm.test.mjs scripts/ranking-cold-start.test.mjs scripts/ranking-foryou.test.mjs scripts/ranking-privacy.test.mjs scripts/ranking-surfaces.test.mjs
       - name: Android push and notification routing
-        run: node --test scripts/android-push.test.mjs scripts/tag-notifications.test.cjs
+        run: node --test scripts/android-push.test.mjs scripts/tag-notifications.test.cjs scripts/push-registration-retry.test.cjs
       - name: Auto music ranking and editor checks
         run: node --test scripts/auto-music-ranking.test.mjs scripts/auto-music-pill.test.mjs scripts/music-picker-autoplay.test.mjs
       - name: Worker JavaScript syntax

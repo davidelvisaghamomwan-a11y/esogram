@@ -16,6 +16,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVoiceAudioSource } from '@/lib/useVoiceAudioSource';
+import { useBackgroundAudio } from '@/lib/useBackgroundAudio';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useRef } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
@@ -63,6 +64,7 @@ export function VoiceBubble({
   const durationMs = message.durationMs ?? (status.duration ? status.duration * 1000 : 0);
   const progress = durationMs ? Math.min(1, (status.currentTime * 1000) / durationMs) : 0;
   const playing = status.playing;
+  useBackgroundAudio(player, playing, { title: 'Voice message', artist: message.senderId });
   const textColor = mine ? ownText : otherText;
   const playedColor = mine ? '#FFFFFF' : '#000000';
 

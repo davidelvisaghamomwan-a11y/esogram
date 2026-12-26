@@ -3,6 +3,7 @@ import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native
 import { AD_COLORS, AD_UNITS } from '@/config/ads';
 import { getMobileAds } from '@/lib/ads/mobileAds';
 import { useAdStore } from '@/store/adStore';
+import { useStaffStore } from '@/store/staffStore';
 import { useTheme } from '@/lib/theme';
 
 type Props = { placement: 'feed' | 'reels'; onHidden?: () => void; placeholder?: React.ReactNode };
@@ -22,6 +23,8 @@ export function AdMobNativeCard({ placement, onHidden, placeholder = null }: Pro
   const adsRemoved = useAdStore((state) => state.adsRemoved);
   const isPremium = useAdStore((state) => state.isPremium);
   const hideAd = useAdStore((state) => state.hideAd);
+  const staffAccess = useStaffStore((state) => state.hasAccess) === true;
+  const adsOff = !staffAccess && (adsRemoved || isPremium);
   const unitId = placement === 'reels' ? AD_UNITS.nativeReels : AD_UNITS.nativeFeed;
   const [nativeAd, setNativeAd] = useState<NativeAdObject | null>(null);
   const [failed, setFailed] = useState(false);
@@ -36,7 +39,7 @@ export function AdMobNativeCard({ placement, onHidden, placeholder = null }: Pro
 
   useEffect(() => {
     let active = true;
-    if (adsRemoved || isPremium || hiddenAds.includes(unitId)) return;
+    if (adsOff || hiddenAds.includes(unitId)) return;
     if (!NativeAd?.createForAdRequest) {
       setFailed(true);
       return;
@@ -55,12 +58,12 @@ export function AdMobNativeCard({ placement, onHidden, placeholder = null }: Pro
     return () => {
       active = false;
     };
-  }, [NativeAd, adsRemoved, hiddenAds, isPremium, unitId]);
+  }, [NativeAd, adsOff, hiddenAds, unitId]);
 
   useEffect(() => () => nativeAd?.destroy?.(), [nativeAd]);
 
   // Hard safety guard: this legacy Google native-ad component must never serve on Android.
-  if (Platform.OS === 'android' || adsRemoved || isPremium || closed || hiddenAds.includes(unitId) || failed || !nativeAd ||
+  if (Platform.OS === 'android' || adsOff || closed || hiddenAds.includes(unitId) || failed || !nativeAd ||
       !NativeAdView || !NativeAsset || !NativeMediaView || !NativeAssetType) {
     return placeholder;
   }

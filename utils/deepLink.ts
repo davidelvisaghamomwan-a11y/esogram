@@ -17,6 +17,9 @@ export const APP_SCHEME = 'esogram://';
 /** Every prefix the app answers to, longest first so `esogram://` wins over `esogram:`. */
 export const LINK_PREFIXES = [
   'esogram://',
+  'com.esogram.app://',
+  'com.googleusercontent.apps.70074875481-77l4594e8trrg0tom175rk6gu44bksde://',
+  'fb1898082017853289://',
   'https://esogram.com/',
   'https://esogram.com',
   'https://www.esogram.com/',
@@ -25,7 +28,26 @@ export const LINK_PREFIXES = [
   'https://esogram.app',
   'https://www.esogram.app/',
   'https://www.esogram.app',
+  'https://esogram-fa6c6.firebaseapp.com/',
+  'https://esogram-fa6c6.firebaseapp.com',
 ] as const;
+
+/** Every top-level route in the app tree, used for file-route passthrough. */
+const KNOWN_ROUTE_ROOTS = new Set([
+  'about', 'account', 'ads', 'ai', 'audio', 'auth', 'broadcast', 'browser',
+  'character', 'comments', 'create', 'create-flow', 'createaccount',
+  'creator-studio', 'delete-account', 'design', 'direct', 'edit-profile',
+  'email-verified', 'explore', 'family', 'feed', 'filters', 'finish-signup',
+  'follow', 'forgot-password', 'gift', 'gifts', 'giphy', 'help', 'home',
+  'invite', 'live', 'login', 'moderation', 'moderator', 'monetization', 'music',
+  'notifications', 'onboarding', 'pay', 'permissions', 'post', 'premium',
+  'privacy-policy', 'profile', 'redirect', 'reel', 'reels', 'report',
+  'reset-password', 'search', 'settings', 'sheet', 'signup', 'story', 'studio',
+  'subscriptions', 'tag-approval', 'terms-of-service', 'upload', 'username',
+  'verify-email', 'vr',
+]);
+
+export const EMAIL_VERIFIED_PATH = '/email-verified';
 
 export type DeepLinkRoute =
   | 'profile'
@@ -78,7 +100,6 @@ export type DeepLinkRoute =
   | 'help/report-problem'
   | 'help/terms'
   | 'help/guidelines'
-  | 'help/diagnostics'
   | 'help/article'
   | 'report'
   | 'settings'
@@ -209,6 +230,7 @@ export type DeepLinkRoute =
   | 'filters/create'
   | 'filters/my'
   | 'filters/filter'
+  | 'premium'
   | 'subscriptions'
   | 'subscription/creator'
   | 'giphy'
@@ -218,7 +240,8 @@ export type DeepLinkRoute =
   | 'ads/reward'
   | 'ads/settings'
   | 'ads/earnings'
-  | 'gifts';
+  | 'gifts'
+  | 'app';
 
 export type DeepLink = {
   /** The route group that matched. */
@@ -245,6 +268,32 @@ function parseQuery(query: string): Record<string, string> {
     if (key) params[key] = decodeURIComponent(rawValue.replace(/\+/g, ' '));
   }
   return params;
+}
+
+/** Finds mode/oobCode even when Firebase wraps the action link in a redirect URL. */
+function findActionParams(params: Record<string, string>): { mode: string; oobCode: string } {
+  const queue: Record<string, string>[] = [params];
+  const seen = new Set<string>();
+  let mode = '';
+  let oobCode = '';
+  while (queue.length && seen.size < 8) {
+    const current = queue.shift()!;
+    const key = Object.entries(current).sort().map(([k, v]) => `${k}=${v}`).join('&');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!mode && current.mode) mode = current.mode.trim();
+    if (!oobCode) oobCode = String(current.oobCode ?? current.code ?? '').trim();
+    if (mode && oobCode) break;
+    for (const nestedKey of ['link', 'deep_link_id', 'continueUrl']) {
+      const nested = current[nestedKey];
+      if (!nested) continue;
+      const nestedIndex = nested.indexOf('?');
+      const nestedHashIndex = nested.indexOf('#');
+      const start = nestedIndex >= 0 ? nestedIndex + 1 : nestedHashIndex >= 0 ? nestedHashIndex + 1 : -1;
+      if (start >= 0) queue.push(parseQuery(nested.slice(start)));
+    }
+  }
+  return { mode, oobCode };
 }
 
 /** Removes the scheme or the https host. Returns null for an unknown prefix. */
@@ -280,8 +329,24 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
   /** Keeps any `?tab=` value on the profile path. */
   const withQuery = (base: string) => (query ? `${base}?${query}` : base);
 
+  // Bare roots (`esogram://`, `esogram:///`) use normal session restoration.
   if (parts.length === 0) {
-    return { route: 'profile', path: '/profile', params };
+    return null;
+  }
+
+  // Firebase action links and OAuth handler returns.
+  if (parts[0] === '__' && parts[1] === 'auth' && parts[2] === 'action') {
+    const action = findActionParams(params);
+    if (action.mode === 'resetPassword' || (!action.mode && action.oobCode)) {
+      return { route: 'app', path: withQuery('/reset-password'), params };
+    }
+    if (action.mode === 'verifyEmail') {
+      return { route: 'app', path: withQuery(EMAIL_VERIFIED_PATH), params };
+    }
+    return null;
+  }
+  if (parts[0] === '__' && parts[1] === 'auth' && (parts[2] === 'handler' || parts[2] === 'callback')) {
+    return { route: 'app', path: withQuery('/auth/callback'), params };
   }
 
   /* The Home tab. `esogram://home` lands on /home; /feed is the alias. */
@@ -311,7 +376,6 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *   /help/report             same form (short link)
    *   /help/terms              app/help/terms.tsx
    *   /help/guidelines         app/help/guidelines.tsx
-   *   /help/diagnostics        app/help/diagnostics.tsx
    *   /help/article/:id        app/help/article/[id].tsx
    *   /help                    app/help/index.tsx
    *   /report/:type/:id        app/report/[type]/[id].tsx
@@ -327,14 +391,14 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     if (parts[1] === 'report-problem' || parts[1] === 'report') {
       return { route: 'help/report-problem', path: withQuery('/help/report-problem'), params };
     }
+    if (parts[1] === 'delete-account' && !parts[2]) {
+      return { route: 'help', path: withQuery('/help/delete-account'), params };
+    }
     if (parts[1] === 'terms' && !parts[2]) {
       return { route: 'help/terms', path: withQuery('/help/terms'), params };
     }
     if (parts[1] === 'guidelines' && !parts[2]) {
       return { route: 'help/guidelines', path: withQuery('/help/guidelines'), params };
-    }
-    if (parts[1] === 'diagnostics' && !parts[2]) {
-      return { route: 'help/diagnostics', path: withQuery('/help/diagnostics'), params };
     }
     if (parts[1] === 'article' && parts[2] && !parts[3]) {
       return {
@@ -367,6 +431,19 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *   esogram://direct/notes
    */
   if (parts[0] === 'notes') {
+    if (parts[1] === 'create') {
+      return { route: 'notes/create', path: withQuery('/direct/notes/create'), params };
+    }
+    if (parts[1] === 'music') {
+      return { route: 'notes/music', path: withQuery('/direct/notes/music'), params };
+    }
+    if (parts[1]) {
+      return {
+        route: 'notes/view',
+        path: withQuery(`/direct/notes/${encodeURIComponent(parts[1])}`),
+        params: { ...params, username: parts[1] },
+      };
+    }
     return { route: 'notes', path: withQuery('/direct/notes'), params };
   }
 
@@ -377,9 +454,10 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *   /music/saved    app/music/saved.tsx
    */
   if (parts[0] === 'music') {
-    if (parts[1] === 'search') return { route: 'music/search', path: '/music/search', params };
-    if (parts[1] === 'saved') return { route: 'music/saved', path: '/music/saved', params };
-    return { route: 'music', path: '/music', params };
+    if (parts[1] === 'search') return { route: 'music/search', path: withQuery('/music/search'), params };
+    if (parts[1] === 'saved') return { route: 'music/saved', path: withQuery('/music/saved'), params };
+    if (parts[1] === 'spotify') return { route: 'app', path: withQuery('/music/spotify'), params };
+    return { route: 'music', path: withQuery('/music'), params };
   }
 
   /*
@@ -404,6 +482,16 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       };
     }
     return { route: 'filters', path: '/filters', params };
+  }
+
+  /*
+   * Esogram Premium:
+   *   /premium  app/premium.tsx → /settings/subscription
+   *   esogram://premium
+   * Keep the public URL routed through the app's single billing screen.
+   */
+  if (parts[0] === 'premium' && !parts[1]) {
+    return { route: 'premium', path: withQuery('/premium'), params };
   }
 
   /*
@@ -438,9 +526,16 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     };
   }
 
-  /* Gifts: /gifts → app/gifts/index.tsx */
+  /* Gifts: /gifts → app/gifts/index.tsx; /gift/* → app/gift/* */
   if (parts[0] === 'gifts') {
     return { route: 'gifts', path: '/gifts', params };
+  }
+  if (parts[0] === 'gift') {
+    if (!parts[1]) return { route: 'gifts', path: '/gifts', params };
+    if (parts[1] === 'shop') return { route: 'dm/gift-shop', path: withQuery('/gift/shop'), params };
+    if (parts[1] === 'history') return { route: 'dm/gift-history', path: withQuery('/gift/history'), params };
+    const tail = parts.slice(1).map(encodeURIComponent).join('/');
+    return { route: 'app', path: withQuery(`/gift/${tail}`), params: { ...params, giftId: parts[1] } };
   }
 
   /*
@@ -455,6 +550,8 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     if (parts[1] === 'reward') return { route: 'ads/reward', path: withQuery('/ads/reward'), params };
     if (parts[1] === 'settings') return { route: 'ads/settings', path: '/ads/settings', params };
     if (parts[1] === 'earnings') return { route: 'ads/earnings', path: '/ads/earnings', params };
+    if (parts[1] === 'checkin') return { route: 'app', path: withQuery('/ads/checkin'), params };
+    if (parts[1] === 'watch') return { route: 'app', path: withQuery('/ads/watch'), params };
     return { route: 'ads', path: '/ads', params };
   }
 
@@ -715,7 +812,12 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
         params: { ...params, postId },
       };
     }
-    return { route: 'post', path: withQuery(`/post/${postId}`), params: { ...params, postId } };
+    const tail = parts.slice(2).map(encodeURIComponent).join('/');
+    return {
+      route: 'post',
+      path: withQuery(`/post/${encodeURIComponent(postId)}${tail ? `/${tail}` : ''}`),
+      params: { ...params, postId },
+    };
   }
 
   /*
@@ -777,7 +879,12 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
         params: { ...params, reelId },
       };
     }
-    return { route: 'reel', path: withQuery(`/reel/${reelId}`), params: { ...params, reelId } };
+    const tail = parts.slice(2).map(encodeURIComponent).join('/');
+    return {
+      route: 'reel',
+      path: withQuery(`/reel/${encodeURIComponent(reelId)}${tail ? `/${tail}` : ''}`),
+      params: { ...params, reelId },
+    };
   }
 
   if (parts[0] === 'audio' && parts[1]) {
@@ -819,9 +926,10 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
         params: { ...params, kind: parts[1] },
       };
     }
+    const tail = parts.slice(1).map(encodeURIComponent).join('/');
     return {
       route: 'create',
-      path: withQuery(`/create/${parts[1]}`),
+      path: withQuery(`/create/${tail}`),
       params: { ...params, kind: parts[1] },
     };
   }
@@ -1095,9 +1203,10 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
         params: { ...params, storyId: parts[2] ?? params.storyId ?? '' },
       };
     }
+    const tail = parts.slice(1).map(encodeURIComponent).join('/');
     return {
       route: 'story',
-      path: withQuery(`/story/${encodeURIComponent(segment)}`),
+      path: withQuery(`/story/${tail}`),
       params: { ...params, storyId: segment, username: segment },
     };
   }
@@ -1243,19 +1352,37 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     if (parts[1] === 'archive') {
       return { route: 'live', path: withQuery('/live/archive'), params };
     }
+    if (parts[1] === 'history') {
+      if (parts[2]) {
+        return {
+          route: 'app',
+          path: withQuery(`/live/history/${encodeURIComponent(parts[2])}`),
+          params: { ...params, liveId: parts[2] },
+        };
+      }
+      return { route: 'app', path: withQuery('/live/history'), params };
+    }
     const liveId = parts[1];
-    /* Gifts during a stream: esogram://live/123/gift -> app/live/[liveId]/gift.tsx */
+    const tail = parts.slice(2).map(encodeURIComponent).join('/');
+    /* Gifts during a stream: esogram://live/123/gift -> app/live/[liveId]/gift/index.tsx */
     if (parts[2] === 'gift') {
       return {
         route: 'live/gift',
-        path: withQuery(`/live/${encodeURIComponent(liveId)}/gift`),
+        path: withQuery(`/live/${encodeURIComponent(liveId)}/${tail}`),
         params: { ...params, liveId },
       };
     }
     if (parts[2] === 'comments' || parts[2] === 'gifts') {
       return {
         route: 'live',
-        path: withQuery(`/live/${encodeURIComponent(liveId)}/${parts[2]}`),
+        path: withQuery(`/live/${encodeURIComponent(liveId)}/${tail}`),
+        params: { ...params, liveId },
+      };
+    }
+    if (tail) {
+      return {
+        route: 'app',
+        path: withQuery(`/live/${encodeURIComponent(liveId)}/${tail}`),
         params: { ...params, liveId },
       };
     }
@@ -1611,10 +1738,14 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       }
       return { route: 'dm/thread', path: withQuery(base), params: { ...params, threadId } };
     }
+    if (rest[0] === 'call' && rest[1] === 'ended') {
+      return { route: 'app', path: withQuery('/direct/call/ended'), params };
+    }
     if (rest[0]) {
+      const tail = rest.map(encodeURIComponent).join('/');
       return {
-        route: 'dm/user',
-        path: `/direct/${encodeURIComponent(rest[0])}`,
+        route: rest.length > 1 ? 'app' : 'dm/user',
+        path: `/direct/${tail}`,
         params: { ...params, username: rest[0] },
       };
     }
@@ -1634,6 +1765,10 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       path: `/profile/highlight/edit/${parts[3]}`,
       params: { ...params, highlightId: parts[3] },
     };
+  }
+
+  if (parts[0] === 'profile' && !parts[1]) {
+    return { route: 'profile', path: withQuery('/profile'), params };
   }
 
   if (parts[0] === 'profile' && parts[1]) {
@@ -1821,7 +1956,13 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     }
   }
 
-  // Unknown path under our prefix: open the profile instead of a blank screen.
+  // Any other file route in the app tree opens through Expo Router.
+  if (KNOWN_ROUTE_ROOTS.has(parts[0])) {
+    const appPath = `/${parts.map(encodeURIComponent).join('/')}`;
+    return { route: 'app', path: withQuery(appPath), params };
+  }
+
+  // Unknown path under our prefix: leave it to the browser.
   return null;
 }
 

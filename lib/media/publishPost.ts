@@ -82,7 +82,26 @@ export type PublishPostResult = {
   sensitive: boolean;
 };
 
-export async function publishSinglePhotoPost(input: PublishPostInput): Promise<PublishPostResult> {
+async function runWithUploadBackground<T>(task: () => Promise<T>): Promise<T> {
+  let release: (() => void) | undefined;
+  try {
+    const mod = await import('@/lib/backgroundWork');
+    release = mod.startBackgroundWork('upload', 'Uploading post', 'Your post keeps uploading while you use other apps.');
+  } catch {
+    // Background keep-alive is optional.
+  }
+  try {
+    return await task();
+  } finally {
+    release?.();
+  }
+}
+
+export function publishSinglePhotoPost(input: PublishPostInput): Promise<PublishPostResult> {
+  return runWithUploadBackground(() => publishSinglePhotoPostInner(input));
+}
+
+async function publishSinglePhotoPostInner(input: PublishPostInput): Promise<PublishPostResult> {
   const { media, caption, tags, location, music, audience, settings, signal, onProgress } = input;
   const mediaList = Array.isArray(media) ? media : [media];
   if (mediaList.length === 0) throw new Error('Choose a photo first.');

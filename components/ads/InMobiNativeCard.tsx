@@ -3,6 +3,7 @@ import { Platform, Pressable, Text, View } from 'react-native';
 import { InMobiNativeAd, isInMobiNativeAvailable } from '@esogram/inmobi';
 import { canRequestAds, initializeMobileAds } from '@/lib/ads/mobileAds';
 import { useAdStore } from '@/store/adStore';
+import { useStaffStore } from '@/store/staffStore';
 
 const INMOBI_ACCOUNT_ID = '68186f3734764728a496310f21827591';
 const INMOBI_NATIVE_PLACEMENT_ID = 10000937021;
@@ -13,7 +14,10 @@ type Props = { placement: 'feed' | 'reels'; onHidden?: () => void; placeholder?:
 /** Direct InMobi native placement on Android. Failed InMobi requests stay empty; never fall back to Google. */
 export function InMobiNativeCard({ placement, onHidden, placeholder = null }: Props) {
   const unit = INMOBI_HIDDEN_UNIT[placement];
-  const disabled = useAdStore(s => s.adsRemoved || s.isPremium || s.hiddenAds.includes(unit));
+  const premiumOrRemoved = useAdStore(s => s.adsRemoved || s.isPremium);
+  const hidden = useAdStore(s => s.hiddenAds.includes(unit));
+  const staffAccess = useStaffStore(s => s.hasAccess) === true;
+  const disabled = hidden || (!staffAccess && premiumOrRemoved);
   const hideAd = useAdStore(s => s.hideAd);
   const [closed, setClosed] = useState(false);
   const [fallback, setFallback] = useState(Platform.OS !== 'android' || !isInMobiNativeAvailable());

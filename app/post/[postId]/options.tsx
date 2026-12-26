@@ -270,8 +270,8 @@ export default function PostOptionsScreen() {
         visible={moderationOpen}
         username={author}
         onClose={() => setModerationOpen(false)}
-        onDelete={async (reason) => {
-          const deleted = await deleteModeratedPostOptimistically(post.id, reason);
+        onDelete={async (reason, note) => {
+          const deleted = await deleteModeratedPostOptimistically(post.id, reason, note);
           if (deleted) goBack('/home');
           else showDeleteError('post');
           return deleted;

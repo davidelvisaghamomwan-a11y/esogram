@@ -1,11 +1,14 @@
 import type { EditorClip } from '@/src/types/create';
 
 /** Timeline coordinates of one carousel slide, measured in output seconds. */
-export function mixedSlideSpan(clips: EditorClip[], index: number, speed: number): { start: number; end: number } {
+export function mixedSlideSpan(clips: EditorClip[], index: number, speed: number,
+  outputDuration?: (clip: EditorClip, speed: number) => number): { start: number; end: number } {
   if (!Number.isInteger(index) || index < 0 || index >= clips.length || !Number.isFinite(speed) || speed <= 0) {
     throw new Error('Invalid carousel slide.');
   }
-  const length = (clip: EditorClip) => Math.max(0, (clip.end - clip.start) / Math.max(0.25, Math.min(4, speed * (clip.type === 'video' ? clip.initialSpeed ?? 1 : 1))));
+  if (!outputDuration && clips.some((clip) => clip.speedCurve !== undefined)) throw new Error('Curve timing is required for this carousel.');
+  const length = (clip: EditorClip) => Math.max(0, outputDuration ? outputDuration(clip, speed) : (clip.end - clip.start) / Math.max(0.25, Math.min(4,
+    speed * (clip.type === 'video' ? (clip.initialSpeed ?? 1) * (clip.editSpeed ?? 1) : 1))));
   const start = clips.slice(0, index).reduce((sum, clip) => sum + length(clip), 0);
   return { start, end: start + length(clips[index]) };
 }

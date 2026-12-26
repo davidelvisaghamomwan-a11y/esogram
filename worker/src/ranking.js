@@ -5,10 +5,12 @@
  * appear on a profile or in another account's API response. The user can list
  * and reset them from Settings > Suggested content.
  *
- * Score for each candidate:
- *   interest match 30% + predicted watch/finish 25% + relationship 15%
- *   + engagement prediction 15% + recency 10% + quality/originality 5%
- *   minus seen, Not interested topics/creators, spam/repost/low quality.
+ * Score for each candidate, in priority order:
+ *   1) viewer behavior: completion, loops/rewatches, shares/saves/comments/likes
+ *      per view, minus fast skips;
+ *   2) metadata affinity: hashtags/topics, sound/audio and creator affinity
+ *      (never a direct follower-count boost), with language and new-topic tests;
+ *   3) freshness and quality, minus seen, blocked or low-quality content.
  */
 
 export const INTEREST_CATEGORIES = [
@@ -21,13 +23,17 @@ export const COLD_START_SIGNAL_LIMIT = 50;
 export const COLD_START_HOURS = 24;
 
 export const RANK_WEIGHTS = {
-  interest: 0.30,
-  watch: 0.25,
-  relationship: 0.15,
-  engagement: 0.15,
-  recency: 0.10,
-  quality: 0.05,
+  interest: 0.22,
+  watch: 0.32,
+  relationship: 0.08,
+  engagement: 0.28,
+  recency: 0.04,
+  quality: 0.06,
 };
+
+export const HIGH_INTENT_WEIGHTS = { share: 5.0, save: 4.0, comment: 3.0, like: 1.5 };
+export const FAST_SKIP_SECONDS = 2.5;
+export const LOW_VIEW_TEST_LIMIT = 100;
 
 export const RANKING_TABLES = [
   `CREATE TABLE IF NOT EXISTS ranking_signals (
@@ -41,6 +47,12 @@ export const RANKING_TABLES = [
   `CREATE TABLE IF NOT EXISTS ranking_creators (
     user_id TEXT NOT NULL, creator_id TEXT NOT NULL, score REAL NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL, PRIMARY KEY (user_id, creator_id))`,
+  `CREATE TABLE IF NOT EXISTS ranking_sounds (
+    user_id TEXT NOT NULL, sound_id TEXT NOT NULL, score REAL NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL, PRIMARY KEY (user_id, sound_id))`,
+  `CREATE TABLE IF NOT EXISTS ranking_hashtags (
+    user_id TEXT NOT NULL, hashtag TEXT NOT NULL, score REAL NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL, PRIMARY KEY (user_id, hashtag))`,
   `CREATE TABLE IF NOT EXISTS ranking_blocked_topics (
     user_id TEXT NOT NULL, topic TEXT NOT NULL, created_at TEXT NOT NULL,
     PRIMARY KEY (user_id, topic))`,
@@ -81,6 +93,14 @@ async function safeFirst(env, sql, ...args) {
     return await env.DB.prepare(sql).bind(...args).first();
   } catch {
     return null;
+  }
+}
+
+async function safeAll(env, sql, ...args) {
+  try {
+    return await env.DB.prepare(sql).bind(...args).all();
+  } catch {
+    return { results: [] };
   }
 }
 
@@ -137,6 +157,28 @@ export function cleanTopic(value) {
   return String(value ?? '').toLowerCase().replace(/^#+/, '').replace(/[^a-z0-9_]/g, '').slice(0, 40);
 }
 
+/** Stable sound key used for sound affinity and back-to-back sound diversity. */
+export function soundKeyForPost(post = {}) {
+  const explicit = String(post.sound_key ?? '').trim();
+  if (explicit) return explicit;
+  const track = String(post.audio_track_id ?? '').trim();
+  if (track) return track;
+  const title = String(post.audio_title ?? '').trim().toLowerCase();
+  const artist = String(post.audio_artist ?? '').trim().toLowerCase();
+  if (!title && !artist) return '';
+  return `audio:${artist}|${title}`.slice(0, 160);
+}
+
+export function hashtagsFromPost(post = {}) {
+  const tags = new Set();
+  const raw = Array.isArray(post.tags) ? post.tags.join(',') : String(post.tags ?? '');
+  for (const part of raw.split(/[\s,#]+/)) {
+    const tag = cleanTopic(part);
+    if (tag.length >= 2) tags.add(tag);
+  }
+  return [...tags].slice(0, 20);
+}
+
 /** Build normalized topic list from tags, caption, audio and location. */
 export function topicsFromPost(post = {}) {
   const topics = new Set();
@@ -165,24 +207,26 @@ export function topicsFromQuery(query) {
 }
 
 const SIGNAL_DELTAS = {
-  like: 1.2,
-  comment: 1.5,
-  save: 2.2,
-  share: 2.4,
-  send: 3.0,
-  copy_link: 0.7,
-  unlike: -1.2,
-  unsave: -2.2,
-  profile_tap: 0.8,
+  like: HIGH_INTENT_WEIGHTS.like,
+  comment: HIGH_INTENT_WEIGHTS.comment,
+  save: HIGH_INTENT_WEIGHTS.save,
+  share: HIGH_INTENT_WEIGHTS.share,
+  send: HIGH_INTENT_WEIGHTS.share,
+  copy_link: 1.0,
+  unlike: -HIGH_INTENT_WEIGHTS.like,
+  unsave: -HIGH_INTENT_WEIGHTS.save,
+  profile_tap: 1.0,
+  audio_tap: 1.0,
   follow: 2.0,
-  interested: 2.5,
+  interested: 6.0,
   carousel_swipe: 0.6,
   photo_dwell: 0.5,
-  search: 0.8,
-  not_interested: -4.0,
-  hide: -3.0,
+  search: 1.0,
+  not_interested: -8.0,
+  hide: -8.0,
   skip: -1.4,
   impression: 0,
+  watch: 0,
 };
 
 function boundedNumber(value, min, max, fallback = 0) {
@@ -205,12 +249,12 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
   if (input?.postId) {
     post = await safeFirst(env,
       `SELECT p.id, p.user_id, p.caption, p.tags, (SELECT name FROM locations WHERE id = p.location_id) AS location_name,
-              p.audio_title, p.audio_artist, p.media_type, p.created_at
+              p.audio_track_id, p.audio_title, p.audio_artist, p.media_type, p.created_at
          FROM posts p WHERE p.id = ?`, String(input.postId));
     if (!post) {
       const ai = await safeFirst(env,
         `SELECT id, character_id AS user_id, body AS caption, '' AS tags, '' AS location_name,
-                '' AS audio_title, '' AS audio_artist, media_type, created_at
+                NULL AS audio_track_id, '' AS audio_title, '' AS audio_artist, media_type, created_at
            FROM ai_character_posts WHERE id = ?`, String(input.postId));
       if (ai) post = { ...ai, caption: ai.caption ?? '' };
     }
@@ -221,22 +265,32 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
   const topics = signal === 'search'
     ? topicsFromQuery(input.query)
     : topicsFromPost(post ?? { caption: input?.caption, tags: input?.tags });
+  const hashtags = signal === 'search'
+    ? []
+    : hashtagsFromPost(post ?? { tags: input?.tags });
+  const soundId = signal === 'search' ? '' : soundKeyForPost(post ?? {});
   const creatorId = post?.user_id ?? input?.creatorId ?? null;
   const postId = post?.id ?? input?.postId ?? null;
   const seconds = boundedNumber(input?.seconds, 0, 3600, 0);
   const percent = boundedNumber(input?.percent, 0, 2, 0);
   const value = signal === 'watch' || signal === 'skip' ? seconds : boundedNumber(input?.value, -1, 10, 1);
   let delta = SIGNAL_DELTAS[signal] ?? 0;
+  const completedWatch = signal === 'watch' && percent >= 0.85;
+  const inputLoops = Math.max(0, Math.min(20, Math.floor(boundedNumber(input?.loops, 0, 20, 0))));
+  const rewatched = signal === 'watch' && (Boolean(input?.rewatched) || percent > 1.15 || inputLoops > 0);
+  const rewindCount = rewatched ? Math.max(1, inputLoops) : 0;
+  const fastSkip = signal === 'skip'
+    ? seconds < FAST_SKIP_SECONDS
+    : signal === 'watch' && percent < 0.25 && seconds < FAST_SKIP_SECONDS;
 
   if (signal === 'watch') {
-    const rewatched = Boolean(input?.rewatched) || percent > 1.15;
-    if (percent >= 0.8) delta = 1.3;
+    if (completedWatch) delta = 1.5;
     else if (percent >= 0.5) delta = 0.45;
     else if (percent < 0.25) delta = -1.0;
     else delta = 0;
-    if (rewatched) delta += 0.7;
+    if (rewatched) delta += 0.7 + Math.min(0.6, inputLoops * 0.2);
     if (percent >= 0.5) delta += Math.min(0.7, seconds / 40);
-    if (seconds < 2 && percent < 0.25) delta = -1.2;
+    if (fastSkip) delta = -1.2;
   } else if (signal === 'photo_dwell') {
     delta = value >= 2 ? 0.5 : 0.1;
   } else if (signal === 'carousel_swipe') {
@@ -262,6 +316,18 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
       `INSERT INTO ranking_creators (user_id, creator_id, score, updated_at) VALUES (?,?,?,?)
        ON CONFLICT(user_id, creator_id) DO UPDATE SET score = ROUND(score * ${decay} + excluded.score, 4), updated_at = excluded.updated_at`
     ).bind(userId, creatorId, delta, timestamp));
+  }
+  if (soundId && delta !== 0) {
+    statements.push(env.DB.prepare(
+      `INSERT INTO ranking_sounds (user_id, sound_id, score, updated_at) VALUES (?,?,?,?)
+       ON CONFLICT(user_id, sound_id) DO UPDATE SET score = ROUND(score * ${decay} + excluded.score, 4), updated_at = excluded.updated_at`
+    ).bind(userId, soundId, delta, timestamp));
+  }
+  for (const hashtag of delta === 0 ? [] : hashtags) {
+    statements.push(env.DB.prepare(
+      `INSERT INTO ranking_hashtags (user_id, hashtag, score, updated_at) VALUES (?,?,?,?)
+       ON CONFLICT(user_id, hashtag) DO UPDATE SET score = ROUND(score * ${decay} + excluded.score, 4), updated_at = excluded.updated_at`
+    ).bind(userId, hashtag, delta, timestamp));
   }
   if (signal === 'not_interested' || signal === 'hide') {
     for (const topic of topics) {
@@ -293,9 +359,9 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
       send: ['shares', 1],
     };
     const inc = increments[signal];
-    const completes = signal === 'watch' && boundedNumber(input?.percent, 0, 2) >= 0.8 ? 1 : 0;
-    const quickSkip = signal === 'skip' || (signal === 'watch' && boundedNumber(input?.percent, 0, 2) < 0.25) ? 1 : 0;
-    const rewind = signal === 'watch' && Boolean(input?.rewatched) ? 1 : 0;
+    const completes = completedWatch ? 1 : 0;
+    const quickSkip = fastSkip ? 1 : 0;
+    const rewind = rewindCount;
     const watched = signal === 'watch' ? seconds : 0;
     statements.push(env.DB.prepare(
       `INSERT INTO content_rank_stats
@@ -339,9 +405,11 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
 
 export async function getRankingProfile(env, userId, now = Date.now()) {
   await ensureRankingSchema(env);
-  const [topicRows, creatorRows, blockedTopicRows, blockedCreatorRows, pref, onboarding, languageSetting, signalCount] = await Promise.all([
+  const [topicRows, creatorRows, soundRows, hashtagRows, blockedTopicRows, blockedCreatorRows, pref, onboarding, languageSetting, signalCount] = await Promise.all([
     env.DB.prepare('SELECT topic, score, updated_at FROM ranking_topics WHERE user_id = ? ORDER BY score DESC').bind(userId).all(),
     env.DB.prepare('SELECT creator_id, score, updated_at FROM ranking_creators WHERE user_id = ? ORDER BY score DESC').bind(userId).all(),
+    safeAll(env, 'SELECT sound_id, score, updated_at FROM ranking_sounds WHERE user_id = ? ORDER BY score DESC', userId),
+    safeAll(env, 'SELECT hashtag, score, updated_at FROM ranking_hashtags WHERE user_id = ? ORDER BY score DESC', userId),
     env.DB.prepare('SELECT topic, created_at FROM ranking_blocked_topics WHERE user_id = ? ORDER BY created_at DESC').bind(userId).all(),
     env.DB.prepare('SELECT creator_id, created_at FROM ranking_blocked_creators WHERE user_id = ? ORDER BY created_at DESC').bind(userId).all(),
     safeFirst(env, 'SELECT reset_at FROM ranking_preferences WHERE user_id = ?', userId),
@@ -385,12 +453,18 @@ export async function getRankingProfile(env, userId, now = Date.now()) {
   const topicScores = Object.fromEntries(topicsMap);
   const creatorScores = {};
   for (const row of creatorRows.results ?? []) creatorScores[row.creator_id] = Number(row.score ?? 0);
+  const soundScores = {};
+  for (const row of soundRows.results ?? []) soundScores[row.sound_id] = Number(row.score ?? 0);
+  const hashtagScores = {};
+  for (const row of hashtagRows.results ?? []) hashtagScores[row.hashtag] = Number(row.score ?? 0);
   return {
     topics,
     blockedTopics,
     blockedCreators: (blockedCreatorRows.results ?? []).map((row) => row.creator_id),
     topicScores,
     creatorScores,
+    soundScores,
+    hashtagScores,
     blockedTopicSet: blockedSet,
     blockedCreatorSet: new Set((blockedCreatorRows.results ?? []).map((row) => row.creator_id)),
     onboarding: onboardingProfile,
@@ -449,6 +523,8 @@ export async function deleteRankingUserData(env, userId) {
     env.DB.prepare('DELETE FROM ranking_signals WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM ranking_topics WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM ranking_creators WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM ranking_sounds WHERE user_id = ?').bind(userId),
+    env.DB.prepare('DELETE FROM ranking_hashtags WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM ranking_blocked_topics WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM ranking_blocked_creators WHERE user_id = ?').bind(userId),
     env.DB.prepare('DELETE FROM ranking_preferences WHERE user_id = ?').bind(userId),
@@ -538,15 +614,18 @@ export function scoreCandidate(post, profile = {}, context = {}) {
   const createdMs = post.created_at ? new Date(post.created_at).getTime() : nowMs;
   const ageHours = Math.max(0, (nowMs - createdMs) / 3600000);
   const topics = post.topics ?? topicsFromPost(post);
+  const hashtags = post.hashtags ?? hashtagsFromPost(post);
   const topicScores = profile.topicScores ?? {};
+  const hashtagScores = profile.hashtagScores ?? {};
+  const soundScores = profile.soundScores ?? {};
   const blockedTopics = profile.blockedTopicSet ?? new Set(profile.blockedTopics ?? []);
   const blockedCreators = profile.blockedCreatorSet ?? new Set(profile.blockedCreators ?? []);
   const blockedTopicHits = topics.filter((topic) => blockedTopics.has(topic));
   const creatorId = post.user_id ?? post.creator_id;
   const blockedCreator = Boolean(creatorId && blockedCreators.has(creatorId));
 
-  // 1) Interest match: engaged topics count more, a small new-topic test boost
-  // keeps Explore from locking into one subject.
+  // 1) Metadata affinity: hashtags/topics, sound/audio and creator affinity.
+  // No follower count is read here; affinity comes only from this account's behavior.
   let affinity = 0;
   let matched = 0;
   for (const topic of topics) {
@@ -556,55 +635,82 @@ export function scoreCandidate(post, profile = {}, context = {}) {
       matched += 1;
     }
   }
+  let hashtagTotal = 0;
+  const matchedHashtags = [];
+  for (const hashtag of hashtags) {
+    const score = Number(hashtagScores[hashtag] ?? 0);
+    if (score > 0) {
+      hashtagTotal += score;
+      matchedHashtags.push(hashtag);
+    }
+  }
+  const soundId = soundKeyForPost(post);
+  const soundScore = soundId ? Math.max(0, Number(soundScores[soundId] ?? 0)) : 0;
+  const soundAffinity = clamp01(soundScore / 8);
+  const creatorAffinity = clamp01((Number((profile.creatorScores ?? {})[creatorId] ?? 0) || 0) / 10);
   const weights = context.surface === 'reels'
-    ? { interest: 0.24, watch: 0.36, relationship: 0.13, engagement: 0.19, recency: 0.03, quality: 0.05 }
+    ? { interest: 0.17, watch: 0.34, relationship: 0.06, engagement: 0.39, recency: 0.03, quality: 0.01 }
     : context.surface === 'home'
-      ? { interest: 0.29, watch: 0.25, relationship: 0.18, engagement: 0.19, recency: 0.04, quality: 0.05 }
+      ? { interest: 0.22, watch: 0.30, relationship: 0.07, engagement: 0.34, recency: 0.03, quality: 0.04 }
       : RANK_WEIGHTS;
-  const normalizedAffinity = 1 - Math.exp(-affinity / 4.5);
+  const normalizedTopicAffinity = 1 - Math.exp(-affinity / 4.5);
+  const hashtagAffinity = 1 - Math.exp(-hashtagTotal / 4.5);
   const newTopicTest = matched === 0 && topics.length > 0 ? (context.exploreNewTopicBoost ?? 0.06) : 0;
   const postLanguage = String(post.language ?? detectLanguage(post.caption ?? '')).toLowerCase();
   const languageMatch = Boolean(profile.language && postLanguage && String(profile.language).toLowerCase().startsWith(postLanguage.split('-')[0]));
-  const interest = clamp01(blockedTopicHits.length ? 0 : normalizedAffinity + newTopicTest + (languageMatch ? 0.12 : 0));
+  const metadataAffinity = clamp01(
+    0.55 * normalizedTopicAffinity + 0.20 * hashtagAffinity + 0.15 * soundAffinity +
+    newTopicTest + (languageMatch ? 0.10 : 0)
+  );
+  const interest = blockedTopicHits.length ? 0 : metadataAffinity;
 
-  // 2) Predicted watch/finish. Use global completion data when it exists; a
-  // new reel with no data gets a small-creator exploration boost.
+  // 2) Viewer behavior first: completion, loops/rewatches, shares/saves/
+  // comments/likes per view, and a penalty for fast skips.
   const stats = post.stats ?? {};
   const impressions = Number(stats.impressions ?? 0);
+  const viewCount = Math.max(0, Number(post.view_count ?? 0));
+  const likeCount = Math.max(0, Number(post.like_count ?? 0));
   const finishRate = impressions > 0 ? clamp01(Number(stats.completions ?? 0) / impressions) : null;
   const rewindRate = impressions > 0 ? clamp01(Number(stats.rewinds ?? 0) / impressions) : 0;
   const quickSkipRate = impressions > 0 ? clamp01(Number(stats.quick_skips ?? 0) / impressions) : 0;
-  const viewCount = Number(post.view_count ?? 0);
-  const likeCount = Number(post.like_count ?? 0);
   const heuristicFinish = clamp01(0.42 + Math.min(0.35, (viewCount > 0 ? likeCount / viewCount : 0.08) * 1.8) + interest * 0.15);
+  const isVideo = String(post.media_type ?? '').toLowerCase() === 'video' || Number(post.duration_ms ?? 0) > 0;
+  const lowViewTest = isVideo && !post.seen && viewCount < LOW_VIEW_TEST_LIMIT && ageHours <= 72;
   const explorationBoost = impressions < 40 ? (context.smallCreatorBoost ?? 0.12) * (1 - impressions / 40) : 0;
+  const coldStartBoost = lowViewTest ? (context.coldStartTestBoost ?? 0.15) * (1 - viewCount / LOW_VIEW_TEST_LIMIT) : 0;
   const meanSeconds = Number(stats.watch_seconds ?? 0) / Math.max(1, impressions);
   const durationSeconds = Number(post.duration_ms ?? 0) / 1000;
   const watchDepth = context.surface && durationSeconds > 0 ? clamp01(meanSeconds / durationSeconds) : 0;
-  const watch = clamp01(watchDepth * 0.2 + (finishRate === null ? heuristicFinish : finishRate) + rewindRate * 0.25 + explorationBoost - quickSkipRate * 0.35);
-
-  // 3) Relationship: follow baseline, mutual follows, and DM/comment/profile
-  // interactions already recorded as creator affinity.
-  const creatorAffinity = clamp01((Number((profile.creatorScores ?? {})[creatorId] ?? 0) || 0) / 10);
-  const relationship = clamp01((post.is_following ? 0.7 : 0) + (post.is_mutual ? 0.15 : 0) + creatorAffinity * 0.3);
-
-  // 4) Predicted save/share/comment engagement.
-  const saveRate = impressions > 0 ? Number(stats.saves ?? 0) / impressions : 0;
-  const shareRate = impressions > 0 ? Number(stats.shares ?? 0) / impressions : 0;
-  const commentRate = impressions > 0 ? Number(stats.comments ?? 0) / impressions : 0;
-  const likeDenominator = context.surface ? Math.max(viewCount, impressions) : viewCount;
-  const likeRate = likeDenominator > 0 ? likeCount / likeDenominator : 0;
-  const predicted = clamp01(
-    0.25 + Math.min(0.3, saveRate * 8) + Math.min(0.25, shareRate * 12) + Math.min(0.2, commentRate * 10) + Math.min(0.2, likeRate * 1.5)
+  const completionRate = finishRate === null ? heuristicFinish : finishRate;
+  const rewatchSignal = clamp01(rewindRate * 2.5 + Number(post.rewatches ?? 0) / Math.max(1, viewCount) * 2.5);
+  const watch = clamp01(
+    completionRate * 0.62 + watchDepth * 0.08 + rewatchSignal * 0.18 +
+    explorationBoost + coldStartBoost - quickSkipRate * 0.35
   );
-  const engagement = clamp01(0.65 * predicted + 0.35 * interest);
+
+  // 3) Creator affinity from this account's interactions, plus follows.
+  const relationship = clamp01((post.is_following ? 0.4 : 0) + (post.is_mutual ? 0.1 : 0) + creatorAffinity * 0.5);
+
+  // 4) High-intent actions per view: share 5.0 > save 4.0 > comment 3.0 > like 1.5.
+  const behaviorImpressions = impressions > 0 ? impressions : viewCount;
+  const denominator = Math.max(1, behaviorImpressions);
+  const saveRate = Number(stats.saves ?? 0) / denominator;
+  const shareRate = Number(stats.shares ?? 0) / denominator;
+  const commentRate = Number(stats.comments ?? 0) / denominator;
+  const likeRate = Math.max(Number(stats.likes ?? 0), likeCount) / denominator;
+  const highIntent = clamp01(
+    shareRate * HIGH_INTENT_WEIGHTS.share + saveRate * HIGH_INTENT_WEIGHTS.save +
+    commentRate * HIGH_INTENT_WEIGHTS.comment + likeRate * HIGH_INTENT_WEIGHTS.like
+  );
+  const hasBehaviorData = impressions > 0 || viewCount > 0 ||
+    Number(stats.shares ?? 0) + Number(stats.saves ?? 0) + Number(stats.comments ?? 0) > 0;
+  const engagement = hasBehaviorData ? highIntent : clamp01(0.10 + interest * 0.1);
   const negativeAffinity = context.surface
     ? topics.reduce((sum, topic) => sum + Math.min(0, Number(topicScores[topic] ?? 0)), 0)
     : 0;
 
-  // 5) Recency: strong in the first 48 hours, gently decays for older good
-  // content so it can still rank on merit.
-  const recency = clamp01(Math.exp(-ageHours / 60) * 0.85 + 0.15 * Math.exp(-ageHours / 720));
+  // 5) Recency: gentle 72-hour half-life; fresh content still ranks on merit.
+  const recency = clamp01(0.85 * Math.exp(-ageHours / 72) + 0.15 * Math.exp(-ageHours / 720));
 
   // 6) Quality/originality, plus creator quality learned from rates, not likes.
   const originalQuality = contentQuality(post);
@@ -642,23 +748,35 @@ export function scoreCandidate(post, profile = {}, context = {}) {
     breakdown: {
       parts,
       normalized: {
+        behavior: Number((0.55 * watch + 0.45 * engagement).toFixed(3)),
+        metadata: Number(interest.toFixed(3)),
         interest: Number(interest.toFixed(3)),
         watch: Number(watch.toFixed(3)),
         relationship: Number(relationship.toFixed(3)),
         engagement: Number(engagement.toFixed(3)),
         recency: Number(recency.toFixed(3)),
         quality: Number(quality.toFixed(3)),
+        hashtags: Number(hashtagAffinity.toFixed(3)),
+        sound: Number(soundAffinity.toFixed(3)),
+        creatorAffinity: Number(creatorAffinity.toFixed(3)),
+        coldStartTest: lowViewTest,
       },
+      coldStartTest: lowViewTest,
+      soundKey: soundId || null,
       penalties: Object.fromEntries(Object.entries(penalties).filter(([, value]) => value > 0)),
       matchedTopics: topics.filter((topic) => (topicScores[topic] ?? 0) > 0),
+      matchedHashtags,
       blockedTopicHits,
       blockedCreator,
       languageMatch,
       isSuggested: !post.is_following && !post.is_own,
       reasons: {
-        interest: matched > 0 ? `Matches ${matched} engaged topic${matched === 1 ? '' : 's'}` : 'New topic test',
+        interest: matched > 0 || matchedHashtags.length > 0
+          ? `Matches ${matched} engaged topic${matched === 1 ? '' : 's'}`
+          : 'New topic test',
         watch: finishRate === null ? 'Predicted from early engagement' : `Finish rate ${(finishRate * 100).toFixed(0)}%${impressions < 40 ? ' (small audience test)' : ''}`,
-        engagement: 'Predicted save/share/comment',
+        engagement: 'Share/save/comment/like per view',
+        coldStart: lowViewTest ? 'Fresh low-view test audience' : '',
         recency: ageHours < 48 ? 'Fresh' : `${Math.floor(ageHours / 24)} days old`,
         quality: originalQuality < 0.35 ? 'Repost/spam/clickbait reduced' : 'Original content',
       },
@@ -666,10 +784,59 @@ export function scoreCandidate(post, profile = {}, context = {}) {
   };
 }
 
+function itemRow(item) {
+  return item && item.row ? item.row : item;
+}
+
+function itemCreator(item) {
+  const row = itemRow(item);
+  return row?.user_id ?? row?.creator_id ?? '';
+}
+
+function itemSound(item) {
+  return soundKeyForPost(itemRow(item) ?? {});
+}
+
+/**
+ * Diversity pass: keep score order but never put the same creator or sound
+ * back-to-back when another candidate is available. An optional sliding
+ * creator cap limits how often one creator appears in a short window.
+ */
+export function diversifyRankingOrder(items, options = {}) {
+  const remaining = [...items];
+  const result = [];
+  const creatorCap = Math.max(0, Number(options.creatorCap ?? 0));
+  const creatorWindow = Math.max(1, Number(options.creatorWindow ?? 6));
+  const after = options.after ?? null;
+  while (remaining.length) {
+    const last = result.length ? result[result.length - 1] : after;
+    const lastCreator = last ? itemCreator(last) : '';
+    const lastSound = last ? itemSound(last) : '';
+    let chosen = 0;
+    for (let i = 0; i < remaining.length; i += 1) {
+      const creator = itemCreator(remaining[i]);
+      const sound = itemSound(remaining[i]);
+      if (lastCreator && creator === lastCreator) continue;
+      if (lastSound && sound === lastSound) continue;
+      if (creatorCap && creator) {
+        let count = 0;
+        for (let j = Math.max(0, result.length - creatorWindow + 1); j < result.length; j += 1) {
+          if (itemCreator(result[j]) === creator) count += 1;
+        }
+        if (count >= creatorCap) continue;
+      }
+      chosen = i;
+      break;
+    }
+    result.push(remaining.splice(chosen, 1)[0]);
+  }
+  return result;
+}
+
 /**
  * Rank rows and mix a For you feed: about 60% followed creators ranked and 40%
- * suggested non-followed creators labelled Suggested for you. No creator takes
- * three rows in a row, and photo/reel/carousel types alternate when possible.
+ * suggested non-followed creators labelled Suggested for you. A diversity pass
+ * prevents back-to-back repeats from the same creator or sound.
  */
 export function rankHomeRows(rows, profile = {}, options = {}) {
   const limit = options.limit ?? 10;
@@ -681,14 +848,20 @@ export function rankHomeRows(rows, profile = {}, options = {}) {
     return { row, post, index, ...result };
   });
   const usable = scored.filter((item) => !item.breakdown.blockedCreator && !item.breakdown.blockedTopicHits.length);
-  const ordered = [];
+  let ordered = [];
   // Seen posts always go below unseen posts, whatever their score. Newer
   // unseen posts from followed creators and suggestions then fill the top.
   const seenLast = (a, b) => Number(Boolean(a.post.seen)) - Number(Boolean(b.post.seen));
   if (options.scoreOrder) {
-    ordered.push(...usable.sort((a, b) => seenLast(a, b) || b.score - a.score || a.index - b.index).map((item) => ({
+    const withMix = usable.sort((a, b) => seenLast(a, b) || b.score - a.score || a.index - b.index).map((item) => ({
       ...item, mixSource: item.post.is_following || item.post.is_own ? 'followed' : 'suggested',
-    })));
+    }));
+    if (options.diversify === false) ordered = withMix;
+    else {
+      const unseenOrdered = diversifyRankingOrder(withMix.filter((item) => !item.post.seen));
+      const seenOrdered = diversifyRankingOrder(withMix.filter((item) => item.post.seen), { after: unseenOrdered.at(-1) ?? null });
+      ordered = [...unseenOrdered, ...seenOrdered];
+    }
   } else {
     const followed = usable.filter((item) => item.post.is_following || item.post.is_own).sort((a, b) => seenLast(a, b) || b.score - a.score || a.index - b.index);
     const suggested = usable.filter((item) => !item.post.is_following && !item.post.is_own).sort((a, b) => seenLast(a, b) || b.score - a.score || a.index - b.index);
@@ -741,6 +914,7 @@ export function rankHomeRows(rows, profile = {}, options = {}) {
       if (!added) break;
       slot += 1;
     }
+    if (options.diversify !== false) ordered = diversifyRankingOrder(ordered);
   }
   const page = ordered.slice(offset, offset + limit);
   const hasMore = ordered.length > offset + limit || (options.hasMoreCandidates === true && rows.length >= (options.candidateLimit ?? 120));
@@ -796,7 +970,9 @@ export function rankReels(rows, profile = {}, options = {}) {
   });
   const usable = scored.filter((item) => !item.result.breakdown.blockedCreator && !item.result.breakdown.blockedTopicHits.length);
   usable.sort((a, b) => b.score - a.score || a.index - b.index);
-  const page = usable.slice(offset, offset + limit);
+  // Diversity: no back-to-back creator or sound; cap one creator at 2 per 6 reels.
+  const ordered = options.diversify === false ? usable : diversifyRankingOrder(usable, { creatorCap: 2, creatorWindow: 6 });
+  const page = ordered.slice(offset, offset + limit);
   return {
     rows: page.map((item) => ({
       ...item.row,
@@ -807,8 +983,8 @@ export function rankReels(rows, profile = {}, options = {}) {
         audienceWave: item.wave,
       },
     })),
-    next: usable.length > offset + limit ? { page: (options.page ?? 1) + 1 } : null,
-    debug: usable.map((item) => ({ id: item.row.id, creator: item.row.username ?? item.row.user_id, score: item.score, wave: item.wave.wave, breakdown: item.result.breakdown })),
+    next: ordered.length > offset + limit ? { page: (options.page ?? 1) + 1 } : null,
+    debug: ordered.map((item) => ({ id: item.row.id, creator: item.row.username ?? item.row.user_id, score: item.score, wave: item.wave.wave, breakdown: item.result.breakdown })),
   };
 }
 
@@ -910,8 +1086,17 @@ function prepareColdRows(rows, profile, options = {}) {
   }).filter((item) => !item.result.breakdown.blockedCreator && !item.result.breakdown.blockedTopicHits.length);
 }
 
-function pickDifferentCreator(pool, used, lastCreator, selector = (item) => item.score) {
+function pickDifferentCreator(pool, used, lastCreator, selector = (item) => item.score, lastSound = '') {
   let best = null;
+  for (const item of pool) {
+    if (used.has(item.row.id)) continue;
+    if (lastCreator && item.row.user_id === lastCreator) continue;
+    const sound = soundKeyForPost(item.row);
+    if (lastSound && sound && sound === lastSound) continue;
+    if (!best || selector(item) > selector(best)) best = item;
+  }
+  if (best) return best;
+  // Prefer a different creator first, then fall back to any unused item.
   for (const item of pool) {
     if (used.has(item.row.id)) continue;
     if (lastCreator && item.row.user_id === lastCreator) continue;
@@ -945,6 +1130,7 @@ export function rankColdStartHome(rows, profile = {}, options = {}) {
   const used = new Set();
   const ordered = [];
   let lastCreator = null;
+  let lastSound = '';
   let slot = 0;
   let pickCursor = 0;
   const picks = profile.onboarding?.interests ?? profile.interestPicks ?? [];
@@ -955,7 +1141,7 @@ export function rankColdStartHome(rows, profile = {}, options = {}) {
       for (let attempt = 0; attempt < picks.length && !item; attempt += 1) {
         const topic = picks[pickCursor % picks.length];
         const pool = scored.filter((candidate) => !used.has(candidate.row.id) && candidate.interestMatches.includes(topic));
-        item = pickDifferentCreator(pool, used, lastCreator, (candidate) => candidate.result.score + candidate.viral * 0.1);
+        item = pickDifferentCreator(pool, used, lastCreator, (candidate) => candidate.result.score + candidate.viral * 0.1, lastSound);
         pickCursor += 1;
       }
     }
@@ -963,17 +1149,18 @@ export function rankColdStartHome(rows, profile = {}, options = {}) {
       const selector = bucket === 'local'
         ? (candidate) => Number(candidate.local) * 2 + Number(candidate.language) + candidate.result.score * 0.2
         : (candidate) => candidate.result.score + candidate.viral * 0.1;
-      item = pickDifferentCreator(buckets[bucket], used, lastCreator, selector);
+      item = pickDifferentCreator(buckets[bucket], used, lastCreator, selector, lastSound);
     }
-    if (!item) item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+    if (!item) item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral, lastSound);
     if (item && lastCreator && item.row.user_id === lastCreator) {
-      const alternative = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+      const alternative = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral, lastSound);
       if (alternative) item = alternative;
     }
     if (!item) break;
     used.add(item.row.id);
     ordered.push({ ...item, coldBucket: bucket });
     lastCreator = item.row.user_id;
+    lastSound = soundKeyForPost(item.row);
     slot += 1;
   }
   const page = ordered.slice(offset, offset + limit);
@@ -1007,6 +1194,7 @@ export function rankColdStartReels(rows, profile = {}, options = {}) {
   const used = new Set();
   const firstTen = [];
   let lastCreator = null;
+  let lastSound = '';
   let pickCursor = 0;
   const pattern = ['interest', 'local', 'interest', 'viral', 'interest', 'local', 'fresh', 'interest', 'local', 'viral'];
   for (let slot = 0; slot < 10; slot += 1) {
@@ -1017,33 +1205,35 @@ export function rankColdStartReels(rows, profile = {}, options = {}) {
         for (let attempt = 0; attempt < picks.length && !item; attempt += 1) {
           const topic = picks[pickCursor % picks.length];
           const pool = scored.filter((candidate) => !used.has(candidate.row.id) && candidate.interestMatches.includes(topic));
-          item = pickDifferentCreator(pool, used, lastCreator, (candidate) => candidate.result.score);
+          item = pickDifferentCreator(pool, used, lastCreator, (candidate) => candidate.result.score, lastSound);
           pickCursor += 1;
         }
       }
-      if (!item) item = pickDifferentCreator(scored.filter((candidate) => candidate.interestMatches.length > 0), used, lastCreator, (candidate) => candidate.result.score);
+      if (!item) item = pickDifferentCreator(scored.filter((candidate) => candidate.interestMatches.length > 0), used, lastCreator, (candidate) => candidate.result.score, lastSound);
     } else if (bucket === 'local') {
       item = pickDifferentCreator(
         scored.filter((candidate) => candidate.local && !used.has(candidate.row.id)),
         used,
         lastCreator,
-        (candidate) => candidate.result.score
+        (candidate) => candidate.result.score,
+        lastSound
       );
-      if (!item) item = pickDifferentCreator(scored.filter((candidate) => candidate.language), used, lastCreator, (candidate) => candidate.result.score);
+      if (!item) item = pickDifferentCreator(scored.filter((candidate) => candidate.language), used, lastCreator, (candidate) => candidate.result.score, lastSound);
     } else if (bucket === 'fresh') {
-      item = pickDifferentCreator(scored.filter((candidate) => candidate.freshTopic), used, lastCreator, (candidate) => candidate.result.score);
+      item = pickDifferentCreator(scored.filter((candidate) => candidate.freshTopic), used, lastCreator, (candidate) => candidate.result.score, lastSound);
     } else {
-      item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+      item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral, lastSound);
     }
-    if (!item) item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+    if (!item) item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral, lastSound);
     if (item && lastCreator && item.row.user_id === lastCreator) {
-      const alternative = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+      const alternative = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral, lastSound);
       if (alternative) item = alternative;
     }
     if (!item) break;
     used.add(item.row.id);
     firstTen.push({ ...item, coldBucket: bucket });
     lastCreator = item.row.user_id;
+    lastSound = soundKeyForPost(item.row);
   }
 
   if (offset < 10) {
@@ -1059,11 +1249,11 @@ export function rankColdStartReels(rows, profile = {}, options = {}) {
   }
 
   // Reel 11 onward: apply the live profile, updated by this session's signals.
-  const remaining = scored.filter((item) => !used.has(item.row.id)).map((item) => {
+  const remaining = diversifyRankingOrder(scored.filter((item) => !used.has(item.row.id)).map((item) => {
     const live = scoreCandidate(item.post, profile, { now: options.now, smallCreatorBoost: 0.12, exploreNewTopicBoost: 0.08 });
     const sessionLift = item.interestMatches.reduce((sum, topic) => sum + Math.max(0, Number(profile.topicScores?.[topic] ?? 0)), 0);
     return { ...item, live, liveScore: Number((live.score + Math.min(0.2, sessionLift * 0.015)).toFixed(4)) };
-  }).sort((a, b) => b.liveScore - a.liveScore || a.index - b.index);
+  }).sort((a, b) => b.liveScore - a.liveScore || a.index - b.index));
   const start = Math.max(0, offset - 10);
   const page = remaining.slice(start, start + limit);
   return {
@@ -1097,21 +1287,23 @@ export function rankColdStartExplore(rows, profile = {}, options = {}) {
   const result = [];
   let slot = 0;
   let lastCreator = null;
+  let lastSound = '';
   while (result.length < Math.min(limit, scored.length)) {
     const bucket = pattern[slot % pattern.length];
     const selector = bucket === 'local'
       ? (candidate) => Number(candidate.local) * 2 + Number(candidate.language) + candidate.result.score * 0.2
       : (candidate) => candidate.result.score + candidate.viral * 0.1;
-    let item = pickDifferentCreator(buckets[bucket], used, lastCreator, selector);
-    if (!item) item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+    let item = pickDifferentCreator(buckets[bucket], used, lastCreator, selector, lastSound);
+    if (!item) item = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral, lastSound);
     if (item && lastCreator && item.row.user_id === lastCreator) {
-      const alternative = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral);
+      const alternative = pickDifferentCreator(scored, used, lastCreator, (candidate) => candidate.viral, lastSound);
       if (alternative) item = alternative;
     }
     if (!item) break;
     used.add(item.row.id);
     result.push({ ...item, coldBucket: bucket });
     lastCreator = item.row.user_id;
+    lastSound = soundKeyForPost(item.row);
     slot += 1;
   }
   return result.map((item) => ({

@@ -15,7 +15,7 @@ export type MediaAssetItem = Pick<EditorClip, 'type' | 'uri'> & { thumbnail?: st
 type TemplateTile = { preset: TemplatePreset | null; key: string };
 const accents = [editorEffectColors.sunset, editorEffectColors.glow, editorEffectColors.neon, editorEffectColors.sparkle, editorEffectColors.blur];
 
-export function TemplateSelector({ presets, selectedId, asset, clipIndex, width, height, failed, busy, onSelect, onClose, renderLook }: {
+export function TemplateSelector({ presets, selectedId, asset, clipIndex, width, height, failed, busy, photoBeat, beatApplied, onApplyBeat, onClearBeat, onSelect, onClose, renderLook }: {
   presets: TemplatePreset[];
   selectedId: string | null;
   asset: MediaAssetItem;
@@ -24,6 +24,10 @@ export function TemplateSelector({ presets, selectedId, asset, clipIndex, width,
   height: number;
   failed: boolean;
   busy: boolean;
+  photoBeat?: { active: boolean; loading: boolean; error: string | null; onPreview: () => void; onStop: () => void };
+  beatApplied?: boolean;
+  onApplyBeat?: () => void;
+  onClearBeat?: () => void;
   onSelect: (preset: TemplatePreset | null) => void;
   onClose: () => void;
   renderLook: (name: FilterName, intensity: number) => { style: ImageStyle; tint?: string };
@@ -53,6 +57,27 @@ export function TemplateSelector({ presets, selectedId, asset, clipIndex, width,
         </Pressable>
       </View>
       {failed ? <Text style={styles.status}>Some audio templates could not load.</Text> : null}
+      {photoBeat ? (
+        <View style={styles.photoBeatRow}>
+          <Pressable accessibilityRole="button" disabled={busy || photoBeat.loading}
+            accessibilityLabel={photoBeat.active ? 'Stop beat preview' : 'Preview photos to music beats'}
+            onPress={photoBeat.active ? photoBeat.onStop : photoBeat.onPreview} style={styles.photoBeatButton}>
+            <Text style={styles.photoBeatText}>{photoBeat.loading ? 'Analyzing sound…' : photoBeat.active ? 'Stop preview' : 'Preview to beat'}</Text>
+          </Pressable>
+          <Text style={styles.photoBeatHint}>{beatApplied ? 'Beat timing applied. Viewers can still swipe.' : 'Preview before applying to this post.'}</Text>
+        </View>
+      ) : null}
+      {photoBeat && (onApplyBeat || onClearBeat) ? (
+        <View style={styles.photoBeatRow}>
+          {onApplyBeat ? <Pressable accessibilityRole="button" disabled={busy || photoBeat.loading} onPress={onApplyBeat} style={styles.photoBeatButton}>
+            <Text style={styles.photoBeatText}>Apply beat timing</Text>
+          </Pressable> : null}
+          {onClearBeat ? <Pressable accessibilityRole="button" disabled={busy} onPress={onClearBeat} style={styles.photoBeatButton}>
+            <Text style={styles.photoBeatText}>Remove beat timing</Text>
+          </Pressable> : null}
+        </View>
+      ) : null}
+      {photoBeat?.error ? <Text accessibilityRole="alert" style={styles.status}>{photoBeat.error}</Text> : null}
       <FlatList
         horizontal
         style={styles.carousel}
@@ -108,6 +133,10 @@ const styles = StyleSheet.create({
   close: { width: 30, height: 30, borderRadius: 15, backgroundColor: chrome.control, alignItems: 'center', justifyContent: 'center' },
   title: { color: chrome.text, fontSize: 17, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
   status: { color: chrome.muted, fontSize: 13, paddingHorizontal: 14 },
+  photoBeatRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10 },
+  photoBeatButton: { minHeight: TOUCH_TARGET, justifyContent: 'center' },
+  photoBeatText: { color: chrome.text, fontSize: 13, fontWeight: '700' },
+  photoBeatHint: { color: chrome.muted, fontSize: 12, flexShrink: 1 },
   carousel: { flexGrow: 0 },
   tile: { gap: 5, alignItems: 'center' },
   ring: { alignSelf: 'stretch', aspectRatio: 4 / 5, padding: 2, borderWidth: 2, borderColor: 'transparent', borderRadius: 12 },

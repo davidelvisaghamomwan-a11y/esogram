@@ -97,14 +97,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         path: '/settings/account-center/ads',
         keywords: 'ads topics hide advertisers',
       },
-      {
-        key: 'connected-experiences',
-        title: 'Connected experiences',
-        subtitle: 'Share posts and stories across apps',
-        icon: 'git-network-outline',
-        path: '/settings/account-center/connected',
-        keywords: 'facebook login sync profile across apps',
-      },
     ],
   },
   {

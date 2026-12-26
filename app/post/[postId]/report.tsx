@@ -14,18 +14,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { usePost, useFeedStore } from '@/store/feedStore';
+import { submitPlatformReport, type PlatformReportInput } from '@/lib/api';
 import { goBack } from '@/utils/navigation';
 
-const REASONS = [
-  'I just do not like it',
-  'Bullying or harassment',
-  'Spam or misleading',
-  'False information',
-  'Hate speech',
-  'Scam or fraud',
-  'Nudity or sexual content',
-  'Violence or dangerous acts',
-  'Something else',
+const REASONS: { label: string; reason: PlatformReportInput['reason'] }[] = [
+  { label: 'I just do not like it', reason: 'other' },
+  { label: 'Bullying or harassment', reason: 'harassment' },
+  { label: 'Spam or misleading', reason: 'spam' },
+  { label: 'False information', reason: 'false_info' },
+  { label: 'Hate speech', reason: 'hate' },
+  { label: 'Scam or fraud', reason: 'scam' },
+  { label: 'Nudity or sexual content', reason: 'nudity' },
+  { label: 'Violence or dangerous acts', reason: 'violence' },
+  { label: 'Something else', reason: 'other' },
 ];
 
 export default function ReportPostScreen() {
@@ -37,11 +38,27 @@ export default function ReportPostScreen() {
   const showToast = useFeedStore((state) => state.showToast);
 
   const [reason, setReason] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
 
-  const submit = () => {
-    if (!reason) return;
-    showToast('Report sent. Thanks for telling us.');
-    goBack(`/post/${postId}`);
+  const submit = async () => {
+    const selected = REASONS.find((item) => item.label === reason);
+    if (!selected || !postId || sending) return;
+    setSending(true);
+    setError('');
+    try {
+      await submitPlatformReport({
+        content_type: 'post',
+        content_id: postId,
+        reason: selected.reason,
+      });
+      showToast('Report sent. Thanks for telling us.');
+      goBack(`/post/${postId}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not send report. Try again.');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -73,16 +90,16 @@ export default function ReportPostScreen() {
         </Text>
 
         {REASONS.map((item) => {
-          const selected = reason === item;
+          const selected = reason === item.label;
           return (
             <Pressable
-              key={item}
-              onPress={() => setReason(item)}
+              key={item.label}
+              onPress={() => setReason(item.label)}
               style={[styles.row, { borderBottomColor: theme.border }]}
               accessibilityRole="radio"
               accessibilityState={{ selected }}
-              accessibilityLabel={item}>
-              <Text style={[styles.rowLabel, { color: theme.text }]}>{item}</Text>
+              accessibilityLabel={item.label}>
+              <Text style={[styles.rowLabel, { color: theme.text }]}>{item.label}</Text>
               <Ionicons
                 name={selected ? 'radio-button-on' : 'radio-button-off'}
                 size={20}
@@ -92,9 +109,10 @@ export default function ReportPostScreen() {
           );
         })}
 
+        {error ? <Text style={{ color: theme.danger, marginTop: 12 }}>{error}</Text> : null}
         <Pressable
-          onPress={submit}
-          disabled={!reason}
+          onPress={() => void submit()}
+          disabled={!reason || sending}
           style={[
             styles.submit,
             { backgroundColor: reason ? theme.accent : theme.surface },
@@ -106,7 +124,7 @@ export default function ReportPostScreen() {
               styles.submitText,
               { color: reason ? theme.onAccent : theme.textMuted },
             ]}>
-            Submit report
+            {sending ? 'Sending…' : 'Submit report'}
           </Text>
         </Pressable>
       </ScrollView>

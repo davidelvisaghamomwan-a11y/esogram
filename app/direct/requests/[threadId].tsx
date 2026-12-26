@@ -25,6 +25,7 @@ import {
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { submitPlatformReport, type PlatformReportInput } from '@/lib/api';
 import { useLayout } from '@/lib/layout';
 import { useDmStore } from '@/store/dmStore';
 import { useBlockedStore } from '@/store/blockedStore';
@@ -128,6 +129,25 @@ export default function RequestDetailScreen() {
   };
 
   const acceptFromBanner = () => accept();
+
+  const reportAccount = async (reason: PlatformReportInput['reason'], details?: string) => {
+    if (!other) {
+      show('Could not send report');
+      return false;
+    }
+    try {
+      await submitPlatformReport({
+        content_type: 'user',
+        content_id: other,
+        reason,
+        ...(details ? { details } : {}),
+      });
+      return true;
+    } catch (error) {
+      show(error instanceof Error ? error.message : 'Could not send report');
+      return false;
+    }
+  };
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -353,6 +373,7 @@ export default function RequestDetailScreen() {
               destructive
               icon="flag-outline"
               onPress={() => {
+                void reportAccount('spam', 'Blocked and reported from a message request.');
                 blockUser(other);
                 actions.declineRequest(thread.id);
                 setSheet(null);
@@ -363,12 +384,19 @@ export default function RequestDetailScreen() {
           </>
         ) : (
           <>
-            {['Spam', 'Scam or fraud', 'Harassment', 'I don’t want to see this'].map((reason) => (
+            {([
+              { label: 'Spam', reason: 'spam' as const },
+              { label: 'Scam or fraud', reason: 'scam' as const },
+              { label: 'Harassment', reason: 'harassment' as const },
+              { label: 'I don’t want to see this', reason: 'other' as const },
+            ]).map((item) => (
               <ListRow
-                key={reason}
-                title={reason}
+                key={item.label}
+                title={item.label}
                 icon="flag-outline"
                 onPress={async () => {
+                  const sent = await reportAccount(item.reason, `Reported from a message request: ${item.label}`);
+                  if (!sent) return;
                   setSheet(null);
                   const ok = await confirm({
                     title: 'Report sent',

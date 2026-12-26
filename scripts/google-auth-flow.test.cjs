@@ -29,9 +29,9 @@ function apiFixture() {
   const api = load('lib/api.ts', {
     '@/lib/profileGrid': {}, './feed': {}, '@/store/staffStore': {}, './abortable': load('lib/abortable.ts', {}),
     'firebase/auth': { GoogleAuthProvider, async signInWithCredential(_auth, credential) { state.credentialCalls++; assert.equal(credential.idToken, 'native-token'); return { user }; } },
-    './firebase': { auth }, './googlePopup': { openGooglePopup: popup },
+    './firebase': { auth, authPersistenceReady: Promise.resolve(), prepareAuthForSignIn: async () => {} }, './googlePopup': { openGooglePopup: popup },
     './session': { loadSession: async () => 'synthetic-token' },
-    './secureTokens': { getAuthSessionToken: async () => 'synthetic-user:session' },
+    './secureTokens': { getAuthSessionToken: async () => 'synthetic-user:session', getSecureToken: async () => null, setSecureToken: async () => true, deleteSecureToken: async () => {} },
     'expo-device': {}, 'react-native': { Platform: { OS: 'web' } },
     './media-auth': { setMediaAuthToken() {} }, './mocks': {},
     './config': { API_BASE_URL: 'https://api.example.test', isApiConfigured: true },
@@ -103,7 +103,8 @@ function screenFixture(os, result, nativeToken = 'native-token') {
   const state = { errors: [], busy: [], routes: [], native: 0, popup: 0, redirect: 0, tokens: [] };
   const vars = {
     busy: false, googleBusy: false, setError: v => state.errors.push(v), setGoogleBusy: v => state.busy.push(v),
-    isGoogleConfigured: true, Platform: { OS: os }, ApiError, identifier: '',
+    isGoogleConfigured: true, isFirebaseConfigured: true, Platform: { OS: os }, ApiError, identifier: '',
+    captureActiveAccountAuth: async () => {}, rememberAccountProfile: async () => true,
     router: { replace: value => state.routes.push(value) }, openDisabledPage: () => false,
     signInWithGooglePopup: async () => { state.popup++; if (typeof result === 'string') throw new ApiError(result); return result; },
     beginGoogleRedirectSignIn: async () => { state.redirect++; if (result === 'redirect-failed') throw new Error('redirect failed'); },
@@ -119,7 +120,7 @@ test('login screen routes existing and new users and leaves native sign-in intac
   const fresh = screenFixture('web', { profile: null, displayName: 'New' });
   await fresh.run(); assert.equal(fresh.state.redirect, 1); assert.deepEqual(fresh.state.routes, []);
   const native = screenFixture('android', { profile: { id: 'u' }, displayName: 'User' });
-  await native.run(); assert.deepEqual(native.state.tokens, ['native-token']); assert.equal(native.state.popup, 0);
+  await native.run(); assert.deepEqual(native.state.tokens, ['native-token']); assert.equal(native.state.popup, 0); assert.deepEqual(native.state.routes, ['/home']);
   const noToken = screenFixture('android', null, '');
   await noToken.run(); assert.deepEqual(noToken.state.tokens, []); assert.equal(noToken.state.errors.at(-1), 'Google did not return an ID token.');
 });

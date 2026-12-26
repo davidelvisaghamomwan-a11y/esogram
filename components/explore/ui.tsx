@@ -558,7 +558,7 @@ const styles = StyleSheet.create({
   avatar: { width: 46, height: 46, borderRadius: 23 },
   personText: { flex: 1, minWidth: 0 },
   nameLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  username: { fontSize: 14, fontWeight: '700' },
+  username: { fontSize: 14, fontWeight: '700', flexShrink: 1, minWidth: 0 },
   personName: { fontSize: 13, marginTop: 1 },
   personSubtitle: { fontSize: 12, marginTop: 2 },
 

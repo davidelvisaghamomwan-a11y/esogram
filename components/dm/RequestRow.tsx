@@ -226,7 +226,7 @@ const styles = StyleSheet.create({
   },
   body: { flex: 1, gap: 2 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  name: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
+  name: { fontSize: 14, fontWeight: '700', flexShrink: 1, minWidth: 0 },
   preview: { fontSize: 14 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 },
   meta: { fontSize: 12, flexShrink: 1 },

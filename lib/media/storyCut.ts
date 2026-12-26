@@ -11,6 +11,6 @@ export function storyCutNotice(type: 'photo' | 'image' | 'video', duration: numb
 }
 
 /** A Story-only view of a clip. The editor keeps the original source and Post edits. */
-export function storyClip<T extends { type: 'photo' | 'video'; sourceDuration: number; start: number; end: number; initialSpeed?: number }>(clip: T): T {
-  return { ...clip, start: 0, end: storyDuration(clip.type, clip.sourceDuration), initialSpeed: 1 };
+export function storyClip<T extends { type: 'photo' | 'video'; sourceDuration: number; start: number; end: number; initialSpeed?: number; editSpeed?: number }>(clip: T): T {
+  return { ...clip, start: 0, end: storyDuration(clip.type, clip.sourceDuration), initialSpeed: 1, editSpeed: undefined };
 }

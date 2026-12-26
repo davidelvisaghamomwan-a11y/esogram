@@ -34,17 +34,21 @@ import {
 } from '@/components/deleted/ui';
 import { DEACTIVATE_REASONS } from '@/data/mockDeleted';
 import { endDeletedAccountSession } from '@/lib/deletedActions';
+import { useAccountReauthentication } from '@/lib/accountReauthentication';
 import { signOut } from '@/lib/api';
 import { SESSION_STORAGE_KEY } from '@/lib/session';
 import { useAccountStore } from '@/store/accountStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useNotificationStore } from '@/store/notificationStore';
+import { useProfileStore } from '@/store/profileStore';
 import { confirm } from '@/utils/confirm';
 import { go, goBack, goReplace } from '@/utils/navigation';
 
 export default function DeactivateAccountScreen() {
   const accounts = useAccountStore((state) => state.accounts);
   const activeId = useAccountStore((state) => state.activeId);
+  const profileUsername = useProfileStore((state) => state.me);
+  const { user, ready, method, verify } = useAccountReauthentication();
   const deactivate = useAccountDeleteStore((state) => state.deactivate);
   const busy = useAccountDeleteStore((state) => state.busy);
   const [reason, setReason] = useState(DEACTIVATE_REASONS[0].value);
@@ -53,12 +57,14 @@ export default function DeactivateAccountScreen() {
   const [error, setError] = useState<string | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
 
-  const account = accounts.find((item) => item.id === activeId);
+  const savedAccount = accounts.find((item) => item.id === activeId);
+  const username = profileUsername || savedAccount?.username;
+  const account = user && username ? { username, email: user.email ?? savedAccount?.email ?? '' } : null;
   const reasonLabel = DEACTIVATE_REASONS.find((item) => item.value === reason)?.label ?? reason;
   const needsOther = reason === 'other';
   const canSubmit =
     Boolean(account) &&
-    password.length >= 4 &&
+    ready && method !== 'unsupported' && (method !== 'password' || password.length > 0) &&
     (!needsOther || otherReason.trim().length >= 2);
 
   const ask = async () => {
@@ -67,7 +73,11 @@ export default function DeactivateAccountScreen() {
       return;
     }
     setError(null);
-    if (!password) {
+    if (method === 'unsupported') {
+      setError('This sign-in method cannot be verified in this app.');
+      return;
+    }
+    if (method === 'password' && !password) {
       setError('Enter your password to continue.');
       return;
     }
@@ -86,6 +96,14 @@ export default function DeactivateAccountScreen() {
     if (!ok) return;
 
     setLocalBusy(true);
+    try {
+      await verify(password);
+    } catch (verificationError) {
+      setLocalBusy(false);
+      setError(verificationError instanceof Error ? verificationError.message : 'Could not verify your sign-in.');
+      return;
+    }
+    setPassword('');
     const result = await deactivate({
       username: account.username,
       email: account.email,
@@ -159,12 +177,13 @@ export default function DeactivateAccountScreen() {
             />
           </View>
         ) : null}
-        <DeletedPasswordField
-          label="Confirm with password"
-          value={password}
-          onChangeText={setPassword}
-          error={password.length > 0 && password.length < 4 ? 'Use at least 4 characters.' : undefined}
-        />
+        {method === 'password' ? (
+          <DeletedPasswordField label="Confirm with password" value={password} onChangeText={setPassword} />
+        ) : method === 'google' || method === 'facebook' ? (
+          <DeletedBody>Verify with {method === 'google' ? 'Google' : 'Facebook'} after confirming.</DeletedBody>
+        ) : ready ? (
+          <DeletedError message="This sign-in method cannot be verified in this app." />
+        ) : null}
       </View>
 
       <DeletedButton

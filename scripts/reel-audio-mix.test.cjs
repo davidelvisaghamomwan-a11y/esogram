@@ -5,6 +5,10 @@ const ts = require('typescript');
 
 const source = readFileSync('lib/media/publishReel.ts', 'utf8');
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const ducking = {};
+new Function('exports', ts.transpileModule(readFileSync('lib/media/musicDucking.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText)(ducking);
 
 for (const { musicMuted, loopToFit } of [
   { musicMuted: false, loopToFit: false },
@@ -16,8 +20,9 @@ for (const { musicMuted, loopToFit } of [
     const mixedUri = 'file:///mixed.mp4';
     const mixCalls = [], uploads = [], posts = [];
     const dependencies = {
+      '@/lib/media/musicDucking': ducking,
       '@/lib/api': { createPost: async (post) => posts.push(post) },
-      '@/lib/media': { optimizeMedia: async () => ({ media: original }), makeLowQualityVideo: async () => null },
+      '@/lib/media': { optimizeMedia: async () => ({ media: original }), makeLowQualityVideo: async () => null, makeReelVariantVideo: async () => null },
       '@/lib/media/postPhoto': { preparePostMedia: async () => original },
       '@/lib/media/mixVideoAudio': {
         mixVideoAudio: async (...args) => {
@@ -42,7 +47,7 @@ for (const { musicMuted, loopToFit } of [
     assert.deepEqual(mixCalls, [[original.uri, 'song', {
       musicStartMs: loopToFit ? 0 : 1000, musicDurationMs: 8000, videoDurationMs: 8000,
       ...(loopToFit ? { loopMusic: true } : {}),
-      videoVolume: 0.75, musicVolume: musicMuted ? 0 : 0.4,
+      videoVolume: 0.75, musicVolume: musicMuted ? 0 : 0.4, musicDucking: undefined,
     }]]);
     assert.deepEqual(uploads, [mixedUri]);
     assert.equal(posts[0].audio.id, 'song');
@@ -51,3 +56,33 @@ for (const { musicMuted, loopToFit } of [
     assert.equal(posts[0].musicMuted, musicMuted);
   });
 }
+
+test('reel music ducks under a timed voiceover and the voice is mixed onto that result', async () => {
+  const original = { kind: 'video', uri: 'file:///original.mp4', durationMs: 8000 };
+  const musicCalls = [], voiceCalls = [], uploads = [], posts = [];
+  const dependencies = {
+    '@/lib/media/musicDucking': ducking,
+    '@/lib/api': { createPost: async (post) => posts.push(post) },
+    '@/lib/media': { optimizeMedia: async () => ({ media: original }), makeLowQualityVideo: async () => null, makeReelVariantVideo: async () => null },
+    '@/lib/media/postPhoto': { preparePostMedia: async () => original },
+    '@/lib/media/mixVideoAudio': { mixVideoAudio: async (...args) => { musicCalls.push(args); return { uri: 'file:///music.mp4', durationMs: 8000 }; } },
+    '@esogram/audio-mixer': { default: { mix: async (...args) => { voiceCalls.push(args); return { uri: 'file:///voiced.mp4', durationMs: 8000 }; } } },
+    '@/lib/uploads': { validateMedia: () => null, uploadMedia: async ({ uri }) => { uploads.push(uri); return { key: 'reel.mp4' }; } },
+  };
+  const exports = {};
+  new Function('require', 'exports', js)((id) => dependencies[id], exports);
+  await exports.publishVideoReel({
+    media: original, music: { id: 'song', title: 'Song', artist: 'Artist', startTime: 1, trackDuration: 30 },
+    caption: '', signal: new AbortController().signal, onProgress() {}, onPublish() {},
+    videoVolume: 0.75, musicVolume: 0.4, duckingEnabled: true,
+    voiceover: { uri: 'file:///voice.m4a', startMs: 2000, sourceStartMs: 500, durationMs: 3000, volume: 0.6 },
+  });
+  assert.deepEqual(musicCalls[0][2].musicDucking, { startMs: 2000, endMs: 5000, gain: 0.3 });
+  assert.deepEqual(voiceCalls, [['file:///music.mp4', 'file:///voice.m4a', {
+    musicStartMs: 500, musicDelayMs: 2000, musicDurationMs: 3000, videoDurationMs: 8000,
+    videoVolume: 1, musicVolume: 0.6,
+  }]]);
+  assert.deepEqual(uploads, ['file:///voiced.mp4']);
+  assert.equal(posts[0].videoVolume, 1);
+  assert.equal(posts[0].musicVolume, 0);
+});

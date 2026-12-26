@@ -164,22 +164,24 @@ export function ReelInfo({
           </StoryRing>
         </Pressable>
 
-        <Pressable
-          onPress={onOpenProfile}
-          accessibilityRole="button"
-          accessibilityLabel={`Open ${reel.username} profile`}
-          style={styles.ownerNamePress}
-          hitSlop={4}>
-          <Text style={styles.username} numberOfLines={1}>
-            {reel.username}
-          </Text>
-        </Pressable>
-        <VerifiedBadge
-          username={reel.username}
-          isVerified={Boolean(author?.isVerified || reel.isVerified)}
-          showUsername={false}
-          size={14}
-        />
+        <View style={styles.ownerNameLine}>
+          <Pressable
+            onPress={onOpenProfile}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${reel.username} profile`}
+            style={styles.ownerNamePress}
+            hitSlop={4}>
+            <Text style={styles.username} numberOfLines={1}>
+              {reel.username}
+            </Text>
+          </Pressable>
+          <VerifiedBadge
+            username={reel.username}
+            isVerified={Boolean(author?.isVerified || reel.isVerified)}
+            showUsername={false}
+            size={14}
+          />
+        </View>
         {(reel.privacyLabels ?? []).map((label) => (
           <View key={label} style={styles.privacyPill} accessibilityLabel={`${label} label`}>
             <Text style={styles.privacyPillText}>{label}</Text>
@@ -352,11 +354,14 @@ const styles = StyleSheet.create({
     minHeight: 28, paddingHorizontal: 10, borderRadius: 16, backgroundColor: '#FFFFFF' },
   giftLabel: { color: '#151515', fontSize: 12, fontFamily: fonts2026.sansSemiBold },
   ownerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 38 },
+  ownerNameLine: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0 },
   ownerNamePress: { flexShrink: 1, minWidth: 0 },
   username: {
     color: '#FFFFFF',
     fontFamily: fonts2026.sansBold,
     fontSize: 15,
+    flexShrink: 1,
+    minWidth: 0,
     ...textShadow,
   },
   followPill: {

@@ -11,7 +11,10 @@ export async function mixTimelineSoundEffects(input: {
 }) {
   if (input.signal.aborted) throw new Error('Cancelled.');
   if (!input.cues.length && !input.ensureGain) return null;
-  const track = renderSoundEffects(input.cues, input.durationMs, input.offsetMs, input.ensureGain);
+  // A slide may begin after the cue timeline ends. It can still need gain
+  // applied to its original audio, using a short silent track for the mixer.
+  const track = renderSoundEffects(input.cues, input.durationMs, input.offsetMs, input.ensureGain) ??
+    (input.ensureGain ? renderSoundEffects([], input.durationMs, 0, true) : null);
   if (!track) return null;
   const source = createSoundPreviewSource(track.bytes);
   try {

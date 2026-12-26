@@ -298,7 +298,7 @@ export function NotificationRow({
                   : notification.text}
               </Text>
             </Text>
-            {notification.detail ? (
+            {notification.detail && !(notification.kind === 'moderation_removed' && notification.text.includes(' was removed:')) ? (
               <Text style={[styles.detail, { color: palette.secondary }]} numberOfLines={notification.kind === 'moderation_removed' ? undefined : 2}>
                 {notification.detail}
               </Text>

@@ -86,14 +86,20 @@ const feedB = rankHomeRows(candidates, profileB, { limit: 12, now: NOW });
 const fashionMajorityA = feedA.rows.filter((row) => topicsFromPost(row).includes('fashion')).length;
 const comedyMajorityB = feedB.rows.filter((row) => topicsFromPost(row).includes('comedy')).length;
 assert.ok(fashionMajorityA > 6, `Account A feed should be fashion majority, got ${fashionMajorityA}/12`);
-assert.ok(comedyMajorityB > 6, `Account B feed should be comedy majority, got ${comedyMajorityB}/12`);
+// Account B has one comedy creator, so diversity keeps comedy out of adjacent
+// slots and comedy tops the feed without exceeding half the rows.
+assert.ok(comedyMajorityB >= 6, `Account B feed should be comedy-led, got ${comedyMajorityB}/12`);
+assert.ok(comedyMajorityB > feedB.rows.filter((row) => topicsFromPost(row).includes('fashion')).length, 'Comedy must outrank fashion for Account B');
 assert.ok(feedA.rows.some((row) => row.feed_source === 'suggested'), 'Feed must mix suggested non-followed posts');
 assert.equal(feedA.rows.filter((row) => row.feed_source === 'suggested').length >= 3, true, 'Suggested share should be near 40%');
 
-// No three posts from one creator in a row.
-for (let i = 2; i < feedA.rows.length; i += 1) {
-  const trio = [feedA.rows[i - 2], feedA.rows[i - 1], feedA.rows[i]].map((row) => row.user_id);
-  assert.equal(new Set(trio).size > 1, true, `Three same-creator rows in a row at ${i}`);
+// Diversity: no back-to-back posts from one creator or sound.
+for (const feed of [feedA, feedB]) {
+  for (let i = 1; i < feed.rows.length; i += 1) {
+    assert.notEqual(feed.rows[i].user_id, feed.rows[i - 1].user_id, `Back-to-back creator rows at ${i}`);
+    const sound = feed.rows[i].audio_track_id;
+    if (sound) assert.notEqual(sound, feed.rows[i - 1].audio_track_id, `Back-to-back sound rows at ${i}`);
+  }
 }
 
 const exploreA = rankExploreRows(candidates.filter((row) => row.user_id !== 'cFashion'), profileA, { limit: 12, now: NOW });

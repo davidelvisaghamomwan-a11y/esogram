@@ -27,6 +27,7 @@ import {
 import {
   deleteCommentRequest,
   likeCommentRequest,
+  pinCommentRequest,
   postComment,
   postReply,
   reportCommentRequest,
@@ -53,7 +54,9 @@ type CommentState = Persisted & {
     _username?: string,
     resource?: 'posts' | 'reels'
   ) => Comment | null;
-  deleteComment: (id: string) => void;
+  deleteComment: (id: string, reason?: string, note?: string) => Promise<boolean>;
+  /** Merges Worker comment rows for one post, keeping local pending rows. */
+  mergeServerComments: (postId: string, incoming: Comment[], mode?: 'replace' | 'append') => void;
   likeComment: (id: string) => void;
   /** Pins a comment and unpins any other on the same post. */
   pinComment: (id: string) => void;
@@ -81,6 +84,52 @@ function save(data: Persisted) {
 
 function fire(promise: Promise<unknown>) {
   void promise.catch(() => {});
+}
+
+/** One in-flight like sync per comment; fast taps collapse to the latest wish. */
+const likePending = new Map<string, { desired: boolean; before: { liked: boolean; count: number } }>();
+const likeBusy = new Set<string>();
+
+async function drainCommentLike(id: string) {
+  if (likeBusy.has(id)) return;
+  likeBusy.add(id);
+  try {
+    while (true) {
+      const job = likePending.get(id);
+      if (!job) break;
+      likePending.delete(id);
+      const result = await likeCommentRequest(id, job.desired);
+      const me = useProfileStore.getState().me;
+      const current = useCommentStore.getState().comments.find((comment) => comment.id === id);
+      if (!current) continue;
+      const currentLiked = current.likedBy.includes(me);
+      // A newer tap already changed the wish; its queued job reconciles it.
+      if (currentLiked !== job.desired) continue;
+      const nextComments = useCommentStore.getState().comments.map((comment) => {
+        if (comment.id !== id) return comment;
+        if (result.ok) {
+          return {
+            ...comment,
+            likedBy: result.liked
+              ? [...comment.likedBy.filter((user) => user !== me), me]
+              : comment.likedBy.filter((user) => user !== me),
+            likeCount: result.likeCount,
+          };
+        }
+        return {
+          ...comment,
+          likedBy: job.before.liked
+            ? [...comment.likedBy.filter((user) => user !== me), me]
+            : comment.likedBy.filter((user) => user !== me),
+          likeCount: job.before.count,
+        };
+      });
+      useCommentStore.setState({ comments: nextComments });
+      save({ comments: nextComments, settings: useCommentStore.getState().settings });
+    }
+  } finally {
+    likeBusy.delete(id);
+  }
 }
 
 export const useCommentStore = create<CommentState>((set, get) => ({
@@ -146,6 +195,32 @@ export const useCommentStore = create<CommentState>((set, get) => ({
     set({ ...data, status: 'ready' });
   },
 
+  mergeServerComments: (postId, incoming, mode = 'replace') => {
+    const all = get().comments;
+    const others = all.filter((comment) => comment.postId !== postId);
+    const local = all.filter((comment) => comment.postId === postId);
+    let base: Comment[];
+    if (mode === 'append') {
+      const byId = new Map<string, Comment>();
+      for (const row of local.filter((comment) => comment.serverSynced)) byId.set(row.id, row);
+      for (const row of incoming) if (!byId.has(row.id)) byId.set(row.id, row);
+      base = Array.from(byId.values());
+    } else {
+      base = [...incoming];
+    }
+    const baseIds = new Set(base.map((comment) => comment.id));
+    const baseSignatures = new Set(base.map((comment) => `${comment.username}|${comment.text}`));
+    const pending = local.filter(
+      (comment) =>
+        !comment.serverSynced &&
+        !baseIds.has(comment.id) &&
+        !baseSignatures.has(`${comment.username}|${comment.text}`)
+    );
+    const comments = [...others, ...base, ...pending];
+    set({ comments });
+    save({ comments, settings: get().settings });
+  },
+
   addComment: (postId, text, parentId = null, _username, resource = 'posts') => {
     if (!guardRestrictedAction('comment')) return null;
     const body = text.trim();
@@ -188,6 +263,7 @@ export const useCommentStore = create<CommentState>((set, get) => ({
             userId: result.row?.user_id ?? result.row?.author_id ?? row.userId,
             createdAt: result.row?.created_at ?? row.createdAt,
             parentId: result.row?.parent_id ?? row.parentId,
+            serverSynced: true,
           };
         }
         if (row.parentId === comment.id) return { ...row, parentId: savedId };
@@ -199,41 +275,81 @@ export const useCommentStore = create<CommentState>((set, get) => ({
     return comment;
   },
 
-  deleteComment: (id) => {
+  deleteComment: async (id, reason, note) => {
     // A deleted parent takes its replies with it, as Instagram does.
-    const comments = get().comments.filter((comment) => comment.id !== id && comment.parentId !== id);
+    const previous = get().comments;
+    const comments = previous.filter((comment) => comment.id !== id && comment.parentId !== id);
     set({ comments });
     save({ comments, settings: get().settings });
-    fire(deleteCommentRequest(id));
+    const result = await deleteCommentRequest(id, reason, note);
+    if (result.ok) return true;
+    // A staff removal must not disappear from the thread if the server refuses it.
+    if (reason) {
+      set({ comments: previous });
+      save({ comments: previous, settings: get().settings });
+      return false;
+    }
+    return true;
   },
 
   likeComment: (id) => {
     if (!guardRestrictedAction('like')) return;
     const me = useProfileStore.getState().me;
+    const target = get().comments.find((comment) => comment.id === id);
+    if (!target) return;
+    const wasLiked = target.likedBy.includes(me);
+    const beforeCount = target.likeCount ?? target.likedBy.length;
+    const nextLiked = !wasLiked;
+    const nextCount = Math.max(0, beforeCount + (nextLiked ? 1 : -1));
     const comments = get().comments.map((comment) => {
       if (comment.id !== id) return comment;
-      const liked = comment.likedBy.includes(me);
       return {
         ...comment,
-        likedBy: liked ? comment.likedBy.filter((user) => user !== me) : [...comment.likedBy, me],
+        likedBy: nextLiked
+          ? [...comment.likedBy.filter((user) => user !== me), me]
+          : comment.likedBy.filter((user) => user !== me),
+        likeCount: nextCount,
       };
     });
-    const liked = comments.find((comment) => comment.id === id)?.likedBy.includes(me) ?? false;
     set({ comments });
     save({ comments, settings: get().settings });
-    fire(likeCommentRequest(id, liked));
+    // Only Worker rows have a server row to sync. Legacy seeds stay local.
+    if (!target.serverSynced) return;
+    const pendingJob = likePending.get(id);
+    likePending.set(id, {
+      desired: nextLiked,
+      before: pendingJob ? pendingJob.before : { liked: wasLiked, count: beforeCount },
+    });
+    void drainCommentLike(id);
   },
 
   pinComment: (id) => {
     const target = get().comments.find((comment) => comment.id === id);
-    if (!target) return;
-    const comments = get().comments.map((comment) => {
-      if (comment.id === id) return { ...comment, pinned: !comment.pinned };
+    if (!target || target.parentId) return;
+    const nextPinned = !target.pinned;
+    const previous = get().comments;
+    const comments = previous.map((comment) => {
+      if (comment.id === id) return { ...comment, pinned: nextPinned };
       if (comment.postId === target.postId && comment.pinned) return { ...comment, pinned: false };
       return comment;
     });
     set({ comments });
     save({ comments, settings: get().settings });
+    if (!target.serverSynced) return;
+    void pinCommentRequest(id, nextPinned).then((result) => {
+      if (result.ok) return;
+      const current = get().comments.find((comment) => comment.id === id);
+      if (current && current.pinned === nextPinned) {
+        set({ comments: previous });
+        save({ comments: previous, settings: get().settings });
+      }
+    }).catch(() => {
+      const current = get().comments.find((comment) => comment.id === id);
+      if (current && current.pinned === nextPinned) {
+        set({ comments: previous });
+        save({ comments: previous, settings: get().settings });
+      }
+    });
   },
 
   hideComment: (id) => {
@@ -291,7 +407,8 @@ export function topLevelFor(all: Comment[], postId: string, sort: CommentSort): 
   const rows = all.filter(
     (comment) => comment.postId === postId && comment.parentId === null && !comment.hidden
   );
-  const byLikes = (a: Comment, b: Comment) => b.likedBy.length - a.likedBy.length;
+  const byLikes = (a: Comment, b: Comment) =>
+    (b.likeCount ?? b.likedBy.length) - (a.likeCount ?? a.likedBy.length);
   const byNewest = (a: Comment, b: Comment) =>
     new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
   return rows.sort((a, b) => {

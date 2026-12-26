@@ -38,8 +38,8 @@ import { useProfileStore } from '@/store/profileStore';
 import { useFollowStore } from '@/store/followStore';
 import { fetchDeliveredAds, type DeliveredAd } from '@/lib/api';
 import { ReelAdPage } from '@/components/ads/ReelAdPage';
-import { PLACEMENTS } from '@/config/ads';
 import { useAdStore } from '@/store/adStore';
+import { getReelAdAnchors, recordDisplayedReel, removeReelAdAnchor } from '@/lib/reelAdSession';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useLocationStore } from '@/store/locationStore';
 import { findLocationByName } from '@/lib/mockLocations';
@@ -121,7 +121,7 @@ type Props = {
 /** One full-screen page in the Reels pager: a reel or a sponsored page. */
 type FeedPage =
   | { kind: 'reel'; key: string; reel: Reel; reelIndex: number }
-  | { kind: 'ad'; key: string; ad: DeliveredAd | null; slot: number };
+  | { kind: 'ad'; key: string; ad: DeliveredAd; anchorReelId: string; slot: number };
 
 export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = false, reelOrder, fromCreate = false, profileUsername, profileReelOrder, profilePinnedIds, onTogglePinProfile, onExit, onBeforeLeave }: Props) {
   const router = useRouter();
@@ -269,6 +269,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const [moderationReel, setModerationReel] = useState<Reel | null>(null);
   const moderationTransition = useModalTransition();
   useEffect(() => {
+    void checkStaff();
+  }, [checkStaff]);
+  useEffect(() => {
     if (sheet === 'options') void checkStaff();
   }, [checkStaff, sheet]);
   const [privacyReelId, setPrivacyReelId] = useState<string | null>(null);
@@ -314,6 +317,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   // Bumped when the player pool assigns new reels or the disk map hydrates.
   const [poolVersion, setPoolVersion] = useState(0);
   const [cacheVersion, setCacheVersion] = useState(0);
+  const [adSessionVersion, setAdSessionVersion] = useState(0);
   const [sponsoredAds,setSponsoredAds]=useState<DeliveredAd[]>([]);
   const opened = useRef(false);
   const scrollOffsetRef = useRef(0);
@@ -351,34 +355,39 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     });
   }, [visibleReels, reelOrder, cachedPosts, blockedUsers, profileUsers, followingMap, me, mode, profileMode]);
 
-  // Ads that the user has not hidden or muted. A page with no paid ad shows the
-  // house fallback, so the pager layout stays stable when ads load late.
+  // Ads that the user has not hidden or muted. The pager adds an ad page only
+  // when one of these is available.
   const availableAds = useMemo(
     () =>
       sponsoredAds.filter((ad) => {
+        // Staff keep full ad visibility so they can monitor campaigns.
+        if (canModerate) return true;
         if (hiddenAds.includes(ad.id)) return false;
         const label = String(ad.advertiser_label || 'Advertiser');
         return !mutedAdvertisers.includes(label);
       }),
-    [hiddenAds, mutedAdvertisers, sponsoredAds]
+    [canModerate, hiddenAds, mutedAdvertisers, sponsoredAds]
   );
 
-  // The pager: reels in order, with one full-screen ad page after every
-  // `reelsEvery` reels. The ad is its own page, never drawn over a video.
-  const showAds = !profileMode && !adsRemoved && !isPremium;
+  // The pager: reels in order, with a full-screen ad page only at session
+  // anchors, after at least 8 organic reels. No anchor is added without an
+  // available ad, so the list never shows an empty or placeholder ad page.
+  // Premium accounts never see ads. Admin and moderator accounts still do.
+  const showAds = !profileMode && (canModerate || (!adsRemoved && !isPremium));
   const pages = useMemo<FeedPage[]>(() => {
     const result: FeedPage[] = [];
-    let slot = 0;
+    const anchors = getReelAdAnchors();
     list.forEach((reel, reelIndex) => {
       result.push({ kind: 'reel', key: `reel-${reel.id}`, reel, reelIndex });
-      if (showAds && (reelIndex + 1) % PLACEMENTS.reelsEvery === 0) {
-        const ad = availableAds.length ? availableAds[slot % availableAds.length] : null;
-        result.push({ kind: 'ad', key: `ad-${slot}-${ad?.id ?? 'house'}`, ad, slot });
-        slot += 1;
-      }
+      if (!showAds || availableAds.length === 0) return;
+      const slot = anchors.get(reel.id);
+      if (slot === undefined) return;
+      const ad = availableAds[slot % availableAds.length];
+      if (!ad) return;
+      result.push({ kind: 'ad', key: `ad-${reel.id}`, ad, anchorReelId: reel.id, slot });
     });
     return result;
-  }, [availableAds, list, showAds]);
+  }, [adSessionVersion, availableAds, list, showAds]);
 
   const startPage = useMemo(() => {
     if (!initialReelId) return 0;
@@ -488,10 +497,19 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   useEffect(() => {
     if (status === 'idle') void load();
-    if (!profileMode) fetchDeliveredAds('REELS').then((result)=>setSponsoredAds(result.ads??[])).catch(()=>{});
     // Load the url -> file map once, so cached reels start from disk.
     void hydrateVideoCache().then(() => setCacheVersion((value) => value + 1));
-  }, [status, load, profileMode]);
+  }, [status, load, profileMode, showAds]);
+
+  // Refresh ad content on every visit so admin edits appear without restarting.
+  useEffect(() => {
+    if (!focused || !showAds) return;
+    let active = true;
+    void fetchDeliveredAds('REELS')
+      .then((result) => { if (active) setSponsoredAds(result.ads ?? []); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [focused, showAds]);
 
   // Closing the Reel returns to the feed with the mute choice made here, so
   // the feed video keeps playing muted or unmuted as the viewer left it.
@@ -543,6 +561,15 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       markViewed(currentPage.reel.id);
     }
   }, [currentPage, markViewed]);
+
+  // Count only an organic reel that is actually the settled page. Re-seeing
+  // the same reel does not count again, and the session module keeps this
+  // progress across a refresh or reopen.
+  useEffect(() => {
+    if (profileMode || !showAds || currentPage?.kind !== 'reel') return;
+    const { anchored } = recordDisplayedReel(currentPage.reel.id, availableAds.length > 0);
+    if (anchored) setAdSessionVersion((value) => value + 1);
+  }, [availableAds.length, currentPage, profileMode, showAds]);
   const impressionId = focused && appActive && !profileMode ? currentReel?.id : undefined;
   useEffect(() => {
     if (impressionId) sendRankingSignal({ postId: impressionId, signal: 'impression' });
@@ -553,6 +580,13 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       setCurrentIndex(list.length - 1);
     }
   }, [currentIndex, list.length, setCurrentIndex]);
+  useEffect(() => {
+    if (pages.length === 0 || pageIndex < pages.length) return;
+    const next = pages.length - 1;
+    setPageIndex(next);
+    const page = pages[next];
+    if (page?.kind === 'reel') setCurrentIndex(page.reelIndex);
+  }, [pageIndex, pages, setCurrentIndex]);
   /*
    * The settled offset is the active reel. Full-height paging makes this exact,
    * and unlike `onViewableItemsChanged` it cannot report row 1 after a deep
@@ -906,7 +940,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                   topInset={insets.top}
                   bottomInset={showTabBar ? tabBarHeight : insets.bottom}
                   onHidden={(adId) => {
+                    removeReelAdAnchor(page.anchorReelId);
                     if (adId) setSponsoredAds((items) => items.filter((ad) => ad.id !== adId));
+                    setAdSessionVersion((value) => value + 1);
                   }}
                 />
               </View>
@@ -1126,9 +1162,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
           kind="reel"
           username={moderationReel.username}
           onClose={() => setModerationReel(null)}
-          onDelete={async (reason) => {
+          onDelete={async (reason, note) => {
             mergeReels([moderationReel]);
-            const deleted = await removeReel(moderationReel.id, reason);
+            const deleted = await removeReel(moderationReel.id, reason, note);
             if (!deleted) showDeleteError('reel');
             return deleted;
           }}

@@ -10,13 +10,15 @@ export function useTimelineAudioPreview({ enabled, cycle, playhead, durationMs, 
 }) {
   const playheadRef = useRef(playhead);
   playheadRef.current = playhead;
+  const waitingForPlayhead = useRef(new Set<() => void>());
 
   useEffect(() => {
     if (!enabled || (!voiceUri && !cues.length)) return;
     let active = true;
     const players = new Set<Audio.Sound>();
     const sources: (() => void)[] = [];
-    const scheduled: ReturnType<typeof setTimeout>[] = [];
+    const waiting = new Set<() => void>();
+    const playheadListeners = waitingForPlayhead.current;
     const listen = async ({ uri, length, volume, start = 0, sourceStart = 0 }: { uri: string; length: number; volume: number; start?: number; sourceStart?: number }) => {
       if (playheadRef.current * 1000 >= start + length || volume <= 0) return;
       const { sound } = await Audio.Sound.createAsync({ uri }, { shouldPlay: false, volume, progressUpdateIntervalMillis: 50 });
@@ -27,6 +29,9 @@ export function useTimelineAudioPreview({ enabled, cycle, playhead, durationMs, 
       players.add(sound);
       const play = () => {
         if (!active) return;
+        if (playheadRef.current * 1000 < start) return;
+        waiting.delete(play);
+        playheadListeners.delete(play);
         const positionMillis = Math.max(0, Math.round(playheadRef.current * 1000 - start));
         if (positionMillis < length) {
           sound.setOnPlaybackStatusUpdate((status) => {
@@ -35,9 +40,10 @@ export function useTimelineAudioPreview({ enabled, cycle, playhead, durationMs, 
           void sound.setStatusAsync({ positionMillis: sourceStart + positionMillis, shouldPlay: true }).catch(() => {});
         }
       };
-      const delay = start - playheadRef.current * 1000;
-      if (delay > 0) scheduled.push(setTimeout(play, delay));
-      else play();
+      if (playheadRef.current * 1000 < start) {
+        waiting.add(play);
+        playheadListeners.add(play);
+      } else play();
     };
     const timer = setTimeout(() => {
       if (!active) return;
@@ -54,9 +60,13 @@ export function useTimelineAudioPreview({ enabled, cycle, playhead, durationMs, 
     return () => {
       active = false;
       clearTimeout(timer);
-      scheduled.forEach(clearTimeout);
+      waiting.forEach((play) => playheadListeners.delete(play));
       void Promise.all([...players].map((sound) => sound.unloadAsync().catch(() => {})))
         .finally(() => sources.forEach((release) => release()));
     };
   }, [cycle, cues, durationMs, enabled, voiceDurationMs, voiceStartMs, voiceSourceStartMs, voiceUri, voiceVolume]);
+
+  useEffect(() => {
+    waitingForPlayhead.current.forEach((play) => play());
+  }, [playhead]);
 }

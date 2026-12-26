@@ -15,16 +15,18 @@ function load(file, imports = {}) {
 }
 
 const catalogue = load('lib/reelEffects.ts');
+const strength = load('lib/media/effectStrength.ts');
 const View = ({ children, style }) => {
   const parts = Array.isArray(style) ? style : [style];
   const combined = Object.assign({}, ...parts.filter(Boolean));
-  return React.createElement('div', { 'data-color': combined.backgroundColor, 'data-width': combined.width }, children);
+  return React.createElement('div', { 'data-color': combined.backgroundColor, 'data-width': combined.width, 'data-opacity': combined.opacity }, children);
 };
 const effects = load('src/components/reel/EffectOverlay.tsx', {
   'react-native': { View, StyleSheet: { absoluteFill: {}, create: (styles) => styles } },
   '@expo/vector-icons': { Ionicons: () => React.createElement('i') },
   'expo-linear-gradient': { LinearGradient: () => React.createElement('span', { 'data-gradient': true }) },
   '@/lib/reelEffects': catalogue,
+  '@/lib/media/effectStrength': strength,
   '@/lib/theme': { editorEffectColors: { sunsetGradient: ['orange', 'purple'], auroraGradient: ['green', 'transparent', 'purple'], prismGradient: ['cyan', 'transparent', 'transparent', 'pink'], confettiColors: ['red', 'blue', 'yellow', 'green'] } },
 }).default;
 
@@ -43,12 +45,42 @@ test('new effects resolve, search and render distinct overlays at preview and ex
   assert.equal(renderToStaticMarkup(React.createElement(effects, { effect: catalogue.findReelEffect('normal') })), '');
 });
 
-test('editor applies effects on selection and leaves the photo exposed', () => {
+test('photo export keeps the selected effect', () => {
   const editor = readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
-  const panel = editor.slice(editor.indexOf('const renderEffectsPicker'), editor.indexOf('if (multiTrackOpen && clip.type', editor.indexOf('const renderEffectsPicker')));
-  assert.match(panel, /pointerEvents="box-none"/);
-  assert.doesNotMatch(panel, /GlassBackdrop|sheetDone|>Done</);
-  assert.match(panel, /onPress=\{\(\) => setEffectId\(item\.id\)\}/);
-  assert.match(editor, /accessibilityLabel="Close editor sheet"[\s\S]*?onPress=\{onCanvasPress\}/);
   assert.match(editor, /effect=\{activeEffect\}/, 'photo capture uses the selected effect');
+});
+
+test('effect strength defaults to full and scales the same overlay at preview and export sizes', () => {
+  assert.equal(strength.normalizeEffectStrength(undefined), 100);
+  assert.equal(strength.normalizeEffectStrength(NaN), 100);
+  assert.equal(strength.normalizeEffectStrength(-20), 0);
+  assert.equal(strength.normalizeEffectStrength(150), 100);
+  const effect = catalogue.findReelEffect('sparkle');
+  for (const width of [360, 1080]) {
+    for (const [value, opacity] of [[0, 0], [35, 0.35], [100, 1]]) {
+      const html = renderToStaticMarkup(React.createElement(effects, { effect, frameWidth: width, strength: value }));
+      assert.match(html, new RegExp(`data-opacity="${opacity}"`));
+    }
+  }
+});
+
+test('effect strength survives draft metadata', () => {
+  const { buildEditorDraft, draftPublishMetadata } = load('src/screens/TikTokStyleEditor/unifiedDraft.ts');
+  const draft = buildEditorDraft({
+    clip: { type: 'video', id: 'video', uri: 'file://video', sourceDuration: 15, start: 0, end: 15 },
+    clips: [{ type: 'video', id: 'video', uri: 'file://video', sourceDuration: 15, start: 0, end: 15, motionBlur: 0.6, effect: { id: 'sparkle', strength: 35, start: 2, end: 8 }, effects: [
+      { id: 'sparkle', strength: 35, start: 2, end: 8 }, { id: 'neon', strength: 70, start: 9, end: 12 },
+    ] }],
+    currentClip: 0, coverTimeMs: 0, texts: [], stickers: [], captions: [], voiceovers: [],
+    filterId: 'Normal', motionEffectId: 'sparkle', motionEffectStrength: 35,
+  });
+  const restored = JSON.parse(JSON.stringify(draftPublishMetadata(draft)));
+  assert.equal(restored.effects.motionEffectId, 'sparkle');
+  assert.equal(restored.effects.motionEffectStrength, 35);
+  assert.equal(restored.timeline.segments[0].motion_blur, 0.6);
+  assert.deepEqual(restored.timeline.segments[0].effect, { id: 'sparkle', strength: 35, start_ms: 2000, end_ms: 8000 });
+  assert.deepEqual(restored.timeline.segments[0].effects, [
+    { id: 'sparkle', strength: 35, start_ms: 2000, end_ms: 8000 },
+    { id: 'neon', strength: 70, start_ms: 9000, end_ms: 12000 },
+  ]);
 });

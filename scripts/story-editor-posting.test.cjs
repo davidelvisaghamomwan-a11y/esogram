@@ -72,6 +72,18 @@ const publisherSource = ts.transpileModule(`${editor.slice(renderStart, renderEn
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const musicModule = { exports: {} };
+const curveGuard = { exports: {} };
+new Function('module', 'exports', ts.transpileModule(fs.readFileSync('lib/media/curveAvailability.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText)(curveGuard, curveGuard.exports);
+const voiceGuard = { exports: {} };
+new Function('module', 'exports', ts.transpileModule(fs.readFileSync('lib/media/voiceEffectAvailability.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText)(voiceGuard, voiceGuard.exports);
+const motionGuard = { exports: {} };
+new Function('module', 'exports', ts.transpileModule(fs.readFileSync('lib/media/motionBlurAvailability.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText)(motionGuard, motionGuard.exports);
 const musicSource = ts.transpileModule(fs.readFileSync('lib/media/photoMusic.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -84,16 +96,24 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
     method: 'POST', body: JSON.stringify({ media_type: 'IMAGE', media_key: 'post/owner/editor-media' }),
   }), env), { status: 400, code: 'invalid_media' });
 
-  for (const { type, music } of [
+  for (const { type, music, curve, voice, voiceFilter } of [
     { type: 'photo', music: null },
     { type: 'photo', music: { id: 'track', title: 'Song', artist: 'Artist', startTime: 4, trackDuration: 60 } },
     { type: 'video', music: null },
+    { type: 'video', music: null, curve: true },
+    { type: 'video', music: null, voice: true },
+    { type: 'video', music: null, voiceFilter: 'echo' },
   ]) {
-    const clip = { id: type, type, sourceDuration: type === 'video' ? 5 : 3, start: 0, end: type === 'video' ? 5 : 3 };
+    const clip = { id: type, type, sourceDuration: type === 'video' ? 5 : 3, start: 0, end: type === 'video' ? 5 : 3,
+      ...(curve ? { speedCurve: [{ source: 0, rate: 1 }, { source: 1, rate: 2 }] } : {}),
+      ...(voice ? { voicePitch: 1.5 } : {}), ...(voiceFilter ? { voiceFilter } : {}) };
     const state = { clips: [clip], currentClip: 0, speed: 1, texts: [] };
     const calls = { errors: [], posted: 0, payload: null, cleanFiles: [], mixes: [] };
     const dependencies = {
       useCallback: (fn) => fn, setError: (error) => { if (error) calls.errors.push(error); },
+      ...curveGuard.exports,
+      ...voiceGuard.exports,
+      ...motionGuard.exports,
       setNotice: () => {}, setProgress: () => {}, setCapture: () => {}, setPhotoNode: () => {},
       postedStoryClips: { current: new Set() },
       picked: [clip], useEditorStore: { getState: () => state }, mentionsIn: () => [],
@@ -101,6 +121,7 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
       autoCutPlan: null, editorDraft: null, draftPublishMetadata: (value) => value,
       voiceover: type === 'video' ? { uri: 'file:///voice.m4a', startMs: 0, sourceStartMs: 0, durationMs: 2500, volume: 0.7 } : null,
       keepOriginalSound: false,
+      videoOverlays: [],
       previewSoundCues: type === 'video' ? [{ id: 'cue', soundId: 'pop', startMs: 1300, gain: 0.7 }] : [],
       AudioMixer: { mix: async (uri, voiceUri, options) => {
         calls.mixes.push(['voice', uri, voiceUri, options]);
@@ -114,6 +135,7 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
       abortRef: { current: null }, DEFAULT_QUALITY: 'original', PHOTO_EXPORT_WIDTH: 1080,
       photoSlideSpan: () => ({ start: 0, end: 5 }), photoFrameForClip: () => ({ ratio: 1 }),
       photoRatioForClip: () => 1, mixedSlideSpan: (clips, index) => ({ start: 0, end: clips[index].end }),
+      clipOutputDuration: (clip) => clip.end - clip.start,
       effectiveClipSpeed: () => 1, localSlideLayers: (layers) => layers, soundCues: [],
       captureEditedPhoto: async () => 'file:///photo.jpg',
       exportEditedVideo: async () => ({ uri: 'file:///video.mp4', type: 'video', duration: 5 }),
@@ -133,7 +155,14 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
     };
     const publish = new Function(...Object.keys(dependencies), publisherSource)(...Object.values(dependencies));
     const fromShare = type === 'video';
+    const uploadsBefore = uploadKinds.length;
     await publish('EVERYONE', fromShare ? (files) => { calls.cleanFiles = files; } : undefined);
+    if (curve || voice || voiceFilter) {
+      assert.match(calls.errors[0], curve ? /Speed Curve edits are not available/ : /Voice effects are not available/);
+      assert.equal(uploadKinds.length, uploadsBefore, 'unsupported edits are never uploaded');
+      assert.equal(calls.posted, 0);
+      continue;
+    }
     assert.deepEqual(calls.errors, [], `${type} story posts without an error`);
     assert.equal(calls.posted, fromShare ? 0 : 1, 'only the normal Story action exits the editor');
     assert.deepEqual(calls.cleanFiles, fromShare ? ['file:///mixed.mp4'] : []);

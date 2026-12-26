@@ -1,4 +1,3 @@
-import { DraftList } from '../create/drafts';
 import { auth } from '@/lib/firebase';
 import { readEditorCheckpoint, releaseDraftMedia } from '@/src/screens/TikTokStyleEditor/editorDraft';
 /** Create flow - Editor route (/create-flow/editor). Uses the TikTok-style editor. */
@@ -39,8 +38,6 @@ export default function CreateFlowEditorRoute() {
   }
   const initial = handoffRef.current ?? EMPTY_HANDOFF;
   const [handoff, setHandoff] = useState<EditorHandoff>(initial);
-  const [draftsOpen, setDraftsOpen] = useState(false);
-  const [generation, setGeneration] = useState(0);
   const hasMedia = (handoff.assets ?? []).length > 0;
 
   // Recover an interrupted editing session for this account. Explicitly saved
@@ -91,8 +88,6 @@ export default function CreateFlowEditorRoute() {
         onRequestClose={() => (backHandler.current ?? close)()}>
         <GestureHandlerRootView style={styles.root}>
           <TikTokStyleEditor
-            key={generation}
-            openDrafts={() => setDraftsOpen(true)}
             assets={assets}
             draft={handoff.draft}
             initialSpeed={speed}
@@ -107,14 +102,6 @@ export default function CreateFlowEditorRoute() {
               router.replace('/home' as Href);
             }}
           />
-          {draftsOpen && <Modal visible animationType="slide" onRequestClose={() => setDraftsOpen(false)}>
-            <DraftList embedded close={() => setDraftsOpen(false)} resume={draft => {
-              const next = handoffFromSharedDraft(draft);
-              setDraftsOpen(false);
-              setHandoff(next);
-              setGeneration(value => value + 1);
-            }} />
-          </Modal>}
         </GestureHandlerRootView>
       </Modal>
     </>

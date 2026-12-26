@@ -11,6 +11,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVoiceAudioSource } from '@/lib/useVoiceAudioSource';
+import { useBackgroundAudio } from '@/lib/useBackgroundAudio';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ScrollView,
@@ -47,6 +48,7 @@ export default function VoiceHistoryRoute() {
   const [current, setCurrent] = useState<DmMessage | null>(null);
   const player = useAudioPlayer(useVoiceAudioSource(current?.media));
   const status = useAudioPlayerStatus(player);
+  useBackgroundAudio(player, status.playing, { title: 'Voice message', artist: current?.senderId });
 
   const nameOf = (threadId: string) => {
     const thread = threads.find((item) => item.id === threadId);

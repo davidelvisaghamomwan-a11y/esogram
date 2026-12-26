@@ -1,14 +1,16 @@
 /**
  * Floating mini music player. Mounted once at the root so a preview track
- * keeps playing while the user moves between screens.
+ * keeps playing while the user moves between screens or switches apps.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { usePathname } from 'expo-router';
 import { useVideoPlayer } from 'expo-video';
-import { useEffect, useRef, useState } from 'react';
-import { AppState, InteractionManager, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
+import { configureBackgroundAudio } from '@/lib/backgroundAudio';
+import { startBackgroundWork } from '@/lib/backgroundWork';
 import { useTheme } from '@/lib/theme';
 
 /**
@@ -38,41 +40,33 @@ export function AudioPreviewPlayer() {
 
   const player = useVideoPlayer(null, (instance) => {
     instance.loop = true;
+    // Keep sound playing when the app is minimised and show media controls.
+    instance.staysActiveInBackground = true;
+    instance.showNowPlayingNotification = true;
   });
-  const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
 
-  const activeRef = useRef(appActive);
   const wantedRef = useRef(wanted);
   wantedRef.current = wanted;
-  useEffect(() => {
-    let resume: ReturnType<typeof InteractionManager.runAfterInteractions> | undefined;
-    const subscription = AppState.addEventListener('change', (state) => {
-      const active = state === 'active';
-      if (activeRef.current === active) return;
-      activeRef.current = active;
-      resume?.cancel();
-      if (!active) {
-        setAppActive(false);
-        try { player.pause(); } catch { /* Player already released. */ }
-        void player.replaceAsync(null).catch(() => {});
-      } else {
-        resume = InteractionManager.runAfterInteractions(() => {
-          if (activeRef.current) setAppActive(true);
-        });
-      }
-    });
-    return () => { resume?.cancel(); subscription.remove(); };
-  }, [player]);
 
   useEffect(() => {
-    if (!appActive) return;
+    if (!wanted || !track?.url) return;
+    void configureBackgroundAudio();
+    const release = startBackgroundWork(
+      'playback',
+      track.title || 'Playing audio',
+      track.artist || undefined
+    );
+    return () => release();
+  }, [wanted, track?.url, track?.title, track?.artist]);
+
+  useEffect(() => {
     if (!track?.url) { void player.replaceAsync(null).catch(() => {}); return; }
     let current = true;
     let seekSubscription: { remove: () => void } | undefined;
     try {
       if ((track.startAt ?? 0) > 0) {
         seekSubscription = player.addListener('statusChange', ({ status }) => {
-          if (current && activeRef.current && status === 'readyToPlay') {
+          if (current && status === 'readyToPlay') {
             try {
               player.currentTime = track.startAt ?? 0;
             } catch {
@@ -82,23 +76,34 @@ export function AudioPreviewPlayer() {
           }
         });
       }
-      void player.replaceAsync({ uri: track.url }).then(() => {
-        if (current && activeRef.current && wantedRef.current) player.play();
+      const source = {
+        uri: track.url,
+        metadata: {
+          title: track.title ?? '',
+          artist: track.artist ?? '',
+        },
+      };
+      void player.replaceAsync(source as never).then(() => {
+        if (current && wantedRef.current) player.play();
       }).catch(() => {});
     } catch {
       // A missing preview URL must not break the screen.
     }
     return () => { current = false; seekSubscription?.remove(); };
-  }, [appActive, player, track?.url, track?.id, track?.startAt]);
+  }, [player, track?.url, track?.id, track?.startAt, track?.title, track?.artist]);
 
   useEffect(() => {
     try {
-      if (appActive && wanted && track?.url) player.play();
-      else player.pause();
+      if (wanted && track?.url) {
+        if (player.staysActiveInBackground !== true) player.staysActiveInBackground = true;
+        player.play();
+      } else {
+        player.pause();
+      }
     } catch {
       // The player may be released during a route change.
     }
-  }, [appActive, player, track?.url, wanted]);
+  }, [player, track?.url, wanted]);
 
   if (!track || !showBar) return null;
 

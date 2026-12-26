@@ -19,6 +19,7 @@ import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { type } from '@/lib/typography';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { EsogramLogo } from '@/components/EsogramLogo';
+import { PostSkeleton } from '@/components/posts/PostSkeleton';
 import {
   ApiError,
   type UserProfile,
@@ -31,20 +32,14 @@ import {
   signIn,
   signInWithGoogleIdToken,
   beginGoogleRedirectSignIn,
-  beginFacebookRedirectSignIn,
   completeGoogleRedirectSignIn,
-  signInWithFacebookAccessToken,
   signOut,
   fetchSessionUser,
   verifyLoginTwoFactor,
 } from '@/lib/api';
+import { biometricLoginEnabled, signInWithBiometrics } from '@/lib/biometricLogin';
 import { signInWithGoogleNative } from '@/lib/googleSignIn';
-import { isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
-import {
-  facebookAccessTokenFromResult,
-  facebookAuthErrorMessage,
-  useFacebookAuthRequest,
-} from '@/lib/facebookAuth';
+import { isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
 import { isAccountDisabledError } from '@/lib/disabledApi';
 import { suspendedInfoFromError } from '@/lib/suspendedApi';
 import { useSuspendedStore } from '@/store/suspendedStore';
@@ -55,9 +50,10 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { confirm } from '@/utils/confirm';
 import { goReplace } from '@/utils/navigation';
 import { restoreAndroidHome } from '@/lib/androidHomeLaunch';
-import { auth } from '@/lib/firebase';
+import { auth, authPersistenceReady, restoreSavedLoginPersistence } from '@/lib/firebase';
 import { dobProblem, isoFromParts, partsFromISO, type DobParts } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
+import { callbackErrorMessage } from '@/utils/authCallback';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -74,6 +70,9 @@ export default function App() {
     reactivate?: string;
     cancelDeletion?: string;
     add?: string;
+    authError?: string;
+    error?: string;
+    error_description?: string;
   }>();
   const reactivateMode = params.reactivate === '1';
   const cancelDeletionMode = params.cancelDeletion === '1';
@@ -98,12 +97,18 @@ export default function App() {
   const [profileDob, setProfileDob] = useState<DobParts>(partsFromISO(''));
   const [profileGender, setProfileGender] = useState('Prefer not to say');
   const [googleBusy, setGoogleBusy] = useState(false);
-  const [facebookBusy, setFacebookBusy] = useState(false);
-  const [facebookRequest, , promptFacebook] = useFacebookAuthRequest();
   const [checkingSession, setCheckingSession] = useState(true);
+  const [canUseBiometrics, setCanUseBiometrics] = useState(false);
   // Shown when the Worker answers `two_factor_required` after a good password.
   const [twoFactorPrompt, setTwoFactorPrompt] = useState(false);
   const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [biometricUid, setBiometricUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    void biometricLoginEnabled().then((enabled) => { if (mounted) setCanUseBiometrics(enabled); }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
 
   // /login?username=alex_travels&reactivate=1 pre-fills the hande from the
   // deactivated page. The password is never pre-filled.
@@ -111,6 +116,19 @@ export default function App() {
     if (typeof params.username !== 'string' || !params.username) return;
     setIdentifier(params.username.replace(/^@/, ''));
   }, [params.username]);
+
+  // A failed/cancelled Google callback returns here with a visible message.
+  useEffect(() => {
+    if (typeof params.authError === 'string' && params.authError) {
+      setError(params.authError);
+      return;
+    }
+    const providerMessage = callbackErrorMessage({
+      error: typeof params.error === 'string' ? params.error : '',
+      error_description: typeof params.error_description === 'string' ? params.error_description : '',
+    });
+    if (providerMessage) setError(providerMessage);
+  }, [params.authError, params.error, params.error_description]);
 
   // A deep link with only ?reactivate=1 still knows the account from the store.
   useEffect(() => {
@@ -151,7 +169,7 @@ export default function App() {
         // verifies the Worker session and hydrates cached feed content; a
         // network round-trip must not hold the user on the login screen.
         if (!reactivateMode && !cancelDeletionMode && auth) {
-          await auth.authStateReady().catch(() => {});
+          await authPersistenceReady;
           // A browser redirect reloads the page after Google authentication.
           // Consume that result before the generic session-restoration shortcut,
           // otherwise a first-time Google user can be sent to Home without a profile.
@@ -222,7 +240,7 @@ export default function App() {
   }, [router, reactivateMode, cancelDeletionMode, addMode]);
 
   const onGoogleLoginPress = async () => {
-    if (busy || googleBusy || facebookBusy) return;
+    if (busy || googleBusy) return;
     setError('');
     if (Platform.OS !== 'web' && !isGoogleConfigured) {
       setError('Google sign-in needs the Android and Web OAuth client IDs to be configured for Esogram.');
@@ -245,7 +263,10 @@ export default function App() {
         // Android and iOS use the native Google sheet. Its token carries the
         // Web client in the audience, which is what Firebase accepts.
         const outcome = await signInWithGoogleNative();
-        if (outcome.status === 'cancelled') return;
+        if (outcome.status === 'cancelled') {
+          setError('Google sign-in was cancelled.');
+          return;
+        }
         if (outcome.status === 'failed') {
           setError(outcome.message);
           return;
@@ -265,74 +286,14 @@ export default function App() {
         });
       }
     } catch (err) {
-      if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
+      if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) {
+        setError('Google sign-in was cancelled.');
+        return;
+      }
       if (openDisabledPage(err, identifier.trim() || 'this account')) return;
       setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
     } finally {
       setGoogleBusy(false);
-    }
-  };
-
-  const onFacebookLoginPress = async () => {
-    if (busy || googleBusy || facebookBusy) return;
-    setError('');
-    if (Platform.OS === 'web') {
-      if (!isFirebaseConfigured) {
-        setError(t.login.notConfigured);
-        return;
-      }
-      setFacebookBusy(true);
-      try {
-        await beginFacebookRedirectSignIn();
-      } catch (err) {
-        if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
-        if (openDisabledPage(err, identifier.trim() || 'this account')) return;
-        setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
-      } finally {
-        setFacebookBusy(false);
-      }
-      return;
-    }
-    if (!isFacebookConfigured) {
-      setError('Facebook sign-in is not configured yet. Add the Facebook App ID to the Esogram Android build configuration.');
-      return;
-    }
-    if (!facebookRequest) {
-      setError('Facebook sign-in is still loading. Try again in a moment.');
-      return;
-    }
-    setFacebookBusy(true);
-    try {
-      await captureActiveAccountAuth();
-      const result = await promptFacebook();
-      const resultError = facebookAuthErrorMessage(result);
-      if (resultError) throw new Error(resultError);
-      const accessToken = facebookAccessTokenFromResult(result);
-      if (!accessToken) return;
-      const signedIn = await signInWithFacebookAccessToken(accessToken);
-      if (signedIn.profile) {
-        await rememberAccountProfile(signedIn.profile).catch(() => false);
-        router.replace('/home');
-      } else {
-        // A new Facebook account has no username and no date of birth. Both are
-        // required, so the app opens the finish page instead of the feed.
-        router.replace({
-          pathname: '/finish-signup',
-          params: { name: signedIn.displayName },
-        });
-      }
-    } catch (err) {
-      if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
-      if (openDisabledPage(err, identifier.trim() || 'this account')) return;
-      if (err instanceof ApiError && err.code === 'two_factor_required') {
-        setError('');
-        setTwoFactorCode('');
-        setTwoFactorPrompt(true);
-        return;
-      }
-      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
-    } finally {
-      setFacebookBusy(false);
     }
   };
 
@@ -497,6 +458,55 @@ export default function App() {
     }
   };
 
+  const onBiometricPress = async () => {
+    if (busy || googleBusy) return;
+    setBusy(true);
+    setError('');
+    let restored = false;
+    try {
+      await signInWithBiometrics();
+      restored = true;
+      const uid = auth?.currentUser?.uid;
+      if (!uid) throw new Error('Could not restore this account. Sign in again.');
+      setBiometricUid(uid);
+      if (auth?.currentUser?.providerData.some((provider) => provider.providerId === 'password') && !auth.currentUser.emailVerified) {
+        await signOut();
+        setBiometricUid(null);
+        setError('Verify your email using your usual sign-in method.');
+        return;
+      }
+      const profile = await fetchSessionUser();
+      if (!profile) {
+        await signOut();
+        setBiometricUid(null);
+        setError('Could not confirm this account. Sign in with your usual method.');
+        return;
+      }
+      const remembered = await rememberAccountProfile(profile);
+      if (!remembered && addMode) {
+        await signOut().catch(() => {});
+        setBiometricUid(null);
+        setError('This device cannot add another account. Remove one in Switch account first.');
+        return;
+      }
+      await restoreSavedLoginPersistence(uid);
+      setBiometricUid(null);
+      router.replace('/home');
+    } catch (err) {
+      if (openDisabledPage(err, 'this account')) return;
+      if (err instanceof ApiError && err.code === 'two_factor_required') {
+        setTwoFactorCode('');
+        setTwoFactorPrompt(true);
+      } else {
+        if (restored && auth?.currentUser) await signOut().catch(() => {});
+        setBiometricUid(null);
+        setError(err instanceof Error ? err.message : 'Biometric sign-in failed. Try your usual sign-in method.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /** Second step of a login: the Worker trusts this device only after a code. */
   const onTwoFactorPress = async () => {
     if (busy) return;
@@ -521,6 +531,10 @@ export default function App() {
         await signOut().catch(() => {});
         setError('This device cannot add another account. Remove one in Switch account first.');
         return;
+      }
+      if (biometricUid) {
+        await restoreSavedLoginPersistence(biometricUid);
+        setBiometricUid(null);
       }
       router.replace('/home');
     } catch (err) {
@@ -649,9 +663,16 @@ export default function App() {
   };
 
   if (checkingSession) {
-    // Keep the launch screen blank while the saved session resolves. Signed-in
-    // users go straight to Home without a loading spinner.
-    return <SafeAreaView style={styles.screen} edges={['top', 'bottom']} />;
+    // Show the feed's loading shape while session verification runs. No account
+    // content is exposed until the existing restoration flow completes.
+    return (
+      <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+        <View style={styles.launchHeader} accessibilityRole="progressbar" accessibilityLabel="Opening Esogram">
+          <EsogramLogo tone={theme.isDark ? 'light' : 'dark'} />
+        </View>
+        <PostSkeleton />
+      </SafeAreaView>
+    );
   }
 
   return (
@@ -739,6 +760,7 @@ export default function App() {
               onPress={() => {
                 setTwoFactorPrompt(false);
                 setTwoFactorCode('');
+                setBiometricUid(null);
                 void signOut().catch(() => {});
               }}
               disabled={busy}
@@ -843,9 +865,9 @@ export default function App() {
         {!twoFactorPrompt && !linking ? (
           <>
             <TouchableOpacity
-              style={[styles.loginButton, (busy || googleBusy || facebookBusy) && styles.loginButtonBusy]}
+              style={[styles.loginButton, (busy || googleBusy) && styles.loginButtonBusy]}
               onPress={onLoginPress}
-              disabled={busy || googleBusy || facebookBusy}>
+              disabled={busy || googleBusy}>
               {busy ? (
                 <ActivityIndicator color={theme.onAccent} />
               ) : (
@@ -853,6 +875,11 @@ export default function App() {
               )}
             </TouchableOpacity>
 
+            {canUseBiometrics && !reactivateMode && !cancelDeletionMode ? (
+              <TouchableOpacity onPress={onBiometricPress} disabled={busy || googleBusy} style={styles.googleRow} accessibilityRole="button" accessibilityLabel="Sign in with biometrics">
+                <Text style={[styles.googleLabel, type.bodyStrong]}>Sign in with Face ID or fingerprint</Text>
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgot}>
               <Text style={styles.forgotLabel}>{t.login.forgot}</Text>
             </TouchableOpacity>
@@ -866,25 +893,13 @@ export default function App() {
             <TouchableOpacity
               style={styles.googleRow}
               onPress={onGoogleLoginPress}
-              disabled={busy || googleBusy || facebookBusy}>
+              disabled={busy || googleBusy}>
               {googleBusy ? (
                 <ActivityIndicator color={theme.google} />
               ) : (
                 <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
               )}
               <Text style={[styles.googleLabel, type.bodyStrong]}>Continue with Google</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.facebookRow}
-              onPress={onFacebookLoginPress}
-              disabled={busy || googleBusy || facebookBusy}>
-              {facebookBusy ? <ActivityIndicator color={theme.facebook} /> : (
-                <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
-                  <Text style={styles.facebookBadgeText}>f</Text>
-                </View>
-              )}
-              <Text style={[styles.facebookLabel, type.bodyStrong]}>{t.login.facebook}</Text>
             </TouchableOpacity>
           </>
         ) : null}
@@ -905,6 +920,11 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   screen: {
     flex: 1,
     backgroundColor: theme.background,
+  },
+  launchHeader: {
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
   },
   languageBar: {
     alignItems: 'center',
@@ -1045,37 +1065,6 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   },
   googleG: { fontSize: 20, fontWeight: '700' },
   googleLabel: { color: theme.text, fontSize: 15, fontWeight: '600' },
-  facebookRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    minHeight: TOUCH_TARGET,
-  },
-  facebookBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  facebookBadgeText: {
-    color: theme.onAccent,
-    fontSize: 15,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  facebookLabel: {
-    color: theme.text,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  facebookNote: {
-    color: theme.textMuted,
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: 6,
-  },
   linkTap: {
     minHeight: TOUCH_TARGET,
     justifyContent: 'center',

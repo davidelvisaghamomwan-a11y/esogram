@@ -16,6 +16,7 @@ import { Animated, Image, Share, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { useBackgroundAudio } from '@/lib/useBackgroundAudio';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useNotesStore } from '@/store/notesStore';
@@ -56,6 +57,10 @@ export default function NoteViewerScreen() {
   const player = useAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
   const playing = status.playing;
+  useBackgroundAudio(player, playing, {
+    title: note?.music?.title ?? 'Note music',
+    artist: note?.music?.artist,
+  });
   const progress = status.duration > 0 ? Math.min(1, status.currentTime / status.duration) : 0;
 
   useEffect(() => {

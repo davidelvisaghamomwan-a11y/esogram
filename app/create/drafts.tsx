@@ -1,17 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { randomUUID } from 'expo-crypto';
-import { Image } from 'expo-image';
-import * as VideoThumbnails from 'expo-video-thumbnails';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { goBack } from '@/utils/navigation';
 import { openCreateCamera, resumeSharedEditorDraft } from '@/src/navigation/createFlow';
 import { timelineDuration } from '@/src/store/editorStore';
 import { formatDuration } from '@/src/utils/format';
-import { readWebFilmstrip } from '@/src/screens/TikTokStyleEditor/webFilmstrip';
+import { DraftThumbnail } from '@/src/components/DraftThumbnail';
 import { removeDraft, useProjects } from '@/src/screens/TikTokStyleEditor/DraftPill';
-import { draftMediaUri, loadSharedEditorDraft, saveSharedEditorDraft, type Project, type SharedEditorDraft } from '@/src/screens/TikTokStyleEditor/editorDraft';
+import { loadSharedEditorDraft, saveSharedEditorDraft, type SharedEditorDraft } from '@/src/screens/TikTokStyleEditor/editorDraft';
 
 function dateLabel(timestamp: number) {
   if (!timestamp) return 'Earlier';
@@ -23,36 +21,6 @@ function dateLabel(timestamp: number) {
     date.toDateString() === yesterday.toDateString() ? 'Yesterday' : date.toLocaleDateString();
   return day + ', ' + date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
-
-function Thumbnail({ item }: { item: Project }) {
-  const [image, setImage] = useState<string>();
-  const first = item.clips[0];
-  const uri = item.cover?.uri || first?.uri;
-  const video = !item.cover && first?.type === 'video';
-  useEffect(() => {
-    const controller = new AbortController();
-    let local: string | undefined;
-    setImage(undefined);
-    void (async () => {
-      local = await draftMediaUri(uri);
-      if (controller.signal.aborted) {
-        if (local !== uri && webBlob(local)) URL.revokeObjectURL(local);
-        return;
-      }
-      const thumbnail = !video ? local : Platform.OS === 'web'
-        ? (await readWebFilmstrip(local, [first.start], controller.signal))[0]
-        : (await VideoThumbnails.getThumbnailAsync(local, { time: first.start * 1000, quality: 0.55 })).uri;
-      if (!controller.signal.aborted) setImage(thumbnail);
-    })().catch(() => {});
-    return () => {
-      controller.abort();
-      if (local && local !== uri && webBlob(local)) URL.revokeObjectURL(local);
-    };
-  }, [uri, video, first?.start]);
-  return image ? <Image source={{ uri: image }} style={StyleSheet.absoluteFill} contentFit="cover" />
-    : <Ionicons name={video ? 'videocam-outline' : 'image-outline'} color="#999" size={32} />;
-}
-const webBlob = (uri: string) => Platform.OS === 'web' && uri.startsWith('blob:');
 
 type Props = { embedded?: boolean; close: () => void; resume: (draft: SharedEditorDraft) => void };
 export function DraftList({ embedded, close, resume }: Props) {
@@ -108,7 +76,7 @@ export function DraftList({ embedded, close, resume }: Props) {
           onLongPress={() => { setEditing(true); toggle(item.draftId); }}
           onPress={() => editing ? toggle(item.draftId) : void run(async () => resume(await loadSharedEditorDraft(item)))}>
           <View style={[styles.card, selected && styles.selected]}>
-            <Thumbnail item={item} />
+            <DraftThumbnail item={item} />
             <View style={styles.badge}>
               <Ionicons name={item.storyMode ? 'time-outline' : video ? 'play' : 'image-outline'} color="white" size={15} />
               <Text style={styles.label}>{type}</Text>

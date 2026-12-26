@@ -249,7 +249,7 @@ const styles = StyleSheet.create({
   },
   body: { flex: 1, justifyContent: 'center', gap: 3 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  name: { fontSize: 14, flexShrink: 1 },
+  name: { fontSize: 14, flexShrink: 1, minWidth: 0 },
   previewRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   preview: { fontSize: 14, flex: 1 },
   meta: { alignItems: 'flex-end', justifyContent: 'center', gap: 8, minWidth: 34 },

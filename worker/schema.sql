@@ -183,6 +183,13 @@ CREATE TABLE IF NOT EXISTS comment_likes (
   PRIMARY KEY (comment_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes (comment_id);
+-- One pinned top-level comment per post or reel, set by the post owner.
+CREATE TABLE IF NOT EXISTS comment_pins (
+  post_id TEXT PRIMARY KEY,
+  comment_id TEXT NOT NULL,
+  pinned_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS comment_thread_backfill (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   completed_at TEXT NOT NULL
@@ -482,25 +489,6 @@ CREATE TABLE IF NOT EXISTS support_reports (
 );
 CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC);
 
--- In-app crash and freeze diagnostics uploaded from the phone.
-CREATE TABLE IF NOT EXISTS app_diagnostics (
-  id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  received_at TEXT NOT NULL,
-  app_version TEXT,
-  platform TEXT,
-  os_version TEXT,
-  device_model TEXT,
-  device_name TEXT,
-  screen TEXT,
-  duration_ms INTEGER NOT NULL DEFAULT 0,
-  memory_level TEXT,
-  stack TEXT,
-  log_json TEXT NOT NULL DEFAULT '{}',
-  user_agent TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_app_diagnostics_received ON app_diagnostics (received_at DESC);
 
 -- Delivery audit for automatic support notifications sent through Resend.
 CREATE TABLE IF NOT EXISTS support_email_notifications (
@@ -1222,6 +1210,14 @@ CREATE TABLE IF NOT EXISTS ranking_topics (
 CREATE TABLE IF NOT EXISTS ranking_creators (
   user_id TEXT NOT NULL, creator_id TEXT NOT NULL, score REAL NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL, PRIMARY KEY (user_id, creator_id)
+);
+CREATE TABLE IF NOT EXISTS ranking_sounds (
+  user_id TEXT NOT NULL, sound_id TEXT NOT NULL, score REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL, PRIMARY KEY (user_id, sound_id)
+);
+CREATE TABLE IF NOT EXISTS ranking_hashtags (
+  user_id TEXT NOT NULL, hashtag TEXT NOT NULL, score REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL, PRIMARY KEY (user_id, hashtag)
 );
 CREATE TABLE IF NOT EXISTS ranking_blocked_topics (
   user_id TEXT NOT NULL, topic TEXT NOT NULL, created_at TEXT NOT NULL,

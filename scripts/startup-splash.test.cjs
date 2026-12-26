@@ -86,7 +86,7 @@ function rootTree(platform, session, fontsReady) {
     useFonts: () => [fontsReady], fonts2026Assets: {}, useTheme: () => ({ background: 'white' }),
     useState: initial => [typeof initial === 'string' && (initial === 'pending' || initial === 'unknown') ? session : initial, () => {}],
     useRef: value => ({ current: value }), Animated: { Value: class {}, View: 'AnimatedView' },
-    useBrandFont: () => fontsReady, useIconFont: () => fontsReady, useEffect: () => {},
+    useBrandFont: () => fontsReady, useIconFont: () => fontsReady, useEffect: () => {}, useEmailVerificationHandler: () => {},
     Platform: { OS: platform }, useDeepLinks: () => {}, usePathname: () => '/',
     usePushLifecycle: () => {},
     useSuspendedStore: selector => selector({ status: 'active', suspendedInfo: null, preview: false }),
@@ -131,13 +131,38 @@ function find(node) {
 find(loginFile);
 assert.ok(restore);
 const restoreJs = ts.transpileModule(`module.exports = ${restore};`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+
+// Render the real checking-session branch while verification remains pending.
+let loadingBranch;
+function findLoadingBranch(node) {
+  if (ts.isIfStatement(node) && node.expression.getText(loginFile) === 'checkingSession') loadingBranch = node;
+  ts.forEachChild(node, findLoadingBranch);
+}
+findLoadingBranch(loginFile);
+assert.ok(loadingBranch);
+const loadingJs = ts.transpileModule(`module.exports = function () { ${loadingBranch.getText(loginFile)} };`, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+test('pending session shows a visible Home loading placeholder without account data', () => {
+  const mod = { exports: null };
+  const make = (type, props) => ({ type, props: props ?? {} });
+  new Function('module', 'exports', 'require', 'checkingSession', 'SafeAreaView', 'View', 'EsogramLogo', 'PostSkeleton', 'styles', 'theme', loadingJs)(
+    mod, {}, name => { if (name === 'react/jsx-runtime') return { jsx: make, jsxs: make }; throw Error(name); },
+    true, 'SafeAreaView', 'View', 'EsogramLogo', 'PostSkeleton', { screen: {}, launchHeader: {} }, { isDark: true }
+  );
+  const tree = mod.exports();
+  assert.equal(hasType(tree, 'PostSkeleton'), true);
+  assert.equal(hasType(tree, 'EsogramLogo'), true);
+  assert.equal(hasType(tree, 'Home'), false);
+  assert.match(JSON.stringify(tree), /Opening Esogram/);
+});
 test('Home waits for profile verification and restricted sessions do not enter', async () => {
   class ApiError extends Error { constructor(code) { super(code); this.code = code; } }
   const response = deferred();
   const routes = [], checks = [], twoFactor = [];
   const mod = { exports: null };
-  new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
-    mod, { OS: 'android' }, false, false, verify => verify(), true, null, async () => null, true, true, () => response.promise, { replace: path => routes.push(path) }, error => checks.push(error.code), ApiError, () => {}, value => twoFactor.push(value)
+  new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'addMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', 'setError', restoreJs)(
+    mod, { OS: 'android' }, false, false, false, verify => verify(), true, null, async () => null, true, true, () => response.promise, { replace: path => routes.push(path) }, error => { checks.push(error.code); return false; }, ApiError, () => {}, value => twoFactor.push(value), () => {}
   );
   const pending = mod.exports();
   await tick();
@@ -146,8 +171,8 @@ test('Home waits for profile verification and restricted sessions do not enter',
   await pending;
   assert.deepEqual(routes, ['/home']);
   const blocked = { exports: null };
-  new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
-    blocked, { OS: 'android' }, false, false, verify => verify(), true, null, async () => null, true, true, async () => { throw new ApiError('two_factor_required'); }, { replace: path => routes.push(path) }, error => checks.push(error.code), ApiError, () => {}, value => twoFactor.push(value)
+  new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'addMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', 'setError', restoreJs)(
+    blocked, { OS: 'android' }, false, false, false, verify => verify(), true, null, async () => null, true, true, async () => { throw new ApiError('two_factor_required'); }, { replace: path => routes.push(path) }, error => { checks.push(error.code); return false; }, ApiError, () => {}, value => twoFactor.push(value), () => {}
   );
   await blocked.exports();
   assert.deepEqual(routes, ['/home']);
@@ -160,12 +185,12 @@ test('Home waits for profile verification and restricted sessions do not enter',
   ]) {
     const target = { exports: null };
     const recorded = [], checking = [];
-    new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
-      target, { OS: 'android' }, false, false, verify => verify(), true, null, async () => null, true, true,
+    new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'addMode', 'restoreAndroidHome', 'active', 'auth', 'completeGoogleRedirectSignIn', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', 'setError', restoreJs)(
+      target, { OS: 'android' }, false, false, false, verify => verify(), true, null, async () => null, true, true,
       async () => { if (outcome instanceof Error) throw outcome; return outcome; },
       { replace: path => recorded.push(path) },
       error => { if (error.code === 'account_disabled') recorded.push('/account/suspended'); },
-      ApiError, value => checking.push(value), () => {}
+      ApiError, value => checking.push(value), () => {}, () => {}
     );
     await target.exports();
     assert.deepEqual(recorded, expectedRoutes);
@@ -183,7 +208,7 @@ const hideJs = ts.transpileModule(`module.exports = ${hideEffect.arguments[0].ge
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText;
 
-test('Android native splash hides on the first app frame and only once', () => {
+test('Android native splash hides on the first app frame even if fonts are not ready', () => {
   let hidden = 0;
   const nativeSplashHidden = { current: false };
   const frames = new Map();
@@ -192,7 +217,7 @@ test('Android native splash hides on the first app frame and only once', () => {
     const mod = { exports: null };
     new Function('module', 'Platform', 'instagramFontsLoaded', 'brandFontReady', 'iconsReady',
       'nativeSplashHidden', 'NativeSplash', 'requestAnimationFrame', 'cancelAnimationFrame', hideJs)(
-      mod, { OS: 'android' }, true, true, true, nativeSplashHidden,
+      mod, { OS: 'android' }, false, false, false, nativeSplashHidden,
       { hideAsync: async () => { hidden += 1; } },
       callback => { const id = ++nextFrame; frames.set(id, callback); return id; },
       id => frames.delete(id)
