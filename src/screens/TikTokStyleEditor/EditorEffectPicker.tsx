@@ -16,7 +16,7 @@ import { FourVideoPreview } from './FourVideoPreview';
 import { createEffectHistory, effectHistoryReducer } from './effectEditHistory';
 import type { EditorClip, TimedClipEffect } from '@/src/types/create';
 
-export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbnail, disabled, active, previewVolume, initialRange, initialPosition, existingEffects, selectedIndex, onSave, onCancel, renderPhoto, renderOverlay, videoStyle }: {
+export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbnail, disabled, active, previewVolume, initialRange, initialPosition, existingEffects, selectedIndex, onSelectEffect, onSave, onCancel, renderPhoto, renderOverlay, videoStyle }: {
   selected: string;
   strength: number;
   clip: EditorClip;
@@ -29,6 +29,7 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
   initialPosition: number;
   existingEffects: TimedClipEffect[];
   selectedIndex: number;
+  onSelectEffect: (index: number) => void;
   onSave: (id: string, strength: number, range: { start: number; end: number } | null, adding: boolean) => void;
   onCancel: () => void;
   renderPhoto: (effect: string, strength: number, width: number, height: number) => ReactNode;
@@ -87,6 +88,7 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
   const rangeChanged = clip.type === 'video' && choice !== 'normal' &&
     (range.start !== (initialRange?.start ?? clip.start) || range.end !== (initialRange?.end ?? clip.end));
   const dirty = choice !== selected || localStrength !== strength || rangeChanged;
+  const pendingEffect = Boolean(history.gestureStart) || (adding ? choice !== 'normal' : dirty);
   const addEffect = () => {
     const start = Math.min(Math.max(clip.start, position), Math.max(clip.start, clip.end - 0.1));
     setAdding(true);
@@ -220,6 +222,22 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
                 onChange={(start, end) => dispatch({ type: 'range', range: { start, end } })}
                 onInteractionChange={changeGesture} /> : null}
             </View>
+            {existingEffects.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.effectRanges}>
+              {existingEffects.map((effect, index) => {
+                const start = Math.max(clip.start, effect.start), end = Math.min(clip.end, effect.end);
+                if (end <= start) return null;
+                const name = findReelEffect(effect.id)?.name ?? effect.id;
+                const activeRange = !adding && index === selectedIndex;
+                return <Pressable key={`${index}-${effect.id}`} accessibilityRole="button"
+                  accessibilityLabel={`Edit ${name} effect from ${start.toFixed(1)} to ${end.toFixed(1)} seconds`}
+                  accessibilityState={{ selected: activeRange, disabled: disabled || pendingEffect }}
+                  disabled={disabled || pendingEffect} onPress={() => onSelectEffect(index)}
+                  style={[styles.effectRange, activeRange && styles.effectRangeSelected, (disabled || pendingEffect) && styles.effectRangeDisabled]}>
+                  <Text style={styles.effectRangeText}>{name} · {start.toFixed(1)}–{end.toFixed(1)}s</Text>
+                </Pressable>;
+              })}
+            </ScrollView> : null}
+            {existingEffects.length > 1 && pendingEffect ? <Text style={styles.addNote}>Save or undo changes to select another effect.</Text> : null}
           </View>
         ) : null}
         <View style={styles.tabs}>
@@ -311,6 +329,11 @@ const styles = StyleSheet.create({
   timelineArea: { paddingHorizontal: 24, paddingVertical: 8 },
   addEffect: { minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 6 },
   addNote: { color: chrome.muted, fontSize: 12 },
+  effectRanges: { flexDirection: 'row', gap: 8, paddingTop: 6 },
+  effectRange: { minHeight: TOUCH, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 8, backgroundColor: chrome.surfaceRaised },
+  effectRangeSelected: { borderWidth: 1, borderColor: chrome.text },
+  effectRangeDisabled: { opacity: 0.55 },
+  effectRangeText: { color: chrome.text, fontSize: 12 },
   timeline: { minHeight: TOUCH, backgroundColor: chrome.surfaceRaised, overflow: 'hidden', justifyContent: 'center' },
   tabs: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: chrome.hairline, paddingHorizontal: 16 },
   tab: { minHeight: TOUCH, paddingHorizontal: 12, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' },

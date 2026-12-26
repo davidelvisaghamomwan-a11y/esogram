@@ -5238,9 +5238,15 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     const insertStart = Math.min(Math.max(clip.start, source), Math.max(clip.start, clip.end - 0.1));
     const insertRange = effects.length ? { start: insertStart, end: Math.min(clip.end, insertStart + 2) } : null;
     return (
-      <EditorEffectPicker selected={selected} strength={strength} clip={clip} clipSpeed={activeClipSpeed}
+      <EditorEffectPicker key={`${clip.id}:${selectedIndex}`} selected={selected} strength={strength} clip={clip} clipSpeed={activeClipSpeed}
         initialRange={videoEffect ? { start: videoEffect.start, end: videoEffect.end } : insertRange}
         initialPosition={source} existingEffects={effects} selectedIndex={selectedIndex}
+        onSelectEffect={(index) => {
+          const effect = effects[index];
+          if (!effect) return;
+          const start = Math.max(clip.start, effect.start), end = Math.min(clip.end, effect.end);
+          if (end > start) seekTimeline(timelineAtSource(clips, currentClip, (start + end) / 2, speed));
+        }}
         thumbnail={thumbnails[clip.uri]} disabled={busy} active={appActive} previewVolume={duckedOriginalLevel}
         onSave={(id, value, range, adding) => {
           if (clip.type === 'video') {
