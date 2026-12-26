@@ -65,6 +65,8 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
 
+      - name: Test gallery drafts
+        run: node --test scripts/gallery-drafts.test.cjs scripts/gallery-pager.test.cjs
       - name: Test Story auto-cut
         run: |
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
@@ -149,7 +151,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        # Keep x86_64 so the APK also runs on x86_64 Android emulators (such as Emuly phones), which translate ARM code but cannot load arm64-only native libraries kept inside the APK.
+        # Keep x86_64 for Android emulators that cannot load arm64-only native libraries.
         run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64 --build-cache --parallel --max-workers=2 --stacktrace
 
       - name: Verify the release APK signature

@@ -51,6 +51,7 @@ export function useProjects() {
   const posts = useCreateStore(s => s.drafts);
   const [saved, setSaved] = useState<{ owner: string; rows: Project[] }>();
   const [failed, setFailed] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   useEffect(() => {
     let version = 0;
     const refresh = () => {
@@ -62,13 +63,13 @@ export function useProjects() {
     refresh();
     const unsubscribe = subscribeDrafts(refresh);
     return () => { version++; unsubscribe(); };
-  }, [owner, username]);
+  }, [owner, username, retryKey]);
   const projects = useMemo(() => !owner || saved?.owner !== owner ? [] :
     [...saved.rows, ...[...stories, ...posts]
       .filter(item => item.ownerId ? item.ownerId === owner : !isApiConfigured)
       .map(legacyDraft)].sort((a,b) => b.updatedAt - a.updatedAt),
   [owner, saved, stories, posts]);
-  return { projects, owner, username, failed, loading: saved?.owner !== owner };
+  return { projects, owner, username, failed, loading: saved?.owner !== owner, retry: () => setRetryKey(key => key + 1) };
 }
 
 export function DraftPill({ onPress, always = false }: { onPress?: () => void; always?: boolean }) {
