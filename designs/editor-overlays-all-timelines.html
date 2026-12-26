@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;background:#08080b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.phone{width:430px;height:932px;position:relative;overflow:hidden;background:#111}
+.photo{position:absolute;left:0;right:0;top:0;bottom:0;background:linear-gradient(180deg,#ffb36b 0%,#ff7b7b 34%,#b65b8f 58%,#33305c 100%)}
+.sun{position:absolute;left:255px;top:150px;width:120px;height:120px;border-radius:50%;background:#fff3c4;box-shadow:0 0 70px #ffe08a}
+.hills{position:absolute;left:0;right:0;bottom:0;height:380px;background:#1a1738;clip-path:polygon(0 100%,0 55%,22% 28%,42% 55%,66% 18%,86% 46%,100% 30%,100% 100%)}
+.hills2{position:absolute;left:0;right:0;bottom:0;height:260px;background:#24204b;clip-path:polygon(0 100%,0 60%,30% 32%,55% 62%,78% 36%,100% 58%,100% 100%)}
+.top{position:absolute;top:26px;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:0 20px;color:#fff;font-size:20px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.35)}
+.pill{font-size:13px;font-weight:800;padding:7px 13px;border-radius:16px;background:rgba(0,0,0,.35)}
+.overlay{position:absolute;left:236px;top:336px;width:150px;height:188px;border-radius:14px;overflow:hidden;border:2px solid #fff;box-shadow:0 10px 24px rgba(0,0,0,.35);background:linear-gradient(160deg,#8be9fd,#5b8cff)}
+.overlay .big{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:68px}
+.overlay .tag{position:absolute;left:6px;bottom:6px;background:rgba(15,15,25,.7);color:#fff;font-size:10px;font-weight:800;padding:4px 7px;border-radius:7px}
+.tray{position:absolute;left:0;right:0;bottom:0;background:#0e0e12;border-radius:24px 24px 0 0;padding:12px 16px 22px;box-shadow:0 -10px 30px rgba(0,0,0,.35)}
+.tools{display:flex;justify-content:space-between;color:#fff;font-size:10px;font-weight:700;text-align:center;padding:4px 4px 14px}
+.tool{display:flex;flex-direction:column;align-items:center;gap:4px;width:52px}
+.tool .ico{width:38px;height:38px;border-radius:19px;background:#232328;display:flex;align-items:center;justify-content:center;font-size:17px}
+.tool.on .ico{background:#fff;color:#111}.tool.on{color:#fff}
+.track{position:relative;height:54px;border-radius:12px;background:#1b1b21;overflow:hidden;border:1px solid #2b2b33}
+.track .base{position:absolute;left:8px;top:8px;height:38px;border-radius:8px;background:linear-gradient(90deg,#ff8f6b,#c66d9f);width:210px;display:flex;align-items:center;padding-left:10px;color:#fff;font-size:11px;font-weight:800}
+.track .layer{position:absolute;left:142px;top:16px;height:24px;border-radius:6px;background:#5b8cff;border:1px solid #a7c0ff;color:#fff;font-size:9px;font-weight:800;display:flex;align-items:center;padding:0 7px;gap:4px}
+.track .layer.photo{left:298px;width:82px;background:#ff6b9d;border-color:#ffd0e0}
+.hint{margin-top:10px;color:#a9a9b2;font-size:11.5px;line-height:1.35;text-align:center}
+.bar{position:absolute;bottom:7px;left:50%;transform:translateX(-50%);width:136px;height:4px;border-radius:2px;background:#d8d8dd}
+</style></head><body><div class="phone"><div class="photo"></div><div class="sun"></div><div class="hills"></div><div class="hills2"></div>
+<div class="top"><span>✕</span><span class="pill">Story</span><span>⋯</span><span>Done</span></div>
+<div class="overlay"><div class="big">🎥</div><div class="tag">Your story · 2.4s</div></div>
+<div class="tray"><div class="tools">
+<div class="tool"><div class="ico">✎</div>Draw</div><div class="tool"><div class="ico">Aa</div>Text</div><div class="tool"><div class="ico">☺</div>Sticker</div><div class="tool on"><div class="ico">▣</div>Overlay</div><div class="tool"><div class="ico">♫</div>Sound</div><div class="tool"><div class="ico">✦</div>Effects</div></div>
+<div class="track"><div class="base">Photo slide</div><div class="layer">▣ Video</div><div class="layer photo">▣ Photo</div></div>
+<div class="hint">Add a photo or video overlay to a photo slide or Story.<br>Drag it on the canvas. Trim it on the timeline.</div><div class="bar"></div></div></div></body></html>

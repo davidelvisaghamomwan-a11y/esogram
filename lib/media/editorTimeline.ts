@@ -80,6 +80,24 @@ export function timelineExportAvailability() {
   return isTimelineExportAvailable() ? null : 'Update Esogram for full timeline export.';
 }
 
+
+/** Validate and convert editor overlay layers for a native timeline export. */
+export function makeVideoLayerOptions(overlays: VideoOverlay[], durationMs: number) {
+  if (overlays.length > 3) throw new Error('Use up to three video overlays.');
+  return overlays.map((layer) => {
+    const values = [layer.sourceStart, layer.sourceDuration, layer.start, layer.end, layer.width, layer.height, layer.x, layer.y, layer.scale, layer.rotation];
+    if (!/^(file|content):\/\//.test(layer.uri) || values.some((value) => !Number.isFinite(value)) ||
+        layer.sourceStart < 0 || layer.start < 0 || layer.end - layer.start < 0.02 || layer.end * 1000 > durationMs + 1 ||
+        layer.sourceStart + layer.end - layer.start > layer.sourceDuration + 0.001 || layer.width <= 0 || layer.height <= 0 ||
+        layer.x < 0 || layer.x > 1 || layer.y < 0 || layer.y > 1 || layer.scale < 0.25 || layer.scale > 4) {
+      throw new Error('The video overlay is invalid. Remove it and try again.');
+    }
+    return { uri: layer.uri, ...(layer.photo ? { isPhoto: true } : {}), sourceStartMs: Math.round(layer.sourceStart * 1000), startMs: Math.round(layer.start * 1000),
+      endMs: Math.round(layer.end * 1000), width: layer.width, height: layer.height, x: layer.x, y: layer.y,
+      scale: layer.scale, rotation: layer.rotation };
+  });
+}
+
 /** Clip coordinates belong to each source; overlay coordinates belong to the finished timeline. */
 export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOverlay[]) {
   const { clips, speed, exportSettings } = timeline;
@@ -188,19 +206,7 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     };
   });
   const durationMs = Math.round(totalDurationMs);
-  if ((timeline.videoOverlays?.length ?? 0) > 3) throw new Error('Use up to three video overlays.');
-  const videoLayers = (timeline.videoOverlays ?? []).map((layer) => {
-    const values = [layer.sourceStart, layer.sourceDuration, layer.start, layer.end, layer.width, layer.height, layer.x, layer.y, layer.scale, layer.rotation];
-    if (!/^(file|content):\/\//.test(layer.uri) || values.some((value) => !Number.isFinite(value)) ||
-        layer.sourceStart < 0 || layer.start < 0 || layer.end - layer.start < 0.02 || layer.end * 1000 > durationMs + 1 ||
-        layer.sourceStart + layer.end - layer.start > layer.sourceDuration + 0.001 || layer.width <= 0 || layer.height <= 0 ||
-        layer.x < 0 || layer.x > 1 || layer.y < 0 || layer.y > 1 || layer.scale < 0.25 || layer.scale > 4) {
-      throw new Error('The video overlay is invalid. Remove it and try again.');
-    }
-    return { uri: layer.uri, ...(layer.photo ? { isPhoto: true } : {}), sourceStartMs: Math.round(layer.sourceStart * 1000), startMs: Math.round(layer.start * 1000),
-      endMs: Math.round(layer.end * 1000), width: layer.width, height: layer.height, x: layer.x, y: layer.y,
-      scale: layer.scale, rotation: layer.rotation };
-  });
+  const videoLayers = makeVideoLayerOptions(timeline.videoOverlays ?? [], durationMs);
   const ratio = VIDEO_SIZE_VALUES[timeline.videoSize ?? DEFAULT_VIDEO_SIZE] ?? VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE];
   const requestedWidth = exportSettings.resolution === '4K' ? 2160 : 1080;
   // Keep 16:9 exact while giving the encoder even dimensions on both axes.

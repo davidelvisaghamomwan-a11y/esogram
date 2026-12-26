@@ -82,7 +82,7 @@ import {
   VIDEO_SIZE_VALUES,
   VIDEO_SIZE_OPTIONS,
   makeTimelineExportPlan,
-  renderEditorTimeline, deleteEditorTemp,
+  renderEditorTimeline, deleteEditorTemp, makeVideoLayerOptions,
   type TimelineOverlay,
   type VideoSize,
 } from '@/lib/media/editorTimeline';
@@ -3433,7 +3433,29 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const exportWidth = PHOTO_EXPORT_WIDTH;
       const exportHeight = Math.round(PHOTO_EXPORT_WIDTH / slideRatio);
       const uri = await captureEditedPhoto(slideClip, span, state, exportWidth, exportHeight, watermark);
-      media = { uri, type: 'image', width: exportWidth, height: exportHeight };
+      const durationMs = Math.max(1, Math.round((span.end - span.start) * 1000));
+      const slideOverlays = videoOverlays.flatMap((layer) => {
+        const from = Math.max(layer.start, span.start);
+        const to = Math.min(layer.end, span.end);
+        return to - from >= 0.02 ? [{ ...layer,
+          sourceStart: layer.photo ? 0 : layer.sourceStart + from - layer.start,
+          start: from - span.start, end: to - span.start }] : [];
+      });
+      const videoLayers = slideOverlays.length ? makeVideoLayerOptions(slideOverlays, durationMs) : [];
+      if (videoLayers.length) {
+        const rendered = await AudioMixer.exportTimeline({
+          segments: [{ sourceUri: uri, startMs: 0, endMs: durationMs, still: true }],
+          videoLayers,
+          overlays: [],
+          speed: 1, maxFrameRate: 30, width: exportWidth, height: exportHeight, cameraVolume: 0,
+        });
+        await deleteEditorTemp(uri);
+        if (controller.signal.aborted) { await deleteEditorTemp(rendered.uri); throw new Error('Cancelled.'); }
+        media = { uri: rendered.uri, type: 'video', width: exportWidth, height: exportHeight,
+          duration: rendered.durationMs > 0 ? rendered.durationMs / 1000 : span.end - span.start, editedExport: true };
+      } else {
+        media = { uri, type: 'image', width: exportWidth, height: exportHeight };
+      }
     } else {
       // Overlay timings refer to the whole carousel, not this video alone.
       const localState = {
@@ -3476,7 +3498,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       if (mixed) media = { ...media, uri: mixed.uri, type: 'video', duration: mixed.durationMs / 1000, editedExport: true };
     }
     return { media, span };
-  }, [captureEditedPhoto, exportEditedVideo, keepOriginalSound, photoRatioForClip, previewSoundCues, soundCues, videoVolume, voiceover]);
+  }, [captureEditedPhoto, exportEditedVideo, keepOriginalSound, photoRatioForClip, previewSoundCues, soundCues, videoOverlays, videoVolume, voiceover]);
 
   const saveFilesToDevice = useCallback(async (files: string[]) => {
     if (!files.length) return;
@@ -3497,9 +3519,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const post = useCallback(async (unlockClean?: (files: string[]) => void) => {
     const publishedCaption = caption.trim();
     if (!picked.length || busy || abortRef.current || captionIssue(publishedCaption)) return;
-    if (videoOverlays.length && useEditorStore.getState().clips.some((item) => item.type !== 'video')) {
-      setError('Video overlays cannot be posted with photo slides.'); return;
-    }
     if (useEditorStore.getState().clips.length > 10 && useEditorStore.getState().clips.some(({ type }) => type === 'photo')) {
       setError('Choose up to 10 photos and videos for a post.');
       return;
@@ -4831,9 +4850,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // Download the edited photo(s) or video with all edits and the chosen music.
   const downloadEdited = useCallback(async (options: { watermark?: boolean; threadId?: string } = {}) => {
     if (!picked.length || busy || abortRef.current || !appActiveRef.current) return false;
-    if (videoOverlays.length && (storySelected || useEditorStore.getState().clips.some((item) => item.type !== 'video'))) {
-      setError('Overlays can only be saved with a video timeline.'); return false;
-    }
     setError(null);
     setNotice(null);
     const controller = new AbortController();
@@ -5066,7 +5082,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const postedStoryClips = useRef(new Set<string>());
   const postStory = useCallback(async (targetAudience: 'EVERYONE' | 'CLOSE_FRIENDS', unlockClean?: (files: string[]) => void) => {
     if (abortRef.current || !appActiveRef.current) return;
-    if (videoOverlays.length) { setError('Remove video overlays before sharing this as a story.'); return; }
     setError(null);
     setNotice(null);
     const first = picked[0];
@@ -5934,7 +5949,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     };
     const motionValue = motionEdit?.clipId === clip.id ? motionEdit.value : clip.motionBlur ?? 0;
     return <View style={{ flex: 1 }}><MultiTrackEditor clips={clips} currentClip={currentClip} adjustSheetOpen={timelineAdjustOpen} curveSession={curveSession}
-      canAddVideoOverlay={supportsVideoLayers() && !storySelected && clips.every((item) => item.type === 'video') && videoOverlays.length < 3}
+      canAddVideoOverlay={supportsVideoLayers() && videoOverlays.length < 3}
       videoOverlays={videoOverlays} selectedVideoOverlay={selectedVideoOverlay}
       onSelectVideoOverlay={(id) => {
         const item = videoOverlays.find((layer) => layer.id === id);
@@ -6241,7 +6256,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <VideoSharpenFilter id={sharpenFilterId} strength={sharpen} />
             <VideoVignette strength={vignette} />
             <VideoGrain amount={grain} />
-            {!storySelected ? renderVideoOverlays(previewFrameWidth, previewFrameHeight) : null}
+            {renderVideoOverlays(previewFrameWidth, previewFrameHeight)}
             {overlayLayers(previewFrameWidth, previewFrameHeight)}
             {transitionAlpha > 0 && (transitionId === 'fade' || transitionId === 'flash') ? (
               <View
