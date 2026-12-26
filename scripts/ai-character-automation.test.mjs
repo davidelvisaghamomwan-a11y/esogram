@@ -307,14 +307,15 @@ try {
   insertPost.run('paused-post', 'pausedchar', 'Paused caption', 'ai-character/imported/pausedchar/one.jpg', '2026-12-11T00:00:00.000Z');
 
   // Both characters with media posts get a story; the active character without posts is skipped.
-  assert.deepEqual(await refreshAiCharacterStories(env, NOW), { created: 2, skipped: 2 });
+  assert.deepEqual(await refreshAiCharacterStories(env, NOW), { created: 2, skipped: 2, live: 0, fallback: 2 });
   const stories = () => db.prepare("SELECT * FROM stories WHERE user_id='storychar' ORDER BY created_at").all();
   let rows = stories();
   assert.equal(rows.length, 1);
   assert.equal(rows[0].media_key, 'ai-character/imported/storychar/new.jpg', 'first story uses the newest post');
   assert.equal(rows[0].media_type, 'IMAGE');
   assert.equal(rows[0].duration, 5);
-  assert.equal(rows[0].caption, 'Newest caption');
+  assert.equal(rows[0].caption, null, 'photo Stories do not inherit post captions');
+  assert.equal(db.prepare("SELECT body FROM ai_character_posts WHERE id='story-new'").get().body, 'Newest caption');
   assert.equal(rows[0].moderation_status, 'approved');
   assert.equal(rows[0].audience, 'EVERYONE');
   assert.equal(rows[0].created_at, NOW);
@@ -324,18 +325,18 @@ try {
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM stories WHERE user_id IN ('pausedchar','plainchar')").get().n, 0);
 
   // Ten hours later the story is still fresh; nothing new is created.
-  assert.deepEqual(await refreshAiCharacterStories(env, at(600)), { created: 0, skipped: 4 });
+  assert.deepEqual(await refreshAiCharacterStories(env, at(600)), { created: 0, skipped: 4, live: 0, fallback: 0 });
   assert.equal(stories().length, 1);
 
   // After 19 hours a new story replaces it and rotates to the next recent post.
-  assert.deepEqual(await refreshAiCharacterStories(env, at(19 * 60 + 1)), { created: 2, skipped: 2 });
+  assert.deepEqual(await refreshAiCharacterStories(env, at(19 * 60 + 1)), { created: 2, skipped: 2, live: 0, fallback: 2 });
   rows = stories();
   assert.equal(rows.length, 2);
   assert.equal(rows[1].media_key, 'ai-character/imported/storychar/old.jpg');
   assert.equal(rows[1].expires_at, new Date(Date.parse(at(19 * 60 + 1)) + 86_400_000).toISOString());
 
   // The next cycle uses the newest post again, because it is newer than the last story post.
-  assert.deepEqual(await refreshAiCharacterStories(env, at(38 * 60 + 2)), { created: 2, skipped: 2 });
+  assert.deepEqual(await refreshAiCharacterStories(env, at(38 * 60 + 2)), { created: 2, skipped: 2, live: 0, fallback: 2 });
   rows = stories();
   assert.equal(rows.length, 3);
   assert.equal(rows[2].media_key, 'ai-character/imported/storychar/new.jpg');
@@ -345,14 +346,14 @@ try {
     VALUES (?, ?, ?, ?, NULL, 'video', ?)`).run(
     'story-video', 'storychar', 'Caption stays on the post',
     'ai-character/imported/storychar/video.mp4', '2026-12-13T00:00:00.000Z');
-  assert.deepEqual(await refreshAiCharacterStories(env, at(57 * 60 + 3)), { created: 2, skipped: 2 });
+  assert.deepEqual(await refreshAiCharacterStories(env, at(57 * 60 + 3)), { created: 2, skipped: 2, live: 0, fallback: 2 });
   rows = stories();
   assert.equal(rows.length, 4);
   assert.equal(rows[3].media_key, 'ai-character/imported/storychar/video.mp4');
   assert.equal(rows[3].media_type, 'VIDEO');
   assert.equal(rows[3].caption, null, 'video Stories do not inherit the post caption');
   assert.equal(db.prepare("SELECT body FROM ai_character_posts WHERE id='story-video'").get().body, 'Caption stays on the post');
-  assert.equal(rows[0].caption, 'Newest caption', 'photo Story captions are unchanged');
+  assert.equal(rows[0].caption, null, 'photo Stories remain without post captions');
 
   // ---- Admin connect, list, sync-now and disconnect routes ----------------
   const refused = await call('POST', 'admin/ai-characters/routechar/instagram', { profileUrl: 'instagram.com/studio_one', ownershipConfirmed: false });
