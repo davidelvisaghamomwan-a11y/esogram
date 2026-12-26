@@ -1,21 +1,31 @@
 /**
  * Time spent, breaks and Quiet Mode.
  *
- * Preferences are written to this device for offline use and to the account
- * in D1 through PATCH /api/settings/activityPreferences, so a Quiet Mode
- * schedule follows the user to every device they sign in to.
+ * Preferences belong to the signed-in account. They are cached on this device
+ * under a key that includes the Firebase UID, and saved to D1 through
+ * PATCH /api/settings/activityPreferences, so a Quiet Mode schedule follows the
+ * user to every device they sign in to.
+ *
+ * The store resets whenever the signed-in account changes (log out, log in,
+ * switch account), then reloads that account's saved preferences. Only the
+ * account's own choices are written to the server. The weekly minutes are a
+ * placeholder estimate until the Worker has a usage route, so they stay local.
  *
  * Quiet Mode silences push and adds an auto-reply in DM. The schedule is stored
  * as two "HH:MM" strings and works across midnight (22:00 → 07:00).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onAuthStateChanged } from 'firebase/auth';
 import { create } from 'zustand';
+import { auth } from '@/lib/firebase';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 
-const STORAGE_KEY = 'instaclone.activity.v1';
+const STORAGE_KEY_PREFIX = 'instaclone.activity.v1:';
+
+type WeekItem = { day: string; minutes: number };
 
 export type ActivityState = {
-  week: { day: string; minutes: number }[];
+  week: WeekItem[];
   reminderMinutes: number;
   breakEvery: number;
   quietEnabled: boolean;
@@ -25,15 +35,24 @@ export type ActivityState = {
   today: () => number;
   average: () => number;
   isQuietNow: (date?: Date) => boolean;
-  setWeek: (week: { day: string; minutes: number }[]) => void;
+  setWeek: (week: WeekItem[]) => void;
   setReminder: (minutes: number) => void;
   setBreakEvery: (minutes: number) => void;
   setQuietEnabled: (value: boolean) => void;
   setQuietSchedule: (from: string, to: string) => void;
   hydrate: () => Promise<void>;
+  reset: () => void;
 };
 
-const DEFAULT_WEEK = [
+type SavedPrefs = {
+  reminderMinutes: number;
+  breakEvery: number;
+  quietEnabled: boolean;
+  quietFrom: string;
+  quietTo: string;
+};
+
+const DEFAULT_WEEK: WeekItem[] = [
   { day: 'M', minutes: 72 },
   { day: 'T', minutes: 95 },
   { day: 'W', minutes: 61 },
@@ -43,9 +62,29 @@ const DEFAULT_WEEK = [
   { day: 'S', minutes: 84 },
 ];
 
-function snapshot(state: ActivityState) {
+const DEFAULTS = {
+  week: DEFAULT_WEEK,
+  reminderMinutes: 0,
+  breakEvery: 0,
+  quietEnabled: false,
+  quietFrom: '22:00',
+  quietTo: '07:00',
+  status: 'idle' as const,
+};
+
+/** The Firebase UID this store's data belongs to, or null when signed out. */
+let hydratedUid: string | null = null;
+
+function currentUid(): string | null {
+  return auth?.currentUser?.uid ?? null;
+}
+
+function storageKey(uid: string) {
+  return STORAGE_KEY_PREFIX + uid;
+}
+
+function prefsOf(state: ActivityState): SavedPrefs {
   return {
-    week: state.week,
     reminderMinutes: state.reminderMinutes,
     breakEvery: state.breakEvery,
     quietEnabled: state.quietEnabled,
@@ -55,8 +94,12 @@ function snapshot(state: ActivityState) {
 }
 
 function persist(state: ActivityState) {
-  const data = snapshot(state);
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
+  const uid = currentUid();
+  // Never write before this account's saved preferences have loaded, or a
+  // default would overwrite the account's real schedule.
+  if (!uid || uid !== hydratedUid) return;
+  const data = prefsOf(state);
+  AsyncStorage.setItem(storageKey(uid), JSON.stringify(data)).catch(() => {});
   void saveSetting('activityPreferences', data).catch(() => {});
 }
 
@@ -65,32 +108,39 @@ function toMinutes(value: string) {
   return (hour || 0) * 60 + (minute || 0);
 }
 
+function readPrefs(source: unknown): Partial<SavedPrefs> {
+  return source && typeof source === 'object' ? (source as Partial<SavedPrefs>) : {};
+}
+
 export const useActivityStore = create<ActivityState>((set, get) => ({
-  week: DEFAULT_WEEK,
-  reminderMinutes: 0,
-  breakEvery: 0,
-  quietEnabled: false,
-  quietFrom: '22:00',
-  quietTo: '07:00',
-  status: 'idle',
+  ...DEFAULTS,
 
   hydrate: async () => {
-    if (get().status === 'ready') return;
-    let local: Partial<ReturnType<typeof snapshot>> = {};
+    const uid = currentUid();
+    if (!uid) {
+      hydratedUid = null;
+      set({ ...DEFAULTS });
+      return;
+    }
+    if (get().status === 'ready' && hydratedUid === uid) return;
+
+    let local: Partial<SavedPrefs> = {};
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) local = JSON.parse(raw) as Partial<ReturnType<typeof snapshot>>;
+      const raw = await AsyncStorage.getItem(storageKey(uid));
+      if (raw) local = readPrefs(JSON.parse(raw));
     } catch {
-      // Keep the default week.
+      // Fall back to the defaults below.
     }
     const remote = await loadRemoteSettings();
+    // The account may have changed while the requests were in flight.
+    if (currentUid() !== uid) return;
+
     const savedRemote = remote?.activityPreferences;
-    const source: Partial<ReturnType<typeof snapshot>> =
-      savedRemote && typeof savedRemote === 'object'
-        ? (savedRemote as Partial<ReturnType<typeof snapshot>>)
-        : local;
+    const hasRemote = savedRemote !== undefined && savedRemote !== null && typeof savedRemote === 'object';
+    const source = readPrefs(hasRemote ? savedRemote : local);
+
+    hydratedUid = uid;
     set({
-      week: Array.isArray(source.week) && source.week.length ? source.week : DEFAULT_WEEK,
       reminderMinutes: typeof source.reminderMinutes === 'number' ? source.reminderMinutes : 0,
       breakEvery: typeof source.breakEvery === 'number' ? source.breakEvery : 0,
       quietEnabled: source.quietEnabled === true,
@@ -98,7 +148,13 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       quietTo: typeof source.quietTo === 'string' ? source.quietTo : '07:00',
       status: 'ready',
     });
-    if (!savedRemote) persist(get());
+    // Copy a device-only schedule up once, so it is not lost on other devices.
+    if (!hasRemote && Object.keys(local).length) persist(get());
+  },
+
+  reset: () => {
+    hydratedUid = null;
+    set({ ...DEFAULTS });
   },
 
   today: () => get().week[get().week.length - 1]?.minutes ?? 0,
@@ -115,7 +171,6 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
 
   setWeek: (week) => {
     set({ week });
-    persist(get());
   },
   setReminder: (minutes) => {
     set({ reminderMinutes: minutes });
@@ -134,3 +189,14 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     persist(get());
   },
 }));
+
+// Firebase restores the session asynchronously. Reset on every account change,
+// then load the new account's saved preferences from D1.
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    const uid = user?.uid ?? null;
+    if (uid === hydratedUid && useActivityStore.getState().status === 'ready') return;
+    useActivityStore.getState().reset();
+    if (uid) setTimeout(() => void useActivityStore.getState().hydrate(), 0);
+  });
+}
