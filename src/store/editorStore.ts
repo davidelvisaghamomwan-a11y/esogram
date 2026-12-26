@@ -343,7 +343,8 @@ function makeClip(asset: MediaAsset): EditorClip {
     sourceDuration: length,
     initialMuted: asset.initialMuted,
     initialSpeed: asset.initialSpeed,
-    ...(asset.type === 'video' && asset.initialBackgroundImageUri ? { backgroundImageUri: asset.initialBackgroundImageUri } : {}),
+    ...(asset.type === 'video' && asset.initialBackgroundImageUri && !asset.initialBackgroundVideoUri ? { backgroundImageUri: asset.initialBackgroundImageUri } : {}),
+    ...(asset.type === 'video' && asset.initialBackgroundVideoUri ? { backgroundVideoUri: asset.initialBackgroundVideoUri } : {}),
     start,
     end,
   };

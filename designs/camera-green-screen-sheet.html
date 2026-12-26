@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Esogram camera green-screen sheet — design mockup</title>
+<style>
+  @font-face { font-family: 'TikTokSans'; src: url('../assets/fonts/TikTokSans-SemiBold.ttf'); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #000; }
+  body { width: 860px; height: 1864px; overflow: hidden; }
+  .phone { position: absolute; left: 0; top: 0; width: 430px; height: 932px; transform: scale(2); transform-origin: top left; overflow: hidden;
+    background: #111; font-family: 'TikTokSans', system-ui, sans-serif; color: #fff; }
+  .scene { position: absolute; inset: 0; background:
+      radial-gradient(circle at 76% 22%, rgba(255,200,110,0.94), transparent 32%),
+      linear-gradient(180deg, #1d355c 0%, #486c9e 30%, #91b4c8 45%, #d6c197 45.3%, #c4a578 64%, #77573f 100%); }
+  .scene::before { content: ''; position: absolute; left: 0; right: 0; top: 38%; height: 11%; background: linear-gradient(rgba(255,255,255,0.22), transparent); }
+  .scene::after { content: ''; position: absolute; right: -10px; top: 27%; width: 122px; height: 98px; background: linear-gradient(#f3e0c2 0 42%, #d4b088 42% 100%);
+    clip-path: polygon(0 100%, 0 40%, 22% 40%, 22% 8%, 46% 8%, 46% 32%, 66% 32%, 66% 0, 88% 0, 88% 50%, 100% 50%, 100% 100%); opacity: 0.85; }
+  .person { position: absolute; left: 50%; top: 40%; width: 132px; height: 250px; transform: translateX(-50%); }
+  .head { position: absolute; left: 50%; top: 0; width: 58px; height: 62px; margin-left: -29px; border-radius: 46%; background: #d9a07c; }
+  .hair { position: absolute; left: 50%; top: -5px; width: 64px; height: 30px; margin-left: -32px; border-radius: 32px 32px 10px 10px; background: #2c1b16; }
+  .neck { position: absolute; left: 50%; top: 54px; width: 24px; height: 20px; margin-left: -12px; background: #c78d6a; }
+  .body { position: absolute; left: 50%; top: 68px; width: 126px; height: 182px; margin-left: -63px; border-radius: 46px 46px 16px 16px; background: linear-gradient(140deg, #efe9df, #f7f3ec 44%, #d1c9bf); box-shadow: 0 10px 24px rgba(0,0,0,0.28); }
+  .shade { position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,0.52), transparent 22%, transparent 62%, rgba(0,0,0,0.48)); }
+  .top { position: absolute; top: 22px; left: 16px; right: 16px; display: flex; align-items: center; justify-content: space-between; z-index: 2; }
+  .top-icons { display: flex; gap: 16px; font-size: 20px; opacity: 0.94; }
+  .glyph { display: inline-flex; width: 22px; height: 22px; align-items: center; justify-content: center; }
+  .top svg { width: 22px; height: 22px; }
+  .sparkles { position: absolute; left: 14px; bottom: 150px; width: 44px; height: 44px; border-radius: 12px; background: rgba(25,25,25,0.62); display: flex; align-items: center; justify-content: center; z-index: 2; }
+  .sparkles svg { width: 24px; height: 24px; }
+  .notice { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); border-radius: 999px; padding: 8px 12px; background: rgba(0,0,0,0.55); color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; z-index: 2; }
+  .bottom { position: absolute; left: 0; right: 0; bottom: 0; height: 132px; z-index: 2; background: rgba(0,0,0,0.2); }
+  .modes { display: flex; justify-content: center; gap: 18px; padding-top: 9px; font-size: 13px; font-weight: 700; color: rgba(255,255,255,0.8); text-shadow: 0 1px 3px rgba(0,0,0,0.6); }
+  .mode { min-height: 36px; padding: 0 9px; display: flex; align-items: center; border-radius: 999px; }
+  .mode.active { background: #fff; color: #111; text-shadow: none; }
+  .capture-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 28px 0; }
+  .capture { width: 72px; height: 72px; border-radius: 50%; border: 4px solid #fff; display: flex; align-items: center; justify-content: center; }
+  .capture i { width: 60px; height: 60px; border-radius: 50%; background: #FF3040; display: block; }
+  .side { width: 44px; height: 44px; border-radius: 10px; background: #2d2d2d; display: flex; align-items: center; justify-content: center; color: #fff; }
+  .side svg { width: 21px; height: 21px; }
+
+  .scrim { position: absolute; inset: 0; background: rgba(0,0,0,0.6); z-index: 5; }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; background: #1E1E1E; border: 1px solid #262626; border-bottom: 0;
+    border-top-left-radius: 28px; border-top-right-radius: 28px; padding: 10px 16px 30px; box-shadow: 0 -16px 44px rgba(0,0,0,0.45); }
+  .handle { width: 40px; height: 4px; border-radius: 2px; background: #4a4a4a; margin: 0 auto 10px; }
+  .title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .title { font-size: 18px; font-weight: 700; color: #fff; line-height: 24px; }
+  .desc { font-size: 13px; line-height: 18px; color: #A8A8A8; margin-top: 2px; }
+  .close { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; color: #A8A8A8; }
+  .close svg { width: 20px; height: 20px; }
+  .choices { display: flex; gap: 10px; margin-top: 16px; }
+  .choice { flex: 1; min-height: 124px; border-radius: 16px; border: 1px solid #2f2f2f; background: #121212; padding: 14px; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
+  .choice-icon { width: 42px; height: 42px; border-radius: 21px; background: #1E1E1E; display: flex; align-items: center; justify-content: center; margin-bottom: 5px; color: #fff; }
+  .choice-icon svg { width: 24px; height: 24px; }
+  .choice-title { font-size: 15px; font-weight: 700; color: #fff; }
+  .choice-hint { font-size: 12px; line-height: 16px; color: #A8A8A8; }
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="scene"></div>
+  <div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div>
+  <div class="shade"></div>
+  <div class="notice">Green screen added in the editor</div>
+  <div class="top">
+    <div class="glyph">‹</div>
+    <div class="top-icons"><span>⚡</span><span>◷</span><span>⌘</span><span>⚙</span></div>
+    <div class="glyph">›</div>
+  </div>
+  <div class="sparkles"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/><path d="M19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16z"/></svg></div>
+  <div class="bottom">
+    <div class="modes"><div class="mode">TEXT</div><div class="mode">PHOTO</div><div class="mode active">VIDEO</div><div class="mode">LIVE</div></div>
+    <div class="capture-row">
+      <div class="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M4 16l4.6-4.6 3.2 3.2 2.8-2.8L20 17"/><circle cx="9" cy="9.2" r="1.4" fill="currentColor"/></svg></div>
+      <div class="capture"><i></i></div>
+      <div class="side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h3.5L12 19V5L7.5 9H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a8.5 8.5 0 0 1 0 12"/></svg></div>
+    </div>
+  </div>
+  <div class="scrim"></div>
+  <div class="sheet">
+    <div class="handle"></div>
+    <div class="title-row">
+      <div><div class="title">Green screen</div><div class="desc">Choose a background behind you. It is added after you record, in the editor.</div></div>
+      <div class="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></div>
+    </div>
+    <div class="choices">
+      <div class="choice"><div class="choice-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M4 16l4.6-4.6 3.2 3.2 2.8-2.8L20 17"/><circle cx="9" cy="9.2" r="1.4" fill="currentColor"/></svg></div><div class="choice-title">Photo</div><div class="choice-hint">A still image behind you</div></div>
+      <div class="choice"><div class="choice-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="12" height="12" rx="2.2"/><path d="M15.5 10.2l5-2.7v9l-5-2.7z"/></svg></div><div class="choice-title">Video</div><div class="choice-hint">A looping video behind you</div></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

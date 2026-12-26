@@ -45,6 +45,8 @@ export type MediaAsset = {
   initialSpeed?: number;
   /** Local photo chosen as the green-screen background for a recorded video. */
   initialBackgroundImageUri?: string;
+  /** Local video chosen as the green-screen background for a recorded video. */
+  initialBackgroundVideoUri?: string;
   /** Camera Retouch toggle was on for this photo or video. */
   initialRetouch?: boolean;
   /** Captured with the LOG video mode in the camera. */

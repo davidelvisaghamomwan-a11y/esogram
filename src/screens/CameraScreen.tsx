@@ -14,7 +14,7 @@ import * as MediaLibrary from 'expo-media-library';
 import { deleteAsync } from 'expo-file-system/legacy';
 import { createPhotoBackgroundSession, type PhotoBackgroundSession } from '@/lib/media/greenScreenPhoto';
 import { GLAM_GLOW_RETOUCH, photoLookStyle, photoRetouchOverlays } from '@/lib/media/photoRetouch';
-import { supportsPersonPhotoTransform, supportsVideoBackground, type PersonTransform } from '@esogram/audio-mixer';
+import { supportsPersonPhotoTransform, supportsVideoBackground, supportsVideoBackgroundVideo, type PersonTransform } from '@esogram/audio-mixer';
 import { getGalleryAssets } from '@/src/lib/galleryLibrary';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -66,6 +66,7 @@ import type { FilterName, MediaAsset } from '../types/create';
 import { formatDuration } from '../utils/format';
 
 type CaptureMode = 'picture' | 'video';
+type CameraVideoBackground = { uri: string; kind: 'photo' | 'video' };
 const CAMERA_SPEEDS = [0.3, 0.5, 1, 2, 3] as const;
 type CameraSpeed = typeof CAMERA_SPEEDS[number];
 const MIN_RECORD_SECONDS = 1;
@@ -126,7 +127,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [preparingText, setPreparingText] = useState(false);
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [photoBackground, setPhotoBackground] = useState<string | null>(null);
-  const [videoBackground, setVideoBackground] = useState<string | null>(null);
+  const [videoBackground, setVideoBackground] = useState<CameraVideoBackground | null>(null);
+  const [greenScreenOpen, setGreenScreenOpen] = useState(false);
   const [photoReview, setPhotoReview] = useState<MediaAsset | null>(null);
   const [effectId, setEffectId] = useState('normal');
   const [effectStrength, setEffectStrength] = useState(100);
@@ -538,7 +540,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             initialEffectId: activeEffect?.id,
             initialEffectStrength: activeEffect ? effectStrength : undefined,
             initialSpeed: isSequence ? speed : undefined,
-            ...(typeof videoBackground === 'string' ? { initialBackgroundImageUri: videoBackground } : {}),
+            ...(videoBackground?.kind === 'video' ? { initialBackgroundVideoUri: videoBackground.uri }
+              : videoBackground ? { initialBackgroundImageUri: videoBackground.uri } : {}),
           };
           if (isSequence) {
             clipsRef.current = [...clipsRef.current, asset];
@@ -837,17 +840,30 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       if (mountedRef.current) setHint('Could not choose a photo. Try again.');
     }
   };
-  const chooseVideoBackground = async () => {
+  const chooseVideoBackground = async (kind: 'photo' | 'video') => {
     if (!canChangeSettings()) return;
+    if (kind === 'video' && !supportsVideoBackgroundVideo()) {
+      setHint('Video green-screen backgrounds need an updated debug Android build.');
+      return;
+    }
     try {
       const picked = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'], quality: 1, allowsMultipleSelection: false,
+        mediaTypes: [kind === 'video' ? 'videos' : 'images'], quality: kind === 'photo' ? 1 : undefined,
+        allowsMultipleSelection: false,
       });
-      if (!picked.canceled && picked.assets?.[0]?.uri && mountedRef.current) {
-        setVideoBackground(picked.assets[0].uri);
+      const asset = picked.assets?.[0];
+      if (picked.canceled || !asset?.uri || !mountedRef.current) return;
+      if (!/^(file|content):\/\//.test(asset.uri)) {
+        setHint(kind === 'video' ? 'Choose a video from this device. Try again.' : 'Choose a photo from this device. Try again.');
+        return;
       }
+      if (kind === 'video' && (!Number.isFinite(asset.duration ?? 0) || (asset.duration ?? 0) <= 0)) {
+        setHint('Choose a video with a readable duration. Try again.');
+        return;
+      }
+      setVideoBackground({ uri: asset.uri, kind });
     } catch {
-      if (mountedRef.current) setHint('Could not choose a photo. Try again.');
+      if (mountedRef.current) setHint(kind === 'video' ? 'Could not choose a video. Try again.' : 'Could not choose a photo. Try again.');
     }
   };
   const selectEffect = (id: string) => {
@@ -998,8 +1014,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
                 onPress={() => setPhotoBackground(null)} />
             ) : null}
             {videoGreenScreen && isVideo ? (
-              <CameraTool icon="image-outline" label={videoBackground ? 'Change video background' : 'Choose video background'}
-                selected={Boolean(videoBackground)} onPress={() => void chooseVideoBackground()} />
+              <CameraTool icon={videoBackground?.kind === 'video' ? 'videocam-outline' : 'image-outline'}
+                label={videoBackground ? `Change ${videoBackground.kind === 'video' ? 'video' : 'photo'} background` : 'Choose video or photo background'}
+                selected={Boolean(videoBackground)} onPress={() => { if (canChangeSettings()) setGreenScreenOpen(true); }} />
             ) : null}
             {videoGreenScreen && isVideo && videoBackground ? (
               <CameraTool icon="close-circle-outline" label="Remove video background"
@@ -1044,7 +1061,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         ) : null}
         {videoBackground && isVideo && !capturing ? (
           <View pointerEvents="none" style={styles.backgroundNotice}>
-            <Text style={styles.hintText}>Green screen added in the editor</Text>
+            <Text style={styles.hintText}>{videoBackground.kind === 'video' ? 'Video green screen added in the editor' : 'Green screen added in the editor'}</Text>
           </View>
         ) : null}
         {preparingPhoto ? (
@@ -1168,9 +1185,37 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             photoBackgroundSelected={Boolean(photoBackground)}
             onVideoBackground={videoGreenScreen && isVideo ? () => {
               setEffectsOpen(false);
-              void chooseVideoBackground();
+              setGreenScreenOpen(true);
             } : undefined}
             videoBackgroundSelected={Boolean(videoBackground)} />
+        </Sheet>
+      ) : null}
+      {greenScreenOpen ? (
+        <Sheet visible onClose={() => setGreenScreenOpen(false)} title="Green screen"
+          description="Choose a background behind you. It is added after you record, in the editor.">
+          <View style={styles.greenScreenChoices}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Choose green-screen photo background"
+              style={[styles.greenScreenChoice, { backgroundColor: theme.surface, borderColor: theme.border }]}
+              onPress={() => { setGreenScreenOpen(false); void chooseVideoBackground('photo'); }}>
+              <View style={[styles.greenScreenChoiceIcon, { backgroundColor: theme.elevated }]}>
+                <Ionicons name="image-outline" size={24} color={theme.text} />
+              </View>
+              <Text style={[styles.greenScreenChoiceTitle, { color: theme.text }]}>Photo</Text>
+              <Text style={[styles.greenScreenChoiceHint, { color: theme.textMuted }]}>A still image behind you</Text>
+            </TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Choose green-screen video background"
+              accessibilityState={{ disabled: !supportsVideoBackgroundVideo() }}
+              style={[styles.greenScreenChoice, { backgroundColor: theme.surface, borderColor: theme.border }, !supportsVideoBackgroundVideo() && styles.greenScreenChoiceDisabled]}
+              onPress={() => { if (supportsVideoBackgroundVideo()) { setGreenScreenOpen(false); void chooseVideoBackground('video'); } }}>
+              <View style={[styles.greenScreenChoiceIcon, { backgroundColor: theme.elevated }]}>
+                <Ionicons name="videocam-outline" size={24} color={theme.text} />
+              </View>
+              <Text style={[styles.greenScreenChoiceTitle, { color: theme.text }]}>Video</Text>
+              <Text style={[styles.greenScreenChoiceHint, { color: theme.textMuted }]}>
+                {supportsVideoBackgroundVideo() ? 'A looping video behind you' : 'Needs a debug app build'}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </Sheet>
       ) : null}
       {soundOpen ? <CameraSoundSheet selected={audioPreset?.id}
@@ -1339,4 +1384,10 @@ const styles = StyleSheet.create({
   zoneBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: `${SAFE_ZONE.bottom * 100}%`, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.4)' },
   zoneLeft: { position: 'absolute', top: `${SAFE_ZONE.top * 100}%`, bottom: `${SAFE_ZONE.bottom * 100}%`, left: 0, width: `${SAFE_ZONE.side * 100}%` },
   zoneRight: { position: 'absolute', top: `${SAFE_ZONE.top * 100}%`, bottom: `${SAFE_ZONE.bottom * 100}%`, right: 0, width: `${SAFE_ZONE.side * 100}%` },
+  greenScreenChoices: { flexDirection: 'row', gap: 10 },
+  greenScreenChoice: { flex: 1, minHeight: 124, borderWidth: 1, borderRadius: radius.md, padding: 14, justifyContent: 'center', gap: 3 },
+  greenScreenChoiceDisabled: { opacity: 0.5 },
+  greenScreenChoiceIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', marginBottom: 5 },
+  greenScreenChoiceTitle: { fontSize: 15, fontWeight: '700' },
+  greenScreenChoiceHint: { fontSize: 12, lineHeight: 16 },
 });
