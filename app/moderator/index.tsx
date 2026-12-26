@@ -152,6 +152,18 @@ export default function ModeratorHome() {
             ))}
             {data?.is_admin && (
               <Pressable
+                onPress={() => router.push('/moderator/database' as never)}
+                style={[s.link, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                <Text style={s.icon}>▤</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.linkTitle, { color: theme.text }]}>Live Esogram D1</Text>
+                  <Text style={[s.linkSub, { color: theme.textMuted }]}>Inspect live production database tables and records</Text>
+                </View>
+                <Text style={{ color: theme.textMuted, fontSize: 22 }}>›</Text>
+              </Pressable>
+            )}
+            {data?.is_admin && (
+              <Pressable
                 onPress={() => router.push('/moderator/ads' as never)}
                 style={[s.link, { backgroundColor: theme.surface, borderColor: theme.border }]}>
                 <Text style={s.icon}>▣</Text>
