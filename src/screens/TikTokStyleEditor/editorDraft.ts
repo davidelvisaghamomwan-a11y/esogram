@@ -8,6 +8,7 @@ import type { VideoSize, VideoTransform } from '@/lib/media/editorTimeline';
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
+import type { PhotoBeatDraft } from '@/lib/media/photoMusic';
 import type { EditorClip, FilterName, StickerOverlay, TextOverlay, VideoOverlay } from '@/src/types/create';
 import type { CaptionItem, CaptionStyleSettings, DrawStroke, MusicChoice } from './editorData';
 import type { PostPrivacySettings } from '@/lib/postPrivacy';
@@ -68,6 +69,7 @@ export type SharedEditorDraft = {
   voiceover?: { uri: string; seconds: number; start?: number; sourceStart?: number; volume: number; keepsOriginal: boolean };
   cover?: { kind: 'frame' | 'picture'; uri: string; text: string; color: string };
   autoCutPlan?: AutoCutPlan | null;
+  photoBeat?: PhotoBeatDraft | null;
   rotationDeg?: 0 | 90 | 180 | 270;
   duckingEnabled?: boolean;
   coverTimeMs?: number;
