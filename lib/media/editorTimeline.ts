@@ -1,7 +1,7 @@
 import AudioMixer, { isTimelineExportAvailable, type TimelineExportOptions, type VideoVoiceFilter } from '@esogram/audio-mixer';
 import { deleteAsync } from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
-import type { AudioTrack, EditorClip, ExportSettings } from '@/src/types/create';
+import type { AudioTrack, EditorClip, ExportSettings, VideoOverlay } from '@/src/types/create';
 import { combineVideoColorMatrices, videoAdjustmentMatrix, videoDetailAdjustments, videoFilterMatrix, type VideoAdjustments, type VideoFilterLook } from './videoAdjustments';
 import { mixVideoAudio } from './mixVideoAudio';
 import { resolvePlaybackSpeed } from './playbackSpeed';
@@ -30,6 +30,7 @@ export type VideoTransform = { scale: number; x: number; y: number };
 
 type Timeline = {
   clips: EditorClip[];
+  videoOverlays?: VideoOverlay[];
   /** Optional source-time curves keyed by clip ID; native support is capability gated. */
   speedCurves?: Record<string, readonly SpeedCurvePoint[]>;
   /** Original-audio pitch factors keyed by clip ID; native support is capability gated. */
@@ -153,6 +154,19 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     };
   });
   const durationMs = Math.round(totalDurationMs);
+  if ((timeline.videoOverlays?.length ?? 0) > 3) throw new Error('Use up to three video overlays.');
+  const videoLayers = (timeline.videoOverlays ?? []).map((layer) => {
+    const values = [layer.sourceStart, layer.sourceDuration, layer.start, layer.end, layer.width, layer.height, layer.x, layer.y, layer.scale, layer.rotation];
+    if (!/^(file|content):\/\//.test(layer.uri) || values.some((value) => !Number.isFinite(value)) ||
+        layer.sourceStart < 0 || layer.start < 0 || layer.end - layer.start < 0.02 || layer.end * 1000 > durationMs + 1 ||
+        layer.sourceStart + layer.end - layer.start > layer.sourceDuration + 0.001 || layer.width <= 0 || layer.height <= 0 ||
+        layer.x < 0 || layer.x > 1 || layer.y < 0 || layer.y > 1 || layer.scale < 0.25 || layer.scale > 4) {
+      throw new Error('The video overlay is invalid. Remove it and try again.');
+    }
+    return { uri: layer.uri, sourceStartMs: Math.round(layer.sourceStart * 1000), startMs: Math.round(layer.start * 1000),
+      endMs: Math.round(layer.end * 1000), width: layer.width, height: layer.height, x: layer.x, y: layer.y,
+      scale: layer.scale, rotation: layer.rotation };
+  });
   const ratio = VIDEO_SIZE_VALUES[timeline.videoSize ?? DEFAULT_VIDEO_SIZE] ?? VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE];
   const requestedWidth = exportSettings.resolution === '4K' ? 2160 : 1080;
   // Keep 16:9 exact while giving the encoder even dimensions on both axes.
@@ -165,6 +179,7 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     Number.isFinite(value) ? Math.max(-limit, Math.min(limit, value as number)) : 0;
   const options: TimelineExportOptions = {
     segments, width, height, speed,
+    ...(videoLayers.length ? { videoLayers } : {}),
     maxFrameRate: exportSettings.frameRate,
     cameraVolume: Math.max(0, Math.min(1, timeline.cameraVolume / 100)),
     videoScale: scale,

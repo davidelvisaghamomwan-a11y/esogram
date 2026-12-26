@@ -8,7 +8,7 @@ import type { VideoSize, VideoTransform } from '@/lib/media/editorTimeline';
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
-import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/types/create';
+import type { EditorClip, FilterName, StickerOverlay, TextOverlay, VideoOverlay } from '@/src/types/create';
 import type { CaptionItem, CaptionStyleSettings, DrawStroke, MusicChoice } from './editorData';
 import type { PostPrivacySettings } from '@/lib/postPrivacy';
 
@@ -28,6 +28,8 @@ export type SharedEditorDraft = {
   trayExpanded?: boolean;
   magicLook?: import('./magicStyles').MagicLook;
   clips: EditorClip[];
+  /** Missing from drafts created before video overlays were introduced. */
+  videoOverlays?: VideoOverlay[];
   texts: TextOverlay[];
   stickers: StickerOverlay[];
   currentClip: number;
@@ -100,7 +102,7 @@ export function writeEditorCheckpoint(uid: string, draft: SharedEditorDraft | nu
   checkpointWrites = checkpointWrites.then(async () => {
     if (!draft) return AsyncStorage.removeItem(storageKey);
     const value = JSON.stringify(draft);
-    assertSmallDraftPayload(value, [...draft.clips.map((clip) => clip.uri), draft.cover?.uri]);
+    assertSmallDraftPayload(value, [...draft.clips.map((clip) => clip.uri), ...(draft.videoOverlays ?? []).map((layer) => layer.uri), draft.cover?.uri]);
     await AsyncStorage.setItem(storageKey, value);
   }).catch(() => {});
   return checkpointWrites;
@@ -166,9 +168,12 @@ async function mapFiles(draft: SharedEditorDraft, convert: (uri: string, ext: st
   const clips = await Promise.all(draft.clips.map(async (clip) => ({
     ...clip, uri: await convert(clip.uri, clip.type === 'video' ? 'mp4' : 'jpg'),
   })));
+  const videoOverlays = await Promise.all((draft.videoOverlays ?? []).map(async (layer) => ({
+    ...layer, uri: await convert(layer.uri, 'mp4'),
+  })));
   const voiceover = draft.voiceover && { ...draft.voiceover, uri: await convert(draft.voiceover.uri, 'm4a') };
   const cover = draft.cover && { ...draft.cover, uri: await convert(draft.cover.uri, 'jpg') };
-  return { ...draft, clips, voiceover, cover };
+  return { ...draft, clips, ...(draft.videoOverlays ? { videoOverlays } : {}), voiceover, cover };
 }
 
 export async function draftMediaUri(uri: string) {
@@ -238,7 +243,7 @@ export async function saveSharedEditorDraft(owner: string, draft: SharedEditorDr
       return copies.get(uri)!;
     });
     const payload = JSON.stringify({ ...stored, draftId: id, folder, updatedAt: Date.now() });
-    assertSmallDraftPayload(payload, [...stored.clips.map(c => c.uri), stored.cover?.uri, stored.voiceover?.uri]);
+    assertSmallDraftPayload(payload, [...stored.clips.map(c => c.uri), ...(stored.videoOverlays ?? []).map(layer => layer.uri), stored.cover?.uri, stored.voiceover?.uri]);
     await AsyncStorage.setItem(key, payload);
   } catch (error) {
     await Promise.allSettled(copies.values());

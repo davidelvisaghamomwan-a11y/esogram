@@ -59,7 +59,7 @@ import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import AudioMixer, { probeVideoAudio, supportsMotionBlur, supportsVideoAdjustments } from '@esogram/audio-mixer';
+import AudioMixer, { probeVideoAudio, supportsMotionBlur, supportsVideoAdjustments, supportsVideoLayers } from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
@@ -103,7 +103,7 @@ import {
   timelineAtSource,
   timelineStartOf,
 } from '@/src/store/editorStore';
-import type { EditorClip, FilterName, MediaAsset, StickerKind, StickerOverlay, TextOverlay } from '@/src/types/create';
+import type { EditorClip, FilterName, MediaAsset, StickerKind, StickerOverlay, TextOverlay, VideoOverlay } from '@/src/types/create';
 import { autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
 import { buildEditorDraft, draftPublishMetadata } from './unifiedDraft';
 import { CaptionTranscribeError, transcribeCaptions } from './captionTranscribe';
@@ -126,6 +126,7 @@ import { VideoGrain, VideoSharpenFilter, VideoVignette } from './VideoDetailPrev
 import { TimelineAdjustSheet } from './TimelineAdjustSheet';
 import { hasVideoAdjustments, normalizeVideoAdjustments, videoAdjustmentFilterArray, videoAdjustmentFilterString, videoDetailAdjustments, videoFilterMatrix, type VideoAdjustments } from '@/lib/media/videoAdjustments';
 import { MultiTrackEditor } from './MultiTrackEditor';
+import { VideoOverlayPreview } from './VideoOverlayPreview';
 import { AutoCutSheet } from './AutoCutSheet';
 import { useTimelineAudioPreview } from './useTimelineAudioPreview';
 import { useEditHistory } from './useEditHistory';
@@ -817,6 +818,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const lockedWindow = useRef({ width: screenWidth, height: screenHeight });
   const [storySelected, setStorySelected] = useState(storyMode);
   const originalClips = useEditorStore((state) => state.clips);
+  const [videoOverlays, setVideoOverlays] = useState<VideoOverlay[]>(draft?.videoOverlays ?? []);
+  const [selectedVideoOverlay, setSelectedVideoOverlay] = useState<string | null>(null);
+  const videoOverlayPicking = useRef(false);
   const clips = useMemo(() => storySelected ? originalClips.map(storyClip) : originalClips, [originalClips, storySelected]);
   const createType = useEditorStore((state) => state.createType);
   const currentClip = useEditorStore((state) => state.currentClip);
@@ -1036,6 +1040,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const [effectStrength, setEffectStrength] = useState(100);
   const [fourPreviewError, setFourPreviewError] = useState(false);
   const onFourPreviewError = useCallback(() => setFourPreviewError(true), []);
+  const onVideoOverlayError = useCallback(() => setError('Could not preview the video overlay.'), []);
   const [motionEdit, setMotionEdit] = useState<{ clipId: string; uri: string; sourceDuration: number; value: number } | null>(null);
   const [motionPreviewError, setMotionPreviewError] = useState(false);
   const [motionPreviewReady, setMotionPreviewReady] = useState(false);
@@ -1266,6 +1271,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           picked[index].initialFilter ? [[item.id, { name: picked[index].initialFilter, intensity: 100 }]] : [])));
       }
     }
+    setVideoOverlays(draft?.videoOverlays ?? []);
+    setSelectedVideoOverlay(null);
     setSoundCues(normalizeSoundCues(draft?.soundCues));
     setAdjustments(normalizeVideoAdjustments(draft?.adjustments));
     if (draft) {
@@ -2802,6 +2809,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       const exportClips = autoCutExportClips(state.clips, plan, state.currentClip, state.speed);
       const exportSpeed = state.speed;
       const total = timelineDuration(exportClips, exportSpeed);
+      const exportVideoOverlays = slideSpan ? videoOverlays.flatMap((layer) => {
+        const from = Math.max(layer.start, slideSpan.start);
+        const to = Math.min(layer.end, slideSpan.end);
+        return to - from >= 0.02 ? [{ ...layer, sourceStart: layer.sourceStart + from - layer.start,
+          start: from - slideSpan.start, end: to - slideSpan.start }] : [];
+      }) : videoOverlays;
       const effectWindows = effectTimelineWindows(exportClips, exportSpeed, fallbackEffect)
         .filter((window) => findReelEffect(window.id));
       const overlayEffectWindows = effectWindows.filter((window) => window.id !== 'four');
@@ -2837,6 +2850,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         textLayers.length > 0 ||
         stickerLayers.length > 0 ||
         captionLayers.length > 0 ||
+        exportVideoOverlays.length > 0 ||
         effectWindows.length > 0 || (!slideSpan && magicPlan.active) ||
         filterSpans.length > 0 ||
         Object.values(filterLooks).some((look) => Boolean(videoFilterMatrix(look))) ||
@@ -2883,6 +2897,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       const timeline = {
         ...state,
         clips: exportClips,
+        videoOverlays: exportVideoOverlays,
         speed: exportSpeed,
         cameraVolume: original.initialMuted ? 0 : state.cameraVolume,
         adjustments,
@@ -3061,7 +3076,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       };
       return media;
     },
-    [fallbackEffect, adjustments, captions, captionStyle, captureOverlay, hasVideoSizePreference, magicLook, magicPlan, slideFilters, strokes, transitionId, videoCaptureHeight, videoCaptureWidth, videoSize, videoTransform]
+    [fallbackEffect, adjustments, captions, captionStyle, captureOverlay, hasVideoSizePreference, magicLook, magicPlan, slideFilters, strokes, transitionId, videoCaptureHeight, videoCaptureWidth, videoSize, videoTransform, videoOverlays]
   );
 
   /** Render a mixed carousel slide in local timeline coordinates. */
@@ -3143,6 +3158,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const post = useCallback(async (unlockClean?: (files: string[]) => void) => {
     const publishedCaption = caption.trim();
     if (!picked.length || busy || abortRef.current || captionIssue(publishedCaption)) return;
+    if (videoOverlays.length && useEditorStore.getState().clips.some((item) => item.type !== 'video')) {
+      setError('Video overlays cannot be posted with photo slides.'); return;
+    }
     if (useEditorStore.getState().clips.length > 10 && useEditorStore.getState().clips.some(({ type }) => type === 'photo')) {
       setError('Choose up to 10 photos and videos for a post.');
       return;
@@ -3332,7 +3350,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         if (mountedRef.current) { setCapture(null); setPhotoNode(null); }
       }
     }
-  }, [duckingEnabled, clearCheckpoint, postDetails, saveFilesToDevice, renderMixedSlide, audience, privacy, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, fallbackEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms, autoCutPlan, editorDraft, soundCues, previewSoundCues]);
+  }, [duckingEnabled, clearCheckpoint, postDetails, saveFilesToDevice, renderMixedSlide, audience, privacy, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, fallbackEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms, autoCutPlan, editorDraft, soundCues, previewSoundCues, videoOverlays]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -4443,6 +4461,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   // Download the edited photo(s) or video with all edits and the chosen music.
   const downloadEdited = useCallback(async (options: { watermark?: boolean; threadId?: string } = {}) => {
     if (!picked.length || busy || abortRef.current || !appActiveRef.current) return false;
+    if (videoOverlays.length && (storySelected || useEditorStore.getState().clips.some((item) => item.type !== 'video'))) {
+      setError('Video overlays can only be saved with a video timeline.'); return false;
+    }
     track('save_tapped', { action: 'download', watermark: Boolean(options.watermark), send: Boolean(options.threadId) });
     setError(null);
     setNotice(null);
@@ -4670,12 +4691,13 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         if (mountedRef.current) { setCapture(null); setPhotoNode(null); }
       }
     }
-  }, [duckingEnabled, busy, captureOverlay, publishKey, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, renderMixedSlide, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover, soundCues, previewSoundCues]);
+  }, [duckingEnabled, busy, captureOverlay, publishKey, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, renderMixedSlide, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover, soundCues, previewSoundCues, videoOverlays, storySelected]);
 
   // Story posts the edited current photo, or the edited video, with its music and mix levels.
   const postedStoryClips = useRef(new Set<string>());
   const postStory = useCallback(async (targetAudience: 'EVERYONE' | 'CLOSE_FRIENDS', unlockClean?: (files: string[]) => void) => {
     if (abortRef.current || !appActiveRef.current) return;
+    if (videoOverlays.length) { setError('Remove video overlays before sharing this as a story.'); return; }
     setError(null);
     setNotice(null);
     const first = picked[0];
@@ -4807,7 +4829,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         if (mountedRef.current) { setCapture(null); setPhotoNode(null); }
       }
     }
-  }, [clearCheckpoint, editorDraft, music, musicMuted, musicVolume, onPosted, picked, previewSoundCues.length, renderMixedSlide, videoVolume, voiceover]);
+  }, [clearCheckpoint, editorDraft, music, musicMuted, musicVolume, onPosted, picked, previewSoundCues.length, renderMixedSlide, videoVolume, voiceover, videoOverlays]);
 
   const exportWithWatermark = (options: { animated: true; source: 'share_sheet' }) => {
     track('editor_watermark_export', options);
@@ -5092,9 +5114,35 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setStep('post');
   };
 
+  const addVideoOverlay = async () => {
+    if (videoOverlayPicking.current || !supportsVideoLayers() || videoOverlays.length >= 3 || !clips.every((item) => item.type === 'video')) return;
+    videoOverlayPicking.current = true;
+    pauseVideo();
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], allowsMultipleSelection: false });
+      if (!mountedRef.current || result.canceled || !result.assets[0]) return;
+      const asset = result.assets[0];
+      const duration = (asset.duration ?? 0) / 1000;
+      const start = Math.max(0, Math.min(useEditorStore.getState().playhead, totalSeconds));
+      const end = Math.min(totalSeconds, start + duration);
+      if (!/^(file|content):\/\//.test(asset.uri) || !asset.width || !asset.height || !Number.isFinite(duration) || end - start < 0.02) {
+        Alert.alert('Could not add video', 'Choose a video with a readable duration before the end of the timeline.');
+        return;
+      }
+      const layer: VideoOverlay = { id: randomUUID(), uri: asset.uri, sourceDuration: duration, sourceStart: 0,
+        start, end, width: asset.width, height: asset.height, x: 0.5, y: 0.5, scale: 1, rotation: 0 };
+      setVideoOverlays((current) => current.length < 3 ? [...current, layer] : current);
+      setSelectedVideoOverlay(layer.id);
+    } catch {
+      if (mountedRef.current) Alert.alert('Could not add video', 'Choose the video again.');
+    } finally {
+      videoOverlayPicking.current = false;
+    }
+  };
+
   latestDraftRef.current = {
     draftId: draft?.draftId, trayExpanded,
-    clips: originalClips, currentClip, speed: originalSpeed, storyMode: storySelected, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel, autoMusic: { ...autoMusicState.current },
+    clips: originalClips, videoOverlays, currentClip, speed: originalSpeed, storyMode: storySelected, postMode: createType === 'post', audience, privacy, caption, postDetails, postLocation, publishKey, texts, stickers, music, musicMuted, musicLevel, autoMusic: { ...autoMusicState.current },
     videoVolume: originalLevel, videoSize, videoTransform, photoRatios, photoTransforms, slideFilters, effectId, effectStrength,
     transition: transitionId, strokes, captions, captionLanguage, captionStyle, musicDetent, musicScrollOffset: musicScrollOffset.current,
     soundCues, adjustments, magicLook,
@@ -5114,7 +5162,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       });
     }, 400);
     return () => clearTimeout(timer);
-  }, [appActive, clips, texts, stickers, slideFilters, effectId, effectStrength, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms, autoCutPlan, rotationDeg, duckingEnabled, coverTimeMs, soundCues, adjustments, magicLook, voiceUri, voiceDurationSec, voiceSourceStart, voiceStart, voiceVolume, keepOriginalSound]);
+  }, [appActive, clips, videoOverlays, texts, stickers, slideFilters, effectId, effectStrength, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms, autoCutPlan, rotationDeg, duckingEnabled, coverTimeMs, soundCues, adjustments, magicLook, voiceUri, voiceDurationSec, voiceSourceStart, voiceStart, voiceVolume, keepOriginalSound]);
 
   useTimelineAudioPreview({
     enabled: (multiTrackOpen || postPreview) && appActive && playing && mediaReady && !videoWaiting,
@@ -5131,7 +5179,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       ? { startTime: 0, duration: musicSegmentSeconds }
       : musicSegmentSelection(historyMusic.trackDuration, historyMusic.startTime, musicSegmentSeconds)),
   };
-  const editHistory = useEditHistory({ clips: originalClips, rotationDeg, videoSize, videoTransform, hasVideoSizePreference, duckingEnabled, texts, stickers, speed: originalSpeed, music: fittedHistoryMusic, musicMuted, musicLevel: chosenMusicLevel, videoVolume: originalLevel, filters: slideFilters, effectId, effectStrength, template, adjustments, magicLook, autoCutPlan, captions, captionStyle, captionLanguage, soundCues, voiceUri, voiceDurationSec, voiceStart, voiceSourceStart, voiceVolume, keepOriginalSound, strokes, transition: transitionId }, (snapshot) => {
+  const editHistory = useEditHistory({ clips: originalClips, videoOverlays, rotationDeg, videoSize, videoTransform, hasVideoSizePreference, duckingEnabled, texts, stickers, speed: originalSpeed, music: fittedHistoryMusic, musicMuted, musicLevel: chosenMusicLevel, videoVolume: originalLevel, filters: slideFilters, effectId, effectStrength, template, adjustments, magicLook, autoCutPlan, captions, captionStyle, captionLanguage, soundCues, voiceUri, voiceDurationSec, voiceStart, voiceSourceStart, voiceVolume, keepOriginalSound, strokes, transition: transitionId }, (snapshot) => {
     const state = useEditorStore.getState();
     const timingChanged = state.clips !== snapshot.clips || state.speed !== snapshot.speed;
     if (timingChanged) {
@@ -5155,6 +5203,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       }
     }
     useEditorStore.setState({ texts: snapshot.texts, stickers: snapshot.stickers, autoCutPlan: snapshot.autoCutPlan });
+    setVideoOverlays(snapshot.videoOverlays);
     setRotationDeg(snapshot.rotationDeg);
     setVideoSize(snapshot.videoSize);
     setVideoTransform(snapshot.videoTransform);
@@ -5304,6 +5353,23 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     </>
   );
 
+  const renderVideoOverlays = (frameWidth: number, frameHeight: number) => videoOverlays
+    .filter((item) => playhead >= item.start && playhead < item.end)
+    .map((item) => <DraggableOverlay key={item.id} x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}
+      selected={selectedVideoOverlay === item.id} disabled={busy || postPreview} unit={{ width: frameWidth, height: frameHeight }}
+      onSelect={() => setSelectedVideoOverlay(item.id)} onActivate={() => setSelectedVideoOverlay(item.id)}
+      onLongPress={() => Alert.alert('Video overlay', undefined, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: () => setVideoOverlays((current) => current.filter((layer) => layer.id !== item.id)) },
+      ])}
+      onDelete={() => setVideoOverlays((current) => current.filter((layer) => layer.id !== item.id))}
+      onCommit={(next) => setVideoOverlays((current) => current.map((layer) => layer.id === item.id
+        ? { ...layer, ...next, x: Math.max(0, Math.min(1, next.x)), y: Math.max(0, Math.min(1, next.y)) } : layer))}
+      gestureActive={overlayGestureActive} onGestureChange={setOverlayGesture} onTrashHoverChange={setTrashHover} onDragChange={setDragging}>
+      <VideoOverlayPreview layer={item} frameWidth={frameWidth} position={playhead} playing={appActive && playing && !videoWaiting}
+        onError={onVideoOverlayError} />
+    </DraggableOverlay>);
+
   const postDraft: PostDraftState = {
     ...postDetails,
     mediaItems: clips.map((item, index) => ({ uri: item.uri, type: item.type === 'photo' ? 'image' : 'video',
@@ -5433,6 +5499,31 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     };
     const motionValue = motionEdit?.clipId === clip.id ? motionEdit.value : clip.motionBlur ?? 0;
     return <View style={{ flex: 1 }}><MultiTrackEditor clips={clips} currentClip={currentClip} adjustSheetOpen={timelineAdjustOpen} curveSession={curveSession}
+      canAddVideoOverlay={supportsVideoLayers() && !storySelected && clips.every((item) => item.type === 'video') && videoOverlays.length < 3}
+      videoOverlays={videoOverlays} selectedVideoOverlay={selectedVideoOverlay}
+      onSelectVideoOverlay={(id) => {
+        const item = videoOverlays.find((layer) => layer.id === id);
+        if (!item) return;
+        setSelectedVideoOverlay(id);
+        seekTimeline(item.start);
+      }}
+      onVideoOverlayEdit={(id, mode, delta) => {
+        if (!Number.isFinite(delta)) return;
+        setVideoOverlays((current) => current.map((item) => {
+          if (item.id !== id || item.end > totalSeconds || item.end <= item.start) return item;
+          const length = item.end - item.start;
+          if (mode === 'move') {
+            const shift = clampNumber(delta, -item.start, totalSeconds - item.end);
+            return { ...item, start: item.start + shift, end: item.end + shift };
+          }
+          if (mode === 'start') {
+            const shift = clampNumber(delta, -Math.min(item.start, item.sourceStart), Math.max(0, length - 0.1));
+            return { ...item, start: item.start + shift, sourceStart: item.sourceStart + shift };
+          }
+          const shift = clampNumber(delta, -Math.max(0, length - 0.1), Math.min(totalSeconds - item.end, item.sourceDuration - item.sourceStart - length));
+          return { ...item, end: item.end + shift };
+        }));
+      }}
       motionBlurSession={motionEdit ? {
         clipId: motionEdit.clipId, value: motionEdit.value,
         error: motionEdit.value > 0 && motionPreviewError ? 'Could not preview motion blur.'
@@ -5497,6 +5588,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       }}
       captionSheet={captionsOpen ? captionSheetElement : undefined}
       onTool={(tool) => {
+        if (tool === 'overlay') { void addVideoOverlay(); return; }
         if (tool === 'sfx') { openSfx(null); return; }
         if (tool === 'magic') { setPanel(null); setMagicOpen((value) => !value); return; }
         setMagicOpen(false);
@@ -5555,6 +5647,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         <VideoSharpenFilter id={sharpenFilterId} strength={sharpen} />
         <VideoVignette strength={vignette} />
         <VideoGrain amount={grain} />
+        {renderVideoOverlays(frameWidth, frameHeight)}
         {overlayLayers(frameWidth, frameHeight)}
         {magicOpen ? <>
           <Pressable accessibilityRole="button" accessibilityLabel="Close Magic" onPress={() => setMagicOpen(false)} style={StyleSheet.absoluteFill} />
@@ -5692,6 +5785,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
             <VideoSharpenFilter id={sharpenFilterId} strength={sharpen} />
             <VideoVignette strength={vignette} />
             <VideoGrain amount={grain} />
+            {!storySelected ? renderVideoOverlays(previewFrameWidth, previewFrameHeight) : null}
             {overlayLayers(previewFrameWidth, previewFrameHeight)}
             {transitionAlpha > 0 && (transitionId === 'fade' || transitionId === 'flash') ? (
               <View

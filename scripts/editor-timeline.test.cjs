@@ -52,13 +52,16 @@ test('Curve, voice and motion blur edits cannot bypass the edited video export p
   const clip = { type: 'video', start: 0, end: 10, sourceDuration: 10 };
   const context = {
     watermark: false, original: clip, cropToSelectedSize: false,
-    textLayers: [], stickerLayers: [], captionLayers: [], effectWindows: [],
+    textLayers: [], stickerLayers: [], captionLayers: [], effectWindows: [], exportVideoOverlays: [],
     slideSpan: undefined, magicPlan: { active: false }, filterSpans: [], filterLooks: {},
     videoFilterMatrix: () => null, hasVideoAdjustments: () => false, adjustments: {}, strokes: [],
     autoCut: false, exportClips: [clip], exportSpeed: 1, effectiveClipSpeed: () => 1,
     videoSize: '9:16', DEFAULT_VIDEO_SIZE: '9:16', transformMoved: false, transitionActive: false,
   };
   assert.deepEqual(run(context), { hasVisualEdits: false, edited: false });
+  context.exportVideoOverlays = [{ id: 'layer' }];
+  assert.deepEqual(run(context), { hasVisualEdits: true, edited: true });
+  context.exportVideoOverlays = [];
   context.exportClips = [{ ...clip, speedCurve: [{ source: 0, rate: 1 }, { source: 1, rate: 2 }] }];
   assert.deepEqual(run(context), { hasVisualEdits: true, edited: true });
   context.exportClips = [{ ...clip, voicePitch: 1.5 }];
@@ -118,6 +121,26 @@ const project = {
   audio: { id: 'music', duration: 15 },
   exportSettings: { resolution: '1080p', frameRate: 30 },
 };
+
+test('video layers preserve timeline placement and fail closed on old native builds', async () => {
+  const editor = load();
+  const layer = { id: 'layer', uri: 'file:///overlay.mp4', sourceDuration: 8, sourceStart: 1,
+    start: 0.5, end: 2, width: 720, height: 1280, x: 0.3, y: 0.6, scale: 1.5, rotation: 0.2 };
+  const result = editor.makeTimelineExportPlan({ ...project, videoOverlays: [layer] }, []);
+  assert.deepEqual(result.options.videoLayers, [{ uri: layer.uri, sourceStartMs: 1000, startMs: 500, endMs: 2000,
+    width: 720, height: 1280, x: 0.3, y: 0.6, scale: 1.5, rotation: 0.2 }]);
+  assert.equal(editor.makeTimelineExportPlan(project, []).options.videoLayers, undefined);
+  for (const bad of [{ ...layer, uri: 'https://example.com/v.mp4' }, { ...layer, end: 9 },
+    { ...layer, sourceStart: 8 }, { ...layer, x: NaN }, { ...layer, scale: 0 }]) {
+    assert.throws(() => editor.makeTimelineExportPlan({ ...project, videoOverlays: [bad] }, []), /overlay/i);
+  }
+  const bridge = loadExports('modules/esogram-audio-mixer/src/index.ts', (id) => {
+    if (id === 'react-native') return { Platform: { OS: 'android' } };
+    if (id === 'expo-modules-core') return { requireOptionalNativeModule: () => ({ exportTimeline: async () => ({}) }) };
+    throw Error(id);
+  });
+  await assert.rejects(bridge.default.exportTimeline(result.options), /Video overlays require/);
+});
 
 test('beat-aligned video arrangement keeps its timing in the export plan', () => {
   const module = {};

@@ -12,7 +12,7 @@ import { useLanguage } from '@/lib/i18n';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { editorChromeColors as chrome } from '@/lib/theme';
 import { MIN_CLIP_SECONDS, clipOutputDuration, effectiveClipSpeed, timelineAtSource, timelineStartOf } from '@/src/store/editorStore';
-import type { EditorClip } from '@/src/types/create';
+import type { EditorClip, VideoOverlay } from '@/src/types/create';
 import { formatDuration } from '@/src/utils/format';
 import { TIMELINE_SOUND_EFFECTS, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { CaptionItem, MusicChoice } from './editorData';
@@ -31,7 +31,7 @@ import { SpeedSheet } from './SpeedSheet';
 import { MotionBlurSheet, type MotionBlurSession } from './MotionBlurSheet';
 import { CurveSpeedSheet, type CurveSpeedSession } from './CurveSpeedSheet';
 
-type Tool = 'edit' | 'sound' | 'voiceover' | 'sfx' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust';
+type Tool = 'edit' | 'sound' | 'voiceover' | 'sfx' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust' | 'overlay';
 type Props = {
   clips: EditorClip[]; currentClip: number; onSelectClip: (index: number) => void; speed: number; total: number; playhead: number; playing: boolean;
   music: MusicChoice | null; soundCues: TimelineSoundCue[]; voiceoverDuration: number; voiceoverStart: number; onVoiceoverEdit: (mode: 'move' | 'start' | 'end', delta: number) => void; muted: boolean; active: boolean;
@@ -55,14 +55,19 @@ type Props = {
   curveSession?: CurveSpeedSession;
   motionBlurSession?: MotionBlurSession;
   onOpenMotionBlur?: (clipId: string) => boolean;
+  canAddVideoOverlay?: boolean;
+  videoOverlays?: VideoOverlay[];
+  selectedVideoOverlay?: string | null;
+  onSelectVideoOverlay?: (id: string) => void;
+  onVideoOverlayEdit?: (id: string, mode: 'move' | 'start' | 'end', delta: number) => void;
 };
 
 const labels = {
-  en: ['Edit', 'Sound', 'Voiceover', 'SFX', 'Text', 'Effects', 'Magic', 'Captions', 'Adjust'],
-  es: ['Editar', 'Sonido', 'Voz en off', 'SFX', 'Texto', 'Efectos', 'Magia', 'Subtítulos', 'Ajustar'],
-  fr: ['Modifier', 'Son', 'Voix off', 'SFX', 'Texte', 'Effets', 'Magie', 'Sous-titres', 'Réglages'],
-  de: ['Bearbeiten', 'Ton', 'Voiceover', 'SFX', 'Text', 'Effekte', 'Magie', 'Untertitel', 'Anpassen'],
-  pt: ['Editar', 'Som', 'Narração', 'SFX', 'Texto', 'Efeitos', 'Mágica', 'Legendas', 'Ajustar'],
+  en: ['Edit', 'Sound', 'Voiceover', 'SFX', 'Text', 'Effects', 'Magic', 'Captions', 'Adjust', 'Overlay'],
+  es: ['Editar', 'Sonido', 'Voz en off', 'SFX', 'Texto', 'Efectos', 'Magia', 'Subtítulos', 'Ajustar', 'Superponer'],
+  fr: ['Modifier', 'Son', 'Voix off', 'SFX', 'Texte', 'Effets', 'Magie', 'Sous-titres', 'Réglages', 'Superposer'],
+  de: ['Bearbeiten', 'Ton', 'Voiceover', 'SFX', 'Text', 'Effekte', 'Magie', 'Untertitel', 'Anpassen', 'Overlay'],
+  pt: ['Editar', 'Som', 'Narração', 'SFX', 'Texto', 'Efeitos', 'Mágica', 'Legendas', 'Ajustar', 'Sobreposição'],
 } as const;
 const editLabels = {
   en: ['Split', 'Speed', 'Delete', 'Voice effect', 'Motion blur', 'Close edit tools', 'Move the playhead inside the clip to split it.', 'Could not read the video position. Try again.'],
@@ -75,6 +80,7 @@ const tools: { id: Tool; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'edit', icon: 'cut-outline' }, { id: 'sound', icon: 'musical-notes-outline' },
   { id: 'voiceover', icon: 'mic-outline' }, { id: 'sfx', icon: 'volume-high-outline' }, { id: 'text', icon: 'text-outline' }, { id: 'effects', icon: 'color-wand-outline' },
   { id: 'magic', icon: 'sparkles-outline' }, { id: 'captions', icon: 'chatbox-ellipses-outline' }, { id: 'adjust', icon: 'options-outline' },
+  { id: 'overlay', icon: 'layers-outline' },
 ];
 const hitSlop = { top: 8, bottom: 8, left: 6, right: 6 };
 const TRIM_HANDLE_W = 22;
@@ -110,7 +116,7 @@ async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string
 }
 
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur }: Props) {
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur, canAddVideoOverlay, videoOverlays = [], selectedVideoOverlay, onSelectVideoOverlay, onVideoOverlayEdit }: Props) {
   const { width, height } = useWindowDimensions();
   const keyboardPad = useKeyboardPadding();
   const insets = useSafeAreaInsets();
@@ -355,6 +361,11 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const voiceGesture = (mode: 'move' | 'start' | 'end') => Gesture.Pan().runOnJS(true).activeOffsetX([-5, 5])
     .blocksExternalGesture(scrollGesture)
     .onEnd(({ translationX }) => onVoiceoverEdit(mode, translationX / pixelsPerSecond));
+  const videoLayerGesture = (id: string, mode: 'move' | 'start' | 'end') => Gesture.Pan().runOnJS(true).activeOffsetX([-5, 5])
+    .blocksExternalGesture(scrollGesture)
+    .onStart(() => { onSelectVideoOverlay?.(id); onTrimInteraction(true); })
+    .onEnd(({ translationX }) => onVideoOverlayEdit?.(id, mode, translationX / pixelsPerSecond))
+    .onFinalize(() => onTrimInteraction(false));
   const rulerSteps = timelineRulerSteps(pixelsPerSecond);
   const rulerLabelCount = Math.min(2000, Math.floor(total / rulerSteps.major) + 1);
   const rulerMinorCount = Math.min(4000, Math.floor(total / rulerSteps.minor) + 1);
@@ -470,6 +481,17 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                   <View {...voiceWebDrag('end')} accessibilityLabel="Trim voiceover end" style={styles.voiceEdge} />
                 </GestureDetector>
               </View> : null}
+              {videoOverlays.map((item) => <View key={item.id} style={[styles.extraAudio, {
+                marginLeft: Math.max(0, item.start) * pixelsPerSecond,
+                width: Math.max(24, Math.min(total - item.start, item.end - item.start) * pixelsPerSecond),
+                flexDirection: 'row', paddingHorizontal: 0,
+              }, item.id === selectedVideoOverlay && styles.sfxSelected]}>
+                <GestureDetector gesture={videoLayerGesture(item.id, 'start')}><View accessibilityLabel="Trim video overlay start" style={styles.voiceEdge} /></GestureDetector>
+                <GestureDetector gesture={videoLayerGesture(item.id, 'move')}><View accessibilityLabel="Move video overlay" style={styles.voiceMove}><Ionicons name="reorder-two" size={14} color="#20203B" /></View></GestureDetector>
+                <Pressable accessibilityRole="button" accessibilityLabel="Select video overlay" accessibilityState={{ selected: item.id === selectedVideoOverlay }}
+                  onPress={() => onSelectVideoOverlay?.(item.id)} style={{ flex: 1 }}><Text style={styles.audioText} numberOfLines={1}>Overlay</Text></Pressable>
+                <GestureDetector gesture={videoLayerGesture(item.id, 'end')}><View accessibilityLabel="Trim video overlay end" style={styles.voiceEdge} /></GestureDetector>
+              </View>)}
               {soundCues.length ? <View style={[styles.effectLane, { width: timelineWidth }]}>
                 {soundCues.filter((cue) => cue.startMs / 1000 < total).map((cue) => {
                   const effect = TIMELINE_SOUND_EFFECTS[cue.soundId];
@@ -567,7 +589,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
           <Text numberOfLines={2} style={[styles.toolText, disabled && styles.editToolLabelDisabled]}>{item.name}</Text>
         </Pressable>;
       })}
-    </ScrollView> : <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]}
+    </ScrollView> : <FlatList horizontal data={canAddVideoOverlay ? tools : tools.filter((item) => item.id !== 'overlay')} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]}
       contentContainerStyle={styles.dockContent}       renderItem={({ item, index }) =>
         <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ selected: item.id === 'edit' && editMode }} hitSlop={hitSlop} onPress={() => {
           if (item.id === 'edit') {

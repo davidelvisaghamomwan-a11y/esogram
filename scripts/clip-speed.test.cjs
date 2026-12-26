@@ -169,12 +169,16 @@ test('a voice filter and imported audio survive saving and loading a shared draf
   assert.match(restored.voiceover.uri, /\.mp3$/);
   assert.equal(files.get(restored.voiceover.uri), 'audio');
   assert.equal(draft.clips[0].uri, 'file:///one.mp4');
-  const videoSoundDraft = { ...draft, voiceover: { ...draft.voiceover, uri: 'file:///sound-video.mp4' } };
+  const videoSoundDraft = { ...draft, voiceover: { ...draft.voiceover, uri: 'file:///sound-video.mp4' },
+    videoOverlays: [{ id: 'overlay', uri: 'file:///sound-video.mp4', sourceDuration: 6, sourceStart: 1,
+      start: 2, end: 5, width: 720, height: 1280, x: 0.5, y: 0.5, scale: 1, rotation: 0 }] };
   await service.saveSharedEditorDraft('video-owner', videoSoundDraft, 'name');
   const [savedVideoSound] = await service.listProjects('video-owner', 'name');
   const restoredVideoSound = await service.loadSharedEditorDraft(savedVideoSound);
   assert.match(restoredVideoSound.voiceover.uri, /\.mp4$/);
   assert.equal(files.get(restoredVideoSound.voiceover.uri), 'video sound');
+  assert.equal(restoredVideoSound.videoOverlays[0].uri, restoredVideoSound.voiceover.uri);
+  assert.deepEqual({ ...restoredVideoSound.videoOverlays[0], uri: videoSoundDraft.videoOverlays[0].uri }, videoSoundDraft.videoOverlays[0]);
   assert.equal(videoSoundDraft.voiceover.uri, 'file:///sound-video.mp4');
 });
 

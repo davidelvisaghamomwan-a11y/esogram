@@ -75,6 +75,20 @@ export type VideoExportOverlay = {
   pulsePeriodMs?: number;
 };
 
+/** A muted video layer in output-timeline milliseconds. */
+export type VideoExportLayer = {
+  uri: string;
+  sourceStartMs: number;
+  startMs: number;
+  endMs: number;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+};
+
 export type VideoExportOptions = {
   segments: VideoExportSegment[];
   overlays?: VideoExportOverlay[];
@@ -86,6 +100,7 @@ export type TimelineExportOptions = {
   detail?: { sharpen: number; vignette: number };
   segments: (VideoExportSegment & { sourceUri: string; playbackSpeed?: number })[];
   overlays: VideoExportOverlay[];
+  videoLayers?: VideoExportLayer[];
   speed: number;
   width: number;
   height: number;
@@ -124,6 +139,7 @@ type NativeAudioMixer = {
   supportsVoiceFilter?(): boolean;
   supportsVoiceFilterPreview?(): boolean;
   supportsFourEffect?(): boolean;
+  supportsVideoLayers?(): boolean;
   setFourEffectPreview?(player: VideoPlayer, strength: number): Promise<void>;
   supportsMotionBlur?(): boolean;
   setMotionBlurPreview?(player: VideoPlayer, strength: number): Promise<void>;
@@ -197,6 +213,10 @@ export async function compositePersonPhotoWithTransform(foreground: string, back
  * throws a clear error below.
  */
 const NativeMixer = requireOptionalNativeModule<NativeAudioMixer>('EsogramAudioMixer');
+
+export function supportsVideoLayers(): boolean {
+  return Platform.OS === 'android' && NativeMixer?.supportsVideoLayers?.() === true;
+}
 
 export type VoicePreviewStatus = {
   revision: number; positionMs: number; playing: boolean; ended: boolean; error: boolean; suspended: boolean;
@@ -401,6 +421,9 @@ export default {
     validateVoiceFilter(options.segments);
     validateVideoBackground(options.segments);
     validateMotionBlur(options.segments);
+    if (options.videoLayers?.length && !NativeMixer.supportsVideoLayers?.()) {
+      throw new Error('Video overlays require an updated Esogram app.');
+    }
     if (options.fourEffectWindows?.length && !NativeMixer.supportsFourEffect?.()) {
       throw new Error('Update Esogram to export the Four effect.');
     }

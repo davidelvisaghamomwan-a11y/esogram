@@ -54,6 +54,8 @@ class AudioMixerModule : Module() {
     Function("supportsVideoAdjustments") { true }
     Function("supportsVideoDetailAdjustments") { true }
     Function("supportsSegmentPlaybackSpeed") { true }
+    // Debug builds allow device verification; release builds stay gated.
+    Function("supportsVideoLayers") { BuildConfig.DEBUG }
     // Enable only after real device playback and export timing are verified.
     Function("supportsSpeedCurve") { false }
     // Keep gated until pitch preview and audio/video export are tested on a device.

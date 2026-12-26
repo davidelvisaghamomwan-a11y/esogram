@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { EditorClip, FilterName, StickerOverlay, TextOverlay } from '@/src/types/create';
+import type { EditorClip, FilterName, StickerOverlay, TextOverlay, VideoOverlay } from '@/src/types/create';
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
@@ -7,6 +7,7 @@ import type { CaptionItem, CaptionStyleSettings, DrawStroke, MusicChoice } from 
 
 export type EditSnapshot = {
   clips: EditorClip[];
+  videoOverlays: VideoOverlay[];
   rotationDeg: 0 | 90 | 180 | 270;
   videoSize: import('@/lib/media/editorTimeline').VideoSize;
   videoTransform: { scale: number; x: number; y: number; rotation?: number; flipX?: boolean; angle?: number; aspect?: number };

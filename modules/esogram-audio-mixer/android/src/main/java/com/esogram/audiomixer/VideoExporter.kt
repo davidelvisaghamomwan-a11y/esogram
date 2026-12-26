@@ -12,6 +12,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.OverlaySettings
+import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.DefaultGainProvider
 import androidx.media3.common.audio.GainProcessor
@@ -82,6 +83,18 @@ object VideoExporter {
     }
     val outputDurationMs = segments.indices.sumOf { index ->
       speedCurves[index]?.outputDurationMs ?: ((segments[index].endMs - segments[index].startMs) / (segments[index].playbackSpeed ?: speed))
+    }
+    val videoLayers = options.videoLayers.orEmpty()
+    if (videoLayers.size > 3 || (videoLayers.isNotEmpty() && (options.width <= 0 || options.height <= 0)) || videoLayers.any { layer ->
+        Uri.parse(layer.uri).scheme !in listOf("file", "content") ||
+          listOf(layer.sourceStartMs, layer.startMs, layer.endMs, layer.width, layer.height,
+            layer.x, layer.y, layer.scale, layer.rotation).any { !it.isFinite() } ||
+          layer.sourceStartMs < 0 || layer.startMs < 0 || layer.endMs <= layer.startMs ||
+          layer.endMs > outputDurationMs + 1 || layer.width <= 0 || layer.height <= 0 ||
+          layer.x !in 0.0..1.0 || layer.y !in 0.0..1.0 || layer.scale !in 0.25..4.0
+      }) {
+      promise.reject("ERR_VIDEO_EXPORT", "Invalid video overlay.", null)
+      return
     }
 
     val colorMatrix = options.colorMatrix
@@ -214,7 +227,38 @@ object VideoExporter {
       }
 
       val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
-      val builder = Composition.Builder(listOf(sequence))
+      // Media3 draws the first video sequence above the later ones. Keep the
+      // base audio on its existing sequence and use silent overlay sequences.
+      val frontToBack = videoLayers.reversed()
+      val layerSequences = frontToBack.map { layer ->
+        val item = MediaItem.Builder().setUri(Uri.parse(layer.uri))
+          .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+            .setStartPositionMs(layer.sourceStartMs.toLong())
+            .setEndPositionMs((layer.sourceStartMs + layer.endMs - layer.startMs).toLong())
+            .build()).build()
+        val layerSequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
+        if (layer.startMs > 0) layerSequence.addGap((layer.startMs * 1000).toLong())
+        layerSequence.addItem(EditedMediaItem.Builder(item).setRemoveAudio(true).build())
+        val tailUs = ((outputDurationMs - layer.endMs) * 1000).toLong()
+        if (tailUs > 0) layerSequence.addGap(tailUs)
+        layerSequence.build()
+      }
+      val builder = Composition.Builder(layerSequences + sequence)
+      if (frontToBack.isNotEmpty()) builder.setVideoCompositorSettings(object : VideoCompositorSettings {
+        override fun getOutputSize(inputSizes: List<Size>): Size = Size(options.width, options.height)
+
+        override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
+          val layer = frontToBack.getOrNull(inputId) ?: return StaticOverlaySettings.Builder().build()
+          val visible = presentationTimeUs >= layer.startMs * 1000 && presentationTimeUs < layer.endMs * 1000
+          val size = (options.width * 0.4 * layer.scale / layer.width).toFloat()
+          return StaticOverlaySettings.Builder()
+            .setAlphaScale(if (visible) 1f else 0f)
+            .setBackgroundFrameAnchor((layer.x * 2 - 1).toFloat(), (1 - layer.y * 2).toFloat())
+            .setScale(size, size)
+            .setRotationDegrees((-layer.rotation * 180 / Math.PI).toFloat())
+            .build()
+        }
+      })
       val compositionEffects = mutableListOf<Effect>()
       val zoomCenters = options.punchZoomCentersMs.orEmpty()
         .filter { it.isFinite() && it >= 0.0 }

@@ -42,6 +42,19 @@ class VideoOverlayOption : Record {
   @Field var fadeOutMs: Double = 0.0
 }
 
+class VideoLayerOption : Record {
+  @Field var uri: String = ""
+  @Field var sourceStartMs: Double = 0.0
+  @Field var startMs: Double = 0.0
+  @Field var endMs: Double = 0.0
+  @Field var width: Double = 0.0
+  @Field var height: Double = 0.0
+  @Field var x: Double = 0.5
+  @Field var y: Double = 0.5
+  @Field var scale: Double = 1.0
+  @Field var rotation: Double = 0.0
+}
+
 class VideoDetailOptions : Record {
   @Field var sharpen: Double = 0.0
   @Field var vignette: Double = 0.0
@@ -58,6 +71,7 @@ class FourEffectWindow : Record {
 class VideoExportOptions : Record {
   @Field var segments: List<VideoSegmentOption>? = null
   @Field var overlays: List<VideoOverlayOption>? = null
+  @Field var videoLayers: List<VideoLayerOption>? = null
   @Field var speed: Double = 1.0
   @Field var width: Int = 0
   @Field var height: Int = 0

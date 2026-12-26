@@ -50,6 +50,22 @@ export type MediaAsset = {
 /** An effect's bounds are in the clip's source seconds so split, trim and speed preserve it. */
 export type TimedClipEffect = { id: string; strength: number; start: number; end: number };
 
+/** A video layer, positioned on the output timeline. Times are seconds. */
+export type VideoOverlay = {
+  id: string;
+  uri: string;
+  sourceDuration: number;
+  sourceStart: number;
+  start: number;
+  end: number;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+};
+
 /**
  * One clip on the main video track.
  * `start` and `end` are seconds inside the source file.
