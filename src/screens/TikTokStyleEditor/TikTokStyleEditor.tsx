@@ -2832,6 +2832,20 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     return true;
   }, [discardClip, pauseVideo]);
 
+  const reorderClipAt = useCallback((from: number, to: number) => {
+    const before = useEditorStore.getState();
+    if (from === to || from < 0 || to < 0 || from >= before.clips.length || to >= before.clips.length) return;
+    playingRef.current = false;
+    pauseVideo();
+    timelineSeekVersion.current += 1;
+    pendingTimelineSeek.current = null;
+    before.reorderClip(from, to);
+    const after = useEditorStore.getState();
+    resumePositionRef.current = after.clips[after.currentClip]?.start ?? null;
+    resumeWasPlayingRef.current = false;
+    setError(null);
+  }, [pauseVideo]);
+
   const openClipSpeed = useCallback(async (): Promise<string | null> => {
     const before = useEditorStore.getState();
     const source = before.clips[before.currentClip];
@@ -5990,7 +6004,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         }
       }} muted={originalLevel <= 0} active={appActive}
       canUndo={editHistory.canUndo} canRedo={editHistory.canRedo} onUndo={editHistory.undo} onRedo={editHistory.redo}
-      onSeek={seekTimeline} onPlay={togglePlay} onTrim={trimActiveClip} onTrimInteraction={setHistoryGesture} onSplit={split} onDelete={removeClipById} onOpenVoiceEffects={pauseVideo} onOpenSpeed={openClipSpeed} onChangeSpeed={changeClipSpeed}
+      onSeek={seekTimeline} onPlay={togglePlay} onTrim={trimActiveClip} onTrimInteraction={setHistoryGesture}       onSplit={split} onDelete={removeClipById} onReorderClip={reorderClipAt} onOpenVoiceEffects={pauseVideo} onOpenSpeed={openClipSpeed} onChangeSpeed={changeClipSpeed}
       onMute={() => setVideoVolume((value) => { if (value > 0) { lastOriginalVolume.current = value; return 0; } return lastOriginalVolume.current; })}
       onBack={() => { if (captionsOpen) closeCaptions(); else if (magicOpen) setMagicOpen(false); else if (panel === 'effects') setPanel(null); else leaveMultiTrack(); }} onNext={() => { leaveMultiTrack(false); goNext(); }}
       onAdd={() => { returnToMultiTrack.current = true; leaveMultiTrack(); setGalleryOpen(true); }}

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Esogram timeline clip reorder — design mockup</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #000; }
+  body { width: 860px; height: 1864px; overflow: hidden; }
+  .phone { position: absolute; left: 0; top: 0; width: 430px; height: 932px; transform: scale(2); transform-origin: top left; overflow: hidden;
+    background: #000; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #fff; }
+  .preview { position: absolute; left: 50%; top: 100px; width: 246px; height: 438px; transform: translateX(-50%); border-radius: 12px; overflow: hidden;
+    background: linear-gradient(180deg, #142959 0%, #24508C 22%, #4F82B4 38%, #F4B780 47%, #E39A64 48%, #B06E4C 63%, #5C3D30 82%, #2D1D18 100%); }
+  .sun { position: absolute; right: 24px; top: 58px; width: 86px; height: 86px; border-radius: 50%; background: radial-gradient(circle, rgba(255,224,168,0.98), rgba(255,176,104,0)); }
+  .mountain { position: absolute; left: -8%; right: -8%; top: 36%; height: 16%;
+    background: linear-gradient(180deg, #314D72, #20324F); clip-path: polygon(0 74%, 12% 44%, 24% 68%, 38% 24%, 51% 62%, 65% 34%, 79% 66%, 92% 38%, 100% 60%, 100% 100%, 0 100%); opacity: 0.82; }
+  .person { position: absolute; left: 50%; top: 27%; width: 100px; height: 210px; transform: translateX(-50%); }
+  .head { position: absolute; left: 50%; top: 0; width: 48px; height: 54px; margin-left: -24px; border-radius: 47%; background: linear-gradient(135deg, #F0BD96, #C88862); }
+  .hair { position: absolute; left: 50%; top: -3px; width: 52px; height: 25px; margin-left: -26px; border-radius: 27px 27px 9px 9px; background: #2A1913; }
+  .neck { position: absolute; left: 50%; top: 48px; width: 18px; height: 18px; margin-left: -9px; background: #C68B65; }
+  .body { position: absolute; left: 50%; top: 62px; width: 96px; height: 146px; margin-left: -48px; border-radius: 38px 38px 14px 14px; background: linear-gradient(135deg, #F4EFE6, #FFFDF8 42%, #D5CCC0); }
+  .header { position: absolute; left: 0; right: 0; top: 20px; height: 48px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; }
+  .back { font-size: 34px; line-height: 1; font-weight: 300; }
+  .next { width: 40px; height: 40px; border-radius: 12px; background: #FE2C55; display: flex; align-items: center; justify-content: center; }
+  .next svg { width: 22px; height: 22px; }
+  .transport { position: absolute; left: 0; right: 0; top: 552px; height: 48px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; }
+  .time { font-size: 12px; font-variant-numeric: tabular-nums; }
+  .play { position: absolute; left: 50%; top: 3px; transform: translateX(-50%); width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; }
+  .play svg { width: 25px; height: 25px; }
+  .history { display: flex; align-items: center; gap: 16px; }
+  .history svg { width: 24px; height: 24px; }
+  .trackHeader { position: absolute; left: 0; top: 640px; width: 50px; display: flex; justify-content: center; }
+  .trackHeader svg { width: 22px; height: 22px; }
+  .timeline { position: absolute; left: 50px; top: 644px; width: 380px; height: 150px; overflow: hidden; }
+  .ruler { height: 22px; display: flex; justify-content: space-between; color: #AAA; font-size: 10px; padding-right: 2px; }
+  .clipRow { position: relative; display: flex; align-items: center; height: 60px; }
+  .clip { height: 54px; border-radius: 5px; overflow: hidden; position: relative; flex: none; display: flex; background: #232326; }
+  .clip img, .clip .thumb { height: 100%; flex: 1; object-fit: cover; }
+  .thumb.a { background: linear-gradient(180deg, #335C91, #8A6E68 55%, #4B342B); }
+  .thumb.b { background: linear-gradient(180deg, #F1A769, #B36A57 55%, #4D3340); }
+  .thumb.c { background: linear-gradient(180deg, #657C5B, #B48A5E 55%, #523A28); }
+  .clip .selected { position: absolute; inset: 0; border: 2px solid #fff; border-radius: 5px; }
+  .clip.origin .selected { border-color: #FE2C55; border-width: 2px; }
+  .clip.lifted { position: relative; z-index: 5; transform: translate(-92px, -9px) scale(1.05); box-shadow: 0 8px 18px rgba(0,0,0,0.55); opacity: 0.96; }
+  .clip.lifted .selected { border-color: #FE2C55; }
+  .insertMark { position: absolute; left: 66px; top: -3px; width: 3px; height: 60px; border-radius: 2px; background: #FE2C55; z-index: 6; box-shadow: 0 0 8px rgba(254,44,85,0.8); }
+  .add { width: 38px; height: 40px; margin-left: 6px; border-radius: 8px; background: #232326; display: flex; align-items: center; justify-content: center; }
+  .add svg { width: 22px; height: 22px; }
+  .playhead { position: absolute; left: 184px; top: 26px; bottom: 0; width: 2px; background: #fff; z-index: 4; }
+  .playhead::before { content: ''; position: absolute; left: -4px; top: -2px; width: 10px; height: 8px; border-radius: 2px; background: #fff; }
+  .audioRow { position: relative; margin-top: 8px; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 8px; background: #8FA8FF; color: #101326; width: 288px; }
+  .audioRow svg { width: 15px; height: 15px; flex: none; }
+  .audioRow span { font-size: 12px; font-weight: 600; }
+  .dragHint { position: absolute; left: 50%; top: 492px; transform: translateX(-50%); z-index: 8;
+    display: flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 999px; background: rgba(20,20,22,0.95); border: 1px solid rgba(255,255,255,0.16);
+    font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: 0 6px 16px rgba(0,0,0,0.45); }
+  .dragHint i { width: 7px; height: 7px; border-radius: 50%; background: #FE2C55; display: block; }
+  .editDock { position: absolute; left: 0; right: 0; top: 806px; height: 84px; display: flex; align-items: center; gap: 2px; padding: 0 10px; overflow: hidden; }
+  .editTool { flex: 1; min-width: 42px; height: 68px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+  .editTool .circle { width: 38px; height: 38px; border-radius: 10px; background: #242426; display: flex; align-items: center; justify-content: center; }
+  .editTool.active .circle { background: #FE2C55; }
+  .editTool svg { width: 20px; height: 20px; }
+  .editTool span { font-size: 9px; line-height: 10px; text-align: center; color: #E7E7EA; }
+  .homeBar { position: absolute; left: 50%; bottom: 8px; width: 134px; height: 4px; margin-left: -67px; border-radius: 2px; background: rgba(255,255,255,0.55); }
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="header">
+    <div class="back">‹</div>
+    <div class="next"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+  </div>
+
+  <div class="preview">
+    <div class="sun"></div>
+    <div class="mountain"></div>
+    <div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div>
+  </div>
+
+  <div class="transport">
+    <div class="time">0:07 / 0:21</div>
+    <div class="play"><svg viewBox="0 0 24 24" fill="#fff"><path d="M7 4.5v15l12-7.5z"/></svg></div>
+    <div class="history">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9L3 12l4 3"/><path d="M3 12h11a5 5 0 0 1 0 10h-2"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="#666" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 9l4 3-4 3"/><path d="M21 12H10a5 5 0 0 0 0 10h2"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"/></svg>
+    </div>
+  </div>
+
+  <div class="trackHeader">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>
+  </div>
+
+  <div class="timeline">
+    <div class="ruler"><span>0:00</span><span>0:07</span><span>0:14</span><span>0:21</span></div>
+    <div class="clipRow">
+      <div class="clip" style="width: 64px;"><div class="thumb a"></div><div class="thumb a" style="background: linear-gradient(180deg,#41689A,#96756C 55%,#503B33);"></div></div>
+      <div class="clip" style="width: 78px; margin-left: 2px;"><div class="thumb b"></div><div class="thumb b" style="background: linear-gradient(180deg,#E79B62,#A86054 55%,#49303D);"></div><div class="selected"></div></div>
+      <div class="clip" style="width: 68px; margin-left: 2px;"><div class="thumb c"></div><div class="thumb c" style="background: linear-gradient(180deg,#738A66,#BD9567 55%,#59402D);"></div></div>
+      <div class="clip lifted" style="width: 70px; margin-left: 2px;"><div class="thumb a" style="background: linear-gradient(180deg,#4E759E,#DC9D75 55%,#6A4635);"></div><div class="thumb a" style="background: linear-gradient(180deg,#3A5D8B,#A37468 55%,#4B322B);"></div><div class="selected"></div></div>
+      <div class="add"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div>
+      <div class="insertMark"></div>
+    </div>
+    <div class="audioRow">
+      <svg viewBox="0 0 24 24" fill="#101326"><path d="M9 18V5l10-2v13"/><circle cx="7" cy="18" r="2.4"/><circle cx="17" cy="16" r="2.4"/></svg>
+      <span>Golden Hour · 0:21</span>
+    </div>
+    <div class="playhead"></div>
+  </div>
+
+  <div class="dragHint"><i></i>Hold and drag clip 4 to position 2</div>
+
+  <div class="editDock">
+    <div class="editTool"><div class="circle"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></div><span>Close</span></div>
+    <div class="editTool"><div class="circle"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M9 7v10M15 7v10"/></svg></div><span>Split</span></div>
+    <div class="editTool"><div class="circle"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 1 2.4 5.7"/><path d="M4 18v-5h5"/></svg></div><span>Speed</span></div>
+    <div class="editTool"><div class="circle"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M10 7v6.5M7 13.5h6"/><path d="M17 4v9M14.5 10.5h5"/></svg></div><span>Delete</span></div>
+    <div class="editTool"><div class="circle"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div><span>Voice effect</span></div>
+    <div class="editTool"><div class="circle"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2"/><path d="M12 7v6l4 4M12 13l-4 4M8 18h8"/></svg></div><span>Motion blur</span></div>
+    <div class="editTool"><div class="circle"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></div><span>Move earlier</span></div>
+    <div class="editTool active"><div class="circle"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div><span>Move later</span></div>
+  </div>
+  <div class="homeBar"></div>
+</div>
+</body>
+</html>

@@ -42,6 +42,7 @@ type Props = {
   onTool: (tool: Tool) => void; onTrim: (start: number, end: number) => void; onTrimInteraction: (active: boolean) => void; onUndo: () => void; onRedo: () => void;
   onSplit: () => Promise<'ok' | 'edge' | 'unavailable'>;
   onDelete: (clipId: string) => boolean;
+  onReorderClip?: (from: number, to: number) => void;
   onOpenVoiceEffects: () => void;
   onOpenSpeed: () => Promise<string | null>;
   onChangeSpeed: (clipId: string, speed: number) => boolean;
@@ -70,11 +71,11 @@ const labels = {
   pt: ['Editar', 'Som', 'Narração', 'SFX', 'Texto', 'Efeitos', 'Mágica', 'Legendas', 'Ajustar', 'Sobreposição'],
 } as const;
 const editLabels = {
-  en: ['Split', 'Speed', 'Delete', 'Voice effect', 'Motion blur', 'Close edit tools', 'Move the playhead inside the clip to split it.', 'Could not read the video position. Try again.'],
-  es: ['Dividir', 'Velocidad', 'Eliminar', 'Efecto de voz', 'Desenfoque', 'Cerrar edición', 'Mueve el cursor dentro del clip para dividirlo.', 'No se pudo leer la posición del video. Inténtalo de nuevo.'],
-  fr: ['Diviser', 'Vitesse', 'Supprimer', 'Effet vocal', 'Flou', 'Fermer les outils', 'Déplacez la tête de lecture dans le clip pour le diviser.', 'Impossible de lire la position de la vidéo. Réessayez.'],
-  de: ['Teilen', 'Tempo', 'Löschen', 'Stimmeffekt', 'Bewegungsunschärfe', 'Bearbeitung schließen', 'Bewege den Abspielkopf zum Teilen in den Clip.', 'Die Videoposition konnte nicht gelesen werden. Versuche es erneut.'],
-  pt: ['Dividir', 'Velocidade', 'Excluir', 'Efeito de voz', 'Desfoque', 'Fechar edição', 'Mova o cursor para dentro do clipe para dividi-lo.', 'Não foi possível ler a posição do vídeo. Tente novamente.'],
+  en: ['Split', 'Speed', 'Delete', 'Voice effect', 'Motion blur', 'Close edit tools', 'Move the playhead inside the clip to split it.', 'Could not read the video position. Try again.', 'Move earlier', 'Move later'],
+  es: ['Dividir', 'Velocidad', 'Eliminar', 'Efecto de voz', 'Desenfoque', 'Cerrar edición', 'Mueve el cursor dentro del clip para dividirlo.', 'No se pudo leer la posición del video. Inténtalo de nuevo.', 'Mover antes', 'Mover después'],
+  fr: ['Diviser', 'Vitesse', 'Supprimer', 'Effet vocal', 'Flou', 'Fermer les outils', 'Déplacez la tête de lecture dans le clip pour le diviser.', 'Impossible de lire la position de la vidéo. Réessayez.', 'Déplacer avant', 'Déplacer après'],
+  de: ['Teilen', 'Tempo', 'Löschen', 'Stimmeffekt', 'Bewegungsunschärfe', 'Bearbeitung schließen', 'Bewege den Abspielkopf zum Teilen in den Clip.', 'Die Videoposition konnte nicht gelesen werden. Versuche es erneut.', 'Nach vorne', 'Nach hinten'],
+  pt: ['Dividir', 'Velocidade', 'Excluir', 'Efeito de voz', 'Desfoque', 'Fechar edição', 'Mova o cursor para dentro do clipe para dividi-lo.', 'Não foi possível ler a posição do vídeo. Tente novamente.', 'Mover antes', 'Mover depois'],
 } as const;
 const tools: { id: Tool; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'edit', icon: 'cut-outline' }, { id: 'sound', icon: 'musical-notes-outline' },
@@ -115,8 +116,45 @@ async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string
   return frames;
 }
 
+function reorderTargetIndex(starts: number[], widths: number[], from: number, dx: number) {
+  if (!widths[from] || !widths.length) return from;
+  const center = starts[from] + widths[from] / 2 + dx;
+  let cursor = 0;
+  for (let index = 0; index < widths.length; index += 1) {
+    cursor += widths[index];
+    if (center < cursor || index === widths.length - 1) return index;
+  }
+  return from;
+}
+
+/** A filmstrip clip that can be held and dragged to a new place on the track. */
+function ReorderableClip({ index, total, width, images, selected, dragging, shift, dropTarget, onSelect, onStart, onMove, onDrop }: {
+  index: number; total: number; width: number; images: string[]; selected: boolean; dragging: boolean; shift: number; dropTarget: boolean;
+  onSelect: () => void; onStart: () => void; onMove: (dx: number) => void; onDrop: (dx: number, success: boolean) => void;
+}) {
+  const handlers = useRef({ onSelect, onStart, onMove, onDrop });
+  handlers.current = { onSelect, onStart, onMove, onDrop };
+  const gesture = useMemo(() => Gesture.Pan()
+    .activateAfterLongPress(300)
+    .runOnJS(true)
+    .onStart(() => handlers.current.onStart())
+    .onUpdate((event) => handlers.current.onMove(event.translationX))
+    .onFinalize((event, success) => handlers.current.onDrop(success ? event.translationX : 0, success)), []);
+  return <GestureDetector gesture={gesture}>
+    <Pressable accessibilityRole="button"
+      accessibilityLabel={`Select clip ${index + 1}${total > 1 ? ', hold and drag to change order' : ''}`}
+      accessibilityState={{ selected }} onPress={() => handlers.current.onSelect()}
+      style={[styles.filmstrip, { width }, dragging && styles.clipDragging,
+        dropTarget && styles.clipDropTarget, dragging && { transform: [{ translateX: shift }, { scale: 1.05 }] }]}>
+      {images.length ? images.map((uri, frameIndex) => <Image key={frameIndex} source={{ uri }} style={{ width: width / images.length, height: '100%' }} contentFit="cover" cachePolicy="memory-disk" />) :
+        <Ionicons name="film-outline" size={18} color="#AAAAAA" />}
+      {selected ? <View pointerEvents="none" style={styles.selectedClip} /> : null}
+    </Pressable>
+  </GestureDetector>;
+}
+
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur, canAddVideoOverlay, videoOverlays = [], selectedVideoOverlay, onSelectVideoOverlay, onVideoOverlayEdit }: Props) {
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onReorderClip, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur, canAddVideoOverlay, videoOverlays = [], selectedVideoOverlay, onSelectVideoOverlay, onVideoOverlayEdit }: Props) {
   const { width, height } = useWindowDimensions();
   const keyboardPad = useKeyboardPadding();
   const insets = useSafeAreaInsets();
@@ -390,6 +428,39 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0);
   const playheadX = playhead * pixelsPerSecond - scrollX;
 
+  const clipWidths = clips.map((clip) => Math.max(1, clipOutputDuration(clip, speed) * pixelsPerSecond));
+  const clipStarts: number[] = [];
+  let clipCursor = 0;
+  clipWidths.forEach((clipWidth) => { clipStarts.push(clipCursor); clipCursor += clipWidth; });
+  const reorderLayout = useRef({ starts: clipStarts, widths: clipWidths });
+  reorderLayout.current = { starts: clipStarts, widths: clipWidths };
+  const reorderDragRef = useRef<{ from: number; to: number; dx: number } | null>(null);
+  const [reorderDrag, setReorderDrag] = useState<{ from: number; to: number; dx: number } | null>(null);
+  const startClipReorder = useCallback((from: number) => {
+    const next = { from, to: from, dx: 0 };
+    reorderDragRef.current = next;
+    setReorderDrag(next);
+    onTrimInteraction(true);
+  }, [onTrimInteraction]);
+  const moveClipReorder = useCallback((from: number, dx: number) => {
+    const { starts, widths } = reorderLayout.current;
+    if (!widths[from]) return;
+    const next = { from, to: reorderTargetIndex(starts, widths, from, dx), dx };
+    reorderDragRef.current = next;
+    setReorderDrag(next);
+  }, []);
+  const dropClipReorder = useCallback((from: number, dx: number, success: boolean) => {
+    const current = reorderDragRef.current;
+    if (!current) return;
+    reorderDragRef.current = null;
+    setReorderDrag(null);
+    onTrimInteraction(false);
+    if (!success) return;
+    const { starts, widths } = reorderLayout.current;
+    const to = widths[from] ? reorderTargetIndex(starts, widths, from, dx) : from;
+    if (to !== from) onReorderClip?.(from, to);
+  }, [onReorderClip, onTrimInteraction]);
+
   return <View style={[styles.root, { paddingTop: captionSheet ? 8 : insets.top, paddingBottom: Math.max(insets.bottom, captionSheet ? 4 : 12) + 8 }]}>
     {captionSheet ? null : speedClipId ? <View style={styles.speedTopGap} /> : <View style={[styles.header, compact && styles.compactBar]}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={hitSlop} onPress={onBack} style={styles.headerButton}>
@@ -421,7 +492,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       </View>
       <View style={styles.timelineViewport} onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}>
         <GestureDetector gesture={timelineGesture}>
-                    <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={16} scrollEnabled={!trimDragging && !pinching}
+                    <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={16} scrollEnabled={!trimDragging && !pinching && !reorderDrag}
             onScrollBeginDrag={() => { isDragging.current = true; }}
             onScrollEndDrag={(event) => { if (Math.abs(event.nativeEvent.velocity?.x ?? 0) < 0.01) isDragging.current = false; }}
             onMomentumScrollBegin={() => { isDragging.current = true; }}
@@ -444,17 +515,16 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                 </View>
               </GestureDetector>
               <View style={styles.videoTrack}>
-                {clips.map((clip, clipIndex) => {
-                  const clipWidth = Math.max(1, clipOutputDuration(clip, speed) * pixelsPerSecond);
-                  const images = frames[clip.id] ?? [];
-                  return <Pressable key={clip.id} accessibilityRole="button" accessibilityLabel={`Select clip ${clipIndex + 1}`}
-                    accessibilityState={{ selected: clipIndex === currentClip }} onPress={() => onSelectClip(clipIndex)}
-                    style={[styles.filmstrip, { width: clipWidth }]}>
-                    {images.length ? images.map((uri, index) => <Image key={index} source={{ uri }} style={{ width: clipWidth / images.length, height: '100%' }} contentFit="cover" cachePolicy="memory-disk" />) :
-                      <Ionicons name="film-outline" size={18} color="#AAAAAA" />}
-                    {clipIndex === currentClip ? <View pointerEvents="none" style={styles.selectedClip} /> : null}
-                  </Pressable>;
-                })}
+                {clips.map((clip, clipIndex) => (
+                  <ReorderableClip key={clip.id} index={clipIndex} total={clips.length} width={clipWidths[clipIndex]}
+                    images={frames[clip.id] ?? []} selected={clipIndex === currentClip}
+                    dragging={reorderDrag?.from === clipIndex} shift={reorderDrag?.from === clipIndex ? reorderDrag.dx : 0}
+                    dropTarget={Boolean(reorderDrag && reorderDrag.from !== clipIndex && reorderDrag.to === clipIndex)}
+                    onSelect={() => onSelectClip(clipIndex)}
+                    onStart={() => startClipReorder(clipIndex)}
+                    onMove={(dx) => moveClipReorder(clipIndex, dx)}
+                    onDrop={(dx, success) => dropClipReorder(clipIndex, dx, success)} />
+                ))}
                 <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel={music ? `Edit sound ${music.title}` : 'Add sound'} onPress={onAudio}
@@ -550,11 +620,21 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         { id: 'delete', icon: 'trash-outline', name: editNames[2] },
         { id: 'voice', icon: 'mic-outline', name: editNames[3] },
         { id: 'motion', icon: 'walk-outline', name: editNames[4] },
+        { id: 'left', icon: 'arrow-back-outline', name: editNames[8] },
+        { id: 'right', icon: 'arrow-forward-outline', name: editNames[9] },
       ] as const).map((item) => {
-        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
+        const moveDisabled = !onReorderClip || clips.length <= 1 || (item.id === 'left' && currentClip <= 0) || (item.id === 'right' && currentClip >= clips.length - 1);
+        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : item.id === 'left' || item.id === 'right' ? moveDisabled : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
         return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ disabled }} disabled={disabled}
           onPress={() => {
             if (splitPending.current) return;
+            if (item.id === 'left' || item.id === 'right') {
+              if (!onReorderClip) return;
+              const next = item.id === 'left' ? currentClip - 1 : currentClip + 1;
+              if (next >= 0 && next < clips.length) onReorderClip(currentClip, next);
+              setEditNotice('');
+              return;
+            }
             if (item.id === 'delete') {
               if (activeClip && onDelete(activeClip.id)) setEditNotice('');
               return;
@@ -635,6 +715,8 @@ const styles = StyleSheet.create({
   videoTrack: { flexDirection: 'row', height: 58, alignItems: 'center' },
   selectedClip: { ...StyleSheet.absoluteFillObject, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 5 },
   filmstrip: { height: 56, flexDirection: 'row', overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 5 },
+  clipDragging: { zIndex: 8, elevation: 8, opacity: 0.94, borderRadius: 7 },
+  clipDropTarget: { borderWidth: 2, borderColor: chrome.primary },
   add: { width: 44, height: 44, marginLeft: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 8 },
   audio: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 9, borderRadius: 8, backgroundColor: '#8FA8FF' },
   audioText: { color: '#101326', flex: 1, fontSize: 12, fontWeight: '600' },
