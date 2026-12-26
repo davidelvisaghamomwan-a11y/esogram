@@ -437,6 +437,47 @@ function LiveR2Panel() {
             <Text style={{ color: theme.textMuted, fontSize: 10, marginTop: 3 }}>{overview.complete ? 'Stored object data' : 'Scanned object data'}</Text>
           </View>
         </View>
+        {(() => {
+          const includedBytes = 10_000_000_000;
+          const usedBytes = Math.max(0, overview.storageBytes);
+          const remainingBytes = Math.max(0, includedBytes - usedBytes);
+          const usedPercent = Math.min(100, (usedBytes / includedBytes) * 100);
+          const decimalBytes = (bytes: number) => {
+            if (bytes < 1_000_000) return (bytes / 1_000).toFixed(1) + ' KB';
+            if (bytes < 1_000_000_000) return (bytes / 1_000_000).toFixed(2) + ' MB';
+            return (bytes / 1_000_000_000).toFixed(2) + ' GB';
+          };
+          return (
+            <View style={[s.r2UsageCard, { backgroundColor: theme.background, borderColor: theme.border }]}>
+              <View style={s.r2UsageTop}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: theme.textMuted, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 }}>STORAGE USAGE</Text>
+                  <Text style={{ color: theme.text, fontSize: 27, fontWeight: '900', marginTop: 5 }}>{decimalBytes(usedBytes)}</Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 11, marginTop: 2 }}>Current stored data · {overview.complete ? 'full inventory' : 'partial scan'}</Text>
+                </View>
+                <View style={[s.r2UsagePill, { backgroundColor: '#16A34A1A' }]}>
+                  <Text style={{ color: '#16A34A', fontSize: 11, fontWeight: '900' }}>{usedPercent.toFixed(1)}% used</Text>
+                </View>
+              </View>
+              <View style={[s.r2ProgressTrack, { backgroundColor: theme.border }]}>
+                <View style={[s.r2ProgressFill, { width: usedPercent + '%' }]} />
+              </View>
+              <View style={s.r2UsageBalances}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: theme.textMuted, fontSize: 10 }}>Included monthly allowance</Text>
+                  <Text style={{ color: theme.text, fontSize: 14, fontWeight: '800', marginTop: 3 }}>10.00 GB</Text>
+                </View>
+                <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                  <Text style={{ color: theme.textMuted, fontSize: 10 }}>Approx. remaining</Text>
+                  <Text style={{ color: '#16A34A', fontSize: 17, fontWeight: '900', marginTop: 3 }}>{decimalBytes(remainingBytes)}</Text>
+                </View>
+              </View>
+              <Text style={{ color: theme.textMuted, fontSize: 9, lineHeight: 14, marginTop: 10 }}>
+                Based on the 10 GB-month R2 free allowance and this inventory snapshot. Cloudflare calculates billable storage using average daily usage; request usage (Class A/B) is not exposed by this inventory endpoint.
+              </Text>
+            </View>
+          );
+        })()}
         <Text style={{ color: theme.textMuted, fontSize: 10, marginTop: 8 }}>
           {overview.complete ? 'Full bucket inventory' : 'Scan capped at ' + overview.scanLimit.toLocaleString() + ' objects; totals shown are partial'} · refreshed {new Date(overview.refreshedAt).toLocaleString()}
         </Text>
@@ -476,6 +517,12 @@ const s = StyleSheet.create({
   linkSub: { fontSize: 12, marginTop: 4 },
   report: { flexDirection: 'row', alignItems: 'center', paddingVertical: 13, borderBottomWidth: StyleSheet.hairlineWidth },
   foot: { fontSize: 11, lineHeight: 16, marginTop: 24 },
+  r2UsageCard: { borderWidth: 1, borderRadius: 13, padding: 12, marginTop: 12 },
+  r2UsageTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  r2UsagePill: { borderRadius: 20, paddingHorizontal: 9, paddingVertical: 6 },
+  r2ProgressTrack: { height: 9, borderRadius: 8, overflow: 'hidden', marginTop: 14 },
+  r2ProgressFill: { height: 9, borderRadius: 8, backgroundColor: '#16A34A' },
+  r2UsageBalances: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 },
   d1Panel: { borderWidth: 1, borderRadius: 15, padding: 14, marginTop: 14 },
   d1Header: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   d1Title: { fontSize: 17, fontWeight: '900' },
