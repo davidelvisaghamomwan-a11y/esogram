@@ -46,6 +46,7 @@ import { buildEditorData, DEFAULT_CAPTION_STYLE, type CaptionItem, type CaptionS
 import { CaptionSheet } from './CaptionSheet';
 import { activeCaptionWord, applyCaptionStyle, captionDefaultY, captionExportWindows, captionFontStyle, captionWords, removeFillerWords, retimeCaptionText } from './captionModel';
 import { fetchGlobalTracks, formatTrackTime, type AudioTrack } from '@/lib/globalMusic';
+import { fetchAudiusWaveformPeaks } from '@/lib/audius';
 import { musicSheetDetents, nearestMusicDetent, type MusicDetent } from './musicSheetLayout';
 import { editorMusicStreamUrl } from '@/lib/audioPlayback';
 import { loadAutoMusic, rememberAutoMusic, reportAutoMusicDismissal } from '@/lib/autoMusic';
@@ -1120,6 +1121,25 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         }
       : null
   );
+  const [trimWaveform, setTrimWaveform] = useState<number[]>([]);
+  const [trimWaveformLoading, setTrimWaveformLoading] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setTrimWaveform([]);
+    if (!soundOpen || soundView !== 'trim' || !music?.id || music.isOriginal) {
+      setTrimWaveformLoading(false);
+      return () => { active = false; };
+    }
+    setTrimWaveformLoading(true);
+    void fetchAudiusWaveformPeaks(music.id).then((peaks) => {
+      if (active) setTrimWaveform(peaks);
+    }).catch(() => {
+      if (active) setTrimWaveform([]);
+    }).finally(() => {
+      if (active) setTrimWaveformLoading(false);
+    });
+    return () => { active = false; };
+  }, [music?.id, music?.isOriginal, soundOpen, soundView]);
   const [chosenMusicLevel, setMusicVolume] = useState<number | null>(null);
   const [originalLevel, setVideoVolume] = useState(0.5);
   const lastOriginalVolume = useRef(0.5);
@@ -6768,7 +6788,16 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                       width: `${(Math.min(15, Math.max(0.5, (music?.trackDuration ?? 15) - trimOffset)) / Math.max(1, music?.trackDuration ?? 15)) * 100}%`,
                     }]} />
                   </View>
-                  <Text style={styles.trimHint}>Waveform data is unavailable for this track, so no waveform is shown.</Text>
+                  {trimWaveformLoading ? <ActivityIndicator color={colors.danger} accessibilityLabel="Loading waveform" /> : trimWaveform.length ? (
+                    <View style={styles.waveformRow} accessibilityLabel="Music waveform">
+                      {trimWaveform.map((peak, index) => {
+                        const duration = Math.max(0.5, music?.trackDuration ?? 15);
+                        const time = index * duration / trimWaveform.length;
+                        const selected = time >= trimOffset && time < trimOffset + Math.min(15, duration - trimOffset);
+                        return <View key={index} style={[styles.waveformBar, { height: Math.max(3, Math.min(1, Math.max(0, peak)) * 40), opacity: selected ? 1 : 0.35 }]} />;
+                      })}
+                    </View>
+                  ) : <Text style={styles.trimHint}>Waveform data is unavailable for this track, so no waveform is shown.</Text>}
                   <CustomSlider pill label={t.editor.soundTrim.title} value={trimOffset} min={0}
                     max={Math.max(0, (music?.trackDuration ?? 15) - Math.min(15, music?.trackDuration ?? 15))} step={0.1}
                     fillColor={colors.danger} onChange={previewSoundTrim} onChangeEnd={previewSoundTrim} />
@@ -7484,7 +7513,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     attachRowLabel: { color: SOLID_WHITE, fontSize: 15, fontWeight: '600' },
     attachHint: { color: chrome.subtle, fontSize: 13, paddingVertical: 12 },
     waveformRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 44, paddingHorizontal: 4 },
-    waveformBar: { width: 3, borderRadius: 2, backgroundColor: colors.danger },
+    waveformBar: { flex: 1, marginHorizontal: 0.5, borderRadius: 2, backgroundColor: colors.danger },
     duckingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: TOUCH, paddingHorizontal: 4 },
     hiddenChrome: { display: 'none' },
     // Solid black rail pills and white glyphs stay readable over any video.
