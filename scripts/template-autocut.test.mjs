@@ -95,7 +95,7 @@ test('song analysis arranges videos using decoded beats and ignores cancelled re
 
 test('beat sync applies analyzed clips only after an unchanged timeline is confirmed', async () => {
   const editor = readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
-  const start = editor.indexOf('  const previewBeatSync = useCallback(');
+  const start = editor.indexOf('  const beatSyncAffectsTimedEdits = useCallback(');
   const end = editor.indexOf('  // Adds an interactive pin', start);
   assert.ok(start >= 0 && end > start);
   const js = ts.transpileModule(`${editor.slice(start, end)}\nreturn { previewBeatSync, applyBeatSync };`, {
@@ -104,10 +104,12 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
   const clips = [{ id: 'a', uri: 'file:///a', type: 'video', start: 0, end: 8, sourceDuration: 8 },
     { id: 'b', uri: 'file:///b', type: 'video', start: 0, end: 8, sourceDuration: 8 }];
   const edited = clips.map((item) => ({ ...item, end: 4 }));
-  const state = { clips, speed: 1, autoCutPlan: null, currentClip: 0 };
+  const state = { clips, speed: 1, autoCutPlan: null, currentClip: 0, texts: [], stickers: [] };
   let captured = 0, closed = false, played = false, error = null;
   const context = {
-    useCallback: fn => fn, Platform: { OS: 'android' }, music: { id: 'song', trackDuration: 30 }, videoOverlays: [],
+    useCallback: fn => fn, Platform: { OS: 'android' }, music: { id: 'song', trackDuration: 30 },
+    beatTimedEdits: { current: { captions: [], soundCues: [], videoOverlays: [], voiceUri: null, voiceStart: 0, voiceDurationSec: 0 } },
+    clipOutputDuration: (clip, speed) => (clip.end - clip.start) / speed, TIMELINE_SOUND_EFFECTS: { pop: { durationMs: 160 } },
     musicWindowRef: { current: { startMs: 2000, durationMs: 15000 } },
     useEditorStore: { getState: () => state, setState: patch => Object.assign(state, patch) },
     editorMusicStreamUrl: () => 'https://example.test/audio', timelineDuration: () => 16,
@@ -142,10 +144,19 @@ test('beat sync applies analyzed clips only after an unchanged timeline is confi
   assert.match(error, /changed/);
   assert.equal(captured, 1);
   state.clips = clips;
-  context.videoOverlays = [{ end: 17 }];
+  context.beatTimedEdits.current.videoOverlays = [{ end: 17 }];
   await callbacks.previewBeatSync();
-  assert.match(error, /video overlays/);
+  assert.match(error, /timed edits/);
   assert.equal(context.beatCandidate, null);
+  context.beatTimedEdits.current.videoOverlays = [];
+  state.texts = [{ start: 1, end: 3 }];
+  await callbacks.previewBeatSync();
+  assert.ok(context.beatCandidate);
+  state.texts = [{ start: 5, end: 6 }];
+  callbacks.applyBeatSync();
+  assert.match(error, /timed edits/);
+  assert.equal(state.clips, clips);
+  assert.equal(captured, 1);
 });
 
 test('template cuts stay within the selected source range and retain playback speed', () => {

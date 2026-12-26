@@ -1203,6 +1203,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const [voiceDurationSec, setVoiceDurationSec] = useState(0);
   const [voiceStart, setVoiceStart] = useState(0);
   const [voiceSourceStart, setVoiceSourceStart] = useState(0);
+  const beatTimedEdits = useRef({ captions, soundCues, videoOverlays, voiceUri, voiceStart, voiceDurationSec });
+  beatTimedEdits.current = { captions, soundCues, videoOverlays, voiceUri, voiceStart, voiceDurationSec };
   const voiceRecordPosition = useRef(0);
   const voiceFromTimeline = useRef(false);
   const [voiceRecording, setVoiceRecording] = useState(false);
@@ -2151,6 +2153,25 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
 
   useEffect(() => () => { autoCutRequest.current?.abort(); }, []);
 
+  const beatSyncAffectsTimedEdits = useCallback((state: ReturnType<typeof useEditorStore.getState>, before: EditorClip[], after: EditorClip[]) => {
+    let originalStart = 0;
+    let firstRemoved = Infinity;
+    for (let index = 0; index < before.length; index += 1) {
+      if (!after[index] || after[index].id !== before[index].id || after[index].start !== before[index].start) return true;
+      if (after[index].end < before[index].end - 0.000001) {
+        firstRemoved = originalStart + clipOutputDuration(after[index], state.speed);
+        break;
+      }
+      originalStart += clipOutputDuration(before[index], state.speed);
+    }
+    if (!Number.isFinite(firstRemoved)) return false;
+    const { captions: lines, soundCues: cues, videoOverlays: layers, voiceUri: voice, voiceStart: start, voiceDurationSec: duration } = beatTimedEdits.current;
+    return state.texts.some((item) => item.end > firstRemoved) || state.stickers.some((item) => item.end > firstRemoved) ||
+      lines.some((item) => item.end > firstRemoved) || layers.some((item) => item.end > firstRemoved) ||
+      cues.some((item) => item.startMs + (item.durationMs ?? TIMELINE_SOUND_EFFECTS[item.soundId].durationMs) > firstRemoved * 1000) ||
+      Boolean(voice && start + duration > firstRemoved);
+  }, []);
+
   const previewBeatSync = useCallback(async () => {
     cancelBeatAnalysis();
     setAutoCutPreset('beat_15s');
@@ -2180,9 +2201,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       if (current.clips !== state.clips || current.speed !== state.speed || current.autoCutPlan !== state.autoCutPlan) {
         setError('The timeline changed. Select beat sync again.'); return;
       }
-      const resultDuration = timelineDuration(result.clips, state.speed);
-      if (videoOverlays.some((layer) => layer.end > resultDuration + 0.001)) {
-        setError('Shorten or remove video overlays that extend past the synced video.'); return;
+      if (beatSyncAffectsTimedEdits(current, state.clips, result.clips)) {
+        setError('Beat sync would shift timed edits. Apply it before adding text, captions, overlays or voiceover.'); return;
       }
       setBeatCandidate({ source: state.clips, clips: result.clips, speed: state.speed, plan: state.autoCutPlan, musicKey: JSON.stringify(music), startMs });
       setAutoCutPreset('beat_15s');
@@ -2194,7 +2214,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         if (mountedRef.current) setAutoCutAnalyzing(false);
       }
     }
-  }, [cancelBeatAnalysis, music, videoOverlays]);
+  }, [beatSyncAffectsTimedEdits, cancelBeatAnalysis, music]);
 
   const applyBeatSync = useCallback(() => {
     const candidate = beatCandidate;
@@ -2202,6 +2222,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     if (!candidate || !music || JSON.stringify(music) !== candidate.musicKey || musicWindowRef.current.startMs !== candidate.startMs ||
         state.clips !== candidate.source || state.speed !== candidate.speed || state.autoCutPlan !== candidate.plan || !appActiveRef.current) {
       setError('The sound or timeline changed. Select beat sync again.'); return;
+    }
+    if (beatSyncAffectsTimedEdits(state, candidate.source, candidate.clips)) {
+      setError('Beat sync would shift timed edits. Apply it before adding text, captions, overlays or voiceover.'); return;
     }
     const first = candidate.clips[0];
     if (!first) return;
@@ -2218,7 +2241,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setPlaying(true);
     setPlaybackCycle((value) => value + 1);
     if (samePlayer) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(first.start * 1000), shouldPlay: true }).catch(() => {});
-  }, [beatCandidate, music]);
+  }, [beatCandidate, beatSyncAffectsTimedEdits, music]);
 
   // Adds an interactive pin (mention, poll or link) as a free canvas layer.
   const addAttachmentSticker = useCallback((kind: StickerKind, label: string, emoji: string) => {
