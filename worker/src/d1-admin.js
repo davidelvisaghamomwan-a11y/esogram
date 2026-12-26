@@ -8,25 +8,24 @@ const PRIVATE_COLUMN = /(password|token|secret|credential|private.?key|api.?key|
 export function d1AdminRoutes({ requireAdmin, json, HttpError }) {
   async function overview(request, env) {
     await requireAdmin(request, env);
-    const [tablesResult, pageCount, pageSize, freelist] = await Promise.all([
+    const [tablesResult, pageSize] = await Promise.all([
       env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name").all(),
-      env.DB.prepare('PRAGMA page_count').first(),
       env.DB.prepare('PRAGMA page_size').first(),
-      env.DB.prepare('PRAGMA freelist_count').first(),
     ]);
     const tables = (tablesResult.results ?? []).map((row) => row.name);
-    const pages = Number(pageCount?.page_count ?? Object.values(pageCount ?? {})[0] ?? 0);
+    // D1 exposes the live database byte size in query metadata. Some SQLite
+    // file-layout PRAGMAs are intentionally denied by D1, so do not call them.
+    const storageBytes = Number(tablesResult.meta?.size_after ?? 0);
     const bytesPerPage = Number(pageSize?.page_size ?? Object.values(pageSize ?? {})[0] ?? 0);
-    const freePages = Number(freelist?.freelist_count ?? Object.values(freelist ?? {})[0] ?? 0);
+    const pages = storageBytes && bytesPerPage ? Math.ceil(storageBytes / bytesPerPage) : null;
     return json({
       database: 'Esogram',
       source: 'live-production-d1',
       tableCount: tables.length,
       tables,
-      storageBytes: pages * bytesPerPage,
+      storageBytes,
       pageCount: pages,
       pageSizeBytes: bytesPerPage,
-      freePages,
       readOnly: true,
       refreshedAt: new Date().toISOString(),
       queryMetrics: {
