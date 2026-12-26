@@ -112,6 +112,19 @@ test('Done saves the exact visible part: offset and zoom survive the round trip'
   assert.deepEqual(g.pictureToEditorTransform(img, frame, fit), { scale: 1, x: 0, y: 0 });
 });
 
+test('crop restores a saved 4:5 ratio even though it is absent from the ratio row', () => {
+  const crop = read('src/screens/TikTokStyleEditor/photoCrop.tsx');
+  const line = crop.split('\n').find((entry) => entry.includes('const [ratio, setRatio] = useState'));
+  assert.ok(line);
+  const init = transpile(`${line}\nreturn ratio;`);
+  const restore = new Function('value', 'OPTIONS', 'useState', init);
+  const options = ['original', 'freeform', '3:4', '9:16', '1:1'].map((id) => ({ id }));
+  const useState = (value) => [value, () => {}];
+  assert.equal(restore('4:5', options, useState), '4:5');
+  assert.equal(restore('1:1', options, useState), '1:1');
+  assert.equal(restore('invalid', options, useState), 'original');
+});
+
 test('crop page wires inside drag, pinch limits, double tap, reset and keeps handles', () => {
   const crop = read('src/screens/TikTokStyleEditor/photoCrop.tsx');
   // The frame interior no longer captures the picture gesture.
