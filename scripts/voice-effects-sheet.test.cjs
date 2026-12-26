@@ -3,9 +3,9 @@ const fs = require('node:fs');
 const test = require('node:test');
 const ts = require('typescript');
 
-function fixture(platform) {
+function fixture(platform, nativePreview = false) {
   const slots = [];
-  let cursor = 0, playerProps, nativeProps, closed = 0;
+  let cursor = 0, playerProps, nativeProps, previewProps, closed = 0;
   const recorded = [];
   const contextInstances = [];
   const player = { currentTime: 0, paused: true, play: async () => { player.paused = false; playerProps.onPlay(); },
@@ -20,10 +20,13 @@ function fixture(platform) {
     useEffect() {},
     createElement(type, props) { if (type === 'video') { playerProps = props; props.ref.current = player; } return { type, props }; },
   };
-  const jsx = (type, props) => { if (type === 'Video') { nativeProps = props; props.ref.current = nativePlayer; } return { type, props }; };
+  const jsx = (type, props) => { if (type === 'Video') { nativeProps = props; props.ref.current = nativePlayer; }
+    if (type === 'NativePreview') previewProps = props;
+    return { type, props }; };
   const colors = new Proxy({}, { get: () => '#111111' });
   const imports = {
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, 'expo-av': { Video: 'Video', ResizeMode: { CONTAIN: 'contain' } },
+    '@esogram/audio-mixer': { getVoiceFilterPreviewView: () => nativePreview ? 'NativePreview' : null },
     react, 'react/jsx-runtime': { jsx, jsxs: jsx },
     'react-native': { Modal: 'Modal', Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View',
       useWindowDimensions: () => ({ height: 800 }), StyleSheet: { create: (value) => value, absoluteFill: {}, absoluteFillObject: {} } },
@@ -39,7 +42,7 @@ function fixture(platform) {
   new Function('require', 'module', 'exports', 'AudioContext', 'window', code)(
     (name) => { if (!(name in imports)) throw Error(name); return imports[name]; }, module, module.exports, AudioContext,
     { location: { href: 'https://example.test/editor', origin: 'https://example.test' } });
-  const clip = { id: 'a', uri: 'https://example.test/a.mp4', type: 'video', start: 2, end: 6, sourceDuration: 10 };
+  const clip = { id: 'a', uri: platform === 'web' ? 'https://example.test/a.mp4' : 'file:///a.mp4', type: 'video', start: 2, end: 6, sourceDuration: 10 };
   function render() { cursor = 0; return module.exports.VoiceEffectsSheet({ clip, onClose: () => closed++, onRecord: (position) => recorded.push(position) }); }
   function find(tree, match) {
     if (!tree || typeof tree !== 'object') return undefined;
@@ -49,7 +52,7 @@ function fixture(platform) {
       const result = find(child, match); if (result) return result;
     }
   }
-  return { render, player, nativePlayer, contexts: contextInstances, getNativeProps: () => nativeProps, getPlayerProps: () => playerProps,
+  return { render, player, nativePlayer, contexts: contextInstances, getNativeProps: () => nativeProps, getPlayerProps: () => playerProps, getPreviewProps: () => previewProps,
     button: (tree, label) => { const node = find(tree, (item) => item.props?.accessibilityLabel === label); assert.ok(node, label); return node; },
     slider: (tree) => { const node = find(tree, (item) => item.type === 'Slider'); assert.ok(node); return node; },
     get closed() { return closed; }, recorded };
@@ -125,6 +128,41 @@ test('native preview keeps unsupported filters disabled and stops at the trim en
   f.getNativeProps().onPlaybackStatusUpdate({ isLoaded: true, isPlaying: true, positionMillis: 6000 });
   await flush(); assert.equal(f.nativePlayer.pauses, 1);
   f.slider(tree).props.onChangeEnd(4.5); await flush(); assert.deepEqual(f.nativePlayer.positions, [2000, 4500]);
+});
+
+test('a supported Android preview sends effect, seek and playback commands and ignores old status', async () => {
+  const f = fixture('android', true); let tree = f.render();
+  assert.equal(f.button(tree, 'Echo').props.disabled, false);
+  f.button(tree, 'Echo').props.onPress(); await flush(); tree = f.render();
+  let props = f.getPreviewProps();
+  assert.equal(props.effect, 'echo');
+  assert.equal(props.playing, true);
+  assert.equal(props.seekMs, 2000);
+  assert.equal(props.seekToken, 1);
+  assert.equal(f.button(tree, 'Save voice effects').props.disabled, true);
+  const firstRevision = props.revision;
+  f.slider(tree).props.onChangeEnd(4.5); await flush(); tree = f.render();
+  props = f.getPreviewProps();
+  assert.equal(props.seekMs, 4500);
+  assert.equal(props.seekToken, 2);
+  props.onStatus({ nativeEvent: { revision: firstRevision, positionMs: 6000, playing: false, ended: true, error: false, suspended: false } });
+  tree = f.render(); assert.equal(f.button(tree, 'Pause preview').props.accessibilityLabel, 'Pause preview');
+  props.onStatus({ nativeEvent: { revision: props.revision, positionMs: 6000, playing: false, ended: true, error: false, suspended: false } });
+  tree = f.render(); assert.equal(f.button(tree, 'Play preview').props.accessibilityLabel, 'Play preview');
+  f.button(tree, 'Play preview').props.onPress(); await flush(); tree = f.render();
+  assert.equal(f.getPreviewProps().seekMs, 2000);
+  assert.equal(f.getPreviewProps().playing, true);
+  props = f.getPreviewProps();
+  props.onStatus({ nativeEvent: { revision: props.revision, positionMs: 3000, playing: false, ended: false, error: false, suspended: true } });
+  tree = f.render(); assert.equal(f.button(tree, 'Play preview').props.accessibilityLabel, 'Play preview');
+  f.button(tree, 'Clear voice effect').props.onPress(); await flush(); tree = f.render();
+  props = f.getPreviewProps();
+  assert.equal(props.effect, 'original');
+  assert.equal(props.seekMs, 2000);
+  assert.equal(props.playing, true);
+  assert.equal(f.button(tree, 'Save voice effects').props.disabled, false);
+  props.onStatus({ nativeEvent: { revision: props.revision, positionMs: 2000, playing: false, ended: false, error: true, suspended: false } });
+  tree = f.render(); assert.equal(f.button(tree, 'Play preview').props.accessibilityLabel, 'Play preview');
 });
 
 test('Record from the effects sheet is connected to the timeline voiceover flow', () => {

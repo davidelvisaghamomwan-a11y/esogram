@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { getVoiceFilterPreviewView } from '@esogram/audio-mixer';
 import { ResizeMode, Video } from 'expo-av';
 import { createElement, useEffect, useRef, useState } from 'react';
 import { Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -45,9 +46,19 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
   const [error, setError] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(clip.start);
+  const [nativeControl, setNativeControl] = useState({ seekMs: Math.round(clip.start * 1000), seekToken: 0, revision: 0, playing: false });
+  const nativeControlRef = useRef(nativeControl);
   const scrubbing = useRef(false);
-  const canProcess = canProcessAudio(clip.uri);
+  const NativePreview = /^(file|content):\/\//.test(clip.uri) ? getVoiceFilterPreviewView() : null;
+  const canProcess = canProcessAudio(clip.uri) || NativePreview !== null;
   const request = useRef(0);
+  const previewPlaying = NativePreview ? nativeControl.playing : playing;
+
+  const updateNativeControl = (patch: Partial<typeof nativeControl>) => {
+    const next = { ...nativeControlRef.current, ...patch, revision: nativeControlRef.current.revision + 1 };
+    nativeControlRef.current = next;
+    setNativeControl(next);
+  };
 
   useEffect(() => () => {
     request.current++;
@@ -62,6 +73,11 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
     setSelected(preset);
     setError(false);
     try {
+      if (NativePreview) {
+        setPosition(clip.start);
+        updateNativeControl({ seekMs: Math.round(clip.start * 1000), seekToken: nativeControlRef.current.seekToken + 1, playing: true });
+        return;
+      }
       const player = webVideo.current;
       if (!player) {
         await nativeVideo.current?.setStatusAsync({ positionMillis: Math.round(clip.start * 1000), shouldPlay: true });
@@ -89,6 +105,12 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
   const togglePlayback = async () => {
     const attempt = ++request.current;
     try {
+      if (NativePreview) {
+        const restart = !nativeControlRef.current.playing && position >= clip.end;
+        updateNativeControl({ playing: !nativeControlRef.current.playing,
+          ...(restart ? { seekMs: Math.round(clip.start * 1000), seekToken: nativeControlRef.current.seekToken + 1 } : {}) });
+        return;
+      }
       const player = webVideo.current;
       if (player) {
         if (playing) player.pause();
@@ -112,7 +134,8 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
     const target = Math.max(clip.start, Math.min(clip.end, seconds));
     setPosition(target);
     try {
-      if (webVideo.current) webVideo.current.currentTime = target;
+      if (NativePreview) updateNativeControl({ seekMs: Math.round(target * 1000), seekToken: nativeControlRef.current.seekToken + 1 });
+      else if (webVideo.current) webVideo.current.currentTime = target;
       else if (nativeVideo.current) await nativeVideo.current.setPositionAsync(Math.round(target * 1000));
     } catch { if (request.current === attempt) setError(true); }
   };
@@ -140,7 +163,16 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
             if (!scrubbing.current) setPosition(Math.max(clip.start, Math.min(clip.end, player.currentTime)));
             if (player.currentTime >= clip.end) player.pause();
           },
-        }) : <Video ref={nativeVideo} source={{ uri: clip.uri }} style={StyleSheet.absoluteFill}
+        }) : NativePreview ? <NativePreview sourceUri={clip.uri} effect={selected}
+          startMs={Math.round(clip.start * 1000)} endMs={Math.round(clip.end * 1000)}
+          {...nativeControl} style={StyleSheet.absoluteFill} onStatus={({ nativeEvent }) => {
+            if (nativeEvent.revision !== nativeControlRef.current.revision) return;
+            if (!scrubbing.current) setPosition(Math.max(clip.start, Math.min(clip.end, nativeEvent.positionMs / 1000)));
+            if (nativeEvent.error) setError(true);
+            if ((nativeEvent.ended || nativeEvent.error || nativeEvent.suspended) && nativeControlRef.current.playing) {
+              updateNativeControl({ playing: false });
+            }
+          }} /> : <Video ref={nativeVideo} source={{ uri: clip.uri }} style={StyleSheet.absoluteFill}
           resizeMode={ResizeMode.CONTAIN} onError={() => setError(true)}
           onLoad={() => { void nativeVideo.current?.setPositionAsync(Math.round(clip.start * 1000)).catch(() => setError(true)); }}
           onPlaybackStatusUpdate={(status) => {
@@ -149,9 +181,9 @@ export function VoiceEffectsSheet({ clip, onClose, onRecord }: { clip: EditorCli
             if (!scrubbing.current) setPosition(Math.max(clip.start, Math.min(clip.end, status.positionMillis / 1000)));
             if (status.isPlaying && status.positionMillis >= clip.end * 1000) void nativeVideo.current?.pauseAsync().catch(() => {});
           }} />}
-        <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause preview' : 'Play preview'}
+        <Pressable accessibilityRole="button" accessibilityLabel={previewPlaying ? 'Pause preview' : 'Play preview'}
           onPress={() => void togglePlayback()} style={styles.playButton}>
-          {!playing ? <Ionicons name="play" color={chrome.text} size={38} /> : null}
+          {!previewPlaying ? <Ionicons name="play" color={chrome.text} size={38} /> : null}
         </Pressable>
       </View>
       <View style={styles.seek}>

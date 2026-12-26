@@ -51,3 +51,31 @@ test('invalid filters, still images and conflicting pitch fail before native exp
   }
   assert.deepEqual(calls, []);
 });
+
+test('native preview stays gated on old, unsupported or non-Android builds', () => {
+  const source = ts.transpileModule(fs.readFileSync('modules/esogram-audio-mixer/src/index.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  function load(platform, capability, viewFails = false) {
+    let views = 0;
+    const native = capability === undefined ? {} : { supportsVoiceFilterPreview: () => capability };
+    const imports = { 'react-native': { Platform: { OS: platform } }, 'expo-modules-core': {
+      requireOptionalNativeModule: () => native,
+      requireNativeViewManager: () => { views++; if (viewFails) throw Error('missing view'); return 'VoicePreview'; },
+    } };
+    const mod = { exports: {} };
+    new Function('require', 'module', 'exports', source)((id) => imports[id] ?? require(id), mod, mod.exports);
+    return { get: mod.exports.getVoiceFilterPreviewView, views: () => views };
+  }
+  for (const [platform, capability] of [['android', undefined], ['android', false], ['ios', true], ['web', true]]) {
+    const preview = load(platform, capability);
+    assert.equal(preview.get(), null);
+    assert.equal(preview.views(), 0);
+  }
+  const missing = load('android', true, true);
+  assert.equal(missing.get(), null);
+  const supported = load('android', true);
+  assert.equal(supported.get(), 'VoicePreview');
+  assert.equal(supported.get(), 'VoicePreview');
+  assert.equal(supported.views(), 1);
+});

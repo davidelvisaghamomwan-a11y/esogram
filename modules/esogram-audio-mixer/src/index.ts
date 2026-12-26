@@ -1,6 +1,7 @@
-import { Platform } from 'react-native';
+import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 import type { VideoPlayer } from 'expo-video';
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import { requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
+import type { ComponentType } from 'react';
 
 export type AudioMixOptions = {
   /** Offset into the selected music file, in milliseconds. */
@@ -118,6 +119,7 @@ type NativeAudioMixer = {
   supportsSpeedCurve?(): boolean;
   supportsVoicePitch?(): boolean;
   supportsVoiceFilter?(): boolean;
+  supportsVoiceFilterPreview?(): boolean;
   supportsFourEffect?(): boolean;
   setFourEffectPreview?(player: VideoPlayer, strength: number): Promise<void>;
   supportsVideoBackground?(): boolean;
@@ -177,6 +179,30 @@ export async function compositePersonPhotoWithTransform(foreground: string, back
  * throws a clear error below.
  */
 const NativeMixer = requireOptionalNativeModule<NativeAudioMixer>('EsogramAudioMixer');
+
+export type VoicePreviewStatus = {
+  revision: number; positionMs: number; playing: boolean; ended: boolean; error: boolean; suspended: boolean;
+};
+export type VoicePreviewViewProps = {
+  sourceUri: string; effect: VideoVoiceFilter | 'original'; startMs: number; endMs: number;
+  seekMs: number; seekToken: number; revision: number; playing: boolean;
+  style?: StyleProp<ViewStyle>;
+  onStatus: (event: { nativeEvent: VoicePreviewStatus }) => void;
+};
+
+let voicePreviewView: ComponentType<VoicePreviewViewProps> | null | undefined;
+/** Older builds and builds without verified preview support remain on the existing player. */
+export function getVoiceFilterPreviewView(): ComponentType<VoicePreviewViewProps> | null {
+  if (Platform.OS !== 'android') return null;
+  try {
+    if (!NativeMixer?.supportsVoiceFilterPreview?.()) return null;
+    if (voicePreviewView === undefined) voicePreviewView = requireNativeViewManager<VoicePreviewViewProps>('EsogramAudioMixer');
+    return voicePreviewView;
+  } catch {
+    voicePreviewView = null;
+    return null;
+  }
+}
 
 /** Android only: warm expo-video's own cache without creating a player. */
 export async function prefetchNativeReelHead(

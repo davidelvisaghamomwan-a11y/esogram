@@ -110,7 +110,7 @@ jobs:
 
       - name: Test Android voice preview audio
         working-directory: android
-        run: ./gradlew :esogram-audio-mixer:testDebugUnitTest --tests "*VoicePreviewRenderersTest" --tests "*VoiceFilterProcessorTest" -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=1
+        run: ./gradlew :esogram-audio-mixer:testDebugUnitTest --tests "*VoicePreviewControllerTest" --tests "*VoicePreviewRenderersTest" --tests "*VoiceFilterProcessorTest" -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=1
 
       - name: Install and validate the release keystore
         env:

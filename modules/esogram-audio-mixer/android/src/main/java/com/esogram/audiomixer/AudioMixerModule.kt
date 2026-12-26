@@ -56,6 +56,21 @@ class AudioMixerModule : Module() {
     Function("supportsVoicePitch") { false }
     // Enable only after preview and processed exports have been tested on a device.
     Function("supportsVoiceFilter") { false }
+    // The preview remains disabled until playback and lifecycle are verified on a device.
+    Function("supportsVoiceFilterPreview") { false }
+    View(VoicePreviewView::class) {
+      Events("onStatus")
+      Prop("sourceUri") { view: VoicePreviewView, value: String? -> view.sourceUri = value }
+      Prop("effect") { view: VoicePreviewView, value: String -> view.effect = value }
+      Prop("startMs") { view: VoicePreviewView, value: Double -> view.startMs = value }
+      Prop("endMs") { view: VoicePreviewView, value: Double -> view.endMs = value }
+      Prop("seekMs") { view: VoicePreviewView, value: Double -> view.seekMs = value }
+      Prop("seekToken") { view: VoicePreviewView, value: Int -> view.seekToken = value }
+      Prop("revision") { view: VoicePreviewView, value: Int -> view.revision = value }
+      Prop("playing") { view: VoicePreviewView, value: Boolean -> view.playing = value }
+      OnViewDidUpdateProps { view -> view.updatePreview() }
+      OnViewDestroys { view -> view.releasePreview() }
+    }
     // Keep gated until the live preview and device export have been verified.
     Function("supportsFourEffect") { false }
     AsyncFunction("setFourEffectPreview") Coroutine { videoPlayer: VideoPlayer, strength: Double ->
