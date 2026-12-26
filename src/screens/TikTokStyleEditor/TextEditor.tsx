@@ -212,6 +212,7 @@ export function TextEditor({
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const templatesOpenRef = useRef(false);
   const [durationOpen, setDurationOpen] = useState(false);
+  const [backgroundOpen, setBackgroundOpen] = useState(false);
   const [speechOpen, setSpeechOpen] = useState(false);
   const speechOpenRef = useRef(false);
   const sheetVisible = editorSheetState !== 'closed';
@@ -291,6 +292,7 @@ export function TextEditor({
   const hideSheet = () => {
     // Ignore the later hide event after a photo tap, even if the user refocuses quickly.
     keyboardWasShown.current = false;
+    setBackgroundOpen(false);
     setEditorSheetState('closed');
     onSheetVisibilityChange(false);
     Animated.timing(controlsOpacity, { toValue: 0, duration: 160, useNativeDriver: true }).start();
@@ -312,6 +314,7 @@ export function TextEditor({
   const openTemplates = () => {
     keyboardWasShown.current = false;
     templatesOpenRef.current = true;
+    setBackgroundOpen(false);
     setDurationOpen(false);
     setSpeechOpen(false);
     speechOpenRef.current = false;
@@ -338,6 +341,7 @@ export function TextEditor({
   const openDuration = () => {
     keyboardWasShown.current = false;
     templatesOpenRef.current = false;
+    setBackgroundOpen(false);
     setTemplatesOpen(false);
     setSpeechOpen(false);
     speechOpenRef.current = false;
@@ -362,6 +366,7 @@ export function TextEditor({
     keyboardWasShown.current = false;
     templatesOpenRef.current = false;
     speechOpenRef.current = true;
+    setBackgroundOpen(false);
     setTemplatesOpen(false);
     setDurationOpen(false);
     setSpeechOpen(true);
@@ -381,9 +386,13 @@ export function TextEditor({
       inputRef.current?.focus();
     });
   };
-  const cycleBackground = () => {
-    const next: TextBackground = backgroundMode === 'none' ? 'solid' : backgroundMode === 'solid' ? 'outline' : 'none';
-    onUpdate({ background: next !== 'none', backgroundStyle: next });
+  const toggleBackgroundMenu = () => {
+    setBackgroundOpen((open) => !open);
+    keepTyping();
+  };
+  const chooseBackground = (mode: TextBackground) => {
+    setBackgroundOpen(false);
+    onUpdate({ background: mode !== 'none', backgroundStyle: mode });
     keepTyping();
   };
   const cycleAlign = () => {
@@ -393,6 +402,7 @@ export function TextEditor({
   const openFont = () => {
     onPanelChange('font');
     keepTyping();
+    setBackgroundOpen(false);
     fontScroll.current?.scrollTo({ x: Math.max(0, (fontPositions.current[currentFont] ?? 0) - 12), animated: true });
   };
   const toggleColor = () => {
@@ -549,7 +559,9 @@ export function TextEditor({
             onPress={toggleColor} style={styles.toolbarButton}>
             <Rainbow size={26} />
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Text background ${backgroundMode}`} onPress={cycleBackground} style={styles.toolbarButton}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Text style ${backgroundMode}`}
+            accessibilityState={{ expanded: backgroundOpen, selected: backgroundMode !== 'none' }}
+            onPress={toggleBackgroundMenu} style={[styles.toolbarButton, backgroundOpen && styles.toolbarButtonActive]}>
             <View style={[styles.background, backgroundMode === 'solid' && styles.backgroundOn]}>
               <Text style={[styles.backgroundGlyph, backgroundMode === 'solid' && { color: '#000000' }]}>A</Text>
             </View>
@@ -576,6 +588,32 @@ export function TextEditor({
           <Text style={styles.doneLabel}>Done</Text>
         </Pressable>
       </View>
+
+      {backgroundOpen ? (
+        <>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close text style options"
+            onPress={() => setBackgroundOpen(false)} style={styles.backgroundDismiss} />
+          <View pointerEvents="box-none" style={[styles.backgroundMenuWrap, { top: top + 2 }]}>
+            <View accessibilityRole="menu" style={styles.backgroundMenu}>
+              {([{ id: 'none', label: 'None' }, { id: 'solid', label: 'Background' }, { id: 'outline', label: 'Outline' }] as const).map((option) => {
+                const active = backgroundMode === option.id;
+                return (
+                  <Pressable key={option.id} accessibilityRole="button" accessibilityLabel={`${option.label} text style`}
+                    accessibilityState={{ selected: active }} onPress={() => chooseBackground(option.id)}
+                    style={[styles.backgroundOption, active && styles.backgroundOptionSelected]}>
+                    <View style={[styles.backgroundOptionPreview,
+                      option.id === 'solid' && styles.backgroundOptionSolid,
+                      option.id === 'outline' && styles.backgroundOptionOutline]}>
+                      <Text style={[styles.backgroundOptionGlyph, option.id === 'solid' && styles.backgroundOptionGlyphSolid]}>Aa</Text>
+                    </View>
+                    <Text style={[styles.backgroundOptionLabel, active && styles.backgroundOptionLabelSelected]}>{option.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </>
+      ) : null}
 
       <View pointerEvents="box-none" style={styles.stage}>
         <View
@@ -712,6 +750,21 @@ const styles = StyleSheet.create({
   topBarSide: { width: TOUCH_TARGET, height: TOUCH_TARGET, justifyContent: 'center', alignItems: 'center' },
   toolbarIcons: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   toolbarButton: { alignItems: 'center', justifyContent: 'center', flex: 1, maxWidth: TOUCH_TARGET, height: TOUCH_TARGET },
+  toolbarButtonActive: { backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 12 },
+  backgroundDismiss: { ...StyleSheet.absoluteFillObject, zIndex: 6 },
+  backgroundMenuWrap: { position: 'absolute', left: 0, right: 0, zIndex: 7, alignItems: 'center' },
+  backgroundMenu: { flexDirection: 'row', gap: 8, padding: 8, borderRadius: 18, backgroundColor: 'rgba(16,16,17,0.96)',
+    borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)',
+    shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 8 },
+  backgroundOption: { width: 86, alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 14, borderWidth: 1.5, borderColor: 'transparent' },
+  backgroundOptionSelected: { borderColor: '#FFFFFF', backgroundColor: 'rgba(255,255,255,0.10)' },
+  backgroundOptionPreview: { width: 46, height: 34, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
+  backgroundOptionSolid: { backgroundColor: '#FFFFFF' },
+  backgroundOptionOutline: { backgroundColor: 'transparent', borderWidth: 2, borderColor: '#FFFFFF' },
+  backgroundOptionGlyph: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  backgroundOptionGlyphSolid: { color: '#111111' },
+  backgroundOptionLabel: { color: 'rgba(255,255,255,0.82)', fontSize: 12, fontWeight: '600' },
+  backgroundOptionLabelSelected: { color: '#FFFFFF', fontWeight: '800' },
   serif: { color: '#FFFFFF', fontSize: 26 },
   background: { width: 22, height: 22, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
   backgroundOn: { backgroundColor: '#FFFFFF' },
