@@ -4624,11 +4624,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setCaptions((previous) => previous.map((item) => (item.id === id ? retimeCaptionText(item, text) : item)));
   }, []);
 
-  const deleteCaption = useCallback((id: string) => {
-    setCaptions((previous) => previous.filter((item) => item.id !== id));
-    setEditingCaption((current) => (current === id ? null : current));
-    setSelectedCaptionId((current) => (current === id ? null : current));
-  }, []);
+  const deleteCaptions = useCallback((ids: string[]) => {
+    if (!ids.length) return;
+    const removed = new Set(ids);
+    const next = captions.filter((item) => !removed.has(item.id));
+    setCaptions(next);
+    setEditingCaption((current) => (current && removed.has(current) ? null : current));
+    setSelectedCaptionId((current) => (current && !removed.has(current) ? current : next[0]?.id ?? null));
+    setCaptionNotice(next.length === 0
+      ? 'Cleared all captions.'
+      : ids.length === 1 ? 'Deleted caption line.' : `Deleted ${ids.length} caption lines.`);
+  }, [captions]);
+
+  const deleteCaption = useCallback((id: string) => deleteCaptions([id]), [deleteCaptions]);
 
   // A caption left with no text is dropped when its editor closes.
   const finishCaption = useCallback(() => {
@@ -5810,7 +5818,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       progress={captionProgress} error={captionError} notice={captionNotice} selectedId={selectedCaptionId}
       editingId={editingCaption} busy={busy} onClose={closeCaptions} onDone={closeCaptions}
       onGenerate={(language) => generateAutoCaptions(language)} onSelectLine={selectCaptionLine}
-      onEditText={editCaptionText} onEndEdit={finishCaption} onDeleteLine={deleteCaption}
+      onEditText={editCaptionText} onEndEdit={finishCaption} onDeleteLine={deleteCaption} onDeleteLines={deleteCaptions}
       onSplitLine={splitCaptionLine} onMergeNext={mergeCaptionNext} onLanguageChange={changeCaptionLanguage}
       onStyleChange={updateCaptionStyle} onRemoveFillers={removeFillerCaptions} />
   );

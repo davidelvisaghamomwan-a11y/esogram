@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -41,6 +41,7 @@ export type CaptionSheetProps = {
   onEditText: (id: string, text: string) => void;
   onEndEdit: () => void;
   onDeleteLine: (id: string) => void;
+  onDeleteLines: (ids: string[]) => void;
   onSplitLine: (id: string) => void;
   onMergeNext: (id: string) => void;
   onLanguageChange: (code: string) => void;
@@ -55,11 +56,60 @@ const PANEL = '#242424';
 
 export function CaptionSheet({
   captions, language, style, status, progress, error, notice, selectedId, editingId, busy,
-  onClose, onDone, onGenerate, onSelectLine, onEditText, onEndEdit, onDeleteLine, onSplitLine, onMergeNext,
+  onClose, onDone, onGenerate, onSelectLine, onEditText, onEndEdit, onDeleteLine, onDeleteLines, onSplitLine, onMergeNext,
   onLanguageChange, onStyleChange, onRemoveFillers,
 }: CaptionSheetProps) {
   const [panel, setPanel] = useState<SubPanel>('list');
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkIds, setBulkIds] = useState<string[]>([]);
   const generating = status === 'generating';
+
+  useEffect(() => {
+    setBulkIds((current) => {
+      const next = current.filter((id) => captions.some((item) => item.id === id));
+      return next.length === current.length ? current : next;
+    });
+    if (bulkMode && captions.length === 0) setBulkMode(false);
+  }, [bulkMode, captions]);
+
+  const startBulkEdit = () => {
+    onEndEdit();
+    setBulkIds([]);
+    setBulkMode(true);
+  };
+
+  const cancelBulkEdit = () => {
+    setBulkIds([]);
+    setBulkMode(false);
+  };
+
+  const toggleBulkLine = (id: string) => {
+    setBulkIds((current) => (current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]));
+  };
+
+  const toggleAllLines = () => {
+    setBulkIds((current) => (current.length === captions.length ? [] : captions.map((item) => item.id)));
+  };
+
+  const deleteBulkLines = () => {
+    if (!bulkIds.length) return;
+    const count = bulkIds.length;
+    onDeleteLines(bulkIds);
+    setBulkIds([]);
+    if (count >= captions.length) setBulkMode(false);
+  };
+
+  const confirmClearAll = () => {
+    if (!captions.length) return;
+    Alert.alert('Clear all captions?', 'This deletes every caption line.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Clear all', style: 'destructive', onPress: () => {
+        onDeleteLines(captions.map((item) => item.id));
+        setBulkIds([]);
+        setBulkMode(false);
+      } },
+    ], { cancelable: true });
+  };
 
   const openLineMenu = (item: CaptionItem) => {
     Alert.alert(item.text || 'Caption line', undefined, [
@@ -77,13 +127,29 @@ export function CaptionSheet({
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.root}>
       <View style={styles.header}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close captions" hitSlop={10} onPress={onClose} style={styles.headerButton}>
-          <Ionicons name="close" size={26} color="#FFFFFF" />
-        </Pressable>
-        <Text style={styles.title}>Edit captions</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Done editing captions" hitSlop={10} onPress={onDone} style={styles.headerButton}>
-          <Text style={styles.done}>Done</Text>
-        </Pressable>
+        {bulkMode ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Cancel bulk edit" hitSlop={10} onPress={cancelBulkEdit} style={styles.headerButton}>
+            <Text style={styles.done}>Cancel</Text>
+          </Pressable>
+        ) : (
+          <Pressable accessibilityRole="button" accessibilityLabel="Close captions" hitSlop={10} onPress={onClose} style={styles.headerButton}>
+            <Ionicons name="close" size={26} color="#FFFFFF" />
+          </Pressable>
+        )}
+        <Text style={styles.title}>{bulkMode ? 'Select captions' : 'Edit captions'}</Text>
+        {bulkMode ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={`Delete selected captions, ${bulkIds.length}`}
+            accessibilityState={{ disabled: bulkIds.length === 0 }} disabled={bulkIds.length === 0}
+            hitSlop={10} onPress={deleteBulkLines} style={styles.headerButton}>
+            <Text style={[styles.done, styles.deleteText, bulkIds.length === 0 && styles.disabled]}>
+              Delete{bulkIds.length ? ` (${bulkIds.length})` : ''}
+            </Text>
+          </Pressable>
+        ) : (
+          <Pressable accessibilityRole="button" accessibilityLabel="Done editing captions" hitSlop={10} onPress={onDone} style={styles.headerButton}>
+            <Text style={styles.done}>Done</Text>
+          </Pressable>
+        )}
       </View>
 
       {panel === 'language' ? (
@@ -221,7 +287,16 @@ export function CaptionSheet({
                 {captions.map((item) => {
                   const selected = selectedId === item.id;
                   const editing = editingId === item.id;
-                  return editing ? (
+                  const bulkChecked = bulkIds.includes(item.id);
+                  return bulkMode ? (
+                    <Pressable key={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: bulkChecked }}
+                      accessibilityLabel={`Select caption ${formatDuration(item.start)} ${item.text}`}
+                      onPress={() => toggleBulkLine(item.id)} style={[styles.lineRow, bulkChecked && styles.lineSelected]}>
+                      <Ionicons name={bulkChecked ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={bulkChecked ? BLUE : '#8E8E93'} />
+                      <Text style={styles.time}>{formatDuration(item.start)}</Text>
+                      <Text style={styles.lineText}>{item.text || 'Empty caption'}</Text>
+                    </Pressable>
+                  ) : editing ? (
                     <View key={item.id} style={[styles.lineRow, styles.lineSelected]}>
                       <Text style={styles.time}>{formatDuration(item.start)}</Text>
                       <TextInput
@@ -254,7 +329,19 @@ export function CaptionSheet({
         </View>
       )}
 
-      {panel === 'list' ? (
+      {panel === 'list' && bulkMode && captions.length > 0 ? (
+        <View style={styles.bulkFooter}>
+          <Pressable accessibilityRole="button" accessibilityLabel={bulkIds.length === captions.length ? 'Clear selection' : 'Select all captions'}
+            onPress={toggleAllLines} style={styles.bulkButton}>
+            <Text style={styles.bulkButtonText}>{bulkIds.length === captions.length ? 'Clear selection' : 'Select all'}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Clear all captions" onPress={confirmClearAll} style={[styles.bulkButton, styles.bulkDanger]}> 
+            <Text style={[styles.bulkButtonText, styles.deleteText]}>Clear all captions</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {panel === 'list' && !bulkMode ? (
         <View style={styles.toolsRow}>
           <Pressable accessibilityRole="button" accessibilityLabel="Language" onPress={() => setPanel('language')} style={styles.tool}>
             <Ionicons name="globe-outline" size={24} color="#FFFFFF" />
@@ -268,6 +355,11 @@ export function CaptionSheet({
             onPress={onRemoveFillers} style={[styles.tool, (busy || generating || captions.length === 0) && styles.disabled]}>
             <Ionicons name="brush-outline" size={24} color="#FFFFFF" />
             <Text style={styles.toolLabel}>Remove filler words</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Bulk edit captions" disabled={busy || generating || captions.length === 0}
+            onPress={startBulkEdit} style={[styles.tool, (busy || generating || captions.length === 0) && styles.disabled]}>
+            <Ionicons name="checkmark-done-outline" size={24} color="#FFFFFF" />
+            <Text style={styles.toolLabel}>Bulk edit</Text>
           </Pressable>
         </View>
       ) : null}
@@ -302,9 +394,14 @@ const styles = StyleSheet.create({
   lineInput: { color: '#FFFFFF', fontSize: 17, flex: 1, padding: 0, maxHeight: 96, fontWeight: '500' },
   notice: { color: '#A1A1AA', fontSize: 13, paddingHorizontal: 16, paddingBottom: 6 },
   error: { color: '#FF6B6B', fontSize: 13, paddingHorizontal: 16, paddingBottom: 6 },
-  toolsRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 6, paddingBottom: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#2C2C2E' },
-  tool: { flex: 1, minHeight: 64, borderRadius: 16, backgroundColor: PANEL, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, gap: 4 },
-  toolLabel: { color: '#FFFFFF', fontSize: 11, fontWeight: '600', textAlign: 'center' },
+  toolsRow: { flexDirection: 'row', gap: 6, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#2C2C2E' },
+  tool: { flex: 1, minHeight: 68, borderRadius: 16, backgroundColor: PANEL, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3, gap: 4 },
+  toolLabel: { color: '#FFFFFF', fontSize: 10, lineHeight: 12, fontWeight: '600', textAlign: 'center' },
+  bulkFooter: { flexDirection: 'row', gap: 10, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#2C2C2E' },
+  bulkButton: { flex: 1, minHeight: 46, borderRadius: 14, backgroundColor: PANEL, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  bulkDanger: { backgroundColor: '#3A1F24' },
+  bulkButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  deleteText: { color: '#FF6B6B' },
   panelHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
   panelTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
   panelBack: { minHeight: 40, minWidth: 54, alignItems: 'flex-end', justifyContent: 'center' },
