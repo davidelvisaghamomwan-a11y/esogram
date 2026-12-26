@@ -41,6 +41,10 @@ class AudioMixerModule : Module() {
       }
     }
 
+    AsyncFunction("readAudioEnvelope") Coroutine { source: String, startMs: Double, durationMs: Double ->
+      withContext(Dispatchers.IO) { AudioEnvelope.read(context, source, startMs, durationMs) }
+    }
+
     Function("supportsMusicDucking") { true }
 
     AsyncFunction("mix") { videoUri: String, musicUri: String, options: AudioMixOptions, promise: Promise ->

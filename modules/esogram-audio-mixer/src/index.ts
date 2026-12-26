@@ -112,6 +112,7 @@ type NativeAudioMixer = {
   cancelReelHeadPrefetch?(id: string): void;
   cacheReelHead?(id: string, url: string, headBytes: number, headers: Record<string, string>): Promise<void>;
   hasAudioTrack?(videoUri: string): Promise<boolean>;
+  readAudioEnvelope?(source: string, startMs: number, durationMs: number): Promise<{ intervalMs: number; levels: number[] }>;
   supportsMusicDucking?(): boolean;
   mix(videoUri: string, musicUri: string, options: AudioMixOptions): Promise<AudioMixResult>;
   exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult>;
@@ -136,6 +137,19 @@ type NativeAudioMixer = {
 /** An alpha PNG in app cache. The caller owns and must delete the file. */
 export type PersonMaskResult = { uri: string; width: number; height: number };
 export type PersonTransform = { scale: number; x: number; y: number };
+
+/** Decode bounded RMS windows for song timing analysis. */
+export async function readAudioEnvelope(source: string, startMs: number, durationMs: number): Promise<{ intervalMs: number; levels: number[] }> {
+  if (Platform.OS !== 'android' || !NativeMixer?.readAudioEnvelope) throw new Error('Song analysis needs an updated Android app.');
+  if (!/^(file|content|https?):\/\//.test(source) || !Number.isFinite(startMs) || startMs < 0 || startMs > 86_400_000 ||
+      !Number.isFinite(durationMs) || durationMs < 500 || durationMs > 30_000) {
+    throw new Error('Invalid audio analysis range.');
+  }
+  const result = await NativeMixer.readAudioEnvelope(source, startMs, durationMs);
+  if (!result || result.intervalMs !== 20 || !Array.isArray(result.levels) || result.levels.length !== Math.ceil(durationMs / 20) ||
+      result.levels.some((level) => !Number.isFinite(level) || level < 0)) throw new Error('Could not analyze the selected audio.');
+  return result;
+}
 
 export function supportsPersonPhotoTransform(): boolean {
   return Platform.OS === 'android' && typeof NativeMixer?.compositePersonPhotoWithTransform === 'function';

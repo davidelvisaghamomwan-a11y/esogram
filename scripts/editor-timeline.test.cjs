@@ -18,6 +18,28 @@ const speedCurveExport = loadExports('lib/media/speedCurveExport.ts', (id) => {
   return speedCurve;
 });
 
+test('audio envelope bridge validates native availability, input and results', async () => {
+  const calls = [];
+  const loadBridge = (platform, native) => loadExports('modules/esogram-audio-mixer/src/index.ts', (id) => {
+    if (id === 'react-native') return { Platform: { OS: platform } };
+    if (id === 'expo-modules-core') return { requireOptionalNativeModule: () => native };
+    throw Error(id);
+  });
+  const native = { readAudioEnvelope: async (...args) => { calls.push(args); return { intervalMs: 20, levels: Array(25).fill(0.2) }; } };
+  await assert.rejects(loadBridge('ios', native).readAudioEnvelope('file:///song', 0, 500), /updated Android/);
+  await assert.rejects(loadBridge('android', {}).readAudioEnvelope('file:///song', 0, 500), /updated Android/);
+  const bridge = loadBridge('android', native);
+  await assert.rejects(bridge.readAudioEnvelope('javascript:bad', 0, 500), /Invalid/);
+  await assert.rejects(bridge.readAudioEnvelope('file:///song', -1, 500), /Invalid/);
+  await assert.rejects(bridge.readAudioEnvelope('file:///song', 0, 30001), /Invalid/);
+  const result = await bridge.readAudioEnvelope('https://example.com/song', 1234, 500);
+  assert.equal(result.levels.length, 25);
+  assert.deepEqual(calls, [['https://example.com/song', 1234, 500]]);
+  for (const bad of [null, { intervalMs: 20, levels: [] }, { intervalMs: 20, levels: Array(25).fill(NaN) }]) {
+    await assert.rejects(loadBridge('android', { readAudioEnvelope: async () => bad }).readAudioEnvelope('file:///song', 0, 500), /Could not analyze/);
+  }
+});
+
 test('Curve, voice and motion blur edits cannot bypass the edited video export path', () => {
   const source = fs.readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
   const begin = source.indexOf('      const hasVisualEdits =');
