@@ -103,7 +103,11 @@ assert.match(aiCard, /<Pressable\s+onPress=\{openReel\}\s+style=\{StyleSheet\.ab
 /* ---- 4. Home wiring: visibility, scroll hand-off and one playing video ---- */
 const home = read('app/(tabs)/home.jsx');
 assert.match(home, /<AiCharacterPostCard\s+post=\{item\.post\}\s+author=\{item\.author\}\s+isVisible=\{visibleId === item\.id\}/, 'Home passes visibility to AI cards');
-assert.match(home, /<PostCard\s+post=\{item\.post\}[\s\S]{0,180}?isVisible=\{visibleId === item\.id\}/, 'Home passes visibility to real post cards');
+  assert.match(home, /<PostCard\s+post=\{item\.post\}[\s\S]{0,180}?isVisible=\{visibleId === item\.id\}/, 'Home passes visibility to real post cards');
+assert.match(home, /<NativeAdCard[\s\S]{0,120}?active=\{visibleId === item\.id\}/, 'Home passes visibility to advert cards');
+const nativeAd = read('components/ads/NativeAdCard.tsx');
+assert.match(nativeAd, /useEvent\(player, 'statusChange'/, 'the advert player follows its loading status');
+assert.match(nativeAd, /if \(status === 'readyToPlay'\) player\.play\(\);/, 'an advert video starts when the first frame is ready');
 assert.match(home, /const \{ visibleId, onViewableItemsChanged, viewabilityConfig \} = useVideoVisibility\(\);/, 'Home keeps the video visibility hook');
 const hook = read('lib/hooks/useVideoVisibility.ts');
 assert.match(hook, /viewAreaCoveragePercentThreshold: 60,/, 'a post plays when it covers most of the feed viewport');

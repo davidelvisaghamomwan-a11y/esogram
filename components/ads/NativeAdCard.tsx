@@ -8,6 +8,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import { useEvent } from 'expo';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -271,15 +272,21 @@ function AdVideo({ uri, active }: { uri: string; active: boolean }) {
     instance.loop = true;
     instance.muted = true;
   });
+  const { status } = useEvent(player, 'statusChange', { status: player.status });
 
   useEffect(() => {
     try {
-      if (active) player.play();
-      else player.pause();
+      if (!active) {
+        player.pause();
+        return;
+      }
+      // The first play() can arrive before the video is ready and be dropped.
+      // Start once the player reports that the first frame is ready.
+      if (status === 'readyToPlay') player.play();
     } catch {
       // The player may be releasing while the list scrolls.
     }
-  }, [active, player]);
+  }, [active, player, status]);
 
   useEffect(() => {
     player.muted = muted;
