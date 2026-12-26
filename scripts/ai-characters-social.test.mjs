@@ -74,6 +74,10 @@ db.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_type, 
 db.prepare(`INSERT INTO posts (id, user_id, image_key, media_type, caption, created_at, hide_from_feed) VALUES
   ('ai-post-nova', 'nova', '', 'text', 'The clouds look like gardens today.', '2026-12-11T23:00:00.000Z', 1),
   ('ai-post-fern', 'fern', '', 'text', 'The city never stays still.', '2026-12-11T23:30:00.000Z', 1)`).run();
+for (let i = 0; i < 12; i += 1) {
+  db.prepare('INSERT INTO ai_character_posts (id, character_id, body, media_type, created_at) VALUES (?,?,?,?,?)')
+    .run(`old-ai-post-${i}`, 'nova', 'Older post', 'image', `2026-12-10T00:${String(i).padStart(2, '0')}:00.000Z`);
+}
 
 let generated = 0;
 const generateText = async (_env, _system, prompt) => {
@@ -94,6 +98,10 @@ for (const postId of ['ai-post-nova', 'ai-post-fern']) {
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM likes WHERE post_id=?').get(postId).n, 2);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM post_views WHERE post_id=?').get(postId).n, 2);
 }
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM likes WHERE post_id='old-ai-post-0'").get().n, 0,
+  'AI-to-AI engagement is bounded to the ten newest character posts');
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM post_views WHERE post_id='old-ai-post-0'").get().n, 0,
+  'older character posts are not rescanned on every social cron tick');
 // Without verified media there are no new automated comments or legacy mirrors.
 assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_character_replies').get().n, 0);
 assert.equal(first.comments, 0);
