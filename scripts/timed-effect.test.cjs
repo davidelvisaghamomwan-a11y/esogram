@@ -11,7 +11,7 @@ function load(file, imports = {}) {
   new Function('require', 'module', 'exports', js)((id) => imports[id] ?? require(id), module, module.exports);
   return module.exports;
 }
-const { clipEffect, clipEffectAt, effectTimelineWindows } = load('lib/media/timedEffect.ts', {
+const { clipEffect, clipEffectAt, clipEffects, effectTimelineWindows, replaceClipEffect } = load('lib/media/timedEffect.ts', {
   './effectStrength': load('lib/media/effectStrength.ts'),
   './playbackSpeed': load('lib/media/playbackSpeed.ts'),
   './clipCurveTiming': { clipCurveClock: () => null },
@@ -48,5 +48,36 @@ test('legacy, explicit clear and mixed-speed windows map correctly to output', (
   assert.deepEqual(effectTimelineWindows([first, second, third], 1, fallback), [
     { id: 'sparkle', strength: 50, start: 0, end: 2 },
     { id: 'neon', strength: 70, start: 7, end: 9 },
+  ]);
+});
+
+test('multiple effects preview and export at their own source times', () => {
+  const effects = [
+    { id: 'glow', strength: 40, start: 1, end: 3 },
+    { id: 'neon', strength: 80, start: 5, end: 7 },
+  ];
+  const video = clip('a', 0, 8, { effects, initialSpeed: 2 });
+  assert.equal(clipEffectAt(video, fallback, 2).id, 'glow');
+  assert.equal(clipEffectAt(video, fallback, 4), null);
+  assert.equal(clipEffectAt(video, fallback, 6).id, 'neon');
+  assert.deepEqual(effectTimelineWindows([video], 1, fallback), [
+    { id: 'glow', strength: 40, start: 0.5, end: 1.5 },
+    { id: 'neon', strength: 80, start: 2.5, end: 3.5 },
+  ]);
+  assert.deepEqual(clipEffects(clip('a', 0, 8, { effects: [] }), fallback), []);
+});
+
+test('new ranges replace overlap while edits on trimmed clips preserve hidden effect portions', () => {
+  const original = { id: 'glow', strength: 40, start: 0, end: 10 };
+  const neon = { id: 'neon', strength: 80, start: 4, end: 6 };
+  const trimmed = clip('a', 2, 8);
+  assert.deepEqual(replaceClipEffect(trimmed, [original], -1, neon), [
+    { ...original, end: 4 }, neon, { ...original, start: 6 },
+  ]);
+  assert.deepEqual(replaceClipEffect(trimmed, [original], 0, neon), [
+    { ...original, end: 2 }, neon, { ...original, start: 8 },
+  ]);
+  assert.deepEqual(replaceClipEffect(trimmed, [original], 0, null), [
+    { ...original, end: 2 }, { ...original, start: 8 },
   ]);
 });

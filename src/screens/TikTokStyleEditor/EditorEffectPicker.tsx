@@ -14,9 +14,9 @@ import EffectOverlay from '@/src/components/reel/EffectOverlay';
 import { EffectRangeHandles } from './EffectRangeHandles';
 import { FourVideoPreview } from './FourVideoPreview';
 import { createEffectHistory, effectHistoryReducer } from './effectEditHistory';
-import type { EditorClip } from '@/src/types/create';
+import type { EditorClip, TimedClipEffect } from '@/src/types/create';
 
-export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbnail, disabled, active, previewVolume, initialRange, onSave, onCancel, renderPhoto, renderOverlay, videoStyle }: {
+export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbnail, disabled, active, previewVolume, initialRange, initialPosition, existingEffects, selectedIndex, onSave, onCancel, renderPhoto, renderOverlay, videoStyle }: {
   selected: string;
   strength: number;
   clip: EditorClip;
@@ -26,7 +26,10 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
   active: boolean;
   previewVolume: number;
   initialRange: { start: number; end: number } | null;
-  onSave: (id: string, strength: number, range: { start: number; end: number } | null) => void;
+  initialPosition: number;
+  existingEffects: TimedClipEffect[];
+  selectedIndex: number;
+  onSave: (id: string, strength: number, range: { start: number; end: number } | null, adding: boolean) => void;
   onCancel: () => void;
   renderPhoto: (effect: string, strength: number, width: number, height: number) => ReactNode;
   renderOverlay: (effect: string, strength: number, width: number, height: number) => ReactNode;
@@ -35,10 +38,12 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
   const [history, dispatch] = useReducer(effectHistoryReducer, {
     choice: selected, strength, range: initialRange ?? { start: clip.start, end: clip.end },
   }, createEffectHistory);
+  const [adding, setAdding] = useState(false);
   const { choice, strength: localStrength, range } = history.present;
   const chooseEffect = (id: string) => dispatch({
     type: 'select', choice: id,
-    range: id !== choice && clip.type === 'video' ? { start: clip.start, end: clip.end } : range,
+    range: id !== choice && clip.type === 'video' && !adding && selectedIndex >= 0 && existingEffects.length <= 1
+      ? { start: clip.start, end: clip.end } : range,
   });
   const changeStrength = (value: number) => dispatch({ type: 'strength', strength: value });
   const changeGesture = (value: boolean) => dispatch({ type: value ? 'begin' : 'end' });
@@ -50,7 +55,7 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
   const onFourError = useCallback(() => setFourError(true), []);
   const [tab, setTab] = useState<'visual' | 'favorites'>('visual');
   const [playing, setPlaying] = useState(false);
-  const [position, setPosition] = useState(clip.start);
+  const [position, setPosition] = useState(() => Math.max(clip.start, Math.min(clip.end - 0.05, initialPosition)));
   const [previewThumbnail, setPreviewThumbnail] = useState<string | undefined>();
   const player = useRef<Video>(null);
   const frame = useRef<View>(null);
@@ -75,6 +80,18 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
   const frameWidth = Math.min(width - 64, frameHeight * Math.max(0.35, Math.min(1.5, sourceRatio)));
   const thumbSize = Math.min(72, Math.max(48, (width - 80) / 4));
   const thumbnailUri = clip.type === 'photo' ? clip.uri : thumbnail || previewThumbnail;
+  const activeDraft = choice !== 'normal' && position >= range.start && position < range.end
+    ? { id: choice, strength: localStrength } : null;
+  const otherEffect = existingEffects.find((effect, index) => (adding || index !== selectedIndex) && position >= effect.start && position < effect.end);
+  const previewEffect = activeDraft ?? otherEffect;
+  const rangeChanged = clip.type === 'video' && choice !== 'normal' &&
+    (range.start !== (initialRange?.start ?? clip.start) || range.end !== (initialRange?.end ?? clip.end));
+  const dirty = choice !== selected || localStrength !== strength || rangeChanged;
+  const addEffect = () => {
+    const start = Math.min(Math.max(clip.start, position), Math.max(clip.start, clip.end - 0.1));
+    setAdding(true);
+    dispatch({ type: 'load', value: { choice: 'normal', strength: 100, range: { start, end: Math.min(clip.end, start + 2) } } });
+  };
 
   useEffect(() => () => {
     if (captureTimer.current) clearTimeout(captureTimer.current);
@@ -120,9 +137,7 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
 
   const requestCancel = () => {
     if (confirmDiscard) { setConfirmDiscard(false); return; }
-    const rangeChanged = clip.type === 'video' && choice !== 'normal' &&
-      (range.start !== (initialRange?.start ?? clip.start) || range.end !== (initialRange?.end ?? clip.end));
-    if (choice !== selected || localStrength !== strength || rangeChanged) setConfirmDiscard(true);
+    if ((adding && choice !== 'normal') || (!adding && dirty)) setConfirmDiscard(true);
     else onCancel();
   };
 
@@ -136,7 +151,7 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
             <Text style={styles.headerText}>Cancel</Text>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Save effects" disabled={disabled || (choice === 'four' && fourError)}
-            onPress={() => onSave(choice, localStrength, choice === 'normal' ? null : range)} style={styles.headerButton}>
+            onPress={() => onSave(choice, localStrength, choice === 'normal' ? null : range, adding)} style={styles.headerButton}>
             <Text style={styles.headerText}>Save</Text>
           </Pressable>
         </View>
@@ -147,13 +162,13 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
                 <Video ref={player} source={{ uri: clip.uri }} style={[StyleSheet.absoluteFill, videoStyle?.(frameWidth, frameHeight)]}
                   resizeMode={ResizeMode.COVER} rate={clipSpeed} volume={previewVolume} shouldPlay={playing && active}
                   progressUpdateIntervalMillis={100}
-                  onLoad={() => { void player.current?.setStatusAsync({ positionMillis: Math.round(clip.start * 1000), rate: clipSpeed, volume: previewVolume, shouldPlay: false }).catch(() => {}); }}
+                  onLoad={() => { void player.current?.setStatusAsync({ positionMillis: Math.round(Math.max(clip.start, Math.min(clip.end - 0.05, initialPosition)) * 1000), rate: clipSpeed, volume: previewVolume, shouldPlay: false }).catch(() => {}); }}
                   onPlaybackStatusUpdate={onStatus} onError={() => setLoadError(true)} />
-                {choice === 'four' ?
+                {previewEffect?.id === 'four' ?
                   <FourVideoPreview uri={clip.uri} position={position} playing={playing && active} rate={clipSpeed}
-                    strength={position >= range.start && position < range.end ? localStrength : 0}
+                    strength={previewEffect.strength}
                     style={videoStyle?.(frameWidth, frameHeight)} onError={onFourError} /> : null}
-                {renderOverlay(position >= range.start && position < range.end ? choice : 'normal', localStrength, frameWidth, frameHeight)}
+                {renderOverlay(previewEffect?.id ?? 'normal', previewEffect?.strength ?? 100, frameWidth, frameHeight)}
                 <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause effect preview' : 'Play effect preview'}
                   onPress={() => { setPlaying(!playing); void player.current?.setStatusAsync({ shouldPlay: !playing }).catch(() => {}); }}
                   style={StyleSheet.absoluteFill}>
@@ -183,6 +198,12 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
         </View>
         {clip.type === 'video' ? (
           <View style={styles.timelineArea}>
+            {existingEffects.length > 0 && !adding ? <Pressable accessibilityRole="button" accessibilityLabel="Add another effect"
+              accessibilityState={{ disabled: disabled || dirty }} disabled={disabled || dirty} onPress={addEffect} style={styles.addEffect}>
+              <Ionicons name="add-circle-outline" size={20} color={chrome.text} />
+              <Text style={styles.headerText}>Add effect</Text>
+            </Pressable> : null}
+            {adding || existingEffects.length > 1 || (existingEffects.length > 0 && selectedIndex < 0) ? <Text style={styles.addNote}>Effects in the selected range are replaced.</Text> : null}
             <View style={styles.timeline} onLayout={event => setTrackWidth(Math.max(1, event.nativeEvent.layout.width))}>
               {thumbnailUri ? <Image source={{ uri: thumbnailUri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
               <CustomSlider label="Effect preview playhead" value={Math.round((position - clip.start) * 1000)}
@@ -288,6 +309,8 @@ const styles = StyleSheet.create({
   actionDisabled: { opacity: 0.35 },
   play: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   timelineArea: { paddingHorizontal: 24, paddingVertical: 8 },
+  addEffect: { minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  addNote: { color: chrome.muted, fontSize: 12 },
   timeline: { minHeight: TOUCH, backgroundColor: chrome.surfaceRaised, overflow: 'hidden', justifyContent: 'center' },
   tabs: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: chrome.hairline, paddingHorizontal: 16 },
   tab: { minHeight: TOUCH, paddingHorizontal: 12, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' },

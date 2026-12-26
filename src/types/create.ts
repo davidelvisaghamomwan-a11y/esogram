@@ -78,6 +78,8 @@ export type EditorClip = {
   end: number;
   /** Undefined inherits the camera effect; null explicitly clears it for this clip. */
   effect?: TimedClipEffect | null;
+  /** Source-time effects; an empty list explicitly clears the inherited effect. */
+  effects?: TimedClipEffect[];
   /** Per-clip colour adjustments used by the preview and the export. */
   adjustments?: Partial<VideoAdjustments>;
   /** Video quality Enhance switch state for this clip. */

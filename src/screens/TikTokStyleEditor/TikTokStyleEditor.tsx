@@ -141,7 +141,7 @@ import { lookFilterStyle } from '@/src/utils/filters';
 import { filterPickerLayout } from '@/lib/filterPickerLayout';
 import EffectOverlay from '@/src/components/reel/EffectOverlay';
 import { normalizeEffectStrength } from '@/lib/media/effectStrength';
-import { clipEffect, clipEffectAt, effectTimelineWindows } from '@/lib/media/timedEffect';
+import { clipEffect, clipEffectAt, clipEffects, effectTimelineWindows, replaceClipEffect } from '@/lib/media/timedEffect';
 import { inheritClipFilter } from '@/lib/media/clipFilterEdits';
 import { pauseForSplit } from '@/lib/media/pauseForSplit';
 import { findReelEffect } from '@/lib/reelEffects';
@@ -5226,21 +5226,32 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
 
   const renderEffectsPicker = () => {
     const span = clip.type === 'photo' ? photoSlideSpan(clips, currentClip, speed) : null;
-    const videoEffect = clip.type === 'video' ? clipEffect(clip, fallbackEffect) : null;
+    const effects = clip.type === 'video' ? clipEffects({ ...clip, start: 0, end: clip.sourceDuration }, fallbackEffect) : [];
+    const location = sourceAtTimeline(clips, playhead, speed);
+    const source = location.index === currentClip
+      ? Math.max(clip.start, Math.min(Math.max(clip.start, clip.end - 0.001), location.source)) : clip.start;
+    const selectedIndex = effects.findIndex((effect) => source >= effect.start && source < effect.end);
+    const selectedEffect = selectedIndex >= 0 ? effects[selectedIndex] : null;
+    const videoEffect = selectedEffect ? { ...selectedEffect, start: Math.max(clip.start, selectedEffect.start), end: Math.min(clip.end, selectedEffect.end) } : null;
     const selected = clip.type === 'video' ? videoEffect?.id ?? 'normal' : effectId;
     const strength = clip.type === 'video' ? videoEffect?.strength ?? 100 : effectStrength;
+    const insertStart = Math.min(Math.max(clip.start, source), Math.max(clip.start, clip.end - 0.1));
+    const insertRange = effects.length ? { start: insertStart, end: Math.min(clip.end, insertStart + 2) } : null;
     return (
       <EditorEffectPicker selected={selected} strength={strength} clip={clip} clipSpeed={activeClipSpeed}
-        initialRange={videoEffect ? { start: videoEffect.start, end: videoEffect.end } : null}
+        initialRange={videoEffect ? { start: videoEffect.start, end: videoEffect.end } : insertRange}
+        initialPosition={source} existingEffects={effects} selectedIndex={selectedIndex}
         thumbnail={thumbnails[clip.uri]} disabled={busy} active={appActive} previewVolume={duckedOriginalLevel}
-        onSave={(id, value, range) => {
+        onSave={(id, value, range, adding) => {
           if (clip.type === 'video') {
-            const unchanged = id === selected && value === strength &&
+            const unchanged = !adding && id === selected && value === strength &&
               (id === 'normal' || (range?.start === videoEffect?.start && range?.end === videoEffect?.end));
             if (unchanged) { setPanel(null); return; }
+            const replacement = id === 'normal' || !range ? null : { id, strength: value, ...range };
+            const nextEffects = replaceClipEffect(clip, effects, adding ? -1 : selectedIndex, replacement);
             useEditorStore.setState((state) => ({
               clips: state.clips.map((item) => item.id === clip.id
-                ? { ...item, effect: id === 'normal' || !range ? null : { id, strength: value, ...range } }
+                ? { ...item, effect: clipEffect({ ...item, effects: nextEffects }, null), effects: nextEffects }
                 : item),
             }));
           } else { setEffectId(id); setEffectStrength(value); }
@@ -5396,7 +5407,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           }}
           onError={() => markMedia(mediaKey, false)}
           onPlaybackStatusUpdate={onPlaybackStatus} /> : null}
-        {appActive && panel !== 'effects' && clipEffect(clip, fallbackEffect)?.id === 'four' ? <FourVideoPreview uri={clip.uri}
+        {appActive && panel !== 'effects' && clipEffects(clip, fallbackEffect).some((effect) => effect.id === 'four') ? <FourVideoPreview uri={clip.uri}
           position={sourceAtTimeline(clips, playhead, speed).source} playing={playing} rate={activeClipSpeed}
           strength={visibleEffect?.id === 'four' ? visibleEffectStrength : 0} onError={onFourPreviewError} style={{ transform: [
             { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
@@ -5525,7 +5536,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                 ) : null}
               </Pressable>
             </GestureDetector>
-            {appActive && panel !== 'effects' && clipEffect(clip, fallbackEffect)?.id === 'four' ? <FourVideoPreview uri={clip.uri}
+            {appActive && panel !== 'effects' && clipEffects(clip, fallbackEffect).some((effect) => effect.id === 'four') ? <FourVideoPreview uri={clip.uri}
               position={sourceAtTimeline(clips, playhead, speed).source} playing={playing && (step === 'edit' || postPreview)}
               rate={activeClipSpeed} fit={originalPortrait ? 'contain' : 'cover'}
               strength={visibleEffect?.id === 'four' ? visibleEffectStrength : 0} onError={onFourPreviewError} style={{ transform: [

@@ -711,6 +711,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       itemIndex === index
         ? { ...clip, uri, type, sourceDuration: length, start: 0, end: length,
             effect: clip.uri === uri && clip.type === type ? clip.effect : clip.effect === undefined ? undefined : null,
+            effects: clip.uri === uri && clip.type === type ? clip.effects : clip.effects === undefined ? undefined : [],
             speedCurve: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.speedCurve : undefined,
             voicePitch: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voicePitch : undefined,
             voiceFilter: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voiceFilter : undefined }

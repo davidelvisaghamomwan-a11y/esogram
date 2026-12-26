@@ -190,6 +190,10 @@ export function draftPublishMetadata(draft: EditorDraft): Record<string, unknown
           id: segment.effect.id, strength: segment.effect.strength,
           start_ms: Math.round(segment.effect.start * 1000), end_ms: Math.round(segment.effect.end * 1000),
         } : null } : {}),
+        ...(segment.effects !== undefined ? { effects: segment.effects.map((effect) => ({
+          id: effect.id, strength: effect.strength,
+          start_ms: Math.round(effect.start * 1000), end_ms: Math.round(effect.end * 1000),
+        })) } : {}),
       })),
       active_segment_id: draft.timeline.activeSegmentId,
       auto_cut_plan: draft.timeline.autoCutPlan ?? null,

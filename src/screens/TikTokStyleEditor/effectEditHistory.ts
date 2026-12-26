@@ -12,6 +12,7 @@ export type EffectHistory = {
 };
 
 export type EffectHistoryAction =
+  | { type: 'load'; value: EffectEdit }
   | { type: 'select'; choice: string; range: EffectEdit['range'] }
   | { type: 'range'; range: EffectEdit['range'] }
   | { type: 'strength'; strength: number }
@@ -37,6 +38,8 @@ function change(history: EffectHistory, next: EffectEdit): EffectHistory {
 /** A drag is one edit, so one Undo restores both the original edge and strength. */
 export function effectHistoryReducer(history: EffectHistory, action: EffectHistoryAction): EffectHistory {
   switch (action.type) {
+    case 'load':
+      return createEffectHistory(action.value);
     case 'select':
       return change(history, { ...history.present, choice: action.choice, range: action.range });
     case 'range':
