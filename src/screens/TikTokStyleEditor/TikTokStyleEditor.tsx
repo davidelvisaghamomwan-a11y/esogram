@@ -60,7 +60,7 @@ import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import AudioMixer, { probeVideoAudio, supportsMotionBlur, supportsVideoAdjustments } from '@esogram/audio-mixer';
-import { musicSegmentSelection, photoMusicSelection, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
+import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
 import { exportStoryCut } from '@/lib/media/exportStoryCut';
@@ -1404,6 +1404,9 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const busy = progress !== null;
   // A photo plays 15 s of music; a video plays a music segment as long as the video.
   const musicSegmentSeconds = photoMode ? PHOTO_MUSIC_MAX_SECONDS : Math.max(0.1, totalSeconds);
+  const trimSelection = musicSegmentSelection(music?.trackDuration, trimOffset, musicSegmentSeconds);
+  const trimTrackDuration = music?.trackDuration && music.trackDuration > 0
+    ? music.trackDuration : Math.max(1, trimSelection.startTime + trimSelection.duration);
   const musicWindow = music?.trimDuration != null
     ? { startTime: music.trimStart ?? music.startTime, duration: Math.min(music.trimDuration, musicSegmentSeconds) }
     : music?.loopToFit
@@ -2262,20 +2265,19 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   useEffect(() => () => { if (captionProgressTimer.current) clearInterval(captionProgressTimer.current); }, []);
 
   const previewSoundTrim = useCallback((seconds: number) => {
-    const total = Math.max(0.5, music?.trackDuration ?? 15);
-    const safe = Math.max(0, Math.min(Math.max(0, total - Math.min(15, total)), seconds));
+    const safe = musicSegmentSelection(music?.trackDuration, seconds, musicSegmentSeconds).startTime;
     setTrimOffset(safe);
     void musicSound.current?.setPositionAsync(Math.round(safe * 1000)).catch(() => {});
-  }, [music?.trackDuration]);
+  }, [music?.trackDuration, musicSegmentSeconds]);
 
   const useSoundTrim = useCallback(() => {
     setMusic((current) => {
       if (!current) return current;
-      const trimDuration = Math.max(0.5, Math.min(15, (current.trackDuration ?? 15) - trimOffset));
-      return { ...current, startTime: trimOffset, duration: trimDuration, trimStart: trimOffset, trimDuration };
+      const selection = musicSegmentSelection(current.trackDuration, trimOffset, musicSegmentSeconds);
+      return { ...current, ...selection, trimStart: selection.startTime, trimDuration: selection.duration };
     });
     setSoundView('list');
-  }, [trimOffset]);
+  }, [trimOffset, musicSegmentSeconds]);
 
   const openVideoTool = useCallback(
     (tool: VideoTool) => {
@@ -6632,7 +6634,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={t.editor.soundTrim.trim}
-                        onPress={() => { setTrimOffset(Math.max(0, music.startTime ?? 0)); setSoundView('trim'); }}
+                        onPress={() => { setTrimOffset(musicSegmentSelection(music.trackDuration, music.startTime, musicSegmentSeconds).startTime); setSoundView('trim'); }}
                         style={styles.musicSearchButton}>
                         <Ionicons name="cut-outline" size={23} color={SOLID_BLACK} />
                       </Pressable>
@@ -6784,24 +6786,23 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
                   <Text style={styles.trimHint}>{t.editor.soundTrim.windowHint}</Text>
                   <View style={styles.trimProgressTrack}>
                     <View style={[styles.trimProgressWindow, {
-                      left: `${(trimOffset / Math.max(1, music?.trackDuration ?? 15)) * 100}%`,
-                      width: `${(Math.min(15, Math.max(0.5, (music?.trackDuration ?? 15) - trimOffset)) / Math.max(1, music?.trackDuration ?? 15)) * 100}%`,
+                      left: `${(trimSelection.startTime / trimTrackDuration) * 100}%`,
+                      width: `${(trimSelection.duration / trimTrackDuration) * 100}%`,
                     }]} />
                   </View>
                   {trimWaveformLoading ? <ActivityIndicator color={colors.danger} accessibilityLabel="Loading waveform" /> : trimWaveform.length ? (
                     <View style={styles.waveformRow} accessibilityLabel="Music waveform">
                       {trimWaveform.map((peak, index) => {
-                        const duration = Math.max(0.5, music?.trackDuration ?? 15);
-                        const time = index * duration / trimWaveform.length;
-                        const selected = time >= trimOffset && time < trimOffset + Math.min(15, duration - trimOffset);
+                        const time = index * trimTrackDuration / trimWaveform.length;
+                        const selected = time >= trimSelection.startTime && time < trimSelection.startTime + trimSelection.duration;
                         return <View key={index} style={[styles.waveformBar, { height: Math.max(3, Math.min(1, Math.max(0, peak)) * 40), opacity: selected ? 1 : 0.35 }]} />;
                       })}
                     </View>
                   ) : <Text style={styles.trimHint}>Waveform data is unavailable for this track, so no waveform is shown.</Text>}
                   <CustomSlider pill label={t.editor.soundTrim.title} value={trimOffset} min={0}
-                    max={Math.max(0, (music?.trackDuration ?? 15) - Math.min(15, music?.trackDuration ?? 15))} step={0.1}
+                    max={musicSegmentMaxStart(music?.trackDuration, musicSegmentSeconds)} step={0.1}
                     fillColor={colors.danger} onChange={previewSoundTrim} onChangeEnd={previewSoundTrim} />
-                  <Text style={styles.trimReadout}>{formatVoiceTime(trimOffset)} – {formatVoiceTime(trimOffset + Math.min(15, (music?.trackDuration ?? 15) - trimOffset))} / {formatVoiceTime(music?.trackDuration ?? 15)}</Text>
+                  <Text style={styles.trimReadout}>{formatVoiceTime(trimSelection.startTime)} – {formatVoiceTime(trimSelection.startTime + trimSelection.duration)} / {formatVoiceTime(trimTrackDuration)}</Text>
                 </View>
               </>
             ) : (
