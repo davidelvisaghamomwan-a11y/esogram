@@ -506,15 +506,6 @@ function ReelVideoPlayer({
         </View>
       ) : null}
 
-      {status === 'error' && active ? (
-        <View style={styles.spinner} pointerEvents="box-none">
-          <Text style={styles.errorText}>This reel could not load.</Text>
-          <Pressable onPress={retry} style={styles.retryButton} accessibilityRole="button" accessibilityLabel="Retry loading this reel">
-            <Text style={styles.retryText}>Retry</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
       <Animated.View style={[styles.speakerWrap, { opacity: speakerFade }]} pointerEvents="none">
         <View style={styles.speakerCircle}>
           <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={30} color="#FFFFFF" />
@@ -556,15 +547,4 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.35)',
     borderTopColor: '#FFFFFF',
   },
-  errorText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
-  retryButton: {
-    minHeight: 44,
-    minWidth: 96,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  retryText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
 });
