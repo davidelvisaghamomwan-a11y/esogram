@@ -74,12 +74,14 @@ cookie files.
 
 ## API
 
-Both endpoints require `Authorization: Bearer <GALLERY_DL_TOKEN>`.
+All POST endpoints require `Authorization: Bearer <GALLERY_DL_TOKEN>`.
 `GET /healthz` is public and returns no secret values.
 
 - `POST /profile` is used when SerpApi is unavailable and returns a profile summary
   plus media posts.
 - `POST /extract` is used as the Apify media fallback and returns normalized posts.
+- `POST /stories` returns live 24h Instagram stories as `{ stories, count, provider }`.
+- `POST /highlights` returns Instagram highlights as `{ highlights, count, provider }`.
 
 Request body:
 

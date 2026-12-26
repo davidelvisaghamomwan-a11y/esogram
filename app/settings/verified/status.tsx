@@ -16,7 +16,7 @@
  */
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import {
@@ -32,6 +32,7 @@ import {
   type PaymentMethodId,
 } from '@/data/mockVerified';
 import { useVerifiedStore } from '@/store/verifiedStore';
+import { useStaffStore } from '@/store/staffStore';
 import { useProfileStore } from '@/store/profileStore';
 import { BlueGradient } from '@/components/verified/BlueGradient';
 import {
@@ -62,7 +63,16 @@ export default function VerifiedStatusScreen() {
   const fileAppeal = useVerifiedStore((state) => state.fileAppeal);
   const refreshStatus = useVerifiedStore((state) => state.refreshStatus);
   const verifiedAt = useVerifiedStore((state) => state.verifiedAt);
+  const isStaffVerified = useVerifiedStore((state) => state.isStaff);
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
+  const staffAccount = isStaffVerified || staffAccess === true;
   const { notice, show } = useNotice();
+
+  useEffect(() => {
+    void checkStaff();
+    void refreshStatus().catch(() => {});
+  }, [checkStaff, refreshStatus]);
 
   const [checking, setChecking] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -133,10 +143,39 @@ export default function VerifiedStatusScreen() {
 
   return (
     <VerifiedScreen title="Verification status" subtitle={`@${me}`}>
+      {/* Staff accounts are verified automatically and have no subscription. */}
+      {staffAccount ? (
+        <>
+          <View
+            style={[
+              styles.approvedCard,
+              {
+                backgroundColor: theme.isDark ? '#102A18' : '#EAF8EF',
+                borderColor: theme.isDark ? '#1D4D2C' : '#BCE8C9',
+              },
+            ]}>
+            <Ionicons name="checkmark-circle" size={22} color="#1DB954" />
+            <View style={styles.approvedBody}>
+              <Text style={[styles.approvedTitle, { color: theme.isDark ? '#8FE3AA' : '#146C2E' }]}>Staff account verified</Text>
+              <Text style={[styles.approvedText, { color: theme.isDark ? '#B9E8C7' : '#2F6B41' }]}>
+                The blue tick and Esogram Premium are active automatically.
+              </Text>
+            </View>
+          </View>
+          <VerifiedNote text="Staff accounts do not need a verification request, payment or subscription." />
+          <View style={styles.stack}>
+            <VerifiedButton
+              label="View staff membership"
+              onPress={() => go('/settings/subscription')}
+            />
+          </View>
+        </>
+      ) : null}
+
       {/* ---------------------------------------------------------------- */}
       {/* Pending                                                           */}
       {/* ---------------------------------------------------------------- */}
-      {status === 'pending' ? (
+      {!staffAccount && status === 'pending' ? (
         <>
           <View
             style={[
@@ -229,7 +268,7 @@ export default function VerifiedStatusScreen() {
       {/* ---------------------------------------------------------------- */}
       {/* Approved + subscription                                           */}
       {/* ---------------------------------------------------------------- */}
-      {status === 'approved' && subscription ? (
+      {!staffAccount && status === 'approved' && subscription ? (
         <>
           <View
             style={[
@@ -309,7 +348,7 @@ export default function VerifiedStatusScreen() {
       ) : null}
 
       {/* Free review approved: a legacy badge with no subscription. */}
-      {status === 'approved' && !subscription ? (
+      {!staffAccount && status === 'approved' && !subscription ? (
         <>
           <View
             style={[
@@ -340,7 +379,7 @@ export default function VerifiedStatusScreen() {
       {/* ---------------------------------------------------------------- */}
       {/* Rejected                                                          */}
       {/* ---------------------------------------------------------------- */}
-      {status === 'rejected' ? (
+      {!staffAccount && status === 'rejected' ? (
         <>
           <View
             style={[
@@ -398,7 +437,7 @@ export default function VerifiedStatusScreen() {
       {/* ---------------------------------------------------------------- */}
       {/* No request                                                        */}
       {/* ---------------------------------------------------------------- */}
-      {status === 'none' ? (
+      {!staffAccount && status === 'none' ? (
         <>
           <VerifiedCard style={styles.emptyCard}>
             <View style={[styles.emptyIcon, { backgroundColor: theme.input }]}>

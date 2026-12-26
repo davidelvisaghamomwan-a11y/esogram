@@ -63,7 +63,7 @@ export function ChatHeader({
   );
   const showRing = Boolean(username) && storyCount > 0 && unseen;
 
-  const avatar = <ThreadAvatar thread={thread} size={40} online={online} />;
+  const avatar = <ThreadAvatar thread={thread} size={42} online={online} />;
 
   return (
     <View style={[styles.header, { borderBottomColor: theme.border, backgroundColor: theme.background }]}>
@@ -168,7 +168,7 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 56,
+    minHeight: 58,
     paddingRight: 2,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
@@ -184,8 +184,8 @@ const styles = StyleSheet.create({
   },
   identityText: { flex: 1 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  name: { fontSize: 18, fontWeight: '700', flexShrink: 1 },
-  subtitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
+  name: { fontSize: 17, fontWeight: '700', flexShrink: 1 },
+  subtitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 },
   onlineDot: { width: 8, height: 8, borderRadius: 4 },
   subtitle: { fontSize: 12, flexShrink: 1 },
   mutedTag: { flexDirection: 'row', alignItems: 'center', gap: 3 },

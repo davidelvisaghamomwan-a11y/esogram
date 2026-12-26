@@ -28,9 +28,8 @@ export default function NewMessageScreen() {
   const users = useProfileStore((state) => state.users);
   const blocked = useProfileStore((state) => state.blocked);
   const following = useProfileStore((state) => state.following);
-  const ensureThreadWith = useDmStore((state) => state.ensureThreadWith);
+  const openChatWith = useDmStore((state) => state.openChatWith);
   const sendReel = useDmStore((state) => state.send);
-  const threads = useDmStore((state) => state.threads);
 
   // A Reels share arrives with the reel to send as the first message.
   const reelId = typeof params.reelId === 'string' ? params.reelId : '';
@@ -71,29 +70,18 @@ export default function NewMessageScreen() {
         : [...current, username]
     );
 
-  const next = () => {
+  const next = async () => {
     if (selected.length === 0) return;
     if (selected.length === 1) {
-      const id = ensureThreadWith(selected[0]);
+      const id = await openChatWith(selected[0]);
       if (id) goReplace(`/direct/t/${openThread(id)}`);
       return;
     }
     go(`/direct/group/create?members=${encodeURIComponent(selected.join(','))}`);
   };
 
-  const openChat = (username: string) => {
-    const existing = threads.find(
-      (thread) =>
-        thread.kind === 'direct' &&
-        thread.members.includes(me) &&
-        thread.members.includes(username) &&
-        !thread.request
-    );
-    if (existing) {
-      go(`/direct/t/${openThread(existing.id)}`);
-      return;
-    }
-    const id = ensureThreadWith(username);
+  const openChat = async (username: string) => {
+    const id = await openChatWith(username);
     if (id) go(`/direct/t/${openThread(id)}`);
   };
 
@@ -109,7 +97,7 @@ export default function NewMessageScreen() {
         </Pressable>
         <Text style={[styles.title, { color: theme.text }]}>New message</Text>
         <Pressable
-          onPress={next}
+          onPress={() => void next()}
           disabled={selected.length === 0}
           style={styles.iconButton}
           accessibilityRole="button"
@@ -169,7 +157,7 @@ export default function NewMessageScreen() {
               <Pressable
                 key={user.username}
                 onPress={() => toggle(user.username)}
-                onLongPress={() => openChat(user.username)}
+                onLongPress={() => void openChat(user.username)}
                 style={[styles.row, { paddingHorizontal: gutter }]}
                 accessibilityRole="button"
                 accessibilityLabel={`${active ? 'Remove' : 'Choose'} ${user.username}`}>

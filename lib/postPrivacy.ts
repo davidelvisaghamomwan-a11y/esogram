@@ -60,24 +60,27 @@ export async function loadRememberedPrivacy(): Promise<PostPrivacySettings | nul
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PostPrivacySettings>;
-    return normalizePostPrivacy(parsed);
+    // Comments are on for every new post unless the user turns them off on that post.
+    return normalizePostPrivacy({ ...parsed, allowComments: true });
   } catch {
     return null;
   }
 }
 
-/** Remember the last used audience, comment choice and reuse choice. */
+/**
+ * Remember the last used audience and reuse choice. The comment choice is not
+ * remembered: every new post starts with comments allowed, and the owner turns
+ * them off on that post when they want to.
+ */
 export async function rememberPrivacy(patch: Partial<PostPrivacySettings>): Promise<void> {
   try {
     const previous = (await loadRememberedPrivacy()) ?? DEFAULT_POST_PRIVACY;
     const next = normalizePostPrivacy({
       audience: patch.audience ?? previous.audience,
-      allowComments: patch.allowComments ?? previous.allowComments,
       allowReuse: patch.allowReuse ?? previous.allowReuse,
     });
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({
       audience: next.audience,
-      allowComments: next.allowComments,
       allowReuse: next.allowReuse,
     }));
   } catch {

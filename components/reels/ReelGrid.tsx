@@ -7,7 +7,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
-import { formatCount, type Reel } from '@/lib/reels';
+import { formatCount, safeReelPoster, type Reel } from '@/lib/reels';
+import { toImageSource } from '@/lib/feed';
 import { REEL_COLORS } from './ReelPage';
 import { fonts2026 } from '@/src/theme/fonts2026';
 
@@ -44,7 +45,7 @@ export function ReelGrid({ reels, onPressReel, onLongPressReel, emptyText }: Pro
           accessibilityRole="button"
           accessibilityLabel={`Open reel by ${reel.username}`}>
           <Image
-            source={typeof reel.poster === 'string' ? { uri: reel.poster } : reel.poster}
+            source={toImageSource(safeReelPoster(reel.poster, reel.video))}
             style={styles.poster}
             resizeMode="cover"
           />

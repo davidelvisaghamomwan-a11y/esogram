@@ -63,10 +63,11 @@ import { cancelBackgroundSync } from "@/lib/backgroundContentSync";
 import { markResumeActive, markResumeBackground, markResumeFrame } from "@/lib/resumeTiming";
 import { resumeBackgroundBucket } from "@/lib/resumeState";
 import { ensureLaunchCleanup } from "@/lib/launchCleanup";
+import { useEmailVerificationHandler } from '@/hooks/useEmailVerificationHandler';
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
-const reelVideoCacheReady = initReelVideoCache();
+void initReelVideoCache();
 
 if (Platform.OS !== 'web') NativeSplash.preventAutoHideAsync().catch(() => {});
 // Capture early resume/startup JS errors synchronously, before hydration awaits.
@@ -615,6 +616,7 @@ function RootNavigator() {
   }, []);
 
   useDeepLinks();
+  useEmailVerificationHandler();
 
   /*
    * Suspension guard. A temporary or permanent suspension blocks every normal
@@ -840,12 +842,9 @@ const InputAny = TextInput as unknown as { defaultProps?: Record<string, unknown
 InputAny.defaultProps = { ...(InputAny.defaultProps ?? {}), allowFontScaling: false };
 
 export default function RootLayout() {
-  const [videoCacheReady, setVideoCacheReady] = useState(Platform.OS === 'web');
-  useEffect(() => {
-    let mounted = true;
-    void reelVideoCacheReady.then(() => { if (mounted) setVideoCacheReady(true); });
-    return () => { mounted = false; };
-  }, []);
+  // The video cache size is configured in the background (started at module
+  // load). Nothing on the first screen needs it, so it must not hold the app
+  // behind a blank splash.
   // The ad store and the AdMob SDK start once, beside the other stores.
   useEffect(() => {
     void useAdStore.getState().hydrate();
@@ -865,7 +864,7 @@ export default function RootLayout() {
             <BottomSheetModalProvider>
               {/* A screen that throws shows a message instead of closing the app. */}
               <AppErrorBoundary>
-                {videoCacheReady ? <RootNavigator /> : <SplashScreen />}
+                <RootNavigator />
               </AppErrorBoundary>
             </BottomSheetModalProvider>
             {/* One host for every interstitial, so no screen draws its own. */}

@@ -51,6 +51,7 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
   // hides the photo or video until this viewer taps it.
   const [revealed, setRevealed] = useState(false);
   const me = useProfileStore((state) => state.me);
+  const isOwnPost = Boolean(me) && post.author.username === me;
   const showTags = useFeedPhotoStore((state) => state.showTags === post.id);
   const toggleTags = useFeedPhotoStore((state) => state.toggleTags);
   const [savedTags, setSavedTags] = useState<Tag[]>([]);
@@ -98,7 +99,7 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
     setAltOpen(true);
   };
 
-  if (post.sensitive && !revealed) {
+  if (post.sensitive && !revealed && !isOwnPost) {
     return (
       <View style={{ width: mediaWidth, height, maxWidth: '100%' }}>
         <Pressable

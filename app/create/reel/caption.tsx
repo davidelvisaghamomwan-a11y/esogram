@@ -26,7 +26,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  Share,
   StyleSheet,
   Switch,
   Text,
@@ -47,6 +46,7 @@ import { isUploadApiConfigured, uploadMedia, validateMedia } from '@/lib/uploads
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { publishVideoReel } from '@/lib/media/publishReel';
+import { requestHomePostFocus } from '@/lib/postFocus';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import { reelFromPostRow } from '@/lib/reels';
 import { useFeedStore } from '@/store/feedStore';
@@ -62,9 +62,8 @@ import { applyMention, findActiveMention } from '@/utils/parseMentions';
 import { placeCursorAt } from '@/utils/textCursor';
 import { CreateHeader, ProgressBar } from '@/components/create/ui';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
-import { generatePostLink } from '@/utils/deepLink';
 import { openCreateStoryFlow } from '@/src/navigation/createFlow';
-import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
+import { go, goBack, goReplace } from '@/utils/navigation';
 
 const AUDIENCES: CreateAudience[] = ['Everyone', 'Followers only', 'Close friends'];
 // The label on the Audience row and the value the Worker stores.
@@ -167,7 +166,7 @@ export default function CreateCaptionScreen() {
     () => CAPTION_PLACEHOLDERS[Math.floor(Math.random() * CAPTION_PLACEHOLDERS.length)]
   );
   const [canCancel, setCanCancel] = useState(false);
-  const [published, setPublished] = useState<{ id: string; serverId?: string; sensitive: boolean; shareLink: boolean } | null>(null);
+
   // The Smart Media Engine runs at its default quality; there is no picker.
   const [publishError, setPublishError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -318,12 +317,10 @@ export default function CreateCaptionScreen() {
   };
 
   useEffect(() => {
-    // `from=create` tells the player to go to the profile on Back, because the
-    // editor behind it has nothing left to show.
+    // After Share, open Home on the new reel at once.
     if (!publishing && publishedReelId) {
-      // After Share, open the Reels tab on the new reel (it is first).
-      useReelsStore.getState().setCurrentIndex(0);
-      goReplace('/reels');
+      requestHomePostFocus(publishedReelId);
+      goReplace('/home');
     }
   }, [publishedReelId, publishing]);
 
@@ -455,7 +452,7 @@ export default function CreateCaptionScreen() {
   };
 
   const publish = async () => {
-    if (publishInFlight.current || published || invalidCaption) return;
+    if (publishInFlight.current || invalidCaption) return;
     if (!guardRestrictedAction('post')) return;
     if (!media.length) {
       show('Add a photo first.');
@@ -485,6 +482,7 @@ export default function CreateCaptionScreen() {
               track: tag.track ?? [],
             })),
             audience: AUDIENCE_VALUE[audience],
+            allowComments: !settings.disableComments,
             hideFromFeed: settings.hideFromFeed,
             signal: abort.signal,
             onProgress: (value, label) => { setProgress(value); setUploadLabel(label); },
@@ -589,7 +587,6 @@ export default function CreateCaptionScreen() {
       // Publish to the Worker first: the R2 object and the D1 row are what
       // GET /api/home returns. A device-only post never shows in the feed.
       let createdRow: PostRow | null = null;
-      let sensitive = false;
       if (isUploadApiConfigured) {
         type UploadedFile = {
           key: string;
@@ -675,6 +672,7 @@ export default function CreateCaptionScreen() {
           videoVolume,
           musicVolume,
           audience: AUDIENCE_VALUE[audience],
+          allowComments: !settings.disableComments,
           // The Add Music screen stores the selected track in createStore.
           // Use that selection for photo posts and reels instead of relying only
           // on optional deep-link parameters (which are absent in the normal flow).
@@ -693,9 +691,6 @@ export default function CreateCaptionScreen() {
         }
         if (!createdRow?.id || (createdRow.carousel?.length ?? 0) !== slides.length) {
           throw new Error('The server did not confirm the complete post.');
-        }
-        if (moderation?.status === 'sensitive') {
-          sensitive = true;
         }
         setProgress(96);
       }
@@ -723,12 +718,8 @@ export default function CreateCaptionScreen() {
       if (location) void attachPostLocation(id, location.id).catch(() => {});
       useMediaPickerStore.getState().clear();
       clearCreate();
-                setPublished({
-            id,
-            serverId: createdRow?.id,
-            sensitive,
-            shareLink: Boolean(createdRow) && SHARE_TARGETS.some(([key]) => shareTo[key]),
-          });
+      requestHomePostFocus(id);
+      goReplace('/home');
     } catch (error) {
       setProgress(0);
       const message = error instanceof Error ? error.message : String(error);
@@ -746,29 +737,6 @@ export default function CreateCaptionScreen() {
       setPublishing(false);
     }
   };
-
-  if (published) {
-    return (
-      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
-        <View style={[styles.success, { width: mediaWidth, paddingHorizontal: gutter }]}>
-          <Ionicons name="checkmark-circle-outline" size={64} color={theme.accent} />
-          <Text accessibilityRole="header" style={[styles.successTitle, { color: theme.text }]}>
-            {published.serverId ? 'Post shared' : 'Post saved on this device'}
-          </Text>
-          {published.sensitive ? <Text style={{ color: theme.textMuted }}>People will see a sensitive media warning before viewing your post.</Text> : null}
-          {published.shareLink ? (
-            <PrimaryButton label="Share link" variant="secondary" onPress={() =>
-              void Share.share({ message: generatePostLink(published.id) }).catch(() => {})
-            } />
-          ) : null}
-          <PrimaryButton label="View profile" onPress={() => {
-            goProfileAfterCreate(me, published.serverId);
-            void useFeedStore.getState().refresh();
-          }} />
-        </View>
-      </SafeAreaView>
-    );
-  }
 
   /*
    * Reel caption: the dark page from the brief. A video card with the caption

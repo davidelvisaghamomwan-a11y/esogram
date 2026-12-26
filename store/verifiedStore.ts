@@ -15,7 +15,9 @@
  * changes the device state first and then fires the request in the background.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onAuthStateChanged } from 'firebase/auth';
 import { create } from 'zustand';
+import { auth } from '@/lib/firebase';
 import {
   nextRenewal,
   VERIFIED_PRICES,
@@ -38,7 +40,9 @@ import {
 import { clearIdDocuments } from '@/lib/verifiedVault';
 import { useProfileStore } from '@/store/profileStore';
 
-const STORAGE_KEY = 'instaclone.verified.v1';
+const STORAGE_KEY_PREFIX = 'esogram.verified.v2:';
+const LEGACY_STORAGE_KEY = 'instaclone.verified.v1';
+const canPersist = typeof window !== 'undefined';
 
 type VerifiedData = {
   status: VerifiedStatus;
@@ -50,6 +54,8 @@ type VerifiedData = {
   /** The text sent with an appeal, kept for the record. */
   appeal: string;
   isVerified: boolean;
+  /** Staff accounts (administrator and platform moderators) are verified automatically. */
+  isStaff: boolean;
   /** meta for a paid badge, legacy for the free route or seed data. */
   verifiedType: VerifiedType;
   /** ISO time the badge started. Null while not verified. */
@@ -90,6 +96,7 @@ function defaults(): VerifiedData {
     rejectionReason: '',
     appeal: '',
     isVerified: false,
+    isStaff: false,
     verifiedType: 'none',
     verifiedAt: null,
     subscriptionEnd: null,
@@ -114,8 +121,63 @@ function dataOf(state: VerifiedState): VerifiedData {
 }
 
 function persist(state: VerifiedState) {
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(dataOf(state))).catch(() => {});
+  const uid = auth?.currentUser?.uid ?? null;
+  if (!uid || !canPersist) return;
+  AsyncStorage.setItem(STORAGE_KEY_PREFIX + uid, JSON.stringify(dataOf(state))).catch(() => {});
 }
+
+/** Reads a saved blob for one account. A broken blob starts unverified. */
+function sanitizeVerified(saved: Partial<VerifiedData> | null | undefined): VerifiedData {
+  let data = defaults();
+  if (!saved) return data;
+  data = { ...data, ...saved };
+  // A half-written blob must not claim a badge without a subscription
+  // or a legacy review approval.
+  data.isVerified = Boolean(
+    saved.isVerified && (saved.subscription || saved.verifiedType === 'legacy')
+  );
+  data.receipts = Array.isArray(saved.receipts) ? saved.receipts : [];
+  data.isStaff = Boolean(saved.isStaff);
+  data.verifiedType = data.isVerified
+    ? saved.verifiedType ?? (saved.subscription ? 'meta' : 'legacy')
+    : 'none';
+  data.verifiedAt = data.isVerified
+    ? saved.verifiedAt ?? data.subscription?.startedAt ?? null
+    : null;
+  data.subscriptionEnd = data.isVerified
+    ? data.subscription?.renewsAt ?? saved.subscriptionEnd ?? null
+    : null;
+  return data;
+}
+
+let hydratedUid: string | null | undefined;
+let hydrationGeneration = 0;
+let initialHydrationComplete = false;
+
+/** Loads one account's local verification cache. Never shared between accounts. */
+async function loadForAccount(uid: string | null): Promise<void> {
+  const generation = ++hydrationGeneration;
+  hydratedUid = uid;
+  let data = defaults();
+  if (uid && canPersist) {
+    try {
+      await AsyncStorage.removeItem(LEGACY_STORAGE_KEY).catch(() => {});
+      const raw = await AsyncStorage.getItem(STORAGE_KEY_PREFIX + uid);
+      if (generation !== hydrationGeneration) return;
+      if (raw) data = sanitizeVerified(JSON.parse(raw) as Partial<VerifiedData>);
+    } catch {
+      // A corrupt blob starts unverified.
+    }
+  }
+  if (generation !== hydrationGeneration) return;
+  useVerifiedStore.setState({ ...data, statusReady: true });
+}
+
+// Kept for callers that wait for hydration after a login. The account listener
+// below reloads the store whenever the signed-in account changes.
+const hydrateForCurrentAccount = async () => {
+  await loadForAccount(auth?.currentUser?.uid ?? null);
+};
 
 /** The profile badge and the feed read the profile user, so keep it in step. */
 function syncProfile(verified: boolean) {
@@ -143,38 +205,12 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
   statusReady: false,
 
   hydrate: async () => {
-    if (get().statusReady) return;
-    let data = defaults();
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as Partial<VerifiedData>;
-        data = { ...data, ...saved };
-        // A half-written blob must not claim a badge without a subscription
-        // or a legacy review approval.
-        data.isVerified = Boolean(
-          saved.isVerified && (saved.subscription || saved.verifiedType === 'legacy')
-        );
-        data.receipts = Array.isArray(saved.receipts) ? saved.receipts : [];
-        data.verifiedType = data.isVerified
-          ? saved.verifiedType ?? (saved.subscription ? 'meta' : 'legacy')
-          : 'none';
-        data.verifiedAt = data.isVerified
-          ? saved.verifiedAt ?? data.subscription?.startedAt ?? null
-          : null;
-        data.subscriptionEnd = data.isVerified
-          ? data.subscription?.renewsAt ?? saved.subscriptionEnd ?? null
-          : null;
-      }
-    } catch {
-      // A corrupt blob starts unverified.
-    }
-    set({ ...data, statusReady: true });
-    // The seed profile may say verified; the stored subscription is the truth.
-    syncProfile(data.isVerified);
+    await hydrateForCurrentAccount();
   },
 
   requestVerification: async (request) => {
+    // Staff accounts are verified automatically; never overwrite that state.
+    if (get().isStaff) return { offline: false };
     const now = new Date().toISOString();
     const next: VerifiedRequest = { ...request, submittedAt: now, updatedAt: now };
     set({
@@ -209,6 +245,8 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
   },
 
   subscribe: async (plan, method, last4) => {
+    // Staff accounts already hold automatic verification and membership.
+    if (get().isStaff) return { offline: false };
     const now = new Date();
     const subscription: VerifiedSubscription = {
       plan,
@@ -246,6 +284,7 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
   },
 
   cancelSubscription: () => {
+    if (get().isStaff) return;
     set({
       status: 'none',
       subscription: null,
@@ -282,15 +321,32 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
     const next = data?.status;
     if (next === 'pending' || next === 'approved' || next === 'rejected' || next === 'none') {
       const serverVerified = data?.is_verified === true || data?.staff === true;
-      if (next === 'approved' && serverVerified && !get().subscription) {
+      const staff = data?.staff === true;
+      if (staff) {
         const verifiedAt = typeof data?.verified_at === 'string' ? data.verified_at : new Date().toISOString();
-        set({ status: 'approved', isVerified: true, verifiedType: data?.staff === true ? 'legacy' : 'meta', verifiedAt, subscriptionEnd: null });
+        set({
+          status: 'approved',
+          isVerified: true,
+          isStaff: true,
+          verifiedType: 'legacy',
+          verifiedAt,
+          subscription: null,
+          subscriptionEnd: null,
+          request: null,
+          receipts: [],
+          rejectionReason: '',
+          appeal: '',
+        });
+        syncProfile(true);
+      } else if (next === 'approved' && serverVerified && !get().subscription) {
+        const verifiedAt = typeof data?.verified_at === 'string' ? data.verified_at : new Date().toISOString();
+        set({ status: 'approved', isVerified: true, isStaff: false, verifiedType: 'meta', verifiedAt, subscriptionEnd: null });
         syncProfile(true);
       } else {
         const subscription = get().subscription;
         set({
-          status: next, isVerified: serverVerified,
-          verifiedType: serverVerified ? (data?.staff === true ? 'legacy' : 'meta') : 'none',
+          status: next, isVerified: serverVerified, isStaff: false,
+          verifiedType: serverVerified ? 'meta' : 'none',
           verifiedAt: serverVerified ? get().verifiedAt ?? new Date().toISOString() : null,
           ...(next === 'rejected' || next === 'pending' || next === 'none' ? { subscription: next === 'none' ? null : subscription } : {}),
         });
@@ -304,13 +360,38 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
   reset: () => {
     set({ ...defaults(), statusReady: true });
     syncProfile(false);
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (uid) AsyncStorage.removeItem(STORAGE_KEY_PREFIX + uid).catch(() => {});
     void clearIdDocuments();
   },
 }));
 
-if (typeof window !== 'undefined') {
-  void useVerifiedStore.getState().hydrate();
+if (canPersist) {
+  const firebaseAuth = auth;
+  if (firebaseAuth) {
+    void firebaseAuth
+      .authStateReady()
+      .then(async () => {
+        await loadForAccount(firebaseAuth.currentUser?.uid ?? null);
+        initialHydrationComplete = true;
+      })
+      .catch(() => {
+        initialHydrationComplete = true;
+      });
+    onAuthStateChanged(firebaseAuth, (user) => {
+      if (!initialHydrationComplete) return;
+      const uid = user?.uid ?? null;
+      if (uid === hydratedUid && useVerifiedStore.getState().statusReady) return;
+      // A new account starts clean. Its own cache loads next, and the Worker
+      // stays the only source that can grant a blue tick.
+      useVerifiedStore.setState({ ...defaults(), statusReady: false });
+      void loadForAccount(uid);
+    });
+  } else {
+    void loadForAccount(null).then(() => {
+      initialHydrationComplete = true;
+    });
+  }
 }
 
 /** Read-only helper for code that is not a component. */

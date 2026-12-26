@@ -18,7 +18,7 @@ import { Image, Linking, Pressable, ScrollView, Share, StyleSheet, Text, View } 
 import { useTheme } from '@/lib/theme';
 import { type } from '@/lib/typography';
 import { SESSION_STORAGE_KEY } from '@/lib/session';
-import { signOut } from '@/lib/api';
+import { ApiError, fetchSessionUser, signOut } from '@/lib/api';
 import { clearSecureTokens } from '@/lib/secureTokens';
 import {
   ACCOUNT_LINKS,
@@ -125,16 +125,28 @@ export default function SettingsMainScreen() {
     });
     if (!ok) return;
     await useAccountStore.getState().logout();
+    const nextAccount = useAccountStore.getState().active();
     // Firebase keeps its own session in AsyncStorage; signOut clears it.
     await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
-    // The 2FA key and saved-login token must not survive a logout.
-    await clearSecureTokens();
-    await signOut().catch(() => {});
+    if (!nextAccount) {
+      // The 2FA key and saved-login token must not survive the last logout.
+      await clearSecureTokens();
+      await signOut().catch(() => {});
+    }
     // The badge belongs to the signed-in account.
     useNotificationStore.setState({ toast: null });
     show(`Logged out of @${me}`);
-    if (remaining.length > 0) {
-      goReplace(`/profile/${remaining[0].username}`);
+    if (nextAccount) {
+      // The next account may need its authenticator code on this phone.
+      try {
+        await fetchSessionUser();
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'two_factor_required') {
+          goReplace('/login');
+          return;
+        }
+      }
+      goReplace(`/profile/${nextAccount.username}`);
       return;
     }
     goReplace('/login');

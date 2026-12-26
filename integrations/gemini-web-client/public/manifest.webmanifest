@@ -1,0 +1,9 @@
+{
+  "name": "Esogram",
+  "short_name": "Esogram",
+  "description": "Esogram web app — feed, stories, reels, and creator profiles.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#000000"
+}

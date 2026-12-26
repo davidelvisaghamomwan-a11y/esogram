@@ -264,8 +264,11 @@ export async function createStory(
 }
 
 /** DELETE /api/stories/:id */
-export function deleteStoryRemote(id: string): Promise<boolean> {
-  return send(`/api/stories/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export function deleteStoryRemote(id: string, reason?: string): Promise<boolean> {
+  return send(`/api/stories/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    ...(reason ? { body: JSON.stringify({ reason }) } : {}),
+  });
 }
 
 /** POST /api/stories/:id/seen */

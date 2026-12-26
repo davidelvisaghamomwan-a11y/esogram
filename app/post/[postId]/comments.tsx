@@ -35,7 +35,12 @@ export default function PostCommentsScreen() {
   const users = useProfileStore((state) => state.users);
 
   const author = local?.username ?? post?.author.username;
-  const image = local?.image;
+  // A post opened from the feed has its media only in the feed copy; videos use their poster.
+  const feedImage = post?.image;
+  const feedUri =
+    typeof feedImage === 'string' ? feedImage : feedImage && typeof feedImage === 'object' ? feedImage.uri : undefined;
+  const localImage = local?.image;
+  const image = typeof localImage === 'string' ? localImage : feedUri;
   const caption = local?.caption ?? post?.caption;
 
   return (
@@ -79,6 +84,7 @@ export default function PostCommentsScreen() {
         commentCount={post?.comments?.length ?? 0}
         fallbackComments={post?.comments}
         highlightCommentId={highlightCommentId}
+        onClose={() => goBack(`/post/${postId}`)}
       />
     </SafeAreaView>
   );

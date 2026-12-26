@@ -7,9 +7,7 @@
  * `Why this ad?`, report and hide one tap away.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useIsFocused } from '@react-navigation/native';
 import { Image } from 'expo-image';
-import { useOnScreen } from '@/lib/hooks/useOnScreen';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -25,16 +23,19 @@ import {
 } from 'react-native';
 import { AD_COLORS, AD_UNITS } from '@/config/ads';
 import { recordAdEvent, type DeliveredAd } from '@/lib/api';
-import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { useAdStore } from '@/store/adStore';
+import { useStaffStore } from '@/store/staffStore';
 import { useTheme } from '@/lib/theme';
 import { Icon } from '@/components/Icon';
 import { InMobiNativeCard } from './InMobiNativeCard';
+import { AdvertiserAvatar } from './AdvertiserAvatar';
 
 type Props = {
   ad?: DeliveredAd | null;
   placement: 'feed' | 'reels';
   variant?: 'feed' | 'reels';
+  /** True only while this card is the focused feed item. */
+  active?: boolean;
   onHidden?: () => void;
 };
 
@@ -56,14 +57,17 @@ function formatCta(value: string): string {
   }
 }
 
-export function NativeAdCard({ ad, placement, onHidden }: Props) {
+export function NativeAdCard({ ad, placement, active = false, onHidden }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const adUnitId = placement === 'reels' ? AD_UNITS.nativeReels : AD_UNITS.nativeFeed;
+  const isPremium = useAdStore((state) => state.isPremium);
+  const adsRemoved = useAdStore((state) => state.adsRemoved);
   const hiddenAds = useAdStore((state) => state.hiddenAds);
   const mutedAdvertisers = useAdStore((state) => state.mutedAdvertisers);
   const hideAd = useAdStore((state) => state.hideAd);
   const reportAd = useAdStore((state) => state.reportAd);
+  const staffAccess = useStaffStore((state) => state.hasAccess) === true;
   const recorded = useRef(false);
   const fade = useRef(new Animated.Value(0)).current;
   const [closed, setClosed] = useState(false);
@@ -72,6 +76,8 @@ export function NativeAdCard({ ad, placement, onHidden }: Props) {
 
   const advertiser = ad ? String(ad.advertiser_label || ad.advertiser_username || 'Advertiser') : 'Esogram';
   const unit = ad ? ad.id : adUnitId;
+  const adsOff = !staffAccess && (isPremium || adsRemoved);
+  const hiddenForUser = !staffAccess && (hiddenAds.includes(unit) || mutedAdvertisers.includes(advertiser));
 
   useEffect(() => {
     Animated.timing(fade, { toValue: 1, duration: 260, useNativeDriver: true }).start();
@@ -80,29 +86,28 @@ export function NativeAdCard({ ad, placement, onHidden }: Props) {
   // One impression per mount. The Worker dedupes nothing here: a scroll past
   // is a real view, as on Instagram.
   useEffect(() => {
-    if (recorded.current || closed || !ad) return;
-    if (hiddenAds.includes(unit) || mutedAdvertisers.includes(advertiser)) return;
+    if (recorded.current || closed || adsOff || hiddenForUser || !ad) return;
     recorded.current = true;
     void recordAdEvent(ad.id, 'impression', placement.toUpperCase()).catch(() => {});
-  }, [ad, advertiser, closed, hiddenAds, mutedAdvertisers, placement, unit]);
+  }, [ad, adsOff, closed, hiddenForUser, placement]);
 
-  if (closed) return null;
-  if (hiddenAds.includes(unit) || mutedAdvertisers.includes(advertiser)) return null;
+  if (closed || adsOff || hiddenForUser) return null;
   if (!ad) return <InMobiNativeCard placement={placement} onHidden={onHidden} />;
 
   const close = () => {
     setClosed(true);
-    hideAd(unit, placement, advertiser);
+    hideAd(unit, placement);
     onHidden?.();
   };
 
   const open = () => {
     void recordAdEvent(ad.id, 'click', placement.toUpperCase()).catch(() => {});
-    if (ad.cta_url) {
-      Linking.openURL(ad.cta_url).catch(() => {});
-    } else {
-      router.push('/ads/settings' as never);
-    }
+    // The advert destination opens in the phone's browser or its own app,
+    // never inside an in-app web view.
+    if (!ad.cta_url) return;
+    void Linking.openURL(ad.cta_url).catch(() => {
+      Alert.alert('Could not open link', 'Try again later.');
+    });
   };
 
   const share = () => {
@@ -139,15 +144,14 @@ export function NativeAdCard({ ad, placement, onHidden }: Props) {
 
   const openMenu = () => {
     Alert.alert('Ad options', `Paid for by ${advertiser}.`, [
+      { text: 'Hide Ad', style: 'destructive', onPress: close },
+      { text: 'Report Ad', onPress: report },
       { text: 'Why this ad?', onPress: whyThisAd },
-      { text: 'Report ad', onPress: report },
-      { text: 'Hide ad', style: 'destructive', onPress: close },
     ]);
   };
 
   const cta = formatCta(ad.cta_type || 'LEARN_MORE');
-  const avatarUrl = ad.advertiser_avatar_url ?? '';
-  const initial = advertiser.replace(/^@+/, '').slice(0, 1).toUpperCase() || 'A';
+  const logoUrl = ad.advertiser_logo_url ?? null;
 
   return (
     <Animated.View
@@ -155,13 +159,7 @@ export function NativeAdCard({ ad, placement, onHidden }: Props) {
       accessibilityRole="none">
       <View style={styles.header}>
         <View style={styles.avatarWrap}>
-          {avatarUrl ? (
-            <Image source={{ uri: avatarUrl }} style={styles.avatarImage} contentFit="cover" transition={120} />
-          ) : (
-            <View style={[styles.avatarImage, styles.avatarFallback, { backgroundColor: theme.accent }]}>
-              <Text style={styles.avatarLetter}>{initial}</Text>
-            </View>
-          )}
+          <AdvertiserAvatar uri={logoUrl} size={38} />
         </View>
         <View style={styles.headerText}>
           <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
@@ -189,7 +187,7 @@ export function NativeAdCard({ ad, placement, onHidden }: Props) {
             transition={160}
           />
         ) : ad.media_type === 'VIDEO' && ad.media_url ? (
-          <AdVideo uri={ad.media_url} />
+          <AdVideo uri={ad.media_url} active={active} />
         ) : (
           <View style={[styles.media, styles.mediaFallback]}>
             <Ionicons name="sparkles" size={26} color={AD_COLORS.ctaBg} />
@@ -265,30 +263,30 @@ export function NativeAdCard({ ad, placement, onHidden }: Props) {
   );
 }
 
-function AdVideo({ uri }: { uri: string }) {
-  // The ad video follows the screen and its own place in the feed. Leaving Home
-  // stops it, and so does scrolling the card out of view. It plays on from where
-  // it stopped when the card comes back.
-  const focused = useIsFocused();
-  const { ref, visible } = useOnScreen();
+function AdVideo({ uri, active }: { uri: string; active: boolean }) {
+  // The feed's single viewability owner sends `active` to exactly one item, so
+  // an advert never plays beside an organic post. Off-screen cards stay paused.
   const [muted, setMuted] = useState(true);
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = true;
     instance.muted = true;
   });
-  const shouldPlay = focused && visible;
 
   useEffect(() => {
-    if (shouldPlay) player.play();
-    else player.pause();
-  }, [player, shouldPlay]);
+    try {
+      if (active) player.play();
+      else player.pause();
+    } catch {
+      // The player may be releasing while the list scrolls.
+    }
+  }, [active, player]);
 
   useEffect(() => {
     player.muted = muted;
   }, [muted, player]);
 
   return (
-    <View ref={ref} style={[styles.media, { overflow: 'hidden' }]}>
+    <View style={[styles.media, { overflow: 'hidden' }]}>
       <VideoView
         player={player}
         style={StyleSheet.absoluteFill}
@@ -326,21 +324,6 @@ const styles = StyleSheet.create({
     height: 42,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  avatarImage: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: AD_COLORS.mediaBg,
-  },
-  avatarFallback: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarLetter: {
-    color: '#FFFFFF',
-    fontSize: 17,
-    fontWeight: '800',
   },
   headerText: {
     flex: 1,

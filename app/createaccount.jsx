@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -17,16 +18,25 @@ import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { type } from '@/lib/typography';
 import { LanguageMenu } from '@/components/LanguageMenu';
-import { ApiError, checkUsernameAvailability, isApiConfigured, signUp, signInWithFacebookAccessToken } from '@/lib/api';
-import { isFacebookConfigured, isFirebaseConfigured } from '@/lib/config';
+import { EsogramLogo } from '@/components/EsogramLogo';
 import {
-  facebookAccessTokenFromResult,
-  facebookAuthErrorMessage,
-  useFacebookAuthRequest,
-} from '@/lib/facebookAuth';
+  ApiError,
+  beginGoogleRedirectSignIn,
+  checkUsernameAvailability,
+  completeGoogleRedirectSignIn,
+  isApiConfigured,
+  signInWithGoogleIdToken,
+  signUp,
+} from '@/lib/api';
+import { signInWithGoogleNative } from '@/lib/googleSignIn';
+import { isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
+import { isAccountDisabledError } from '@/lib/disabledApi';
+import { suspendedInfoFromError } from '@/lib/suspendedApi';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { dobProblem, isoFromParts, partsFromISO } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { captureActiveAccountAuth, rememberAccountProfile } from '@/store/accountStore';
 // The rule lives in one place, so every username field agrees.
 import { USERNAME_AVAILABLE, USERNAME_TAKEN, normalizeUsername, usernameError } from '@/lib/username';
 
@@ -38,25 +48,59 @@ const Createaccount = () => {
   const theme = useTheme();
   const styles = makeStyles(theme);
   const { width, gutter } = useLayout();
-  const logoSize = Math.round(Math.min(96, Math.max(64, width * 0.22)));
+  const logoWidth = Math.round(Math.min(160, Math.max(112, width * 0.4)));
+  const logoFont = Math.round(Math.min(44, Math.max(32, width * 0.12)));
 
   const { t } = useLanguage();
 
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
+  const [surname, setSurname] = useState('');
+  const [firstName, setFirstName] = useState('');
   const [dob, setDob] = useState(partsFromISO(''));
   const [gender, setGender] = useState('Prefer not to say');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [facebookBusy, setFacebookBusy] = useState(false);
-  const [facebookRequest, , promptFacebook] = useFacebookAuthRequest();
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [usernameStatus, setUsernameStatus] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
   // The rule answers as you type, before any request goes out.
   const handleProblem = username.length ? usernameError(normalizeUsername(username)) : null;
+
+  // Complete a Firebase web Google redirect when returning to /createaccount.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !isApiConfigured || !isFirebaseConfigured) return;
+    let active = true;
+    void (async () => {
+      try {
+        const redirected = await completeGoogleRedirectSignIn();
+        if (!active || !redirected) return;
+        if (redirected.profile) {
+          await useAccountDeleteStore.getState().reset();
+          router.replace('/home');
+        } else {
+          router.replace({ pathname: '/finish-signup', params: { name: redirected.displayName } });
+        }
+      } catch (err) {
+        if (!active) return;
+        if (isAccountDisabledError(err)) {
+          useSuspendedStore.getState().setSuspended(suspendedInfoFromError(err, 'this account'));
+          router.replace('/account/suspended');
+          return;
+        }
+        if (err instanceof ApiError && err.code === 'two_factor_required') {
+          router.replace('/');
+          return;
+        }
+        setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // A good name is checked shortly after typing stops, so the field can answer
   // "Available" without a submit.
@@ -91,10 +135,15 @@ const Createaccount = () => {
       return;
     }
     const address = email.trim().toLowerCase();
-    if (!displayName.trim()) {
-      setError('Enter your full name.');
+    if (!surname.trim()) {
+      setError('Enter your surname.');
       return;
     }
+    if (!firstName.trim()) {
+      setError('Enter your name.');
+      return;
+    }
+    const fullName = `${firstName.trim()} ${surname.trim()}`;
     if (!EMAIL_PATTERN.test(address)) {
       setError(t.createAccount.invalidEmail);
       return;
@@ -113,9 +162,11 @@ const Createaccount = () => {
 
     setBusy(true);
     try {
+      await captureActiveAccountAuth();
       // Email, date of birth and gender go to register together. The Worker
       // refuses the account when the birthday is missing or under 13.
-      await signUp(handle, password, displayName.trim(), address, birthDate, gender);
+      const profile = await signUp(handle, password, fullName, address, birthDate, gender);
+      await rememberAccountProfile(profile).catch(() => false);
       await useAccountDeleteStore.getState().reset();
       router.replace({ pathname: '/verify-email', params: { email: address } });
     } catch (err) {
@@ -126,7 +177,7 @@ const Createaccount = () => {
             : t.createAccount.usernameTaken
         );
       } else if (err instanceof ApiError && err.code === 'missing_full_name') {
-        setError('Enter your full name.');
+        setError('Enter your surname and name.');
       } else if (err instanceof ApiError && err.code === 'invalid_email') {
         setError(t.createAccount.invalidEmail);
       } else if (err instanceof ApiError && err.code === 'weak_password') {
@@ -148,35 +199,54 @@ const Createaccount = () => {
     }
   };
 
-  const handleFacebookLogin = async () => {
-    if (busy || facebookBusy) return;
+  const handleGoogleLogin = async () => {
+    if (busy || googleBusy) return;
     setError('');
-    if (!isFacebookConfigured) {
-      setError('Facebook sign-in is not configured. Check the Facebook App ID in the build configuration.');
+    if (Platform.OS !== 'web' && !isGoogleConfigured) {
+      setError('Google sign-in needs the Android and Web OAuth client IDs to be configured for Esogram.');
       return;
     }
-    if (!facebookRequest) {
-      setError('Facebook sign-in is still loading. Try again in a moment.');
+    if (Platform.OS === 'web' && !isFirebaseConfigured) {
+      setError(t.login.notConfigured);
       return;
     }
-    setFacebookBusy(true);
+    setGoogleBusy(true);
     try {
-      const result = await promptFacebook();
-      const resultError = facebookAuthErrorMessage(result);
-      if (resultError) throw new Error(resultError);
-      const accessToken = facebookAccessTokenFromResult(result);
-      if (!accessToken) return;
-      const signedIn = await signInWithFacebookAccessToken(accessToken);
+      await captureActiveAccountAuth();
+      let signedIn;
+      if (Platform.OS === 'web') {
+        await beginGoogleRedirectSignIn();
+        return;
+      }
+      const outcome = await signInWithGoogleNative();
+      if (outcome.status === 'cancelled') return;
+      if (outcome.status === 'failed') {
+        setError(outcome.message);
+        return;
+      }
+      if (!outcome.idToken) throw new Error('Google did not return an ID token.');
+      signedIn = await signInWithGoogleIdToken(outcome.idToken);
       if (signedIn.profile) {
+        await rememberAccountProfile(signedIn.profile).catch(() => false);
+        await useAccountDeleteStore.getState().reset();
         router.replace('/home');
       } else {
         router.replace({ pathname: '/finish-signup', params: { name: signedIn.displayName } });
       }
     } catch (err) {
       if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
-      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
+      if (isAccountDisabledError(err)) {
+        useSuspendedStore.getState().setSuspended(suspendedInfoFromError(err, 'this account'));
+        router.replace('/account/suspended');
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'two_factor_required') {
+        router.replace('/');
+        return;
+      }
+      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
     } finally {
-      setFacebookBusy(false);
+      setGoogleBusy(false);
     }
   };
 
@@ -223,26 +293,29 @@ const Createaccount = () => {
         contentContainerStyle={[styles.content, { paddingHorizontal: gutter }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-        <Image
-          source={require('../assets/images/icon.png')}
-          style={[styles.logo, { width: logoSize, height: logoSize }]}
-          resizeMode="contain"
-          accessibilityLabel="Esogram"
-        />
+        <View style={styles.logo}>
+          <EsogramLogo
+            markWidth={logoWidth}
+            fontSize={logoFont}
+            tone={theme.isDark ? 'light' : 'dark'}
+            stacked
+          />
+        </View>
 
         <Text style={styles.helper}>{t.createAccount.helper}</Text>
 
         <TouchableOpacity
-          style={styles.facebookRow}
-          onPress={handleFacebookLogin}
-          disabled={busy || facebookBusy}
-          accessibilityRole="button">
-          {facebookBusy ? <ActivityIndicator color={theme.facebook} /> : (
-            <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
-              <Text style={styles.facebookBadgeText}>f</Text>
-            </View>
+          style={styles.googleRow}
+          onPress={handleGoogleLogin}
+          disabled={busy || googleBusy}
+          accessibilityRole="button"
+          accessibilityLabel="Continue with Google">
+          {googleBusy ? (
+            <ActivityIndicator color={theme.google} />
+          ) : (
+            <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
           )}
-          <Text style={[styles.facebookLabel, type.bodyStrong]}>{t.login.facebook}</Text>
+          <Text style={[styles.googleLabel, type.bodyStrong]}>Continue with Google</Text>
         </TouchableOpacity>
 
         <View style={styles.orRow}>
@@ -261,15 +334,32 @@ const Createaccount = () => {
           autoCorrect={false}
           style={styles.field}
         />
-        <TextInput
-          placeholder="Full name (required)"
-          placeholderTextColor={theme.textMuted}
-          value={displayName}
-          onChangeText={setDisplayName}
-          autoCapitalize="words"
-          autoCorrect={false}
-          style={styles.field}
-        />
+        <View style={styles.nameRow}>
+          <TextInput
+            placeholder="Surname"
+            placeholderTextColor={theme.textMuted}
+            value={surname}
+            onChangeText={setSurname}
+            autoCapitalize="words"
+            autoCorrect={false}
+            textContentType="familyName"
+            autoComplete="family-name"
+            accessibilityLabel="Surname"
+            style={[styles.field, styles.nameField]}
+          />
+          <TextInput
+            placeholder="Name"
+            placeholderTextColor={theme.textMuted}
+            value={firstName}
+            onChangeText={setFirstName}
+            autoCapitalize="words"
+            autoCorrect={false}
+            textContentType="givenName"
+            autoComplete="given-name"
+            accessibilityLabel="Name"
+            style={[styles.field, styles.nameField]}
+          />
+        </View>
         <TextInput
           placeholder={t.createAccount.usernamePlaceholder}
           placeholderTextColor={theme.textMuted}
@@ -294,15 +384,16 @@ const Createaccount = () => {
             {usernameStatus}
           </Text>
         ) : null}
-        <Text style={[styles.fieldLabel, type.overline]}>Date of birth</Text>
-        <DateOfBirthField
-          value={dob}
-          onChange={(next) => {
-            setDob(next);
-            setError('');
-          }}
-          hint="Required. Only you can see this."
-        />
+        <View style={styles.dobSection}>
+          <DateOfBirthField
+            value={dob}
+            onChange={(next) => {
+              setDob(next);
+              setError('');
+            }}
+            hint="Required. Only you can see this."
+          />
+        </View>
         <Text style={[styles.fieldLabel, type.overline]}>Gender</Text>
         <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
           {['Male', 'Female', 'Prefer not to say'].map((option) => {
@@ -402,7 +493,6 @@ const makeStyles = (theme) => ({
     paddingBottom: 24,
   },
   logo: {
-    borderRadius: 20,
     alignSelf: 'center',
   },
   helper: {
@@ -413,36 +503,25 @@ const makeStyles = (theme) => ({
     marginBottom: 18,
     lineHeight: 19,
   },
-  facebookRow: {
+  googleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 10,
     minHeight: TOUCH_TARGET,
+    backgroundColor: theme.elevated,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 8,
   },
-  facebookBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  facebookBadgeText: {
-    color: theme.onAccent,
-    fontSize: 15,
+  googleG: {
+    fontSize: 20,
     fontWeight: '700',
-    lineHeight: 18,
   },
-  facebookLabel: {
+  googleLabel: {
     color: theme.text,
     fontSize: 15,
     fontWeight: '600',
-  },
-  facebookNote: {
-    color: theme.textMuted,
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: 6,
   },
   orRow: {
     flexDirection: 'row',
@@ -460,6 +539,16 @@ const makeStyles = (theme) => ({
     color: theme.textMuted,
     fontSize: 13,
     fontWeight: '600',
+  },
+  nameRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  nameField: {
+    flex: 1,
+  },
+  dobSection: {
+    marginTop: 18,
   },
   field: {
     borderBottomWidth: 1,

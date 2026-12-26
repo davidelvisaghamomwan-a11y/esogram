@@ -19,7 +19,8 @@ const handlers = await import(`data:text/javascript;base64,${Buffer.from(source)
 
 const db = new DatabaseSync(':memory:');
 db.exec(`
-  CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, display_name TEXT, is_private INTEGER, deactivated_at TEXT, deletion_requested_at TEXT, avatar_key TEXT, is_verified INTEGER, is_ai INTEGER DEFAULT 0);
+  CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, display_name TEXT, is_private INTEGER, deactivated_at TEXT, deletion_requested_at TEXT, avatar_key TEXT, is_verified INTEGER, is_ai INTEGER DEFAULT 0, email TEXT);
+  CREATE TABLE platform_moderators (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, user_id TEXT, added_by TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, caption TEXT, save_to_archive INTEGER DEFAULT 1, is_highlighted INTEGER DEFAULT 0, highlight_id TEXT);
   CREATE TABLE story_archive (story_id TEXT PRIMARY KEY, user_id TEXT, media_key TEXT, created_at TEXT, archived_at TEXT, is_archived INTEGER DEFAULT 1);
   CREATE TABLE story_highlights (id TEXT PRIMARY KEY, user_id TEXT, title TEXT, cover_key TEXT, created_at TEXT);
@@ -30,7 +31,8 @@ db.exec(`
   CREATE TABLE story_poll_votes (story_id TEXT, user_id TEXT, option_index INTEGER, created_at TEXT, PRIMARY KEY(story_id, user_id));
   CREATE TABLE story_question_answers (id TEXT PRIMARY KEY, story_id TEXT, user_id TEXT, answer TEXT, created_at TEXT);
   CREATE TABLE story_reply_ai (message_id TEXT PRIMARY KEY, story_id TEXT, character_id TEXT, reply_message_id TEXT, status TEXT, created_at TEXT, completed_at TEXT);
-  CREATE TABLE notifications (id TEXT PRIMARY KEY, user_id TEXT, actor_id TEXT, type TEXT, post_id TEXT, story_id TEXT, thread_id TEXT, created_at TEXT, read_at TEXT);
+  CREATE TABLE notifications (id TEXT PRIMARY KEY, user_id TEXT, actor_id TEXT, type TEXT, post_id TEXT, story_id TEXT, thread_id TEXT, moderation_reason TEXT, moderation_content_type TEXT, created_at TEXT, read_at TEXT);
+  CREATE TABLE moderation_audit (id TEXT PRIMARY KEY, moderator_id TEXT, target_user_id TEXT, action TEXT, reason TEXT, created_at TEXT);
   CREATE TABLE threads (id TEXT PRIMARY KEY, created_at TEXT);
   CREATE TABLE thread_members (thread_id TEXT, user_id TEXT);
   CREATE TABLE messages (id TEXT PRIMARY KEY, thread_id TEXT, sender_id TEXT, body TEXT, media_key TEXT, created_at TEXT, kind TEXT, duration_ms INTEGER, story_id TEXT, story_action TEXT, story_highlight_id TEXT, story_thumb_key TEXT);
@@ -38,9 +40,11 @@ db.exec(`
   CREATE TABLE user_settings (user_id TEXT, key TEXT, value TEXT, updated_at TEXT, PRIMARY KEY(user_id, key));
 
   INSERT INTO users VALUES
-    ('owner', 'maya', 'Maya', 0, NULL, NULL, 'profile/owner/avatar.jpg', 1, 0),
-    ('friend', 'friend', 'Friend', 0, NULL, NULL, 'profile/friend/avatar.jpg', 0, 0),
-    ('other', 'other', 'Other', 0, NULL, NULL, NULL, 0, 0);
+    ('owner', 'maya', 'Maya', 0, NULL, NULL, 'profile/owner/avatar.jpg', 1, 0, 'owner@test'),
+    ('friend', 'friend', 'Friend', 0, NULL, NULL, 'profile/friend/avatar.jpg', 0, 0, 'friend@test'),
+    ('other', 'other', 'Other', 0, NULL, NULL, NULL, 0, 0, 'other@test'),
+    ('mod', 'moduser', 'Mod', 0, NULL, NULL, NULL, 1, 0, 'mod@test');
+  INSERT INTO platform_moderators VALUES ('pm-1', 'mod@test', 'mod', 'admin', '2026-12-01T00:00:00.000Z');
 
   INSERT INTO stories (id, user_id, audience, media_key, media_type, created_at, expires_at, moderation_status, poster_key, duration, background_color, stickers, text_layers, drawings, caption, save_to_archive, is_highlighted, highlight_id) VALUES
     ('vid-arch', 'owner', 'EVERYONE', 'story/owner/vid.mp4', 'VIDEO', '2026-12-19T10:00:00.000Z', '2026-12-20T10:00:00.000Z', 'approved', 'story/owner/vid.jpg', 7, '#000', '[]', '[]', '[]', 'Archived clip', 1, 1, 'hl-1'),
@@ -69,7 +73,7 @@ db.exec(`
   INSERT INTO story_question_answers VALUES ('q1', 'vid-arch', 'friend', 'Nice', '2026-12-19T10:07:00.000Z');
   INSERT INTO story_mentions VALUES ('vid-arch', 'friend');
   INSERT INTO story_reply_ai VALUES ('m1', 'vid-arch', 'owner', NULL, 'done', '2026-12-19T10:08:00.000Z', NULL);
-  INSERT INTO notifications VALUES ('n1', 'owner', 'friend', 'story_reply', NULL, 'vid-arch', 't1', '2026-12-19T10:08:00.000Z', NULL);
+  INSERT INTO notifications (id, user_id, actor_id, type, post_id, story_id, thread_id, created_at, read_at) VALUES ('n1', 'owner', 'friend', 'story_reply', NULL, 'vid-arch', 't1', '2026-12-19T10:08:00.000Z', NULL);
 
   INSERT INTO threads VALUES ('t1', '2026-12-19T10:08:00.000Z');
   INSERT INTO thread_members VALUES ('t1', 'owner'), ('t1', 'friend');
@@ -202,6 +206,23 @@ assert.equal(count("SELECT COUNT(*) AS count FROM stories WHERE id='vid-active'"
 assert.equal(count("SELECT COUNT(*) AS count FROM stories WHERE id='friend-pic'"), 1, 'another owner story is untouched');
 assert.equal((await data(await handlers.listStoryArchive(request('owner'), env))).stories.length, 0);
 await assert.rejects(() => handlers.deleteStoryArchive(request(null, 'DELETE'), env), (error) => error.status === 401);
+
+// 6b. A platform moderator removes another account's story with a reason, notification and audit.
+await assert.rejects(
+  () => handlers.deleteStory(request('mod', 'DELETE', {}, '/api/stories/friend-pic'), env, { id: 'friend-pic' }),
+  (error) => error.status === 400 && error.code === 'invalid_reason'
+);
+const staffDeleted = await data(await handlers.deleteStory(request('mod', 'DELETE', { reason: 'Community guidelines' }, '/api/stories/friend-pic'), env, { id: 'friend-pic' }));
+assert.equal(staffDeleted.deleted, true);
+assert.equal(files.has('story/friend/pic.jpg'), false, 'staff removal deletes the story media');
+assert.equal(count("SELECT COUNT(*) AS count FROM stories WHERE id='friend-pic'"), 0);
+const staffNotice = db.prepare("SELECT * FROM notifications WHERE user_id='friend' AND type='moderation_removed'").get();
+assert.equal(staffNotice.actor_id, 'mod');
+assert.equal(staffNotice.moderation_reason, 'Community guidelines');
+assert.equal(staffNotice.moderation_content_type, 'story');
+const staffAudit = db.prepare("SELECT * FROM moderation_audit WHERE target_user_id='friend' AND action='story_deleted'").get();
+assert.equal(staffAudit.moderator_id, 'mod');
+assert.match(staffAudit.reason, /Community guidelines/);
 
 // 7. Static checks: upload generates a poster frame and server accepts poster_key.
 const storyStore = readFileSync(new URL('../store/storyStore.ts', import.meta.url), 'utf8');

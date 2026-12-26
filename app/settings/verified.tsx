@@ -19,6 +19,7 @@
  *   /settings/verified/status     review state, receipts, cancel
  */
 import * as Haptics from 'expo-haptics';
+import { useEffect } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
@@ -30,6 +31,7 @@ import {
   planLabel,
 } from '@/data/mockVerified';
 import { useVerifiedStore } from '@/store/verifiedStore';
+import { useStaffStore } from '@/store/staffStore';
 import { useProfileStore, followersOf } from '@/store/profileStore';
 import { BlueGradient } from '@/components/verified/BlueGradient';
 import {
@@ -49,6 +51,11 @@ export default function EsogramVerifiedScreen() {
   const users = useProfileStore((state) => state.users);
   const following = useProfileStore((state) => state.following);
   const status = useVerifiedStore((state) => state.status);
+  const isStaffVerified = useVerifiedStore((state) => state.isStaff);
+  const refreshStatus = useVerifiedStore((state) => state.refreshStatus);
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
+  const staffAccount = isStaffVerified || staffAccess === true;
   const request = useVerifiedStore((state) => state.request);
   const subscription = useVerifiedStore((state) => state.subscription);
   const rejectionReason = useVerifiedStore((state) => state.rejectionReason);
@@ -56,6 +63,11 @@ export default function EsogramVerifiedScreen() {
   const cancelRequest = useVerifiedStore((state) => state.cancelRequest);
   const cancelSubscription = useVerifiedStore((state) => state.cancelSubscription);
   const { notice, show } = useNotice();
+
+  useEffect(() => {
+    void checkStaff();
+    void refreshStatus().catch(() => {});
+  }, [checkStaff, refreshStatus]);
 
   const followers = followersOf({ users, following }, me).length;
 
@@ -89,10 +101,41 @@ export default function EsogramVerifiedScreen() {
 
   return (
     <VerifiedScreen title="Esogram Verified">
+      {/* Staff accounts are verified automatically and need no request. */}
+      {staffAccount ? (
+        <>
+          <BlueGradient style={styles.hero} from="#0095F6" to="#7C3AED">
+            <View style={styles.verifiedTop}>
+              <View style={styles.heroBadge}>
+                <Ionicons name="checkmark-circle" size={40} color="#FFFFFF" />
+              </View>
+              <Text style={styles.heroKicker}>STAFF ACCOUNT</Text>
+            </View>
+            <Text style={styles.heroTitle}>You&apos;re Verified</Text>
+            <Text style={styles.heroBody}>@{me} is verified automatically as a staff account.</Text>
+          </BlueGradient>
+          <VerifiedCard>
+            <Row label="Status" value="Verified automatically" />
+            <Row label="Verification" value="Active · no request needed" />
+            <Row label="Premium" value="Active automatically" last />
+          </VerifiedCard>
+          <View style={styles.stack}>
+            <VerifiedButton
+              label="View staff membership"
+              onPress={() => go('/settings/subscription')}
+            />
+          </View>
+          <VerifiedNote
+            text="Staff accounts keep the blue tick and Esogram Premium while their staff role is active."
+            icon="shield-checkmark-outline"
+          />
+        </>
+      ) : null}
+
       {/* ---------------------------------------------------------------- */}
       {/* Not verified                                                      */}
       {/* ---------------------------------------------------------------- */}
-      {status === 'none' ? (
+      {!staffAccount && status === 'none' ? (
         <>
           <BlueGradient style={styles.hero}>
             <View style={styles.heroTop}>
@@ -164,7 +207,7 @@ export default function EsogramVerifiedScreen() {
       {/* ---------------------------------------------------------------- */}
       {/* Pending                                                           */}
       {/* ---------------------------------------------------------------- */}
-      {status === 'pending' ? (
+      {!staffAccount && status === 'pending' ? (
         <>
           <View
             style={[
@@ -235,7 +278,7 @@ export default function EsogramVerifiedScreen() {
       {/* ---------------------------------------------------------------- */}
       {/* Approved                                                          */}
       {/* ---------------------------------------------------------------- */}
-      {status === 'approved' && subscription ? (
+      {!staffAccount && status === 'approved' && subscription ? (
         <>
           <BlueGradient style={styles.hero} from="#0095F6" to="#7C3AED">
             <View style={styles.verifiedTop}>
@@ -294,7 +337,7 @@ export default function EsogramVerifiedScreen() {
       {/* ---------------------------------------------------------------- */}
       {/* Rejected                                                          */}
       {/* ---------------------------------------------------------------- */}
-      {status === 'rejected' ? (
+      {!staffAccount && status === 'rejected' ? (
         <>
           <View
             style={[
@@ -351,7 +394,7 @@ export default function EsogramVerifiedScreen() {
         </>
       ) : null}
 
-      {status === 'approved' && !subscription ? (
+      {!staffAccount && status === 'approved' && !subscription ? (
         <>
           <BlueGradient style={styles.hero}>
             <View style={styles.verifiedTop}>

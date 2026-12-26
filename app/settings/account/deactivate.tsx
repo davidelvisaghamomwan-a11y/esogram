@@ -107,8 +107,13 @@ export default function DeactivateAccountScreen() {
   const logOutInstead = async () => {
     const store = useAccountStore.getState();
     await store.logout().catch(() => {});
-    await signOut().catch(() => {});
     await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
+    const nextAccount = useAccountStore.getState().active();
+    if (nextAccount) {
+      goReplace(`/profile/${nextAccount.username}`);
+      return;
+    }
+    await signOut().catch(() => {});
     goReplace('/login');
   };
 

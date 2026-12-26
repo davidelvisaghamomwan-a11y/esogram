@@ -21,6 +21,7 @@ import { LanguageMenu } from '@/components/LanguageMenu';
 import { EsogramLogo } from '@/components/EsogramLogo';
 import {
   ApiError,
+  type UserProfile,
   createProfileForSignedInAccount,
   isApiConfigured,
   isEmailVerified,
@@ -31,25 +32,17 @@ import {
   signInWithGoogleIdToken,
   beginGoogleRedirectSignIn,
   completeGoogleRedirectSignIn,
-  signInWithFacebookAccessToken,
   signOut,
   fetchSessionUser,
-  getTwoFactorDeviceToken,
-  setTwoFactorDeviceToken,
   verifyLoginTwoFactor,
 } from '@/lib/api';
-import { getSecureToken } from '@/lib/secureTokens';
 import { signInWithGoogleNative } from '@/lib/googleSignIn';
-import { isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
-import {
-  facebookAccessTokenFromResult,
-  facebookAuthErrorMessage,
-  useFacebookAuthRequest,
-} from '@/lib/facebookAuth';
+import { isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
 import { isAccountDisabledError } from '@/lib/disabledApi';
 import { suspendedInfoFromError } from '@/lib/suspendedApi';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import { restoreDeletedAccountSession } from '@/lib/deletedActions';
+import { captureActiveAccountAuth, rememberAccountProfile } from '@/store/accountStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { confirm } from '@/utils/confirm';
@@ -73,9 +66,11 @@ export default function App() {
     username?: string;
     reactivate?: string;
     cancelDeletion?: string;
+    add?: string;
   }>();
   const reactivateMode = params.reactivate === '1';
   const cancelDeletionMode = params.cancelDeletion === '1';
+  const addMode = params.add === '1';
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -91,23 +86,15 @@ export default function App() {
   // An old account is linked by its email, so the Firebase address must be verified.
   const [verified, setVerified] = useState(false);
   const [notice, setNotice] = useState('');
-  const [profileFullName, setProfileFullName] = useState('');
+  const [profileSurname, setProfileSurname] = useState('');
+  const [profileFirstName, setProfileFirstName] = useState('');
   const [profileDob, setProfileDob] = useState<DobParts>(partsFromISO(''));
   const [profileGender, setProfileGender] = useState('Prefer not to say');
   const [googleBusy, setGoogleBusy] = useState(false);
-  const [facebookBusy, setFacebookBusy] = useState(false);
-  const [facebookRequest, , promptFacebook] = useFacebookAuthRequest();
   const [checkingSession, setCheckingSession] = useState(true);
   // Shown when the Worker answers `two_factor_required` after a good password.
   const [twoFactorPrompt, setTwoFactorPrompt] = useState(false);
   const [twoFactorCode, setTwoFactorCode] = useState('');
-
-  // A device that passed the code before keeps its token across restarts.
-  useEffect(() => {
-    void getSecureToken('twoFactorDevice').then((token) => {
-      if (token && !getTwoFactorDeviceToken()) setTwoFactorDeviceToken(token);
-    });
-  }, []);
 
   // /login?username=alex_travels&reactivate=1 pre-fills the hande from the
   // deactivated page. The password is never pre-filled.
@@ -140,6 +127,12 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const restoreSession = async () => {
+      // Add account keeps the current session and shows the login form so a
+      // second account can sign in on this device.
+      if (addMode) {
+        if (active) setCheckingSession(false);
+        return;
+      }
       if (!isApiConfigured || !isFirebaseConfigured) {
         if (active) setCheckingSession(false);
         return;
@@ -172,7 +165,24 @@ export default function App() {
             const needsEmailVerification =
               auth.currentUser.providerData.some((provider) => provider.providerId === 'password') &&
               !auth.currentUser.emailVerified;
-            router.replace(needsEmailVerification ? '/verify-email' : '/home');
+            // The Worker confirms email and the second factor, so a local
+            // Firebase session alone is not enough to open Home.
+            let profile: Awaited<ReturnType<typeof fetchSessionUser>> = null;
+            try {
+              profile = await fetchSessionUser();
+            } catch (err) {
+              if (!active) return;
+              if (openDisabledPage(err, auth.currentUser.email ?? 'this account')) return;
+              if (err instanceof ApiError && (err.code === 'two_factor_required' || err.code === 'account_disabled' || err.code === 'session_required')) throw err;
+              profile = null;
+            }
+            if (!active) return;
+            if (needsEmailVerification) {
+              // The Worker confirms the email by code, so its flag is the truth.
+              router.replace(profile?.emailVerified ? '/home' : '/verify-email');
+              return;
+            }
+            router.replace('/home');
             return;
           }
         }
@@ -184,9 +194,11 @@ export default function App() {
         // A temporary network/server failure must not erase the saved Firebase session.
         // A 403 disabled/suspended account is not temporary: open the reason page.
         if (!active) return;
-        openDisabledPage(err, 'this account');
+        if (openDisabledPage(err, 'this account')) return;
         if (err instanceof ApiError && err.code === 'two_factor_required') {
           setTwoFactorPrompt(true);
+        } else if (err instanceof ApiError && err.code !== 'session_required' && err.code !== 'no_api') {
+          setError(err.message);
         }
       } finally {
         if (active) setCheckingSession(false);
@@ -198,17 +210,22 @@ export default function App() {
     };
     // openDisabledPage only calls stable store methods and router.replace.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router, reactivateMode, cancelDeletionMode]);
+  }, [router, reactivateMode, cancelDeletionMode, addMode]);
 
   const onGoogleLoginPress = async () => {
     if (busy || googleBusy) return;
     setError('');
-    if (!isGoogleConfigured) {
+    if (Platform.OS !== 'web' && !isGoogleConfigured) {
       setError('Google sign-in needs the Android and Web OAuth client IDs to be configured for Esogram.');
+      return;
+    }
+    if (Platform.OS === 'web' && !isFirebaseConfigured) {
+      setError(t.login.notConfigured);
       return;
     }
     setGoogleBusy(true);
     try {
+      await captureActiveAccountAuth();
       let signedIn: Awaited<ReturnType<typeof signInWithGoogleIdToken>>;
       if (Platform.OS === 'web') {
         // Full-page redirect avoids blocked or orphaned Firebase popups on
@@ -228,6 +245,7 @@ export default function App() {
         signedIn = await signInWithGoogleIdToken(outcome.idToken);
       }
       if (signedIn.profile) {
+        await rememberAccountProfile(signedIn.profile).catch(() => false);
         router.replace('/home');
       } else {
         // A new Google account has no username and no date of birth. Both are
@@ -246,55 +264,16 @@ export default function App() {
     }
   };
 
-  const onFacebookLoginPress = async () => {
-    if (busy || facebookBusy) return;
-    setError('');
-    if (!isFacebookConfigured) {
-      setError('Facebook sign-in is not configured yet. Add the Facebook App ID to the Esogram Android build configuration.');
-      return;
-    }
-    if (!facebookRequest) {
-      setError('Facebook sign-in is still loading. Try again in a moment.');
-      return;
-    }
-    setFacebookBusy(true);
-    try {
-      const result = await promptFacebook();
-      const resultError = facebookAuthErrorMessage(result);
-      if (resultError) throw new Error(resultError);
-      const accessToken = facebookAccessTokenFromResult(result);
-      if (!accessToken) return;
-      const signedIn = await signInWithFacebookAccessToken(accessToken);
-      if (signedIn.profile) {
-        router.replace('/home');
-      } else {
-        // A new Facebook account has no username and no date of birth. Both are
-        // required, so the app opens the finish page instead of the feed.
-        router.replace({
-          pathname: '/finish-signup',
-          params: { name: signedIn.displayName },
-        });
-      }
-    } catch (err) {
-      if (openDisabledPage(err, identifier.trim() || 'this account')) return;
-      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
-    } finally {
-      setFacebookBusy(false);
-    }
-  };
-
   const onCreateAccountPress = () => {
     router.navigate('/createaccount');
   };
 
   const onForgotPasswordPress = () => {
-    router.navigate('/forgot-password');
-  };
-
-  // A wrong password sends the user to the "Trouble Logging In?" screen with
-  // the address they tried, so the reset link is one tap away.
-  const goToTroubleLogin = () => {
-    router.navigate({ pathname: '/forgot-password', params: { email: identifier.trim() } });
+    router.navigate(
+      identifier.trim()
+        ? { pathname: '/forgot-password', params: { email: identifier.trim() } }
+        : '/forgot-password'
+    );
   };
 
   /**
@@ -397,9 +376,17 @@ export default function App() {
 
     setBusy(true);
     try {
-      await signIn(identifier.trim(), password);
+      await captureActiveAccountAuth();
+      const profile = await signIn(identifier.trim(), password);
       if (reactivateMode || cancelDeletionMode) {
         await finishDeletionLogin();
+        return;
+      }
+      // Every successful login keeps its own real Firebase session for Switch account.
+      const remembered = await rememberAccountProfile(profile);
+      if (!remembered && addMode) {
+        await signOut().catch(() => {});
+        setError('This device cannot add another account. Remove one in Switch account first.');
         return;
       }
       router.replace('/home');
@@ -425,7 +412,6 @@ export default function App() {
         setError(t.login.notConfigured);
       } else if (err instanceof ApiError && err.status === 401) {
         setError(t.login.wrong);
-        goToTroubleLogin();
       } else if (err instanceof ApiError) {
         // Preserve the actual Firebase/Worker failure instead of hiding setup
         // errors (disabled provider, invalid API key, rejected ID token, etc.)
@@ -456,6 +442,12 @@ export default function App() {
       const profile = await fetchSessionUser();
       if (!profile) {
         setError('Signed in, but this account has no profile yet.');
+        return;
+      }
+      const remembered = await rememberAccountProfile(profile);
+      if (!remembered && addMode) {
+        await signOut().catch(() => {});
+        setError('This device cannot add another account. Remove one in Switch account first.');
         return;
       }
       router.replace('/home');
@@ -505,10 +497,15 @@ export default function App() {
     setError('');
     setNotice('');
     const username = oldUsername.trim().toLowerCase();
-    if (!profileFullName.trim()) {
-      setError('Enter your full name.');
+    if (!profileSurname.trim()) {
+      setError('Enter your surname.');
       return;
     }
+    if (!profileFirstName.trim()) {
+      setError('Enter your name.');
+      return;
+    }
+    const fullName = `${profileFirstName.trim()} ${profileSurname.trim()}`;
     if (!username) {
       setError(t.login.linkMissing);
       return;
@@ -522,7 +519,7 @@ export default function App() {
 
     setBusy(true);
     try {
-      await createProfileForSignedInAccount(username, profileFullName.trim(), birthDate, profileGender);
+      await createProfileForSignedInAccount(username, fullName, birthDate, profileGender);
       router.replace('/home');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'username_taken') {
@@ -605,40 +602,44 @@ export default function App() {
           />
         </View>
 
-        <View style={styles.field}>
-          <TextInput
-            placeholder={t.login.username}
-            placeholderTextColor={theme.textMuted}
-            value={identifier}
-            onChangeText={setIdentifier}
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={styles.fieldInput}
-          />
-        </View>
+        {!twoFactorPrompt && !linking ? (
+          <>
+            <View style={styles.field}>
+              <TextInput
+                placeholder={t.login.username}
+                placeholderTextColor={theme.textMuted}
+                value={identifier}
+                onChangeText={setIdentifier}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={styles.fieldInput}
+              />
+            </View>
 
-        <View style={styles.field}>
-          <TextInput
-            placeholder={t.login.password}
-            placeholderTextColor={theme.textMuted}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry={!showPassword}
-            autoCapitalize="none"
-            autoCorrect={false}
-            onSubmitEditing={onLoginPress}
-            style={styles.fieldInput}
-          />
-          <TouchableOpacity
-            onPress={() => setShowPassword((shown) => !shown)}
-            style={styles.showButton}
-            accessibilityRole="button">
-            <Text style={styles.showLabel}>
-              {showPassword ? t.login.hide : t.login.show}
-            </Text>
-          </TouchableOpacity>
-        </View>
+            <View style={styles.field}>
+              <TextInput
+                placeholder={t.login.password}
+                placeholderTextColor={theme.textMuted}
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                autoCorrect={false}
+                onSubmitEditing={onLoginPress}
+                style={styles.fieldInput}
+              />
+              <TouchableOpacity
+                onPress={() => setShowPassword((shown) => !shown)}
+                style={styles.showButton}
+                accessibilityRole="button">
+                <Text style={styles.showLabel}>
+                  {showPassword ? t.login.hide : t.login.show}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        ) : null}
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
@@ -678,14 +679,30 @@ export default function App() {
         {linking ? (
           <View style={styles.linkPanel}>
             <Text style={styles.linkNotice}>{t.login.noProfile}</Text>
-            <TextInput
-              placeholder="Full name (required)"
-              placeholderTextColor={theme.textMuted}
-              value={profileFullName}
-              onChangeText={setProfileFullName}
-              autoCapitalize="words"
-              style={styles.linkInput}
-            />
+            <View style={styles.linkNameRow}>
+              <TextInput
+                placeholder="Surname"
+                placeholderTextColor={theme.textMuted}
+                value={profileSurname}
+                onChangeText={setProfileSurname}
+                autoCapitalize="words"
+                textContentType="familyName"
+                autoComplete="family-name"
+                accessibilityLabel="Surname"
+                style={[styles.linkInput, styles.linkNameField]}
+              />
+              <TextInput
+                placeholder="Name"
+                placeholderTextColor={theme.textMuted}
+                value={profileFirstName}
+                onChangeText={setProfileFirstName}
+                autoCapitalize="words"
+                textContentType="givenName"
+                autoComplete="given-name"
+                accessibilityLabel="Name"
+                style={[styles.linkInput, styles.linkNameField]}
+              />
+            </View>
             <DateOfBirthField
               value={profileDob}
               onChange={(next) => {
@@ -751,50 +768,42 @@ export default function App() {
           </View>
         ) : null}
 
-        <TouchableOpacity
-          style={[styles.loginButton, busy && styles.loginButtonBusy]}
-          onPress={onLoginPress}
-          disabled={busy}>
-          {busy ? (
-            <ActivityIndicator color={theme.onAccent} />
-          ) : (
-            <Text style={[styles.loginLabel, type.button]}>{t.login.submit}</Text>
-          )}
-        </TouchableOpacity>
+        {!twoFactorPrompt && !linking ? (
+          <>
+            <TouchableOpacity
+              style={[styles.loginButton, (busy || googleBusy) && styles.loginButtonBusy]}
+              onPress={onLoginPress}
+              disabled={busy || googleBusy}>
+              {busy ? (
+                <ActivityIndicator color={theme.onAccent} />
+              ) : (
+                <Text style={[styles.loginLabel, type.button]}>{t.login.submit}</Text>
+              )}
+            </TouchableOpacity>
 
-        <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgot}>
-          <Text style={styles.forgotLabel}>{t.login.forgot}</Text>
-        </TouchableOpacity>
+            <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgot}>
+              <Text style={styles.forgotLabel}>{t.login.forgot}</Text>
+            </TouchableOpacity>
 
-        <View style={styles.orRow}>
-          <View style={styles.orLine} />
-          <Text style={styles.orText}>{t.login.or}</Text>
-          <View style={styles.orLine} />
-        </View>
-
-        <TouchableOpacity
-          style={styles.googleRow}
-          onPress={onGoogleLoginPress}
-          disabled={busy || googleBusy}>
-          {googleBusy ? (
-            <ActivityIndicator color={theme.google} />
-          ) : (
-            <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
-          )}
-          <Text style={[styles.googleLabel, type.bodyStrong]}>Continue with Google</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.facebookRow}
-          onPress={onFacebookLoginPress}
-          disabled={busy || facebookBusy}>
-          {facebookBusy ? <ActivityIndicator color={theme.facebook} /> : (
-            <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
-              <Text style={styles.facebookBadgeText}>f</Text>
+            <View style={styles.orRow}>
+              <View style={styles.orLine} />
+              <Text style={styles.orText}>{t.login.or}</Text>
+              <View style={styles.orLine} />
             </View>
-          )}
-          <Text style={[styles.facebookLabel, type.bodyStrong]}>{t.login.facebook}</Text>
-        </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.googleRow}
+              onPress={onGoogleLoginPress}
+              disabled={busy || googleBusy}>
+              {googleBusy ? (
+                <ActivityIndicator color={theme.google} />
+              ) : (
+                <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
+              )}
+              <Text style={[styles.googleLabel, type.bodyStrong]}>Continue with Google</Text>
+            </TouchableOpacity>
+          </>
+        ) : null}
       </ScrollView>
 
       <View style={styles.footer}>
@@ -899,6 +908,13 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     color: theme.text,
     lineHeight: 18,
   },
+  linkNameRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  linkNameField: {
+    flex: 1,
+  },
   linkInput: {
     backgroundColor: theme.elevated,
     borderWidth: 1,
@@ -945,37 +961,6 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   },
   googleG: { fontSize: 20, fontWeight: '700' },
   googleLabel: { color: theme.text, fontSize: 15, fontWeight: '600' },
-  facebookRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    minHeight: TOUCH_TARGET,
-  },
-  facebookBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  facebookBadgeText: {
-    color: theme.onAccent,
-    fontSize: 15,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  facebookLabel: {
-    color: theme.text,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  facebookNote: {
-    color: theme.textMuted,
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: 6,
-  },
   linkTap: {
     minHeight: TOUCH_TARGET,
     justifyContent: 'center',

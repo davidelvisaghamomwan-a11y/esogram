@@ -9,7 +9,7 @@
  *   username         -> account menu sheet
  *   bell with check  -> post notifications for this account
  *   three dots       -> report / block / share sheet (another account)
- *   plus             -> create sheet (post/reel/story/live)
+ *   live icon        -> /live/go live stream setup
  *   hamburger        -> /settings
  *   avatar           -> photo picker (own) or first highlight (other)
  *   posts            -> scroll to top of the grid
@@ -69,7 +69,7 @@ export function ProfileHeader({
   onAccountMenu,
   onBellPress,
   notificationsOn,
-  onCreate,
+  onLive,
   onSettings,
   onAvatarPress,
   onPostsPress,
@@ -95,7 +95,7 @@ export function ProfileHeader({
   onAccountMenu: () => void;
   onBellPress: () => void;
   notificationsOn: boolean;
-  onCreate: () => void;
+  onLive: () => void;
   onSettings: () => void;
   onAvatarPress: () => void;
   onPostsPress: () => void;
@@ -218,11 +218,11 @@ export function ProfileHeader({
           {isMe ? (
             <>
               <Pressable
-                onPress={onCreate}
+                onPress={onLive}
                 style={styles.iconButton}
                 accessibilityRole="button"
-                accessibilityLabel="Create">
-                <Ionicons name="add-circle-outline" size={26} color={theme.text} />
+                accessibilityLabel="Live">
+                <Ionicons name="radio-outline" size={26} color={theme.text} />
               </Pressable>
               <Pressable
                 onPress={onSettings}

@@ -7,6 +7,8 @@ import {
   configureNotificationHandler, ensureNotificationPermission, markNotificationRead,
   registerForPushToken, savePushToken, setAppBadge,
 } from '@/lib/notificationApi';
+import { ensurePushChannels, registerBackgroundNotificationTask } from '@/lib/backgroundPush';
+import { startBrowserPushLifecycle } from '@/lib/browserPush';
 import { dismissReadPushNotifications } from '@/lib/pushPresentation';
 import { startTagMessaging } from '@/lib/tagMessaging';
 import { useDmStore } from '@/store/dmStore';
@@ -27,7 +29,17 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
   const isAuthPath = pathname === '/' || pathname === '/login' || pathname === '/finish-signup';
 
   useEffect(() => {
-    if (!auth || Platform.OS === 'web') return;
+    if (!auth) return;
+    if (Platform.OS === 'web') {
+      return startBrowserPushLifecycle({
+        onForegroundMessage: () => {
+          const activity = useNotificationStore.getState();
+          if (activity.status === 'idle') void activity.hydrate();
+          else if (activity.status === 'ready' && !activity.refreshing) void activity.refresh();
+          void useDmStore.getState().syncThreads();
+        },
+      });
+    }
     const instance = auth;
     let active = true;
     let activeOwner: string | null = null;
@@ -118,6 +130,8 @@ export function usePushLifecycle(pathname: string, blocked: boolean) {
         if (allowed && active && activeOwner === uid) return savePushToken(token, uid);
       }).catch(() => {});
     });
+    void ensurePushChannels();
+    void registerBackgroundNotificationTask();
     void configureNotificationHandler();
     void import('expo-notifications').then(async (Notifications) => {
       if (!active) return;

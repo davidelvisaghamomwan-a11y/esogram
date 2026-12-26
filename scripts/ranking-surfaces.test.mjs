@@ -98,13 +98,14 @@ test('both feed queries find an older favorite past page one of the inventory an
     for (const surface of ['home', 'reels']) {
       const pageA = await routes.rankedSurfaceRows(env, { id: 'alice' }, surface, 0, 5);
       const pageB = await routes.rankedSurfaceRows(env, { id: 'bob' }, surface, 0, 5);
-      assert.equal(pageA.rows[0].id, 'style-old');
-      assert.equal(pageB.rows[0].id, 'sports-old');
+      assert.notEqual(pageA.rows[0].id, 'style-old', 'a seen favorite goes below unseen posts');
+      assert.notEqual(pageB.rows[0].id, 'sports-old', 'a seen favorite goes below unseen posts');
       assert.equal(pageA.more, true);
       const laterA = await routes.rankedSurfaceRows(env, { id: 'alice' }, surface, 5, 300);
       const allIds = [...pageA.rows, ...laterA.rows].map((row) => row.id);
       assert.equal(new Set(allIds).size, 262);
       assert.ok(!allIds.some((id) => id.startsWith('hidden')));
+      if (surface === 'home') assert.equal(allIds.at(-1), 'style-old', 'the seen favorite settles at the bottom of Home');
       assert.equal(laterA.more, false);
     }
   } finally { db.close(); }

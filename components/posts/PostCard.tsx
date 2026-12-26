@@ -17,7 +17,7 @@ import { PostPrivacySheet } from './PostPrivacySheet';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { useFollowStore } from '@/store/followStore';
-import { sendRankingSignal } from '@/lib/rankingApi';
+import { markPostSeen, sendRankingSignal } from '@/lib/rankingApi';
 import { useFeedStore, usePostComments } from '@/store/feedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
@@ -195,6 +195,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   // Photo/carousel dwell: 2.5 seconds on screen is a private positive signal.
   useEffect(() => {
     if (!isVisible || profileViewer.active) return;
+    markPostSeen(post.id);
     sendRankingSignal({ postId: post.id, signal: 'impression' });
     if (isVideo || post.sensitive) return;
     const timer = setTimeout(() => {

@@ -9,6 +9,8 @@ export const HIGHLIGHT_CHECK_INTERVAL_MS = 10 * 60 * 60 * 1000;
 const HIGHLIGHT_LOCK_MS = 10 * 60 * 1000;
 const HIGHLIGHT_RETRY_BASE_MS = 15 * 60 * 1000;
 const HIGHLIGHT_RETRY_MAX_MS = 2 * 60 * 60 * 1000;
+const APIFY_COOLDOWN_MS = 15 * 60 * 1000;
+let apifyHighlightsCooldownUntil = 0;
 
 const changes = (result) => Number(result?.meta?.changes ?? 0);
 
@@ -241,9 +243,38 @@ async function downloadHighlightMedia(urls, kind) {
   return null;
 }
 
-async function fetchInstagramHighlights(env, username) {
+function selfHostedHighlightsConfigured(env) {
+  return Boolean(String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim());
+}
+
+async function fetchSelfHostedHighlights(env, username) {
+  const service = String(env.GALLERY_DL_URL ?? '').trim();
+  const token = String(env.GALLERY_DL_TOKEN ?? '').trim();
+  if (!service || !token) throw new Error('gallery-dl highlights service is not configured.');
+  const endpoint = new URL('/highlights', service);
+  if (endpoint.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(endpoint.hostname)) {
+    throw new Error('gallery-dl service URL must use HTTPS.');
+  }
+  const response = await fetch(endpoint.toString(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ username }),
+    signal: AbortSignal.timeout(180000),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = typeof payload?.error === 'string' ? payload.error.trim() : '';
+    throw new Error(`gallery-dl highlights service returned ${response.status}${detail ? `: ${detail}` : '.'}`);
+  }
+  const rows = Array.isArray(payload) ? payload : Array.isArray(payload?.highlights) ? payload.highlights
+    : Array.isArray(payload?.items) ? payload.items : null;
+  if (!rows) throw new Error('gallery-dl highlights service returned no list.');
+  return normalizeInstagramHighlights(rows);
+}
+
+async function fetchApifyHighlights(env, username) {
   const token = String(env.APIFY_TOKEN ?? '').trim();
-  if (!token) throw new Error('Instagram highlights need APIFY_TOKEN on the Worker.');
+  if (!token) throw new Error('Apify is not configured.');
   const actor = String(env.INSTAGRAM_HIGHLIGHTS_ACTOR ?? 'khadinakbar~instagram-highlights-scraper').trim() ||
     'khadinakbar~instagram-highlights-scraper';
   const endpoint = new URL(`https://api.apify.com/v2/acts/${actor}/run-sync-get-dataset-items`);
@@ -268,6 +299,46 @@ async function fetchInstagramHighlights(env, username) {
   const rows = Array.isArray(payload) ? payload : Array.isArray(payload?.items) ? payload.items : null;
   if (!rows) throw new Error('Instagram highlights provider returned no list.');
   return normalizeInstagramHighlights(rows);
+}
+
+function apifyHighlightsFailure(error) {
+  const detail = String(error?.message ?? error);
+  const status = /returned (\d{3})\b/.exec(detail)?.[1];
+  return [401, 402, 403, 429].includes(Number(status)) || /billing|usage|quota|rate limit/i.test(detail);
+}
+
+export async function fetchInstagramHighlights(env, username) {
+  const hasApify = Boolean(String(env.APIFY_TOKEN ?? '').trim());
+  const selfHosted = selfHostedHighlightsConfigured(env);
+  if (!hasApify) {
+    if (selfHosted) return fetchSelfHostedHighlights(env, username);
+    throw new Error('Instagram highlights need APIFY_TOKEN or a configured gallery-dl service on the Worker.');
+  }
+  const cooldown = Date.now() < apifyHighlightsCooldownUntil;
+  const preferSelfHosted = env.INSTAGRAM_PREFER_SELF_HOSTED === 'true' || cooldown;
+  if (preferSelfHosted && selfHosted) {
+    try {
+      return await fetchSelfHostedHighlights(env, username);
+    } catch (selfError) {
+      try { return await fetchApifyHighlights(env, username); }
+      catch (apifyError) {
+        if (apifyHighlightsFailure(apifyError)) apifyHighlightsCooldownUntil = Date.now() + APIFY_COOLDOWN_MS;
+        throw new Error(`Self-hosted highlights failed: ${String(selfError?.message ?? selfError).slice(0, 180)}. Apify: ${String(apifyError?.message ?? apifyError).slice(0, 180)}`);
+      }
+    }
+  }
+  try {
+    return await fetchApifyHighlights(env, username);
+  } catch (error) {
+    if (apifyHighlightsFailure(error)) apifyHighlightsCooldownUntil = Date.now() + APIFY_COOLDOWN_MS;
+    if (selfHosted) {
+      try { return await fetchSelfHostedHighlights(env, username); }
+      catch (selfError) {
+        throw new Error(`Apify highlights failed: ${String(error?.message ?? error).slice(0, 180)}. Self-hosted: ${String(selfError?.message ?? selfError).slice(0, 180)}`);
+      }
+    }
+    throw error;
+  }
 }
 
 function highlightFileUrl(request, key) {

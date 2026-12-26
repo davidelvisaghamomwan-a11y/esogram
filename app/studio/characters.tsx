@@ -778,7 +778,7 @@ export default function AiCharactersScreen() {
                     setPostsRevision((value) => value + 1);
                     setNotice(`${character.name} is now ${character.active ? 'paused' : 'active'}.`);
                   }))}
-                  {isAdmin ? button('Delete profile', () => deleteProfile(character), false, false, true) : null}
+                  {isStaff ? button('Delete profile', () => deleteProfile(character), false, false, true) : null}
                 </View>
               </View>
             ))}
@@ -789,7 +789,7 @@ export default function AiCharactersScreen() {
           <>
             <View style={box}>
               <Text style={[styles.heading, { color: theme.text }]}>Import an Instagram profile</Text>
-              <Text style={{ color: theme.textMuted }}>Import up to 30 recent public posts total: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. The character stays connected to this profile and new public posts are fetched automatically and scheduled one post per day. Every active character also gets a new story every 19 hours from its newest post. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
+              <Text style={{ color: theme.textMuted }}>Import up to 30 recent public posts total: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. The character stays connected to this profile and new public posts are fetched automatically and scheduled one post per day. Character stories never auto-update with post captions — only text written directly on a story is allowed. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
               {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportResolver(null); setImportedCharacterId(''); }, 300)}
               <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
                 <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>

@@ -19,6 +19,7 @@ export default function SubscriptionScreen() {
   const router = useRouter();
   const me = useProfileStore((state) => state.me);
   const verified = useVerifiedStore((state) => state.isVerified);
+  const refreshStatus = useVerifiedStore((state) => state.refreshStatus);
   const [subscription, setSubscription] = useState<BillingSubscription | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -29,7 +30,12 @@ export default function SubscriptionScreen() {
     catch (e) { setError(e instanceof Error ? e.message : 'Could not load subscription details.'); }
     finally { setLoading(false); }
   }, []);
-  useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
+  useFocusEffect(useCallback(() => {
+    // The Worker decides if this account has a blue tick. Refresh it with the
+    // billing status so a stale device cache cannot show "You're Verified".
+    void refreshStatus().catch(() => {});
+    void refresh();
+  }, [refresh, refreshStatus]));
   const checkout = async (plan: 'monthly' | 'yearly') => {
     setBusy(true);
     try { const result = await startPremiumCheckout(plan); await Linking.openURL(result.checkout_url); }
@@ -54,8 +60,10 @@ export default function SubscriptionScreen() {
           <Text style={[s.section,{color:theme.text}]}>Current subscription</Text>
           <Text style={[s.status,{color:active?theme.accent:theme.textMuted}]}>{subscription?.status?.replace(/_/g,' ').toUpperCase()??'NO ACTIVE SUBSCRIPTION'}</Text>
           {subscription ? <>
-            <Text style={[s.detail,{color:theme.textMuted}]}>Plan: {subscription.plan}</Text>
-            <Text style={[s.detail,{color:theme.textMuted}]}>Current period ends: {prettyDate(subscription.current_period_end)}</Text>
+            {subscription.staff ? <Text style={[s.detail,{color:theme.textMuted}]}>Staff membership is active automatically.</Text> : <>
+              <Text style={[s.detail,{color:theme.textMuted}]}>Plan: {subscription.plan}</Text>
+              <Text style={[s.detail,{color:theme.textMuted}]}>Current period ends: {prettyDate(subscription.current_period_end)}</Text>
+            </>}
             {subscription.cancel_at_period_end ? <Text style={[s.detail,{color:theme.danger}]}>Cancellation is scheduled for the end of this period.</Text>:null}
             {subscription.risk_status==='review' ? <Text style={[s.detail,{color:theme.danger}]}>A payment risk event needs billing review.</Text>:null}
           </>:<Text style={[s.detail,{color:theme.textMuted}]}>You have not subscribed yet.</Text>}

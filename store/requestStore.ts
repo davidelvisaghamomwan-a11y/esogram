@@ -135,11 +135,9 @@ export type RequestActions = {
 export function useRequestActions(): RequestActions {
   return {
     acceptRequest: (threadId) => {
-      const store = useDmStore.getState();
-      store.acceptRequest(threadId);
-      // The brief asks for a short note in the new chat, so the sender sees
-      // that the request was accepted in the conversation itself.
-      store.send(threadId, { kind: 'text', text: 'I accepted your message request.' });
+      // Accepting opens the normal chat. The Worker request status is updated
+      // by the store; do not add a fake message bubble that can fail to send.
+      useDmStore.getState().acceptRequest(threadId);
       return threadId;
     },
     declineRequest: (threadId) => {

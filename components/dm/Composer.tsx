@@ -362,9 +362,10 @@ export function Composer({
               onChangeText(text);
               onTyping?.();
             }}
-            placeholder="Message…"
+            placeholder="Message..."
             placeholderTextColor={theme.textMuted}
             style={[styles.input, { color: theme.text }]}
+            selectionColor={theme.accent}
             multiline
             maxLength={1000}
             returnKeyType="default"
@@ -389,7 +390,7 @@ export function Composer({
                 style={styles.pillIcon}
                 accessibilityRole="button"
                 accessibilityLabel="Open the camera">
-                <Ionicons name="camera-outline" size={23} color={theme.text} />
+                <Ionicons name="camera-outline" size={24} color={theme.text} />
               </Pressable>
               {/* Hold to record, release to send. */}
               <Pressable
@@ -400,14 +401,14 @@ export function Composer({
                 style={styles.pillIcon}
                 accessibilityRole="button"
                 accessibilityLabel="Hold to record a voice message">
-                <Ionicons name="mic-outline" size={23} color={theme.text} />
+                <Ionicons name="mic-outline" size={24} color={theme.text} />
               </Pressable>
               <Pressable
                 onPress={onQuickHeart}
                 style={styles.pillIcon}
                 accessibilityRole="button"
                 accessibilityLabel="Send a heart">
-                <Ionicons name="heart-outline" size={23} color={theme.text} />
+                <Ionicons name="heart-outline" size={24} color={theme.text} />
               </Pressable>
             </>
           )}
@@ -433,25 +434,25 @@ const styles = StyleSheet.create({
   replyName: { fontSize: 12, fontWeight: '700' },
   replyText: { fontSize: 12, marginTop: 1 },
   replyClose: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
-  row: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, gap: 6 },
+  row: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 10, gap: 8 },
   sideButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 3,
+    marginBottom: 1,
   },
   pill: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'flex-end',
-    borderRadius: 30,
-    minHeight: 44,
+    borderRadius: 24,
+    minHeight: 46,
     maxHeight: 132,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   pillIcon: {
     width: 36,
@@ -463,9 +464,9 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     lineHeight: 20,
-    paddingTop: 10,
-    paddingBottom: 10,
-    paddingHorizontal: 4,
+    paddingTop: 11,
+    paddingBottom: 11,
+    paddingHorizontal: 6,
     maxHeight: 118,
   },
   sendCircle: {

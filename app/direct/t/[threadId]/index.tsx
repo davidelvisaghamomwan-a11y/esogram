@@ -105,7 +105,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
     /** /direct/t/123?thankGift=:giftId marks the gift thanked on the first send. */
     thankGift?: string;
   }>();
-  const threadId = typeof params.threadId === 'string' ? params.threadId : '';
+  const routeThreadId = typeof params.threadId === 'string' ? params.threadId : '';
   const theme = useTheme();
   const { safeBottom, tablet } = useLayout();
   const me = useProfileStore((state) => state.me);
@@ -119,6 +119,13 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
 
   const threads = useDmStore((state) => state.threads);
+  // A link can carry the Worker id while this device still uses its local chat id.
+  const threadId = useMemo(() =>
+    threads.find((item) => item.id === routeThreadId)?.id ??
+    threads.find((item) => item.serverId === routeThreadId)?.id ??
+    routeThreadId,
+    [threads, routeThreadId]
+  );
   const storedMessages = useDmStore((state) => state.messages[threadId]);
   const messages = useMemo(() => storedMessages ?? [], [storedMessages]);
   const typing = useDmStore((state) => state.typing[threadId]) ?? [];
@@ -612,7 +619,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
           data={rows}
           keyExtractor={(row) => row.key}
           style={{ flex: 1 }}
-          contentContainerStyle={{ paddingTop: 10, paddingBottom: 6 }}
+          contentContainerStyle={{ paddingTop: 12, paddingBottom: 8 }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           onContentSizeChange={() => scrollToEnd(false)}
@@ -913,9 +920,9 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
 
       {/* Attachment options */}
       <Sheet visible={attachOpen} onClose={() => setAttachOpen(false)} title="Send">
-        <ListRow title="Photos" icon="images-outline" onPress={() => { setAttachOpen(false); void pickPhoto(false); }} />
+        <ListRow title="Camera" subtitle="Take a photo or video" icon="camera-outline" onPress={() => { setAttachOpen(false); void pickPhoto(true); }} />
+        <ListRow title="Photos and videos" subtitle="Choose from your device" icon="images-outline" onPress={() => { setAttachOpen(false); void pickPhoto(false); }} />
         <ListRow title="Stickers, GIFs and emojis" icon="happy-outline" onPress={() => { setAttachOpen(false); setPickerTab('stickers'); }} />
-        <ListRow title="Camera" icon="camera-outline" onPress={() => { setAttachOpen(false); void pickPhoto(true); }} />
         <ListRow title="Gift" icon="gift-outline" onPress={() => { setAttachOpen(false); setGiftOpen(true); }} />
         <ListRow title="Poll" icon="stats-chart-outline" onPress={() => { setAttachOpen(false); go(`/direct/t/${thread.id}/poll/create`); }} />
         <ListRow title="Question" icon="help-circle-outline" onPress={() => { setAttachOpen(false); go(`/direct/t/${thread.id}/question/create`); }} />
@@ -1285,5 +1292,5 @@ const styles = StyleSheet.create({
   },
   requestText: { flex: 1, fontSize: 12 },
   requestAction: { paddingHorizontal: 8, paddingVertical: 8 },
-  requestAccept: { borderRadius: 8, paddingHorizontal: 16, paddingVertical: 9 },
+  requestAccept: { borderRadius: 18, paddingHorizontal: 18, paddingVertical: 9 },
 });

@@ -118,21 +118,46 @@ export function saveTwoFactor(method: string, code: string): Promise<RemoteResul
   });
 }
 
-export type TwoFactorSetup = { secret: string; otpauth: string };
+export type TwoFactorState = {
+  enabled: boolean;
+  method: 'authenticator' | null;
+};
+
+export type TwoFactorSetupResult =
+  | { ok: true; secret: string; otpauth: string }
+  | { ok: false; message: string };
 
 export type TwoFactorEnableResult =
   | { ok: true; backupCodes: string[]; deviceToken: string | null }
   | { ok: false; message: string };
 
-/** POST /api/settings/two-factor/setup — the server makes the secret. */
-export async function startTwoFactorSetup(method: string): Promise<TwoFactorSetup | null> {
+/** GET /api/settings/two-factor — server truth for the authenticator method. */
+export async function fetchTwoFactorState(): Promise<TwoFactorState | null> {
   try {
-    return await apiRequest<TwoFactorSetup>('/api/settings/two-factor/setup', {
-      method: 'POST',
-      body: JSON.stringify({ method }),
-    });
+    const data = await apiRequest<Partial<TwoFactorState>>('/api/settings/two-factor');
+    return {
+      enabled: Boolean(data.enabled),
+      method: data.enabled ? 'authenticator' : null,
+    };
   } catch {
     return null;
+  }
+}
+
+/** POST /api/settings/two-factor/setup — the server makes the authenticator secret. */
+export async function startTwoFactorSetup(): Promise<TwoFactorSetupResult> {
+  try {
+    const data = await apiRequest<{ secret?: string; otpauth?: string }>(
+      '/api/settings/two-factor/setup',
+      { method: 'POST', body: JSON.stringify({ method: 'authenticator' }) }
+    );
+    if (data.secret && data.otpauth) return { ok: true, secret: data.secret, otpauth: data.otpauth };
+    return { ok: false, message: 'Could not start setup. Check your connection and try again.' };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof ApiError ? error.message : 'No connection. Try again.',
+    };
   }
 }
 

@@ -29,14 +29,20 @@ export const MEDIA_CDN_URL = /^https?:\/\//i.test(configuredCdn) ? configuredCdn
  * Firebase Authentication keys, from the Firebase console (Project settings →
  * Your apps → Web app config). They are public values, safe to bundle.
  */
+const rawAppId = process.env.EXPO_PUBLIC_FIREBASE_APP_ID ?? '';
+const inferredSenderId = rawAppId.split(':')[1] ?? '';
+
 export const FIREBASE_CONFIG = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
   authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
   projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
   storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
-  appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
+  messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || inferredSenderId || undefined,
+  appId: rawAppId || undefined,
 };
+
+/** Optional Web Push VAPID public key from Firebase Console → Cloud Messaging → Web Push certificates. */
+export const FIREBASE_VAPID_KEY = (process.env.EXPO_PUBLIC_FIREBASE_VAPID_KEY ?? '').trim();
 
 /** True when the four required Firebase keys are set; false means no sign-in. */
 export const isFirebaseConfigured = Boolean(

@@ -43,7 +43,7 @@ export function normalizeThemeChoice(value: unknown): ThemeChoice | null {
   return null;
 }
 export type AccountKind = 'personal' | 'creator' | 'business';
-export type TwoFactorMethod = 'authenticator' | 'sms' | 'whatsapp';
+export type TwoFactorMethod = 'authenticator';
 
 export type PersonalDetails = {
   name: string;
@@ -261,6 +261,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       restricted: Array.isArray(saved.restricted) ? saved.restricted : seeded.restricted,
       commentKeywords: Array.isArray(saved.commentKeywords) ? saved.commentKeywords : seeded.commentKeywords,
       backupCodes: [],
+      twoFactorMethod: saved.twoFactorMethod === 'authenticator' ? 'authenticator' : null,
       trustedDevices: Array.isArray(saved.trustedDevices) ? saved.trustedDevices : seeded.trustedDevices,
     };
 

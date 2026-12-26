@@ -21,6 +21,7 @@ import { recordAdEvent, type DeliveredAd } from '@/lib/api';
 import { useAdStore } from '@/store/adStore';
 import { AdBadge, SponsoredLabel } from './AdBadge';
 import { InMobiNativeCard } from './InMobiNativeCard';
+import { AdvertiserAvatar } from './AdvertiserAvatar';
 import { ReelScrim } from '@/components/reels/ReelScrim';
 
 const HOUSE = {
@@ -28,6 +29,8 @@ const HOUSE = {
   description: 'Remove every ad, keep every feature. See the plans in Ad settings.',
   cta: 'SEE PLANS',
 };
+
+const REPORT_REASONS = ['Misleading', 'Adult content', 'Scam', 'Repeated ad', 'Other'];
 
 type Props = {
   ad: DeliveredAd | null;
@@ -66,6 +69,7 @@ export function ReelAdPage(props: Props) {
 function SponsoredReel({ ad, active, muted = false, topInset, bottomInset, onHidden }: Props) {
   const router = useRouter();
   const hideAd = useAdStore((state) => state.hideAd);
+  const reportAd = useAdStore((state) => state.reportAd);
   const [liked, setLiked] = useState(false);
   const recorded = useRef(false);
 
@@ -84,15 +88,35 @@ function SponsoredReel({ ad, active, muted = false, topInset, bottomInset, onHid
   }, [active, ad, unit]);
 
   const open = () => {
-    if (ad) void recordAdEvent(ad.id, 'click', 'REELS').catch(() => {});
-    else void recordAdClick({ adUnitId: unit, placement: 'reels', type: 'NATIVE' });
-    if (ad?.cta_url) Linking.openURL(ad.cta_url).catch(() => {});
-    else router.push('/ads/settings' as never);
+    if (ad) {
+      void recordAdEvent(ad.id, 'click', 'REELS').catch(() => {});
+      // The advert destination opens outside the app with Linking.openURL.
+      if (ad.cta_url) {
+        void Linking.openURL(ad.cta_url).catch(() => {
+          Alert.alert('Could not open link', 'Try again later.');
+        });
+      }
+      return;
+    }
+    void recordAdClick({ adUnitId: unit, placement: 'reels', type: 'NATIVE' });
+    router.push('/ads/settings' as never);
   };
 
   const hide = () => {
-    hideAd(unit, 'reels', ad ? advertiser : undefined);
+    hideAd(unit, 'reels');
     onHidden?.(ad?.id);
+  };
+
+  const report = () => {
+    Alert.alert('Report Ad', 'Why is this ad wrong?', [
+      { text: 'Cancel', style: 'cancel' },
+      ...REPORT_REASONS.map((reason) => ({
+        text: reason,
+        onPress: () => {
+          void reportAd(unit, 'reels', reason).then(() => onHidden?.(ad?.id));
+        },
+      })),
+    ]);
   };
 
   const whyThisAd = () => {
@@ -124,13 +148,7 @@ function SponsoredReel({ ad, active, muted = false, topInset, bottomInset, onHid
       {/* Advertiser photo + name, title, CTA: bottom left. */}
       <View style={[styles.info, { bottom: bottomInset + 22 }]}>
         <View style={styles.advertiserRow}>
-          {ad?.advertiser_avatar_url ? (
-            <Image source={{ uri: ad.advertiser_avatar_url }} style={styles.avatar} contentFit="cover" />
-          ) : (
-            <View style={styles.avatar}>
-              <Text style={styles.avatarLetter}>{advertiser.slice(0, 1).toUpperCase()}</Text>
-            </View>
-          )}
+          <AdvertiserAvatar uri={ad?.advertiser_logo_url ?? null} size={40} bordered />
           <View style={styles.advertiserText}>
             <Text style={styles.advertiserName} numberOfLines={1}>
               {advertiser}
@@ -157,11 +175,14 @@ function SponsoredReel({ ad, active, muted = false, topInset, bottomInset, onHid
             <Text style={styles.ctaText}>{cta}</Text>
             <Ionicons name="arrow-forward" size={14} color={AD_COLORS.ctaText} />
           </Pressable>
+          <Pressable onPress={hide} hitSlop={8} accessibilityRole="button" accessibilityLabel="Hide Ad">
+            <Text style={styles.smallLink}>Hide Ad</Text>
+          </Pressable>
+          <Pressable onPress={report} hitSlop={8} accessibilityRole="button" accessibilityLabel="Report Ad">
+            <Text style={styles.smallLink}>Report Ad</Text>
+          </Pressable>
           <Pressable onPress={whyThisAd} hitSlop={8} accessibilityRole="button" accessibilityLabel="Why this ad?">
             <Text style={styles.smallLink}>Why this ad?</Text>
-          </Pressable>
-          <Pressable onPress={hide} hitSlop={8} accessibilityRole="button" accessibilityLabel="Hide this ad">
-            <Text style={styles.smallLink}>Hide ad</Text>
           </Pressable>
         </View>
       </View>
@@ -184,8 +205,15 @@ function SponsoredReel({ ad, active, muted = false, topInset, bottomInset, onHid
         </Pressable>
         <Pressable
           onPress={() => {
-            if (ad?.cta_url) Linking.openURL(ad.cta_url).catch(() => {});
-            else router.push('/ads/settings' as never);
+            if (ad) {
+              if (ad.cta_url) {
+                void Linking.openURL(ad.cta_url).catch(() => {
+                  Alert.alert('Could not open link', 'Try again later.');
+                });
+              }
+            } else {
+              router.push('/ads/settings' as never);
+            }
           }}
           style={styles.railButton}
           accessibilityRole="button"
@@ -270,23 +298,12 @@ const styles = StyleSheet.create({
   },
   info: { position: 'absolute', left: 14, right: 84, gap: 6, zIndex: 4 },
   advertiserRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: AD_COLORS.ctaBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-  },
-  avatarLetter: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
   advertiserText: { flex: 1, minWidth: 0 },
   advertiserName: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   advertiserLabel: { color: 'rgba(255,255,255,0.75)', fontSize: 11, fontWeight: '600' },
   title: { color: '#FFFFFF', fontSize: 16, fontWeight: '700', lineHeight: 21 },
   description: { color: '#D3D3D3', fontSize: 13, lineHeight: 18 },
-  ctaRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 8 },
+  ctaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 14, marginTop: 8 },
   cta: {
     flexDirection: 'row',
     alignItems: 'center',

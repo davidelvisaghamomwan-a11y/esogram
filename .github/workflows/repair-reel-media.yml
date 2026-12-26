@@ -1,0 +1,60 @@
+name: Repair Esogram reel media
+
+# Manual maintenance workflow for broken reel rows in D1 `Esogram` and objects
+# in R2 bucket `esogram`.
+# Secrets needed: CLOUDFLARE_API_TOKEN (Account -> D1 -> Edit and Workers R2
+# Storage -> Edit) and CLOUDFLARE_ACCOUNT_ID.
+# Run with dry_run=true first and read the report before running the repair.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run: report D1 rows and R2 objects only; change nothing'
+        type: boolean
+        default: true
+      include_vp9:
+        description: 'Also transcode the 8 VP9 AI reels to H.264'
+        type: boolean
+        default: false
+
+concurrency:
+  group: esogram-repair-reel-media
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  repair:
+    name: Repair reel media
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      INCLUDE_VP9: ${{ inputs.include_vp9 }}
+      CI: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify secrets and tools
+        shell: bash
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN repository secret"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID repository secret"; exit 1; }
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | head -1
+      - name: Install Wrangler 4
+        run: npm install --global wrangler@4
+      - name: Report or repair reel media
+        shell: bash
+        run: node scripts/repair-reel-media.mjs

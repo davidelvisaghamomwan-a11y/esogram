@@ -137,7 +137,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS comment_likes (comment_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (comment_id, user_id))`,
   `CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes (comment_id)`,
   `CREATE TABLE IF NOT EXISTS comment_thread_backfill (id INTEGER PRIMARY KEY CHECK (id = 1), completed_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS stories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, shared_story_id TEXT, allow_reshare INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS stories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, shared_story_id TEXT, allow_reshare INTEGER NOT NULL DEFAULT 0, source TEXT, source_story_id TEXT)`,
   `CREATE TABLE IF NOT EXISTS story_archive (story_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, archived_at TEXT NOT NULL, is_archived INTEGER NOT NULL DEFAULT 1)`,
   `CREATE INDEX IF NOT EXISTS idx_story_archive_owner ON story_archive (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS story_mentions (story_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (story_id, user_id))`,
@@ -421,6 +421,24 @@ async function initializeSchema(env) {
       await run(env, "INSERT OR REPLACE INTO notification_migration_markers (name, completed_at) VALUES ('notification_whitelist_v1', ?)", now());
     } catch { /* Retry the cleanup on the next isolate if D1 is briefly busy. */ }
   }
+  // The old classifier marked fully clothed photos sensitive when the pose
+  // score (very_suggestive) was high. That score no longer decides sensitivity,
+  // so clear only those unreviewed post flags once. Explicit-content flags stay.
+  const suggestiveMigration = await one(
+    env,
+    "SELECT 1 AS done FROM notification_migration_markers WHERE name = 'sensitive_suggestive_cleanup_v1'"
+  ).catch(() => null);
+  if (!suggestiveMigration?.done) {
+    try {
+      await run(env, `UPDATE posts SET moderation_status='approved'
+        WHERE moderation_status='sensitive' AND EXISTS (
+          SELECT 1 FROM ai_moderation_items i
+          WHERE i.content_type='post' AND i.content_id=posts.id
+            AND i.status='review' AND i.category='very_suggestive'
+        )`);
+      await run(env, "INSERT OR REPLACE INTO notification_migration_markers (name, completed_at) VALUES ('sensitive_suggestive_cleanup_v1', ?)", now());
+    } catch { /* Retry the cleanup on the next isolate if D1 is briefly busy. */ }
+  }
   await addColumn('ALTER TABLE push_tokens ADD COLUMN session_id TEXT');
   await run(env, 'CREATE INDEX IF NOT EXISTS idx_push_tokens_token ON push_tokens (token)');
   await run(env, 'CREATE INDEX IF NOT EXISTS idx_push_tokens_session ON push_tokens (session_id)');
@@ -654,7 +672,7 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
     // Keep only the requested prefix plus one row to detect another page.
     const scored = home ? rankHomeRows(enriched, profile, options) : rankReels(enriched, profile, options);
     best = [...best, ...scored.rows]
-      .sort((a, b) => b.ranking.score - a.ranking.score ||
+      .sort((a, b) => (home ? Number(Boolean(a.seen)) - Number(Boolean(b.seen)) : 0) || b.ranking.score - a.ranking.score ||
         (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : a.id < b.id ? 1 : -1))
       .slice(0, scoreLimit);
     if (pool.length < batchSize) break;
@@ -1819,6 +1837,20 @@ function decodeCursor(cursor) {
 
 function encodeCursor(createdAt, id) {
   return btoa(`${createdAt}|${id}`);
+}
+
+/** Home cursor for signed-in views: unseen/seen group plus the last post key. */
+function decodeSeenCursor(cursor) {
+  if (!cursor) return null;
+  try {
+    const parsed = JSON.parse(atob(cursor));
+    if (parsed?.v === 3 && typeof parsed.createdAt === 'string' && typeof parsed.id === 'string') {
+      return { seen: Boolean(parsed.seen), createdAt: parsed.createdAt, id: parsed.id };
+    }
+  } catch { /* older cursor format */ }
+  const old = decodeCursor(cursor);
+  if (old?.createdAt && old?.id) return { seen: false, createdAt: old.createdAt, id: old.id };
+  return null;
 }
 
 let fcmAccessToken = { value: null, expires: 0 };
@@ -3346,24 +3378,52 @@ async function home(request, env) {
   }
 
   const mixed = viewer && view === 'for_you' ? await rankedHomeRows(env, viewer, url.searchParams.get('cursor'), limit) : null;
-  const rows = mixed ? mixed.rows : cursor?.createdAt && cursor?.id
-    ? await all(
-        env,
-        `${POST_SELECT}${filterSql} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        ...postSelectParams(viewer?.id),
-        ...filterParams,
-        cursor.createdAt,
-        cursor.createdAt,
-        cursor.id,
-        limit
-      )
-    : await all(
-        env,
-        `${POST_SELECT}${filterSql} ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        ...postSelectParams(viewer?.id),
-        ...filterParams,
-        limit
-      );
+  let rows;
+  let nextCursor = mixed ? mixed.next : null;
+  if (mixed) {
+    rows = mixed.rows;
+  } else if (viewer) {
+    // Every signed-in view puts posts this account has seen below unseen
+    // posts. The cursor stores (seen, created_at, id), so paging keeps moving
+    // through fresh posts while seen ones settle at the bottom.
+    const seenExpr = `EXISTS(SELECT 1 FROM post_views pv WHERE pv.post_id = p.id AND pv.user_id = ?)`;
+    const pageCursor = decodeSeenCursor(url.searchParams.get('cursor'));
+    let afterSql = '';
+    const afterBinds = [];
+    if (pageCursor) {
+      const flag = pageCursor.seen ? 1 : 0;
+      afterSql = ` AND (${seenExpr} > ? OR (${seenExpr} = ? AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))))`;
+      afterBinds.push(viewer.id, flag, viewer.id, flag, pageCursor.createdAt, pageCursor.createdAt, pageCursor.id);
+    }
+    rows = await all(
+      env,
+      `${POST_SELECT}${filterSql}${afterSql} ORDER BY ${seenExpr} ASC, p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer.id),
+      ...filterParams,
+      ...afterBinds,
+      viewer.id,
+      limit
+    );
+  } else if (cursor?.createdAt && cursor?.id) {
+    rows = await all(
+      env,
+      `${POST_SELECT}${filterSql} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer?.id),
+      ...filterParams,
+      cursor.createdAt,
+      cursor.createdAt,
+      cursor.id,
+      limit
+    );
+  } else {
+    rows = await all(
+      env,
+      `${POST_SELECT}${filterSql} ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer?.id),
+      ...filterParams,
+      limit
+    );
+  }
 
   // A blocked account, and an account whose posts you muted, stay out of the
   // feed. The story tray below uses the same rule for posts only.
@@ -3398,6 +3458,17 @@ async function home(request, env) {
   );
 
   const last = rows[rows.length - 1];
+  if (!mixed && viewer && rows.length === limit && last) {
+    const lastSeen = await one(
+      env,
+      'SELECT 1 AS seen FROM post_views WHERE post_id = ? AND user_id = ?',
+      last.id,
+      viewer.id
+    );
+    nextCursor = btoa(JSON.stringify({ v: 3, seen: Boolean(lastSeen), createdAt: last.created_at, id: last.id }));
+  } else if (!mixed && !viewer && rows.length === limit && last) {
+    nextCursor = encodeCursor(last.created_at, last.id);
+  }
   return json({
     posts: (await mapPosts(request, env, visible, viewer?.id ?? null)).map((post) => ({ ...post, source:visible.find((row) => row.id === post.id)?.feed_source ?? undefined })),
     stories: stories.map((story) => ({
@@ -3414,8 +3485,22 @@ async function home(request, env) {
       audience: story.audience ?? 'EVERYONE',
       visibility_verified: true,
     })),
-    next_cursor: mixed ? mixed.next : rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
+    next_cursor: nextCursor,
   });
+}
+
+/** POST /api/posts/:id/seen — records that this viewer saw the post. */
+async function markPostSeen(request, env, params) {
+  const user = await requireUser(request, env);
+  await assertCanViewPost(env, params.id, user.id);
+  await run(
+    env,
+    'INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at) VALUES (?,?,?)',
+    params.id,
+    user.id,
+    now()
+  );
+  return json({ seen: true });
 }
 
 async function likePost(request, env, params) {
@@ -5142,7 +5227,7 @@ async function createStory(request, env) {
  * R2 deletion runs first: if storage fails, the database rows stay so a retry
  * can finish the job and the archive never reports a fake success.
  */
-async function deleteStoriesRigid(env, userId, ids) {
+async function deleteStoriesRigid(env, userId, ids, notice = null) {
   const wanted = [...new Set((ids ?? []).map(String).filter(Boolean))];
   if (!wanted.length) return { deleted: 0, ids: [], media_deleted: true };
   const placeholders = wanted.map(() => '?').join(',');
@@ -5156,7 +5241,20 @@ async function deleteStoriesRigid(env, userId, ids) {
   for (const key of keys) await env.FILES.delete(key);
   const idPlaceholders = deletedIds.map(() => '?').join(',');
   const keyPlaceholders = keys.map(() => '?').join(',');
-  const statements = [
+  const statements = [];
+  if (notice) {
+    // A staff removal notifies the owner and is written to the audit log in
+    // the same batch as the story delete, so neither can land alone.
+    statements.push(
+      env.DB.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,story_id,moderation_reason,moderation_content_type,created_at)
+        SELECT ?,?,?,'moderation_removed',NULL,NULL,?,?,? FROM stories WHERE user_id=? AND id IN (${idPlaceholders}) LIMIT 1`)
+        .bind(notice.id, userId, notice.actorId, notice.reason, 'story', now(), userId, ...deletedIds),
+      env.DB.prepare(`INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at)
+        SELECT ?,?,?,'story_deleted',?,? FROM stories WHERE user_id=? AND id IN (${idPlaceholders}) LIMIT 1`)
+        .bind(crypto.randomUUID(), notice.actorId, userId, 'Removed story ' + deletedIds.join(',') + ': ' + notice.reason, now(), userId, ...deletedIds)
+    );
+  }
+  statements.push(
     env.DB.prepare(`DELETE FROM story_highlight_items WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
     env.DB.prepare(`DELETE FROM story_archive WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
     env.DB.prepare(`DELETE FROM story_views WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
@@ -5167,7 +5265,7 @@ async function deleteStoriesRigid(env, userId, ids) {
     env.DB.prepare(`DELETE FROM story_reply_ai WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
     env.DB.prepare(`DELETE FROM notifications WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
     env.DB.prepare(`DELETE FROM stories WHERE user_id = ? AND id IN (${idPlaceholders})`).bind(userId, ...deletedIds),
-  ];
+  );
   if (keys.length) {
     statements.push(env.DB.prepare(`UPDATE story_highlights SET cover_key = NULL WHERE user_id = ? AND cover_key IN (${keyPlaceholders})`).bind(userId, ...keys));
   }
@@ -5182,9 +5280,15 @@ async function deleteStory(request, env, params) {
   const user = await requireUser(request, env);
   const story = await one(env, 'SELECT user_id FROM stories WHERE id = ?', params.id);
   if (!story) throw new HttpError(404, 'not_found', 'No such story');
-  if (story.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That story is not yours');
-  const result = await deleteStoriesRigid(env, user.id, [params.id]);
+  // The owner removes their own story. The administrator and every platform
+  // moderator can remove any story, including AI character stories.
+  const ownsStory = story.user_id === user.id;
+  const staff = ownsStory ? false : await isStaffAccount(env, user.email);
+  if (!ownsStory && !staff) throw new HttpError(403, 'forbidden', 'That story is not yours');
+  const notice = await moderationRemovalNotice(request, staff, user, 'story');
+  const result = await deleteStoriesRigid(env, story.user_id, [params.id], notice);
   if (!result.deleted) throw new HttpError(404, 'not_found', 'No such story');
+  if (notice) inBackground(request, sendPush(env, story.user_id, user.id, 'moderation_removed', null, { notificationId: notice.id }));
   return json({ deleted: true, media_deleted: true, id: params.id });
 }
 
@@ -5840,7 +5944,10 @@ async function listThreads(request, env) {
             (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.sender_id != ?
               AND NOT EXISTS (SELECT 1 FROM message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)
               AND NOT EXISTS (SELECT 1 FROM private_message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)) AS unread_count,
-            pf.pinned, pf.muted, pf.muted_until, pf.theme_id, pf.wallpaper_id, pf.quick_emoji
+            pf.pinned, pf.muted, pf.muted_until, pf.theme_id, pf.wallpaper_id, pf.quick_emoji,
+            (SELECT r.status FROM message_requests r WHERE r.thread_id = t.id ORDER BY r.created_at DESC LIMIT 1) AS request_status,
+            (SELECT r.id FROM message_requests r WHERE r.thread_id = t.id ORDER BY r.created_at DESC LIMIT 1) AS request_id,
+            (SELECT r.from_id FROM message_requests r WHERE r.thread_id = t.id ORDER BY r.created_at DESC LIMIT 1) AS request_from_id
        FROM threads t
        LEFT JOIN thread_prefs pf ON pf.thread_id = t.id AND pf.user_id = ?
       WHERE t.id IN (SELECT thread_id FROM thread_members WHERE user_id = ?)
@@ -5873,6 +5980,9 @@ async function listThreads(request, env) {
       theme_id: row.theme_id ?? null,
       wallpaper_id: row.wallpaper_id ?? null,
       quick_emoji: row.quick_emoji ?? null,
+      request: row.request_id && row.request_status
+        ? { id: row.request_id, status: row.request_status, from_id: row.request_from_id ?? null }
+        : null,
       peer: {
         username: row.peer_username,
         avatar_url: mediaUrl(request, row.peer_avatar),
@@ -6421,27 +6531,53 @@ async function savePushToken(request, env) {
 /* -------------------------------------------------------------------------- */
 
 async function streamApi(env, path, method = 'GET', body) {
-  if (!env.CLOUDFLARE_STREAM_API_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) {
-    throw new HttpError(503, 'live_not_configured', 'Live streaming is not configured on the server');
+  const accountId = String(env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
+  const apiToken = String(env.CLOUDFLARE_STREAM_API_TOKEN ?? '').trim();
+  if (!apiToken || !accountId) {
+    throw new HttpError(503, 'live_not_configured', 'Live streaming is not available right now. Please try again later.');
   }
   let response;
   try {
-    response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/stream${path}`, {
+    response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/stream${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${env.CLOUDFLARE_STREAM_API_TOKEN}`,
+        Authorization: `Bearer ${apiToken}`,
         Accept: 'application/json',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-  } catch {
-    throw new HttpError(502, 'stream_unavailable', 'Cloudflare Stream could not be reached');
+  } catch (error) {
+    console.error('Cloudflare Stream network error', String(error?.message ?? error));
+    throw new HttpError(502, 'stream_unavailable', 'Live video is unavailable right now. Check your connection and try again.');
   }
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.success) {
-    console.error('Cloudflare Stream API error', response.status, payload?.errors?.map((e) => e.code));
-    throw new HttpError(response.status === 429 ? 429 : 502, 'stream_upstream_error', 'Cloudflare Stream could not complete the request');
+    const upstreamCodes = Array.isArray(payload?.errors) ? payload.errors.map((item) => item?.code).filter((code) => code !== undefined) : [];
+    console.error('Cloudflare Stream API error', response.status, upstreamCodes, payload?.errors?.map((item) => item?.message).filter(Boolean).join('; '));
+    let status = 502;
+    let code = 'stream_upstream_error';
+    let message = 'Live video could not be started right now. Please try again in a moment.';
+    if (response.status === 401 || response.status === 403) {
+      status = 503;
+      code = 'live_not_configured';
+      message = 'Live streaming is unavailable right now. Please try again later.';
+    } else if (response.status === 429) {
+      status = 429;
+      code = 'stream_busy';
+      message = 'Live streaming is busy right now. Please try again in a moment.';
+    } else if (response.status === 404) {
+      status = 404;
+      code = 'stream_not_found';
+      message = 'This live video is no longer available.';
+    } else if (response.status === 400 || response.status === 422) {
+      code = 'stream_rejected';
+      message = 'Live video could not be started. Please try again.';
+    }
+    const error = new HttpError(status, code, message);
+    error.upstreamStatus = response.status;
+    error.upstreamCodes = upstreamCodes;
+    throw error;
   }
   return payload.result;
 }
@@ -6486,8 +6622,16 @@ async function createLiveSession(request, env) {
     "SELECT * FROM live_sessions WHERE owner_id = ? AND status IN ('created','live','reconnecting') LIMIT 1",
     user.id);
   if (existing) {
-    const currentInput = await streamApi(env, `/live_inputs/${encodeURIComponent(existing.stream_uid)}`);
-    if (['connected', 'reconnected', 'reconnecting'].includes(currentInput.status)) {
+    let currentInput = null;
+    try {
+      currentInput = await streamApi(env, `/live_inputs/${encodeURIComponent(existing.stream_uid)}`);
+    } catch (error) {
+      if (error instanceof HttpError && (error.status === 503 || error.status === 429)) throw error;
+      if (!(error instanceof HttpError) || error.status !== 404) {
+        console.error('Could not check existing live input; closing its local session', error?.code ?? error?.message);
+      }
+    }
+    if (currentInput && ['connected', 'reconnected', 'reconnecting'].includes(currentInput.status)) {
       throw new HttpError(409, 'live_already_exists', 'End your current live session before starting another');
     }
     await run(env, "UPDATE live_sessions SET status = 'ended', ended_at = COALESCE(ended_at, ?) WHERE id = ?", now(), existing.id);
@@ -6498,7 +6642,8 @@ async function createLiveSession(request, env) {
     preferLowLatency: true,
   });
   if (!input?.uid || !input?.webRTC?.url || !input?.webRTCPlayback?.url) {
-    throw new HttpError(502, 'stream_invalid_response', 'Cloudflare did not return WebRTC broadcast details');
+    console.error('Cloudflare Stream create response did not include WebRTC details', Boolean(input?.uid), Boolean(input?.webRTC?.url), Boolean(input?.webRTCPlayback?.url));
+    throw new HttpError(502, 'stream_invalid_response', 'Live video could not be started right now. Please try again in a moment.');
   }
   const id = crypto.randomUUID();
   const createdAt = now();
@@ -6521,7 +6666,13 @@ async function getLiveSession(request, env, params) {
   if (row.owner_id !== viewer.id && !(await canViewPrivateAccount(env, row.owner_id, viewer.id))) {
     throw new HttpError(404, 'not_found', 'No live session found');
   }
-  const input = await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}`);
+  let input;
+  try {
+    input = await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}`);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) input = { status: 'ended' };
+    else throw error;
+  }
   const status = input.status === 'connected' || input.status === 'reconnected' ? 'live'
     : input.status === 'reconnecting' ? 'reconnecting'
     : ['client_disconnect', 'ttl_exceeded', 'failed_to_connect', 'failed_to_reconnect'].includes(input.status)
@@ -6702,8 +6853,26 @@ async function updateLiveActivities(request, env, params) {
   return getLiveActivities(request, env, params);
 }
 
+async function ensureLiveHistory(env, session) {
+  if (!session || session.status !== 'ended') return;
+  const endedAt = session.ended_at ?? now();
+  const duration = Math.max(0, Math.floor((Date.parse(endedAt) - Date.parse(session.created_at)) / 1000));
+  await run(env, `INSERT OR IGNORE INTO live_history
+    (id, live_id, owner_id, title, duration_seconds, viewers_count, peak_viewers, comments_count, gifts_count, gifts_coins, created_at, replay_url)
+    SELECT ?, l.id, l.owner_id, l.title, ?,
+      MAX(COALESCE(s.total_viewers, 0), (SELECT COUNT(*) FROM live_viewers WHERE live_id = l.id AND user_id <> l.owner_id)),
+      COALESCE(s.peak_viewers, 0),
+      (SELECT COUNT(*) FROM live_comments WHERE live_id = l.id),
+      (SELECT COUNT(*) FROM live_gifts WHERE live_id = l.id),
+      (SELECT COALESCE(SUM(coins), 0) FROM live_gifts WHERE live_id = l.id), ?, NULL
+    FROM live_sessions l LEFT JOIN live_stats s ON s.live_id = l.id WHERE l.id = ?`,
+    crypto.randomUUID(), duration, endedAt, session.id);
+}
+
 async function getLiveSummary(request, env, params) {
   const user = await requireUser(request, env);
+  const session = await one(env, 'SELECT * FROM live_sessions WHERE id = ? AND owner_id = ?', params.id, user.id);
+  if (session?.status === 'ended') await ensureLiveHistory(env, session);
   const summary = await one(env, 'SELECT * FROM live_history WHERE live_id = ? AND owner_id = ?', params.id, user.id);
   if (!summary) throw new HttpError(404, 'not_found', 'Live insights are not available');
   return json({ summary });
@@ -6714,8 +6883,14 @@ async function endLiveSession(request, env, params) {
   const row = await one(env, 'SELECT * FROM live_sessions WHERE id = ?', params.id);
   if (!row) throw new HttpError(404, 'not_found', 'No live session found');
   if (row.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the broadcaster can end this live session');
-  if (row.status !== 'ended') {
-    await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}/disable`, 'POST');
+  if (row.status !== 'ended' && row.stream_uid) {
+    try {
+      await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}/disable`, 'POST');
+    } catch (error) {
+      // The local session and its history must still close when the upstream
+      // input is already gone or temporarily unreachable.
+      console.error('Could not disable live input while ending session', error?.code ?? error?.message);
+    }
   }
   const endedAt = row.ended_at ?? now();
   const duration = Math.max(0, Math.floor((Date.parse(endedAt) - Date.parse(row.created_at)) / 1000));
@@ -7109,7 +7284,7 @@ async function saveLiveReplay(request, env, params) {
   if (!ready) throw new HttpError(409, 'replay_processing', 'Your replay is still processing. Try again shortly.');
   const id = crypto.randomUUID();
   const createdAt = now();
-  if (!ready.playback?.hls) throw new HttpError(502, 'replay_playback_missing', 'Cloudflare did not return a replay playback URL');
+  if (!ready.playback?.hls) throw new HttpError(502, 'replay_playback_missing', 'The replay is not ready yet. Try again shortly.');
   const videoUrl = ready.playback.hls;
   await run(env, `INSERT OR REPLACE INTO live_replays
     (id, live_id, owner_id, title, video_url, thumbnail_url, duration_seconds, created_at, expires_at)
@@ -7166,6 +7341,12 @@ async function creatorInsights(request, env) {
 
 async function getLiveHistory(request, env) {
   const user = await requireUser(request, env);
+  // End a session that stopped on Cloudflare and backfill a missing history row.
+  const missing = await all(env, `SELECT l.* FROM live_sessions l
+    LEFT JOIN live_history h ON h.live_id = l.id
+    WHERE l.owner_id = ? AND l.status = 'ended' AND h.id IS NULL
+    ORDER BY l.created_at DESC LIMIT 100`, user.id);
+  for (const session of missing) await ensureLiveHistory(env, session);
   const rows = await all(env, 'SELECT * FROM live_history WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100', user.id);
   return json({ history: rows.map((r) => ({ id: r.id, live_id: r.live_id, title: r.title, duration_seconds: r.duration_seconds, viewers_count: r.viewers_count, peak_viewers: r.peak_viewers, comments_count: r.comments_count, gifts_count: r.gifts_count, gifts_coins: r.gifts_coins, created_at: r.created_at, replay_url: r.replay_url })) });
 }
@@ -7175,7 +7356,13 @@ async function deleteLiveHistory(request, env, params) {
   const replay = await one(env, 'SELECT r.video_url FROM live_replays r JOIN live_sessions l ON l.id = r.live_id WHERE r.live_id = ? AND l.owner_id = ?', params.id, user.id);
   if (replay?.video_url) {
     const match = replay.video_url.match(/cloudflarestream\.com\/([a-f0-9]{32})\/manifest\//i);
-    if (match?.[1]) await streamApi(env, `/videos/${encodeURIComponent(match[1])}`, 'DELETE');
+    if (match?.[1]) {
+      try {
+        await streamApi(env, `/videos/${encodeURIComponent(match[1])}`, 'DELETE');
+      } catch (error) {
+        console.error('Could not delete live replay video from Cloudflare Stream', error?.code ?? error?.message);
+      }
+    }
   }
   await run(env, 'DELETE FROM live_replays WHERE live_id = ? AND owner_id = ?', params.id, user.id);
   await run(env, 'DELETE FROM live_history WHERE live_id = ? AND owner_id = ?', params.id, user.id);
@@ -8076,6 +8263,9 @@ async function createCoinCheckoutRoute(request, env) {
 
 async function createSubscriptionCheckoutRoute(request, env) {
   const user = await requireUser(request, env);
+  if (await isStaffAccount(env, user.email)) {
+    return json({ error: { code: 'staff_membership_active', message: 'Staff membership is active automatically.' } }, 409);
+  }
   return createSubscriptionCheckout(request, env, user);
 }
 async function createSubscriptionPortalRoute(request, env) {
@@ -8084,6 +8274,23 @@ async function createSubscriptionPortalRoute(request, env) {
 }
 async function subscriptionStatusRoute(request, env) {
   const user = await requireUser(request, env);
+  // Staff accounts are different from normal users: they hold an active
+  // premium membership automatically, so they do not need Stripe checkout.
+  if (await isStaffAccount(env, user.email)) {
+    return json({ subscription: {
+      plan: 'staff',
+      status: 'active',
+      current_period_start: user.created_at ?? null,
+      current_period_end: null,
+      cancel_at_period_end: 0,
+      canceled_at: null,
+      trial_end: null,
+      risk_status: 'clear',
+      updated_at: now(),
+      has_billing_customer: false,
+      staff: true,
+    } });
+  }
   return getSubscriptionStatus(request, env, user);
 }
 
@@ -8598,9 +8805,11 @@ async function hashBackupCodes(codes) {
   return Promise.all(codes.map((code) => sha256Hex(normaliseBackupCode(code))));
 }
 
-/** A correct code from the app, or a spare code that has not been used yet. */
+/** A current code from the authenticator app, or a spare code that has not been used yet. */
 async function checkSecondFactor(row, code) {
-  if (await totpMatches(row.secret, code)) return { ok: true, usedBackup: false };
+  if (row.method === 'authenticator' && (await totpMatches(row.secret, code))) {
+    return { ok: true, usedBackup: false };
+  }
   let hashes = [];
   try {
     hashes = JSON.parse(row.backup_codes ?? '[]');
@@ -8614,13 +8823,21 @@ async function checkSecondFactor(row, code) {
   return { ok: false, usedBackup: false };
 }
 
-/** Starts (or restarts) the authenticator set-up. Not on until a code proves it. */
+/** GET /api/settings/two-factor — the server truth for the authenticator method. */
+async function getTwoFactorState(request, env) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT enabled FROM user_two_factor WHERE user_id = ?', user.id);
+  const enabled = Number(row?.enabled ?? 0) === 1;
+  return json({ enabled, method: enabled ? 'authenticator' : null });
+}
+
+/** Starts (or restarts) authenticator setup. Not on until a code proves it. */
 async function setupTwoFactor(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const method = String(body.method ?? 'authenticator');
   if (method !== 'authenticator') {
-    throw new HttpError(400, 'method_unavailable', 'Only the authenticator app is available right now');
+    throw new HttpError(400, 'method_unavailable', 'Only the authenticator app is supported');
   }
   const existing = await one(env, 'SELECT enabled FROM user_two_factor WHERE user_id = ?', user.id);
   if (Number(existing?.enabled ?? 0) === 1) {
@@ -8650,8 +8867,10 @@ async function enableTwoFactor(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const row = await one(env, 'SELECT * FROM user_two_factor WHERE user_id = ?', user.id);
-  if (!row) throw new HttpError(400, 'not_set_up', 'Start the set-up first');
-  if (Number(row.enabled) === 1) throw new HttpError(409, 'already_enabled', 'Two-factor authentication is already on');
+  if (row && Number(row.enabled) === 1) {
+    throw new HttpError(409, 'already_enabled', 'Two-factor authentication is already on');
+  }
+  if (!row || row.method !== 'authenticator') throw new HttpError(400, 'not_set_up', 'Start the set-up first');
   if (!(await totpMatches(row.secret, body.code))) {
     throw new HttpError(400, 'invalid_code', 'That code is not correct. Try the next one.');
   }
@@ -8663,12 +8882,14 @@ async function enableTwoFactor(request, env) {
     now(),
     user.id
   );
+  // A fresh factor cancels every earlier trusted device.
+  await run(env, 'DELETE FROM two_factor_devices WHERE user_id = ?', user.id);
   // This device just proved the code, so trust it and skip the next prompt.
   const token = await issueDeviceToken(request, env, user.id, body.device_name);
-  return json({ enabled: true, backup_codes: codes, device_token: token });
+  return json({ enabled: true, method: 'authenticator', backup_codes: codes, device_token: token });
 }
 
-/** DELETE /api/settings/two-factor — needs a current code. */
+/** DELETE /api/settings/two-factor — needs a current authenticator code or spare code. */
 async function disableTwoFactor(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
@@ -8678,6 +8899,8 @@ async function disableTwoFactor(request, env) {
     throw new HttpError(400, 'invalid_code', 'That code is not correct');
   }
   await run(env, 'DELETE FROM user_two_factor WHERE user_id = ?', user.id);
+  // Old trusted devices must never skip a later set-up.
+  await run(env, 'DELETE FROM two_factor_devices WHERE user_id = ?', user.id);
   return json({ enabled: false });
 }
 
@@ -8755,7 +8978,7 @@ async function removeTwoFactorDevice(request, env, params) {
   return json({ removed: true });
 }
 
-/** POST /api/auth/two-factor — proves the code after a Firebase sign-in. */
+/** POST /api/auth/two-factor — proves the authenticator or spare code after sign-in. */
 async function verifyLoginTwoFactor(request, env) {
   const claims = await requireClaims(request, env);
   const user = await userForClaims(claims, env);
@@ -8840,13 +9063,13 @@ async function listMyAds(request, env) {
 }
 async function adEvent(request,env,params,eventType) {
   const user=await requireUser(request,env), id=params.id;
-  const ad=await one(env,'SELECT id,status,placement,budget_cents,spent_cents FROM ads WHERE id=?',id);
+  const ad=await one(env,'SELECT id,status,placement,target_audience_json,budget_cents,spent_cents FROM ads WHERE id=?',id);
   if(!ad || ad.status!=='ACTIVE') throw new HttpError(404,'ad_unavailable','This ad is not available');
   const body=await request.json().catch(()=>({}));
   const key=String(body.idempotencyKey ?? request.headers.get('idempotency-key') ?? '').trim();
   if(!/^[A-Za-z0-9._:-]{12,128}$/.test(key)) throw new HttpError(400,'idempotency_required','A unique idempotency key is required');
-  const placement=String(body.placement ?? ad.placement);
-  if(placement!==ad.placement) throw new HttpError(400,'placement_mismatch','Ad placement does not match');
+  const placement=String(body.placement ?? ad.placement).toUpperCase();
+  if(!adPlacementList(ad).includes(placement)) throw new HttpError(400,'placement_mismatch','Ad placement does not match');
   const existing=await one(env,'SELECT id FROM ad_events WHERE idempotency_key=?',key);
   if(existing) return json({recorded:true,duplicate:true});
   const eventId=growthId('evt');
@@ -9140,6 +9363,15 @@ async function advertiserCheckout(request,env) {
   const user=await requireUser(request,env);
   return createAdvertiserCheckout(request,env,user);
 }
+function adPlacementList(row) {
+  let data = {};
+  try { data = JSON.parse(String(row?.target_audience_json || '{}')); } catch {}
+  const allowed = ['FEED', 'REELS', 'STORY', 'EXPLORE'];
+  const list = Array.isArray(data?.placements)
+    ? [...new Set(data.placements.map((value) => String(value).toUpperCase()).filter((value) => allowed.includes(value)))]
+    : [];
+  return list.length ? list : [String(row?.placement ?? '').toUpperCase()].filter((value) => allowed.includes(value));
+}
 async function requirePlatformAdsAdmin(request, env) {
   const moderator = await requireModerator(request, env);
   if (normalizedEmail(moderator.email) !== ADMIN_EMAIL) throw new HttpError(403, 'admin_required', 'Only the platform administrator can manage Esogram advertisements');
@@ -9147,8 +9379,8 @@ async function requirePlatformAdsAdmin(request, env) {
 }
 async function listPlatformAds(request, env) {
   await requirePlatformAdsAdmin(request, env);
-  const rows = await all(env, "SELECT id,title,description,media_url,media_type,cta_type,cta_url,placement,status,start_at,end_at,impressions,clicks,created_at,updated_at,advertiser_label,advertiser_avatar_key FROM ads WHERE source='PLATFORM' ORDER BY created_at DESC LIMIT 100");
-  return json({ ads: rows.map(row => ({...row, advertiser_label: row.advertiser_label || 'Esogram', advertiser_avatar_url: row.advertiser_avatar_key ? mediaUrl(request, row.advertiser_avatar_key, env) : null, ctr: Number(row.impressions) ? Number(row.clicks)/Number(row.impressions) : 0})) });
+  const rows = await all(env, "SELECT id,title,description,media_url,media_type,cta_type,cta_url,placement,target_audience_json,status,start_at,end_at,impressions,clicks,created_at,updated_at,advertiser_label,advertiser_avatar_key FROM ads WHERE source='PLATFORM' ORDER BY created_at DESC LIMIT 100");
+  return json({ ads: rows.map(row => ({...row, placements: adPlacementList(row), advertiser_label: row.advertiser_label || 'Esogram', advertiser_avatar_url: row.advertiser_avatar_key ? mediaUrl(request, row.advertiser_avatar_key, env) : null, ctr: Number(row.impressions) ? Number(row.clicks)/Number(row.impressions) : 0})) });
 }
 async function createPlatformAd(request, env) {
   const admin = await requirePlatformAdsAdmin(request, env);
@@ -9159,13 +9391,17 @@ async function createPlatformAd(request, env) {
   const mediaType = String(body.mediaType ?? '').toUpperCase();
   const ctaUrl = String(body.ctaUrl ?? '').trim();
   const ctaType = String(body.ctaType ?? 'LEARN_MORE').toUpperCase();
-  const placement = String(body.placement ?? 'REELS').toUpperCase();
+  const requestedPlacements = Array.isArray(body.placements)
+    ? body.placements
+    : body.placement ? [body.placement] : ['REELS'];
+  const placements = [...new Set(requestedPlacements.map((value) => String(value).toUpperCase()))];
+  const placement = placements.includes('REELS') ? 'REELS' : placements[0] || '';
   const startAt = body.startAt ? String(body.startAt) : now();
   const endAt = body.endAt ? String(body.endAt) : null;
   const advertiserLabel = String(body.advertiserLabel ?? body.advertiser_label ?? 'Esogram').trim().slice(0, 60) || 'Esogram';
   const advertiserAvatarKey = String(body.advertiserAvatarKey ?? body.advertiser_avatar_key ?? '').trim() || null;
   if (!title || !mediaKey || !['IMAGE','VIDEO'].includes(mediaType) || !safeHttpUrl(ctaUrl)) throw new HttpError(400, 'invalid_platform_ad', 'Title, uploaded media and a valid HTTPS destination are required');
-  if (!['REELS','FEED'].includes(placement) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType)) throw new HttpError(400, 'invalid_platform_ad_options', 'Choose a supported placement and button');
+  if (!placements.length || placements.some((value) => !['REELS','FEED'].includes(value)) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType)) throw new HttpError(400, 'invalid_platform_ad_options', 'Choose a supported placement and button');
   if (!mediaKey.startsWith('post/'+admin.id+'/')) throw new HttpError(400, 'invalid_media_key', 'Upload this advert media from the admin account first');
   if (advertiserAvatarKey) {
     if (!advertiserAvatarKey.startsWith('post/'+admin.id+'/')) throw new HttpError(400, 'invalid_logo_key', 'Upload this advertiser logo from the admin account first');
@@ -9194,9 +9430,9 @@ async function createPlatformAd(request, env) {
   }
   const mediaUrl = new URL('/media/'+mediaKey, new URL(request.url).origin).toString();
   const createdAt = now();
-  await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,advertiser_avatar_key,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', advertiserLabel, advertiserAvatarKey, mediaKey);
-  await growthAudit(env, admin.id, 'PLATFORM_AD_CREATED', 'AD', id, {placement, mediaType});
-  return json({ad:{id,title,placement,status:'ACTIVE',advertiser_label:advertiserLabel}},201);
+  await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,advertiser_avatar_key,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18,placements}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', advertiserLabel, advertiserAvatarKey, mediaKey);
+  await growthAudit(env, admin.id, 'PLATFORM_AD_CREATED', 'AD', id, {placement, placements, mediaType});
+  return json({ad:{id,title,placement,placements,status:'ACTIVE',advertiser_label:advertiserLabel}},201);
 }
 async function updatePlatformAd(request, env, params) {
   const admin = await requirePlatformAdsAdmin(request, env);
@@ -9223,23 +9459,34 @@ async function deliverAds(request,env) {
   const viewer=await requireUser(request,env), url=new URL(request.url);
   const placement=String(url.searchParams.get('placement')||'FEED').toUpperCase();
   if(!['FEED','REELS','STORY','EXPLORE'].includes(placement)) throw new HttpError(400,'invalid_placement','Unsupported ad placement');
-  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents,a.source,
-      a.advertiser_label,u.username AS advertiser_username,u.avatar_key AS advertiser_avatar_key
+  const staff=await isStaffAccount(env,viewer.email);
+  const settings=await adSettingsFor(env,viewer.id);
+  // Premium accounts never receive ads. Staff still receive them for monitoring.
+  if(!staff && Boolean(settings?.hide_ads)) return json({ads:[]});
+  const hidden=new Set(staff?[]:adList(settings?.hidden_ads));
+  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.target_audience_json,a.pricing,a.bid_cents,a.source,
+      a.advertiser_label,a.advertiser_avatar_key AS advertiser_logo_key,u.username AS advertiser_username
     FROM ads a LEFT JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
     LEFT JOIN users u ON u.id=a.advertiser_id
-    WHERE a.status='ACTIVE' AND a.placement=? AND (a.source='PLATFORM' OR (p.id IS NOT NULL AND a.advertiser_id<>?))
+    WHERE a.status='ACTIVE' AND (a.source='PLATFORM' OR (p.id IS NOT NULL AND a.advertiser_id<>?))
       AND (a.start_at IS NULL OR a.start_at<=?) AND (a.end_at IS NULL OR a.end_at>?)
       AND a.spent_cents<a.budget_cents
-    ORDER BY CASE WHEN a.source='PLATFORM' THEN 0 ELSE 1 END,a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
-  return json({ads:rows.map(a=>{
+    ORDER BY CASE WHEN a.source='PLATFORM' THEN 0 ELSE 1 END,a.created_at ASC LIMIT 200`,viewer.id,now(),now());
+  return json({ads:rows.filter(a=>adPlacementList(a).includes(placement)&&!hidden.has(a.id)).slice(0,20).map(a=>{
     const label=String(a.advertiser_label||'').trim();
     const username=String(a.advertiser_username||'').trim();
+    // Only the uploaded advert logo is shown. Never join the moderator's or
+    // advertiser's personal profile picture into a sponsored card.
+    const logoUrl=a.advertiser_logo_key?mediaUrl(request,a.advertiser_logo_key,env):null;
+    const ad={...a};
+    delete ad.target_audience_json;
     return {
-      ...a,
+      ...ad,
       sponsored:true,
       advertiser_label:a.source==='PLATFORM'?(label||'Esogram'):(username||label||'Advertiser'),
       advertiser_username:a.advertiser_username||null,
-      advertiser_avatar_url:a.advertiser_avatar_key?mediaUrl(request,a.advertiser_avatar_key,env):null,
+      advertiser_logo_url:logoUrl,
+      advertiser_avatar_url:logoUrl,
       identity_label:'Sponsored',
     };
   })});
@@ -9333,7 +9580,7 @@ async function adConfigRoute(request, env) {
     units,
     placements: {
       feedEvery: 5,
-      reelsEvery: 7,
+      reelsEvery: 8,
       showBannerIn: ['feed', 'profile', 'shop'],
       hideBannerIn: ['live', 'reels', 'stories', 'camera'],
       interstitialMinGapMs: 3 * 60 * 1000,
@@ -9534,23 +9781,19 @@ async function adRemoveAdsRoute(request, env) {
   return json({ adsRemoved: true, premiumUntil: null });
 }
 
-/** POST /api/ads/hide — hide one ad unit and optionally mute its advertiser. */
+/** POST /api/ads/hide — hide one advert for this account only. */
 async function adHideRoute(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const adUnitId = String(body.adUnitId ?? '').trim().slice(0, 200);
   const placement = String(body.placement ?? 'feed').trim().toLowerCase();
-  const advertiser = String(body.advertiser ?? '').trim().slice(0, 120);
   const row = await adSettingsFor(env, user.id);
   const hidden = adList(row?.hidden_ads);
   if (adUnitId && !hidden.includes(adUnitId)) hidden.push(adUnitId);
-  const muted = adList(row?.muted_advertisers);
-  if (advertiser && !muted.includes(advertiser)) muted.push(advertiser);
   await run(
     env,
-    'UPDATE ad_settings SET hidden_ads = ?, muted_advertisers = ?, updated_at = ? WHERE user_id = ?',
+    'UPDATE ad_settings SET hidden_ads = ?, updated_at = ? WHERE user_id = ?',
     JSON.stringify(hidden),
-    JSON.stringify(muted),
     now(),
     user.id
   );
@@ -12121,6 +12364,10 @@ async function moderateVerifiedRequest(request, env, params) {
 
 async function verifiedRequest(request, env) {
   const user = await requireUser(request, env);
+  if (await isStaffAccount(env, user.email)) {
+    await run(env, 'UPDATE users SET is_verified = 1 WHERE id = ?', user.id);
+    throw new HttpError(409, 'staff_verified', 'Staff accounts are verified automatically.');
+  }
   const body = await request.json().catch(() => ({}));
   const fullName = String(body.full_name ?? '').trim();
   if (!fullName) throw new HttpError(400, 'missing_name', 'Enter your full name');
@@ -12152,6 +12399,10 @@ async function verifiedRequest(request, env) {
 
 async function verifiedSubscribe(request, env) {
   const user = await requireUser(request, env);
+  if (await isStaffAccount(env, user.email)) {
+    await run(env, 'UPDATE users SET is_verified = 1 WHERE id = ?', user.id);
+    throw new HttpError(409, 'staff_verified', 'Staff accounts are verified automatically.');
+  }
   const body = await request.json().catch(() => ({}));
   const plan = String(body.plan ?? 'monthly');
   const method = String(body.payment_method ?? '');
@@ -12174,6 +12425,9 @@ async function verifiedSubscribe(request, env) {
 
 async function verifiedCancel(request, env) {
   const user = await requireUser(request, env);
+  if (await isStaffAccount(env, user.email)) {
+    throw new HttpError(409, 'staff_verified', 'Staff verification is automatic and cannot be cancelled.');
+  }
   await run(
     env,
     "UPDATE verified_subscriptions SET status = 'cancelled', cancelled_at = ? WHERE user_id = ?",
@@ -13607,6 +13861,7 @@ const ROUTES = [
   ['GET', /^\/api\/live$/, listLiveSessions],
   ['GET', /^\/api\/live\/settings$/, getLiveSettings],
   ['PATCH', /^\/api\/live\/settings$/, updateLiveSettings],
+  ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['POST', /^\/api\/live$/, createLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)$/, getLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/translation-token$/, liveTranslationToken],
@@ -13637,7 +13892,6 @@ const ROUTES = [
   ['GET', /^\/api\/gifts\/history$/, giftHistory],
   ['POST', /^\/api\/gifts\/send$/, giftSend],
   ['POST', /^\/api\/gifts\/buy-coins$/, giftBuyCoins],
-  ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['DELETE', /^\/api\/live\/history\/(?<id>[^/]+)$/, deleteLiveHistory],
   ['POST', /^\/api\/music\/recommendations$/, autoMusicRecommendations],
   ['POST', /^\/api\/music\/recommendations\/dismiss$/, autoMusicDismissed],
@@ -13663,6 +13917,7 @@ const ROUTES = [
   ['POST', /^\/api\/settings\/two-factor\/backup-codes$/, regenerateBackupCodes],
   ['GET', /^\/api\/settings\/two-factor\/devices$/, listTwoFactorDevices],
   ['DELETE', /^\/api\/settings\/two-factor\/devices\/(?<id>[^/]+)$/, removeTwoFactorDevice],
+  ['GET', /^\/api\/settings\/two-factor$/, getTwoFactorState],
   ['POST', /^\/api\/settings\/two-factor$/, enableTwoFactor],
   ['DELETE', /^\/api\/settings\/two-factor$/, disableTwoFactor],
   ['PATCH', /^\/api\/settings\/(?<key>[^/]+)$/, saveSetting],
@@ -13704,6 +13959,7 @@ const ROUTES = [
   ['GET', /^\/api\/saved$/, listSavedPosts],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)$/, getPost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
+  ['POST', /^\/api\/posts\/(?<id>[^/]+)\/seen$/, markPostSeen],
   ['POST', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['DELETE', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],

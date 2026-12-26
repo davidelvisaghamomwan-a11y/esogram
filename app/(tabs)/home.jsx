@@ -56,6 +56,7 @@ import { useReelsStore } from '@/store/reelsStore';
 import { WebHomeAside } from '@/components/feed/WebHomeAside';
 import { useSuggestedStore } from '@/store/suggestedStore';
 import {
+  fetchPostById,
   fetchSessionUser,
   fetchLiveSessions,
   submitPlatformReport,
@@ -73,7 +74,9 @@ import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemov
 import { shouldRefreshHomeAfterBackground } from '@/lib/homeRefreshPolicy';
 import { RESUME_DEFER_MS } from '@/lib/resumeOptimizer';
 import { useFeedStore } from '@/store/feedStore';
+import { peekHomePostFocus, takeHomePostFocus } from '@/lib/postFocus';
 import { useStaffStore } from '@/store/staffStore';
+import { useAdStore } from '@/store/adStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore, useUnreadNotifications } from '@/store/notificationStore';
@@ -112,6 +115,12 @@ const Home = () => {
   useEffect(() => {
     void checkStaff();
   }, [checkStaff]);
+  const isPremium = useAdStore((state) => state.isPremium);
+  const adsRemoved = useAdStore((state) => state.adsRemoved);
+  const hiddenAds = useAdStore((state) => state.hiddenAds);
+  const mutedAdvertisers = useAdStore((state) => state.mutedAdvertisers);
+  // Premium accounts never see ads. Admin and moderator accounts still do.
+  const canShowAds = staffAccess === true || (!isPremium && !adsRemoved);
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const suggestionOwnerId = users[me]?.id;
@@ -189,6 +198,14 @@ const Home = () => {
   const seenOrder = useStoryStore((state) => state.seenOrder ?? {});
   const [liveSessions, setLiveSessions] = useState([]);
   const [sponsoredAds, setSponsoredAds] = useState([]);
+  const visibleSponsoredAds = useMemo(() => {
+    if (!canShowAds) return [];
+    return sponsoredAds.filter((ad) => {
+      if (staffAccess === true) return true;
+      const advertiser = String(ad.advertiser_label || ad.advertiser_username || 'Advertiser');
+      return !hiddenAds.includes(ad.id) && !mutedAdvertisers.includes(advertiser);
+    });
+  }, [canShowAds, staffAccess, sponsoredAds, hiddenAds, mutedAdvertisers]);
   // Fictional AI character posts: their photos show on Home under the stories.
   // `aiPosts` holds every AI post fetched so far, not only the ones on screen.
   const [aiCharacterList, setAiCharacterList] = useState([]);
@@ -265,6 +282,10 @@ const Home = () => {
       );
       const latest = visible[visible.length - 1];
       if (!latest) continue;
+      // The ring queue uses the first unseen story's time, so an older unseen
+      // story stays ahead of a newer one. All-seen rings use their oldest story.
+      const firstUnseen = visible.find((story) => !seenStories[story.id] && !(story.remoteId && seenStories[story.remoteId]));
+      const orderAnchor = firstUnseen ?? visible[0];
       latestByUser.set(username, {
         id: latest.id,
         author: {
@@ -273,7 +294,7 @@ const Home = () => {
           avatar: users[username]?.avatar ?? latest.image ?? '',
         },
         image: latest.image,
-        createdAt: latest.createdAt,
+        createdAt: orderAnchor.createdAt,
         expiresAt: new Date(new Date(latest.createdAt).getTime() + 86_400_000).toISOString(),
         seen: visible.every((story) => Boolean(seenStories[story.id] || (story.remoteId && seenStories[story.remoteId]))),
         isMine: username === me,
@@ -304,6 +325,9 @@ const Home = () => {
   // The tab bar bumps this counter when Home is tapped while it is already on
   // screen: Instagram scrolls the feed to the top instead of reloading it.
   const listRef = useRef(null);
+  // Post id requested by the publish screen; kept first until its page loads.
+  const focusTargetRef = useRef(null);
+  const [focusTargetId, setFocusTargetId] = useState(null);
   // Last feed offset, so Back from a suggested reel lands on the same spot.
   // A cold start always begins at the top of the feed.
   const homeScrollOffset = useRef(0);
@@ -467,23 +491,48 @@ const Home = () => {
       if (feedView === 'forYou' && !page.error) seenHashtagPosts.current = new Set(hashtagIds);
       const safeStories = Array.isArray(page?.stories) ? page.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : [];
       const filtered = safePosts.filter((post) => !hiddenPostIds.includes(post.id));
+      let nextPosts = filtered;
+      const focusId = feedView === 'forYou' ? focusTargetRef.current : null;
+      let appliedFocus = false;
+      if (focusId) {
+        let target = nextPosts.find((post) => post.id === focusId)
+          ?? useFeedStore.getState().posts.find((post) => post.id === focusId);
+        // The ranked first page can be full without the new post. Load that
+        // one post by id, so a real just-published post still comes first.
+        if (!target && isFeedApiConfigured) {
+          target = await fetchPostById(focusId).catch(() => null);
+          if (!isCurrent()) return;
+        }
+        const isOwnPost = Boolean(target && target.author?.username === me);
+        const isVisible = Boolean(target) && !hiddenPostIds.includes(focusId) && !pendingDeleteIds.includes(focusId);
+        if (target && isOwnPost && isVisible) {
+          nextPosts = [target, ...nextPosts.filter((post) => post.id !== focusId)];
+          appliedFocus = true;
+        }
+        // Consume the focus once, whether the post exists or not. A missing
+        // post never leaves an old focus for a later Home visit.
+        focusTargetRef.current = null;
+        if (!target || !isOwnPost || !isVisible) {
+          setFocusTargetId((current) => (current === focusId ? null : current));
+        }
+      }
       if (!page.error) {
         const previous = postsOnScreen.current;
         const visibleIndex = previous.findIndex((post) => post.id === currentViewportPost.current);
         const previousIds = new Set(previous.map((post) => post.id));
-        const anchor = filtered.findIndex((post) => post.id === currentViewportPost.current);
-        const incoming = anchor > 0 ? filtered.slice(0, anchor).filter((post) => !previousIds.has(post.id)).length : 0;
-        if (!forceLatest && Platform.OS !== 'web' && visibleIndex > 0 && incoming > 0) {
-          queuedHome.current = filtered;
+        const anchor = nextPosts.findIndex((post) => post.id === currentViewportPost.current);
+        const incoming = anchor > 0 ? nextPosts.slice(0, anchor).filter((post) => !previousIds.has(post.id)).length : 0;
+        if (!forceLatest && !appliedFocus && Platform.OS !== 'web' && visibleIndex > 0 && incoming > 0) {
+          queuedHome.current = nextPosts;
           setNewHomeCount(incoming);
         } else {
           queuedHome.current = null;
           setNewHomeCount(0);
-          setPosts(filtered);
-          if (forceLatest) scrollHomeToTop();
+          setPosts(nextPosts);
+          if (forceLatest || appliedFocus) scrollHomeToTop();
         }
       } else {
-        setPosts((current) => current.length ? current : filtered);
+        setPosts((current) => current.length ? current : nextPosts);
       }
       // A failed request shows its reason, not a bare "No posts yet".
       setFeedError(page.error ?? null);
@@ -502,7 +551,7 @@ const Home = () => {
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [feedView, hiddenPostIds, me, suggestionOwnerId, scrollHomeToTop, showNote]);
+  }, [feedView, hiddenPostIds, me, pendingDeleteIds, suggestionOwnerId, scrollHomeToTop, showNote]);
 
   // Refresh Home sections in place after a long background pause. The loaded
   // feed and scroll position stay visible while fresh data arrives.
@@ -529,7 +578,28 @@ const Home = () => {
       if (!feedViewReady) {
         return () => { homeFocused.current = false; };
       }
-      if (shouldPreserveHomeFeed()) {
+      // A freshly published post always opens on the default Home feed.
+      if (peekHomePostFocus() && feedView !== 'forYou') {
+        setFeedView('forYou');
+        return () => { homeFocused.current = false; };
+      }
+      const focusId = takeHomePostFocus();
+      if (focusId) {
+        focusTargetRef.current = focusId;
+        setFocusTargetId(focusId);
+        homeScrollOffset.current = 0;
+        queuedHome.current = null;
+        setNewHomeCount(0);
+        const stored = useFeedStore.getState().posts.find((post) => post.id === focusId);
+        if (stored && stored.author?.username === me) {
+          setPosts((current) => [stored, ...current.filter((post) => post.id !== focusId)]);
+        }
+      }
+      if (focusId) {
+        // A new own post opens on For You at the top. This page load consumes
+        // the focus; later Home visits use the normal For You order.
+        void loadFirstPage();
+      } else if (shouldPreserveHomeFeed()) {
         // Back from a suggested reel: keep the loaded posts and the scroll
         // position. Only the suggested reels get a new order.
         setSuggestedRefresh((value) => value + 1);
@@ -549,8 +619,14 @@ const Home = () => {
       return () => {
         homeFocused.current = false;
         feedGeneration.current += 1;
+        // Leave before the new post is applied: do not pin it on the next visit.
+        setTimeout(() => {
+          if (homeFocused.current) return;
+          focusTargetRef.current = null;
+          setFocusTargetId(null);
+        }, 0);
       };
-    }, [feedViewReady, loadFirstPage, refreshHomeSections])
+    }, [feedView, feedViewReady, loadFirstPage, me, refreshHomeSections, setFeedView])
   );
 
   // Track background time while Home is mounted. Only a pause of 60 seconds
@@ -626,11 +702,11 @@ const Home = () => {
   }, [me, feedView]);
 
   useEffect(() => {
-    const ad=sponsoredAds[0];
+    const ad = visibleSponsoredAds[0];
     if (!ad || posts.length < 3 || recordedAdImpressions.current.has(ad.id)) return;
     recordedAdImpressions.current.add(ad.id);
     void recordAdEvent(ad.id,'impression','FEED').catch(()=>{});
-  }, [sponsoredAds,posts.length]);
+  }, [visibleSponsoredAds, posts.length]);
 
   // The viewer id decides which posts show Delete; suggestions are real
   // accounts from the Worker, never a hard-coded list.
@@ -998,13 +1074,44 @@ const Home = () => {
     });
     return mergeHomeCharacterPosts(feedPosts, eligible, aiAuthors, new Set(posts.map((post) => post.id)));
   }, [feedPosts, posts, aiPosts, aiAuthors, hiddenPostIds, pendingDeleteIds, blockedUsers, mutedPosts, goneAccounts, publicStatuses, feedView, me, followingList, followerList, favoriteAccounts]);
+  // Native ads are real FlatList rows, after every fifth content row. The same
+  // viewability callback then selects a post or an advert, so exactly one
+  // video owns playback at a time.
+  const feedListItems = useMemo(() => {
+    const rows = [];
+    let slot = 0;
+    feedItems.forEach((row, index) => {
+      rows.push(row);
+      if (canShowAds && (index + 1) % PLACEMENTS.feedEvery === 0) {
+        const ad = visibleSponsoredAds.length ? visibleSponsoredAds[slot % visibleSponsoredAds.length] : null;
+        rows.push({ id: `feed-ad-${slot}-${ad?.id ?? 'house'}`, type: 'ad', ad, slot });
+        slot += 1;
+      }
+    });
+    return rows;
+  }, [feedItems, visibleSponsoredAds, canShowAds]);
+  useEffect(() => {
+    if (!focusTargetId) return;
+    if (feedView !== 'forYou') {
+      setFocusTargetId(null);
+      return;
+    }
+    const index = feedListItems.findIndex((row) => row.type === 'post' && row.post.id === focusTargetId);
+    if (index < 0) return;
+    const timer = setTimeout(() => {
+      listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
+      homeScrollOffset.current = 0;
+      setFocusTargetId((current) => (current === focusTargetId ? null : current));
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [focusTargetId, feedListItems, feedView]);
   const cachedPhotos = feedView === 'forYou' && startupPreview?.owner === suggestionOwnerId
     ? (startupPreview?.photos ?? []).filter(({ id, username }) =>
         !hiddenPostIds.includes(id) && !pendingDeleteIds.includes(id) && !blockedUsers.includes(username) &&
         !mutedPosts.has(username) && !goneAccounts[username] && publicStatuses[username]?.status !== 'suspended')
     : [];
   const preparedVideoId = Platform.OS === 'android' && videoPrefsReady
-    ? nextFeedVideoToPrepare(feedItems, visibleId, startedVideoId, videoDataSaver, videoAutoplay)
+    ? nextFeedVideoToPrepare(feedListItems, visibleId, startedVideoId, videoDataSaver, videoAutoplay)
     : null;
   const viewName =
     feedView === 'following'
@@ -1114,7 +1221,7 @@ const Home = () => {
       <View style={desktopWeb ? styles.webFeedRow : styles.feedRow}>
       <FlatList
         ref={listRef}
-        data={feedItems}
+        data={feedListItems}
         onScrollToIndexFailed={({ index, averageItemLength }) => {
           listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: true });
           setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true }), 300);
@@ -1155,7 +1262,7 @@ const Home = () => {
                 <Image source={require('@/assets/images/down-arrow.png')} style={[styles.caret, { tintColor: theme.text }]} />
               </Pressable>
             ) : null}
-            {newHashtagPosts > 0 ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 12, backgroundColor: theme.surface }}><Text style={{ color: theme.text }}>{newHashtagPosts} new posts from hashtags you follow</Text><Pressable accessibilityRole="button" onPress={() => { const index = feedItems.findIndex((row) => row.type === 'post' && row.post.source === 'followedHashtag'); if (index >= 0) listRef.current?.scrollToIndex({ index, animated: true }); setNewHashtagPosts(0); }}><Text style={{ color: theme.accent }}>View</Text></Pressable></View> : null}
+            {newHashtagPosts > 0 ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 12, backgroundColor: theme.surface }}><Text style={{ color: theme.text }}>{newHashtagPosts} new posts from hashtags you follow</Text><Pressable accessibilityRole="button" onPress={() => { const index = feedListItems.findIndex((row) => row.type === 'post' && row.post.source === 'followedHashtag'); if (index >= 0) listRef.current?.scrollToIndex({ index, animated: true }); setNewHashtagPosts(0); }}><Text style={{ color: theme.accent }}>View</Text></Pressable></View> : null}
             {liveSessions.length > 0 ? (
               <View style={{ paddingTop: 12, paddingBottom: 8 }}>
                 <Text style={{ color: theme.text, fontSize: 14, fontWeight: '800', paddingHorizontal: gutter, marginBottom: 10 }}>Live now</Text>
@@ -1261,7 +1368,19 @@ const Home = () => {
         onViewableItemsChanged={onViewableItemsChanged}
         renderItem={({ item, index }) => (
           <View>
-            {item.type === 'ai' ? (
+            {item.type === 'ad' ? (
+              <View style={{ marginVertical: 8 }}>
+                <NativeAdCard
+                  ad={item.ad}
+                  placement="feed"
+                  active={visibleId === item.id}
+                  onHidden={() => {
+                    const ad = item.ad;
+                    if (ad) setSponsoredAds((items) => items.filter((row) => row.id !== ad.id));
+                  }}
+                />
+              </View>
+            ) : item.type === 'ai' ? (
               <AiCharacterPostCard
                 post={item.post}
                 author={item.author}
@@ -1287,22 +1406,8 @@ const Home = () => {
                 onDelete={handleDeletePost}
               />
             )}
-            {/* Suggested reels: between the first and second post of For you. */}
             {index === 0 && feedView === 'forYou' ? (
               <SuggestedReels refreshToken={suggestedRefresh} />
-            ) : null}
-            {/* Native ad every fifth post, as a post with an Ad badge. */}
-            {(index + 1) % PLACEMENTS.feedEvery === 0 ? (
-              <View style={{ marginVertical: 8 }}>
-                <NativeAdCard
-                  ad={sponsoredAds[0] ?? null}
-                  placement="feed"
-                  onHidden={() => {
-                    const ad = sponsoredAds[0];
-                    if (ad) setSponsoredAds((items) => items.filter((item) => item.id !== ad.id));
-                  }}
-                />
-              </View>
             ) : null}
             {index === 2 || (feedItems.length < 3 && index === feedItems.length - 1) ? (
               <SuggestedSection variant="feed" />

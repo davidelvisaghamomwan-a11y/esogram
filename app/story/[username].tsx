@@ -52,8 +52,10 @@ import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { STORY } from '@/lib/storyTheme';
 import { storyTimeAgo, type Story } from '@/lib/storyData';
 import { showDeleteError } from '@/utils/deleteError';
+import { ModerationDeleteDialog } from '@/components/posts/ModerationDeleteDialog';
+import { useStaffStore } from '@/store/staffStore';
 import { isApiConfigured } from '@/lib/config';
-import { firstUnseenStory, liveStories } from '@/lib/storyNavigation';
+import { isStorySeen, liveStories, orderStoryQueue, type StoryQueueEntry } from '@/lib/storyNavigation';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
 import { findBuiltIn } from '@/config/filters';
@@ -77,6 +79,26 @@ function flash(text: string) {
   useNotificationStore.getState().flash(text);
 }
 
+/** First queue position: the linked story, or the owner's first unseen story. */
+function queueStartIndex(
+  queue: StoryQueueEntry<Story>[],
+  direct: Story | null,
+  raw: string | undefined
+): number {
+  if (!queue.length) return -1;
+  const directIndex = direct
+    ? queue.findIndex((entry) =>
+        entry.story.id === direct.id ||
+        (Boolean(direct.remoteId) && (entry.story.id === direct.remoteId || entry.story.remoteId === direct.remoteId))
+      )
+    : -1;
+  if (directIndex >= 0) return directIndex;
+  const ownerName = direct?.username ?? raw;
+  const ownerEntries = ownerName ? queue.filter((entry) => entry.owner === ownerName) : [];
+  const first = ownerEntries.find((entry) => !entry.seen) ?? ownerEntries[0];
+  return first ? queue.indexOf(first) : -1;
+}
+
 export default function StoryViewerScreen() {
   const focused = useIsFocused();
   const params = useLocalSearchParams<{
@@ -97,15 +119,16 @@ export default function StoryViewerScreen() {
   const liked = useStoryStore((state) => state.liked);
   const seen = useStoryStore((state) => state.seen);
   const markSeen = useStoryStore((state) => state.markSeen);
-  const markOwnerSeen = useStoryStore((state) => state.markOwnerSeen);
   const toggleLike = useStoryStore((state) => state.toggleLike);
   const deleteStory = useStoryStore((state) => state.deleteStory);
   const archiveStory = useStoryStore((state) => state.archiveStory);
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
 
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const followingList = useProfileStore((state) => state.following[state.me]);
-  const following = followingList ?? [];
+  const following = useMemo(() => followingList ?? [], [followingList]);
   const blocked = useProfileStore((state) => state.blocked);
 
   const direct = useMemo(() => {
@@ -116,61 +139,62 @@ export default function StoryViewerScreen() {
     return null;
   }, [raw, storiesByUser]);
 
-  // A swipe left or right moves to another person's ring, so the owner is the
-  // one this screen opened with, or the one we swiped to.
-  const [viewing, setViewing] = useState<string | null>(null);
-  const owner = viewing ?? direct?.username ?? raw;
-  const stories = useMemo(() => liveStories(storiesByUser[owner] ?? []), [storiesByUser, owner]);
+  // The viewer walks one queue of live stories. Only followed accounts enter
+  // it, never strangers. Own stories stay at the front for the owner's ring.
+  const storyAllowed = useMemo(() => (name: string, item: Story) => {
+    if (name !== me && !following.includes(name)) return false;
+    if (blocked.includes(name) || blockedEntries.some((entry) => entry.username === name) || blockedByOthers.includes(name)) return false;
+    if (name !== me && mutedAccounts.some((entry) => entry.username === name && entry.muteStory)) return false;
+    if (item.audience === 'close_friends' && name !== me && !item.visibilityVerified && !canSeeCloseFriendsContent(name, me)) return false;
+    return true;
+  }, [me, following, blocked, blockedEntries, blockedByOthers, mutedAccounts]);
+
+  const routeKey = raw ?? '';
+  const queueRouteRef = useRef(routeKey);
+  const queueSeenRef = useRef(seen);
+  const openedCountRef = useRef(0);
+  if (queueRouteRef.current !== routeKey) {
+    queueRouteRef.current = routeKey;
+    openedCountRef.current = 0;
+    queueSeenRef.current = seen;
+  } else if (openedCountRef.current === 0) {
+    // Before the first story plays, keep the snapshot in step with server seen flags.
+    queueSeenRef.current = seen;
+  }
+
+  const queue = useMemo<StoryQueueEntry<Story>[]>(() => {
+    const seenNow = queueSeenRef.current;
+    const own = me
+      ? liveStories(storiesByUser[me] ?? [])
+          .filter((item) => storyAllowed(me, item))
+          .map((storyItem) => ({ owner: me, story: storyItem, seen: isStorySeen(storyItem, seenNow) }))
+      : [];
+    const followed = orderStoryQueue(storiesByUser, {
+      me,
+      following,
+      seen: seenNow,
+      isEligible: storyAllowed,
+    });
+    return [...own, ...followed];
+    // Seen changes alone must not reorder the open queue. It rebuilds next open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storiesByUser, me, following, storyAllowed, routeKey]);
+
+  const [queueIndex, setQueueIndex] = useState(() => queueStartIndex(queue, direct, raw));
+  const startedRouteRef = useRef(queueStartIndex(queue, direct, raw) >= 0 ? routeKey : null);
+  const currentEntry = queueIndex >= 0 && startedRouteRef.current === routeKey ? queue[queueIndex] : undefined;
+  const owner = currentEntry?.owner ?? direct?.username ?? raw;
+  const ownerStories = useMemo(() => liveStories(storiesByUser[owner] ?? []), [storiesByUser, owner]);
+  const ownerQueueStories = useMemo(
+    () => queue.filter((entry) => entry.owner === owner).map((entry) => entry.story),
+    [queue, owner]
+  );
+  const stories = ownerQueueStories.length ? ownerQueueStories : ownerStories;
   const isMine = owner === me;
+  const canModerate = staffAccess === true && !isMine;
   const user = owner === me ? users[me] : users[owner];
   // Poppins Bold for the handle; the system bold is the fallback.
   const brandFontReady = useBrandFont();
-
-  /*
-   * The ring order on Home: your own story first, then the people you follow
-   * with a live story. A swipe follows this order.
-   */
-  const ringOwners = useMemo(() => {
-    const live = (name: string) =>
-      (storiesByUser[name] ?? []).some(
-        (item) => Date.now() - new Date(item.createdAt).getTime() < 86_400_000
-      );
-    const names = Object.keys(storiesByUser).filter((name) =>
-      live(name) &&
-      !blocked.includes(name) &&
-      !blockedEntries.some((entry) => entry.username === name) &&
-      !blockedByOthers.includes(name) &&
-      !mutedAccounts.some((entry) => entry.username === name && entry.muteStory) &&
-      liveStories(storiesByUser[name] ?? []).some(
-        (item) => item.audience !== 'close_friends' || item.visibilityVerified || canSeeCloseFriendsContent(name, me)
-      )
-    );
-    const followed = followingList ?? [];
-    return [
-      ...names.filter((name) => name === me),
-      ...names.filter((name) => name !== me && followed.includes(name)),
-    ];
-  }, [storiesByUser, me, followingList, blocked, blockedEntries, blockedByOthers, mutedAccounts]);
-
-  /** Move to the next (1) or previous (-1) person's stories. False when alone. */
-  const switchOwner = (step: 1 | -1): boolean => {
-    const at = ringOwners.indexOf(owner);
-    if (at < 0) return false;
-    const nextAt = at + step;
-    if (nextAt < 0 || nextAt >= ringOwners.length) return false;
-    const name = ringOwners[nextAt];
-    if (!name || name === owner) return false;
-    const nextStories = liveStories(storiesByUser[name] ?? []);
-    initializedOwner.current = name;
-    setViewing(name);
-    setIndex(step === -1 ? Math.max(0, nextStories.length - 1) : firstUnseenStory(nextStories, seen));
-    return true;
-  };
-
-  const [index, setIndex] = useState(() => {
-    if (!direct) return firstUnseenStory(stories, seen);
-    return Math.max(0, stories.findIndex((story) => story.id === direct.id));
-  });
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(Platform.OS === 'web');
@@ -181,17 +205,19 @@ export default function StoryViewerScreen() {
   const heartScale = useRef(new Animated.Value(1)).current;
   const replyAttempt = useRef<{ key: string; id: string } | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [moderationOpen, setModerationOpen] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
   const [viewersTab, setViewersTab] = useState<ViewerTab>('viewers');
   const [shareOpen, setShareOpen] = useState(false);
   const [resharing, setResharing] = useState(false);
 
-  const story: Story | undefined = stories[Math.min(index, Math.max(0, stories.length - 1))];
+  const story: Story | undefined = currentEntry?.story ?? (queueIndex < 0 ? (direct ?? (owner === me ? ownerStories[0] : undefined)) : undefined);
+  const index = Math.max(0, stories.findIndex((item) => item.id === story?.id));
   // The owner's server-enforced setting decides whether the reply box exists.
   const canReply = Boolean(story) && !isMine && story?.replyPrivacy !== 'off' && story?.canReply !== false;
   const typingReply = reply.trim().length > 0;
   const locationSticker = story?.stickers.find((item) => item.type === 'location');
-  const canViewStory = Boolean(story) && (isMine || (
+  const canViewStory = Boolean(story) && owner !== me && !following.includes(owner) ? false : Boolean(story) && (isMine || (
     !blocked.includes(owner) &&
     !blockedEntries.some((entry) => entry.username === owner) &&
     !blockedByOthers.includes(owner) &&
@@ -207,6 +233,11 @@ export default function StoryViewerScreen() {
   const sendingReply = useRef(false);
   const aiTimers = useRef<ReturnType<typeof setInterval>[]>([]);
   const alive = useRef(true);
+
+  // Ask the Worker once for staff rights when the options sheet opens.
+  useEffect(() => {
+    if (moreOpen) void checkStaff();
+  }, [moreOpen, checkStaff]);
 
   // Leaving the viewer stops any reply-typing watch that is still running.
   useEffect(() => {
@@ -248,52 +279,32 @@ export default function StoryViewerScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [raw]);
 
-  // A new link on an already mounted screen starts at that story, not at 0.
-  // Keyed by the id, so a like or a viewer row does not jump the slide back.
-  const lastDirectId = useRef<string | null>(null);
-  const initializedOwner = useRef<string | null>(stories.length ? owner : null);
+  // Start at the linked story, or at the owner's first unseen story. The
+  // queue snapshot stays fixed while this viewer is open.
   useEffect(() => {
-    if (!stories.length) return;
-    if (direct && !viewing && lastDirectId.current !== direct.id) {
-      lastDirectId.current = direct.id;
-      setIndex(Math.max(0, stories.findIndex((item) => item.id === direct.id)));
-      initializedOwner.current = owner;
-    } else if (initializedOwner.current !== owner) {
-      initializedOwner.current = owner;
-      setIndex(firstUnseenStory(stories, seen));
-    }
-  }, [direct, owner, seen, stories, viewing]);
-
-  // Finishing the last slide of someone else's story marks the whole ring
-  // seen at once, so Home moves it behind every unseen ring with a grey ring.
-  const finishOwner = () => {
-    if (isMine || !owner || !stories.length || index < stories.length - 1) return;
-    markOwnerSeen(owner);
-  };
+    if (!queue.length) return;
+    if (startedRouteRef.current === routeKey && queueIndex >= 0 && queue[queueIndex]) return;
+    startedRouteRef.current = routeKey;
+    setQueueIndex(queueStartIndex(queue, direct, raw));
+  }, [queue, queueIndex, direct, raw, routeKey]);
 
   const close = () => {
     if (closed.current) return;
     closed.current = true;
-    finishOwner();
     goBack('/home');
   };
 
+  // Moving forward or back walks the fixed story queue, not one owner ring.
   const next = () => {
-    if (index < stories.length - 1) {
-      setIndex((value) => value + 1);
+    if (queueIndex >= 0 && queueIndex + 1 < queue.length) {
+      setQueueIndex(queueIndex + 1);
       return;
     }
-    // Past the last story: mark this person's ring seen, then move on.
-    finishOwner();
-    if (!switchOwner(1)) close();
+    close();
   };
 
   const previous = () => {
-    if (index > 0) {
-      setIndex((value) => value - 1);
-      return;
-    }
-    switchOwner(-1);
+    if (queueIndex > 0) setQueueIndex(queueIndex - 1);
   };
 
   // Reset the bar when the slide changes.
@@ -322,10 +333,12 @@ export default function StoryViewerScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [story?.id, barMs, paused, index, canViewStory, moreOpen, viewersOpen, shareOpen, focused]);
 
-  // Seen after one second: the ring loses its colour and the owner gets a row.
+  // Seen only after this story has actually played in the open viewer. No
+  // other story from the same account becomes seen here.
   useEffect(() => {
     if (!focused || !story || !canViewStory || isMine || paused || moreOpen || viewersOpen || shareOpen) return;
     const timer = setTimeout(() => {
+      openedCountRef.current += 1;
       markSeen(story.id);
       if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
     }, 1000);
@@ -335,11 +348,11 @@ export default function StoryViewerScreen() {
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
-  // The gesture handlers are created once; the refs keep the current people.
-  const switchRef = useRef(switchOwner);
-  switchRef.current = switchOwner;
-  const finishRef = useRef(finishOwner);
-  finishRef.current = finishOwner;
+  // The gesture handlers are created once; the refs keep the current queue moves.
+  const nextRef = useRef(next);
+  nextRef.current = next;
+  const previousRef = useRef(previous);
+  previousRef.current = previous;
 
   const swipe = useMemo(
     () =>
@@ -364,8 +377,8 @@ export default function StoryViewerScreen() {
           if (Math.abs(gesture.dx) > 70 && Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
             const step = gesture.dx < 0 ? 1 : -1;
             Animated.timing(fade, { toValue: 0, duration: 110, useNativeDriver: true }).start(() => {
-              if (step === 1) finishRef.current();
-              switchRef.current(step);
+              if (step === 1) nextRef.current();
+              else previousRef.current();
               Animated.timing(fade, { toValue: 1, duration: 170, useNativeDriver: true }).start();
             });
             return;
@@ -515,6 +528,20 @@ export default function StoryViewerScreen() {
         <Pressable onPress={() => go('/create-flow/gallery?mode=story')} style={styles.primary}>
           <Text style={styles.primaryText}>Open the camera</Text>
         </Pressable>
+        <Pressable onPress={() => goBack('/home')} style={styles.secondary}>
+          <Text style={styles.secondaryText}>Close</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  // The story queue is for your own stories and accounts you follow only.
+  if (owner && owner !== me && !following.includes(owner)) {
+    return (
+      <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>
+        <Ionicons name="person-add-outline" size={44} color={STORY.muted} />
+        <Text style={styles.emptyTitle}>Follow @{owner} to see their story</Text>
+        <Text style={styles.emptyText}>Stories from accounts you do not follow are not shown.</Text>
         <Pressable onPress={() => goBack('/home')} style={styles.secondary}>
           <Text style={styles.secondaryText}>Close</Text>
         </Pressable>
@@ -924,7 +951,21 @@ export default function StoryViewerScreen() {
           </View>
         ) : null}
 
-        {story.caption ? <Text style={styles.caption}>{story.caption}</Text> : null}
+        {(() => {
+          if (!story.caption) return null;
+          const mediaPaths = [
+            typeof story.image === 'string' ? story.image : '',
+            typeof story.video === 'string' ? story.video : '',
+            typeof story.avatarUrl === 'string' ? story.avatarUrl : '',
+          ];
+          const rawStory = story as { isAi?: boolean; is_ai?: number | boolean | null };
+          const rawUser = user as { isAi?: boolean; is_ai?: number | boolean | null } | undefined;
+          const isAiStory =
+            Boolean(rawStory.isAi || rawStory.is_ai || rawUser?.isAi || rawUser?.is_ai) ||
+            mediaPaths.some((url) => /\/media\/ai-(character|scheduled)\//i.test(url));
+          if (isAiStory) return null;
+          return <Text style={styles.caption}>{story.caption}</Text>;
+        })()}
       </KeyboardAvoidingView>
 
       {/* Bottom-center toast above the reply pill: never blocks story taps on success. */}
@@ -1024,6 +1065,16 @@ export default function StoryViewerScreen() {
                   go(`/report/story/${owner}`);
                 }}
               />
+              {canModerate ? (
+                <SheetRow
+                  icon="trash-outline"
+                  label="Delete story as moderator"
+                  onPress={() => {
+                    setMoreOpen(false);
+                    setModerationOpen(true);
+                  }}
+                />
+              ) : null}
               <SheetRow
                 icon="person-outline"
                 label="View profile"
@@ -1060,6 +1111,21 @@ export default function StoryViewerScreen() {
           </Pressable>
         </View>
       </Modal>
+
+      {moderationOpen && story ? (
+        <ModerationDeleteDialog
+          visible
+          kind="story"
+          username={owner}
+          onClose={() => setModerationOpen(false)}
+          onDelete={async (reason) => {
+            const deleted = await deleteStory(story.id, reason);
+            if (!deleted) { showDeleteError('story'); return false; }
+            close();
+            return true;
+          }}
+        />
+      ) : null}
 
       {/* Send the story to a chat: the plane button. */}
       <Modal visible={shareOpen} transparent animationType="slide" onRequestClose={() => setShareOpen(false)}>

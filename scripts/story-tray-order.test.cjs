@@ -52,7 +52,7 @@ const initial = [
   entry('M', 'muted-story', 0.2),
 ];
 const beforeView = orderStoryTray(initial, options);
-assert.deepEqual(names(beforeView), ['me', 'A', 'B', 'C', 'M']);
+assert.deepEqual(names(beforeView), ['me', 'C', 'B', 'A', 'M'], 'unseen rings go oldest story first');
 assert.equal(ids(beforeView).includes('unfollowed-story'), false, 'unfollowed accounts never enter the tray');
 assert.equal(ids(beforeView).includes('expired-story'), false, 'expired 24h stories are removed');
 assert.equal(ids(beforeView).includes('expired-story-late-expiry'), false, 'a late remote expiry cannot keep a 24h story in the tray');
@@ -68,10 +68,10 @@ const viewedA = orderStoryTray(afterViewA, {
   ...options,
   seenOrder: { ...options.seenOrder, A: aFinishedAt },
 });
-assert.deepEqual(names(viewedA), ['me', 'B', 'C', 'A', 'M']);
+assert.deepEqual(names(viewedA), ['me', 'C', 'B', 'A', 'M']);
 assert.equal(viewedA.find((story) => story.author.username === 'A').seen, true);
 
-// Finishing B later puts B at the very end of the seen group.
+// Finishing B later moves B to the seen group; seen rings go oldest story first.
 const afterViewB = afterViewA.map((story) =>
   story.author.username === 'B' ? { ...story, seen: true } : story
 );
@@ -79,16 +79,16 @@ const viewedB = orderStoryTray(afterViewB, {
   ...options,
   seenOrder: { A: aFinishedAt, B: now },
 });
-assert.deepEqual(names(viewedB), ['me', 'C', 'A', 'B', 'M']);
+assert.deepEqual(names(viewedB), ['me', 'C', 'B', 'A', 'M'], 'unseen C first, then seen B (older) before A');
 
-// Reopening uses the saved seen flags and finish order: seen rings stay back.
+// Reopening uses the saved seen flags: seen rings stay behind unseen rings.
 const reopened = orderStoryTray(afterViewB, {
   ...options,
   seenOrder: { A: aFinishedAt, B: now },
 });
 assert.deepEqual(ids(reopened), ids(viewedB));
 
-// A posts a new story later: A is unseen again, newest, and back at the front.
+// A posts a new story later: it is unseen but newest, so older unseen C plays first.
 const laterNow = now + 3600000;
 const afterNewStory = afterViewB.map((story) =>
   story.author.username === 'A'
@@ -106,9 +106,9 @@ const reposted = orderStoryTray(afterNewStory, {
   now: laterNow,
   seenOrder: { A: aFinishedAt, B: now },
 });
-assert.deepEqual(names(reposted), ['me', 'A', 'C', 'B', 'M']);
-assert.equal(reposted[1].id, 'a-new-story');
-assert.equal(reposted[1].seen, false, 'a new story gets the gradient ring again');
+assert.deepEqual(names(reposted), ['me', 'C', 'A', 'B', 'M'], 'unseen oldest first, then seen oldest first');
+assert.equal(reposted[2].id, 'a-new-story');
+assert.equal(reposted[2].seen, false, 'a new story gets the gradient ring again');
 
 // ---------------------------------------------------------------------------
 // Story store: seen and finish order persist across a simulated app reopen
@@ -117,6 +117,7 @@ let storedRaw = null;
 const remoteSeen = [];
 const storyStoreMocks = {
   '@/lib/firebase': { auth: null },
+  '@/lib/launchCleanup': { ensureLaunchCleanup: async () => {} },
   '@/lib/backgroundContentCache': { readBackgroundContent: async () => null, freshSection: () => undefined },
   '@react-native-async-storage/async-storage': {
     __esModule: true,
@@ -196,5 +197,5 @@ const storyRow = (username, id, remoteId) => ({
   assert.equal(reopenedStore.seenOrder.A, savedAfterFinish.seenOrder.A, 'finish order survives an app reopen');
   assert.deepEqual(Object.keys(reopenedStore.stories).sort(), ['A', 'B', 'C']);
 
-  console.log('Story tray order checks passed: followed only, unseen first, viewed A moves behind B/C, muted at end, expiry removed, seen order saved.');
+  console.log('Story tray order checks passed: followed only, unseen first (oldest first), seen after unseen (oldest first), muted at end, expiry removed, seen order saved.');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

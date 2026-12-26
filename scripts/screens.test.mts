@@ -51,11 +51,11 @@ function equal<T>(actual: T, expected: T, message: string) {
 
 /* --------------------------------- map ---------------------------------- */
 
-equal(SPEC_SCREENS.length, 128, 'the table has one entry per heading in screens.md');
+equal(SPEC_SCREENS.length, 127, 'the table has one entry per heading in screens.md');
 equal(FLOW_ORDER.length, 19, 'there are 19 sections');
 equal(
   FLOW_ORDER.map((section) => screensIn(section).length),
-  [5, 5, 6, 6, 7, 3, 11, 10, 11, 7, 6, 5, 4, 4, 4, 15, 5, 6, 8],
+  [5, 5, 6, 6, 7, 3, 10, 10, 11, 7, 6, 5, 4, 4, 4, 15, 5, 6, 8],
   'each section has the count from screens.md'
 );
 ok(

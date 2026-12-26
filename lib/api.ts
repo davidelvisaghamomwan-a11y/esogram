@@ -49,17 +49,70 @@ import { API_BASE_URL as API_BASE, MEDIA_CDN_URL, isApiConfigured } from './conf
 export { isApiConfigured };
 
 /**
- * Proof that this device passed the two-factor step. The Worker asks for a
- * code once per device, then accepts this token on every signed-in call.
+ * Proof that this account passed the two-factor step on this device. Each
+ * Firebase uid keeps its own token, so switching accounts never reuses
+ * another account's trusted device. The Worker still checks the token owner.
  */
-let twoFactorDeviceToken: string | null = null;
+let twoFactorDeviceTokens: Record<string, string> = {};
+let twoFactorTokensHydrated: Promise<void> | null = null;
+
+function twoFactorUid(): string | null {
+  return auth?.currentUser?.uid ?? null;
+}
+
+function twoFactorTokenForCurrentUser(): string | null {
+  const uid = twoFactorUid();
+  return uid ? twoFactorDeviceTokens[uid] ?? null : null;
+}
+
+async function persistTwoFactorDeviceTokens(): Promise<void> {
+  await setSecureToken('twoFactorDevices', JSON.stringify(twoFactorDeviceTokens));
+}
+
+/** Reads the per-account trusted device tokens once after a restart. */
+async function ensureTwoFactorTokensLoaded(): Promise<void> {
+  if (twoFactorTokensHydrated) {
+    await twoFactorTokensHydrated;
+    return;
+  }
+  twoFactorTokensHydrated = getSecureToken('twoFactorDevices')
+    .then((raw) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+        const stored: Record<string, string> = {};
+        for (const [uid, value] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof value === 'string' && value) stored[uid] = value;
+        }
+        twoFactorDeviceTokens = { ...stored, ...twoFactorDeviceTokens };
+      } catch {
+        // A corrupt cache means this device must prove the code again.
+      }
+    })
+    .catch(() => {});
+  await twoFactorTokensHydrated;
+}
 
 export function setTwoFactorDeviceToken(token: string | null): void {
-  twoFactorDeviceToken = token;
+  const uid = twoFactorUid();
+  if (!uid) return;
+  if (token) twoFactorDeviceTokens[uid] = token;
+  else delete twoFactorDeviceTokens[uid];
+  void persistTwoFactorDeviceTokens().catch(() => {});
 }
 
 export function getTwoFactorDeviceToken(): string | null {
-  return twoFactorDeviceToken;
+  return twoFactorTokenForCurrentUser();
+}
+
+/** Logout or removing an account forgets its trusted devices on this phone. */
+export async function forgetTwoFactorDevice(uid?: string): Promise<void> {
+  const target = uid ?? twoFactorUid();
+  if (target) delete twoFactorDeviceTokens[target];
+  // Old builds kept one account-agnostic token under this key.
+  await deleteSecureToken('twoFactorDevice').catch(() => {});
+  await persistTwoFactorDeviceTokens().catch(() => {});
 }
 
 /** What a username check answers: may I use it, and what else is free. */
@@ -157,6 +210,8 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
   try {
     const token = await abortable(loadSession(forceTokenRefresh), controller.signal);
     if (requireAuth && !token) throw new ApiError('Sign in to continue.', 401, 'session_required');
+    if (token) await ensureTwoFactorTokensLoaded();
+    const deviceToken = token ? twoFactorTokenForCurrentUser() : null;
     setMediaAuthToken(token);
     let serverSession: string | null = null;
     if (token && path !== '/api/auth/sessions') {
@@ -177,7 +232,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
         Accept: 'application/json',
         ...(init?.body && !(typeof FormData !== 'undefined' && init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : null),
         ...(token ? { Authorization: `Bearer ${token}` } : null),
-        ...(token && twoFactorDeviceToken ? { 'x-2fa-device': twoFactorDeviceToken } : null),
+        ...(deviceToken ? { 'x-2fa-device': deviceToken } : null),
         ...(serverSession ? { 'x-esogram-session': serverSession } : null),
         ...init?.headers,
       },
@@ -276,6 +331,12 @@ function firebaseError(err: unknown): ApiError {
       return new ApiError('Too many tries. Wait a moment.', 429, code);
     case 'auth/network-request-failed':
       return new ApiError('Could not reach Firebase', 503, code);
+    case 'auth/account-exists-with-different-credential':
+      return new ApiError(
+        'An account already exists with this email using a different sign-in method. Sign in with your email and password or Google instead.',
+        409,
+        code
+      );
     case 'auth/operation-not-allowed':
     case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
       return new ApiError('Email sign-in is off in the Firebase project', 503, code);
@@ -295,12 +356,12 @@ function authInstance() {
   return auth;
 }
 
-/** Resolve the Esogram profile after Firebase has authenticated the Google user. */
-async function resolveGoogleProfile(user: User): Promise<{ profile: UserProfile | null; displayName: string }> {
+/** Resolve the Esogram profile after Firebase has authenticated an OAuth user (Google or Facebook). */
+async function resolveOAuthProfile(user: User): Promise<{ profile: UserProfile | null; displayName: string }> {
   try {
     const data = await apiRequest<AuthResponse>('/api/me');
     const profile = mapProfile(data.user);
-    // The Google account already has a picture: keep it on the profile.
+    // Keep the provider's picture on the profile when none has been uploaded yet.
     if (!profile.avatar && user.photoURL) {
       if (await syncProviderPhoto()) {
         const fresh = await apiRequest<AuthResponse>('/api/me').catch(() => null);
@@ -324,7 +385,7 @@ export async function signInWithGoogleIdToken(
   try {
     const credential = GoogleAuthProvider.credential(idToken);
     const result = await signInWithCredential(instance, credential);
-    return await resolveGoogleProfile(result.user);
+    return await resolveOAuthProfile(result.user);
   } catch (err) {
     throw firebaseError(err);
   }
@@ -344,24 +405,62 @@ export async function beginGoogleRedirectSignIn(): Promise<void> {
   }
 }
 
-/** Completes a Google redirect after the browser returns to Esogram. */
+/** Starts a full-page Facebook redirect on web using Firebase's registered OAuth handler. */
+export async function beginFacebookRedirectSignIn(): Promise<void> {
+  const instance = authInstance();
+  const provider = new FacebookAuthProvider();
+  provider.addScope('public_profile');
+  provider.addScope('email');
+  try {
+    await signInWithRedirect(instance, provider);
+  } catch (err) {
+    const firebaseCode = (err as { code?: string })?.code ?? '';
+    if (firebaseCode === 'auth/operation-not-allowed') {
+      throw new ApiError(
+        'Facebook sign-in is disabled in Firebase Authentication. In Firebase Console, open Authentication → Sign-in method → Facebook, enable it, and save the Facebook App ID and App Secret.',
+        503,
+        'facebook_provider_disabled'
+      );
+    }
+    throw firebaseError(err);
+  }
+}
+
+/** Completes a Google or Facebook redirect after the browser returns to Esogram. */
 export async function completeGoogleRedirectSignIn(): Promise<{ profile: UserProfile | null; displayName: string } | null> {
   const instance = authInstance();
   try {
     const result = await getRedirectResult(instance);
     if (!result) return null;
-    return await resolveGoogleProfile(result.user);
+    return await resolveOAuthProfile(result.user);
   } catch (err) {
+    const firebaseCode = (err as { code?: string })?.code ?? '';
+    if (firebaseCode === 'auth/operation-not-allowed') {
+      throw new ApiError(
+        'This sign-in provider is disabled in Firebase Authentication.',
+        503,
+        'auth/operation-not-allowed'
+      );
+    }
+    if (firebaseCode === 'auth/invalid-credential' || firebaseCode === 'auth/invalid-oauth-client-id') {
+      throw new ApiError(
+        'Firebase rejected the sign-in credential. Check the provider App ID and App Secret in Firebase Authentication.',
+        401,
+        'auth/invalid-credential'
+      );
+    }
     throw firebaseError(err);
   }
 }
+
+export const completeOAuthRedirectSignIn = completeGoogleRedirectSignIn;
 
 /** Browser Google sign-in uses Firebase's registered OAuth callback. */
 export async function signInWithGooglePopup(): Promise<{ profile: UserProfile | null; displayName: string }> {
   const instance = authInstance();
   try {
     const result = await openGooglePopup(instance);
-    return await resolveGoogleProfile(result.user);
+    return await resolveOAuthProfile(result.user);
   } catch (err) {
     if ((err as { code?: string })?.code === 'auth/operation-not-allowed') {
       throw new ApiError('Google sign-in is not enabled in Firebase.', 503, 'auth/operation-not-allowed');
@@ -375,27 +474,12 @@ export async function signInWithFacebookAccessToken(
   accessToken: string
 ): Promise<{ profile: UserProfile | null; displayName: string }> {
   const instance = authInstance();
-  if (!accessToken) throw new ApiError('Facebook did not return an access token.', 401, 'facebook_token_missing');
+  const cleanToken = accessToken.trim();
+  if (!cleanToken) throw new ApiError('Facebook did not return an access token.', 401, 'facebook_token_missing');
   try {
-    const credential = FacebookAuthProvider.credential(accessToken);
+    const credential = FacebookAuthProvider.credential(cleanToken);
     const result = await signInWithCredential(instance, credential);
-    try {
-      const data = await apiRequest<AuthResponse>('/api/me');
-      const profile = mapProfile(data.user);
-      // The Facebook account already has a picture: keep it on the profile.
-      if (!profile.avatar && result.user.photoURL) {
-        if (await syncProviderPhoto()) {
-          const fresh = await apiRequest<AuthResponse>('/api/me').catch(() => null);
-          if (fresh) return { profile: mapProfile(fresh.user), displayName: result.user.displayName ?? '' };
-        }
-      }
-      return { profile, displayName: result.user.displayName ?? '' };
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'profile_missing') {
-        return { profile: null, displayName: result.user.displayName ?? '' };
-      }
-      throw err;
-    }
+    return await resolveOAuthProfile(result.user);
   } catch (err) {
     const firebaseCode = (err as { code?: string })?.code ?? '';
     if (firebaseCode === 'auth/operation-not-allowed') {
@@ -417,8 +501,9 @@ export async function signInWithFacebookAccessToken(
 }
 
 /**
- * Sends the 6-digit code (or a spare code) after a Firebase sign-in.
- * Stores the returned device token, so the next calls are accepted.
+ * Sends the 6-digit authenticator code (or a spare code) after a Firebase
+ * sign-in. Stores the returned per-account device token, so the next calls
+ * are accepted.
  */
 export async function verifyLoginTwoFactor(code: string): Promise<void> {
   const data = await apiRequest<{ token: string; used_backup_code: boolean }>(
@@ -428,8 +513,9 @@ export async function verifyLoginTwoFactor(code: string): Promise<void> {
     true
   );
   if (!data?.token) throw new ApiError('The server did not trust this device', 502, 'no_device_token');
+  await ensureTwoFactorTokensLoaded();
   setTwoFactorDeviceToken(data.token);
-  await setSecureToken('twoFactorDevice', data.token);
+  await persistTwoFactorDeviceTokens();
 }
 
 /** Signs in with email and password, then loads the profile from the Worker. */
@@ -449,13 +535,16 @@ export async function signIn(email: string, password: string): Promise<UserProfi
     // create a second identity and route the user into the wrong profile flow.
     throw firebaseError(err);
   }
-  if (credential.user.providerData.some((provider) => provider.providerId === 'password') && !credential.user.emailVerified) {
-    // Keep the Firebase session so the verification screen can resend the link
-    // and refresh the user after the email link is opened.
-    throw new ApiError('Verify your email address before signing in.', 403, 'email_not_verified');
-  }
+  const firebaseUnverified =
+    credential.user.providerData.some((provider) => provider.providerId === 'password') &&
+    !credential.user.emailVerified;
   try {
     const data = await apiRequest<AuthResponse>('/api/me');
+    // The Worker sends the confirmation code through Resend. A Firebase token
+    // can stay unverified after that code is confirmed, so trust the Worker.
+    if (firebaseUnverified && Number(data.user.email_verified ?? 0) !== 1) {
+      throw new ApiError('Verify your email address before signing in.', 403, 'email_not_verified');
+    }
     return mapProfile(data.user);
   } catch (err) {
     if (err instanceof ApiError && err.code === 'profile_missing') {
@@ -528,9 +617,6 @@ export async function signUp(
   }
   try {
     await updateProfile(credential.user, { displayName: displayName.trim() });
-    // Old D1 accounts are linked by email, so a verified address is useful from
-    // the start. A failure here must not stop the sign-up itself.
-    await sendEmailVerification(credential.user);
     const data = await apiRequest<AuthResponse>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({ username, display_name: displayName ?? username, birthday, gender }),
@@ -542,6 +628,8 @@ export async function signUp(
     if (data.user.gender !== gender) {
       throw new ApiError('Could not save your gender. Try again.', 500, 'profile_save_failed');
     }
+    // The confirm screen sends the 6-digit code when the user taps the button.
+    // Sending here too would hit the resend limit on the first tap.
     return mapProfile(data.user);
   } catch (err) {
     // A retry after a lost response finds the row already there: that is success.
@@ -610,10 +698,47 @@ export async function sendVerificationEmail(): Promise<void> {
   const user = instance.currentUser;
   if (!user) throw new ApiError('Sign in again first', 401, 'sign_in_required');
   try {
-    await sendEmailVerification(user);
+    const actionCodeSettings = {
+      url: 'https://esogram.com/verify-email',
+      handleCodeInApp: true,
+      android: {
+        packageName: 'com.esogram.app',
+        installApp: true,
+        minimumVersion: '1',
+      },
+      ...(process.env.EXPO_PUBLIC_IOS_BUNDLE_ID
+        ? { iOS: { bundleId: process.env.EXPO_PUBLIC_IOS_BUNDLE_ID } }
+        : {}),
+    };
+    await sendEmailVerification(user, actionCodeSettings);
   } catch (err) {
     throw firebaseError(err);
   }
+}
+
+/** Sends a 6-digit confirmation code through the Worker mail service. */
+export async function sendEmailConfirmationCode(email: string): Promise<void> {
+  const target = email.trim().toLowerCase();
+  if (!target) throw new ApiError('Enter your email address.', 400, 'missing_email');
+  await apiRequest<{ sent: boolean; target: string }>(
+    '/api/verify/email/send',
+    { method: 'POST', body: JSON.stringify({ email: target }) },
+    20000,
+    false,
+    true
+  );
+}
+
+/** Confirms the account email with the 6-digit code from the Worker email. */
+export async function confirmEmailCode(email: string, code: string): Promise<void> {
+  const target = email.trim().toLowerCase();
+  await apiRequest<{ verified: boolean; target: string }>(
+    '/api/verify/email/check',
+    { method: 'POST', body: JSON.stringify({ email: target, code: code.trim() }) },
+    20000,
+    false,
+    true
+  );
 }
 
 /** Re-reads the Firebase user, so `emailVerified` reflects the clicked link. */
@@ -662,6 +787,7 @@ export async function sendPasswordReset(email: string): Promise<void> {
 /** Signs out of Firebase. The Worker keeps no session to revoke. */
 export async function signOut(): Promise<void> {
   if (!auth) return;
+  const uid = auth.currentUser?.uid ?? null;
   const firebaseToken = await loadSession().catch(() => null);
   const storedSession = await getAuthSessionToken();
   const serverSession = storedSession?.split(':').slice(1).join(':') || null;
@@ -672,6 +798,7 @@ export async function signOut(): Promise<void> {
     }).catch(() => {});
   }
   await deleteAuthSessionToken();
+  if (uid) await forgetTwoFactorDevice(uid);
   await firebaseSignOut(auth).catch(() => {});
   if (Platform.OS === 'android' || Platform.OS === 'ios') {
     void import('./androidHomeBackground').then(({ clearAndroidHomeRefreshOnSignOut }) => clearAndroidHomeRefreshOnSignOut()).catch(() => {});
@@ -742,7 +869,7 @@ export async function getAuthenticatedMediaHeaders(): Promise<Record<string, str
   const serverSession = token ? await ensureServerLoginSession(token) : null;
   return {
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(token && twoFactorDeviceToken ? { 'x-2fa-device': twoFactorDeviceToken } : {}),
+    ...(token && twoFactorTokenForCurrentUser() ? { 'x-2fa-device': twoFactorTokenForCurrentUser() as string } : {}),
     ...(serverSession ? { 'x-esogram-session': serverSession } : {}),
   };
 }
@@ -1980,7 +2107,7 @@ export async function translateText(input: { text: string; targetLanguage: strin
 }
 
 
-export type DeliveredAd = { id:string; title:string; description:string|null; media_url:string; media_type:'IMAGE'|'VIDEO'; cta_type:string; cta_url:string; placement:string; sponsored:true; advertiser_label:string; advertiser_username?:string|null; advertiser_avatar_url?:string|null };
+export type DeliveredAd = { id:string; title:string; description:string|null; media_url:string; media_type:'IMAGE'|'VIDEO'; cta_type:string; cta_url:string; placement:string; sponsored:true; advertiser_label:string; advertiser_username?:string|null; advertiser_avatar_url?:string|null; advertiser_logo_url?:string|null };
 export async function fetchDeliveredAds(placement:'FEED'|'REELS'|'STORY'|'EXPLORE'='FEED') {
   return apiRequest<{ads:DeliveredAd[]}>(`/api/ads/delivery?placement=${placement}`);
 }

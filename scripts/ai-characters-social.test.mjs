@@ -203,7 +203,11 @@ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM follows WHERE follower_id='mo
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM post_views WHERE user_id='moss' OR post_id='moss-post'").get().n, 0);
 for (const key of ['ai-character/avatar/moss', 'ai-character/post/moss', 'ai-scheduled/moss']) assert.equal(objects.has(key), false);
 
-// Moderators can open the center but cannot delete profiles.
+// Moderators can open the center and delete profiles as staff.
+db.prepare(`INSERT INTO ai_characters (id, handle, name, bio, created_at, active)
+  VALUES ('modtarget', 'mod_target', 'Mod Target', 'Second character', ?, 1)`).run(now);
+db.prepare(`INSERT INTO users (id, username, display_name, bio, is_ai, role, created_at)
+  VALUES ('modtarget', 'mod_target', 'Mod Target', 'Second character', 1, 'user', ?)`).run(now);
 const moderatorRoutes = aiCharacterRoutes({
   all: async (_env, sql, ...args) => db.prepare(sql).all(...args),
   one: async (_env, sql, ...args) => db.prepare(sql).get(...args) ?? null,
@@ -218,10 +222,13 @@ const moderatorRoutes = aiCharacterRoutes({
 });
 const modList = await moderatorRoutes.find(([method, pattern]) => method === 'GET' && pattern.test('/api/admin/ai-characters'))[2](new Request('https://example.test/api/admin/ai-characters'), env, {});
 assert.equal((await modList.json()).is_admin, false);
-const modDeleteRoute = moderatorRoutes.find(([method, pattern]) => method === 'DELETE' && pattern.test('/api/admin/ai-characters/moss'))[2];
-await assert.rejects(
-  () => modDeleteRoute(new Request('https://example.test/api/admin/ai-characters/moss', { method: 'DELETE' }), env, { id: 'moss' }),
-  (error) => error.status === 403 && error.code === 'admin_required'
-);
+const modDeleteRoute = moderatorRoutes.find(([method, pattern]) => method === 'DELETE' && pattern.test('/api/admin/ai-characters/modtarget'))[2];
+const modRemoved = await modDeleteRoute(new Request('https://example.test/api/admin/ai-characters/modtarget', { method: 'DELETE' }), env, { id: 'modtarget' });
+assert.equal(modRemoved.status, 200);
+assert.equal((await modRemoved.json()).deleted, 'modtarget');
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_characters WHERE id='modtarget'").get().n, 0);
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM users WHERE id='modtarget'").get().n, 0);
+const modAudit = db.prepare("SELECT action FROM moderation_audit WHERE target_user_id='modtarget' ORDER BY created_at DESC LIMIT 1").get();
+assert.equal(modAudit?.action, 'ai_character_deleted');
 
 console.log('AI character social activity, real-user engagement, deletion and dashboard API passed');

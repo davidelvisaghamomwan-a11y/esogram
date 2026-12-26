@@ -127,6 +127,10 @@ export type SpamReason = 'bulk' | 'suspicious_link' | 'reported' | 'new_account'
 
 export type DmThread = {
   id: string;
+  /** Worker thread id when `id` is a device-created local id. */
+  serverId?: string;
+  /** Worker message-request id; lets Accept update the server request. */
+  requestId?: string;
   kind: 'direct' | 'group';
   /** Group name. A direct thread uses the other member's name. */
   title?: string;

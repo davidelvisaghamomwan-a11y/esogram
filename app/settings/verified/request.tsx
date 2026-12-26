@@ -33,6 +33,7 @@ import {
 } from '@/data/mockVerified';
 import { loadIdDocuments, saveIdDocuments } from '@/lib/verifiedVault';
 import { useVerifiedStore } from '@/store/verifiedStore';
+import { useStaffStore } from '@/store/staffStore';
 import { useProfileStore, followersOf } from '@/store/profileStore';
 import {
   CheckLine,
@@ -56,7 +57,12 @@ export default function RequestVerificationScreen() {
   const following = useProfileStore((state) => state.following);
   const requestVerification = useVerifiedStore((state) => state.requestVerification);
   const status = useVerifiedStore((state) => state.status);
+  const isStaffVerified = useVerifiedStore((state) => state.isStaff);
+  const refreshStatus = useVerifiedStore((state) => state.refreshStatus);
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
   const { notice, show } = useNotice();
+  const staffAccount = isStaffVerified || staffAccess === true;
 
   const account = users[me];
   const followers = followersOf({ users, following }, me).length;
@@ -80,6 +86,12 @@ export default function RequestVerificationScreen() {
   useEffect(() => {
     void loadIdDocuments().then(setDocuments);
   }, []);
+
+  // Ask the Worker for the latest role and verification state.
+  useEffect(() => {
+    void checkStaff();
+    void refreshStatus().catch(() => {});
+  }, [checkStaff, refreshStatus]);
 
   const checklist = useMemo(
     () =>
@@ -139,6 +151,27 @@ export default function RequestVerificationScreen() {
     },
     [documents, show]
   );
+
+  // Staff accounts are verified automatically; they never fill this form.
+  if (staffAccount) {
+    return (
+      <VerifiedScreen title="Request verification" subtitle={`@${me}`}>
+        <VerifiedCard style={styles.alreadyCard}>
+          <Ionicons name="checkmark-circle" size={34} color={theme.accent} />
+          <Text style={[styles.alreadyTitle, { color: theme.text }]}>Staff account verified</Text>
+          <Text style={[styles.alreadyText, { color: theme.textMuted }]}>
+            Staff accounts are verified automatically. No request, profile requirements or payment are needed.
+          </Text>
+        </VerifiedCard>
+        <View style={styles.submit}>
+          <VerifiedButton
+            label="View staff membership"
+            onPress={() => go('/settings/subscription')}
+          />
+        </View>
+      </VerifiedScreen>
+    );
+  }
 
   // One live request at a time. A rejected request can apply again.
   if (status === 'pending' || status === 'approved') {

@@ -66,6 +66,7 @@ import ReelOverlayCapture, {
 } from '../components/reel/ReelOverlayCapture';
 import { exportReelVideo, getReelExportSegments, needsReelExport } from '@/lib/media/reelExport';
 import { publishVideoReel } from '@/lib/media/publishReel';
+import { requestHomePostFocus } from '@/lib/postFocus';
 import { feedPostFromRow, type FeedPost } from '@/lib/feed';
 import { reelFromPostRow } from '@/lib/reels';
 import { isUploadApiConfigured } from '@/lib/uploads';
@@ -375,8 +376,9 @@ export default function ReelShare() {
         void useExploreStore.getState().refresh();
         store.clearCreate();
         clearReelDraft();
-        // Go to the Reels tab: the new reel is first and plays at once.
-        router.replace('/reels' as never);
+        // Open Home on the new reel at once.
+        requestHomePostFocus(reelId);
+        router.replace('/home' as never);
         return;
       }
       const abort = new AbortController();
@@ -398,6 +400,7 @@ export default function ReelShare() {
         })),
         locationId: store.location?.id,
         audience: AUDIENCE_VALUE[audience],
+        allowComments: !reelAdvanced.commentsOff,
         hideFromFeed: store.settings.hideFromFeed,
         allowDownloads: reelAdvanced.allowDownloads,
         signal: abort.signal,
@@ -423,8 +426,9 @@ export default function ReelShare() {
       void useExploreStore.getState().refresh();
       store.clearCreate();
       clearReelDraft();
-      // Go to the Reels tab: the new reel is first and plays at once.
-      router.replace('/reels' as never);
+      // Open Home on the new reel at once.
+      requestHomePostFocus(row.id);
+      router.replace('/home' as never);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not share the reel. Try again.');
     } finally {

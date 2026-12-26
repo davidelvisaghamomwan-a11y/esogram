@@ -53,7 +53,7 @@ export default function ConnectedExperiencesScreen() {
 
       <SettingsNote
         icon="information-circle-outline"
-        text="Turning off a switch does not delete the connected account. Use Connected accounts in Settings and activity to disconnect it."
+        text="These switches are saved to your account. You can change them at any time."
       />
       <Notice message={notice} />
     </SettingsScreen>

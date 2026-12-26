@@ -33,6 +33,7 @@ import {
   type VerifiedPlanId,
 } from '@/data/mockVerified';
 import { useVerifiedStore } from '@/store/verifiedStore';
+import { useStaffStore } from '@/store/staffStore';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { Confetti } from '@/components/verified/Confetti';
 import { BlueGradient } from '@/components/verified/BlueGradient';
@@ -54,9 +55,14 @@ export default function SubscribeVerifiedScreen() {
   const theme = useTheme();
   const subscribe = useVerifiedStore((state) => state.subscribe);
   const isVerified = useVerifiedStore((state) => state.isVerified);
+  const isStaffVerified = useVerifiedStore((state) => state.isStaff);
+  const refreshStatus = useVerifiedStore((state) => state.refreshStatus);
   const subscription = useVerifiedStore((state) => state.subscription);
   const cancelSubscription = useVerifiedStore((state) => state.cancelSubscription);
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
   const { notice, show } = useNotice();
+  const staffAccount = isStaffVerified || staffAccess === true;
 
   const [plan, setPlan] = useState<VerifiedPlanId>('monthly');
   const [method, setMethod] = useState<PaymentMethodId>('card');
@@ -79,6 +85,11 @@ export default function SubscribeVerifiedScreen() {
     []
   );
 
+  useEffect(() => {
+    void checkStaff();
+    void refreshStatus().catch(() => {});
+  }, [checkStaff, refreshStatus]);
+
   const chosen = VERIFIED_PLANS.find((item) => item.id === plan) ?? VERIFIED_PLANS[0];
 
   const askCancel = async () => {
@@ -94,6 +105,36 @@ export default function SubscribeVerifiedScreen() {
     show('Subscription cancelled. The badge is removed.');
     goReplace('/settings/verified');
   };
+
+  // Staff accounts get verification and membership automatically.
+  if (staffAccount) {
+    return (
+      <VerifiedScreen title="Esogram Verified" subtitle="Staff membership">
+        <BlueGradient style={styles.activeHero} from="#0095F6" to="#7C3AED">
+          <View style={styles.activeIcon}>
+            <Ionicons name="checkmark-circle" size={40} color="#FFFFFF" />
+          </View>
+          <Text style={styles.activeKicker}>STAFF ACCOUNT</Text>
+          <Text style={styles.activeTitle}>You&apos;re Verified</Text>
+          <Text style={styles.activeBody}>
+            Verification and Esogram Premium are active automatically.
+          </Text>
+        </BlueGradient>
+        <VerifiedCard style={styles.activeCard}>
+          <Text style={[styles.summaryValue, { color: theme.text }]}>
+            No plan, payment or subscription is needed for staff accounts.
+          </Text>
+        </VerifiedCard>
+        <View style={styles.submit}>
+          <VerifiedButton
+            label="Back to Esogram Premium"
+            onPress={() => go('/settings/subscription')}
+          />
+        </View>
+        <VerifiedNote text="This membership stays active while the account is staff." />
+      </VerifiedScreen>
+    );
+  }
 
   // This route is both the purchase page and the manage page in the brief.
   if (isVerified && subscription && !justSubscribed) {

@@ -79,10 +79,19 @@ globalThis.fetch = async (url, init = {}) => {
     calls.galleryProfile += 1;
     const body = JSON.parse(init.body);
     assert.equal(init.headers.authorization, 'Bearer token');
-    assert.equal(body.username, 'sample_public');
+    assert.match(body.username, /^[a-z0-9._]+$/);
     assert.ok(body.limit <= 30, 'profile limit is bounded for speed');
     if (providerScenario === 'failure' || providerScenario === 'unknown') {
       return Response.json({ error: 'internal detail should stay private' }, { status: 502 });
+    }
+    if (providerScenario === 'render502') {
+      return Response.json({ error: 'gallery-dl: Instagram login wall (session rejected or expired).', code: 'instagram_auth_failed' }, { status: 502 });
+    }
+    if (providerScenario === 'renderprivate') {
+      return Response.json({ error: 'Only public Instagram profiles can be imported.', code: 'instagram_profile_private' }, { status: 403 });
+    }
+    if (providerScenario === 'renderbad') {
+      return new Response('not json', { status: 200, headers: { 'content-type': 'text/html' } });
     }
     return Response.json({
       profile: { username: 'sample_public', full_name: 'Sample Public', profile_pic_url: 'https://cdn.test/avatar.jpg', followers: 12, following: 3, is_verified: false, is_private: providerScenario === 'private' },
@@ -139,10 +148,12 @@ try {
   assert.equal(failed.status, 502);
   assert.equal(failed.error, 'instagram_search_failed');
   assert.equal(failed.message, 'Could not import this Instagram profile. SerpApi: search quota exhausted. Apify: billing or usage limit. Gallery service: unavailable. Check provider accounts and the gallery service, then try again.');
-  assert.equal(calls.serp, 2, 'SerpApi still gets one bounded retry');
+  // A SerpApi quota error is never retried, so SerpApi is called exactly once.
+  assert.equal(calls.serp, 1, 'SerpApi quota failure is not retried');
   providerScenario = 'unknown';
   const unknown = await call('POST', 'admin/ai-characters/import-instagram', importBody);
-  assert.match(unknown.message, /SerpApi: unavailable\. Apify: unavailable\. Gallery service: unavailable/);
+  // Provider cooldowns set by the quota and billing failures above are still active.
+  assert.match(unknown.message, /SerpApi: search quota exhausted\. Gallery service: unavailable\. Apify: billing or usage limit \(cooldown active\)/);
   assert.doesNotMatch(unknown.message, /internal detail/);
   providerScenario = 'private';
   const privateProfile = await call('POST', 'admin/ai-characters/import-instagram', importBody);
@@ -151,7 +162,7 @@ try {
   const configured = { SERPAPI_API_KEY: env.SERPAPI_API_KEY, APIFY_TOKEN: env.APIFY_TOKEN, GALLERY_DL_URL: env.GALLERY_DL_URL, GALLERY_DL_TOKEN: env.GALLERY_DL_TOKEN };
   delete env.SERPAPI_API_KEY; delete env.APIFY_TOKEN; delete env.GALLERY_DL_URL; delete env.GALLERY_DL_TOKEN;
   const missing = await call('POST', 'admin/ai-characters/import-instagram', importBody);
-  assert.match(missing.message, /SerpApi: not configured\. Apify: not configured\. Gallery service: check configuration/);
+  assert.match(missing.message, /SerpApi: not configured\. Gallery service: check configuration\. Apify: billing or usage limit \(cooldown active\)/);
   Object.assign(env, configured);
   providerScenario = 'success';
   Object.keys(calls).forEach((key) => { calls[key] = 0; });
@@ -163,8 +174,10 @@ try {
   assert.equal(start.resolver.galleryDl, true);
   assert.equal(start.resolver.serpApi, false);
   assert.equal(start.resolver.apify, false);
-  assert.equal(calls.serp, 1, 'no extra SerpApi retry after gallery-dl succeeds');
-  assert.ok(calls.apify >= 1, 'Apify tried before gallery-dl');
+  // SerpApi and Apify are both in cooldown from the quota and billing failures, so
+  // neither is called and gallery-dl serves the import on its own.
+  assert.equal(calls.serp, 0, 'SerpApi is skipped while its quota cooldown is active');
+  assert.equal(calls.apify, 0, 'Apify is skipped while its billing cooldown is active');
   assert.equal(calls.galleryProfile, 1, 'gallery-dl profile result is reused, not extracted twice');
   assert.equal(calls.galleryExtract, 0);
   assert.equal(background.length, 1, 'Highlights start without delaying the import response');
@@ -209,6 +222,31 @@ try {
   assert.equal(second.imported, 0, 'repeat import does not duplicate posts');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_character_posts').get().n, 3);
   await Promise.all(background);
+
+  const callsBeforeErrors = { ...calls };
+  providerScenario = 'render502';
+  const renderFailed = await call('POST', 'admin/ai-characters/import-instagram', {
+    profileUrl: '@render_fail_user', ownershipConfirmed: true, resumeExisting: true,
+  });
+  assert.equal(renderFailed.status, 502);
+  assert.equal(renderFailed.error, 'instagram_search_failed');
+  assert.match(renderFailed.message, /Gallery service: Instagram login wall/);
+  assert.doesNotMatch(renderFailed.message, /Bearer token/);
+  assert.equal(calls.galleryProfile, callsBeforeErrors.galleryProfile + 1, 'Render 502 is preserved as a gallery failure');
+
+  providerScenario = 'renderprivate';
+  const renderPrivate = await call('POST', 'admin/ai-characters/import-instagram', {
+    profileUrl: '@render_private_user', ownershipConfirmed: true, resumeExisting: true,
+  });
+  assert.equal(renderPrivate.status, 403);
+  assert.equal(renderPrivate.error, 'instagram_profile_private');
+
+  providerScenario = 'renderbad';
+  const renderMalformed = await call('POST', 'admin/ai-characters/import-instagram', {
+    profileUrl: '@render_bad_user', ownershipConfirmed: true, resumeExisting: true,
+  });
+  assert.equal(renderMalformed.status, 502);
+  assert.match(renderMalformed.message, /Gallery service: invalid response/);
   console.log('Instagram provider fallback, media save, and duplicate guard checks passed');
 } finally {
   globalThis.fetch = originalFetch;

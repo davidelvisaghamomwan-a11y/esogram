@@ -78,9 +78,10 @@ messages     (id TEXT PK, thread_id TEXT, sender_id TEXT, body TEXT, media_key T
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/home?limit=10&cursor=` | `{ posts: PostRow[], stories: StoryRow[], next_cursor }`; posts sorted `created_at DESC`, comments nested |
+| GET | `/api/home?limit=10&cursor=` | `{ posts: PostRow[], stories: StoryRow[], next_cursor }`; for a signed-in user, unseen posts come first and seen posts go below them; for `view=for_you` ranked unseen-first by score; other views newest first inside each group, comments nested |
 | GET | `/api/saved?limit=100` | `{ posts: PostRow[] }`; authenticated user's saved posts, newest saved first |
 | POST | `/api/posts/:id/like` | body `{ liked: boolean }` |
+| POST | `/api/posts/:id/seen` | records that this user saw the post (`post_views`), returns `{ seen: true }` |
 | POST | `/api/posts/:id/save` | body `{ saved: boolean }` |
 | POST | `/api/posts/:id/comments` | body `{ body }`, returns the created `CommentRow` |
 
@@ -383,7 +384,7 @@ until Stripe Connect onboarding and payout configuration are completed.
 | --- | --- | --- |
 | POST | `/api/billing/subscription-checkout` | Authenticated body `{ plan: 'monthly' | 'yearly' }`; creates a Stripe Checkout subscription session using Worker recurring Price IDs. |
 | POST | `/api/billing/portal` | Authenticated; opens Stripe Customer Portal for payment method updates, cancellation and invoices. |
-| GET | `/api/billing/subscription` | Authenticated current subscription state from D1. |
+| GET | `/api/billing/subscription` | Authenticated current subscription state from D1. Staff accounts (the administrator and platform moderators) always return an active `staff` subscription automatically, with no Stripe checkout or billing customer needed. |
 | POST | `/api/billing/stripe-webhook` | Signature-verified Stripe lifecycle endpoint with event idempotency. |
 
 Worker configuration: `STRIPE_PREMIUM_MONTHLY_PRICE_ID`, `STRIPE_PREMIUM_YEARLY_PRICE_ID`, `STRIPE_SECRET_KEY` (test key for the current integration), and `STRIPE_WEBHOOK_SECRET`. Configure recurring Price IDs in Stripe before enabling checkout. Webhook events include subscription created/updated/deleted, invoice paid/payment failed, charge disputes/refunds and early fraud warnings. Subscription entitlement is never granted by the return page; verified webhook state is authoritative.
@@ -817,18 +818,25 @@ Keys are free-form except for the routes below, which have their own logic.
 | GET | `/api/settings` | `{ ...savedKeys, is_private, twoFactor, twoFactorMethod }` |
 | PATCH | `/api/settings/:key` | body `{ value }`; stored as JSON in `user_settings`. `theme` accepts `light` or `dark` only. |
 | PATCH | `/api/settings/account` | body `{ field, value }`; `phone` or `birthday` only |
-| POST | `/api/settings/two-factor/setup` | body `{ method }`; `authenticator` only. Returns `{ secret, otpauth }`. Replaces any set-up that is not yet on. |
-| POST | `/api/settings/two-factor` | body `{ method, code, device_name }`; checks the 6-digit code, turns 2FA on, returns `{ backup_codes, device_token }` once |
-| DELETE | `/api/settings/two-factor` | body `{ code }`; needs a current code or a spare code |
+| GET | `/api/settings/two-factor` | `{ enabled, method }`; `method` is `authenticator` when 2FA is on, otherwise `null` |
+| POST | `/api/settings/two-factor/setup` | body `{ method: 'authenticator' }`; returns `{ secret, otpauth }` for a TOTP app. Replaces any set-up that is not yet on. |
+| POST | `/api/settings/two-factor` | body `{ method: 'authenticator', code, device_name }`; checks the 6-digit authenticator code, turns 2FA on, returns `{ backup_codes, device_token }` once. A new factor clears old trusted devices. |
+| DELETE | `/api/settings/two-factor` | body `{ code }`; needs a current code or a spare code. Also clears trusted devices. |
 | POST | `/api/settings/two-factor/backup-codes` | body `{ code }`; new spare codes replace the old hashes |
 | GET | `/api/settings/two-factor/devices` | `{ devices: [{ id, name, created_at }] }` |
 | DELETE | `/api/settings/two-factor/devices/:id` | forgets one trusted device |
-| POST | `/api/auth/two-factor` | body `{ code, device_name }`; after a Firebase sign-in, returns `{ token }` for the `x-2fa-device` header |
+| POST | `/api/auth/two-factor` | body `{ code, device_name }`; proves the authenticator code or a spare code after a Firebase sign-in and returns `{ token }` for the `x-2fa-device` header |
 
 **Enforcement.** When `user_two_factor.enabled = 1`, every signed-in `/api/` call needs a
 known device: the client sends `x-2fa-device: <token>`. Without it the Worker answers
 `403 two_factor_required`. Only `/api/auth/two-factor`, `/api/health` and the account
 recovery routes stay open, so a user can always complete the step or appeal.
+
+Two-factor authentication supports only an authenticator app (TOTP). No SMS or
+WhatsApp method is offered, and 2FA never loads Twilio settings. The trusted device
+token is saved per Firebase account on the phone; switching accounts, logout and
+session restoration check the Worker, so another account's token cannot skip the
+code.
 
 ### Contact verification (SMS and email)
 
@@ -856,8 +864,9 @@ route answers `503 sms_unconfigured` or `503 email_unconfigured`, and the app sh
 never a false "code sent". A different number or address saved later clears its flag.
 
 The secret never leaves the server. The app shows the setup key once, and stores only the
-device token (SecureStore). Spare codes are stored as SHA-256 hashes and each one works
-once. SMS and WhatsApp methods are refused (`method_unavailable`) until a provider exists.
+device token (SecureStore, one per account). Spare codes are stored as SHA-256 hashes
+and each one works once. The 2FA setup route refuses any method other than
+`authenticator` (`method_unavailable`).
 
 ### Live translation (built)
 
@@ -892,17 +901,25 @@ deleted live leaves its translation rows; add a delete step if that matters.
 | POST | `/api/threads/:id/read` | Records the viewer's reads and clears the thread's Activity entries when no unread messages remain. With read receipts off, these reads are private and are never returned to the sender. |
 
 The Worker sends visible notifications immediately after saving the event, using
-FCM HTTP v1 for native Android tokens and the Expo Push service for Expo tokens.
+FCM HTTP v1 for native Android tokens (and Web Push / FCM web tokens when
+`platform` is `"web"`) and the Expo Push service for Expo tokens. Native mobile
+builds register a headless background handler in `index.js` (`lib/backgroundPush.ts`)
+and create Android channels (`default`, `messages`, `calls`) before app mount so
+notifications arrive even when the app is closed or swiped away. On Web,
+`public/firebase-messaging-sw.js` handles incoming background push events and
+deep-link clicks when all tabs are closed.
+
 Android uses the matching `google-services.json` and the Worker secret
 `FCM_SERVICE_ACCOUNT_JSON`. The Firebase project is `esogram-fa6c6`, and the
 Android application ID is `com.esogram.app`. Credentials and requirements for
-the iOS APNs path are separate.
+the iOS APNs path are separate; iOS declares `"remote-notification"` in
+`UIBackgroundModes`.
 
 Push data includes `type`, `id`, and a symbolic `screen` (for example `chat`,
 `post`, `comments`, or `profile`). Published payloads also keep the existing
 `threadId`, `postId`, and `username` fields for earlier clients. `eventId`,
 when present, identifies the Activity row. The Android channels are
-`messages` and `default`.
+`messages`, `calls`, and `default`.
 
 Firebase handles authentication and push transport; D1 and R2 still store the
 application's data. See [Android phone verification](android-push.md).
@@ -1259,7 +1276,7 @@ slots: Home, Explore, Create, Reels, Profile.
 
 <!-- coderabbit-ai-generated-section:v1:d5366eaf7c2a09c4c715d580654584a3eac19cdb81a315c503724a411a7ac167 -->
 
-AI Characters are fictional, labeled profiles managed at `/studio/characters`. The AI Characters Center arranges profiles, creation, composing, posts and schedules in separate tabs. Characters have no login credentials; mirrored user and post rows let their content appear in the app. Esogram administrators and moderators can create, pause and publish as characters; only the verified platform administrator can delete a character profile with `DELETE /api/admin/ai-characters/:id`. Deletion removes the profile, its posts, replies, comments, follows, likes, views, schedules, import jobs and stored media. Generating a draft never publishes it. Paused characters and content attributed to them are hidden; resuming makes them visible again. Character replies can only come from another active character. Every character reply is stored in the canonical `comments` table (with `parent_id` for replies) and mirrored to `ai_character_replies` for compatibility; AI feed responses (`GET /api/ai/character-posts`, `GET /api/ai/character-posts/:id/replies`) return comments from `comments`. Active character posts support the regular like, save and comment endpoints; `GET /api/ai/character-posts` returns `like_count`, `liked_by_me` and `saved_by_me` for the current viewer, and post/reel responses include `view_count`/`views`. Character posts must include a photo or video. Older text-only character posts, if any remain, keep their `media_type: text` mirror. There can be 50 characters and 100 character replies per post.
+AI Characters are fictional, labeled profiles managed at `/studio/characters`. The AI Characters Center arranges profiles, creation, composing, posts and schedules in separate tabs. Characters have no login credentials; mirrored user and post rows let their content appear in the app. Esogram administrators and moderators can create, pause, publish and delete character profiles; every staff deletion uses `DELETE /api/admin/ai-characters/:id` and writes a `ai_character_deleted` audit entry. Deletion removes the profile, its posts, replies, comments, follows, likes, views, schedules, import jobs and stored media. Generating a draft never publishes it. Paused characters and content attributed to them are hidden; resuming makes them visible again. Character replies can only come from another active character. Every character reply is stored in the canonical `comments` table (with `parent_id` for replies) and mirrored to `ai_character_replies` for compatibility; AI feed responses (`GET /api/ai/character-posts`, `GET /api/ai/character-posts/:id/replies`) return comments from `comments`. Active character posts support the regular like, save and comment endpoints; `GET /api/ai/character-posts` returns `like_count`, `liked_by_me` and `saved_by_me` for the current viewer, and post/reel responses include `view_count`/`views`. Character posts must include a photo or video. Older text-only character posts, if any remain, keep their `media_type: text` mirror. There can be 50 characters and 100 character replies per post.
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -1292,7 +1309,7 @@ The existing five-minute AI sync restores missing follows for all characters, in
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-The five-minute cron also keeps character stories fresh. Every 19 hours each active character with a photo or video post gets a new story row with the normal 24-hour expiry. The story uses the newest character post; when no newer post exists it takes the next recent post in turn. Character stories appear in the normal story feed and trays as public stories. Characters without a media post are skipped.
+AI character stories must never copy `posts.caption` into `stories.caption` and must never automatically update a story with a post caption. Only text layers written directly on the story (`text_layers`) are permitted; any automated story creation or sync must leave `stories.caption` as `null` (and viewers suppress `caption` on AI character stories). Character stories appear in the normal story feed and trays as public stories. Characters without a media post are skipped.
 
 Every AI character post needs at least one photo or one video; a request without media answers `422 media_required`. Administrators may include `scheduledAt` as a future UTC ISO timestamp when posting a caption with photos or a video to `/api/admin/ai-characters/:id/posts`. Scheduled content and media remain private until publication. `GET /api/admin/ai-character-scheduled-posts` lists pending posts (50 per page, using the returned `next` value as `after`); `DELETE /api/admin/ai-character-scheduled-posts/:id` cancels a pending post. The Worker checks up to 50 due posts every five minutes, retries failures, and waits to publish posts for paused characters until they resume. Media posts retain best-effort automatic character replies.
 
@@ -1343,7 +1360,7 @@ Profile creation optionally accepts one multipart `photo`. A post can contain up
 | GET | `/api/admin/ai-characters` | List active and paused characters |
 | POST | `/api/admin/ai-characters` | `{ handle, name, bio }` |
 | PATCH | `/api/admin/ai-characters/:id` | `{ active }` to pause or resume; `{ name }` to rename and regroup. |
-| DELETE | `/api/admin/ai-characters/:id` | Delete a character profile, its content and media (administrator only) |
+| DELETE | `/api/admin/ai-characters/:id` | Delete a character profile, its content and media (administrator or platform moderator) |
 | POST | `/api/admin/ai-characters/:id/instagram` | `{ profileUrl, ownershipConfirmed: true }`; connect a public Instagram profile for automatic post import |
 | DELETE | `/api/admin/ai-characters/:id/instagram` | Disconnect the Instagram profile |
 | POST | `/api/admin/ai-characters/:id/instagram/sync` | Import new public Instagram posts now |
@@ -1607,6 +1624,7 @@ Client: `config/ads.ts` (units and placement rules), `store/adStore.ts`,
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/ads/config` | unit ids from env, placement rules, reward table, daily cap (5) |
+| GET | `/api/ads/delivery?placement=` | active campaigns; returns `advertiser_logo_url` (uploaded advert logo only, never a personal profile picture) and `advertiser_avatar_url` set to that same logo or null |
 | POST | `/api/ads/impression` | `{ adUnitId, placement, type, rewardType?, rewardAmount? }` → `{ id }` |
 | POST | `/api/ads/click` | `{ adUnitId, placement, type, impressionId? }` |
 | POST | `/api/ads/reward/claim` | `{ adUnitId, placement, rewardType }`; Worker grants +50 coins or +1 AI credit |
@@ -1728,8 +1746,8 @@ Tables: `user_blocks`, `user_mutes`.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/verified/status` | `{ status, request, subscription }`; status is `none`, `pending`, `approved` or `rejected` |
-| POST | `/api/verified/request` | body `{ full_name, known_as, category, audience, links }`; one open request per account |
-| POST | `/api/verified/subscribe` | body `{ plan, payment_method, last4 }` |
+| POST | `/api/verified/request` | body `{ full_name, known_as, category, audience, links }`; one open request per account; staff accounts get 409 `staff_verified` because they are verified automatically |
+| POST | `/api/verified/subscribe` | body `{ plan, payment_method, last4 }`; staff accounts get 409 `staff_verified` because verification and Premium are automatic |
 | POST | `/api/verified/cancel` | marks the subscription cancelled |
 | POST | `/api/verified/payment` | changes the payment method, no new charge |
 | POST | `/api/verified/appeal` | body `{ text }`; returns the request to `pending` |
@@ -1740,15 +1758,17 @@ Tables: `verified_requests`, `verified_subscriptions`.
 `platform_moderators` get the tick with no request and no payment:
 
 - `users.is_verified` is set to `1` the first time the account makes a request.
-- `GET /api/verified/status` answers `{ status: "approved", staff: true }`.
+- `GET /api/verified/status` answers `{ status: "approved", staff: true, is_verified: true }`. Staff accounts are verified automatically on sign-in, do not need a request or post, and cannot start a verification subscription or cancel the staff badge.
 - Adding a moderator sets the flag at once; removing the moderator clears it.
 - Every profile row carries `is_verified` (`0` or `1`).
 
 ## Contact verification
 
 A phone number is proved with a 6-digit code. The Worker sends the code and
-keeps only its hash. Email verification goes through Firebase: the app calls
-`sendEmailVerificationLink` in `lib/api.ts`.
+keeps only its hash. Email confirmation at sign-up also uses a 6-digit code from
+`POST /api/verify/email/send` (Resend), and `POST /api/verify/email/check` marks
+`users.email_verified = 1`. The app accepts an unverified Firebase password
+token for these routes and for sign-in once the Worker email flag is `1`.
 
 | Method | Path | Body |
 | --- | --- | --- |
@@ -1786,7 +1806,7 @@ The author deletes their own post. The administrator (`ADMIN_EMAIL`) and every
 email in `platform_moderators` can delete any post through the same route; the
 Worker checks the Firebase identity, never a value sent by the app, and writes a
 `post_deleted` line to `moderation_audit` for that case.
-| `DELETE /api/stories/:id` | The story media and its views |
+| `DELETE /api/stories/:id` | The story media, its views and every D1 row that points at the story. The author removes their own story. The administrator and every platform moderator can remove any story, including AI character stories; staff removals need JSON `{ reason }` (1–500 characters) and write a `moderation_removed` Activity notification plus a `story_deleted` audit entry. |
 | `POST /api/me/avatar` | The replaced avatar, once the new one is stored |
 | Account after 30 days | Every post, poster, story, message attachment, avatar and appeal file |
 
@@ -1935,7 +1955,9 @@ pending request for them.
 
 Table: `thread_prefs`. Three pins at most (`409 pinned_limit`). An archived chat
 leaves `GET /api/threads`; `GET /api/threads` now also carries `pinned`, `muted`,
-`theme_id`, `wallpaper_id` and `quick_emoji`.
+`theme_id`, `wallpaper_id`, `quick_emoji` and the latest message request as
+`request: { id, status, from_id }` (or `null`), so both sides see when a request
+is pending or accepted.
 
 ## Polls in chat
 
@@ -2101,7 +2123,13 @@ Reels clients may request the first 640 KiB of `low_url` with a single byte rang
 
 Signed-in `GET /api/home?view=for_you` and `GET /api/reels` score eligible posts for that account and return them in descending score order. Home gives recency 4% of its base score; Reels gives it 3% and gives more weight to watch behavior. Existing audience and account visibility rules apply before scoring. Guests and other Home views keep their existing order.
 
-`POST /api/ranking/signal` accepts signed-in viewing and feedback events, including impressions, playback seconds and completion, skips, photo dwell, carousel swipes, link copies, profile taps, and interest feedback. The Worker records committed likes, saves, comments, and explicit Direct post or reel shares from their write routes. Direct ranking stores the sender and post, without message text or recipient. `POST /api/threads/:id/messages` accepts optional `shared_post: { id, kind }` when the text is the matching Esogram post or reel link. A share is counted only after the message is saved. Client viewing signals are best effort.
+`POST /api/ranking/signal` accepts signed-in viewing and feedback events, including impressions, playback seconds and completion, rewatches, skips, photo dwell, carousel swipes, link copies, profile taps, audio taps, and interest feedback. The Worker records committed likes, saves, comments, and explicit Direct post or reel shares from their write routes. Direct ranking stores the sender and post, without message text or recipient. `POST /api/threads/:id/messages` accepts optional `shared_post: { id, kind }` when the text is the matching Esogram post or reel link. A share is counted only after the message is saved. Client viewing signals are best effort.
+
+#### Reels For You ranking model
+1. **Interaction & retention weights (highest priority)**: completion rate (85%+ = full completion), loop/rewatch count, fast skips (< 2.5s without engaging), and high-intent actions normalized per view (`share` 5.0 > `save` 4.0 > `comment` 3.0 > `like` 1.5; follower count is not a direct factor).
+2. **Affinity profile (14-day half-life)**: decays creator, audio/sound, and hashtag scores based on watch behavior, profile/audio taps, `interested` (+6), and `not_interested` (-8 + hidden).
+3. **Cold-start & recency**: unseen low-view reels (< 100 views) receive a test-audience boost; recency decays gently (~3% base share, 72h half-life).
+4. **Diversity re-ranking**: suppresses hidden reels, prevents back-to-back reels from the same creator or same audio track, caps any creator to 2 appearances per 6-reel window, and reserves ~1 in 5 slots for unseen exploration candidates.
 
 
 <!-- /coderabbit-ai-generated:v1 -->

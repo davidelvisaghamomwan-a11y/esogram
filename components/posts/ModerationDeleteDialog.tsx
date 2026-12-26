@@ -7,7 +7,7 @@ import { useTheme } from '@/lib/theme';
 export function ModerationDeleteDialog({ visible, username, kind = 'post', onClose, onDelete }: {
   visible: boolean;
   username: string;
-  kind?: 'post' | 'reel';
+  kind?: 'post' | 'reel' | 'story';
   onClose: () => void;
   onDelete: (reason: string) => Promise<boolean>;
 }) {

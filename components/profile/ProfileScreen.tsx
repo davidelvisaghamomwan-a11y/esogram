@@ -85,7 +85,6 @@ import { removePostEverywhere } from '@/lib/postRemoval';
 import { ProfileHeader } from '@/components/ProfileHeader';
 import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
-import { openCreateCamera } from '@/src/navigation/createFlow';
 import { LockedProfile } from '@/components/profile/LockedProfile';
 import { UserNotFound } from '@/components/profile/UserNotFound';
 import { GoneProfile } from '@/components/profile/GoneProfile';
@@ -1154,7 +1153,10 @@ export function ProfileScreen() {
           notificationsOn={notificationsOn}
           onFollowingMenu={() => setFollowSheet(true)}
           onSuggestedPress={() => go(`/profile/${account.username}/suggested`)}
-          onCreate={() => openCreateCamera()}
+          onLive={() => {
+            if (!guardRestrictedAction('live')) return;
+            go('/live/go');
+          }}
           onSettings={() => go('/settings')}
           onAvatarPress={openAvatar}
           onPostsPress={openPosts}

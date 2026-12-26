@@ -325,6 +325,13 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
       watched,
       timestamp
     ));
+    // A feed card shown to this viewer is a seen post for this account.
+    // INSERT OR IGNORE keeps the first view time and never double-counts.
+    if (signal === 'impression') {
+      statements.push(env.DB.prepare(
+        'INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at) VALUES (?,?,?)'
+      ).bind(postId, userId, timestamp));
+    }
   }
   if (statements.length) await env.DB.batch(statements);
   return { ok: true, signal, delta: Number(delta.toFixed(3)), topics, immediate: signal === 'not_interested' || signal === 'hide' };
@@ -675,13 +682,16 @@ export function rankHomeRows(rows, profile = {}, options = {}) {
   });
   const usable = scored.filter((item) => !item.breakdown.blockedCreator && !item.breakdown.blockedTopicHits.length);
   const ordered = [];
+  // Seen posts always go below unseen posts, whatever their score. Newer
+  // unseen posts from followed creators and suggestions then fill the top.
+  const seenLast = (a, b) => Number(Boolean(a.post.seen)) - Number(Boolean(b.post.seen));
   if (options.scoreOrder) {
-    ordered.push(...usable.sort((a, b) => b.score - a.score || a.index - b.index).map((item) => ({
+    ordered.push(...usable.sort((a, b) => seenLast(a, b) || b.score - a.score || a.index - b.index).map((item) => ({
       ...item, mixSource: item.post.is_following || item.post.is_own ? 'followed' : 'suggested',
     })));
   } else {
-    const followed = usable.filter((item) => item.post.is_following || item.post.is_own).sort((a, b) => b.score - a.score || a.index - b.index);
-    const suggested = usable.filter((item) => !item.post.is_following && !item.post.is_own).sort((a, b) => b.score - a.score || a.index - b.index);
+    const followed = usable.filter((item) => item.post.is_following || item.post.is_own).sort((a, b) => seenLast(a, b) || b.score - a.score || a.index - b.index);
+    const suggested = usable.filter((item) => !item.post.is_following && !item.post.is_own).sort((a, b) => seenLast(a, b) || b.score - a.score || a.index - b.index);
 
 
     const pattern = ['followed', 'followed', 'suggested', 'followed', 'suggested'];

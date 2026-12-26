@@ -54,6 +54,8 @@ import { auth } from '@/lib/firebase';
 import { useMusicStore } from '@/store/musicStore';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 import { publishVideoReel } from '@/lib/media/publishReel';
+import { feedPostFromRow } from '@/lib/feed';
+import { useFeedStore } from '@/store/feedStore';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
@@ -343,7 +345,7 @@ export type TikTokStyleEditorProps = {
   /** A sound chosen on an audio page, preselected and attached to the post. */
   initialAudio?: { id: string; title: string; artist: string; isOriginal?: boolean; streamUrl?: string; trackDuration?: number; trimStart?: number; trimDuration?: number; template?: EditorTemplateChoice } | null;
   onClose: () => void;
-  onPosted: () => void;
+  onPosted: (postId?: string) => void;
   backHandler?: RefObject<(() => void) | null>;
 };
 
@@ -894,12 +896,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const { owner, username } = useDraftOwner();
   const [exitSheet, setExitSheet] = useState(false);
   const savingDraft = useRef(false);
-  const onPosted = useCallback(async () => {
+  const onPosted = useCallback(async (postId?: string) => {
     if (draft?.draftId) {
       try { await removeDraft(owner, username, draft.draftId); }
       catch { useNotificationStore.getState().flash('Published, but the draft could not be removed.'); }
     }
-    exitAfterPost();
+    exitAfterPost(postId);
   }, [owner, username, draft?.draftId, exitAfterPost]);
   const [timelineMusic, setTimelineMusic] = useState(false);
   const [magicLook, setMagicLook] = useState(draft?.magicLook ?? NO_MAGIC);
@@ -1029,7 +1031,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
       setDetails((previous) => ({ ...previous, privacySettings: normalizePostPrivacy({
         ...previous.privacySettings,
         audience: saved.audience,
-        allowComments: saved.allowComments,
+        allowComments: true,
         allowReuse: saved.allowReuse,
       }) }));
     });
@@ -3355,7 +3357,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         setProgress(null);
         clearCheckpoint();
         if (mountedRef.current && appActiveRef.current && !controller.signal.aborted) {
-          if (unlockClean) unlockClean(files); else await onPosted();
+          if (unlockClean) unlockClean(files); else await onPosted(id);
         }
         if (warnings.length) Alert.alert('Post submitted', warnings.join(' '));
       };
@@ -3453,7 +3455,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           signal: controller.signal,
           onProgress: (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); },
         });
-        await finishPost(result.serverId, frames.map(({ uri }) => uri), state.createType === 'reel');
+        await finishPost(result.id ?? result.serverId, frames.map(({ uri }) => uri), state.createType === 'reel');
         return;
       }
 
@@ -3493,6 +3495,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
         onPublish: () => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value: 95, label: 'Publishing' }); },
       });
       if (result.moderation?.status === 'blocked') throw new Error('This video can’t be shared.');
+      if (result.row?.id) useFeedStore.getState().prependPost(feedPostFromRow(result.row));
       await finishPost(result.row?.id, [renderedUri], true);
     } catch (cause) {
       if (controller.signal.aborted || !mountedRef.current) return;

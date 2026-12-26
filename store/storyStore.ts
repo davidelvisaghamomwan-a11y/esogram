@@ -148,7 +148,7 @@ export type StoryState = {
   /** GET /api/stories/feed. Keeps the device rows when the call fails. */
   syncFromServer: () => Promise<boolean>;
   addStory: (input: NewStoryInput) => Promise<PublishStoryResult>;
-  deleteStory: (id: string) => Promise<boolean>;
+  deleteStory: (id: string, reason?: string) => Promise<boolean>;
   archiveStory: (id: string) => void;
   markSeen: (id: string) => void;
   /** Marks all live stories for one account as seen and moves the ring back. */
@@ -754,7 +754,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     return { status: created ? 'published' : 'local', id };
   },
 
-  deleteStory: async (id) => {
+  deleteStory: async (id, reason) => {
     const story = get().storyById(id);
     if (!story) return false;
     const viewer = useProfileStore.getState().me;
@@ -775,7 +775,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     });
     let deleted = true;
     try {
-      if (remoteId) deleted = await deleteStoryRemote(remoteId);
+      if (remoteId) deleted = await deleteStoryRemote(remoteId, reason);
     } catch {
       deleted = false;
     }

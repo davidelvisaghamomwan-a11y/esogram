@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { scanMediaWithSightengine } from '../worker/src/ai-moderation.js';
+import { classifySightengineResult, scanMediaWithSightengine } from '../worker/src/ai-moderation.js';
 import { captionIssue, characterCount, mentionsIn, STORY_TEXT_LIMIT } from '../lib/textLimits.js';
 
 const env = { AI_MODERATION_ENABLED: 'true', SIGHTENGINE_API_USER: 'synthetic-user', SIGHTENGINE_API_SECRET: 'synthetic-secret' };
@@ -21,6 +21,13 @@ globalThis.fetch = async (url, options) => {
 
 try {
   assert.equal((await scanMediaWithSightengine(env, media)).decision, 'approved');
+  // A fully clothed fashion photo can score high as suggestive or very_suggestive.
+  // That alone must not put it behind a sensitive-content cover.
+  const fashion = classifySightengineResult({ nudity: {
+    sexual_activity: 0.01, sexual_display: 0.08, erotica: 0.02, very_suggestive: 0.91, suggestive: 0.95,
+  } });
+  assert.equal(fashion.decision, 'approved');
+  assert.equal(classifySightengineResult({ nudity: { sexual_display: 0.55, very_suggestive: 0.2 } }).decision, 'review');
   response = { status: 'success', data: { frames: [{ nudity: { sexual_activity: 0.95 } }] } };
   assert.equal((await scanMediaWithSightengine(env, media)).decision, 'blocked');
   response = { status: 'failure', error: { code: 710, message: 'synthetic-secret' } };
