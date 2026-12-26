@@ -10,6 +10,8 @@ export type PhotoRetouch = {
 };
 
 export const DEFAULT_PHOTO_RETOUCH: PhotoRetouch = { smooth: 0, brighten: 0, rosy: 0 };
+/** The camera Retouch toggle applies this soft glam glow to the shot. */
+export const GLAM_GLOW_RETOUCH: PhotoRetouch = { smooth: 55, brighten: 65, rosy: 40 };
 
 const clampRetouch = (value: unknown) => {
   const number = typeof value === 'number' && Number.isFinite(value) ? value : 0;

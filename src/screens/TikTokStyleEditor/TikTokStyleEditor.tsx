@@ -62,7 +62,7 @@ import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsFourEffect, supportsMotionBlur, supportsSpeedCurve, supportsVideoAdjustments, supportsVideoBackground, supportsVideoBackgroundTransform, supportsVideoLayers, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, restorePhotoBeatDraft, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
-import { DEFAULT_PHOTO_RETOUCH, normalizePhotoRetouch, photoLookStyle, photoRetouchOverlays, photoRetouchStyle, type PhotoRetouch } from '@/lib/media/photoRetouch';
+import { DEFAULT_PHOTO_RETOUCH, GLAM_GLOW_RETOUCH, normalizePhotoRetouch, photoLookStyle, photoRetouchOverlays, photoRetouchStyle, type PhotoRetouch } from '@/lib/media/photoRetouch';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
 import { exportStoryCut } from '@/lib/media/exportStoryCut';
@@ -129,7 +129,7 @@ import { PhotoRetouchSheet } from './PhotoRetouchSheet';
 import { VideoBackgroundPreview } from './VideoBackgroundPreview';
 import { VideoGrain, VideoSharpenFilter, VideoVignette } from './VideoDetailPreview';
 import { TimelineAdjustSheet } from './TimelineAdjustSheet';
-import { hasVideoAdjustments, normalizeVideoAdjustments, videoAdjustmentFilterArray, videoAdjustmentFilterString, videoDetailAdjustments, videoFilterMatrix, type VideoAdjustments } from '@/lib/media/videoAdjustments';
+import { GLAM_GLOW_ADJUSTMENTS, hasVideoAdjustments, normalizeVideoAdjustments, videoAdjustmentFilterArray, videoAdjustmentFilterString, videoDetailAdjustments, videoFilterMatrix, type VideoAdjustments } from '@/lib/media/videoAdjustments';
 import { MultiTrackEditor } from './MultiTrackEditor';
 import { VideoOverlayPreview } from './VideoOverlayPreview';
 import { AutoCutSheet } from './AutoCutSheet';
@@ -1315,6 +1315,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           picked[index].initialPhotoRatio ? [[item.id, picked[index].initialPhotoRatio]] : [])));
         setSlideFilters(Object.fromEntries(initialClips.flatMap((item, index) =>
           picked[index].initialFilter ? [[item.id, { name: picked[index].initialFilter, intensity: 100 }]] : [])));
+        setSlideRetouch(Object.fromEntries(initialClips.flatMap((item, index) =>
+          item.type === 'photo' && picked[index].initialRetouch ? [[item.id, { ...GLAM_GLOW_RETOUCH }]] : [])));
+        if (initialClips.some((item, index) => item.type === 'video' && picked[index]?.initialRetouch)) {
+          useEditorStore.setState({
+            clips: initialClips.map((item, index) => item.type === 'video' && picked[index]?.initialRetouch
+              ? { ...item, adjustments: { ...GLAM_GLOW_ADJUSTMENTS } } : item),
+          });
+        }
       }
     }
     setVideoOverlays(draft?.videoOverlays ?? []);

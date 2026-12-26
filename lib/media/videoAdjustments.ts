@@ -10,6 +10,11 @@ export const DEFAULT_VIDEO_ADJUSTMENTS: VideoAdjustments = {
   shadows: 0, temperature: 0, tint: 0, vignette: 0, fade: 0, grain: 0, noiseReduction: 0,
 };
 
+/** The camera Retouch toggle applies this soft glam glow preset to recorded video. */
+export const GLAM_GLOW_ADJUSTMENTS: Partial<VideoAdjustments> = {
+  brightness: 16, contrast: -7, saturation: 4, brilliance: 15, highlights: 5, shadows: 6, temperature: 2, tint: 3,
+};
+
 const clampAdjustment = (key: AdjustmentKey, input: unknown) => {
   const value = typeof input === 'number' && Number.isFinite(input) ? input : 0;
   const min = key === 'noiseReduction' ? 0 : -100;

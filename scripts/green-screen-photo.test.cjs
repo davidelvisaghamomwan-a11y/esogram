@@ -130,7 +130,7 @@ test('camera reviews the composed photo, discards stale results, and sends ordin
     deleteAsync: async (uri) => { deleted.push(uri); },
     setPreparingPhoto: () => {}, setGalleryUri: () => {}, setHint: () => {},
     openEditorWithAsset: (asset) => opened.push(asset), Alert: { alert: (...args) => alerts.push(args) },
-    Date, captureFilter: undefined, activeEffect: null,
+    Date, captureFilter: undefined, activeEffect: null, retouch: false,
   };
   const run = (d) => {
     const mod = { exports: null };
@@ -154,6 +154,9 @@ test('camera reviews the composed photo, discards stale results, and sends ordin
   deps.photoBackground = null;
   await run(deps);
   assert.equal(opened[0].uri, 'file:///original.jpg');
+  deps.retouch = true;
+  await run(deps);
+  assert.equal(opened[1].initialRetouch, true, 'camera Retouch travels into the editor');
 });
 
 test('retaking a background photo removes only the temporary composite', async () => {
