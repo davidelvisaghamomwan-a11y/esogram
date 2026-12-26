@@ -112,6 +112,19 @@ jobs:
         working-directory: android
         run: ./gradlew :esogram-audio-mixer:testDebugUnitTest --tests "*VoicePreviewControllerTest" --tests "*VoicePreviewRenderersTest" --tests "*VoiceFilterProcessorTest" -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=1
 
+      - name: Compile isolated voice playback device test
+        working-directory: android
+        run: |
+          ./gradlew :esogram-audio-mixer:assembleDebugAndroidTest -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=1
+          APK=../modules/esogram-audio-mixer/android/build/outputs/apk/androidTest/debug/esogram-audio-mixer-debug-androidTest.apk
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          "$AAPT" dump permissions "$APK" > /tmp/esogram-voice-test-permissions.txt
+          grep -Fx "package: com.esogram.audiomixer.test" /tmp/esogram-voice-test-permissions.txt
+          if grep -Fx "uses-permission: name='android.permission.INTERNET'" /tmp/esogram-voice-test-permissions.txt; then
+            echo "::error::Voice playback test must not have internet access"
+            exit 1
+          fi
+
       - name: Install and validate the release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
