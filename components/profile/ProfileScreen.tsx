@@ -1014,6 +1014,16 @@ export function ProfileScreen() {
   const resolvePostById = async (id: string): Promise<FeedPost | null> => {
     const cached = viewerPostCache.current[id];
     if (cached) return cached;
+    // A tile from the server grid always reads the current post row, so a
+    // stale local copy or an old media URL can never reach the viewer.
+    const serverTile = slimGridItems.some((item) => item.id === id);
+    if (serverTile) {
+      const fetched = await fetchPostById(id).catch(() => null);
+      if (fetched) {
+        viewerPostCache.current[id] = fetched;
+        return fetched;
+      }
+    }
     const taggedPost = taggedFeed.find((entry) => entry.id === id);
     if (taggedPost && !hiddenTagged.includes(id)) {
       viewerPostCache.current[id] = taggedPost;

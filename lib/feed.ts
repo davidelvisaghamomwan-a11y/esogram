@@ -69,8 +69,10 @@ export type PostMediaItem = {
   id: string;
   type: PostMediaKind;
   url: MediaSource;
-  /** Poster frame for a video. */
+  /** Poster frame for a video, or the 320 px JPEG copy of a photo. */
   thumbnail?: MediaSource;
+  /** 1080 px JPEG copy of a photo, used when the main file fails to decode. */
+  preview?: MediaSource;
   /** Smaller H.264 copy used when Data Saver is on. */
   lowUrl?: MediaSource;
   width?: number;
@@ -367,6 +369,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
   // poster frame it already had.
   const thumb = row.thumb_url || mediaUrl(row.thumb_key) || undefined;
   const thumbnail = type === 'video' ? (poster !== url ? poster : undefined) : (thumb ?? undefined);
+  const preview = type === 'image' ? (row.preview_url || mediaUrl(row.preview_key) || undefined) : undefined;
   // The stored width and height keep the feed box at the true ratio, so a photo
   // does not resize a card after it loads.
   const width = row.media?.optimized_width ?? undefined;
@@ -386,7 +389,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     ...(row.view_count === undefined || row.view_count === null ? null : { views: Number(row.view_count) }),
     // Text-only character posts have no media; stored slides form a carousel.
     media: row.media_type === 'text' ? [] : [
-      { id: `${row.id}-media-0`, type, url, thumbnail, lowUrl: row.low_url || mediaUrl(row.low_key) || undefined, width, height,
+      { id: `${row.id}-media-0`, type, url, thumbnail, preview, lowUrl: row.low_url || mediaUrl(row.low_key) || undefined, width, height,
         ...(type === 'video' && typeof row.media?.duration_ms === 'number' && row.media.duration_ms > 0
           ? { duration: row.media.duration_ms / 1000 }
           : null) },
@@ -402,6 +405,9 @@ export function feedPostFromRow(row: PostRow): FeedPost {
             slideType === 'video'
               ? (slidePoster !== slideUrl ? slidePoster : undefined)
               : slide.thumb_url || mediaUrl(slide.thumb_key) || undefined,
+          preview: slideType === 'image'
+            ? (slide.preview_url || mediaUrl(slide.preview_key) || undefined)
+            : undefined,
         };
       }),
     ],

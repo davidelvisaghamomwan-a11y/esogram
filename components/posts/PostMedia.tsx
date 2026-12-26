@@ -171,7 +171,7 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
               : 'Photo. Double tap to like, long press for alt text'
           }>
           {/* The thumbnail fills the box while the full picture downloads. */}
-          <FeedPhoto source={single.url} placeholder={single.thumbnail} altText={single.altText} />
+          <FeedPhoto source={single.url} fallback={single.preview} placeholder={single.thumbnail} altText={single.altText} />
         </RNPressable>
       )}
 
