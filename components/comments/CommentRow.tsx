@@ -41,6 +41,7 @@ export function CommentRow({
   onMenu,
   onLongPress,
   onOpenReplies,
+  onOpenLikes,
   dense = false,
   highlighted = false,
 }: {
@@ -171,27 +172,36 @@ export function CommentRow({
       </View>
       </GestureDetector>
 
-      <Pressable
-        onPress={() => {
-          if (!liked) void Haptics.selectionAsync().catch(() => {});
-          onLike();
-        }}
-        style={styles.heart}
-        accessibilityRole="button"
-        accessibilityLabel={liked ? 'Unlike comment' : 'Like comment'}
-        accessibilityState={{ selected: liked }}>
-        <Ionicons
-          name={liked ? 'heart' : 'heart-outline'}
-          size={22}
-          color={liked ? theme.danger : theme.textMuted}
-        />
-        {/* Like the post itself: the count is shown, not a list of who liked. */}
+      <View style={styles.heartColumn}>
+        {/* The heart only likes or unlikes this comment. */}
+        <Pressable
+          onPress={() => {
+            if (!liked) void Haptics.selectionAsync().catch(() => {});
+            onLike();
+          }}
+          style={styles.heart}
+          accessibilityRole="button"
+          accessibilityLabel={liked ? 'Unlike comment' : 'Like comment'}
+          accessibilityState={{ selected: liked }}>
+          <Ionicons
+            name={liked ? 'heart' : 'heart-outline'}
+            size={22}
+            color={liked ? theme.danger : theme.textMuted}
+          />
+        </Pressable>
+        {/* The count opens the list of who liked it. */}
         {comment.likedBy.length > 0 ? (
-          <Text style={[styles.heartCount, { color: theme.textMuted }]}>
-            {formatCount(comment.likedBy.length)}
-          </Text>
+          <Pressable
+            onPress={onOpenLikes}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`View ${comment.likedBy.length} ${comment.likedBy.length === 1 ? 'like' : 'likes'}`}>
+            <Text style={[styles.heartCount, { color: theme.textMuted }]}>
+              {formatCount(comment.likedBy.length)}
+            </Text>
+          </Pressable>
         ) : null}
-      </Pressable>
+      </View>
     </View>
   );
 }
@@ -212,6 +222,7 @@ const styles = StyleSheet.create({
   replyPromptText: { fontSize: 14, flexShrink: 1 },
   viewRepliesRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
   viewReplies: { fontSize: 12, fontWeight: '600' },
+  heartColumn: { alignItems: 'center', minWidth: 32 },
   heart: { paddingTop: 2, minWidth: 32, alignItems: 'center' },
   heartCount: { fontSize: 11, marginTop: 2 },
 });

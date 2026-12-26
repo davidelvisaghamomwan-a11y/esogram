@@ -58,6 +58,14 @@ import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { translateText } from '@/lib/api';
 import { deviceLanguage } from '@/lib/liveTranslationApi';
 import { guessLanguage } from '@/lib/languageGuess';
+import { useLanguage } from '@/lib/i18n';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
+import { confirm } from '@/utils/confirm';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+
+/** Replies show this many at first, then load more in batches of this size. */
+const REPLY_FIRST_BATCH = 2;
+const REPLY_NEXT_BATCH = 5;
 
 export function CommentSheet({
   postId,
@@ -94,6 +102,9 @@ export function CommentSheet({
 
   const addComment = useCommentStore((state) => state.addComment);
   const likeComment = useCommentStore((state) => state.likeComment);
+  const deleteComment = useCommentStore((state) => state.deleteComment);
+  const pinComment = useCommentStore((state) => state.pinComment);
+  const appLanguage = String(useLanguage().language ?? '');
   const settingsMap = useCommentStore((state) => state.settings);
   const settings = settingsMap[postId] ?? {
     disabled: false,
@@ -130,6 +141,12 @@ export function CommentSheet({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   // Translations shown under a comment; `original` flips back to the text.
   const [translations, setTranslations] = useState<Record<string, { text: string; original: boolean }>>({});
+  // How many replies each comment has revealed so far, in batches.
+  const [replyLimit, setReplyLimit] = useState<Record<string, number>>({});
+  // The comment whose likes are listed in place of the comment list.
+  const [likesOf, setLikesOf] = useState<string | null>(null);
+  // The long-press quick actions for one comment.
+  const [quickFor, setQuickFor] = useState<Comment | null>(null);
   const [sortOpen, setSortOpen] = useState(false);
   const [giftOpen, setGiftOpen] = useState(false);
   const [sending, setSending] = useState(false);
@@ -231,10 +248,28 @@ export function CommentSheet({
     show('Comment copied');
   };
 
-  /** True when the language is known and differs from the phone's language. */
+  /**
+   * True when the language is known and differs from the app's language
+   * setting. The phone's language is used only when the app has none.
+   */
   const needsTranslation = (text: string) => {
     const language = guessLanguage(text);
-    return language !== null && language !== deviceLanguage();
+    const target = appLanguage || deviceLanguage();
+    return language !== null && language !== target;
+  };
+
+  /** Long press: the quick actions. Reply, pin, report and delete follow the rules. */
+  const askDelete = async (comment: Comment) => {
+    setQuickFor(null);
+    const ok = await confirm({
+      title: 'Delete this comment?',
+      message: 'Your comment and its replies are removed.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
+    deleteComment(comment.id);
+    show('Comment deleted');
   };
 
   /** Translate closes the menu, then shows the translation under the comment. */
@@ -320,6 +355,9 @@ export function CommentSheet({
         );
         const isExpanded = Boolean(expanded[item.id]);
         const translation = translations[item.id];
+        const limit = replyLimit[item.id] ?? REPLY_FIRST_BATCH;
+        const shownReplies = visibleReplies.slice(0, limit);
+        const remainingReplies = visibleReplies.length - shownReplies.length;
         return (
           <View>
             <CommentRow
@@ -345,8 +383,12 @@ export function CommentSheet({
                 setDraft('');
               }}
               onMenu={() => openMenu(item)}
-              onLongPress={() => openMenu(item)}
-              onOpenReplies={() => setExpanded((current) => ({ ...current, [item.id]: !current[item.id] }))}
+              onLongPress={() => setQuickFor(item)}
+              onOpenLikes={() => setLikesOf(item.id)}
+              onOpenReplies={() => {
+                setExpanded((current) => ({ ...current, [item.id]: !current[item.id] }));
+                setReplyLimit((current) => ({ ...current, [item.id]: REPLY_FIRST_BATCH }));
+              }}
             />
             {/* Like Instagram: the link appears only when the comment is in another language. */}
             {!translation && needsTranslation(item.text) ? (
@@ -381,7 +423,7 @@ export function CommentSheet({
             ) : null}
             {isExpanded && visibleReplies.length > 0 ? (
               <View style={styles.repliesBlock}>
-                {visibleReplies.map((reply) => (
+                {shownReplies.map((reply) => (
                   <CommentRow
                     key={reply.id}
                     dense
@@ -397,12 +439,28 @@ export function CommentSheet({
                       setDraft('');
                     }}
                     onMenu={() => openMenu(reply)}
-                    onLongPress={() => openMenu(reply)}
+                    onLongPress={() => setQuickFor(reply)}
+                    onOpenLikes={() => setLikesOf(reply.id)}
                     onOpenReplies={() => {}}
                   />
                 ))}
+                {remainingReplies > 0 ? (
+                  <Pressable
+                    onPress={() => setReplyLimit((current) => ({ ...current, [item.id]: limit + REPLY_NEXT_BATCH }))}
+                    hitSlop={4}
+                    style={styles.hideReplies}
+                    accessibilityRole="button"
+                    accessibilityLabel={`View ${remainingReplies} more replies`}>
+                    <Text style={[styles.viewReplies, { color: theme.textMuted }]}>
+                      View {remainingReplies} more {remainingReplies === 1 ? 'reply' : 'replies'}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
-                  onPress={() => setExpanded((current) => ({ ...current, [item.id]: false }))}
+                  onPress={() => {
+                    setExpanded((current) => ({ ...current, [item.id]: false }));
+                    setReplyLimit((current) => ({ ...current, [item.id]: REPLY_FIRST_BATCH }));
+                  }}
                   hitSlop={4}
                   style={styles.hideReplies}
                   accessibilityRole="button"
@@ -433,6 +491,66 @@ export function CommentSheet({
     />
   );
 
+  // Dragging the handle down past a short distance, or with a quick flick, closes the sheet.
+  const dismissGesture = Gesture.Pan()
+    .runOnJS(true)
+    .onEnd((event) => {
+      if (event.translationY > 80 || event.velocityY > 800) {
+        if (onClose) onClose();
+      }
+    });
+
+  // The likes of one comment, shown in place of the comment list.
+  const likesComment = likesOf ? commentById(allComments, likesOf) : undefined;
+  const likers = (likesComment?.likedBy ?? []).filter(
+    (username) => !goneAccounts[username] && publicStatuses[username]?.status !== 'suspended'
+  );
+  const likesPanel = (
+    <View style={styles.likesPanel}>
+      <View style={[styles.likesHeader, { borderBottomColor: theme.border }]}>
+        <Pressable
+          onPress={() => setLikesOf(null)}
+          style={styles.iconButton}
+          accessibilityRole="button"
+          accessibilityLabel="Back to comments">
+          <Ionicons name="chevron-back" size={22} color={theme.text} />
+        </Pressable>
+        <Text style={[styles.title, { color: theme.text }]}>
+          {likers.length} {likers.length === 1 ? 'like' : 'likes'}
+        </Text>
+      </View>
+      <FlatList
+        data={likers}
+        keyExtractor={(username) => username}
+        contentContainerStyle={styles.list}
+        ListEmptyComponent={
+          <View style={styles.empty}>
+            <Text style={[styles.emptyBody, { color: theme.textMuted }]}>No likes yet.</Text>
+          </View>
+        }
+        renderItem={({ item: username }) => (
+          <Pressable
+            onPress={() => go(`/profile/${username}`)}
+            style={styles.likerRow}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${username}`}>
+            <EsogramAvatar imageUrl={users[username]?.avatar} username={username} size={36} />
+            <View style={styles.likerBody}>
+              <Text style={[styles.likerName, { color: theme.text }]} numberOfLines={1}>
+                {username}
+              </Text>
+              {users[username]?.displayName ? (
+                <Text style={[styles.sheetSubtitle, { color: theme.textMuted }]} numberOfLines={1}>
+                  {users[username]?.displayName}
+                </Text>
+              ) : null}
+            </View>
+          </Pressable>
+        )}
+      />
+    </View>
+  );
+
   const content = (
     <View
       style={[
@@ -441,12 +559,18 @@ export function CommentSheet({
         {
           backgroundColor: theme.background,
           borderColor: theme.border,
-          paddingBottom: bottomPad + keyboardPad,
+          // Inline: the sheet fills the screen, so its own padding lifts the composer.
+          // Modal: the padding goes on the container instead (see below), because
+          // the capped sheet would otherwise stay on the screen's bottom edge.
+          paddingBottom: bottomPad + (inline ? keyboardPad : 0),
         },
       ]}>
-      <View style={styles.handleWrap}>
-        <View style={[styles.handle, { backgroundColor: theme.border }]} />
-      </View>
+      {/* Drag the handle down to dismiss, as Instagram's sheet does. */}
+      <GestureDetector gesture={dismissGesture}>
+        <View style={styles.handleWrap}>
+          <View style={[styles.handle, { backgroundColor: theme.border }]} />
+        </View>
+      </GestureDetector>
 
       <View style={[styles.header, { borderBottomColor: theme.border }]}>
         <View style={styles.headerLeft}>
@@ -479,7 +603,7 @@ export function CommentSheet({
         ) : null}
       </View>
 
-      {list}
+      {likesOf ? likesPanel : list}
 
       <CommentComposer
         draft={draft}
@@ -542,6 +666,55 @@ export function CommentSheet({
         ) : null}
       </Sheet>
 
+      {/* Long press: quick actions. Reply, pin, report and delete, as the rules allow. */}
+      <Sheet visible={quickFor !== null} onClose={() => setQuickFor(null)} title="Comment actions">
+        {quickFor ? (
+          <>
+            <MenuRow
+              icon="return-down-back-outline"
+              label="Reply"
+              onPress={() => {
+                const target = quickFor;
+                setQuickFor(null);
+                setReplyTo(target);
+                setDraft('');
+              }}
+            />
+            {isPostOwner && !quickFor.parentId ? (
+              <MenuRow
+                icon="pin-outline"
+                label={quickFor.pinned ? 'Unpin comment' : 'Pin to the top'}
+                onPress={() => {
+                  pinComment(quickFor.id);
+                  setQuickFor(null);
+                  show(quickFor.pinned ? 'Comment unpinned' : 'Comment pinned');
+                }}
+              />
+            ) : null}
+            {quickFor.username !== me ? (
+              <MenuRow
+                icon="flag-outline"
+                label="Report"
+                destructive
+                onPress={() => {
+                  const id = quickFor.id;
+                  setQuickFor(null);
+                  go(`/comments/${id}/report`);
+                }}
+              />
+            ) : null}
+            {quickFor.username === me || isPostOwner ? (
+              <MenuRow
+                icon="trash-outline"
+                label="Delete"
+                destructive
+                onPress={() => void askDelete(quickFor)}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </Sheet>
+
       <Notice message={notice} />
       {postAuthor ? (
         <GiftSheet
@@ -577,8 +750,10 @@ export function CommentSheet({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      {/* Gestures inside a Modal need their own root on Android. */}
+      <GestureHandlerRootView style={styles.flex}>
       <KeyboardAvoidingView
-        style={styles.modalRoot}
+        style={[styles.modalRoot, { paddingBottom: keyboardPad }]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}>
         <Pressable
@@ -589,6 +764,7 @@ export function CommentSheet({
         />
         {content}
       </KeyboardAvoidingView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -700,4 +876,9 @@ const styles = StyleSheet.create({
   repliesBlock: { marginLeft: 52, paddingRight: 8, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: '#2A2A2A', paddingLeft: 8 },
   viewReplies: { fontSize: 12, fontWeight: '600' },
   hideReplies: { minHeight: 36, justifyContent: 'center', paddingVertical: 4 },
+  likesPanel: { flex: 1, minHeight: 120 },
+  likesHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 50, paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  likerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10, minHeight: 56 },
+  likerBody: { flex: 1, minWidth: 0 },
+  likerName: { fontSize: 14, fontWeight: '700' },
 });
