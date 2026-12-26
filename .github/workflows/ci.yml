@@ -58,7 +58,7 @@ jobs:
       - name: Test startup and Google sign-in
         run: node --test scripts/startup-google.test.cjs scripts/google-auth-flow.test.cjs scripts/startup-splash.test.cjs scripts/android-home-launch.test.cjs scripts/android-home-background.test.cjs scripts/launch-clean-state.test.mjs
       - name: AI character generation and scheduling tests
-        run: node scripts/ai-characters.test.mjs && node scripts/ai-characters-social.test.mjs && node scripts/ai-character-automation.test.mjs && node scripts/comment-unification.test.mjs && node scripts/profile-post-count.test.mjs
+        run: node scripts/ai-characters.test.mjs && node scripts/ai-characters-social.test.mjs && node scripts/ai-character-automation.test.mjs && node scripts/character-profile-folders.test.mjs && node scripts/comment-unification.test.mjs && node scripts/profile-post-count.test.mjs
       - name: For You ranking tests
         run: node --test scripts/ranking-algorithm.test.mjs scripts/ranking-cold-start.test.mjs scripts/ranking-foryou.test.mjs scripts/ranking-privacy.test.mjs scripts/ranking-surfaces.test.mjs
       - name: Android push and notification routing
