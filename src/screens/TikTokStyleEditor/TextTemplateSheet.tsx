@@ -3,9 +3,10 @@ import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
-import type { TextOverlay } from '@/src/types/create';
+import type { TextAnimation, TextOverlay } from '@/src/types/create';
 import { textOverlayStyle } from './overlays';
 import {
+  TEXT_ANIMATIONS,
   TEXT_TEMPLATES,
   TEXT_TEMPLATE_CATEGORIES,
   textTemplatePatchMatches,
@@ -18,14 +19,18 @@ import {
  * Dark bottom sheet for choosing a built-in text look. Every tile previews the
  * real renderer style, and tapping a tile updates the text on the canvas.
  */
-export function TextTemplateSheet({ item, onSelect, onClose }: {
+type TemplateTab = TextTemplateCategory | 'Animate';
+const TEMPLATE_TABS: TemplateTab[] = [...TEXT_TEMPLATE_CATEGORIES, 'Animate'];
+
+export function TextTemplateSheet({ item, onSelect, onAnimationChange, onClose }: {
   item: TextOverlay;
   onSelect: (template: TextTemplate) => void;
+  onAnimationChange?: (animation: TextAnimation) => void;
   onClose: () => void;
 }) {
   const { height: screenHeight, width: screenWidth } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
-  const [category, setCategory] = useState<TextTemplateCategory>('All');
+  const [category, setCategory] = useState<TemplateTab>('All');
   const templates = useMemo(
     () => (category === 'All' ? TEXT_TEMPLATES : TEXT_TEMPLATES.filter((template) => template.category === category)),
     [category],
@@ -43,7 +48,7 @@ export function TextTemplateSheet({ item, onSelect, onClose }: {
           </Pressable>
           <View style={styles.heading}>
             <Text accessibilityRole="header" style={styles.title}>Text templates</Text>
-            <Text style={styles.subtitle}>Tap a style to update your text</Text>
+            <Text style={styles.subtitle}>{category === 'Animate' ? 'Choose how your text moves' : 'Tap a style to update your text'}</Text>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Done choosing text template" onPress={onClose} style={styles.doneButton}>
             <Text style={styles.doneText}>Done</Text>
@@ -51,41 +56,70 @@ export function TextTemplateSheet({ item, onSelect, onClose }: {
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
-          {TEXT_TEMPLATE_CATEGORIES.map((name) => {
+          {TEMPLATE_TABS.map((name) => {
             const active = category === name;
             return (
-              <Pressable key={name} accessibilityRole="tab" accessibilityLabel={`${name} text templates`}
+              <Pressable key={name} accessibilityRole="tab" accessibilityLabel={name === 'Animate' ? 'Animate text' : `${name} text templates`}
                 accessibilityState={{ selected: active }} onPress={() => setCategory(name)}
                 style={[styles.tab, active && styles.tabActive]}>
-                <Text style={[styles.tabText, active && styles.tabTextActive]}>{name}</Text>
+                <Text style={[styles.tabText, active && styles.tabTextActive]}>{name === 'Animate' ? 'Animate' : name}</Text>
               </Pressable>
             );
           })}
         </ScrollView>
 
-        <ScrollView contentContainerStyle={styles.grid} showsVerticalScrollIndicator={false}>
-          {templates.map((template) => {
-            const selected = selectedId === template.id;
-            return (
-              <Pressable key={template.id} accessibilityRole="button" accessibilityLabel={`${template.name} text template`}
-                accessibilityState={{ selected }} onPress={() => onSelect(template)}
-                style={[styles.card, { width: cardWidth }]}>
-                <View style={[styles.preview, selected && styles.previewSelected]}>
-                  <Text numberOfLines={1} adjustsFontSizeToFit
-                    style={[textOverlayStyle(textTemplatePreviewItem(template), 480), styles.previewText]}>
-                    {template.sample}
-                  </Text>
-                  {selected ? (
-                    <View style={styles.checkBadge}>
-                      <Ionicons name="checkmark" size={13} color="#111111" />
-                    </View>
-                  ) : null}
-                </View>
-                <Text numberOfLines={1} style={[styles.cardLabel, selected && styles.cardLabelSelected]}>{template.name}</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+        {category === 'Animate' ? (
+          <ScrollView contentContainerStyle={styles.grid} showsVerticalScrollIndicator={false}>
+            {TEXT_ANIMATIONS.map((animation) => {
+              const selected = (item.animation ?? 'None') === animation.id;
+              return (
+                <Pressable key={animation.id} accessibilityRole="button" accessibilityLabel={`${animation.label} text animation`}
+                  accessibilityState={{ selected }} onPress={() => onAnimationChange?.(animation.id)}
+                  style={[styles.card, { width: cardWidth }]}>
+                  <View style={[styles.preview, selected && styles.previewSelected]}>
+                    <Text numberOfLines={1} adjustsFontSizeToFit
+                      style={[textOverlayStyle({ ...item, text: animation.sample, animation: animation.id, scale: 1 }, 480), styles.previewText,
+                        animation.id === 'Fade' && styles.animateFade, animation.id === 'Bounce' && styles.animateBounce,
+                        animation.id === 'Glow' && styles.animateGlow, animation.id === 'Typewriter' && styles.animateType]}>
+                      {animation.sample}
+                    </Text>
+                    {selected ? (
+                      <View style={styles.checkBadge}>
+                        <Ionicons name="checkmark" size={13} color="#111111" />
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text numberOfLines={1} style={[styles.cardLabel, selected && styles.cardLabelSelected]}>{animation.label}</Text>
+                </Pressable>
+              );
+            })}
+            <Text style={styles.animateHint}>The motion plays on your text and in the saved video. Your font, colour and background stay the same.</Text>
+          </ScrollView>
+        ) : (
+          <ScrollView contentContainerStyle={styles.grid} showsVerticalScrollIndicator={false}>
+            {templates.map((template) => {
+              const selected = selectedId === template.id;
+              return (
+                <Pressable key={template.id} accessibilityRole="button" accessibilityLabel={`${template.name} text template`}
+                  accessibilityState={{ selected }} onPress={() => onSelect(template)}
+                  style={[styles.card, { width: cardWidth }]}>
+                  <View style={[styles.preview, selected && styles.previewSelected]}>
+                    <Text numberOfLines={1} adjustsFontSizeToFit
+                      style={[textOverlayStyle(textTemplatePreviewItem(template), 480), styles.previewText]}>
+                      {template.sample}
+                    </Text>
+                    {selected ? (
+                      <View style={styles.checkBadge}>
+                        <Ionicons name="checkmark" size={13} color="#111111" />
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text numberOfLines={1} style={[styles.cardLabel, selected && styles.cardLabelSelected]}>{template.name}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
       </View>
     </View>
   );
@@ -136,4 +170,9 @@ const styles = StyleSheet.create({
   },
   cardLabel: { color: 'rgba(255,255,255,0.66)', fontSize: 12, fontWeight: '600', textAlign: 'center' },
   cardLabelSelected: { color: '#FFFFFF', fontWeight: '800' },
+  animateFade: { opacity: 0.55 },
+  animateBounce: { transform: [{ translateY: -5 }] },
+  animateGlow: { textShadowColor: '#25F4EE', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 12 },
+  animateType: { letterSpacing: 2 },
+  animateHint: { width: '100%', color: 'rgba(255,255,255,0.56)', fontSize: 12, lineHeight: 17, textAlign: 'center', paddingHorizontal: 12, paddingTop: 4 },
 });

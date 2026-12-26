@@ -1,4 +1,4 @@
-import type { TextOverlay } from '@/src/types/create';
+import type { TextAnimation, TextOverlay } from '@/src/types/create';
 
 export type TextTemplateCategory = 'All' | 'Bold' | 'Elegant' | 'Playful' | 'Glow';
 
@@ -15,6 +15,15 @@ export type TextTemplate = {
 };
 
 export const TEXT_TEMPLATE_CATEGORIES: TextTemplateCategory[] = ['All', 'Bold', 'Elegant', 'Playful', 'Glow'];
+
+/** Text motion choices that keep the current font, colour and background. */
+export const TEXT_ANIMATIONS: { id: TextAnimation; label: string; sample: string }[] = [
+  { id: 'None', label: 'None', sample: 'Aa' },
+  { id: 'Fade', label: 'Fade', sample: 'Aa' },
+  { id: 'Bounce', label: 'Bounce', sample: 'Aa' },
+  { id: 'Glow', label: 'Glow', sample: 'Aa' },
+  { id: 'Typewriter', label: 'Typewriter', sample: 'A|' },
+];
 
 /**
  * Built-in text looks. Each one uses only fonts, colours, backgrounds and

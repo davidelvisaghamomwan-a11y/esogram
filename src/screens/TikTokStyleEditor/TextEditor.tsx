@@ -737,7 +737,8 @@ export function TextEditor({
         <TextToSpeechSheet text={item.text} onClose={closeSpeech} />
       ) : null}
       {templatesOpen ? (
-        <TextTemplateSheet item={item} onSelect={handleTemplateSelect} onClose={closeTemplates} />
+        <TextTemplateSheet item={item} onSelect={handleTemplateSelect}
+          onAnimationChange={(animation) => onUpdate({ animation })} onClose={closeTemplates} />
       ) : null}
     </View>
   );
