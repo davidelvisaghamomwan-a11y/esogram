@@ -44,6 +44,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MediaGalleryPicker from '../components/MediaGalleryPicker';
 import type { RootStackScreenProps } from '../navigation/types';
 import { clearCreateAudioPreset, getCreateAudioPreset, type CreateAudioPreset } from '../navigation/createFlow';
+import { go } from '@/utils/navigation';
 import { SAFE_ZONE, colors, radius, TOUCH } from '../theme';
 import { FILTER_PRESETS, filterLook } from '../data/editorPresets';
 import { lookFilterStyle } from '../utils/filters';
@@ -804,6 +805,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         onClose={() => setPickerOpen(false)}
         onCamera={() => setPickerOpen(false)}
         onPick={applyPickedAssets}
+        onOpenDrafts={() => go('/create/drafts')}
         validate={validatePick}
       />
     );

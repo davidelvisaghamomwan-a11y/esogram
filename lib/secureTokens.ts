@@ -91,7 +91,7 @@ export async function deleteAuthSessionToken(): Promise<void> {
   if (await available()) await SecureStore.deleteItemAsync('authSession').catch(() => {});
 }
 
-/** Log out and delete-account both wipe every secret this app keeps. */
+/** Clear active session secrets; the optional biometric credential is managed separately. */
 export async function clearSecureTokens(): Promise<void> {
   await Promise.all([
     deleteSecureToken('twoFactorSecret'),

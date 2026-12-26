@@ -9,6 +9,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { signOut } from '@/lib/api';
 import { clearSecureTokens } from '@/lib/secureTokens';
+import { clearBiometricLoginAfterAccountRemoval } from '@/lib/biometricLogin';
 import { SESSION_STORAGE_KEY } from '@/lib/session';
 import type { DeletedInfo } from '@/data/mockDeleted';
 import { useAccountStore } from '@/store/accountStore';
@@ -24,8 +25,9 @@ export async function endDeletedAccountSession(info: DeletedInfo): Promise<void>
     await accounts.logout().catch(() => {});
   }
   await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
-  await clearSecureTokens().catch(() => {});
   await signOut().catch(() => {});
+  await clearSecureTokens().catch(() => {});
+  await clearBiometricLoginAfterAccountRemoval().catch(() => {});
 }
 
 /**

@@ -29,7 +29,7 @@ function apiFixture() {
   const api = load('lib/api.ts', {
     '@/lib/profileGrid': {}, './feed': {}, '@/store/staffStore': {}, './abortable': load('lib/abortable.ts', {}),
     'firebase/auth': { GoogleAuthProvider, async signInWithCredential(_auth, credential) { state.credentialCalls++; assert.equal(credential.idToken, 'native-token'); return { user }; } },
-    './firebase': { auth }, './googlePopup': { openGooglePopup: popup },
+    './firebase': { auth, authPersistenceReady: Promise.resolve(), prepareAuthForSignIn: async () => {} }, './googlePopup': { openGooglePopup: popup },
     './session': { loadSession: async () => 'synthetic-token' },
     './secureTokens': { getAuthSessionToken: async () => 'synthetic-user:session', getSecureToken: async () => null, setSecureToken: async () => true, deleteSecureToken: async () => {} },
     'expo-device': {}, 'react-native': { Platform: { OS: 'web' } },

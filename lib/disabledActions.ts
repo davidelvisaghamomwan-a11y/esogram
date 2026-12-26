@@ -10,6 +10,7 @@ import { signOut } from '@/lib/api';
 import { logoutRemote, reactivateAccountRemote } from '@/lib/disabledApi';
 import { SESSION_STORAGE_KEY } from '@/lib/session';
 import { clearSecureTokens } from '@/lib/secureTokens';
+import { clearBiometricLoginAfterAccountRemoval } from '@/lib/biometricLogin';
 import { clearAppealAttachments } from '@/lib/disabledVault';
 import { useAccountStore } from '@/store/accountStore';
 import { useDisabledStore } from '@/store/disabledStore';
@@ -47,6 +48,7 @@ export async function deleteDisabledAccountCompletely(): Promise<boolean> {
   await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
   await useAccountStore.getState().clearAll().catch(() => {});
   await clearSecureTokens();
+  await clearBiometricLoginAfterAccountRemoval().catch(() => {});
   await clearAppealAttachments();
   return true;
 }

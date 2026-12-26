@@ -24,7 +24,7 @@ import {
   type DownloadQuality,
   type TrustedDevice,
 } from '@/lib/mockAccount';
-import { loadRemoteSettings, saveAccountField, saveSetting } from '@/lib/settingsApi';
+import { loadRemoteSettings, saveAccountField, saveSetting, type RemoteResult } from '@/lib/settingsApi';
 import { isApiConfigured } from '@/lib/config';
 import { isStoryPrivacyEnforced, updateStoryAudienceMember } from '@/lib/storyApi';
 import {
@@ -118,7 +118,7 @@ type SettingsState = SettingsData & {
   addKeyword: (word: string) => void;
   removeKeyword: (word: string) => void;
   removeDevice: (id: string) => void;
-  logoutOtherDevices: () => void;
+  logoutOtherDevices: () => Promise<RemoteResult>;
   setBackupCodes: (codes: string[]) => void;
   removeTrustedDevice: (id: string) => void;
   restoreDeleted: (id: string) => void;
@@ -357,10 +357,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     void logOutDeviceRemote(id).catch(() => {});
   },
 
-  logoutOtherDevices: () => {
+  logoutOtherDevices: async () => {
+    const uid = auth?.currentUser?.uid;
+    const result = await logOutOtherDevicesRemote();
+    if (!result.ok) return result;
+    if (!uid || auth?.currentUser?.uid !== uid) {
+      return { ok: false, offline: false, message: 'Account changed. Check login activity for the previous account.' };
+    }
     set({ devices: get().devices.filter((item) => item.current) });
     AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
-    void logOutOtherDevicesRemote().catch(() => {});
+    return result;
   },
 
   setBackupCodes: (codes) => {

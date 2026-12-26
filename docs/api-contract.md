@@ -560,10 +560,14 @@ the Worker, and the `sessions` table is no longer used.
 | POST | `/api/auth/register` | `Authorization: Bearer <idToken>`, body `{ username, display_name? }` → `{ user }`; writes `users.id = users.firebase_uid = token.sub`, `email = token.email`, `password_hash = ''`; username `[a-z0-9._]{3,30}` unique, email unique; 409 `username_taken` or `email_taken`; idempotent, so a repeat call for the same uid returns 200 with the row it already made |
 | POST | `/api/auth/link` | attaches an old D1 row to the caller's Firebase account by matching its email; see "Old accounts" below |
 
-- Client: `lib/firebase.ts` starts the SDK (`firebase/app` + `firebase/auth`, AsyncStorage
-  persistence); `lib/session.ts` gives `lib/api.ts` the current ID token; `lib/api.ts` holds
-  `signIn`, `signUp`, `sendPasswordReset` and `signOut`. The token is sent on every request,
-  so `lib/feed.ts` and `lib/uploads.ts` add nothing themselves.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:2a72696efe2dcf3267a41c1c98f08d3918261d14de832b1fbc0e720a7d5b5a08 -->
+
+- Client: `lib/firebase.ts` starts Firebase Auth. Native saved sessions use Keychain/Keystore and migrate existing AsyncStorage sessions; disabling saved login uses an in-memory native session or a browser session on web. `lib/session.ts` supplies the current ID token to `lib/api.ts`.
+- Biometric login is opt-in on supported native devices. It retains a separate OS-protected Firebase credential after logout; unlocking it still requires the Worker session and any two-factor challenge. Turning biometric login off removes that credential.
+
+<!-- /coderabbit-ai-generated:v1 -->
 - Server: `verifyIdToken` in `worker/src/index.js` downloads Google's RS256 keys
   (`https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`,
   cached one hour), checks the signature, `iss = https://securetoken.google.com/<project>`,
@@ -1120,8 +1124,22 @@ read-only for a gone account.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/account/deactivate` | body `{ username, reason, otherReason?, email }`; returns `{ status: "deactivated", info }` |
-| POST | `/account/delete` | body `{ username, reason, otherReason?, email, confirmation: "DELETE" }`; returns `{ status: "pending_deletion", info }` |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5030f9cd90374ef2f4b4f7f7b2a73dcb0b1a8488fd641b45a531a67321413978 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:98f8064b9a9609287d46c011a1d40377aea6dca626c1033df19323c9c82101b0 -->
+
+| POST | `/account/deactivate` | Body `{ username, reason, otherReason?, email }`; returns account info with status `deactivated`. A supplied username must match the signed-in account (409 `account_mismatch` otherwise). |
+| POST | `/account/delete` | Body `{ username, reason, otherReason?, email, confirmation: "DELETE" }`; returns account info with status `pending_deletion`. A supplied username must match the signed-in account (409 `account_mismatch` otherwise). |
+
+Both actions require a verified Firebase ID token with an `auth_time` within the last five minutes (403 `recent_login_required` otherwise). The client reauthenticates through Firebase before sending either request and waits for server confirmation. Passwords are sent only to Firebase. Older clients must reauthenticate to use these endpoints.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 | POST | `/account/reactivate` | body `{ username, password, mode: "deactivated" \| "pending_deletion", cancelDeletion }`; restores the account and cancels a pending deletion |
 | GET | `/account/status?username=` | returns `{ status, info? }`; `active` clears the local page, a gone status opens its page |
 | POST | `/data/download` | body `{ username, email, source: "deleted_account_page" }`; returns `{ email, url, requestedAt, expiresAt }` |
