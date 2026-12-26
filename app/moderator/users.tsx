@@ -1,12 +1,15 @@
-import {useState} from 'react';
+import {useCallback,useState} from 'react';
 import {ActivityIndicator,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
+import {useFocusEffect} from 'expo-router';
 import {apiRequest} from '@/lib/api';
 import {useTheme} from '@/lib/theme';
 type UserRow={id:string;username:string;email?:string|null;display_name?:string|null;location?:string|null;created_at:string;report_count:number;latest_enforcement?:string|null;enforcement_reason?:string|null;enforcement_expires_at?:string|null};
 export default function Users(){
  const t=useTheme();const [q,setQ]=useState(''),[rows,setRows]=useState<UserRow[]>([]),[loading,setLoading]=useState(false),[reason,setReason]=useState<Record<string,string>>({}),[busy,setBusy]=useState(''),[error,setError]=useState('');
- const search=async()=>{setLoading(true);setError('');try{const r=await apiRequest<{users:UserRow[]}>('/api/moderation/users?q='+encodeURIComponent(q));setRows(r.users||[])}catch(e:any){setRows([]);setError(e?.message||'Search failed')}finally{setLoading(false)}};
+ const load=useCallback(async(query:string)=>{setLoading(true);setError('');try{const r=await apiRequest<{users:UserRow[]}>('/api/moderation/users?q='+encodeURIComponent(query));setRows(r.users||[])}catch(e:any){setRows([]);setError(e?.message||'Search failed')}finally{setLoading(false)}},[]);
+ useFocusEffect(useCallback(()=>{void load('');},[load]));
+ const search=()=>void load(q);
  const enforce=async(user:UserRow,action:'warning'|'restrict'|'suspend'|'ban'|'restore')=>{
   const note=(reason[user.id]||'').trim();if(note.length<5){setError('Enter a reason of at least five characters before applying an action.');return;}
   setBusy(user.id);setError('');

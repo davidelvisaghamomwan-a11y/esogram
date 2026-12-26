@@ -7785,12 +7785,59 @@ async function moderationReportDetail(request, env, params) {
   return json({ report: { ...report, source, content_preview: preview } });
 }
 async function createPlatformReport(request, env) {
-  const user=await requireUser(request,env),b=await request.json().catch(()=>({}));
-  if(!['user','post','reel','comment','message','live'].includes(b.content_type)||!['spam','harassment','hate','nudity','violence','scam','impersonation','self_harm','other'].includes(b.reason)) throw new HttpError(400,'invalid_report','Invalid report type or reason');
-  const id=crypto.randomUUID(),ts=now(),target=b.target_user_id?String(b.target_user_id):null;
-  if(target&&!(await one(env,'SELECT id FROM users WHERE id=?',target))) throw new HttpError(404,'target_not_found','Reported user not found');
-  await run(env,`INSERT INTO platform_reports (id,reporter_id,target_user_id,content_type,content_id,reason,details,status,priority,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'open',?,?,?)`,id,user.id,target,b.content_type,b.content_id??null,b.reason,String(b.details??'').slice(0,3000),b.priority==='high'?'high':'normal',ts,ts);
-  return json({report:{id,status:'open',created_at:ts}},201);
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const contentTypes = ['user', 'post', 'reel', 'comment', 'message', 'live', 'story', 'hashtag'];
+  const reasons = ['spam', 'harassment', 'hate', 'nudity', 'violence', 'scam', 'impersonation', 'self_harm', 'false_info', 'intellectual_property', 'other'];
+  if (!contentTypes.includes(body.content_type) || !reasons.includes(body.reason)) {
+    throw new HttpError(400, 'invalid_report', 'Invalid report type or reason');
+  }
+  const contentType = String(body.content_type);
+  let contentId = body.content_id !== undefined && body.content_id !== null ? String(body.content_id) : null;
+  let target = body.target_user_id ? String(body.target_user_id) : null;
+  // Fill in the reported account from the content itself so every report is
+  // useful in User investigations, even when the client only knows a username
+  // or a post, comment, story, message or live ID.
+  if (!target && contentId) {
+    if (contentType === 'user') {
+      const account = await one(env, 'SELECT id FROM users WHERE id = ? OR lower(username) = lower(?) LIMIT 1', contentId, contentId);
+      if (account) {
+        target = account.id;
+        contentId = account.id;
+      }
+    } else if (contentType === 'post' || contentType === 'reel') {
+      const post = await one(env, 'SELECT user_id FROM posts WHERE id = ?', contentId);
+      if (post?.user_id) target = post.user_id;
+    } else if (contentType === 'comment') {
+      const comment = await one(env, 'SELECT user_id FROM comments WHERE id = ?', contentId);
+      if (comment?.user_id) target = comment.user_id;
+    } else if (contentType === 'story') {
+      const story = await one(env, `SELECT s.id, s.user_id FROM stories s JOIN users u ON u.id = s.user_id
+        WHERE s.id = ? OR lower(u.username) = lower(?) ORDER BY s.created_at DESC LIMIT 1`, contentId, contentId);
+      if (story) {
+        target = story.user_id;
+        contentId = story.id;
+      }
+    } else if (contentType === 'message') {
+      const message = await one(env, 'SELECT sender_id FROM messages WHERE id = ?', contentId)
+        || await one(env, 'SELECT sender_id FROM voice_messages WHERE id = ?', contentId);
+      if (message?.sender_id) target = message.sender_id;
+    } else if (contentType === 'live') {
+      const live = await one(env, 'SELECT owner_id FROM live_sessions WHERE id = ?', contentId);
+      if (live?.owner_id) target = live.owner_id;
+    }
+  }
+  if (target && !(await one(env, 'SELECT id FROM users WHERE id = ?', target))) {
+    throw new HttpError(404, 'target_not_found', 'Reported user not found');
+  }
+  const id = crypto.randomUUID(), timestamp = now();
+  const priority = body.priority === 'high' || ['violence', 'self_harm'].includes(body.reason) ? 'high' : 'normal';
+  await run(env,
+    `INSERT INTO platform_reports (id,reporter_id,target_user_id,content_type,content_id,reason,details,status,priority,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,'open',?,?,?)`,
+    id, user.id, target, contentType, contentId, body.reason,
+    String(body.details ?? '').slice(0, 3000), priority, timestamp, timestamp);
+  return json({ report: { id, status: 'open', created_at: timestamp } }, 201);
 }
 async function updatePlatformReport(request,env,params){
   const mod=await requireModerator(request,env),b=await request.json().catch(()=>({})),r=await one(env,'SELECT * FROM platform_reports WHERE id=?',params.id);
