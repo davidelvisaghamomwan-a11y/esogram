@@ -41,7 +41,7 @@ assert.deepEqual(photoMusicWindowMs(60, 12.5), { startMs: 12500, durationMs: 150
 const editor = fs.readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
 assert.ok(editor.includes('const PHOTO_MUSIC_EXPORT_MS = 15000;'), 'editor photo music export is 15s, not 5s');
 assert.ok(editor.includes('photoMusicSelection(music.trackDuration, music.startTime)'), 'editor saves the selected photo clip');
-assert.ok(editor.includes('music.loopToFit ? PHOTO_MUSIC_MAX_SECONDS : photoMusicStorySeconds'), 'new photo stories fill their display time and old trims keep their lengths');
+assert.ok(editor.includes('duration: music.loopToFit ? storyDuration : photoMusic'), 'new photo stories fill their display time and old trims keep their lengths');
 
 const picker = fs.readFileSync('app/create/add-music.tsx', 'utf8');
 assert.ok(picker.includes('photoMusicSelection(row.duration, Number(startTime) || 0)'), 'photo post music picker uses the 15s window');
@@ -55,8 +55,8 @@ assert.ok(player.includes('audio.duration'), 'photo post player uses the saved c
 assert.ok(player.includes('progressTrack'), 'photo post player shows a progress bar for the clip');
 
 const storyViewer = fs.readFileSync('app/story/[username].tsx', 'utf8');
-assert.ok(storyViewer.includes('photoMusicMs'), 'story progress bar matches the photo music clip');
-assert.ok(storyViewer.includes('story.music.duration'), 'story viewer reads the saved music clip length');
+assert.ok(storyViewer.includes('storyPlaybackDuration(story)'), 'story progress bar matches the saved story duration');
+assert.ok(storyViewer.includes('barMs / 1000'), 'story viewer passes the saved photo clip length to the soundtrack');
 
 const worker = fs.readFileSync('worker/src/index.js', 'utf8');
 assert.ok(worker.includes('ALTER TABLE posts ADD COLUMN audio_start_at REAL NOT NULL DEFAULT 0'));

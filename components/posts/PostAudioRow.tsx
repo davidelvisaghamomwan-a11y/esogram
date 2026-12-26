@@ -166,10 +166,10 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
 
   useEffect(() => {
     if (active && playable && !loopToFit && !failed && status === 'readyToPlay' &&
-        !effectiveMuted && time >= startTime && time < clipEnd) {
+        time >= startTime && time < clipEnd) {
       onClipPosition?.((time - startTime) * 1000);
     }
-  }, [active, clipEnd, effectiveMuted, failed, loopToFit, onClipPosition, playable, startTime, status, time]);
+  }, [active, clipEnd, failed, loopToFit, onClipPosition, playable, startTime, status, time]);
 
   // A video post: just the track name under the card. No "Use audio" button.
   if (!playable && !overlay) {
