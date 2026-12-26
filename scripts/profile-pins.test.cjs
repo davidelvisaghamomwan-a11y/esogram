@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { Buffer } = require('node:buffer');
 const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -124,6 +125,19 @@ function request(who, path, method = 'GET', body) {
   let reels = await grid('owner', 'reels');
   assert.deepEqual(reels.items.map((item) => item.id), ['r1', 'r2']);
   assert.equal(reels.items[0].pinned, true);
+
+  // Two devices may request the last slot at the same time.
+  const concurrent = await Promise.allSettled([pin('owner', 'p3', true), pin('owner', 'p4', true)]);
+  assert.equal(concurrent.filter((result) => result.status === 'fulfilled').length, 1, 'only one request may take the final pin slot');
+  const rejected = concurrent.find((result) => result.status === 'rejected');
+  assert.equal(rejected.reason.code, 'pin_limit');
+  assert.equal(Number(db.prepare("SELECT COUNT(*) AS total FROM posts WHERE user_id='owner' AND pinned_at IS NOT NULL").get().total), 3);
+  const winner = concurrent[0].status === 'fulfilled' ? 'p3' : 'p4';
+  await pin('owner', winner, false);
+  const samePost = await Promise.all([pin('owner', 'p3', true), pin('owner', 'p3', true)]);
+  const sameResults = await Promise.all(samePost.map((response) => response.json()));
+  assert.equal(sameResults[0].pinned_at, sameResults[1].pinned_at, 'concurrent retries on one post are idempotent');
+  await pin('owner', 'p3', false);
 
   // Pin order: the most recently pinned post comes first.
   await pin('owner', 'p3', true);

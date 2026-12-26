@@ -4744,26 +4744,33 @@ async function setPostPinned(request, env, params) {
   if (Number(owner?.is_private ?? 0) === 1) {
     throw new HttpError(400, 'private_account', 'Make your account public before pinning posts.');
   }
-  if (post.pinned_at) return json({ pinned: true, pinned_at: post.pinned_at });
-  const count = await one(
-    env,
+  // Count and write in one SQL statement so concurrent requests cannot both
+  // take the last slot. The timestamp is also allocated inside that write.
+  const stamp = new Date().toISOString();
+  await run(env, `UPDATE posts SET pinned_at = CASE
+      WHEN COALESCE((SELECT MAX(pinned_at) FROM posts WHERE user_id = ?), '') >= ?
+      THEN strftime('%Y-%m-%dT%H:%M:%fZ', (SELECT MAX(pinned_at) FROM posts WHERE user_id = ?), '+0.001 seconds')
+      ELSE ? END
+    WHERE id = ? AND user_id = ? AND pinned_at IS NULL AND deleted_at IS NULL
+      AND COALESCE(audience, 'EVERYONE') = 'EVERYONE'
+      AND EXISTS (SELECT 1 FROM users WHERE id = ? AND COALESCE(is_private, 0) = 0)
+      AND (SELECT COUNT(*) FROM posts WHERE user_id = ? AND pinned_at IS NOT NULL
+        AND deleted_at IS NULL AND COALESCE(audience, 'EVERYONE') = 'EVERYONE') < 3`,
+    user.id, stamp, user.id, stamp, post.id, user.id, user.id, user.id);
+  // Another request may have pinned this same post; report the current state.
+  const current = await one(env,
+    "SELECT COALESCE(audience, 'EVERYONE') AS audience, pinned_at FROM posts WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+    post.id, user.id);
+  if (!current) throw new HttpError(404, 'not_found', 'No such post');
+  if (current.audience !== 'EVERYONE') throw new HttpError(400, 'private_post', 'Only public posts can be pinned to your profile.');
+  const currentOwner = await one(env, 'SELECT is_private FROM users WHERE id = ?', user.id);
+  if (Number(currentOwner?.is_private ?? 0) === 1) throw new HttpError(400, 'private_account', 'Make your account public before pinning posts.');
+  if (current.pinned_at) return json({ pinned: true, pinned_at: current.pinned_at });
+  const count = await one(env,
     "SELECT COUNT(*) AS total FROM posts WHERE user_id = ? AND pinned_at IS NOT NULL AND deleted_at IS NULL AND COALESCE(audience, 'EVERYONE') = 'EVERYONE'",
-    user.id
-  );
-  if (Number(count?.total ?? 0) >= 3) {
-    throw new HttpError(409, 'pin_limit', 'You can pin up to 3 posts. Unpin one first.');
-  }
-  // Keep new pins strictly newer than every existing pin so two pins made in
-  // the same millisecond still keep the newest-first order.
-  const latest = await one(
-    env,
-    'SELECT MAX(pinned_at) AS latest FROM posts WHERE user_id = ? AND pinned_at IS NOT NULL',
-    user.id
-  );
-  const latestMs = latest?.latest ? Date.parse(latest.latest) : 0;
-  const stamp = new Date(Math.max(Date.now(), Number.isFinite(latestMs) ? latestMs + 1 : 0)).toISOString();
-  await run(env, 'UPDATE posts SET pinned_at = ? WHERE id = ? AND user_id = ?', stamp, post.id, user.id);
-  return json({ pinned: true, pinned_at: stamp });
+    user.id);
+  if (Number(count?.total ?? 0) >= 3) throw new HttpError(409, 'pin_limit', 'You can pin up to 3 posts. Unpin one first.');
+  throw new HttpError(409, 'pin_state_changed', 'The post changed. Please try again.');
 }
 
 /** PATCH /api/posts/:id/privacy — save privacy choices on your own post at once. */
