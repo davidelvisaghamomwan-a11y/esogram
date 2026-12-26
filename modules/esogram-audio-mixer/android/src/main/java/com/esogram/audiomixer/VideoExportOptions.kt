@@ -17,6 +17,7 @@ class VideoSegmentOption : Record {
   @Field var playbackSpeed: Double? = null
   @Field var speedCurve: List<VideoSpeedChangeOption>? = null
   @Field var voicePitch: Double? = null
+  @Field var voiceFilter: String? = null
   @Field var backgroundImageUri: String? = null
   @Field var colorMatrix: List<Double>? = null
   @Field var detail: VideoDetailOptions? = null

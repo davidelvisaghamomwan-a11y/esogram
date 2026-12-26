@@ -61,6 +61,7 @@ object VideoExporter {
         it.endMs - it.startMs <= 10.0 || (it.sourceUri ?: videoUri).isNullOrBlank() ||
         (it.playbackSpeed ?: speed) !in 0.25..4.0 ||
         (it.voicePitch != null && (it.still || !it.voicePitch!!.isFinite() || it.voicePitch!! !in 0.5..2.0)) ||
+        (it.voiceFilter != null && (it.still || it.voicePitch != null || it.voiceFilter !in listOf("robot", "megaphone", "echo"))) ||
         (it.backgroundImageUri != null && (it.still ||
           Uri.parse(it.backgroundImageUri).scheme !in listOf("file", "content"))) }
     ) {
@@ -193,8 +194,9 @@ object VideoExporter {
         }
         val audio = mutableListOf<AudioProcessor>()
         val applyGain = !(options.cameraVolume >= 1.0)
-        if (segment.voicePitch != null || applyGain) audio.add(ToInt16PcmAudioProcessor())
+        if (segment.voicePitch != null || segment.voiceFilter != null || applyGain) audio.add(ToInt16PcmAudioProcessor())
         segment.voicePitch?.let { pitch -> audio.add(voicePitchProcessor(pitch)) }
+        segment.voiceFilter?.let { effect -> audio.add(VoiceFilterProcessor(effect)) }
         if (applyGain) {
           audio.add(GainProcessor(DefaultGainProvider.Builder(options.cameraVolume.coerceIn(0.0, 1.0).toFloat()).build()))
         }

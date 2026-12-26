@@ -32,6 +32,8 @@ export type VideoDetailOptions = {
   grain?: number;
 };
 
+export type VideoVoiceFilter = 'robot' | 'megaphone' | 'echo';
+
 export type VideoExportSegment = {
   startMs: number;
   endMs: number;
@@ -41,6 +43,8 @@ export type VideoExportSegment = {
   speedCurve?: { offsetMs: number; speed: number }[];
   /** Pitch multiplier for this video's original audio; native capability gated. */
   voicePitch?: number;
+  /** Original-audio filter; native capability gated. */
+  voiceFilter?: VideoVoiceFilter;
   /** Local photo used behind the person; supported only by updated Android builds. */
   backgroundImageUri?: string;
   /** Column-major RGBA matrix for this segment. */
@@ -113,6 +117,7 @@ type NativeAudioMixer = {
   supportsSegmentPlaybackSpeed?(): boolean;
   supportsSpeedCurve?(): boolean;
   supportsVoicePitch?(): boolean;
+  supportsVoiceFilter?(): boolean;
   supportsFourEffect?(): boolean;
   setFourEffectPreview?(player: VideoPlayer, strength: number): Promise<void>;
   supportsVideoBackground?(): boolean;
@@ -294,6 +299,16 @@ function validateVoicePitch(segments: VideoExportSegment[]): void {
   }
 }
 
+function validateVoiceFilter(segments: VideoExportSegment[]): void {
+  const altered = segments.filter((segment) => segment.voiceFilter !== undefined);
+  if (!altered.length) return;
+  if (!NativeMixer?.supportsVoiceFilter?.()) throw new Error('Voice effect export is not available in this app build.');
+  if (altered.some((segment) => segment.still || segment.voicePitch !== undefined ||
+      !['robot', 'megaphone', 'echo'].includes(segment.voiceFilter as string))) {
+    throw new Error('Invalid voice effect filter.');
+  }
+}
+
 export default {
   async mix(
     videoUri: string,
@@ -319,6 +334,7 @@ export default {
     }
     validateSpeedCurves(options.segments);
     validateVoicePitch(options.segments);
+    validateVoiceFilter(options.segments);
     validateVideoBackground(options.segments);
     if (options.fourEffectWindows?.length && !NativeMixer.supportsFourEffect?.()) {
       throw new Error('Update Esogram to export the Four effect.');
@@ -351,6 +367,7 @@ export default {
     }
     validateSpeedCurves(options.segments);
     validateVoicePitch(options.segments);
+    validateVoiceFilter(options.segments);
     validateVideoBackground(options.segments);
     return NativeMixer.exportVideo(videoUri, options);
   },

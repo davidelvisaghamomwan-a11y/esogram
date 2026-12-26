@@ -1,4 +1,4 @@
-import AudioMixer, { isTimelineExportAvailable, type TimelineExportOptions } from '@esogram/audio-mixer';
+import AudioMixer, { isTimelineExportAvailable, type TimelineExportOptions, type VideoVoiceFilter } from '@esogram/audio-mixer';
 import { deleteAsync } from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import type { AudioTrack, EditorClip, ExportSettings } from '@/src/types/create';
@@ -34,6 +34,8 @@ type Timeline = {
   speedCurves?: Record<string, readonly SpeedCurvePoint[]>;
   /** Original-audio pitch factors keyed by clip ID; native support is capability gated. */
   voicePitches?: Record<string, number>;
+  /** Original-audio filters keyed by clip ID; native support is capability gated. */
+  voiceFilters?: Record<string, VideoVoiceFilter>;
   speed: number;
   cameraVolume: number;
   musicVolume: number;
@@ -86,6 +88,9 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
   for (const id of Object.keys(timeline.voicePitches ?? {})) {
     if (!id || clips.filter((clip) => clip.id === id).length !== 1) throw new Error('A voice effect clip is missing or duplicated.');
   }
+  for (const id of Object.keys(timeline.voiceFilters ?? {})) {
+    if (!id || clips.filter((clip) => clip.id === id).length !== 1) throw new Error('A voice effect clip is missing or duplicated.');
+  }
   let totalDurationMs = 0;
   const segments = clips.map((clip) => {
     if (clip.type !== 'video' || !/^(file|content):\/\//.test(clip.uri) || !Number.isFinite(clip.sourceDuration)) {
@@ -105,6 +110,11 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     const voicePitch = hasMappedPitch ? timeline.voicePitches?.[clip.id] : clip.voicePitch;
     if (hasVoicePitch && (typeof voicePitch !== 'number' || !Number.isFinite(voicePitch) || voicePitch < 0.5 || voicePitch > 2)) {
       throw new Error('Invalid voice effect pitch.');
+    }
+    const hasVoiceFilter = timeline.voiceFilters && Object.prototype.hasOwnProperty.call(timeline.voiceFilters, clip.id);
+    const voiceFilter = hasVoiceFilter ? timeline.voiceFilters?.[clip.id] : undefined;
+    if (hasVoiceFilter && (hasVoicePitch || !['robot', 'megaphone', 'echo'].includes(voiceFilter as string))) {
+      throw new Error('Invalid voice effect filter.');
     }
     const bounds = curvePoints ? speedCurveBoundsMs(clip.sourceDuration, clip.start, clip.end) : {
       startMs: Math.round(Math.max(0, clip.start) * 1000), endMs: Math.round(Math.min(clip.sourceDuration, clip.end) * 1000),
@@ -128,6 +138,7 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       sourceUri: clip.uri, startMs, endMs,
       ...(curve ? { speedCurve: curve.changes } : playbackSpeed !== speed ? { playbackSpeed } : {}),
       ...(hasVoicePitch ? { voicePitch } : {}),
+      ...(hasVoiceFilter ? { voiceFilter } : {}),
       ...(colorMatrix ? { colorMatrix } : {}),
       ...(detail.sharpen || detail.vignette || detail.grain ? { detail } : {}),
     };

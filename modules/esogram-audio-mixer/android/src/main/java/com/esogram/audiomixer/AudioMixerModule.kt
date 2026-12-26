@@ -54,6 +54,8 @@ class AudioMixerModule : Module() {
     Function("supportsSpeedCurve") { false }
     // Keep gated until pitch preview and audio/video export are tested on a device.
     Function("supportsVoicePitch") { false }
+    // Enable only after preview and processed exports have been tested on a device.
+    Function("supportsVoiceFilter") { false }
     // Keep gated until the live preview and device export have been verified.
     Function("supportsFourEffect") { false }
     AsyncFunction("setFourEffectPreview") Coroutine { videoPlayer: VideoPlayer, strength: Double ->

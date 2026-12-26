@@ -239,6 +239,32 @@ test('voice pitch rejects invalid factors and missing or duplicate clips', () =>
   assert.throws(() => editor.makeTimelineExportPlan({ ...base, clips: [{ ...pitched, id: '' }] }, []), /missing or duplicated/);
 });
 
+test('voice filters target the chosen clip without changing duration or the source', () => {
+  const editor = load();
+  const clips = [{ ...clip('first', 1, 5), id: 'first' }, { ...clip('second', 0, 2), id: 'second' }];
+  const timeline = { ...project, clips, audio: null, voiceFilters: { second: 'echo' } };
+  const before = JSON.stringify(timeline);
+  const plan = editor.makeTimelineExportPlan(timeline, []);
+  const plain = editor.makeTimelineExportPlan({ ...timeline, voiceFilters: undefined }, []);
+  assert.equal(plan.durationMs, plain.durationMs);
+  assert.equal(plan.options.segments[0].voiceFilter, undefined);
+  assert.equal(plan.options.segments[1].voiceFilter, 'echo');
+  assert.equal(JSON.stringify(timeline), before);
+});
+
+test('voice filters reject invalid effects, conflicting pitch and ambiguous clip IDs', () => {
+  const editor = load();
+  const first = { ...clip('first', 0, 2), id: 'first' };
+  const base = { ...project, clips: [first], audio: null };
+  for (const effect of [null, undefined, 1, '', 'robotic']) {
+    assert.throws(() => editor.makeTimelineExportPlan({ ...base, voiceFilters: { first: effect } }, []), /Invalid voice effect filter/);
+  }
+  assert.throws(() => editor.makeTimelineExportPlan({ ...base, voiceFilters: { missing: 'echo' } }, []), /missing or duplicated/);
+  assert.throws(() => editor.makeTimelineExportPlan({ ...base, clips: [first, first], voiceFilters: { first: 'echo' } }, []), /missing or duplicated/);
+  assert.throws(() => editor.makeTimelineExportPlan({ ...base, clips: [{ ...first, id: '' }], voiceFilters: { '': 'echo' } }, []), /missing or duplicated/);
+  assert.throws(() => editor.makeTimelineExportPlan({ ...base, voiceFilters: { first: 'echo' }, voicePitches: { first: 1.5 } }, []), /Invalid voice effect filter/);
+});
+
 test('curve points travel with a clip into the export plan and conflicting data fails closed', () => {
   const editor = load();
   const points = [{ source: 0, rate: 0.5 }, { source: 0.5, rate: 2 }, { source: 1, rate: 1 }];
