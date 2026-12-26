@@ -81,26 +81,30 @@ export function videoAdjustmentMatrix(input?: Partial<Record<AdjustmentKey, numb
   ];
 }
 
-/** The brightness, contrast and saturation used by an editor filter preview. */
-export type VideoFilterLook = { brightness: number; contrast: number; saturation: number };
+/** Tone grading used by an editor filter preview and the native export matrix. */
+export type VideoFilterLook = { brightness: number; contrast: number; saturation: number; warmth?: number; fade?: number };
 
 /** Convert the preview's rounded filter values to a column-major Media3 matrix. */
 export function videoFilterMatrix(look?: VideoFilterLook): number[] | undefined {
   if (!look) return undefined;
   const round = (value: number) => Math.round(value * 1000) / 1000;
-  if (![look.brightness, look.contrast, look.saturation].every(Number.isFinite)) {
+  const fields = [look.brightness, look.contrast, look.saturation, look.warmth ?? 0, look.fade ?? 0];
+  if (!fields.every(Number.isFinite)) {
     throw new Error('Invalid video filter.');
   }
   const brightness = round(look.brightness);
   const contrast = round(look.contrast);
   const saturation = round(look.saturation);
-  if (brightness === 1 && contrast === 1 && saturation === 1) return undefined;
+  const warmth = round(Math.max(-100, Math.min(100, look.warmth ?? 0)) / 100);
+  const fade = round(Math.max(0, Math.min(100, look.fade ?? 0)) / 100);
+  if (brightness === 1 && contrast === 1 && saturation === 1 && warmth === 0 && fade === 0) return undefined;
   const weights = [0.2126, 0.7152, 0.0722];
-  const multiplier = brightness * contrast;
-  const bias = (1 - contrast) / 2;
+  const gains = [1 + 0.22 * warmth, 1 + 0.02 * warmth, 1 - 0.22 * warmth];
+  const multiplier = brightness * contrast * (1 - 0.35 * fade);
+  const bias = (1 - contrast) / 2 + 0.14 * fade;
   return [
     ...weights.flatMap((weight, column) => [
-      ...weights.map((_, row) => multiplier * ((row === column ? saturation : 0) + weight * (1 - saturation))),
+      ...weights.map((_, row) => gains[row] * multiplier * ((row === column ? saturation : 0) + weight * (1 - saturation))),
       0,
     ]),
     bias, bias, bias, 1,

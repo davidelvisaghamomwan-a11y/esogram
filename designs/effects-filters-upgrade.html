@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Esogram effects and filters — design mockup</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #0B0B0D; }
+  body { width: 860px; color: #fff; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; padding: 30px 28px 34px; }
+  h1 { font-size: 25px; margin: 0 0 6px; letter-spacing: -0.3px; }
+  p.sub { color: #9C9CA6; font-size: 13px; margin: 0 0 22px; line-height: 1.4; }
+  h2 { font-size: 15px; letter-spacing: 0.2px; margin: 0 0 12px; color: #F2F2F5; display: flex; align-items: center; gap: 8px; }
+  h2 span { font-size: 11px; font-weight: 500; color: #8D8D98; }
+  .effects { display: grid; grid-template-columns: repeat(4, 1fr); gap: 13px; margin-bottom: 28px; }
+  .card { width: 190px; }
+  .shot { position: relative; width: 190px; height: 212px; border-radius: 12px; overflow: hidden; background: #1A1B20; border: 1px solid rgba(255,255,255,0.10); }
+  .base { position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 76% 17%, rgba(255,220,160,0.98) 0, rgba(255,180,100,0.62) 7%, rgba(255,160,90,0) 24%),
+      radial-gradient(ellipse at 25% 44%, rgba(255,255,255,0.24), transparent 34%),
+      linear-gradient(180deg, #142959 0%, #24508C 22%, #4F82B4 38%, #F4B780 47%, #E39A64 48%, #B06E4C 63%, #5C3D30 82%, #2D1D18 100%); }
+  .mountain { position: absolute; left: -8%; right: -8%; top: 39%; height: 15%;
+    background: linear-gradient(180deg, #314D72, #20324F); clip-path: polygon(0 74%, 12% 44%, 24% 68%, 38% 24%, 51% 62%, 65% 34%, 79% 66%, 92% 38%, 100% 60%, 100% 100%, 0 100%); opacity: 0.8; }
+  .person { position: absolute; left: 50%; top: 31%; width: 74px; height: 150px; transform: translateX(-50%); }
+  .head { position: absolute; left: 50%; top: 0; width: 35px; height: 39px; margin-left: -17.5px; border-radius: 47%; background: linear-gradient(135deg, #F0BD96, #C88862); }
+  .hair { position: absolute; left: 50%; top: -3px; width: 39px; height: 19px; margin-left: -19.5px; border-radius: 20px 20px 7px 7px; background: #2A1913; }
+  .neck { position: absolute; left: 50%; top: 34px; width: 14px; height: 13px; margin-left: -7px; background: #C68B65; }
+  .body { position: absolute; left: 50%; top: 43px; width: 72px; height: 107px; margin-left: -36px; border-radius: 28px 28px 10px 10px; background: linear-gradient(135deg, #F4EFE6, #FFFDF8 42%, #D5CCC0); }
+  .ground { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 64%, rgba(18,10,8,0.35) 100%); pointer-events: none; }
+  .label { margin-top: 7px; font-size: 13px; font-weight: 600; text-align: center; color: #F1F1F4; }
+  .tag { display: block; font-size: 10px; font-weight: 500; color: #8F8F9A; margin-top: 1px; }
+  .abs { position: absolute; }
+  .blob { position: absolute; border-radius: 50%; pointer-events: none; }
+  .star { position: absolute; background: #FFF8E4; clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%); }
+  .dot { position: absolute; border-radius: 50%; background: #FFF8E8; }
+  .sparkle-leak { left: -18px; top: -18px; width: 132px; height: 106px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, rgba(255,236,185,0.48), rgba(255,214,150,0.15) 46%, rgba(255,214,150,0) 72%); }
+  .sparkle-leak2 { right: -16px; bottom: -14px; width: 108px; height: 100px; border-radius: 50%; background: radial-gradient(circle at 65% 65%, rgba(255,255,255,0.22), rgba(255,244,214,0) 70%); }
+  .glow-leak { right: -24px; top: -20px; width: 138px; height: 132px; border-radius: 50%; background: radial-gradient(circle at 55% 45%, rgba(255,246,224,0.46), rgba(255,222,188,0.13) 46%, rgba(255,222,188,0) 72%); }
+  .ring { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); border-radius: 50%; background: transparent; }
+  .ring.r1 { width: 122px; height: 122px; border: 1px solid rgba(255,238,210,0.26); }
+  .ring.r2 { width: 88px; height: 88px; border: 1.3px solid rgba(255,246,226,0.44); box-shadow: 0 0 16px rgba(255,235,196,0.55); }
+  .ring.r3 { width: 57px; height: 57px; border: 1.6px solid rgba(255,252,240,0.52); }
+  .core { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); width: 29px; height: 29px; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,250,0.95), rgba(255,232,190,0.4) 55%, rgba(255,232,190,0) 78%); box-shadow: 0 0 24px 6px rgba(255,233,190,0.72); }
+  .vintage-leak1 { left: -30px; top: -26px; width: 132px; height: 118px; border-radius: 50%; background: radial-gradient(circle at 40% 40%, rgba(255,196,112,0.52), rgba(255,176,92,0.16) 48%, rgba(255,176,92,0) 74%); }
+  .vintage-leak2 { right: -22px; bottom: -20px; width: 104px; height: 100px; border-radius: 50%; background: radial-gradient(circle at 60% 60%, rgba(255,170,90,0.36), rgba(255,160,80,0) 72%); }
+  .frame-hair { position: absolute; inset: 4px; border: 1px solid rgba(250,235,208,0.30); border-radius: 2px; }
+  .film-bar { position: absolute; left: 0; right: 0; height: 13px; background: rgba(8,7,6,0.82); }
+  .film-bar.top { top: 0; } .film-bar.bottom { bottom: 0; }
+  .film-bar i { position: absolute; top: 3px; width: 8px; height: 6px; border-radius: 1.5px; background: rgba(240,224,196,0.52); }
+  .film-bar.bottom i { top: 4px; }
+  .vintage-bar { position: absolute; left: 0; right: 0; height: 9px; background: rgba(18,12,8,0.58); }
+  .vintage-bar.top { top: 0; } .vintage-bar.bottom { bottom: 0; }
+  .vintage-bar i { position: absolute; top: 2px; width: 5px; height: 5px; border-radius: 1px; background: rgba(255,236,204,0.5); }
+  .scratch { position: absolute; width: 1px; background: rgba(255,244,222,0.3); }
+  .streak { position: absolute; height: 7px; border-radius: 4px; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.62), transparent); }
+  .blur-orb { position: absolute; border-radius: 50%; background: rgba(236,240,255,0.24); filter: blur(1px); }
+  .neon-frame { position: absolute; border-radius: 9px; }
+  .neon-cyan { inset: 8px; border: 2px solid rgba(48,232,255,0.94); box-shadow: 0 0 12px rgba(45,231,255,0.8), inset 0 0 8px rgba(45,231,255,0.35); }
+  .neon-pink { inset: 15px; border: 1.4px solid rgba(255,64,186,0.86); box-shadow: 0 0 10px rgba(255,63,180,0.75); border-radius: 6px; }
+  .neon-white { inset: 22px; border: 1px solid rgba(255,255,255,0.25); border-radius: 4px; }
+  .neon-leak1 { left: -22px; top: -20px; width: 104px; height: 84px; border-radius: 50%; background: radial-gradient(circle, rgba(45,231,255,0.28), rgba(45,231,255,0) 70%); }
+  .neon-leak2 { right: -22px; bottom: -22px; width: 104px; height: 88px; border-radius: 50%; background: radial-gradient(circle, rgba(255,64,186,0.26), rgba(255,64,186,0) 70%); }
+  .bubble { position: absolute; border-radius: 50%; background: rgba(255,230,246,0.09); }
+  .dream-leak { left: -24px; top: -24px; width: 136px; height: 132px; border-radius: 50%; background: radial-gradient(circle at 54% 46%, rgba(255,224,244,0.34), rgba(202,196,255,0.12) 48%, rgba(202,196,255,0) 72%); }
+  .film-leak-right { position: absolute; right: 0; top: 0; bottom: 0; width: 28px; background: linear-gradient(90deg, rgba(255,156,66,0), rgba(255,156,66,0.40), rgba(255,196,104,0.1) 70%, rgba(255,156,66,0)); }
+  .film-leak-left { position: absolute; left: 0; top: 44%; width: 36px; height: 48px; border-radius: 50%; background: radial-gradient(circle, rgba(255,208,128,0.28), rgba(255,208,128,0) 72%); }
+  .sun-leak { right: -34px; top: -30px; width: 138px; height: 126px; border-radius: 50%; background: radial-gradient(circle at 60% 55%, rgba(255,140,78,0.42), rgba(255,170,92,0.12) 48%, rgba(255,170,92,0) 74%); }
+  .sun-ray { position: absolute; border-radius: 12px; background: linear-gradient(90deg, rgba(255,190,120,0), rgba(255,198,130,0.38), rgba(255,220,170,0.06), rgba(255,190,120,0)); transform: rotate(-18deg); }
+  .sun-core { position: absolute; right: 36px; top: 34px; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle, rgba(255,250,225,0.98), rgba(255,220,150,0.6) 55%, rgba(255,190,110,0) 78%); box-shadow: 0 0 24px 7px rgba(255,192,120,0.8); }
+  .sun-ring { position: absolute; right: 18px; top: 16px; width: 64px; height: 64px; border-radius: 50%; border: 1px solid rgba(255,220,164,0.34); background: rgba(255,190,120,0.07); }
+  .aurora-b { position: absolute; border-radius: 40px; opacity: 0.82; }
+  .prism-wrap { position: absolute; right: -26px; top: -10px; width: 132px; height: 144px; overflow: hidden; border-radius: 34px; transform: rotate(-31deg); }
+  .prism-band { position: absolute; top: -12px; bottom: -12px; width: 9px; border-radius: 6px; opacity: 0.30; }
+  .prism-blob { right: -20px; top: -16px; width: 98px; height: 90px; border-radius: 50%; background: radial-gradient(circle at 48% 42%, rgba(255,255,255,0.28), rgba(255,240,214,0) 68%); }
+  .confetti-piece { position: absolute; border-radius: 1.2px; }
+  .filters { display: grid; grid-template-columns: repeat(6, 1fr); gap: 11px; }
+  .fcard { width: 121px; }
+  .fshot { position: relative; width: 121px; height: 142px; border-radius: 10px; overflow: hidden; border: 1px solid rgba(255,255,255,0.10); background: #1A1B20; }
+  .fshot .base { filter: var(--look); }
+  .flabel { margin-top: 6px; text-align: center; font-size: 12px; font-weight: 600; color: #EDEDF2; }
+  .fgrade { display: block; text-align: center; font-size: 10px; color: #8C8C97; margin-top: 1px; }
+  .footnote { margin-top: 22px; padding: 12px 14px; border-radius: 10px; background: #15161B; border: 1px solid rgba(255,255,255,0.07); color: #9C9CA6; font-size: 11.5px; line-height: 1.5; }
+  .footnote b { color: #E6E6EB; font-weight: 600; }
+</style>
+</head>
+<body>
+  <h1>Effects &amp; filters</h1>
+  <p class="sub">Layered light effects and real colour grading over the same footage. No full-frame colour covers.</p>
+
+  <h2>Effects <span>light, particles and frames layered over the media</span></h2>
+  <div class="effects">
+    <div class="card"><div class="shot"><div class="base"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div><div class="ground"></div>
+      <div class="blob sparkle-leak"></div><div class="blob sparkle-leak2"></div>
+      <div class="star" style="left:8px;top:10px;width:23px;height:23px;filter:drop-shadow(0 0 4px #FFF6DC)"></div>
+      <div class="star" style="right:24px;top:22px;width:14px;height:14px;background:#FFE9A8"></div>
+      <div class="star" style="left:44px;top:66px;width:9px;height:9px"></div>
+      <div class="star" style="right:18px;top:92px;width:10px;height:10px;background:#FFE9A8"></div>
+      <div class="star" style="left:20px;top:132px;width:14px;height:14px"></div>
+      <div class="star" style="right:38px;top:154px;width:15px;height:15px"></div>
+      <div class="star" style="left:56px;top:182px;width:8px;height:8px;background:#FFE9A8"></div>
+      <div class="dot" style="left:72px;top:38px;width:3px;height:3px;opacity:.7"></div>
+      <div class="dot" style="left:106px;top:114px;width:2px;height:2px;opacity:.6"></div>
+      <div class="dot" style="left:30px;top:160px;width:3px;height:3px;opacity:.6"></div>
+      <div class="dot" style="left:144px;top:86px;width:2px;height:2px;opacity:.7"></div>
+    </div><div class="label">Sparkle<span class="tag">warm glints + stardust</span></div></div>
+
+    <div class="card"><div class="shot"><div class="base"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div><div class="ground"></div>
+      <div class="blob glow-leak"></div>
+      <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div><div class="core"></div>
+      <div class="blob" style="left:18px;top:22px;width:24px;height:24px;background:rgba(255,236,214,0.24);box-shadow:0 0 12px rgba(255,239,207,0.55)"></div>
+      <div class="blob" style="right:22px;bottom:36px;width:18px;height:18px;background:rgba(255,238,206,0.26);box-shadow:0 0 10px rgba(255,239,207,0.5)"></div>
+      <div class="dot" style="left:34px;top:128px;width:3px;height:3px;opacity:.65"></div>
+      <div class="dot" style="right:40px;top:66px;width:3px;height:3px;opacity:.7"></div>
+    </div><div class="label">Glow<span class="tag">soft bloom + light rings</span></div></div>
+
+    <div class="card"><div class="shot"><div class="base"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div><div class="ground"></div>
+      <div class="blob vintage-leak1"></div><div class="blob vintage-leak2"></div>
+      <div class="frame-hair"></div>
+      <div class="vintage-bar top"><i style="left:8%"></i><i style="left:22%"></i><i style="left:37%"></i><i style="left:52%"></i><i style="left:67%"></i><i style="left:82%"></i></div>
+      <div class="vintage-bar bottom"><i style="left:8%"></i><i style="left:22%"></i><i style="left:37%"></i><i style="left:52%"></i><i style="left:67%"></i><i style="left:82%"></i></div>
+      <div class="scratch" style="left:23%;top:12%;height:26%"></div><div class="scratch" style="left:70%;top:58%;height:20%;opacity:.7"></div>
+      <div class="dot" style="left:18%;top:30%;width:3px;height:3px;opacity:.4"></div><div class="dot" style="left:62%;top:22%;width:2px;height:2px;opacity:.45"></div>
+      <div class="dot" style="left:80%;top:72%;width:3px;height:3px;opacity:.4"></div><div class="dot" style="left:38%;top:84%;width:2px;height:2px;opacity:.45"></div>
+      <div class="dot" style="left:48%;top:46%;width:2px;height:2px;opacity:.35"></div><div class="dot" style="left:14%;top:64%;width:2px;height:2px;opacity:.4"></div>
+    </div><div class="label">Vintage<span class="tag">film frame + warm leak</span></div></div>
+
+    <div class="card"><div class="shot"><div class="base"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div><div class="ground"></div>
+      <div class="streak" style="top:22px;left:8px;width:120px;opacity:.24"></div>
+      <div class="streak" style="top:48px;left:34px;width:102px;opacity:.18"></div>
+      <div class="streak" style="top:76px;left:6px;width:82px;opacity:.14"></div>
+      <div class="streak" style="top:104px;left:56px;width:96px;opacity:.15"></div>
+      <div class="streak" style="top:132px;left:10px;width:110px;opacity:.2"></div>
+      <div class="streak" style="top:160px;left:42px;width:118px;opacity:.2"></div>
+      <div class="streak" style="top:186px;left:18px;width:92px;opacity:.16"></div>
+      <div class="blur-orb" style="left:20px;top:22px;width:40px;height:34px"></div>
+      <div class="blur-orb" style="right:22px;top:64px;width:48px;height:42px"></div>
+      <div class="blur-orb" style="left:40px;top:116px;width:32px;height:32px"></div>
+      <div class="blur-orb" style="right:30px;bottom:26px;width:42px;height:36px"></div>
+      <div style="position:absolute;left:0;right:0;top:0;height:58px;background:linear-gradient(180deg,rgba(218,234,255,0.24),rgba(218,234,255,0))"></div>
+    </div><div class="label">Blur<span class="tag">motion streaks + soft bokeh</span></div></div>
+
+    <div class="card"><div class="shot"><div class="base"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div><div class="ground"></div>
+      <div class="blob neon-leak1"></div><div class="blob neon-leak2"></div>
+      <div class="neon-frame neon-cyan"></div><div class="neon-frame neon-pink"></div><div class="neon-frame neon-white"></div>
+    </div><div class="label">Neon<span class="tag">glowing double frame</span></div></div>
+
+    <div class="card"><div class="shot"><div class="base"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div><div class="ground"></div>
+      <div class="blob dream-leak"></div>
+      <div class="bubble" style="left:16px;top:14px;width:28px;height:28px;border:1px solid rgba(255,212,236,0.58);box-shadow:0 0 8px rgba(255,212,236,0.5)"></div>
+      <div class="bubble" style="right:24px;top:28px;width:40px;height:40px;border:1px solid rgba(208,206,255,0.56);box-shadow:0 0 9px rgba(208,206,255,0.5)"></div>
+      <div class="bubble" style="left:44px;top:62px;width:20px;height:20px;border:1px solid rgba(200,236,255,0.54)"></div>
+      <div class="bubble" style="right:38px;top:78px;width:24px;height:24px;border:1px solid rgba(255,212,236,0.56)"></div>
+      <div class="bubble" style="left:20px;top:108px;width:34px;height:34px;border:1px solid rgba(208,206,255,0.54);box-shadow:0 0 8px rgba(208,206,255,0.45)"></div>
+      <div class="bubble" style="right:18px;top:128px;width:22px;height:22px;border:1px solid rgba(200,236,255,0.54)"></div>
+      <div class="bubble" style="left:56px;top:156px;width:38px;height:38px;border:1px solid rgba(255,212,236,0.56);box-shadow:0 0 9px rgba(255,212,236,0.45)"></div>
+      <div class="bubble" style="right:42px;top:176px;width:18px;height:18px;border:1px solid rgba(208,206,255,0.54)"></div>
+      <div class="dot" style="left:74px;top:34px;width:3px;height:3px;opacity:.7"></div>
+      <div class="dot" style="left:28px;top:88px;width:2px;height:2px;opacity:.6"></div>
+      <div class="dot" style="right:62px;top:110px;width:3px;height:3px;opacity:.65"></div>
+    </div><div class="label">Dreamy<span class="tag">pastel bokeh bubbles</span></div></div>
+
+    <div class="card"><div class="shot"><div class="base"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div><div class="ground"></div>
+      <div class="film-bar top"><i style="left:6%"></i><i style="left:19%"></i><i style="left:32%"></i><i style="left:45%"></i><i style="left:58%"></i><i style="left:71%"></i><i style="left:84%"></i></div>
+      <div class="film-bar bottom"><i style="left:6%"></i><i style="left:19%"></i><i style="left:32%"></i><i style="left:45%"></i><i style="left:58%"></i><i style="left:71%"></i><i style="left:84%"></i></div>
+      <div class="film-leak-right"></div><div class="film-leak-left"></div>
+      <div class="frame-hair" style="inset:15px;border-color:rgba(255,244,224,0.12)"></div>
+    </div><div class="label">Film<span class="tag">strip bars + edge light leak</span></div></div>
+
+    <div class="card"><div class="shot"><div class="base"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div><div class="ground"></div>
+      <div class="blob sun-leak"></div>
+      <div class="sun-ray" style="top:56px;left:-30px;width:176px;height:12px"></div>
+      <div class="sun-ray" style="top:116px;left:-16px;width:150px;height:7px;opacity:.7"></div>
+      <div class="sun-ring"></div>
+      <div class="sun-core"></div>
+      <div class="blob" style="right:56px;top:96px;width:13px;height:13px;background:rgba(255,232,190,0.38)"></div>
+      <div class="blob" style="right:82px;top:128px;width:7px;height:7px;background:rgba(255,232,190,0.32)"></div>
+    </div><div class="label">Sunset<span class="tag">sun flare + warm rays</span></div></div>
+
+    <div class="card"><div class="shot"><div class="base"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div><div class="ground"></div>
+      <div class="confetti-piece" style="left:14px;top:22px;width:6px;height:12px;background:#FFE066;transform:rotate(28deg)"></div>
+      <div class="confetti-piece" style="left:48px;top:12px;width:7px;height:9px;background:#FF7AA8;border-radius:4px;transform:rotate(64deg)"></div>
+      <div class="confetti-piece" style="right:32px;top:24px;width:5px;height:13px;background:#7CE7FF;transform:rotate(112deg)"></div>
+      <div class="confetti-piece" style="right:64px;top:48px;width:6px;height:10px;background:#FFFFFF;transform:rotate(36deg)"></div>
+      <div class="confetti-piece" style="left:24px;top:74px;width:8px;height:10px;background:#C6A8FF;transform:rotate(140deg)"></div>
+      <div class="confetti-piece" style="left:84px;top:88px;width:6px;height:12px;background:#FFB266;transform:rotate(72deg)"></div>
+      <div class="confetti-piece" style="right:20px;top:102px;width:7px;height:7px;background:#8CFFC1;border-radius:4px;transform:rotate(22deg)"></div>
+      <div class="confetti-piece" style="left:38px;top:128px;width:5px;height:12px;background:#FFE066;transform:rotate(118deg)"></div>
+      <div class="confetti-piece" style="right:72px;top:146px;width:7px;height:11px;background:#FF7AA8;transform:rotate(54deg)"></div>
+      <div class="confetti-piece" style="left:18px;top:170px;width:6px;height:9px;background:#7CE7FF;border-radius:4px;transform:rotate(96deg)"></div>
+      <div class="confetti-piece" style="right:34px;top:182px;width:7px;height:12px;background:#FFFFFF;transform:rotate(30deg)"></div>
+      <div class="confetti-piece" style="left:94px;top:48px;width:5px;height:8px;background:#FFB266;transform:rotate(72deg)"></div>
+    </div><div class="label">Confetti<span class="tag">floating colour pieces</span></div></div>
+
+    <div class="card"><div class="shot"><div class="base"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div><div class="ground"></div>
+      <div class="prism-wrap">
+        <div class="prism-band" style="left:16px;background:#FF5C7A;box-shadow:0 0 8px #FF5C7A"></div>
+        <div class="prism-band" style="left:29px;background:#FFA34D;box-shadow:0 0 8px #FFA34D"></div>
+        <div class="prism-band" style="left:42px;background:#FFE45C;box-shadow:0 0 8px #FFE45C"></div>
+        <div class="prism-band" style="left:55px;background:#6BE88A;box-shadow:0 0 8px #6BE88A"></div>
+        <div class="prism-band" style="left:68px;background:#5CD8FF;box-shadow:0 0 8px #5CD8FF"></div>
+        <div class="prism-band" style="left:81px;background:#8E7CFF;box-shadow:0 0 8px #8E7CFF"></div>
+      </div>
+      <div class="blob prism-blob"></div>
+      <div class="star" style="right:44px;top:42px;width:12px;height:12px"></div>
+      <div class="star" style="right:66px;top:14px;width:8px;height:8px;background:#FFF6DC"></div>
+    </div><div class="label">Prism<span class="tag">rainbow light + lens flare</span></div></div>
+
+    <div class="card"><div class="shot"><div class="base"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div><div class="ground"></div>
+      <div class="aurora-b" style="left:-48px;top:8px;width:222px;height:48px;transform:rotate(-14deg);background:linear-gradient(90deg,rgba(80,255,180,0),rgba(80,255,180,0.44),rgba(80,255,180,0))"></div>
+      <div class="aurora-b" style="left:-22px;top:32px;width:204px;height:42px;transform:rotate(8deg);background:linear-gradient(90deg,rgba(110,205,255,0),rgba(110,205,255,0.40),rgba(110,205,255,0))"></div>
+      <div class="aurora-b" style="left:-38px;top:62px;width:210px;height:46px;transform:rotate(-6deg);background:linear-gradient(90deg,rgba(178,128,255,0),rgba(178,128,255,0.40),rgba(178,128,255,0))"></div>
+      <div class="aurora-b" style="left:8px;top:100px;width:182px;height:36px;transform:rotate(13deg);background:linear-gradient(90deg,rgba(70,255,220,0),rgba(70,255,220,0.34),rgba(70,255,220,0))"></div>
+      <div class="dot" style="left:22px;top:56px;width:3px;height:3px;opacity:.7"></div>
+      <div class="dot" style="right:28px;top:22px;width:2px;height:2px;opacity:.7"></div>
+      <div class="dot" style="left:76px;top:24px;width:2px;height:2px;opacity:.65"></div>
+    </div><div class="label">Aurora<span class="tag">flowing colour ribbons</span></div></div>
+  </div>
+
+  <h2>Filters <span>tone curve, colour balance and fade — media stays sharp</span></h2>
+  <div class="filters">
+    <div class="fcard"><div class="fshot"><div class="base" style="--look:brightness(1.08) contrast(1.10) saturate(1.12) hue-rotate(-4deg)"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div></div><div class="flabel">Pure<span class="fgrade">Clarendon</span></div></div>
+    <div class="fcard"><div class="fshot"><div class="base" style="--look:brightness(1.07) contrast(1.04) saturate(1.2) sepia(0.2) hue-rotate(-7deg)"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div></div><div class="flabel">Sunrise<span class="fgrade">Juno</span></div></div>
+    <div class="fcard"><div class="fshot"><div class="base" style="--look:brightness(1.03) contrast(1.08) saturate(1.12) hue-rotate(9deg)"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div></div><div class="flabel">Hawaii<span class="fgrade">Lark</span></div></div>
+    <div class="fcard"><div class="fshot"><div class="base" style="--look:brightness(1.12) contrast(1.3) saturate(0)"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div></div><div class="flabel">Mirage<span class="fgrade">Moon</span></div></div>
+    <div class="fcard"><div class="fshot"><div class="base" style="--look:brightness(0.99) contrast(1.22) saturate(1.14) hue-rotate(7deg)"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div></div><div class="flabel">Bookstore<span class="fgrade">Gingham</span></div></div>
+    <div class="fcard"><div class="fshot"><div class="base" style="--look:brightness(1.04) contrast(1.2) saturate(1.2) sepia(0.12) hue-rotate(-5deg)"></div><div class="mountain"></div><div class="person"><div class="hair"></div><div class="head"></div><div class="neck"></div><div class="body"></div></div></div><div class="flabel">Quality<span class="fgrade">Valencia</span></div></div>
+  </div>
+
+  <div class="footnote"><b>How it works:</b> filters grade brightness, contrast, saturation, warmth and fade on the media itself (the same values feed the native export matrix). Effects add separate light, particle and frame layers above the media, scaled by the strength slider.</div>
+</body>
+</html>
