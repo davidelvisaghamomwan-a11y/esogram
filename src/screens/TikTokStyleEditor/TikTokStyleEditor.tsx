@@ -37,6 +37,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Audio, InterruptionModeAndroid, InterruptionModeIOS, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
@@ -1168,6 +1169,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
   const voiceRecordPosition = useRef(0);
   const voiceFromTimeline = useRef(false);
   const [voiceRecording, setVoiceRecording] = useState(false);
+  const [voiceImporting, setVoiceImporting] = useState(false);
+  const voiceImportPending = useRef(false);
   const [voicePlaying, setVoicePlaying] = useState(false);
   const [voiceVolume, setVoiceVolume] = useState(DEFAULT_VOICE_VOLUME);
   const [keepOriginalSound, setKeepOriginalSound] = useState(true);
@@ -4084,7 +4087,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     setVideoSizeOpen(false);
     setCoverOpen(false);
     setCaptionsOpen(false);
-    setVoiceOpen(false);
+    if (!voiceImportPending.current) setVoiceOpen(false);
     setTimelineAdjustOpen(false);
     setAdjustmentPreview(null);
     setPostPreview(false);
@@ -4191,6 +4194,42 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
     const held = Date.now() - startedAt >= VOICE_HOLD_MS;
     if (wasRecording || held) await stopVoice();
   }, [stopVoice]);
+
+  const importVoiceFile = useCallback(async () => {
+    if (voiceStartPending.current || voiceRecordingRef.current || !appActiveRef.current) return;
+    if (voiceCap <= 0) { setVoiceError('Move the playhead before the end to add audio.'); return; }
+    voiceStartPending.current = true;
+    voiceImportPending.current = true;
+    setVoiceImporting(true);
+    setVoiceError(null);
+    const request = ++voiceRequest.current;
+    const isCurrent = () => mountedRef.current && request === voiceRequest.current;
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true, multiple: false });
+      if (!isCurrent() || picked.canceled || !picked.assets[0]?.uri) return;
+      await stopVoicePlayback();
+      if (!isCurrent()) return;
+      const { sound, status } = await Audio.Sound.createAsync({ uri: picked.assets[0].uri }, { shouldPlay: false });
+      try {
+        if (!isCurrent()) return;
+        const seconds = status.isLoaded ? (status.durationMillis ?? 0) / 1000 : 0;
+        if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('Invalid audio duration');
+        setVoiceUri(picked.assets[0].uri);
+        setVoiceStart(voiceRecordPosition.current);
+        setVoiceSourceStart(0);
+        setVoiceDurationSec(Math.min(seconds, voiceCap));
+        setVoiceSeconds(0);
+      } finally {
+        await sound.unloadAsync().catch(() => {});
+      }
+    } catch {
+      if (isCurrent()) setVoiceError('Could not import this audio. Try another file.');
+    } finally {
+      voiceStartPending.current = false;
+      voiceImportPending.current = false;
+      if (mountedRef.current) setVoiceImporting(false);
+    }
+  }, [stopVoicePlayback, voiceCap]);
 
   // Captions: a new one starts at the playhead and lasts two seconds (or less, near the end).
   const visibleCaptions = captions.filter(isVisible);
@@ -6142,7 +6181,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           <GlassBackdrop inline />
           <View style={styles.textScreenTop}>
             <ToolButton label="Cancel" onPress={() => void cancelVoice()} />
-            <ToolButton label={t.soundPicker.done} accessibilityLabel={t.soundPicker.done} onPress={() => void closeVoice()} />
+            <ToolButton label={t.soundPicker.done} accessibilityLabel={t.soundPicker.done} disabled={voiceImporting} onPress={() => void closeVoice()} />
           </View>
           {clips[0]?.type === 'photo' ? <Text style={styles.hint}>Voiceover is added to videos only.</Text> : null}
           <View style={styles.voiceCenter}>
@@ -6158,7 +6197,7 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
               onPress={voiceFromTimeline.current ? () => void (voiceRecordingRef.current ? stopVoice() : startVoice()) : undefined}
               onPressIn={voiceFromTimeline.current ? undefined : onVoicePressIn}
               onPressOut={voiceFromTimeline.current ? undefined : () => void onVoicePressOut()}
-              disabled={busy}
+              disabled={busy || voiceImporting}
               style={[styles.recordButton, voiceRecording && styles.recordButtonActive]}>
               <Text style={styles.recordLabel}>{voiceRecording ? '■' : '●'}</Text>
             </Pressable>
@@ -6166,6 +6205,12 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
               {voiceFromTimeline.current ? (voiceRecording ? 'Tap to stop' : voiceUri ? 'Tap to record again' : 'Tap to record at the playhead')
                 : voiceRecording ? 'Release or tap to stop' : voiceUri ? 'Tap or long press to record again' : 'Tap or long press to record'}
             </Text>
+            {Platform.OS === 'android' && clips.every((item) => item.type === 'video') ? <>
+              <ToolButton label={voiceImporting ? 'Importing audio…' : 'Import audio'}
+                accessibilityLabel="Import audio as voiceover" disabled={busy || voiceRecording || voiceImporting}
+                onPress={() => void importVoiceFile()} />
+              <Text style={styles.hint}>Importing replaces the current voiceover. Audio is limited to 60 seconds and the available video time.</Text>
+            </> : null}
             <Pressable
               accessibilityRole="checkbox"
               accessibilityState={{ checked: keepOriginalSound }}
@@ -6181,8 +6226,8 @@ export default function TikTokStyleEditor({ assets, draft, openDrafts, initialSp
           </View>
           {voiceUri && !voiceRecording ? (
             <View style={styles.trimRow}>
-              <ToolButton label={voicePlaying ? 'Pause' : 'Play'} onPress={() => void togglePlayVoice()} />
-              <ToolButton label="Delete" onPress={deleteVoice} />
+              <ToolButton label={voicePlaying ? 'Pause' : 'Play'} disabled={voiceImporting} onPress={() => void togglePlayVoice()} />
+              <ToolButton label="Delete" disabled={voiceImporting} onPress={deleteVoice} />
             </View>
           ) : null}
           <View style={styles.sliderRow}>

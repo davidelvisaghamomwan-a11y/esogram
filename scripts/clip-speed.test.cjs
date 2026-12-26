@@ -123,9 +123,9 @@ test('voice filter changes reject invalid targets and replace pitch only when se
   assert.equal(store.getState(), state);
 });
 
-test('a voice filter survives saving and loading a shared draft', async () => {
+test('a voice filter and imported audio survive saving and loading a shared draft', async () => {
   const values = new Map();
-  const files = new Map([['file:///one.mp4', 'source']]);
+  const files = new Map([['file:///one.mp4', 'source'], ['file:///music.mp3', 'audio']]);
   let sequence = 0;
   const storage = { getItem: async key => values.get(key) ?? null, getAllKeys: async () => [...values.keys()],
     setItem: async (key, value) => values.set(key, value), removeItem: async key => values.delete(key) };
@@ -139,12 +139,15 @@ test('a voice filter survives saving and loading a shared draft', async () => {
     'expo-crypto': { randomUUID: () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}` },
     'react-native': { Platform: { OS: 'android' } },
   });
-  const draft = { clips: [{ id: 'one', type: 'video', uri: 'file:///one.mp4', start: 0, end: 8, sourceDuration: 8, voiceFilter: 'echo' }] };
+  const draft = { clips: [{ id: 'one', type: 'video', uri: 'file:///one.mp4', start: 0, end: 8, sourceDuration: 8, voiceFilter: 'echo' }],
+    voiceover: { uri: 'file:///music.mp3', seconds: 3, start: 0, sourceStart: 0, volume: 1, keepsOriginal: true } };
   await service.saveSharedEditorDraft('owner', draft, 'name');
   const [saved] = await service.listProjects('owner', 'name');
   const restored = await service.loadSharedEditorDraft(saved);
   assert.equal(restored.clips[0].voiceFilter, 'echo');
   assert.equal(files.get(restored.clips[0].uri), 'source');
+  assert.match(restored.voiceover.uri, /\.mp3$/);
+  assert.equal(files.get(restored.voiceover.uri), 'audio');
   assert.equal(draft.clips[0].uri, 'file:///one.mp4');
 });
 

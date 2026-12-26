@@ -75,3 +75,48 @@ test('a canceled in-flight stop cannot replace the earlier take', async () => {
   assert.equal(recorder.state.uri, 'file:///previous.m4a');
   assert.equal(recorder.state.duration, 3);
 });
+
+test('imported audio replaces the voiceover only after a valid file loads', async () => {
+  const start = editor.indexOf('  const importVoiceFile = useCallback(');
+  const end = editor.indexOf('  // Captions:', start);
+  assert.ok(start >= 0 && end > start);
+  const js = ts.transpileModule(`${editor.slice(start, end)}\nreturn importVoiceFile;`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const loadImport = new Function('context', `with (context) { ${js} }`);
+  const previous = { uri: 'file:///old.m4a', duration: 3, start: 1, error: null };
+  let state, picked, duration, unloaded;
+  const ctx = {
+    useCallback: fn => fn, voiceStartPending: { current: false }, voiceImportPending: { current: false },
+    voiceRecordingRef: { current: false }, appActiveRef: { current: true }, mountedRef: { current: true },
+    voiceRequest: { current: 0 }, voiceRecordPosition: { current: 4 }, voiceCap: 8,
+    setVoiceImporting() {}, setVoiceError: value => { state.error = value; }, stopVoicePlayback: async () => {},
+    DocumentPicker: { getDocumentAsync: async () => picked },
+    Audio: { Sound: { createAsync: async () => ({ status: { isLoaded: true, durationMillis: duration }, sound: { unloadAsync: async () => { unloaded++; } } }) } },
+    setVoiceUri: value => { state.uri = value; }, setVoiceStart: value => { state.start = value; },
+    setVoiceSourceStart() {}, setVoiceDurationSec: value => { state.duration = value; }, setVoiceSeconds() {},
+  };
+  const run = loadImport(ctx);
+  state = { ...previous }; unloaded = 0; picked = { canceled: true, assets: null };
+  await run();
+  assert.deepEqual(state, previous);
+  picked = { canceled: false, assets: [{ uri: 'file:///music.mp3' }] }; duration = 0;
+  await run();
+  assert.equal(state.uri, previous.uri);
+  assert.match(state.error, /Could not import/);
+  duration = 12000;
+  await run();
+  assert.deepEqual(state, { uri: 'file:///music.mp3', duration: 8, start: 4, error: null });
+  assert.equal(unloaded, 2);
+  assert.equal(ctx.voiceImportPending.current, false);
+  state = { ...previous };
+  let finish;
+  ctx.Audio.Sound.createAsync = () => new Promise(resolve => { finish = resolve; });
+  const pending = run();
+  while (!finish) await new Promise(resolve => setImmediate(resolve));
+  ctx.voiceRequest.current++;
+  finish({ status: { isLoaded: true, durationMillis: 2000 }, sound: { unloadAsync: async () => { unloaded++; } } });
+  await pending;
+  assert.deepEqual(state, previous);
+  assert.equal(unloaded, 3);
+});

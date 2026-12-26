@@ -219,7 +219,7 @@ export async function saveSharedEditorDraft(owner: string, draft: SharedEditorDr
   const copies = new Map<string, Promise<string>>();
   const copy = async (uri: string, fallback: string) => {
     if (!web && /^https?:\/\//i.test(uri)) return uri;
-    const ext = uri.split('?')[0].match(/\.(mp4|mov|webm|jpg|jpeg|png|gif|heic|heif|webp|m4a|wav)$/i)?.[1] ?? fallback;
+    const ext = uri.split('?')[0].match(/\.(mp4|mov|webm|jpg|jpeg|png|gif|heic|heif|webp|m4a|wav|mp3|aac|ogg|opus|flac)$/i)?.[1] ?? fallback;
     const target = folder + randomUUID() + '.' + ext;
     if (web) {
       const cache = await caches.open(cacheName);
