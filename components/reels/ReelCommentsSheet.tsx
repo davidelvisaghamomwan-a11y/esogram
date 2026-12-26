@@ -180,7 +180,8 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
-        style={styles.root}
+        // The keyboard padding lifts the whole sheet, not just its contents.
+        style={[styles.root, { paddingBottom: keyboardPad }]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable
           style={styles.backdrop}
@@ -189,7 +190,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, author, onCl
           accessibilityLabel="Close comments"
         />
         <View
-          style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 8) + keyboardPad }]}>
+          style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 8) }]}>
           <View style={styles.handle} />
           <View style={styles.header}>
             <Pressable

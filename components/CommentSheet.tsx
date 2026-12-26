@@ -559,7 +559,10 @@ export function CommentSheet({
         {
           backgroundColor: theme.background,
           borderColor: theme.border,
-          paddingBottom: bottomPad + keyboardPad,
+          // Inline: the sheet fills the screen, so its own padding lifts the composer.
+          // Modal: the padding goes on the container instead (see below), because
+          // the capped sheet would otherwise stay on the screen's bottom edge.
+          paddingBottom: bottomPad + (inline ? keyboardPad : 0),
         },
       ]}>
       {/* Drag the handle down to dismiss, as Instagram's sheet does. */}
@@ -750,7 +753,7 @@ export function CommentSheet({
       {/* Gestures inside a Modal need their own root on Android. */}
       <GestureHandlerRootView style={styles.flex}>
       <KeyboardAvoidingView
-        style={styles.modalRoot}
+        style={[styles.modalRoot, { paddingBottom: keyboardPad }]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}>
         <Pressable
