@@ -217,12 +217,13 @@ const isImageStickerValue = (value: string) => /^(https?:\/\/|file:\/\/|content:
 /** How long a photo with music becomes when it is downloaded as a video. */
 const PHOTO_MUSIC_EXPORT_MS = 15000;
 
-/** Photo post shapes: the whole photo by default, or square, portrait feed or tall story. */
+/** Photo post shapes: the whole photo by default, or square, portrait feed, tall story or landscape. */
 const PHOTO_RATIOS: { id: Exclude<PhotoSize, 'original' | 'freeform'>; value: number }[] = [
   { id: '1:1', value: 1 },
   { id: '3:4', value: 3 / 4 },
   { id: '4:5', value: 4 / 5 },
   { id: '9:16', value: 9 / 16 },
+  { id: '16:9', value: 16 / 9 },
 ];
 /** Photo zoom and position inside its frame. x and y are shares of the frame size. */
 type PhotoTransform = { scale: number; x: number; y: number; rotation?: number; flipX?: boolean; angle?: number; aspect?: number };
