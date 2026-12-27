@@ -328,14 +328,6 @@ const SCHEMA = [
   // order, so a multi-photo upload stays one post and not many.
   `CREATE TABLE IF NOT EXISTS post_media (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, position INTEGER NOT NULL, image_key TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'image', poster_key TEXT, thumb_key TEXT, preview_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_post_media_post ON post_media (post_id, position)`,
-  // Saved copy of each signed-in viewer's first For You page, served instantly
-  // on open and rebuilt in the background. Cleared on block, mute, follow and
-  // post-delete actions; always treated as stale after five minutes.
-  `CREATE TABLE IF NOT EXISTS home_feed_snapshots (
-    user_id TEXT PRIMARY KEY,
-    body TEXT NOT NULL,
-    built_at INTEGER NOT NULL
-  )`,
 ];
 
 let schemaReady = false;
@@ -4060,62 +4052,6 @@ async function mixedHomeRows(env, viewer, cursorValue, limit) {
   }
   const more = used.following < following.length || used.hashtag < hashtag.length || following.length === limit || hashtag.length === limit;
   return { rows:result, next:more ? btoa(JSON.stringify({ v:1, following:cursor.following, hashtag:cursor.hashtag, position })) : null };
-}
-
-// Saved first For You page per account. Served while it is under five minutes
-// old, refreshed in the background after one minute, rebuilt on demand after.
-const HOME_SNAPSHOT_MAX_AGE_MS = 5 * 60 * 1000;
-const HOME_SNAPSHOT_REFRESH_AFTER_MS = 60 * 1000;
-
-async function rebuildHomeSnapshot(request, env, key) {
-  const res = await home(request, env);
-  if (!res.ok) return res;
-  const body = await res.text();
-  try {
-    await run(env, 'INSERT OR REPLACE INTO home_feed_snapshots (user_id, body, built_at) VALUES (?, ?, ?)', key, body, Date.now());
-  } catch (error) {
-    console.error('home snapshot save failed', String(error?.message ?? error).slice(0, 200));
-  }
-  return new Response(body, { status: res.status, headers: res.headers });
-}
-
-async function homeSnapshotResponse(request, env, ctx, key) {
-  const row = await one(env, 'SELECT body, built_at FROM home_feed_snapshots WHERE user_id = ?', key).catch(() => null);
-  const age = row ? Date.now() - Number(row.built_at) : Infinity;
-  if (row && age < HOME_SNAPSHOT_MAX_AGE_MS) {
-    if (age > HOME_SNAPSHOT_REFRESH_AFTER_MS) {
-      const refresh = rebuildHomeSnapshot(request.clone(), env, key).catch(() => {});
-      if (ctx?.waitUntil) ctx.waitUntil(refresh);
-    }
-    return new Response(row.body, {
-      status: 200,
-      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-    });
-  }
-  return rebuildHomeSnapshot(request, env, key);
-}
-
-// Clears saved feeds after an action that changes what a person may see.
-async function clearHomeSnapshots(env, userKeys) {
-  const keys = userKeys.filter(Boolean);
-  if (!keys.length) return;
-  const marks = keys.map(() => '?').join(',');
-  await run(env, `DELETE FROM home_feed_snapshots WHERE user_id IN (${marks})`, ...keys).catch(() => {});
-}
-
-async function invalidateFeedsAfterAction(request, env, pathname, params) {
-  const blockOrMute = /^\/api\/(block|mute)\//.test(pathname);
-  const followChange = /\/(un)?follow(\/|$)/.test(pathname);
-  const postDelete = request.method === 'DELETE' && /^\/api\/posts\/[^/]+$/.test(pathname);
-  if (!blockOrMute && !followChange && !postDelete) return;
-  const claims = await requestClaims(request, env).catch(() => null);
-  const keys = [claims?.sub];
-  if (blockOrMute && params.username) {
-    // A block or mute changes the other person's feed too.
-    const other = await one(env, 'SELECT COALESCE(firebase_uid, id) AS k FROM users WHERE username = ?', params.username).catch(() => null);
-    keys.push(other?.k);
-  }
-  await clearHomeSnapshots(env, keys);
 }
 
 async function home(request, env) {
@@ -16994,20 +16930,11 @@ export default {
           }
         }
       }
-      // Signed-in first page of For You: answer from the saved copy when it is
-      // fresh enough. Other feeds, pages and signed-out requests are unchanged.
-      if (request.method === 'GET' && url.pathname === '/api/home' && !url.searchParams.has('cursor') &&
-          (url.searchParams.get('view') ?? 'for_you') === 'for_you' && (url.searchParams.get('limit') ?? '10') === '10') {
-        const feedClaims = await requestClaims(request, env).catch(() => null);
-        if (feedClaims?.sub) return await homeSnapshotResponse(request, env, ctx, feedClaims.sub);
-      }
       for (const [method, pattern, handler] of ROUTES) {
         if (method !== request.method) continue;
         const match = pattern.exec(url.pathname);
         if (!match) continue;
-        const response = await handler(request, env, match.groups ?? {});
-        if (method !== 'GET' && response.ok) await invalidateFeedsAfterAction(request, env, url.pathname, match.groups ?? {});
-        return response;
+        return await handler(request, env, match.groups ?? {});
       }
       return json({ error: { code: 'not_found', message: 'No such endpoint' } }, 404);
     } catch (res) {
