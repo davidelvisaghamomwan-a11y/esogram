@@ -63,6 +63,38 @@ export function r2AdminRoutes({ requireAdmin, json }) {
     await requireAdmin(request, env);
     if (!env.FILES) return json({ error: 'R2 FILES binding is unavailable.' }, 503);
     const url = new URL(request.url);
+    const full = url.searchParams.get('full') === '1' || url.searchParams.get('all') === '1';
+    if (full) {
+      // The admin folder view needs the entire inventory once so its day and
+      // hour counts add up. Use the same bounded scan as the overview.
+      let cursor;
+      let pagesScanned = 0;
+      let truncated = false;
+      const objects = [];
+      do {
+        const page = await env.FILES.list({
+          limit: PAGE_SIZE,
+          include: ['httpMetadata'],
+          ...(cursor ? { cursor } : {}),
+        });
+        pagesScanned += 1;
+        for (const object of page.objects ?? []) objects.push(objectSummary(object));
+        truncated = Boolean(page.truncated);
+        cursor = page.cursor;
+      } while (truncated && cursor && pagesScanned < MAX_SCAN_PAGES);
+      return json({
+        bucket: 'esogram',
+        objects,
+        objectCount: objects.length,
+        truncated,
+        cursor: truncated ? cursor ?? null : null,
+        pagesScanned,
+        scanLimit: MAX_SCAN_PAGES * PAGE_SIZE,
+        complete: !truncated,
+        readOnly: true,
+        refreshedAt: new Date().toISOString(),
+      });
+    }
     const rawCursor = url.searchParams.get('cursor');
     const result = await env.FILES.list({
       limit: 40,
