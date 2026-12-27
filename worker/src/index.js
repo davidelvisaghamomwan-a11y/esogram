@@ -328,11 +328,6 @@ const SCHEMA = [
   // order, so a multi-photo upload stays one post and not many.
   `CREATE TABLE IF NOT EXISTS post_media (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, position INTEGER NOT NULL, image_key TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'image', poster_key TEXT, thumb_key TEXT, preview_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_post_media_post ON post_media (post_id, position)`,
-  `CREATE TABLE IF NOT EXISTS home_feed_snapshots (
-    user_id TEXT PRIMARY KEY,
-    body TEXT NOT NULL,
-    built_at INTEGER NOT NULL
-  )`,
 ];
 
 let schemaReady = false;
