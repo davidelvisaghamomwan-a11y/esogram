@@ -312,6 +312,19 @@ const SCHEMA = [
   // order, so a multi-photo upload stays one post and not many.
   `CREATE TABLE IF NOT EXISTS post_media (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, position INTEGER NOT NULL, image_key TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'image', poster_key TEXT, thumb_key TEXT, preview_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_post_media_post ON post_media (post_id, position)`,
+  // /media/<key> looks up the owning row by each stored key on every request,
+  // including every byte-range request of a video. Without these indexes each
+  // lookup scans the whole posts table.
+  `CREATE INDEX IF NOT EXISTS idx_posts_image_key ON posts (image_key)`,
+  `CREATE INDEX IF NOT EXISTS idx_posts_poster_key ON posts (poster_key)`,
+  `CREATE INDEX IF NOT EXISTS idx_posts_thumb_key ON posts (thumb_key)`,
+  `CREATE INDEX IF NOT EXISTS idx_posts_preview_key ON posts (preview_key)`,
+  `CREATE INDEX IF NOT EXISTS idx_posts_low_key ON posts (low_key)`,
+  `CREATE INDEX IF NOT EXISTS idx_post_media_image_key ON post_media (image_key)`,
+  `CREATE INDEX IF NOT EXISTS idx_post_media_poster_key ON post_media (poster_key)`,
+  `CREATE INDEX IF NOT EXISTS idx_post_media_thumb_key ON post_media (thumb_key)`,
+  `CREATE INDEX IF NOT EXISTS idx_post_media_preview_key ON post_media (preview_key)`,
+  `CREATE INDEX IF NOT EXISTS idx_stories_media_key ON stories (media_key)`,
 ];
 
 let schemaReady = false;
@@ -652,6 +665,9 @@ async function addRankingSignals(env, viewerId, rows) {
 
 // Score the full eligible inventory in bounded D1 reads. A chronological
 // key is only a scan cursor: it never sets the order of the response.
+/** Newest candidates scored per ranked page request, so one request has bounded work. */
+const RANKED_CANDIDATE_LIMIT = 1000;
+
 async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
   const id = viewer.id;
   const [profile, followRows, followerRows] = await Promise.all([
@@ -668,6 +684,7 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
     ${home ? 'AND (p.user_id = ? OR COALESCE(p.hide_from_feed, 0) = 0)' : "AND p.media_type = 'video'"}`;
   const params = [id, id, id, ...(home ? [id] : [])];
   const batchSize = 250;
+  let scanned = 0;
   const now = new Date().toISOString();
   let after;
   const rankedRows = [];
@@ -700,7 +717,8 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
         score: Number(row.ranking?.score ?? 0), feed_source: row.feed_source,
       });
     }
-    if (pool.length < batchSize) break;
+    scanned += pool.length;
+    if (pool.length < batchSize || scanned >= RANKED_CANDIDATE_LIMIT) break;
     after = pool[pool.length - 1];
   }
   rankedRows.sort((a, b) => (home ? Number(a.seen) - Number(b.seen) : 0) || b.score - a.score ||
@@ -12352,9 +12370,8 @@ async function onlineFiltersRoute(request, env) {
   const sources = [...new Set(rows.map((row) => row.source || 'photdev'))].sort();
   const makers = [...new Set(rows.map((row) => row.maker).filter(Boolean))].sort();
   const filtered = rows.filter((row) => {
-    const rowSource = row.source || 'photdev';
     if (category && row.category !== category) return false;
-    if (source === 'open' ? rowSource === 'photdev' : source && rowSource !== source) return false;
+    if (source && (row.source || 'photdev') !== source) return false;
     if (!search) return true;
     return `${row.film} ${row.maker} ${row.medium} ${row.category} ${row.source ?? ''}`.toLowerCase().includes(search);
   });
