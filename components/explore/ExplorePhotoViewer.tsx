@@ -14,6 +14,7 @@ import { Image as ExpoImage } from 'expo-image';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -54,7 +55,7 @@ function prefetchUris(post: FeedPost | undefined): string[] {
   return uris;
 }
 
-/** One post page. It scrolls inside its page only when the card is taller. */
+/** One post page. It scrolls inside its page only when the card is clearly taller. */
 function PhotoPage({ post, height, active }: { post: FeedPost; height: number; active: boolean }) {
   const theme = useTheme();
   const [overflow, setOverflow] = useState(false);
@@ -63,11 +64,14 @@ function PhotoPage({ post, height, active }: { post: FeedPost; height: number; a
     <View style={{ height, width: '100%', backgroundColor: theme.background }}>
       <ScrollView
         scrollEnabled={overflow}
-        nestedScrollEnabled
+        nestedScrollEnabled={overflow}
+        bounces={false}
+        overScrollMode="never"
         showsVerticalScrollIndicator={overflow}
-        contentContainerStyle={styles.pageContent}
         onContentSizeChange={(_, contentHeight) => {
-          const next = contentHeight > height + 1;
+          // Ignore rounding and a few pixels of layout noise; otherwise the
+          // inner scroll captures small swipes and the vertical pager feels sticky.
+          const next = contentHeight > height + 8;
           setOverflow((current) => (current === next ? current : next));
         }}>
         <PostCard post={post} isVisible={active} />
@@ -103,6 +107,7 @@ export function ExplorePhotoViewer({ posts, initialIndex, onBack }: Props) {
   // The settled page is the active one. Like the Reels pager, this cannot
   // report page 0 before `initialScrollIndex` has moved the list.
   const offsetRef = useRef(0);
+  const draggingRef = useRef(false);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settleToOffset = (offset: number) => {
     const height = pageHeightRef.current;
@@ -119,11 +124,26 @@ export function ExplorePhotoViewer({ posts, initialIndex, onBack }: Props) {
   useEffect(() => () => clearSettleTimer(), []);
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     offsetRef.current = event.nativeEvent.contentOffset.y;
+    // Do not settle in the middle of a finger drag.
+    if (draggingRef.current) return;
     // A mouse wheel, trackpad or keyboard scroll on web sends no momentum end.
     clearSettleTimer();
-    settleTimerRef.current = setTimeout(() => settleToOffset(offsetRef.current), 160);
+    settleTimerRef.current = setTimeout(() => settleToOffset(offsetRef.current), 120);
   };
+  const onScrollBeginDrag = () => {
+    draggingRef.current = true;
+    clearSettleTimer();
+  };
+  const onScrollEndDrag = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    draggingRef.current = false;
+    offsetRef.current = event.nativeEvent.contentOffset.y;
+    clearSettleTimer();
+    // Fallback for a short drag that does not start momentum on some devices.
+    settleTimerRef.current = setTimeout(() => settleToOffset(offsetRef.current), 120);
+  };
+  const onMomentumScrollBegin = () => clearSettleTimer();
   const onMomentumScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    draggingRef.current = false;
     clearSettleTimer();
     offsetRef.current = event.nativeEvent.contentOffset.y;
     settleToOffset(offsetRef.current);
@@ -161,15 +181,24 @@ export function ExplorePhotoViewer({ posts, initialIndex, onBack }: Props) {
             keyExtractor={(post) => post.id}
             initialScrollIndex={start}
             getItemLayout={(_, index) => ({ length: pageHeight, offset: pageHeight * index, index })}
+            extraData={activeIndex}
             pagingEnabled
+            // Same one-page snap on Android as the Reels pager: native paging
+            // stops at one page and a small drag snaps back.
+            snapToInterval={Platform.OS === 'android' ? pageHeight : undefined}
+            disableIntervalMomentum={Platform.OS === 'android'}
             showsVerticalScrollIndicator={false}
             decelerationRate="fast"
             windowSize={3}
             maxToRenderPerBatch={2}
-            initialNumToRender={1}
+            initialNumToRender={2}
+            updateCellsBatchingPeriod={50}
+            removeClippedSubviews
             scrollEventThrottle={16}
             onScroll={onScroll}
-            onScrollBeginDrag={clearSettleTimer}
+            onScrollBeginDrag={onScrollBeginDrag}
+            onScrollEndDrag={onScrollEndDrag}
+            onMomentumScrollBegin={onMomentumScrollBegin}
             onMomentumScrollEnd={onMomentumScrollEnd}
             renderItem={({ item, index }) => (
               <PhotoPage post={item} height={pageHeight} active={index === activeIndex} />
@@ -192,5 +221,4 @@ const styles = StyleSheet.create({
   headerButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '700' },
   pager: { flex: 1 },
-  pageContent: { paddingBottom: 24 },
 });
