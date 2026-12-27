@@ -451,7 +451,7 @@ def _gallery_dl_rs_base_command():
     It is anonymous by default. Existing Instagram cookies are used only when
     GALLERY_DL_RS_USE_COOKIES=true is explicitly configured on the service.
     """
-    command = ["gallery-dl-rs", "--extractor", "native", "-j"]
+    command = ["gallery-dl-rs", "--extractor", "native", "--retries", "0", "-j"]
     cookie_file = None
     if os.environ.get("GALLERY_DL_RS_USE_COOKIES", "").strip().lower() in ("1", "true", "yes"):
         cookie_file = write_cookie_file()
