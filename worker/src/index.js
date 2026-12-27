@@ -248,8 +248,6 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_moderation_audit_created ON moderation_audit (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_platform_reports_content ON platform_reports (content_type, content_id, status)`,
   `CREATE INDEX IF NOT EXISTS idx_platform_reports_reporter_recent ON platform_reports (reporter_id, created_at DESC)`,
-  `CREATE INDEX IF NOT EXISTS idx_comments_moderation_status ON comments (moderation_status, created_at DESC)`,
-  `CREATE INDEX IF NOT EXISTS idx_comments_post_status ON comments (post_id, moderation_status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_comments_author_recent ON comments (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS comment_moderation_events (id TEXT PRIMARY KEY, comment_id TEXT, user_id TEXT NOT NULL, post_id TEXT, action TEXT NOT NULL, category TEXT, severity TEXT, confidence REAL, provider TEXT, detected INTEGER NOT NULL DEFAULT 0, confirmed INTEGER NOT NULL DEFAULT 0, explanation TEXT, signals_json TEXT NOT NULL DEFAULT '[]', reviewer_id TEXT, review_note TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_comment_mod_events_user ON comment_moderation_events (user_id, created_at DESC)`,
