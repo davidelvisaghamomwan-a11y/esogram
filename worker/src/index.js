@@ -748,21 +748,17 @@ async function getTasteNeighbors(env, viewerId, profile) {
 }
 
 /** Collaborative score per candidate post from similar viewers' positive signals. */
-async function similarSignalRowsForPosts(env, neighbors, postIds, nowIso) {
-  if (!neighbors.length || !postIds.length) return [];
-  const cutoff = new Date(Date.parse(nowIso) - 30 * 86400000).toISOString();
-  return all(env,
+async function similarUsersForPosts(env, neighbors, postIds, nowIso) {
+  if (!neighbors.length || !postIds.length) return {};
+  const nowMs = Date.parse(nowIso);
+  const cutoff = new Date(nowMs - 30 * 86400000).toISOString();
+  const rows = await all(env,
     `SELECT post_id, user_id, signal, value, created_at FROM ranking_signals
       WHERE user_id IN (SELECT value FROM json_each(?))
         AND post_id IN (SELECT value FROM json_each(?))
         AND created_at >= ? LIMIT 3000`,
     JSON.stringify(neighbors.map((item) => item.userId)), JSON.stringify(postIds), cutoff).catch(() => []);
-}
-
-async function similarUsersForPosts(env, neighbors, postIds, nowIso) {
-  if (!neighbors.length || !postIds.length) return {};
-  const rows = await similarSignalRowsForPosts(env, neighbors, postIds, nowIso);
-  return collaborativePostScores(rows, neighbors, Date.parse(nowIso));
+  return collaborativePostScores(rows, neighbors, nowMs);
 }
 
 // Score the full eligible inventory in bounded D1 reads. A chronological
@@ -843,12 +839,10 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
   for (let i = 0; i < windowRows.length; i += batchSize) pools.push(windowRows.slice(i, i + batchSize));
   // Similar-viewer signals for every pool are read in parallel, then pools are
   // scored in the original order, so results match the sequential loop.
-  const similarRowsByPool = await Promise.all(pools.map((pool) =>
-    similarSignalRowsForPosts(env, tasteNeighbors, pool.map((row) => row.id), now)));
+  const similarScoresByPool = await Promise.all(pools.map((pool) =>
+    similarUsersForPosts(env, tasteNeighbors, pool.map((row) => row.id), now)));
   for (let i = 0; i < pools.length; i += 1) {
-    const pool = pools[i];
-    const similarUserScores = collaborativePostScores(similarRowsByPool[i], tasteNeighbors, nowMs);
-    await scorePool(pool, similarUserScores);
+    await scorePool(pools[i], similarScoresByPool[i]);
     scanned += pool.length;
   }
   // Multi-source candidates: recent scan plus followed creators, trending
