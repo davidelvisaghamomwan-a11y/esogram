@@ -25,7 +25,7 @@ function fixture({ voiceover = null, keepOriginalSound = true, videoVolume = 1, 
     clipOutputDuration: () => 5, effectiveClipSpeed: () => 1, localSlideLayers: () => [],
     photoRatioForClip: () => 1, PHOTO_EXPORT_WIDTH: 1080, captureEditedPhoto: async () => 'file:///photo.jpg',
     exportEditedVideo: async (value) => ({ uri: value.clips[0].uri, type: 'video' }),
-    voiceover, keepOriginalSound, videoVolume, previewSoundCues: cues, soundCues: cues,
+    voiceover, keepOriginalSound, videoVolume, videoOverlays: [], previewSoundCues: cues, soundCues: cues,
     AudioMixer: { mix: async (uri, _voiceUri, opts) => {
       calls.push({ kind: 'voice', uri, opts });
       return { uri: `voice:${uri}`, durationMs: opts.videoDurationMs };
