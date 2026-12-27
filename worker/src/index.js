@@ -14,6 +14,7 @@ import { hasReusableEdits, parseReusableEditorTemplate } from '../../lib/media/r
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 import { ensureRankingSchema, recordRankingSignal, getRankingProfile, resetRankingPreferences, removeRankingTopic, deleteRankingUserData, rankHomeRows, rankReels, rankExploreRows, rankSuggestedPeople, scoreCandidate, topicsFromPost, isCarouselPost, saveOnboarding, saveLocale, rankColdStartExplore, INTEREST_CATEGORIES, normalizeInterests, rowMatchesLocation, detectLanguage } from './ranking.js';
+import { buildReelIntelligencePrompt, buildTasteVector, collaborativeCandidateIds, collaborativePostScores, fallbackReelIntelligence, parseReelIntelligenceResponse, rankTasteNeighbors } from './reel-intelligence.js';
 
 /**
  * Esogram API — Cloudflare Worker over D1 (rows) and R2 (media).
@@ -641,24 +642,52 @@ async function initializeSchema(env) {
   await ensureCommentUnification(env).catch((error) => console.error('comment thread backfill skipped', error));
 }
 
+/** Join stored AI labels onto raw posts for ranking; never returned as API fields. */
+async function attachReelIntelligence(env, rows) {
+  if (!rows.length) return rows;
+  let analyses = [];
+  try {
+    analyses = await all(env,
+      `SELECT post_id, topics_json, hashtags_json, visual_tags_json, audio_tags_json, summary, mood, language
+         FROM reel_intelligence WHERE post_id IN (SELECT value FROM json_each(?))`,
+      JSON.stringify(rows.map((row) => row.id)));
+  } catch { analyses = []; }
+  const byPost = new Map(analyses.map((row) => [row.post_id, row]));
+  return rows.map((row) => {
+    const ai = byPost.get(row.id);
+    if (!ai) return row;
+    return {
+      ...row,
+      ai_topics: ai.topics_json,
+      ai_hashtags: ai.hashtags_json,
+      ai_visual_tags: ai.visual_tags_json,
+      ai_audio_tags: ai.audio_tags_json,
+      ai_summary: ai.summary,
+      ai_mood: ai.mood,
+      ai_language: ai.language,
+    };
+  });
+}
+
 /** Add personal ranking fields to raw post rows without changing API shape. */
 async function addRankingSignals(env, viewerId, rows) {
   if (!rows.length) return rows;
   const ids = rows.map((row) => row.id);
   const marks = 'SELECT value FROM json_each(?)';
   const idList = JSON.stringify(ids);
-  const [statsRows, slideRows, followRows, seenRows] = await Promise.all([
+  const [statsRows, slideRows, followRows, seenRows, withAi] = await Promise.all([
     all(env, `SELECT * FROM content_rank_stats WHERE post_id IN (${marks})`, idList),
     all(env, `SELECT post_id, COUNT(*) AS total FROM post_media WHERE post_id IN (${marks}) GROUP BY post_id`, idList),
     viewerId ? all(env, 'SELECT following_id AS id FROM follows WHERE follower_id = ?', viewerId) : [],
     viewerId ? all(env, `SELECT post_id FROM post_views WHERE user_id = ? AND post_id IN (${marks})`, viewerId, idList) : [],
+    attachReelIntelligence(env, rows),
   ]);
   const stats = new Map(statsRows.map((row) => [row.post_id, row]));
   const slides = new Map(slideRows.map((row) => [row.post_id, Number(row.total ?? 0)]));
   const following = new Set(followRows.map((row) => row.id));
   const seen = new Set(seenRows.map((row) => row.post_id));
   const followedBack = viewerId ? new Set((await all(env, 'SELECT follower_id AS id FROM follows WHERE following_id = ?', viewerId).catch(() => [])).map((row) => row.id)) : new Set();
-  return rows.map((row) => ({
+  return withAi.map((row) => ({
     ...row,
     topics: topicsFromPost(row),
     stats: stats.get(row.id) ?? {},
@@ -668,6 +697,38 @@ async function addRankingSignals(env, viewerId, rows) {
     is_mutual: following.has(row.user_id) && followedBack.has(row.user_id),
     is_own: row.user_id === viewerId,
   }));
+}
+
+/** Viewers with a close positive topic vector, excluding blocks and mutes. */
+async function getTasteNeighbors(env, viewerId, profile) {
+  const vector = buildTasteVector(profile);
+  if (!vector.size) return [];
+  const topics = [...vector.keys()];
+  const rows = await all(env,
+    `SELECT rt.user_id, rt.topic, rt.score
+       FROM ranking_topics rt JOIN users u ON u.id = rt.user_id
+      WHERE rt.user_id <> ? AND rt.score > 0.05
+        AND rt.topic IN (SELECT value FROM json_each(?))
+        AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = rt.user_id) OR (b.blocker_id = rt.user_id AND b.blocked_id = ?))
+        AND NOT EXISTS (SELECT 1 FROM user_mutes m WHERE m.muter_id = ? AND m.muted_id = rt.user_id)
+      LIMIT 3000`,
+    viewerId, JSON.stringify(topics), viewerId, viewerId, viewerId).catch(() => []);
+  return rankTasteNeighbors(viewerId, vector, rows);
+}
+
+/** Collaborative score per candidate post from similar viewers' positive signals. */
+async function similarUsersForPosts(env, neighbors, postIds, nowIso) {
+  if (!neighbors.length || !postIds.length) return {};
+  const nowMs = Date.parse(nowIso);
+  const cutoff = new Date(nowMs - 30 * 86400000).toISOString();
+  const rows = await all(env,
+    `SELECT post_id, user_id, signal, value, created_at FROM ranking_signals
+      WHERE user_id IN (SELECT value FROM json_each(?))
+        AND post_id IN (SELECT value FROM json_each(?))
+        AND created_at >= ? LIMIT 3000`,
+    JSON.stringify(neighbors.map((item) => item.userId)), JSON.stringify(postIds), cutoff).catch(() => []);
+  return collaborativePostScores(rows, neighbors, nowMs);
 }
 
 // Score the full eligible inventory in bounded D1 reads. A chronological
@@ -681,6 +742,7 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
     all(env, 'SELECT following_id AS id FROM follows WHERE follower_id = ?', id),
     all(env, 'SELECT follower_id AS id FROM follows WHERE following_id = ?', id),
   ]);
+  const tasteNeighbors = await getTasteNeighbors(env, id, profile);
   const follows = new Set(followRows.map((row) => row.id));
   const followers = new Set(followerRows.map((row) => row.id));
   const home = surface === 'home';
@@ -690,12 +752,14 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
     ${home ? 'AND (p.user_id = ? OR COALESCE(p.hide_from_feed, 0) = 0)' : "AND p.media_type = 'video'"}`;
   const params = [id, id, id, ...(home ? [id] : [])];
   const batchSize = 250;
+  const CANDIDATE_EXTRA_LIMIT = 200;
   let scanned = 0;
   const now = new Date().toISOString();
+  const nowMs = Date.parse(now);
   let after;
   const rankedRows = [];
-  for (;;) {
-    const pool = await all(env, `SELECT p.id, p.user_id, p.created_at, p.caption, p.tags, p.media_type, p.duration_ms,
+  const consideredIds = new Set();
+  const candidateColumns = `SELECT p.id, p.user_id, p.created_at, p.caption, p.tags, p.media_type, p.duration_ms,
       p.audio_track_id, p.audio_title, p.audio_artist, (SELECT name FROM locations WHERE id = p.location_id) AS location_name,
       (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
       (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
@@ -703,18 +767,31 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
         'completions', r.completions, 'quick_skips', r.quick_skips, 'rewinds', r.rewinds,
         'saves', r.saves, 'shares', r.shares, 'comments', r.comments)
         FROM content_rank_stats r WHERE r.post_id = p.id) AS stats_json,
-      EXISTS(SELECT 1 FROM post_views v WHERE v.post_id = p.id AND v.user_id = ?) AS seen
-      ${VISIBLE_POSTS}${visibility}
-      ${after ? 'AND (p.created_at, p.id) < (?, ?)' : ''}
-      ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-      id, ...visiblePostParams(id), ...params, ...(after ? [after.created_at, after.id] : []), batchSize);
-    if (!pool.length) break;
-    const enriched = pool.map(({ stats_json, ...row }) => ({
-      ...row, stats: stats_json ? JSON.parse(stats_json) : {}, is_own: row.user_id === id,
+      EXISTS(SELECT 1 FROM post_views v WHERE v.post_id = p.id AND v.user_id = ?) AS seen,
+      (SELECT topics_json FROM reel_intelligence ri WHERE ri.post_id = p.id) AS ai_topics_json,
+      (SELECT hashtags_json FROM reel_intelligence ri WHERE ri.post_id = p.id) AS ai_hashtags_json,
+      (SELECT visual_tags_json FROM reel_intelligence ri WHERE ri.post_id = p.id) AS ai_visual_tags_json,
+      (SELECT audio_tags_json FROM reel_intelligence ri WHERE ri.post_id = p.id) AS ai_audio_tags_json,
+      (SELECT summary FROM reel_intelligence ri WHERE ri.post_id = p.id) AS ai_summary,
+      (SELECT mood FROM reel_intelligence ri WHERE ri.post_id = p.id) AS ai_mood,
+      (SELECT language FROM reel_intelligence ri WHERE ri.post_id = p.id) AS ai_language`;
+  const candidateWhere = `${VISIBLE_POSTS}${visibility}`;
+  const candidateBinds = () => [id, ...visiblePostParams(id), ...params];
+  const scorePool = async (pool) => {
+    if (!pool.length) return;
+    for (const row of pool) consideredIds.add(row.id);
+    const enriched = pool.map(({ stats_json, ai_topics_json, ai_hashtags_json, ai_visual_tags_json, ai_audio_tags_json, ...row }) => ({
+      ...row,
+      ...(ai_topics_json ? { ai_topics: ai_topics_json } : {}),
+      ...(ai_hashtags_json ? { ai_hashtags: ai_hashtags_json } : {}),
+      ...(ai_visual_tags_json ? { ai_visual_tags: ai_visual_tags_json } : {}),
+      ...(ai_audio_tags_json ? { ai_audio_tags: ai_audio_tags_json } : {}),
+      stats: stats_json ? JSON.parse(stats_json) : {}, is_own: row.user_id === id,
       is_following: row.user_id === id || follows.has(row.user_id),
       is_mutual: follows.has(row.user_id) && followers.has(row.user_id),
     }));
-    const options = { limit: batchSize, now, scoreOrder: true, diversify: false };
+    const similarUserScores = await similarUsersForPosts(env, tasteNeighbors, pool.map((row) => row.id), now);
+    const options = { limit: batchSize, now, scoreOrder: true, diversify: false, similarUserScores };
     const scored = home ? rankHomeRows(enriched, profile, options) : rankReels(enriched, profile, options);
     for (const row of scored.rows) {
       rankedRows.push({
@@ -723,9 +800,48 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
         score: Number(row.ranking?.score ?? 0), feed_source: row.feed_source,
       });
     }
+  };
+  for (;;) {
+    const pool = await all(env, `${candidateColumns}${candidateWhere}
+      ${after ? 'AND (p.created_at, p.id) < (?, ?)' : ''}
+      ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+      ...candidateBinds(), ...(after ? [after.created_at, after.id] : []), batchSize);
+    if (!pool.length) break;
+    await scorePool(pool);
     scanned += pool.length;
     if (pool.length < batchSize || scanned >= RANKED_CANDIDATE_LIMIT) break;
     after = pool[pool.length - 1];
+  }
+  // Multi-source candidates: recent scan plus followed creators, trending
+  // reels and reels liked by viewers with similar taste (bounded extra reads).
+  const extraIds = [];
+  const addExtra = (value) => {
+    if (value && !consideredIds.has(value) && !extraIds.includes(value) && extraIds.length < CANDIDATE_EXTRA_LIMIT) extraIds.push(value);
+  };
+  const [followedCandidates, trendingCandidates, similarSignalRows] = await Promise.all([
+    all(env, `SELECT p.id FROM posts p JOIN follows f ON f.following_id = p.user_id
+      WHERE f.follower_id = ? AND p.deleted_at IS NULL
+      ORDER BY p.created_at DESC LIMIT 60`, id).catch(() => []),
+    all(env, `SELECT r.post_id AS id FROM content_rank_stats r
+      WHERE r.updated_at >= ?
+      ORDER BY (r.shares * 5.0 + r.saves * 4.0 + r.comments * 3.0 + r.likes * 1.5 + r.completions * 1.5 + r.rewinds * 0.8 - r.quick_skips * 0.8) DESC
+      LIMIT 60`, new Date(nowMs - 14 * 86400000).toISOString()).catch(() => []),
+    tasteNeighbors.length
+      ? all(env, `SELECT post_id, user_id, signal, value, created_at FROM ranking_signals
+          WHERE user_id IN (SELECT value FROM json_each(?)) AND created_at >= ?
+          ORDER BY created_at DESC LIMIT 1500`,
+          JSON.stringify(tasteNeighbors.map((item) => item.userId)), new Date(nowMs - 30 * 86400000).toISOString()).catch(() => [])
+      : [],
+  ]);
+  for (const row of followedCandidates) addExtra(row.id);
+  for (const row of trendingCandidates) addExtra(row.id);
+  for (const postId of collaborativeCandidateIds(similarSignalRows, tasteNeighbors, { limit: 80, nowMs })) addExtra(postId);
+  if (extraIds.length) {
+    const extraPool = await all(env, `${candidateColumns}${candidateWhere}
+      AND p.id IN (SELECT value FROM json_each(?))
+      ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+      ...candidateBinds(), JSON.stringify(extraIds), CANDIDATE_EXTRA_LIMIT);
+    await scorePool(extraPool);
   }
   rankedRows.sort((a, b) => (home ? Number(a.seen) - Number(b.seen) : 0) || b.score - a.score ||
     (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
@@ -4536,6 +4652,11 @@ async function createPost(request, env) {
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
   // A blocked post is not published. A sensitive one is published and covered.
   if (moderationStatus === 'blocked') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
+  // Understand the new reel with AI after the publish response is sent. Ranking
+  // keeps working from metadata while this runs and after any provider failure.
+  if (mediaType === 'video' && (env.OPENAI_API_KEY || env.AI)) {
+    inBackground(request, analyzeReelContent(env, id));
+  }
   const payload = await postPayload(request, env, id, user.id);
   if (moderationStatus === 'sensitive') {
     return json({ ...payload, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 201);
@@ -4631,6 +4752,7 @@ async function permanentlyDeletePostMedia(env, post, notice = null) {
   await run(env, "DELETE FROM ai_moderation_items WHERE content_type IN ('post','reel') AND content_id = ?", post.id);
   await run(env, "DELETE FROM platform_reports WHERE content_type IN ('post','reel') AND content_id = ?", post.id);
   await run(env, 'DELETE FROM post_media WHERE post_id = ?', post.id);
+  await run(env, 'DELETE FROM reel_intelligence WHERE post_id = ?', post.id).catch(() => {});
   await run(env, 'DELETE FROM ai_character_replies WHERE post_id = ?', post.id).catch(() => {});
   await run(env, 'DELETE FROM ai_character_posts WHERE id = ?', post.id).catch(() => {});
   if (notice) {
@@ -8146,6 +8268,7 @@ async function purgeAccount(env, userId) {
     ['DELETE FROM story_highlights WHERE user_id = ?', userId],
     ['DELETE FROM story_archive WHERE user_id = ?', userId],
     ['DELETE FROM stories WHERE user_id = ?', userId],
+    ['DELETE FROM reel_intelligence WHERE post_id IN (SELECT id FROM posts WHERE user_id = ?)', userId],
     ['DELETE FROM posts WHERE user_id = ?', userId],
     ['DELETE FROM follows WHERE follower_id = ? OR following_id = ?', userId, userId],
     ['DELETE FROM notifications WHERE user_id = ? OR actor_id = ?', userId, userId],
@@ -10713,6 +10836,163 @@ async function openaiText(env, system, prompt, maxTokens = 500) {
   const fallback = await workersAiText(env, system, prompt, maxTokens);
   if (fallback) return fallback;
   throw failure ?? new HttpError(502, 'ai_empty_result', 'The AI provider returned no text');
+}
+
+/** Vision JSON from OpenAI (gpt-4o); throws on quota or provider errors. */
+async function openaiVisionJson(env, system, prompt, imageDataUrl) {
+  const userContent = [{ type: 'text', text: prompt }];
+  if (imageDataUrl) userContent.push({ type: 'image_url', image_url: { url: imageDataUrl, detail: 'low' } });
+  const result = await openaiRequest(env, 'chat/completions', {
+    model: 'gpt-4o',
+    temperature: 0.2,
+    max_tokens: 600,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: userContent },
+    ],
+  });
+  return result?.choices?.[0]?.message?.content ?? null;
+}
+
+/** Small poster/thumbnail copy for vision; videos themselves are never sent as images. */
+async function reelPosterDataUrl(env, post) {
+  if (!env.FILES) return null;
+  for (const key of [post.poster_key, post.thumb_key, post.preview_key].filter(Boolean)) {
+    try {
+      const object = await env.FILES.get(key);
+      if (!object) continue;
+      const size = Number(object.size ?? 0);
+      if (size <= 0 || size > 5 * 1024 * 1024) continue;
+      const mime = String(object.httpMetadata?.contentType || (String(key).endsWith('.png') ? 'image/png' : 'image/jpeg')).toLowerCase();
+      if (!mime.startsWith('image/')) continue;
+      const bytes = new Uint8Array(await object.arrayBuffer());
+      if (!bytes.byteLength) continue;
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      return `data:${mime};base64,${btoa(binary)}`;
+    } catch { /* try the next image size */ }
+  }
+  return null;
+}
+
+/** Speech transcript from the reel video when it is small enough for Whisper. */
+async function reelTranscript(env, post) {
+  if (!post.image_key || !env.FILES) return '';
+  try {
+    const object = await env.FILES.get(post.image_key);
+    if (!object) return '';
+    const mime = String(object.httpMetadata?.contentType || 'video/mp4').toLowerCase();
+    if (!mime.startsWith('video/')) return '';
+    const size = Number(object.size ?? 0);
+    // Both Whisper endpoints accept up to 25 MB; stay below it with a margin.
+    if (size <= 0 || size > 20 * 1024 * 1024) return '';
+    const bytes = new Uint8Array(await object.arrayBuffer());
+    if (!bytes.byteLength) return '';
+    const duration = Math.max(1, Math.min(600, Number(post.duration_ms || 0) / 1000 || 60));
+    const textOf = (result) => (result?.cues ?? []).map((cue) => cue?.text).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 1500);
+    let transcript = '';
+    if (env.OPENAI_API_KEY) {
+      try {
+        const name = String(object.key || post.image_key).split('/').pop() || 'reel.mp4';
+        const file = new File([bytes], name, { type: mime });
+        transcript = textOf(await openaiTranscribe(env, file, duration, ''));
+      } catch { transcript = ''; }
+    }
+    if (!transcript && env.AI) {
+      try { transcript = textOf(await workersAiTranscribe(env, bytes, duration, '')); } catch { transcript = ''; }
+    }
+    return transcript;
+  } catch { return ''; }
+}
+
+/**
+ * Analyse one reel and store its AI labels. Called after publish and by the
+ * scheduled backfill. Never throws when called from background work: the
+ * metadata fallback keeps the reel rankable if both AI providers fail.
+ */
+async function analyzeReelContent(env, postId) {
+  if (!env?.DB || (!env.OPENAI_API_KEY && !env.AI)) return null;
+  const post = await one(env,
+    `SELECT id, user_id, caption, title, tags, media_type, post_kind, image_key, poster_key, thumb_key, preview_key,
+            audio_title, audio_artist, duration_ms, created_at
+       FROM posts WHERE id = ? AND deleted_at IS NULL`, String(postId)).catch(() => null);
+  if (!post) return null;
+  if (String(post.media_type ?? '').toLowerCase() !== 'video' && post.post_kind !== 'reel') return null;
+  let intelligence = fallbackReelIntelligence(post, topicsFromPost(post));
+  let transcript = '';
+  let model = 'metadata-fallback';
+  try {
+    const [imageDataUrl, speech] = await Promise.all([
+      reelPosterDataUrl(env, post).catch(() => null),
+      reelTranscript(env, post).catch(() => ''),
+    ]);
+    transcript = speech;
+    const { system, prompt } = buildReelIntelligencePrompt(post, { transcript, imageAvailable: Boolean(imageDataUrl) });
+    let text = null;
+    if (env.OPENAI_API_KEY && imageDataUrl) {
+      try {
+        text = await openaiVisionJson(env, system, prompt, imageDataUrl);
+        if (text) model = 'gpt-4o-vision';
+      } catch { text = null; }
+    }
+    if (!text && env.OPENAI_API_KEY) {
+      try {
+        const result = await openaiRequest(env, 'chat/completions', {
+          model: 'gpt-4o',
+          temperature: 0.2,
+          max_tokens: 600,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: prompt },
+          ],
+        });
+        text = result?.choices?.[0]?.message?.content ?? null;
+        if (text) model = 'gpt-4o-text';
+      } catch { text = null; }
+    }
+    if (!text && env.AI) {
+      try {
+        text = await workersAiText(env, system, prompt, 600);
+        if (text) model = 'workers-ai-llama-3.3';
+      } catch { text = null; }
+    }
+    const parsed = parseReelIntelligenceResponse(text);
+    if (parsed) intelligence = parsed;
+  } catch (error) {
+    console.error('reel AI analysis fallback', String(error?.message ?? error).slice(0, 200));
+  }
+  const timestamp = now();
+  await run(env,
+    `INSERT INTO reel_intelligence (post_id, status, topics_json, hashtags_json, visual_tags_json, audio_tags_json, mood, language, summary, transcript, model, analyzed_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(post_id) DO UPDATE SET status=excluded.status, topics_json=excluded.topics_json, hashtags_json=excluded.hashtags_json,
+       visual_tags_json=excluded.visual_tags_json, audio_tags_json=excluded.audio_tags_json, mood=excluded.mood, language=excluded.language,
+       summary=excluded.summary, transcript=excluded.transcript, model=excluded.model, analyzed_at=excluded.analyzed_at, updated_at=excluded.updated_at`,
+    post.id, intelligence.status, JSON.stringify(intelligence.topics ?? []), JSON.stringify(intelligence.hashtags ?? []),
+    JSON.stringify(intelligence.visual_tags ?? []), JSON.stringify(intelligence.audio_tags ?? []),
+    intelligence.mood ?? null, intelligence.language ?? null, intelligence.summary ?? null,
+    transcript ? transcript.slice(0, 1500) : null, model, timestamp, timestamp);
+  return intelligence;
+}
+
+/** Backfill reels created before AI understanding was enabled (bounded per tick). */
+async function backfillReelIntelligence(env, limit = 2) {
+  if (!env?.DB || (!env.OPENAI_API_KEY && !env.AI)) return 0;
+  const missing = await all(env,
+    `SELECT p.id FROM posts p LEFT JOIN reel_intelligence ri ON ri.post_id = p.id
+      WHERE p.media_type = 'video' AND p.deleted_at IS NULL
+        AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
+        AND (ri.post_id IS NULL OR ri.status = 'failed')
+      ORDER BY p.created_at DESC LIMIT ?`, Math.max(1, Math.min(5, Number(limit) || 2))).catch(() => []);
+  let done = 0;
+  for (const row of missing) {
+    try { await analyzeReelContent(env, row.id); done += 1; }
+    catch (error) { console.error('reel intelligence backfill failed', String(error?.message ?? error).slice(0, 200)); }
+  }
+  return done;
 }
 
 function splitOptions(text, count = 3) {
@@ -15673,6 +15953,7 @@ export default {
       syncConnectedAiCharacters(env, undefined, HttpError),
       refreshAiCharacterStories(env),
       syncDueAiCharacterHighlights(env),
+      backfillReelIntelligence(env, 2),
     ]);
     const failure = results.find((result) => result.status === 'rejected');
     if (failure) throw failure.reason;

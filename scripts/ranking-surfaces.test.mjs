@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { getRankingProfile, rankHomeRows, rankReels, recordRankingSignal } from '../worker/src/ranking.js';
+import { buildTasteVector, collaborativeCandidateIds, collaborativePostScores, rankTasteNeighbors } from '../worker/src/reel-intelligence.js';
 import { createRankingWatch } from '../lib/rankingWatch.ts';
 
 const source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
@@ -42,11 +43,13 @@ test('both feed queries find an older favorite past page one of the inventory an
         catch (error) { db.exec('ROLLBACK'); throw error; }
       },
     } };
-    const routes = new Function('assert', 'getRankingProfile', 'rankHomeRows', 'rankReels', 'recordRankingSignal', `
+    const routes = new Function('assert', 'getRankingProfile', 'rankHomeRows', 'rankReels', 'recordRankingSignal', 'buildTasteVector', 'rankTasteNeighbors', 'collaborativeCandidateIds', 'collaborativePostScores', `
       ${extract('async function one(', '/* Schema (idempotent')}
       ${extract('const POST_COLUMNS', 'async function canViewPrivateAccount')}
       ${extract('const COMMENT_AUTHORS', '/**\n * The one read path')}
       ${extract('const REEL_SELECT', 'function mapReel')}
+      ${extract('async function getTasteNeighbors(', '/** Collaborative score per candidate')}
+      ${extract('async function similarUsersForPosts(', '// Score the full eligible inventory')}
       ${extract('async function rankedSurfaceRows', 'async function rankingSignal')}
       ${extract('async function likePost(', '/** POST or DELETE /api/comments')}
       ${extract('async function savePost(', 'async function listSavedPosts')}
@@ -64,7 +67,7 @@ test('both feed queries find an older favorite past page one of the inventory an
       const notify = async () => {};
       const sha256Hex = async (value) => Buffer.from(value).toString('hex');
       return { rankedSurfaceRows, likePost, savePost, sendMessage };
-    `)(assert, getRankingProfile, rankHomeRows, rankReels, recordRankingSignal);
+    `)(assert, getRankingProfile, rankHomeRows, rankReels, recordRankingSignal, buildTasteVector, rankTasteNeighbors, collaborativeCandidateIds, collaborativePostScores);
     const user = db.prepare('INSERT INTO users (id,username,is_private,created_at) VALUES (?,?,?,?)');
     const post = db.prepare('INSERT INTO posts (id,user_id,media_type,image_key,caption,tags,created_at,duration_ms) VALUES (?,?,\'video\',?,?,?,?,?)');
     const newer = '2026-12-24T00:00:00.000Z';

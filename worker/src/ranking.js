@@ -13,6 +13,14 @@
  *   3) freshness and quality, minus seen, blocked or low-quality content.
  */
 
+import {
+  aiHashtagsFromPost,
+  aiTopicsFromPost,
+  REEL_INTELLIGENCE_TABLES,
+  SIMILAR_USERS_HOME_WEIGHT,
+  SIMILAR_USERS_REELS_WEIGHT,
+} from './reel-intelligence.js';
+
 export const INTEREST_CATEGORIES = [
   'fashion', 'dance', 'comedy', 'music', 'food', 'travel', 'sports', 'football',
   'beauty', 'art', 'tech', 'gaming', 'fitness', 'movies', 'cars', 'pets',
@@ -74,6 +82,7 @@ export const RANKING_TABLES = [
     updated_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_ranking_blocked_topics_user ON ranking_blocked_topics (user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_ranking_blocked_creators_user ON ranking_blocked_creators (user_id)`,
+  ...REEL_INTELLIGENCE_TABLES,
 ];
 
 export async function ensureRankingSchema(env) {
@@ -176,7 +185,11 @@ export function hashtagsFromPost(post = {}) {
     const tag = cleanTopic(part);
     if (tag.length >= 2) tags.add(tag);
   }
-  return [...tags].slice(0, 20);
+  // AI labels from the reel understanding pass join the same private profile.
+  for (const tag of aiHashtagsFromPost(post)) {
+    if (tag.length >= 2) tags.add(tag);
+  }
+  return [...tags].slice(0, 24);
 }
 
 /** Build normalized topic list from tags, caption, audio and location. */
@@ -194,7 +207,9 @@ export function topicsFromPost(post = {}) {
   for (const word of String(post.caption ?? '').toLowerCase().split(/[^a-z0-9_#]+/)) {
     if (word.length >= 4 && !STOP_WORDS.has(word)) add(word);
   }
-  return [...topics].slice(0, 18);
+  // AI content, visual and audio labels are ranking topics too.
+  for (const label of aiTopicsFromPost(post)) add(label);
+  return [...topics].slice(0, 32);
 }
 
 export function topicsFromQuery(query) {
@@ -261,6 +276,19 @@ export async function recordRankingSignal(env, userId, input, timestamp = new Da
   }
   if (signal !== 'search' && !post) throw new Error('missing_post');
   if ((signal === 'search') && !input?.query) throw new Error('missing_query');
+  // Attach the stored AI labels so a like, save or full watch teaches the
+  // profile the same visual/audio/topic concepts the model found in the reel.
+  if (post?.id) {
+    const ai = await safeFirst(env,
+      `SELECT topics_json, hashtags_json, visual_tags_json, audio_tags_json
+         FROM reel_intelligence WHERE post_id = ?`, String(post.id));
+    if (ai) {
+      post.ai_topics = ai.topics_json;
+      post.ai_hashtags = ai.hashtags_json;
+      post.ai_visual_tags = ai.visual_tags_json;
+      post.ai_audio_tags = ai.audio_tags_json;
+    }
+  }
 
   const topics = signal === 'search'
     ? topicsFromQuery(input.query)
@@ -717,13 +745,23 @@ export function scoreCandidate(post, profile = {}, context = {}) {
   const learnedQuality = creatorQuality(stats);
   const quality = clamp01(0.6 * originalQuality + 0.4 * learnedQuality);
 
+  // 7) Collaborative matching: viewers with a close taste vector engaged with
+  // this reel. The score is 0 when there are no similar viewers, so cold-start
+  // and small-account ranking stay unchanged.
+  const similarUsers = clamp01(Number(context.similarUsersScore ?? post.similar_users_score ?? 0));
+  const similarUsersWeight = context.surface === 'reels'
+    ? SIMILAR_USERS_REELS_WEIGHT
+    : context.surface === 'home' ? SIMILAR_USERS_HOME_WEIGHT : 0;
+  const similarUsersPart = similarUsersWeight * similarUsers;
+
   const weighted =
     weights.interest * interest +
     weights.watch * watch +
     weights.relationship * relationship +
     weights.engagement * engagement +
     weights.recency * recency +
-    weights.quality * quality;
+    weights.quality * quality +
+    similarUsersPart;
 
   const penalties = { seen: 0, blockedTopic: 0, blockedCreator: 0, lowQuality: 0, fastSkip: 0, disinterest: Math.min(0.22, -negativeAffinity * 0.012) };
   if (post.seen) penalties.seen = 0.35;
@@ -742,6 +780,7 @@ export function scoreCandidate(post, profile = {}, context = {}) {
     engagement: Number((weights.engagement * engagement).toFixed(4)),
     recency: Number((weights.recency * recency).toFixed(4)),
     quality: Number((weights.quality * quality).toFixed(4)),
+    similarUsers: Number(similarUsersPart.toFixed(4)),
   };
   return {
     score: Number(score.toFixed(4)),
@@ -759,6 +798,7 @@ export function scoreCandidate(post, profile = {}, context = {}) {
         hashtags: Number(hashtagAffinity.toFixed(3)),
         sound: Number(soundAffinity.toFixed(3)),
         creatorAffinity: Number(creatorAffinity.toFixed(3)),
+        similarUsers: Number(similarUsers.toFixed(3)),
         coldStartTest: lowViewTest,
       },
       coldStartTest: lowViewTest,
@@ -776,6 +816,7 @@ export function scoreCandidate(post, profile = {}, context = {}) {
           : 'New topic test',
         watch: finishRate === null ? 'Predicted from early engagement' : `Finish rate ${(finishRate * 100).toFixed(0)}%${impressions < 40 ? ' (small audience test)' : ''}`,
         engagement: 'Share/save/comment/like per view',
+        similarUsers: similarUsers > 0 ? 'Viewers with similar taste engaged with this reel' : '',
         coldStart: lowViewTest ? 'Fresh low-view test audience' : '',
         recency: ageHours < 48 ? 'Fresh' : `${Math.floor(ageHours / 24)} days old`,
         quality: originalQuality < 0.35 ? 'Repost/spam/clickbait reduced' : 'Original content',
@@ -844,7 +885,11 @@ export function rankHomeRows(rows, profile = {}, options = {}) {
   const now = options.now;
   const scored = rows.map((row, index) => {
     const post = { ...row, topics: row.topics ?? topicsFromPost(row), is_following: Boolean(row.is_following), is_own: Boolean(row.is_own) };
-    const result = scoreCandidate(post, profile, { now, surface: options.scoreOrder ? 'home' : undefined });
+    const result = scoreCandidate(post, profile, {
+      now,
+      surface: options.scoreOrder ? 'home' : undefined,
+      similarUsersScore: Number(options.similarUserScores?.[row.id] ?? 0),
+    });
     return { row, post, index, ...result };
   });
   const usable = scored.filter((item) => !item.breakdown.blockedCreator && !item.breakdown.blockedTopicHits.length);
@@ -955,7 +1000,13 @@ export function rankReels(rows, profile = {}, options = {}) {
   const limit = options.limit ?? 5;
   const scored = rows.map((row, index) => {
     const post = { ...row, topics: row.topics ?? topicsFromPost(row), is_following: Boolean(row.is_following) };
-    const result = scoreCandidate(post, profile, { now: options.now, surface: options.scoreOrder ? 'reels' : undefined, smallCreatorBoost: options.smallCreatorBoost ?? 0.12, exploreNewTopicBoost: options.exploreNewTopicBoost ?? 0.08 });
+    const result = scoreCandidate(post, profile, {
+      now: options.now,
+      surface: options.scoreOrder ? 'reels' : undefined,
+      smallCreatorBoost: options.smallCreatorBoost ?? 0.12,
+      exploreNewTopicBoost: options.exploreNewTopicBoost ?? 0.08,
+      similarUsersScore: Number(options.similarUserScores?.[row.id] ?? 0),
+    });
     const stats = row.stats ?? {};
     const impressions = Number(stats.impressions ?? 0);
     const finish = impressions > 0 ? clamp01(Number(stats.completions ?? 0) / impressions) : 0.3;

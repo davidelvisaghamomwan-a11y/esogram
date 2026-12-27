@@ -13,7 +13,8 @@ source = source.slice(0, start)
   + source.slice(end, source.indexOf('const ROUTES'))
   + `\nexport { ${handlers.join(', ')} };\n`;
 const rankingUrl = new URL('../worker/src/ranking.js', import.meta.url).href;
-source = `import { ensureRankingSchema, recordRankingSignal, getRankingProfile, resetRankingPreferences, removeRankingTopic, deleteRankingUserData, rankHomeRows, rankReels, rankExploreRows, rankSuggestedPeople, scoreCandidate, topicsFromPost, isCarouselPost, saveOnboarding, saveLocale, rankColdStartHome, rankColdStartReels, rankColdStartExplore, INTEREST_CATEGORIES, normalizeInterests, rowMatchesLocation, detectLanguage } from '${rankingUrl}';\n` + 'const AI_CHARACTER_SCHEMA=[];\n' + source;
+const intelligenceUrl = new URL('../worker/src/reel-intelligence.js', import.meta.url).href;
+source = `import { ensureRankingSchema, recordRankingSignal, getRankingProfile, resetRankingPreferences, removeRankingTopic, deleteRankingUserData, rankHomeRows, rankReels, rankExploreRows, rankSuggestedPeople, scoreCandidate, topicsFromPost, isCarouselPost, saveOnboarding, saveLocale, rankColdStartHome, rankColdStartReels, rankColdStartExplore, INTEREST_CATEGORIES, normalizeInterests, rowMatchesLocation, detectLanguage } from '${rankingUrl}';\nimport { buildTasteVector, rankTasteNeighbors, collaborativeCandidateIds, collaborativePostScores } from '${intelligenceUrl}';\n` + 'const AI_CHARACTER_SCHEMA=[];\n' + source;
 const mod = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const { rankingSignal, rankingInterests, rankingReset, rankingExplain, explore, discoverExplore, listReels, suggestedPeople, purgeAccount } = mod;
 
@@ -136,7 +137,10 @@ assert.equal(bOnboarding, 1, 'Reset must not touch another user');
 // Account deletion purge clears every ranking table for the deleted user.
 await rankingSignal(req('/api/ranking/signal', 'uB', 'POST', { postId: 'pC', signal: 'photo_dwell' }), env);
 db.prepare(`INSERT OR REPLACE INTO ranking_onboarding (user_id, interests_json, country, city, language, skipped, onboarding_done_at, created_at, updated_at) VALUES ('uB','["music","art","tech"]','GB','London','en',0,?,?,?)`).run(NOW, NOW, NOW);
+db.prepare(`INSERT INTO posts (id, user_id, image_key, media_type, created_at, moderation_status) VALUES ('pBdelete', 'uB', 'post/uB/x.mp4', 'video', ?, 'approved')`).run(NOW);
+db.prepare(`INSERT INTO reel_intelligence (post_id, status, topics_json, updated_at) VALUES ('pBdelete', 'ready', '["music"]', ?)`).run(NOW);
 await purgeAccount(env, 'uB');
+assert.equal(db.prepare("SELECT COUNT(*) AS total FROM reel_intelligence WHERE post_id='pBdelete'").get().total, 0, 'Account purge deletes AI rows for its posts');
 const afterPurge = db.prepare(`SELECT
   (SELECT COUNT(*) FROM ranking_signals WHERE user_id = 'uB') +
   (SELECT COUNT(*) FROM ranking_topics WHERE user_id = 'uB') +

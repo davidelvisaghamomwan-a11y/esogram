@@ -1253,6 +1253,17 @@ CREATE TABLE IF NOT EXISTS ranking_signals (
   topics_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ranking_signals_user ON ranking_signals (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ranking_signals_post ON ranking_signals (post_id, created_at DESC);
+-- AI understanding of each reel: topics, hashtags, visual/audio labels, summary.
+-- Written once after publish and shared by every viewer's ranking (no user data).
+CREATE TABLE IF NOT EXISTS reel_intelligence (
+  post_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'ready',
+  topics_json TEXT NOT NULL DEFAULT '[]', hashtags_json TEXT NOT NULL DEFAULT '[]',
+  visual_tags_json TEXT NOT NULL DEFAULT '[]', audio_tags_json TEXT NOT NULL DEFAULT '[]',
+  mood TEXT, language TEXT, summary TEXT, transcript TEXT, model TEXT,
+  analyzed_at TEXT, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reel_intelligence_status ON reel_intelligence (status, updated_at);
 CREATE TABLE IF NOT EXISTS ranking_topics (
   user_id TEXT NOT NULL, topic TEXT NOT NULL, score REAL NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL, PRIMARY KEY (user_id, topic)
