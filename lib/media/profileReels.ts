@@ -29,6 +29,9 @@ export async function loadProfileReels(
         if (typeof item.duration === 'number' && item.duration > 0) {
           reel.duration = Math.max(1, Math.round(item.duration / 1000));
         }
+        // The profile grid decides pinned order and the badge, not the feed.
+        reel.pinned = Boolean(item.pinned);
+        reel.pinnedAt = item.pinnedAt ?? null;
         ids.add(reel.id);
         reels.push(reel);
       }

@@ -125,6 +125,10 @@ export type Reel = {
   subscriberPreviewSeconds?: number;
   /** Labels shown on the reel (Paid partnership, Promotional content, AI-generated). */
   privacyLabels?: string[];
+  /** True when the owner pinned this reel to the top of their profile. */
+  pinned?: boolean;
+  /** When the reel was pinned, newest first. Null when not pinned. */
+  pinnedAt?: string | null;
   /** Tagged accounts with their position, show time and movement keyframes. */
   tagPins: ReelTagPin[];
 };

@@ -46,6 +46,10 @@ export type GridItem = {
   /** Only-you posts show a lock icon on the owner's grid. */
   audience?: string;
   privacyLabels?: string[];
+  /** Pinned posts sit first and show a pin badge for every viewer. */
+  pinned?: boolean;
+  pinnedAt?: string | null;
+  createdAt?: string;
 };
 
 const MAX_WIDTH = 600;
@@ -152,6 +156,8 @@ export function ProfileGrid({
   loading = false,
   onPressPost,
   onPressReel,
+  /** Own profile only: long-press opens the Pin to profile / Unpin sheet. */
+  onLongPressItem,
   tagged = false,
   reels = false,
   emptyDescription,
@@ -166,6 +172,7 @@ export function ProfileGrid({
   loading?: boolean;
   onPressPost: (postId: string) => void;
   onPressReel?: (reelId: string) => void;
+  onLongPressItem?: (item: GridItem) => void;
   /** Tagged thumbnails are square and always carry the person-tag marker. */
   tagged?: boolean;
   /** Reels tab: 3:4 covers with only a bottom-left play triangle and view count. */
@@ -245,6 +252,8 @@ export function ProfileGrid({
       renderItem={({ item }) => (
         <TouchableOpacity
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
+          onLongPress={onLongPressItem ? () => onLongPressItem(item) : undefined}
+          delayLongPress={350}
           style={{ width: tileWidth, aspectRatio: tileAspectRatio }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
@@ -265,8 +274,13 @@ export function ProfileGrid({
               placeholder={GRID_PLACEHOLDER}
             />
           )}
+          {item.pinned ? (
+            <View style={styles.pinBadge} accessibilityLabel="Pinned to profile">
+              <Ionicons name="pin" size={13} color="#FFFFFF" />
+            </View>
+          ) : null}
           {item.audience === 'ONLY_ME' ? (
-            <View style={styles.lockBadge} accessibilityLabel="Only you can see this post">
+            <View style={[styles.lockBadge, item.pinned ? styles.lockBadgeShifted : null]} accessibilityLabel="Only you can see this post">
               <Ionicons name="lock-closed" size={13} color="#FFFFFF" />
             </View>
           ) : null}
@@ -315,7 +329,9 @@ const styles = StyleSheet.create({
   reelGradient: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '34%', minHeight: 44 },
   reelViews: { position: 'absolute', left: 7, bottom: 6, flexDirection: 'row', alignItems: 'center', gap: 4 },
   carouselBadge: { position: 'absolute', right: 7, top: 6 },
+  pinBadge: { position: 'absolute', left: 7, top: 7, width: 24, height: 24, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
   lockBadge: { position: 'absolute', left: 7, top: 7, width: 24, height: 24, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
+  lockBadgeShifted: { left: 37 },
   empty: { paddingVertical: 44, alignItems: 'center', gap: 8, width: '100%' },
   footer: { paddingVertical: 16, alignItems: 'center', width: '100%' },
   emptyText: { fontSize: 14, textAlign: 'center' },
