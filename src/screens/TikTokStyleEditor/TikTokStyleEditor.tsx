@@ -1836,23 +1836,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [filterTabBoxes, setFilterTabBoxes] = useState<Record<string, { x: number; width: number }>>({});
   const filterUnderlineX = useRef(new Animated.Value(0)).current;
   const [filterCell, setFilterCell] = useState<string | null>(null);
-  const railSections = (): FilterRailSection[] => FILTER_SECTIONS
-    .map((section) => filterSections.current[section.tab])
+  const railSections = (): FilterRailSection[] => (['Trending', ...FILTER_TABS, 'Online'] as const)
+    .map((tab) => filterSections.current[tab])
     .filter((section): section is FilterRailSection => Boolean(section));
   const filterRowOffset = useRef(0);
   const filterRowMax = () => Math.max(0, filterRowContent.current - filterRowViewport.current);
   const releaseFilterTabLock = () => {
     if (filterTabLockTimer.current) { clearTimeout(filterTabLockTimer.current); filterTabLockTimer.current = null; }
-    if (!filterTabLock.current) return;
     filterTabLock.current = false;
-    if (filterTabRef.current === 'Online') return;
-    const sections = railSections();
-    if (!sections.length) return;
-    const next = filterTabAtOffset(filterRowOffset.current, filterAnchor.current, sections, filterTabRef.current as FilterTab | 'Trending', undefined, filterRowMax()) as FilterTab | 'Trending';
-    if (next !== filterTabRef.current) {
-      filterTabRef.current = next;
-      setFilterTab(next);
-    }
+  };
+  const beginFilterRowDrag = () => {
+    if (filterTabLockTimer.current) { clearTimeout(filterTabLockTimer.current); filterTabLockTimer.current = null; }
+    filterTabLock.current = false;
   };
   const pickFilterTab = (tab: FilterTab | 'Trending' | 'Online') => {
     filterTabRef.current = tab;
@@ -1861,28 +1856,36 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     filterTabLock.current = true;
     if (filterTabLockTimer.current) clearTimeout(filterTabLockTimer.current);
     filterTabLockTimer.current = setTimeout(() => { filterTabLockTimer.current = null; releaseFilterTabLock(); }, 900);
-    const x = Math.min(filterRowMax(), filterTabScrollTarget(tab, filterAnchor.current, railSections()));
-    filterRowRef.current?.scrollTo({ x, animated: true });
+    const box = filterTabBoxes[tab];
+    const x = box && filterTabViewport.current > 0
+      ? centeredTabScrollX(box, filterTabViewport.current, filterTabContent.current)
+      : Math.min(filterRowMax(), filterTabScrollTarget(tab, filterAnchor.current, railSections()));
+    filterTabRowRef.current?.scrollTo({ x, animated: true });
   };
   // Scroll listener: the active tab follows the first category at the divider
   // line. A small dead band stops the tab flicking at a boundary.
   const onFilterRowScroll = (event: { nativeEvent: { contentOffset: { x: number } } }) => {
     const offsetX = event.nativeEvent.contentOffset.x;
     filterRowOffset.current = offsetX;
-    if (filterTabLock.current || filterTabRef.current === 'Online') return;
+    if (filterTabLock.current) return;
     const sections = railSections();
     if (!sections.length) return;
-    const next = filterTabAtOffset(offsetX, filterAnchor.current, sections, filterTabRef.current as FilterTab | 'Trending', undefined, filterRowMax()) as FilterTab | 'Trending';
+    if (offsetX <= 1) {
+      const first = sections[0].tab as FilterTab | 'Trending' | 'Online';
+      if (first !== filterTabRef.current) { filterTabRef.current = first; setFilterTab(first); }
+      return;
+    }
+    const next = filterTabAtOffset(offsetX, filterAnchor.current, sections, filterTabRef.current as FilterTab | 'Trending' | 'Online', undefined, filterRowMax()) as FilterTab | 'Trending' | 'Online';
     if (next !== filterTabRef.current) {
       filterTabRef.current = next;
       setFilterTab(next);
     }
   };
-  // Keep the active tab fully visible and slide the underline to it.
+  // Center the active tab only after a tap. Manual swipes must not fight the finger.
   useEffect(() => {
     const box = filterTabBoxes[filterTab];
     if (!box) return;
-    if (filterTabViewport.current > 0) {
+    if (filterTabLock.current && filterTabViewport.current > 0) {
       const x = centeredTabScrollX(box, filterTabViewport.current, filterTabContent.current);
       filterTabRowRef.current?.scrollTo({ x, animated: true });
     }
@@ -7796,9 +7799,23 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             style={[styles.tiktokFilterTabScroll, pickerRtl && styles.filterRtl]}
             horizontal
             showsHorizontalScrollIndicator={false}
-            onLayout={(event) => { filterTabViewport.current = event.nativeEvent.layout.width; }}
-            onContentSizeChange={(width) => { filterTabContent.current = width; }}
+            onScroll={onFilterRowScroll}
+            scrollEventThrottle={16}
+            onScrollBeginDrag={beginFilterRowDrag}
+            onMomentumScrollEnd={releaseFilterTabLock}
+            onLayout={(event) => {
+              filterTabViewport.current = event.nativeEvent.layout.width;
+              filterRowViewport.current = event.nativeEvent.layout.width;
+            }}
+            onContentSizeChange={(width) => {
+              filterTabContent.current = width;
+              filterRowContent.current = width;
+            }}
             contentContainerStyle={styles.tiktokFilterTabs}>
+            <View pointerEvents="none" style={styles.filterTabAnchor} onLayout={(event) => {
+              const { x, width } = event.nativeEvent.layout;
+              filterAnchor.current = x + width;
+            }} />
             {(['Trending', ...FILTER_TABS, 'Online'] as const).map((tab, tabIndex) => {
               const active = filterTab === tab;
               return (
@@ -7811,6 +7828,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   onPress={() => pickFilterTab(tab)}
                   onLayout={(event) => {
                     const { x, width } = event.nativeEvent.layout;
+                    const section = { tab };
+                    filterSections.current[section.tab] = { tab: section.tab, start: x, end: x + width };
                     setFilterTabBoxes((previous) => previous[tab]?.x === x && previous[tab]?.width === width
                       ? previous : { ...previous, [tab]: { x, width } });
                   }}
@@ -8796,6 +8815,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     filterStrengthValue: { color: '#FFFFFF', fontSize: 13, fontWeight: '600', minWidth: 42, textAlign: 'right', fontVariant: ['tabular-nums'] },
     filterRtl: { transform: [{ scaleX: -1 }] },
     tiktokFilterTabs: { direction: 'ltr', height: 44, alignItems: 'center', gap: 20 },
+    filterTabAnchor: { position: 'absolute', left: 0, top: 0, width: 1, height: 1 },
     tiktokFilterTab: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
     tiktokFilterTabText: { color: 'rgba(255,255,255,0.65)', fontSize: 15, fontWeight: '500' },
     tiktokFilterTabTextActive: { color: '#FFFFFF', fontWeight: '600' },
