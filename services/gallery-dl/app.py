@@ -601,7 +601,10 @@ def _extract_with_providers(prefix, providers):
                 break
             continue
         except Exception as error:
-            failures.append(classify_provider_error(provider, str(error)[:300]))
+            classified = classify_provider_error(provider, str(error)[:300])
+            failures.append(classified)
+            if classified.code == "instagram_rate_limited":
+                break
             continue
         if items:
             return items, provider
