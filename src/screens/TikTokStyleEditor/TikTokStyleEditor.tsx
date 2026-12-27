@@ -4023,6 +4023,33 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     }
   }, []);
 
+  // The cover screen edits live; Cancel restores this saved copy, Save keeps it.
+  const coverBackup = useRef<{ cover: CoverChoice; text: string; color: string; time: number } | null>(null);
+  const coverScrollRef = useRef<ScrollView>(null);
+  const openCoverEditor = useCallback(() => {
+    coverBackup.current = { cover, text: coverText, color: coverColor, time: coverTimeMs };
+    if (!cover && clips[0]?.type === 'photo') setCover({ kind: 'picture', uri: clips[0].uri });
+    setCoverOpen(true);
+  }, [clips, cover, coverColor, coverText, coverTimeMs]);
+  const cancelCoverEdit = useCallback(() => {
+    const backup = coverBackup.current;
+    if (backup) {
+      setCover(backup.cover);
+      setCoverText(backup.text);
+      setCoverColor(backup.color);
+      setCoverTimeMs(backup.time);
+    }
+    coverBackup.current = null;
+    Keyboard.dismiss();
+    setCoverOpen(false);
+  }, []);
+  const saveCoverEdit = useCallback(() => {
+    if (!cover && clips[0]?.type === 'photo') setCover({ kind: 'picture', uri: clips[0].uri });
+    coverBackup.current = null;
+    Keyboard.dismiss();
+    setCoverOpen(false);
+  }, [clips, cover]);
+
   const musicRelease = useRef<Promise<unknown>>(Promise.resolve());
   const cancelMusicTimeouts = useRef<(() => void) | null>(null);
   const stopMusicSound = useCallback(() => {
@@ -5597,7 +5624,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     }
     if (step === 'post') {
       if (postPreview) { setPostPreview(false); pauseVideo(); }
-      else if (coverOpen) setCoverOpen(false);
+      else if (coverOpen) cancelCoverEdit();
       else if (!composerBack.current?.()) { setStep('edit'); setPlaying(true); }
       return;
     }
@@ -6001,7 +6028,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const visibleTexts = texts.filter((item) => item.text.trim() && isVisible(item) && (!textEditing || item.id !== selectedText?.id));
   // While the cover text is typed, keep the cover small so the field stays above the keys.
   const typingCover = keyboardLift > 0 && coverOpen;
-  const coverPreviewWidth = Math.round(screenWidth * (typingCover ? 0.26 : 0.5));
+  const coverPreviewWidth = Math.min(300, Math.round(screenWidth * (typingCover ? 0.32 : 0.68)));
+  const coverPhotoClips = clips.map((item, index) => ({ item, index })).filter(({ item }) => item.type === 'photo');
+  const currentPhotoUri = coverPhotoClips[0]?.item.uri ?? null;
+  const coverPreviewUri = cover?.uri ?? currentPhotoUri;
   const visibleStickers = stickers.filter(isVisible);
   const syncPhotoCarousel = (offsetX: number) => {
     const next = Math.round(offsetX / Math.max(1, screenWidth));
@@ -6955,7 +6985,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <SwipeSheet inline styles={styles} bottomInset={storyFooterVisible ? storyFooterHeight : 0} onClose={() => setMoreOpen(false)} closeLabel="Close more tools">
           <View style={styles.gridRow}>
             <GridTool styles={styles} label="Draw" icon="pencil-outline" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
-            <GridTool styles={styles} label="Cover" icon="image-outline" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCoverOpen(true); }} />
+            <GridTool styles={styles} label="Cover" icon="image-outline" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); openCoverEditor(); }} />
             <GridTool styles={styles} label="Voiceover" icon="ellipse" disabled={busy} onPress={() => { setMoreOpen(false); openVoiceover(); }} />
             <GridTool styles={styles} label="Captions" glyph="CC" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
             {clip.type === 'video' ? (
@@ -7265,10 +7295,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <EditorPostComposer backHandler={composerBack} draft={postDraft} onDetails={(patch) => setDetails((previous) => ({ ...previous, ...patch }))} caption={caption} onCaption={setCaption} audience={audience} choices={AUDIENCES}
           privacy={privacy} onPrivacy={applyPrivacy} onAudience={setAudience} location={postLocation} onLocation={setPostLocation}
           video={clip.type === 'video'} cover={cover?.uri || (clips[0].type === 'photo' ? clips[0].uri : thumbnails[clips[0].uri])}
-          editableCover onCover={() => setCoverOpen(true)}
+          editableCover onCover={openCoverEditor}
           canAdd={clips.length < 10} onAdd={() => setGalleryOpen(true)} onBack={requestClose}
           onPreview={() => { setPostPreview(true); setPlaying(true); void videoRef.current?.playAsync().catch(() => {}); }}
-          onDraft={() => void saveDraftAndClose()} onPost={() => void post()} progress={progress} error={error} />
+          onDraft={() => void saveDraftAndClose()} onPost={() => void post()} progress={progress} error={error} soundTitle={music?.title} />
       ) : null}
 
       {/* Captions sheet: generate, edit lines, style and remove filler words. */}
@@ -7353,59 +7383,129 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         </View>
       ) : null}
 
-      {/* Cover screen: a frame of the video or an uploaded picture, with text on it. */}
+      {/* Cover screen: a 3:4 crop preview, photo or frame strip, upload, text and colours. */}
       {coverOpen && !drawing ? (
-        <View style={[styles.textScreen, { bottom: storyFooterVisible ? storyFooterHeight : 0 }]}>
-          <GlassBackdrop inline />
-          <View style={styles.textScreenTop}>
-            <Text style={styles.sectionLabel}>Cover</Text>
-            <ToolButton label="Done" onPress={() => setCoverOpen(false)} />
+        <View style={[styles.coverEditor, { bottom: storyFooterVisible ? storyFooterHeight : 0 }]}>
+          <View style={[styles.coverEditorHeader, { paddingTop: insetTop + 6 }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Cancel cover editing" onPress={cancelCoverEdit} style={styles.coverHeaderButton}>
+              <Ionicons name="chevron-back" size={26} color={SOLID_WHITE} />
+            </Pressable>
+            <Text accessibilityRole="header" style={styles.coverEditorTitle}>Edit cover</Text>
+            <View style={styles.coverHeaderButton} />
           </View>
-          <View style={styles.coverPreview}>
-            {cover ? (
-              <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={coverPreviewWidth} height={Math.round((coverPreviewWidth * 16) / 9)} />
-            ) : (
-              <Text style={styles.hint}>Choose a frame or upload a picture</Text>
-            )}
-          </View>
-          {clips[0]?.type === 'video' && !typingCover ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-              {coverFrames.map((frame) => (
-                <Pressable
-                  key={frame.time}
-                  accessibilityRole="button"
-                  accessibilityLabel="Use this frame as the cover"
-                  accessibilityState={{ selected: cover?.uri === frame.uri }}
-                  onPress={() => { setCover({ kind: 'frame', uri: frame.uri }); setCoverTimeMs(Math.round(frame.time * 1000)); }}
-                  style={[styles.filterThumb, cover?.uri === frame.uri && styles.filterThumbSelected]}>
-                  <Image source={{ uri: frame.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+          <ScrollView ref={coverScrollRef} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+            contentContainerStyle={[styles.coverEditorContent, { paddingBottom: insetBottom + 14 }]}>
+            <View style={styles.coverStage}>
+              {coverPreviewUri ? (
+                <View style={[styles.coverCropFrame, { width: coverPreviewWidth, height: Math.round((coverPreviewWidth * 4) / 3) }]}>
+                  <CoverArt uri={coverPreviewUri} text={coverText} color={coverColor}
+                    width={coverPreviewWidth} height={Math.round((coverPreviewWidth * 4) / 3)} />
+                  <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                    <View style={[styles.coverCropTag, { top: coverPreviewWidth * 0.05, left: coverPreviewWidth * 0.05 }]}>
+                      <Ionicons name="crop-outline" size={12} color={SOLID_WHITE} />
+                      <Text style={styles.coverCropTagLabel}>3:4 cover</Text>
+                    </View>
+                    <View style={[styles.coverCorner, styles.coverCornerTL]} />
+                    <View style={[styles.coverCorner, styles.coverCornerTR]} />
+                    <View style={[styles.coverCorner, styles.coverCornerBL]} />
+                    <View style={[styles.coverCorner, styles.coverCornerBR]} />
+                    <View style={[styles.coverCropTick, styles.coverCropTickTop]} />
+                    <View style={[styles.coverCropTick, styles.coverCropTickBottom]} />
+                    <View style={[styles.coverCropTickV, styles.coverCropTickLeft]} />
+                    <View style={[styles.coverCropTickV, styles.coverCropTickRight]} />
+                  </View>
+                </View>
+              ) : (
+                <View style={[styles.coverEmptyPreview, { width: coverPreviewWidth, height: Math.round((coverPreviewWidth * 4) / 3) }]}>
+                  <Ionicons name="image-outline" size={32} color={chrome.subtle} />
+                  <Text style={styles.coverEmptyText}>Choose a frame or upload a picture</Text>
+                </View>
+              )}
+              {!typingCover ? (
+                <View style={styles.coverStageHint}>
+                  <Ionicons name="scan-outline" size={14} color={chrome.muted} />
+                  <Text style={styles.coverStageHintText}>3:4 cover preview</Text>
+                </View>
+              ) : null}
+            </View>
+
+            <View style={styles.coverSheet}>
+              <View style={styles.coverSheetHandle} />
+              <View style={styles.coverSheetHead}>
+                <Text style={styles.coverSheetTitle}>Choose cover photo</Text>
+                <View style={styles.coverSheetActions}>
+                  {currentPhotoUri && !(cover?.kind === 'picture' && cover.uri === currentPhotoUri) ? (
+                    <Pressable accessibilityRole="button" accessibilityLabel="Use current photo" disabled={busy}
+                      onPress={() => setCover({ kind: 'picture', uri: currentPhotoUri })} style={styles.coverTextAction}>
+                      <Text style={styles.coverTextActionLabel}>Use current photo</Text>
+                    </Pressable>
+                  ) : null}
+                  {cover ? (
+                    <Pressable accessibilityRole="button" accessibilityLabel="Reset cover" disabled={busy}
+                      onPress={() => setCover(null)} style={styles.coverTextAction}>
+                      <Text style={styles.coverResetActionLabel}>Reset cover</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.coverThumbs}>
+                {clips[0]?.type === 'video' && !typingCover ? coverFrames.map((frame) => (
+                  <Pressable key={frame.time} accessibilityRole="button" accessibilityLabel="Use this frame as the cover"
+                    accessibilityState={{ selected: cover?.uri === frame.uri }}
+                    onPress={() => { setCover({ kind: 'frame', uri: frame.uri }); setCoverTimeMs(Math.round(frame.time * 1000)); }}
+                    style={[styles.coverThumb, cover?.uri === frame.uri && styles.coverThumbSelected]}>
+                    <Image source={{ uri: frame.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                  </Pressable>
+                )) : null}
+                {clips[0]?.type !== 'video' ? coverPhotoClips.map(({ item, index }) => {
+                  const selected = cover?.kind === 'picture' && cover.uri === item.uri;
+                  return (
+                    <Pressable key={`${index}:${item.uri}`} accessibilityRole="button"
+                      accessibilityLabel={`Use photo ${index + 1} as the cover`} accessibilityState={{ selected }}
+                      onPress={() => setCover({ kind: 'picture', uri: item.uri })}
+                      style={[styles.coverThumb, selected && styles.coverThumbSelected]}>
+                      <Image source={{ uri: item.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                    </Pressable>
+                  );
+                }) : null}
+                <Pressable accessibilityRole="button" accessibilityLabel="Upload picture" disabled={busy}
+                  onPress={uploadCoverPicture} style={styles.coverUploadThumb}>
+                  <Ionicons name="arrow-up-circle-outline" size={24} color={SOLID_WHITE} />
+                  <Text style={styles.coverUploadLabel}>Upload</Text>
                 </Pressable>
-              ))}
-            </ScrollView>
-          ) : null}
-          {clips[0]?.type === 'photo' && !cover ? <ToolButton label="Use current photo" onPress={() => setCover({ kind: 'picture', uri: clips[0].uri })} /> : null}
-          {cover ? <ToolButton label="Reset cover" onPress={() => setCover(null)} /> : null}
-          <ToolButton label="Upload picture"  disabled={busy} onPress={uploadCoverPicture} />
-          <TextInput
-            value={coverText}
-            onChangeText={setCoverText}
-            placeholder="Add text on cover"
-            placeholderTextColor={chrome.subtle}
-            maxLength={60}
-            style={styles.caption}
-          />
-          <View style={styles.swatchRow}>
-            {TEXT_COLORS.map((color) => (
-              <Pressable
-                key={color}
-                accessibilityRole="button"
-                accessibilityLabel={`Cover text colour ${color}`}
-                accessibilityState={{ selected: coverColor === color }}
-                onPress={() => setCoverColor(color)}
-                style={[styles.swatch, { backgroundColor: color }, coverColor === color && styles.swatchSelected]}
-              />
-            ))}
-          </View>
+              </ScrollView>
+
+              <View style={styles.coverInputRow}>
+                <Ionicons name="pencil-outline" size={18} color={chrome.subtle} />
+                <TextInput value={coverText} onChangeText={setCoverText}
+                  onFocus={() => setTimeout(() => coverScrollRef.current?.scrollToEnd({ animated: true }), 180)}
+                  placeholder="Add text on cover" placeholderTextColor={chrome.subtle} maxLength={60}
+                  accessibilityLabel="Cover text" style={styles.coverInput} />
+                <Text style={styles.coverCount}>{characterCount(coverText)} / 60</Text>
+              </View>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.coverSwatches}>
+                {TEXT_COLORS.map((color) => (
+                  <Pressable key={color} accessibilityRole="button" accessibilityLabel={`Cover text colour ${color}`}
+                    accessibilityState={{ selected: coverColor === color }} onPress={() => setCoverColor(color)}
+                    style={[styles.coverSwatch, { backgroundColor: color }, color === '#FFFFFF' && styles.coverSwatchLight,
+                      coverColor === color && styles.coverSwatchSelected]} />
+                ))}
+              </ScrollView>
+
+              <View style={styles.coverDock}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Cancel" onPress={cancelCoverEdit}
+                  style={[styles.coverDockButton, styles.coverCancel]}>
+                  <Text style={styles.coverDockLabel}>Cancel</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="Save cover" disabled={busy} onPress={saveCoverEdit}
+                  style={[styles.coverDockButton, styles.coverSave, busy && styles.coverDockDisabled]}>
+                  <Text style={styles.coverDockLabel}>Save cover</Text>
+                </Pressable>
+              </View>
+            </View>
+          </ScrollView>
         </View>
       ) : null}
 
@@ -8685,6 +8785,56 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     checkBoxOn: { backgroundColor: chrome.primary, borderColor: chrome.primary },
     coverPreview: { alignSelf: 'center', borderRadius: radius.md, overflow: 'hidden' },
+    coverEditor: { ...StyleSheet.absoluteFillObject, zIndex: 30, elevation: 30, backgroundColor: chrome.canvas },
+    coverEditorHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingBottom: 6, minHeight: 54 },
+    coverHeaderButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+    coverEditorTitle: { flex: 1, textAlign: 'center', color: SOLID_WHITE, fontSize: 17, fontWeight: '800' },
+    coverEditorContent: { paddingHorizontal: 16 },
+    coverStage: { alignItems: 'center', gap: 10, paddingTop: 6, paddingBottom: 14 },
+    coverCropFrame: { borderRadius: 6, overflow: 'hidden', backgroundColor: chrome.input },
+    coverCropTag: { position: 'absolute', flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 25, paddingHorizontal: 9, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.56)' },
+    coverCropTagLabel: { color: SOLID_WHITE, fontSize: 10.5, fontWeight: '700' },
+    coverCorner: { position: 'absolute', width: 26, height: 26, borderColor: SOLID_WHITE },
+    coverCornerTL: { left: 0, top: 0, borderLeftWidth: 4, borderTopWidth: 4, borderTopLeftRadius: 6 },
+    coverCornerTR: { right: 0, top: 0, borderRightWidth: 4, borderTopWidth: 4, borderTopRightRadius: 6 },
+    coverCornerBL: { left: 0, bottom: 0, borderLeftWidth: 4, borderBottomWidth: 4, borderBottomLeftRadius: 6 },
+    coverCornerBR: { right: 0, bottom: 0, borderRightWidth: 4, borderBottomWidth: 4, borderBottomRightRadius: 6 },
+    coverCropTick: { position: 'absolute', left: '50%', marginLeft: -11, width: 22, height: 4, borderRadius: 2, backgroundColor: SOLID_WHITE },
+    coverCropTickTop: { top: 0 },
+    coverCropTickBottom: { bottom: 0 },
+    coverCropTickV: { position: 'absolute', top: '50%', marginTop: -11, width: 4, height: 22, borderRadius: 2, backgroundColor: SOLID_WHITE },
+    coverCropTickLeft: { left: 0 },
+    coverCropTickRight: { right: 0 },
+    coverEmptyPreview: { borderRadius: 6, backgroundColor: chrome.input, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 16 },
+    coverEmptyText: { color: chrome.subtle, fontSize: 13, textAlign: 'center' },
+    coverStageHint: { minHeight: 28, paddingHorizontal: 13, borderRadius: 14, backgroundColor: chrome.control, flexDirection: 'row', alignItems: 'center', gap: 6 },
+    coverStageHintText: { color: chrome.muted, fontSize: 12 },
+    coverSheet: { backgroundColor: chrome.dock, borderRadius: 24, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 16, gap: 12 },
+    coverSheetHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: chrome.handle, alignSelf: 'center' },
+    coverSheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+    coverSheetTitle: { color: SOLID_WHITE, fontSize: 16, fontWeight: '700' },
+    coverSheetActions: { flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
+    coverTextAction: { minHeight: 36, justifyContent: 'center' },
+    coverTextActionLabel: { color: EDITOR_PINK, fontSize: 13, fontWeight: '700' },
+    coverResetActionLabel: { color: chrome.subtle, fontSize: 13, fontWeight: '700' },
+    coverThumbs: { flexDirection: 'row', gap: 8, alignItems: 'center', paddingVertical: 1 },
+    coverThumb: { width: 72, height: 72, borderRadius: 9, overflow: 'hidden', backgroundColor: chrome.input, borderWidth: 2, borderColor: 'transparent' },
+    coverThumbSelected: { borderColor: SOLID_WHITE },
+    coverUploadThumb: { width: 72, height: 72, borderRadius: 9, borderWidth: 1, borderStyle: 'dashed', borderColor: chrome.subtle, backgroundColor: chrome.input, alignItems: 'center', justifyContent: 'center', gap: 4 },
+    coverUploadLabel: { color: SOLID_WHITE, fontSize: 10, fontWeight: '700' },
+    coverInputRow: { minHeight: 48, borderRadius: 12, backgroundColor: chrome.surfaceRaised, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+    coverInput: { flex: 1, color: SOLID_WHITE, fontSize: 15, paddingVertical: 0, minHeight: 46 },
+    coverCount: { color: chrome.subtle, fontSize: 11, fontVariant: ['tabular-nums'] },
+    coverSwatches: { flexDirection: 'row', gap: 10, alignItems: 'center', paddingVertical: 2 },
+    coverSwatch: { width: 30, height: 30, borderRadius: 15, borderWidth: 2, borderColor: 'transparent' },
+    coverSwatchLight: { borderColor: chrome.subtle },
+    coverSwatchSelected: { borderColor: SOLID_WHITE, borderWidth: 3 },
+    coverDock: { flexDirection: 'row', gap: 10, marginTop: 2 },
+    coverDockButton: { flex: 1, minHeight: 50, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
+    coverCancel: { backgroundColor: chrome.surfaceRaised },
+    coverSave: { backgroundColor: EDITOR_PINK },
+    coverDockDisabled: { opacity: 0.5 },
+    coverDockLabel: { color: SOLID_WHITE, fontSize: 16, fontWeight: '800' },
     // Shared glass bottom sheets for More, Video Size and timeline tools.
     sheetScrim: { flex: 1, justifyContent: 'flex-end' },
     inlineSheet: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end' },

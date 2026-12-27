@@ -117,9 +117,10 @@ export default function AiCharactersScreen() {
     }
     if (!admin) {
       const [directory, feed] = await Promise.all([aiCharacters.list(), aiCharacters.posts(character)]);
-      setCharacters(directory.characters);
-      setPosts(feed.posts);
-      setNext(feed.next);
+      // Malformed responses must show an empty list, not close the screen.
+      setCharacters(Array.isArray(directory?.characters) ? directory.characters : []);
+      setPosts(Array.isArray(feed?.posts) ? feed.posts : []);
+      setNext(typeof feed?.next === 'string' ? feed.next : null);
     }
   }, []);
 
@@ -674,7 +675,7 @@ export default function AiCharactersScreen() {
                 <View style={styles.profileHead}>
                   {character.avatar_url
                     ? <Image source={{ uri: character.avatar_url }} accessibilityLabel={`${character.name} profile photo`} style={styles.avatar} />
-                    : <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.ai, fontWeight: '800' }}>{character.name.slice(0, 1).toUpperCase()}</Text></View>}
+                    : <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.ai, fontWeight: '800' }}>{String(character.name || character.handle || '?').slice(0, 1).toUpperCase()}</Text></View>}
                   <View style={styles.grow}>
                     <Text style={[styles.heading, { color: theme.text }]}>{character.name}</Text>
                     <Text style={{ color: theme.textMuted }}>@{character.handle}</Text>

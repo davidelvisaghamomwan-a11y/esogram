@@ -125,6 +125,8 @@ async function runJob(id: string): Promise<void> {
 /** Runs queued jobs one after another until the queue is empty. */
 export async function pumpAiUploads(): Promise<void> {
   if (running) return;
+  // Do not start the native foreground service when there is no upload to do.
+  if (!useAiUploadStore.getState().jobs.some((item) => item.status === 'queued')) return;
   running = true;
   let release: (() => void) | undefined;
   try {

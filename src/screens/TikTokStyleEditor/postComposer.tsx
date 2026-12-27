@@ -20,7 +20,7 @@ const SHARE_LABEL: Record<ShareTarget, string> = { whatsapp: 'WhatsApp', instagr
 
 
 export function EditorPostComposer({ backHandler, draft, onDetails, caption, onCaption, choices, audience, onAudience, privacy, onPrivacy, location, onLocation,
-  cover, editableCover, onCover, video, canAdd, onAdd, onBack, onPreview, onDraft, onPost, progress, error }: {
+  cover, editableCover, onCover, video, canAdd, onAdd, onBack, onPreview, onDraft, onPost, progress, error, soundTitle }: {
   backHandler: RefObject<(() => boolean) | null>;
   draft: PostDraftState; onDetails: (patch: Partial<PostDetails>) => void;
   caption: string; onCaption: (value: string) => void;
@@ -30,6 +30,7 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
   cover?: string; editableCover: boolean; onCover: () => void; video: boolean; canAdd: boolean; onAdd: () => void;
   onBack: () => void; onPreview: () => void; onDraft: () => void; onPost: () => void;
   progress: { value: number; label: string } | null; error: string | null;
+  soundTitle?: string | null;
 }) {
   const { height } = useWindowDimensions();
   const { top, bottom } = useSafeAreaInsets();
@@ -147,19 +148,23 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
           onPress={onBack} style={styles.icon}>
           <Ionicons name="chevron-back" size={26} color="#141414" />
         </Pressable>
-        <Pressable accessibilityRole="button" disabled={busy} onPress={onPreview} style={styles.textButton}>
-          <Text style={styles.title}>Preview</Text>
+        <Text accessibilityRole="header" pointerEvents="none" style={[styles.title, styles.headerTitle]}>Post</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Preview post" disabled={busy} onPress={onPreview} style={styles.textButton}>
+          <Text style={styles.previewText}>Preview</Text>
         </Pressable>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mediaRow}>
-          <Pressable accessibilityRole={editableCover ? 'button' : undefined} accessibilityLabel={editableCover ? 'Choose cover' : 'Cover'}
-            style={styles.cover} disabled={!editableCover || busy} onPress={onCover}>
+          <Pressable accessibilityRole={editableCover ? 'button' : undefined} accessibilityLabel={editableCover ? 'Edit cover' : 'Cover'}
+            style={[styles.cover, editableCover && styles.coverEditable]} disabled={!editableCover || busy} onPress={onCover}>
             <EditorSlidePreview uri={cover} video={video} />
-            <Text style={styles.coverLabel}>Cover</Text>
+            <View style={styles.coverLabelWrap}>
+              {editableCover ? <Ionicons name="pencil" size={11} color="#FFFFFF" /> : null}
+              <Text style={styles.coverLabel}>{editableCover ? 'Edit cover' : 'Cover'}</Text>
+            </View>
           </Pressable>
           {canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add media" style={styles.add}
-            disabled={busy} onPress={onAdd}><Ionicons name="add" size={34} color="#141414" /></Pressable> : null}
+            disabled={busy} onPress={onAdd}><Ionicons name="add" size={26} color="#3D3D42" /><Text style={styles.addLabel}>Add</Text></Pressable> : null}
           {draft.mediaItems.slice(1).map((item, index) => (
             <View key={`${index}:${item.uri}`} style={styles.cover}>
               <EditorSlidePreview uri={item.coverUri ?? (item.type === 'image' ? item.uri : undefined)}
@@ -167,17 +172,19 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
             </View>
           ))}
         </ScrollView>
-        <TextInput accessibilityLabel="Post description" value={caption} onChangeText={editDescription}
-          placeholder="Describe your post # @" placeholderTextColor="#828282"
-          multiline style={[styles.description, { minHeight: height * 0.20 }]} editable={!busy} />
-        <View style={styles.tools}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Find hashtags" disabled={busy} style={styles.smallTool}
-            onPress={() => show('hashtag')}><Text style={styles.symbol}>#</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Mention someone" disabled={busy} style={styles.smallTool}
-            onPress={() => show('mention')}><Text style={styles.symbol}>@</Text></Pressable>
-          <View style={styles.grow} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Expand description" disabled={busy} style={styles.smallTool}
-            onPress={() => show('expand')}><Ionicons name="expand-outline" size={20} color="#171717" /></Pressable>
+        <View style={styles.captionBox}>
+          <TextInput accessibilityLabel="Post description" value={caption} onChangeText={editDescription}
+            placeholder="Describe your post # @" placeholderTextColor="#828282"
+            multiline style={[styles.description, { minHeight: Math.min(96, Math.max(64, Math.round(height * 0.08))) }]} editable={!busy} />
+          <View style={styles.captionTools}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Find hashtags" disabled={busy} style={[styles.chipTool, styles.chipHashtag]}
+              onPress={() => show('hashtag')}><Text style={styles.chipHashtagText}># Hashtags</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Mention someone" disabled={busy} style={[styles.chipTool, styles.chipMention]}
+              onPress={() => show('mention')}><Text style={styles.chipMentionText}>@ Mention</Text></Pressable>
+            <Text style={styles.counter}>{characterCount(caption)} / {CAPTION_LIMIT}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Expand description" disabled={busy} style={styles.expandTool}
+              onPress={() => show('expand')}><Ionicons name="expand-outline" size={18} color="#171717" /></Pressable>
+          </View>
         </View>
         <ComposerRow icon="megaphone-outline" label="Content disclosure and ads" disabled={busy} onPress={() => show('disclosure')} />
         <View style={styles.locationRow}>
@@ -192,10 +199,10 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
           ) : null}
         </View>
         {quickPlaces.length ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.tools}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.quickPlaces}>
             {quickPlaces.slice(0, 6).map((place) => (
-              <Pressable key={place.id} accessibilityRole="button" disabled={busy} style={[styles.chip, location?.id === place.id && styles.previewChipOn]} accessibilityState={{ selected: location?.id === place.id }} onPress={() => selectPlace(location?.id === place.id ? null : place)}>
-                <Text style={[styles.label, location?.id === place.id && styles.previewChipLabelOn]}>{place.name}</Text>
+              <Pressable key={place.id} accessibilityRole="button" disabled={busy} style={[styles.placeChip, location?.id === place.id && styles.previewChipOn]} accessibilityState={{ selected: location?.id === place.id }} onPress={() => selectPlace(location?.id === place.id ? null : place)}>
+                <Text style={[styles.placeChipText, location?.id === place.id && styles.previewChipLabelOn]}>{place.name}</Text>
               </Pressable>
             ))}
           </ScrollView>
@@ -225,6 +232,12 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
           onChange={(allowComments) => onPrivacy?.({ allowComments })} />
         <SwitchRow label="Allow reuse of content" icon="albums-outline" value={draft.allowReuse} disabled={busy}
           subtitle="Duet, Stitch, stickers, and add to Story" onChange={(allowReuse) => onPrivacy?.({ allowReuse })} />
+        {soundTitle ? (
+          <View style={styles.soundNote}>
+            <Ionicons name="musical-notes" size={16} color={EDITOR_PINK} />
+            <Text numberOfLines={1} style={styles.soundNoteText}>Sound: <Text style={styles.soundNoteTitle}>{soundTitle}</Text> · added in editing</Text>
+          </View>
+        ) : null}
         <ComposerRow icon="settings-outline" label="More options" disabled={busy} onPress={() => show('more')} />
         <View style={styles.locationRow}>
           <View style={styles.grow}><ComposerRow icon="arrow-redo-outline" label="Share to" disabled={busy} onPress={() => show('share')} /></View>
@@ -373,41 +386,61 @@ function ComposerRow({ icon, label, onPress, disabled, hint, info }: { icon: Ico
 }
 
 const styles = StyleSheet.create({
-  page: { ...StyleSheet.absoluteFillObject, zIndex: 9, backgroundColor: '#fff' },
+  page: { ...StyleSheet.absoluteFillObject, zIndex: 9, backgroundColor: '#FFFFFF' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 10, minHeight: 50, position: 'relative' },
+  icon: { height: 44, width: 44, alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: 17, fontWeight: '800', color: '#161616', textAlign: 'center' },
+  headerTitle: { position: 'absolute', left: 0, right: 0 },
+  textButton: { minHeight: 44, minWidth: 64, justifyContent: 'center', alignItems: 'flex-end', paddingHorizontal: 8 },
+  previewText: { color: EDITOR_PINK, fontSize: 15, fontWeight: '700' },
+  body: { paddingHorizontal: 16, paddingVertical: 8, gap: 6 },
+  mediaRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  cover: { backgroundColor: '#252525', width: 96, height: 96, borderRadius: 10, overflow: 'hidden', justifyContent: 'center', alignItems: 'center' },
+  coverEditable: { borderWidth: 2, borderColor: '#161616' },
+  coverLabelWrap: { position: 'absolute', left: 5, right: 5, bottom: 5, minHeight: 24, borderRadius: 7, backgroundColor: 'rgba(0,0,0,0.68)', flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  coverLabel: { color: '#FFFFFF', fontSize: 10.5, fontWeight: '700' },
+  add: { backgroundColor: '#F1F1F3', width: 68, height: 96, borderRadius: 10, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  addLabel: { color: '#3D3D42', fontSize: 11, fontWeight: '700' },
+  captionBox: { borderWidth: 1, borderColor: '#ECECEF', backgroundColor: '#FAFAFB', borderRadius: 12, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 8, gap: 6 },
+  description: { color: '#161616', fontSize: 16, lineHeight: 22, textAlignVertical: 'top', paddingVertical: 2 },
+  captionTools: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, rowGap: 6 },
+  chipTool: { minHeight: 34, paddingHorizontal: 11, borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
+  chipHashtag: { backgroundColor: '#E8F3FF' },
+  chipHashtagText: { color: '#0066CC', fontSize: 14, fontWeight: '700' },
+  chipMention: { backgroundColor: '#FFF0F4' },
+  chipMentionText: { color: '#E0244C', fontSize: 14, fontWeight: '700' },
+  counter: { color: '#8A8A90', fontSize: 11, fontVariant: ['tabular-nums'], marginLeft: 'auto' },
+  expandTool: { width: 34, height: 34, borderRadius: 8, backgroundColor: '#EEEEF0', alignItems: 'center', justifyContent: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, gap: 9, minHeight: 46, justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#F0F0F2' },
+  rowHint: { maxWidth: '45%', fontSize: 12, color: '#85858C' },
+  label: { fontSize: 15, fontWeight: '600', color: '#171717' },
+  grow: { flex: 1 },
+  hint: { fontSize: 13, color: '#616161' },
+  locationRow: { flexDirection: 'row', alignItems: 'center' },
+  locationClear: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  quickPlaces: { flexDirection: 'row', gap: 6, paddingLeft: 30, paddingBottom: 2 },
+  placeChip: { alignSelf: 'flex-start', paddingHorizontal: 11, paddingVertical: 7, backgroundColor: '#F1F1F3', borderRadius: 15 },
+  placeChipText: { fontSize: 12, fontWeight: '600', color: '#3D3D42' },
+  chip: { alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 9, backgroundColor: '#f2f2f2', borderRadius: 8 },
+  soundNote: { marginTop: 2, paddingHorizontal: 11, paddingVertical: 9, borderRadius: 10, backgroundColor: '#F7F7F8', flexDirection: 'row', alignItems: 'center', gap: 8 },
+  soundNoteText: { flex: 1, color: '#55555C', fontSize: 12 },
+  soundNoteTitle: { color: '#171717', fontWeight: '700' },
+  overlay: { zIndex: 10 },
+  draft: { flex: 1, flexDirection: 'row', gap: 6, minHeight: 50, borderRadius: 26, backgroundColor: '#F1F1F3', alignItems: 'center', justifyContent: 'center' },
+  post: { flex: 1, flexDirection: 'row', gap: 6, minHeight: 50, borderRadius: 26, backgroundColor: EDITOR_PINK, alignItems: 'center', justifyContent: 'center' },
+  postLabel: { fontWeight: '800', fontSize: 16, color: '#fff' },
+  dock: { flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, backgroundColor: '#FFFFFF' },
+  search: { minHeight: 44, borderRadius: 10, backgroundColor: '#F3F3F3', padding: 10, color: '#171717' },
+  place: { minHeight: 60, paddingVertical: 8, gap: 3, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#F0F0F2' },
+  error: { color: '#A12138', paddingHorizontal: 16, paddingVertical: 6 },
+  progress: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, alignItems: 'center' },
   previewCard: { backgroundColor: '#F7F7F7', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12, gap: 8, marginTop: 12 },
   previewTitle: { color: '#171717', fontSize: 16, fontWeight: '800' },
   previewChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   previewChip: { minWidth: 54, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: '#fff', alignItems: 'center' },
   previewChipOn: { backgroundColor: EDITOR_PINK },
   previewChipLabelOn: { color: '#fff' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, minHeight: 52 },
-  icon: { height: 44, width: 44, alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: 17, fontWeight: '800', color: '#171717' },
-  textButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
-  body: { paddingHorizontal: 16, paddingVertical: 12, gap: 10 },
-  mediaRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  cover: { backgroundColor: '#252525', width: 100, height: 100, borderRadius: 12, overflow: 'hidden', justifyContent: 'center', alignItems: 'center' },
-  coverLabel: { position: 'absolute', left: 6, top: 5, color: '#fff', fontWeight: '800', textShadowColor: '#222', textShadowRadius: 4 },
-  add: { backgroundColor: '#f2f2f2', width: 100, height: 100, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  overlay: { zIndex: 10 },
-  rowHint: { maxWidth: '45%' },
-  description: { color: '#171717', paddingVertical: 10, fontSize: 16, textAlignVertical: 'top' },
   tools: { flexDirection: 'row', gap: 8, paddingBottom: 8 },
   smallTool: { backgroundColor: '#f3f3f3', minHeight: 40, minWidth: 40, borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
   symbol: { fontSize: 22, fontWeight: '700', color: '#171717' },
-  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, gap: 9, minHeight: 52, justifyContent: 'space-between' },
-  locationRow: { flexDirection: 'row', alignItems: 'center' },
-  locationClear: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  label: { fontSize: 16, fontWeight: '600', color: '#171717' },
-  grow: { flex: 1 },
-  chip: { alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 9, backgroundColor: '#f2f2f2', borderRadius: 8 },
-  hint: { fontSize: 14, color: '#616161' },
-  place: { minHeight: 68, paddingVertical: 10, gap: 4 },
-  search: { minHeight: 44, borderRadius: 10, backgroundColor: '#f3f3f3', padding: 10, color: '#171717' },
-  dock: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingVertical: 10 },
-  draft: { flex: 1, flexDirection: 'row', gap: 6, minHeight: 49, borderRadius: 30, backgroundColor: '#F1F1F2', alignItems: 'center', justifyContent: 'center' },
-  post: { flex: 1, flexDirection: 'row', gap: 6, minHeight: 49, borderRadius: 30, backgroundColor: '#FE2C55', alignItems: 'center', justifyContent: 'center' },
-  postLabel: { fontWeight: '800', fontSize: 17, color: '#fff' },
-  error: { color: '#a12138', paddingHorizontal: 16, paddingVertical: 6 },
-  progress: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, alignItems: 'center' },
 });
