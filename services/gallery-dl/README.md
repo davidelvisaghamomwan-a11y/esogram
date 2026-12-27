@@ -1,11 +1,6 @@
 # Esogram gallery-dl fallback service
 
-This service runs gallery-dl in a separate Python/Docker runtime and exposes
-authenticated endpoints to the Esogram Cloudflare Worker. SerpApi remains the
-primary Instagram profile/post provider and Apify remains the preferred full-media
-resolver. The Worker tries SerpApi first for profile discovery, then Apify for full media.
-This service tries gallery-dl and automatically falls through to Instaloader if
-gallery-dl is blocked, unavailable, or returns no usable media. If the service
+This service runs gallery-dl-rs (Rust), gallery-dl and Instaloader in a separate Docker runtime and exposes authenticated endpoints to the Esogram Cloudflare Worker. SerpApi remains the primary profile-discovery provider and Apify remains the preferred full-media resolver. This service tries the independent gallery-dl-rs native extractor first, then gallery-dl, then Instaloader. The Rust extractor is anonymous by default; it only receives the service's existing Instagram cookies when `GALLERY_DL_RS_USE_COOKIES=true` is explicitly set. If the service
 cannot return media, the Worker still retains SerpApi's profile/post metadata as
 the final lightweight source.
 
@@ -26,6 +21,12 @@ Set these environment variables on the host:
   only to Instagram, never logged, and must not be committed.
 - `GALLERY_DL_CONFIG` (optional): path to a gallery-dl config file, when the
   host provides one.
+- `GALLERY_DL_RS_USE_COOKIES` (optional, default `false`): explicitly opt the Rust
+  extractor into the existing authorized cookie session. Anonymous extraction is
+  attempted by default to avoid exposing your personal session to a new provider.
+- `GALLERY_DL_RS_CONFIG` (optional): native gallery-dl-rs configuration file.
+- `GALLERY_DL_RS_TIMEOUT_SECONDS` (optional): Rust extraction timeout; defaults to
+  `GALLERY_DL_TIMEOUT_SECONDS` or `150`.
 - `GALLERY_DL_TIMEOUT_SECONDS`: extraction timeout, default `150`.
 - `GALLERY_DL_PROFILE_TIMEOUT_SECONDS`: profile metadata timeout, default `20`.
 
@@ -58,9 +59,10 @@ docker run --rm -p 8080:8080 \
 python -m unittest -v
 ```
 
-Check `GET /healthz` to confirm the service is running. It reports the service
-version, enabled providers, and booleans for cookies/config without exposing
-any secret value.
+Check `GET /healthz` to confirm the service is running. It reports the enabled
+providers and booleans for cookies/config without exposing any secret value. The
+Docker build compiles gallery-dl-rs from its upstream GitHub source before copying
+the binary into the Python runtime.
 
 ## Optional Instagram session
 
