@@ -284,8 +284,9 @@ try {
   assert.equal(embedStart.status, 201, JSON.stringify(embedStart));
   assert.equal(embedStart.resolver.publicEmbed, true);
   assert.equal(embedStart.resolver.serpApi, false);
-  assert.equal(embedStart.resolver.galleryDl, false);
+  assert.equal(embedStart.resolver.galleryDl, true, 'media resolution continues after public embed supplies profile metadata');
   assert.equal(calls.embed, 1, 'public embed fallback is used when providers fail');
+  assert.equal(calls.galleryExtract, 1, 'gallery media extraction is still attempted after public embed succeeds');
   let embedJob = embedStart.job;
   for (let i = 0; embedJob.status === 'running' && i < 6; i += 1) {
     embedJob = (await call('POST', `admin/ai-characters/import-instagram/${embedJob.id}/step`)).job;
