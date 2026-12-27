@@ -13,6 +13,8 @@ class AudioMixOptions : Record {
   @Field var videoVolume: Double = 1.0
   @Field var musicDucking: MusicDuckingWindow? = null
   @Field var musicVolume: Double = 1.0
+  @Field var musicFadeInMs: Double = 0.0
+  @Field var musicFadeOutMs: Double = 0.0
 }
 
 class MusicDuckingWindow : Record {

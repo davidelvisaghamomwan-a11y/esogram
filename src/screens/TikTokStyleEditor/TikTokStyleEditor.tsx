@@ -1,6 +1,7 @@
 import { TimelineSfxSheet } from './TimelineSfxSheet';
 import { MAX_SOUND_CUES, MAX_SOUND_DURATION_MS, TIMELINE_SOUND_EFFECTS } from '@/lib/media/timelineSoundEffects';
 import { musicDuckingWindow, musicGainAt } from '@/lib/media/musicDucking';
+import { MUSIC_FADE_OPTIONS, musicFadeGain, musicFadeLabel, normalizeMusicFade } from '@/lib/media/musicFade';
 import { MagicArtwork, MagicSheet } from './MagicSheet';
 import { buildMagicPlan, magicFrame, NO_MAGIC } from './magicStyles';
 import { CLIP_ANIMATIONS, clipAnimationFrame } from '@/lib/media/clipAnimations';
@@ -1012,6 +1013,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [rotationDeg, setRotationDeg] = useState<EditorRotation>(draft?.rotationDeg ?? 0);
   const [coverTimeMs, setCoverTimeMs] = useState(draft?.coverTimeMs ?? 0);
   const [duckingEnabled, setDuckingEnabled] = useState(draft?.duckingEnabled ?? true);
+  const [musicFadeIn, setMusicFadeIn] = useState(() => normalizeMusicFade(draft?.musicFadeIn));
+  const [musicFadeOut, setMusicFadeOut] = useState(() => normalizeMusicFade(draft?.musicFadeOut));
   const [drawerTab, setDrawerTab] = useState<AttachTab>('stickers');
   const [mentionQuery, setMentionQuery] = useState('');
   const [pollQuestion, setPollQuestion] = useState('');
@@ -1220,7 +1223,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [coverText, setCoverText] = useState('');
   const [coverColor, setCoverColor] = useState(TEXT_COLORS[0]);
   const [soundTab, setSoundTab] = useState<SoundTab>('forYou');
-  const [soundView, setSoundView] = useState<'list' | 'volume' | 'trim'>('list');
+  const [soundView, setSoundView] = useState<'list' | 'volume' | 'trim' | 'fade'>('list');
   const [searchOpen, setSearchOpen] = useState(false);
   const [soundQuery, setSoundQuery] = useState('');
   const [soundRows, setSoundRows] = useState<AudioTrack[]>([]);
@@ -1411,6 +1414,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       useEditorStore.setState({ clips: draft.clips, texts: draft.texts, stickers: draft.stickers, speed: draft.speed, autoCutPlan: draft.autoCutPlan ?? null });
       setRotationDeg(draft.rotationDeg ?? 0);
       setDuckingEnabled(draft.duckingEnabled ?? true);
+      setMusicFadeIn(normalizeMusicFade(draft.musicFadeIn));
+      setMusicFadeOut(normalizeMusicFade(draft.musicFadeOut));
       setCoverTimeMs(draft.coverTimeMs ?? 0);
       useEditorStore.getState().setCurrentClip(index);
       if (draft.playhead !== undefined) {
@@ -1621,8 +1626,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const previewDuck = musicDuckingWindow(duckingEnabled, voiceUri ? {
     startMs: voiceStart * 1000, durationMs: voiceDurationSec * 1000, volume: voiceVolume,
   } : null);
+  const previewFadeGain = musicFadeGain(playhead, totalSeconds, musicFadeIn, musicFadeOut);
   const previewMusicVolume = effectiveMusicVolume * (!soundOpen && playing && (multiTrackOpen || postPreview)
-    ? musicGainAt(playhead * 1000, previewDuck) : 1);
+    ? musicGainAt(playhead * 1000, previewDuck) * previewFadeGain : 1);
   const effectiveMusicVolumeRef = useRef(effectiveMusicVolume);
   effectiveMusicVolumeRef.current = previewMusicVolume;
   // Both the picker and editor own the same selected track and player.
@@ -1649,6 +1655,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     addedVolume: effectiveMusicVolume,
     originalVolume: originalPreviewLevel,
     voiceoverVolume: voiceVolume,
+    musicFadeInMs: Math.round(musicFadeIn * 1000),
+    musicFadeOutMs: Math.round(musicFadeOut * 1000),
     duckingEnabled,
     voiceovers: voiceUri
       ? [{ id: 'voiceover-1', uri: voiceUri, startMs: Math.round(voiceStart * 1000), endMs: Math.round((voiceStart + voiceDurationSec) * 1000), gain: voiceVolume }]
@@ -3482,6 +3490,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const zoomCentersMs = [...punchZoomCentersMs, ...zoomTransitionCentersMs];
       const timeline = {
         ...state,
+        musicFadeIn,
+        musicFadeOut,
         clips: exportClips,
         videoOverlays: exportVideoOverlays,
         speed: exportSpeed,
@@ -3663,7 +3673,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       };
       return media;
     },
-    [fallbackEffect, adjustments, captions, captionStyle, captureOverlay, hasVideoSizePreference, magicLook, magicPlan, slideFilters, strokes, transitionId, videoCaptureHeight, videoCaptureWidth, videoSize, videoTransform, videoOverlays]
+    [fallbackEffect, adjustments, captions, captionStyle, captureOverlay, hasVideoSizePreference, magicLook, magicPlan, slideFilters, strokes, transitionId, videoCaptureHeight, videoCaptureWidth, videoSize, videoTransform, videoOverlays, musicFadeIn, musicFadeOut]
   );
 
   /** Render a mixed carousel slide in local timeline coordinates. */
@@ -3827,7 +3837,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const metadataVideoEffect = metadataClip?.type === 'video' ? clipEffect(metadataClip, fallbackEffect) : null;
       const metadataEffect = metadataClip?.type === 'video'
         ? (metadataVideoEffect ? findReelEffect(metadataVideoEffect.id) : null) : activeEffect;
-      const baseEditorData = buildEditorData({ ...state, drawings: strokes, music, musicVolume, musicMuted, videoVolume, voiceover, captions, effect: metadataEffect, transition: transitionId, videoSize, videoTransform });
+      const baseEditorData = buildEditorData({ ...state, drawings: strokes, music, musicVolume, musicFadeIn, musicFadeOut, musicMuted, videoVolume, voiceover, captions, effect: metadataEffect, transition: transitionId, videoSize, videoTransform });
       const draftMetadata = editorDraft ? draftPublishMetadata(editorDraft) : null;
       const publishBeat = savedPhotoBeat && !musicMuted && musicVolume > 0 && state.createType === 'post' &&
           state.clips.length === savedPhotoBeat.ids.length &&
@@ -3936,6 +3946,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         videoVolume: voiceover && !keepOriginalSound ? 0 : videoVolume,
         voiceover,
         duckingEnabled,
+        musicFadeInMs: Math.round(musicFadeIn * 1000),
+        musicFadeOutMs: Math.round(musicFadeOut * 1000),
         soundCues: previewSoundCues,
         onRenderedMedia: (uri) => { renderedUri = uri; },
         audience,
@@ -3966,7 +3978,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         if (mountedRef.current) { setCapture(null); setPhotoNode(null); }
       }
     }
-  }, [savedPhotoBeat, duckingEnabled, clearCheckpoint, postDetails, saveFilesToDevice, renderMixedSlide, audience, privacy, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, fallbackEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms, autoCutPlan, editorDraft, soundCues, previewSoundCues, videoOverlays]);
+  }, [savedPhotoBeat, duckingEnabled, musicFadeIn, musicFadeOut, clearCheckpoint, postDetails, saveFilesToDevice, renderMixedSlide, audience, privacy, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, exportEditedVideo, music, musicMuted, musicVolume, onPosted, picked, postLocation, publishKey, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, fallbackEffect, keepOriginalSound, transitionId, videoSize, videoTransform, slideFilters, photoRatios, photoTransforms, autoCutPlan, editorDraft, soundCues, previewSoundCues, videoOverlays]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -4374,6 +4386,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setMusic(null);
     setMusicMuted(false);
     setMusicVolume(null);
+    setMusicFadeIn(0);
+    setMusicFadeOut(0);
     setSoundOpen(false);
     setSoundView('list');
     setSearchOpen(false);
@@ -5179,6 +5193,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               sourceIsPhoto: kind === 'photo', videoDurationMs: durationMs,
               musicStartMs: startMs, musicDurationMs, loopMusic: music.loopToFit,
               videoVolume: kind === 'photo' ? 0 : soundCues.length ? 1 : videoVolume, musicVolume,
+              musicFadeInMs: Math.round(musicFadeIn * 1000), musicFadeOutMs: Math.round(musicFadeOut * 1000),
             });
             output = mixed.uri;
             if (options.watermark) shareTemp.add(output);
@@ -5236,6 +5251,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               loopMusic: music.loopToFit,
               videoVolume: 0,
               musicVolume: musicMuted ? 0 : musicVolume,
+              musicFadeInMs: musicMuted ? 0 : Math.round(musicFadeIn * 1000), musicFadeOutMs: musicMuted ? 0 : Math.round(musicFadeOut * 1000),
             });
             output = mixed.uri;
             if (options.watermark) shareTemp.add(output);
@@ -5272,6 +5288,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           loopMusic: music.loopToFit,
           videoVolume: videoTrackVolume,
           musicVolume: musicMuted ? 0 : musicVolume,
+          musicFadeInMs: musicMuted ? 0 : Math.round(musicFadeIn * 1000),
+          musicFadeOutMs: musicMuted ? 0 : Math.round(musicFadeOut * 1000),
           musicDucking: musicMuted ? undefined : musicDuckingWindow(duckingEnabled, voiceover),
         });
         if (controller.signal.aborted) return;
@@ -5326,7 +5344,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         if (mountedRef.current) { setCapture(null); setPhotoNode(null); }
       }
     }
-  }, [duckingEnabled, busy, captureOverlay, publishKey, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, renderMixedSlide, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover, soundCues, previewSoundCues, videoOverlays, storySelected]);
+  }, [duckingEnabled, musicFadeIn, musicFadeOut, busy, captureOverlay, publishKey, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, renderMixedSlide, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover, soundCues, previewSoundCues, videoOverlays, storySelected]);
 
   // Story posts the edited current photo, or the edited video, with its music and mix levels.
   const postedStoryClips = useRef(new Set<string>());
@@ -5831,7 +5849,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     soundCues, adjustments, magicLook,
     voiceover: voiceUri ? { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume, start: voiceStart, sourceStart: voiceSourceStart, keepsOriginal: keepOriginalSound } : undefined,
     cover: cover ? { ...cover, text: coverText, color: coverColor } : undefined,
-    autoCutPlan, rotationDeg, duckingEnabled, coverTimeMs,
+    autoCutPlan, rotationDeg, duckingEnabled, musicFadeIn, musicFadeOut, coverTimeMs,
     photoBeat: savedPhotoBeat && originalClips.length === savedPhotoBeat.ids.length &&
       originalClips.every((item, index) => item.type === 'photo' && item.id === savedPhotoBeat.ids[index] && item.uri === savedPhotoBeat.uris[index])
       ? { audioId: savedPhotoBeat.audioId, clipIds: [...savedPhotoBeat.ids], boundaries: [...savedPhotoBeat.boundaries],
@@ -5849,7 +5867,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       });
     }, 400);
     return () => clearTimeout(timer);
-  }, [appActive, clips, videoOverlays, texts, stickers, slideFilters, slideRetouch, slideAdjustments, effectId, effectStrength, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms, autoCutPlan, savedPhotoBeat, rotationDeg, duckingEnabled, coverTimeMs, soundCues, adjustments, magicLook, voiceUri, voiceDurationSec, voiceSourceStart, voiceStart, voiceVolume, keepOriginalSound]);
+  }, [appActive, clips, videoOverlays, texts, stickers, slideFilters, slideRetouch, slideAdjustments, effectId, effectStrength, music, musicDetent, currentClip, caption, strokes, videoTransform, photoTransforms, autoCutPlan, savedPhotoBeat, rotationDeg, duckingEnabled, musicFadeIn, musicFadeOut, coverTimeMs, soundCues, adjustments, magicLook, voiceUri, voiceDurationSec, voiceSourceStart, voiceStart, voiceVolume, keepOriginalSound]);
 
   useTimelineAudioPreview({
     enabled: (multiTrackOpen || postPreview) && appActive && playing && mediaReady && !videoWaiting,
@@ -5866,7 +5884,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       ? { startTime: 0, duration: musicSegmentSeconds }
       : musicSegmentSelection(historyMusic.trackDuration, historyMusic.startTime, musicSegmentSeconds)),
   };
-  const editHistory = useEditHistory({ clips: originalClips, videoOverlays, rotationDeg, videoSize, videoTransform, hasVideoSizePreference, duckingEnabled, texts, stickers, speed: originalSpeed, music: fittedHistoryMusic, musicMuted, musicLevel: chosenMusicLevel, videoVolume: originalLevel, filters: slideFilters, retouches: slideRetouch, photoAdjustments: slideAdjustments, effectId, effectStrength, template, adjustments, magicLook, autoCutPlan, captions, captionStyle, captionLanguage, soundCues, voiceUri, voiceDurationSec, voiceStart, voiceSourceStart, voiceVolume, keepOriginalSound, strokes, transition: transitionId }, (snapshot) => {
+  const editHistory = useEditHistory({ clips: originalClips, videoOverlays, rotationDeg, videoSize, videoTransform, hasVideoSizePreference, duckingEnabled, musicFadeIn, musicFadeOut, texts, stickers, speed: originalSpeed, music: fittedHistoryMusic, musicMuted, musicLevel: chosenMusicLevel, videoVolume: originalLevel, filters: slideFilters, retouches: slideRetouch, photoAdjustments: slideAdjustments, effectId, effectStrength, template, adjustments, magicLook, autoCutPlan, captions, captionStyle, captionLanguage, soundCues, voiceUri, voiceDurationSec, voiceStart, voiceSourceStart, voiceVolume, keepOriginalSound, strokes, transition: transitionId }, (snapshot) => {
     const state = useEditorStore.getState();
     const timingChanged = state.clips !== snapshot.clips || state.speed !== snapshot.speed;
     if (timingChanged) {
@@ -5896,6 +5914,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setVideoTransform(snapshot.videoTransform);
     setHasVideoSizePreference(snapshot.hasVideoSizePreference);
     setDuckingEnabled(snapshot.duckingEnabled);
+    setMusicFadeIn(normalizeMusicFade(snapshot.musicFadeIn));
+    setMusicFadeOut(normalizeMusicFade(snapshot.musicFadeOut));
     committedMusicRef.current = snapshot.music;
     setMusic(snapshot.music);
     setMusicMuted(snapshot.musicMuted);
@@ -7613,9 +7633,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           />
           <Animated.View
             style={[
-              soundView === 'volume' ? styles.volumeSheet : styles.musicSheet,
-              { height: soundView === 'volume' ? volumeSheetHeight : musicHeight, zIndex: 60, elevation: 60 },
-              soundView === 'volume' && { paddingBottom: musicFooterInset },
+              soundView === 'volume' || soundView === 'fade' ? styles.volumeSheet : styles.musicSheet,
+              { height: soundView === 'volume' || soundView === 'fade' ? volumeSheetHeight : musicHeight, zIndex: 60, elevation: 60 },
+              (soundView === 'volume' || soundView === 'fade') && { paddingBottom: musicFooterInset },
             ]}>
             {timelineMusic ? <Text accessibilityRole="header" style={styles.sectionLabel}>Music</Text> : null}
             {soundView === 'list' ? (
@@ -7792,6 +7812,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     <Ionicons name="volume-high-outline" size={26} color={SOLID_BLACK} />
                     <Text style={styles.musicFooterLabel}>{t.soundPicker.volume}</Text>
                   </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Music fades"
+                    onPress={() => setSoundView('fade')}
+                    style={styles.musicFooterButton}>
+                    <Ionicons name="pulse-outline" size={26} color={SOLID_BLACK} />
+                    <Text style={styles.musicFooterLabel}>Fade</Text>
+                  </Pressable>
                 </View> : null}
               </>
             ) : soundView === 'trim' ? (
@@ -7823,6 +7851,48 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     max={musicSegmentMaxStart(music?.trackDuration, musicSegmentSeconds)} step={0.1}
                     fillColor={colors.danger} onChange={previewSoundTrim} onChangeEnd={previewSoundTrim} />
                   <Text style={styles.trimReadout}>{formatVoiceTime(trimSelection.startTime)} – {formatVoiceTime(trimSelection.startTime + trimSelection.duration)} / {formatVoiceTime(trimTrackDuration)}</Text>
+                </View>
+              </>
+            ) : soundView === 'fade' ? (
+              <>
+                <View style={styles.volumeHeader}>
+                  <Pressable accessibilityRole="button" onPress={commitSounds} style={styles.volumeDone}>
+                    <Text style={styles.volumeDoneLabel}>{t.soundPicker.done}</Text>
+                  </Pressable>
+                </View>
+                <View style={styles.volumePage}>
+                  <Text style={styles.trimHint}>Fade in starts the added music softly. Fade out lowers it at the end of the video.</Text>
+                  <View style={styles.volumeRow}>
+                    <View style={styles.volumeLabelLeft}>
+                      <Ionicons name="trending-up-outline" size={22} color={SOLID_BLACK} />
+                      <Text style={styles.volumeLabel}>Fade in</Text>
+                    </View>
+                    <View style={styles.fadeOptionsRow}>
+                      {MUSIC_FADE_OPTIONS.map((option) => (
+                        <Pressable key={`in-${option}`} accessibilityRole="button" accessibilityLabel={`Fade in ${musicFadeLabel(option)}`}
+                          accessibilityState={{ selected: musicFadeIn === option }} onPress={() => setMusicFadeIn(normalizeMusicFade(option))}
+                          style={[styles.fadeOption, musicFadeIn === option && styles.fadeOptionSelected]}>
+                          <Text style={[styles.fadeOptionLabel, musicFadeIn === option && styles.fadeOptionLabelSelected]}>{musicFadeLabel(option)}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                  <View style={styles.volumeRow}>
+                    <View style={styles.volumeLabelLeft}>
+                      <Ionicons name="trending-down-outline" size={22} color={SOLID_BLACK} />
+                      <Text style={styles.volumeLabel}>Fade out</Text>
+                    </View>
+                    <View style={styles.fadeOptionsRow}>
+                      {MUSIC_FADE_OPTIONS.map((option) => (
+                        <Pressable key={`out-${option}`} accessibilityRole="button" accessibilityLabel={`Fade out ${musicFadeLabel(option)}`}
+                          accessibilityState={{ selected: musicFadeOut === option }} onPress={() => setMusicFadeOut(normalizeMusicFade(option))}
+                          style={[styles.fadeOption, musicFadeOut === option && styles.fadeOptionSelected]}>
+                          <Text style={[styles.fadeOptionLabel, musicFadeOut === option && styles.fadeOptionLabelSelected]}>{musicFadeLabel(option)}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                  <Text style={styles.trimReadout}>The added music fades across the {totalSeconds.toFixed(1)}s timeline.</Text>
                 </View>
               </>
             ) : (
@@ -8515,6 +8585,11 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     volumeDoneLabel: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
     volumePage: { paddingHorizontal: 16, paddingTop: 8, gap: 22 },
     volumeRow: { gap: 10 },
+    fadeOptionsRow: { flexDirection: 'row', gap: 8 },
+    fadeOption: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, borderWidth: 1, borderColor: '#E5E5E5', backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    fadeOptionSelected: { backgroundColor: colors.danger, borderColor: colors.danger },
+    fadeOptionLabel: { color: SOLID_BLACK, fontSize: 13, fontWeight: '700' },
+    fadeOptionLabelSelected: { color: SOLID_WHITE },
     volumeLabelLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     volumeLabel: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
     trimTitle: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: '700' },

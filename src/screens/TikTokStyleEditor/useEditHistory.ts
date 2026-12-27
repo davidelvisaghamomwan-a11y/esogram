@@ -14,6 +14,8 @@ export type EditSnapshot = {
   videoTransform: { scale: number; x: number; y: number; rotation?: number; flipX?: boolean; angle?: number; aspect?: number };
   hasVideoSizePreference: boolean;
   duckingEnabled: boolean;
+  musicFadeIn: number;
+  musicFadeOut: number;
   texts: TextOverlay[];
   stickers: StickerOverlay[];
   speed: number;

@@ -40,6 +40,12 @@ object AudioMixer {
       promise.reject("ERR_AUDIO_MIX", "Invalid soundtrack trim or video duration", null)
       return
     }
+    if (!options.musicFadeInMs.isFinite() || !options.musicFadeOutMs.isFinite() ||
+      options.musicFadeInMs < 0.0 || options.musicFadeOutMs < 0.0 ||
+      options.musicFadeInMs > 10000.0 || options.musicFadeOutMs > 10000.0) {
+      promise.reject("ERR_AUDIO_MIX", "Invalid music fade", null)
+      return
+    }
 
     val sourceDurationMs = readDurationMs(context, musicUri)
     val availableMusicMs = sourceDurationMs?.let { max(0L, it - sourceStartMs) } ?: requestedDurationMs
@@ -64,6 +70,8 @@ object AudioMixer {
       .build()
 
     val videoAudioEffects = audioEffects(options.videoVolume)
+    val fadeInMs = options.musicFadeInMs.toLong()
+    val fadeOutMs = options.musicFadeOutMs.toLong()
     val duck = options.musicDucking?.takeIf {
       it.startMs.isFinite() && it.endMs.isFinite() && it.gain.isFinite() &&
         it.endMs > max(0L, it.startMs.toLong())
@@ -86,7 +94,7 @@ object AudioMixer {
         .build()
     )
       .setRemoveVideo(true)
-      .setEffects(Effects(audioEffects(options.musicVolume, duck, timelineMs), emptyList()))
+      .setEffects(Effects(audioEffects(options.musicVolume, duck, timelineMs, fadeInMs, fadeOutMs, videoDurationMs), emptyList()))
       .build()
 
     val visualSequence = if (options.sourceIsPhoto) {
@@ -150,23 +158,37 @@ object AudioMixer {
     }
   }
 
-  private fun audioEffects(volume: Double, duck: MusicDuckingWindow? = null, timelineMs: Long = 0L) = listOf(
+  private fun audioEffects(
+    volume: Double,
+    duck: MusicDuckingWindow? = null,
+    timelineMs: Long = 0L,
+    fadeInMs: Long = 0L,
+    fadeOutMs: Long = 0L,
+    videoDurationMs: Long = 0L,
+  ) = listOf(
     ToInt16PcmAudioProcessor(),
-    GainProcessor(if (duck == null) DefaultGainProvider.Builder(volume.coerceIn(0.0, 1.0).toFloat()).build()
-      else object : GainProcessor.GainProvider {
-        val gain = volume.coerceIn(0.0, 1.0).toFloat()
+    GainProcessor(if (duck == null && fadeInMs <= 0L && fadeOutMs <= 0L) {
+      DefaultGainProvider.Builder(volume.coerceIn(0.0, 1.0).toFloat()).build()
+    } else object : GainProcessor.GainProvider {
+      val gain = volume.coerceIn(0.0, 1.0).toDouble()
 
-        override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float {
-          val position = timelineMs + samplePosition * 1000.0 / sampleRate
-          return gain * (if (position >= duck.startMs && position < duck.endMs) duck.gain.coerceIn(0.0, 1.0).toFloat() else 1f)
+      override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float {
+        val position = timelineMs + samplePosition * 1000.0 / sampleRate
+        var factor = gain
+        if (duck != null && position >= duck.startMs && position < duck.endMs) {
+          factor *= duck.gain.coerceIn(0.0, 1.0)
         }
+        if (fadeInMs > 0L) {
+          factor *= (position / fadeInMs.toDouble()).coerceIn(0.0, 1.0)
+        }
+        if (fadeOutMs > 0L && videoDurationMs > 0L) {
+          factor *= ((videoDurationMs - position) / fadeOutMs.toDouble()).coerceIn(0.0, 1.0)
+        }
+        return factor.toFloat()
+      }
 
-        override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long {
-          if (getGainFactorAtSamplePosition(samplePosition, sampleRate) != 1f) return C.TIME_UNSET
-          val next = kotlin.math.ceil((duck.startMs - timelineMs) * sampleRate / 1000).toLong()
-          return if (next > samplePosition && duck.gain < 1) next else C.TIME_END_OF_SOURCE
-        }
-      }),
+      override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long = C.TIME_UNSET
+    }),
   )
 
   private fun readDurationMs(context: Context, uri: String): Long? {

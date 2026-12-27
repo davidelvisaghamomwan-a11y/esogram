@@ -20,6 +20,9 @@ export type AudioMixOptions = {
   videoVolume: number;
   /** Added soundtrack level, normalized to 0..1. */
   musicVolume: number;
+  /** Added soundtrack fade in and fade out, in milliseconds. */
+  musicFadeInMs?: number;
+  musicFadeOutMs?: number;
 };
 
 export type AudioMixResult = {
@@ -151,6 +154,7 @@ type NativeAudioMixer = {
   hasAudioTrack?(videoUri: string): Promise<boolean>;
   readAudioEnvelope?(source: string, startMs: number, durationMs: number): Promise<{ intervalMs: number; levels: number[] }>;
   supportsMusicDucking?(): boolean;
+  supportsMusicFade?(): boolean;
   mix(videoUri: string, musicUri: string, options: AudioMixOptions): Promise<AudioMixResult>;
   exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult>;
   supportsVideoAdjustments?(): boolean;
@@ -642,6 +646,14 @@ export default {
     }
     if (options.musicDucking && !NativeMixer.supportsMusicDucking?.()) {
       throw new Error('Update the native app to export music ducking.');
+    }
+    const fadeIn = options.musicFadeInMs ?? 0;
+    const fadeOut = options.musicFadeOutMs ?? 0;
+    if ([fadeIn, fadeOut].some((value) => typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 10000)) {
+      throw new Error('Invalid music fade.');
+    }
+    if ((fadeIn > 0 || fadeOut > 0) && !NativeMixer.supportsMusicFade?.()) {
+      throw new Error('Update the native app to export music fades.');
     }
     return NativeMixer.mix(videoUri, musicUri, options);
   },

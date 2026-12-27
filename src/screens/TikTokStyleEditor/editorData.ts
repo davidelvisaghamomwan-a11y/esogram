@@ -88,6 +88,9 @@ export type EditorDataSource = {
   music: MusicChoice | null;
   /** 0 to 1: the added sound's level in the mix. */
   musicVolume: number;
+  /** Added music fade in and fade out, in seconds. */
+  musicFadeIn?: number;
+  musicFadeOut?: number;
   /** True when the Sound button is off: the added sound is silent and the slider level is kept. */
   musicMuted?: boolean;
   /** 0 to 1: the video's own sound level in the mix. */
@@ -129,6 +132,8 @@ export function buildEditorData(state: EditorDataSource): Record<string, unknown
     stickers: state.stickers,
     music: state.music,
     music_volume: state.musicVolume,
+    music_fade_in: state.musicFadeIn ?? 0,
+    music_fade_out: state.musicFadeOut ?? 0,
     music_muted: state.musicMuted === true,
     voiceover: state.voiceover ? { volume: state.voiceover.volume, duration_ms: state.voiceover.durationMs } : null,
     video_volume: state.videoVolume,

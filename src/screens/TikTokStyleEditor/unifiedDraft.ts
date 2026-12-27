@@ -38,6 +38,8 @@ export type EditorDraftAudio = {
   addedVolume: number;
   originalVolume: number;
   voiceoverVolume: number;
+  musicFadeInMs: number;
+  musicFadeOutMs: number;
   duckingEnabled: boolean;
   voiceovers: EditorDraftVoiceover[];
 };
@@ -97,6 +99,8 @@ export type BuildEditorDraftInput = {
   addedVolume: number;
   originalVolume: number;
   voiceoverVolume: number;
+  musicFadeInMs: number;
+  musicFadeOutMs: number;
   duckingEnabled: boolean;
   voiceovers: EditorDraftVoiceover[];
   captionStatus: EditorDraftCaptionStatus;
@@ -143,6 +147,8 @@ export function buildEditorDraft(input: BuildEditorDraftInput): EditorDraft {
       addedVolume: input.addedVolume,
       originalVolume: input.originalVolume,
       voiceoverVolume: input.voiceoverVolume,
+      musicFadeInMs: Math.max(0, Math.round(input.musicFadeInMs)),
+      musicFadeOutMs: Math.max(0, Math.round(input.musicFadeOutMs)),
       duckingEnabled: input.duckingEnabled,
       voiceovers: input.voiceovers,
     },
@@ -213,6 +219,8 @@ export function draftPublishMetadata(draft: EditorDraft): Record<string, unknown
       added_volume: draft.audio.addedVolume,
       original_volume: draft.audio.originalVolume,
       voiceover_volume: draft.audio.voiceoverVolume,
+      music_fade_in_ms: draft.audio.musicFadeInMs,
+      music_fade_out_ms: draft.audio.musicFadeOutMs,
       ducking_enabled: draft.audio.duckingEnabled,
       voiceovers: draft.audio.voiceovers,
     },

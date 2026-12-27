@@ -77,6 +77,9 @@ export type SharedEditorDraft = {
   photoBeat?: PhotoBeatDraft | null;
   rotationDeg?: 0 | 90 | 180 | 270;
   duckingEnabled?: boolean;
+  /** Added music fade in and fade out, in seconds. Missing from older drafts. */
+  musicFadeIn?: number;
+  musicFadeOut?: number;
   coverTimeMs?: number;
 };
 

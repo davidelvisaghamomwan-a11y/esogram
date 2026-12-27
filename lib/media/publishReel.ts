@@ -23,6 +23,8 @@ async function publishVideoReelInner(input: {
   music: CreateMusic | null;
   videoVolume?: number;
   musicVolume?: number;
+  musicFadeInMs?: number;
+  musicFadeOutMs?: number;
   duckingEnabled?: boolean;
   /** True when the Sound button is off: the video keeps the music label but mixes no added music. */
   musicMuted?: boolean;
@@ -105,6 +107,8 @@ async function publishVideoReelInner(input: {
       videoDurationMs,
       videoVolume: input.videoVolume ?? 1,
       musicVolume: input.musicMuted ? 0 : input.musicVolume ?? 1,
+      musicFadeInMs: input.musicMuted ? 0 : input.musicFadeInMs,
+      musicFadeOutMs: input.musicMuted ? 0 : input.musicFadeOutMs,
       musicDucking: input.musicMuted ? undefined : musicDuckingWindow(input.duckingEnabled ?? false, input.voiceover),
     });
     if (input.signal.aborted) throw new Error('cancelled');

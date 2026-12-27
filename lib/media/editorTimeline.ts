@@ -42,6 +42,9 @@ type Timeline = {
   speed: number;
   cameraVolume: number;
   musicVolume: number;
+  /** Added music fade in and fade out, in seconds. */
+  musicFadeIn?: number;
+  musicFadeOut?: number;
   audio: AudioTrack | null;
   exportSettings: ExportSettings;
   /** Chosen video frame shape. Defaults to 9:16. */
@@ -343,6 +346,8 @@ export async function renderEditorTimeline(
       videoDurationMs: renderedDuration,
       videoVolume: 1,
       musicVolume: Math.max(0, Math.min(1, timeline.musicVolume / 100)),
+      ...(timeline.musicFadeIn ? { musicFadeInMs: Math.round(timeline.musicFadeIn * 1000) } : {}),
+      ...(timeline.musicFadeOut ? { musicFadeOutMs: Math.round(timeline.musicFadeOut * 1000) } : {}),
     }, false);
     return { uri: mixed.uri, durationSec: (mixed.durationMs || renderedDuration) / 1000, ...dimensions };
   } finally {
