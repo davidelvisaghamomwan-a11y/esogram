@@ -167,7 +167,7 @@ test('editor wires the reverse tool, preview loop and export guard', () => {
   assert.match(editor, /videoTool === 'reverse' \?/);
   assert.match(editor, /accessibilityLabel="Reverse clip"/);
   assert.match(editor, /setInterval\(tick, 80\)/);
-  assert.match(editor, /shouldPlay=\{playing && !reversePlayback\}/);
+  assert.match(editor, /shouldPlay=\{playing && !reversePlayback && !freezePlayback\}/);
   assert.match(editor, /assertNoUnsupportedReverse\(state\.clips, supportsClipReverse\(\)\)/);
   const moduleSource = fs.readFileSync('modules/esogram-audio-mixer/src/index.ts', 'utf8');
   assert.match(moduleSource, /export function supportsClipReverse\(\)/);

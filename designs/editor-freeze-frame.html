@@ -1,0 +1,54 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;background:#08080b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.phone{width:430px;height:932px;position:relative;overflow:hidden;background:#111}
+.scene{position:absolute;left:0;right:0;top:0;bottom:0;background:radial-gradient(circle at 28% 24%,rgba(154,225,255,.35),transparent 28%),linear-gradient(180deg,#1d3551 0%,#4a537c 48%,#201b32 100%)}
+.moon{position:absolute;left:286px;top:126px;width:88px;height:88px;border-radius:50%;background:#e6f5ff;box-shadow:0 0 55px rgba(180,225,255,.75)}
+.hills{position:absolute;left:0;right:0;bottom:310px;height:230px;background:#27304d;clip-path:polygon(0 100%,0 68%,18% 38%,36% 62%,56% 20%,78% 52%,100% 30%,100% 100%)}
+.hills2{position:absolute;left:0;right:0;bottom:310px;height:160px;background:#1a1d33;clip-path:polygon(0 100%,0 72%,26% 42%,48% 68%,72% 38%,100% 64%,100% 100%)}
+.person{position:absolute;left:50%;top:300px;transform:translateX(-50%);width:170px;text-align:center;filter:drop-shadow(0 12px 18px rgba(0,0,0,.3))}
+.phead{width:64px;height:72px;border-radius:30px 30px 26px 26px;background:#9b6b54;border-top:14px solid #2d2520;margin:0 auto}
+.pbody{width:126px;height:180px;border-radius:52px 52px 0 0;background:#a7a7b0;margin:-4px auto 0}
+.topbar{position:absolute;top:24px;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:0 22px;color:#fff;font-size:22px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.35)}
+.topbar .done{font-size:16px}
+.badge{position:absolute;left:24px;top:76px;display:flex;align-items:center;gap:7px;padding:8px 13px;border-radius:18px;background:rgba(10,10,16,.62);border:1px solid rgba(255,255,255,.25);color:#fff;font-size:12px;font-weight:800;letter-spacing:.2px}
+.timelineWrap{position:absolute;left:0;right:0;bottom:350px;padding:0 18px}
+.track{position:relative;height:58px;border-radius:12px;background:#1b1b21;overflow:hidden;border:1px solid #2b2b33}
+.track .clip{position:absolute;top:8px;height:42px;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:5px;color:#fff;font-size:10.5px;font-weight:800;letter-spacing:.2px}
+.track .clip.video{background:linear-gradient(90deg,#ff8f6b,#c66d9f)}
+.track .clip.freeze{background:linear-gradient(90deg,#a7e8ff,#6d9cff);border:1.5px solid #fff;box-shadow:0 0 0 2px rgba(255,255,255,.16);color:#10203a}
+.track .clip.v1{left:8px;width:118px}
+.track .clip.freeze{left:130px;width:92px}
+.track .clip.v2{left:226px;width:178px;background:linear-gradient(90deg,#6c7dff,#4a58c8);opacity:.9}
+.playhead{position:absolute;left:130px;top:4px;bottom:4px;width:2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.35);border-radius:2px}
+.playhead::before{content:'';position:absolute;left:-4px;top:-1px;width:10px;height:10px;border-radius:50%;background:#fff}
+.sheet{position:absolute;left:0;right:0;bottom:0;height:350px;background:#111114;border-radius:26px 26px 0 0;border-top:1px solid #2c2c31;padding:10px 18px 18px;box-shadow:0 -12px 32px rgba(0,0,0,.35)}
+.handle{width:36px;height:4px;border-radius:2px;background:#5c5c63;margin:0 auto 12px}
+.sheetHead{display:flex;align-items:center;gap:11px;margin-bottom:14px;position:relative}
+.sheetHead .ico{width:38px;height:38px;border-radius:19px;background:#fff;color:#111;display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:900}
+.sheetHead .title b{display:block;color:#fff;font-size:17px;line-height:1.1}
+.sheetHead .title small{display:block;color:#9b9ba1;font-size:11px;margin-top:3px}
+.sheetHead .done{position:absolute;right:0;top:50%;transform:translateY(-50%);color:#fff;font-size:13px;font-weight:800;padding:8px 12px;border-radius:16px;background:#232328}
+.readout{display:flex;justify-content:space-between;color:#c9c9d0;font-size:12px;font-weight:700;margin-bottom:10px}
+.readout b{color:#fff}
+.durations{display:flex;gap:10px;margin-bottom:12px}
+.durations .opt{flex:1;height:44px;border-radius:12px;background:#1b1b21;border:1px solid #2c2c33;color:#bdbdc6;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:800}
+.durations .opt.on{background:#fff;color:#111;border-color:#fff}
+.add{height:48px;border-radius:14px;background:#fff;color:#111;display:flex;align-items:center;justify-content:center;gap:8px;font-size:14.5px;font-weight:900;margin-bottom:12px}
+.hint{color:#a9a9b2;font-size:11.5px;line-height:1.45;text-align:center;margin-top:2px}
+.bar{position:absolute;bottom:7px;left:50%;transform:translateX(-50%);width:136px;height:4px;border-radius:2px;background:#d8d8dd}
+</style></head><body><div class="phone"><div class="scene"></div><div class="moon"></div><div class="hills"></div><div class="hills2"></div><div class="person"><div class="phead"></div><div class="pbody"></div></div>
+<div class="topbar"><span>✕</span><span class="done">Done</span></div>
+<div class="badge">❄ Freeze frame · 3.0s</div>
+<div class="timelineWrap"><div class="track">
+<div class="clip video v1">▶ Video 1</div>
+<div class="clip freeze">❄ Freeze</div>
+<div class="clip video v2">▶ Video 2</div>
+<div class="playhead"></div>
+</div></div>
+<div class="sheet"><div class="handle"></div>
+<div class="sheetHead"><div class="ico">⏸</div><div class="title"><b>Freeze</b><small>At playhead · 2.4s</small></div><div class="done">Done</div></div>
+<div class="readout"><span>Playhead <b>2.4s</b></span><span>Hold <b>3s</b></span></div>
+<div class="durations"><div class="opt">1s</div><div class="opt">2s</div><div class="opt on">3s</div></div>
+<div class="add">❄ Add freeze frame</div>
+<div class="hint">Adds a still frame at the playhead and splits the clip around it.<br>Original audio is muted during the freeze.</div>
+<div class="bar"></div></div></div></body></html>

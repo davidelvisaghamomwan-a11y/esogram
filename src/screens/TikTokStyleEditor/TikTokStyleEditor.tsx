@@ -101,6 +101,7 @@ import {
   clipIndexAtTime,
   clipOutputDuration,
   effectiveClipSpeed,
+  isFreezeFrameClip,
   photoSlideSpan,
   sourceAtTimeline,
   sourceForClipTime,
@@ -389,7 +390,7 @@ const TRANSITIONS: { id: TransitionId; label: string }[] = [
 /** Each transition ramps in over half this time before a cut, then out after it. */
 const TRANSITION_HALF_SECONDS = 0.2;
 /** The video tools that open a bottom editor from More. */
-type VideoTool = 'trim' | 'split' | 'trans' | 'time' | 'speed' | 'reverse';
+type VideoTool = 'trim' | 'split' | 'trans' | 'time' | 'speed' | 'reverse' | 'freeze';
 const VIDEO_TOOL_TITLES: Record<VideoTool, string> = {
   trim: 'Trim',
   split: 'Split',
@@ -397,7 +398,9 @@ const VIDEO_TOOL_TITLES: Record<VideoTool, string> = {
   time: 'Time',
   speed: 'Speed',
   reverse: 'Reverse',
+  freeze: 'Freeze',
 };
+const FREEZE_DURATIONS = [1, 2, 3];
 const VIDEO_SIZE_PREFERENCE = 'esogram.editor.videoSize.v1';
 const isDefaultPortraitAspect = (ratio: number | null) =>
   ratio !== null && Math.abs(ratio - VIDEO_SIZE_VALUES[DEFAULT_VIDEO_SIZE]) < 0.005;
@@ -959,6 +962,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [videoTransform, setVideoTransform] = useState<PhotoTransform>(DEFAULT_PHOTO_TRANSFORM);
   const [videoSizeOpen, setVideoSizeOpen] = useState(false);
   const [videoTool, setVideoTool] = useState<VideoTool | null>(null);
+  const [freezeDuration, setFreezeDuration] = useState(3);
+  const [freezeBusy, setFreezeBusy] = useState(false);
   const [greenScreenOpen, setGreenScreenOpen] = useState(false);
   const resumeTimeline = Boolean(draft?.draftId && !storyMode && draft.clips.every(c => c.type === 'video'));
   const [multiTrackOpen, setMultiTrackOpen] = useState(resumeTimeline);
@@ -1583,24 +1588,28 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const activeClipSpeed = currentAutoCut && currentAutoCut.presetId !== 'original'
     ? currentAutoCut.segments[0]?.playbackRate ?? clipSpeed
     : clipSpeed;
-  const reversePlayback = Boolean(clip?.type === 'video' && clip.reverse && !clip.speedCurve);
+  const freezePlayback = Boolean(clip?.type === 'video' && isFreezeFrameClip(clip));
+  const reversePlayback = Boolean(clip?.type === 'video' && clip.reverse && !clip.speedCurve && !freezePlayback);
   const reversePreviewActive = Boolean(reversePlayback && appActive && playing && (step === 'edit' || postPreview) &&
     !(currentAutoCut && currentAutoCut.presetId !== 'original'));
+  const freezePreviewActive = Boolean(freezePlayback && appActive && playing && (step === 'edit' || postPreview) &&
+    !(currentAutoCut && currentAutoCut.presetId !== 'original'));
+  const manualPreviewActive = reversePreviewActive || freezePreviewActive;
   const syncWebVideoSettings = useCallback(() => {
     if (Platform.OS === 'web') {
       // Expo AV's web view does not apply the rate or volume props to the HTML video.
       // While the sound sheet is open the video stays silent so only the song is heard.
       // The Curve controller owns the rate; volume changes must not overwrite it.
       void videoRef.current?.setStatusAsync({ ...(clip?.speedCurve ? {} : { rate: activeClipSpeed }),
-        volume: soundOpen || (multiTrackOpen && voiceUri && !keepOriginalSound) ? 0 : duckedOriginalLevel }).catch(() => {});
+        volume: clip?.reverse || clip?.freezeFrameUri || soundOpen || (multiTrackOpen && voiceUri && !keepOriginalSound) ? 0 : duckedOriginalLevel }).catch(() => {});
     }
-  }, [activeClipSpeed, clip?.speedCurve, duckedOriginalLevel, keepOriginalSound, multiTrackOpen, soundOpen, voiceUri]);
+  }, [activeClipSpeed, clip?.freezeFrameUri, clip?.reverse, clip?.speedCurve, duckedOriginalLevel, keepOriginalSound, multiTrackOpen, soundOpen, voiceUri]);
   useEffect(syncWebVideoSettings, [syncWebVideoSettings]);
   useEffect(() => {
     if (Platform.OS !== 'web' || !multiTrackOpen || !appActive) return;
     // HTML autoplay does not pause a video that is already playing.
-    void videoRef.current?.setStatusAsync({ shouldPlay: playing }).catch(() => {});
-  }, [appActive, multiTrackOpen, playing]);
+    void videoRef.current?.setStatusAsync({ shouldPlay: playing && !reversePlayback && !freezePlayback }).catch(() => {});
+  }, [appActive, freezePlayback, multiTrackOpen, playing, reversePlayback]);
   const addedSoundMuted = musicMuted || musicVolume <= 0;
   const effectiveMusicVolume = addedSoundMuted ? 0 : musicVolume;
   const previewDuck = musicDuckingWindow(duckingEnabled, voiceUri ? {
@@ -2096,8 +2105,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       }
       // Ignore late status events from the clip that was just left.
       if (state.currentClip !== currentClip || state.clips[currentClip]?.id !== clip?.id) return;
-      // The reverse preview loop owns the playhead and source seeks; the native player stays paused.
-      if (reversePlayback && playingRef.current) return;
+      // The manual preview loop owns the playhead and source seeks; the native player stays paused.
+      if ((reversePlayback || freezePlayback) && playingRef.current) return;
       const position = (status.positionMillis ?? 0) / 1000;
       if (clip?.speedCurve && status.isPlaying && playingRef.current) {
         const clock = clipCurveClock(clip, speed);
@@ -2180,7 +2189,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       // Loading, buffering and loop seeks can report isPlaying=false without a pause request.
       setPlayhead(timelineAtSource(clips, state.currentClip, Math.max(trimStart, position), speed));
     },
-    [autoCutOpen, autoCutPreviewPlan, clip, clips, currentClip, mixedPost, multiTrackOpen, playbackKey, reversePlayback, setPlayhead, speed, storySelected, trimEnd, trimStart]
+    [autoCutOpen, autoCutPreviewPlan, clip, clips, currentClip, freezePlayback, mixedPost, multiTrackOpen, playbackKey, reversePlayback, setPlayhead, speed, storySelected, trimEnd, trimStart]
   );
 
   useEffect(() => {
@@ -2203,10 +2212,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     };
   }, [appActive, clip?.id, clip?.speedCurve, multiTrackOpen, onPlaybackStatus, playing, postPreview, step]);
 
-  // ExoPlayer cannot play backward. Step the reversed clip on the timeline and seek
-  // the paused player to each source frame. This preview loop runs at a steady frame step.
+  // ExoPlayer cannot play backward or hold one frame. Step manual preview clips on the
+  // timeline, seek reversed clips to each source frame, and keep freeze frames still.
   useEffect(() => {
-    if (!reversePreviewActive || !clip || clip.type !== 'video') return;
+    if (!manualPreviewActive || !clip || clip.type !== 'video') return;
     const player = videoRef.current;
     if (!player) return;
     const state = useEditorStore.getState();
@@ -2240,13 +2249,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         resumeWasPlayingRef.current = true;
         current.setCurrentClip(nextIndex);
         setPlaying(true);
-        if (next.type === 'video' && !next.reverse && clip.uri === next.uri) {
+        if (next.type === 'video' && !next.reverse && !next.freezeFrameUri && clip.uri === next.uri) {
           void player.setStatusAsync({ positionMillis: Math.round(nextTarget * 1000), shouldPlay: true }).catch(() => {});
         }
         return;
       }
       current.setPlayhead(clipStart + local);
-      if (seeking) return;
+      if (seeking || clip.freezeFrameUri) return;
       const source = sourceForClipTime(clip, local, current.speed);
       if (Math.abs(source - lastSource) < 0.002) return;
       lastSource = source;
@@ -2261,7 +2270,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       stopped = true;
       clearInterval(timer);
     };
-  }, [reversePreviewActive, clip, currentClip, playbackCycle, speed]);
+  }, [manualPreviewActive, clip, currentClip, playbackCycle, speed]);
 
   const togglePlay = useCallback(() => {
     const player = videoRef.current;
@@ -2271,9 +2280,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       void player?.pauseAsync().catch(() => {});
     } else {
       setPlaying(true);
-      if (!reversePlayback) void player?.playAsync().catch(() => {});
+      if (!reversePlayback && !freezePlayback) void player?.playAsync().catch(() => {});
     }
-  }, [playing, reversePlayback]);
+  }, [playing, reversePlayback, freezePlayback]);
 
   const pauseVideo = useCallback(() => {
     cancelBeatPostPreview();
@@ -2972,7 +2981,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     pendingTimelineSeek.current = null;
     if (!discardClip(before.currentClip)) return false;
     const after = useEditorStore.getState();
-    resumePositionRef.current = after.clips[after.currentClip]?.start ?? null;
+    const nextClip = after.clips[after.currentClip];
+    resumePositionRef.current = nextClip ? sourceForClipTime(nextClip, 0, after.speed) : null;
     resumeWasPlayingRef.current = false;
     setError(null);
     return true;
@@ -3027,7 +3037,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const changeClipReverse = useCallback((id: string, reverse: boolean): boolean => {
     const state = useEditorStore.getState();
     const current = state.clips[state.currentClip];
-    if (!current || current.id !== id || current.type !== 'video') return false;
+    if (!current || current.id !== id || current.type !== 'video' || isFreezeFrameClip(current)) return false;
     if (reverse && current.speedCurve) { setError('Reset the speed curve before reversing this clip.'); return false; }
     const plan = autoCutForClip(autoCutOpen ? autoCutPreviewPlan : autoCutPlan, current.id);
     if (reverse && plan && plan.presetId !== 'original') { setError('Reset AutoCut before reversing this clip.'); return false; }
@@ -3035,6 +3045,48 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setError(null);
     return true;
   }, [autoCutOpen, autoCutPreviewPlan, autoCutPlan]);
+
+  const addFreezeFrameAtPlayhead = useCallback(async (): Promise<void> => {
+    if (busy || freezeBusy) return;
+    const state = useEditorStore.getState();
+    const current = state.clips[state.currentClip];
+    if (!current || current.type !== 'video' || isFreezeFrameClip(current)) {
+      setError('Select a video clip to add a freeze frame.');
+      return;
+    }
+    const plan = autoCutForClip(autoCutOpen ? autoCutPreviewPlan : autoCutPlan, current.id);
+    if (plan && plan.presetId !== 'original') {
+      setError('Reset AutoCut before adding a freeze frame.');
+      return;
+    }
+    const source = sourceAtTimeline(state.clips, state.playhead, state.speed).source;
+    const frameTime = Math.max(current.start, Math.min(source, Math.max(current.start, current.end - 0.05)));
+    pauseVideo();
+    setFreezeBusy(true);
+    setError(null);
+    try {
+      const frame = await VideoThumbnails.getThumbnailAsync(current.uri, { time: Math.round(frameTime * 1000) });
+      if (!mountedRef.current) return;
+      const latest = useEditorStore.getState();
+      if (latest.clips[latest.currentClip]?.id !== current.id) {
+        setError('The active clip changed while the frame loaded.');
+        return;
+      }
+      const index = latest.addFreezeFrame(current.id, source, frame.uri, freezeDuration);
+      if (index < 0) {
+        setError('Could not add the freeze frame. The timeline may be full.');
+        return;
+      }
+      const newClip = useEditorStore.getState().clips[index];
+      if (newClip) setSlideFilters((previous) => inheritClipFilter(previous, current.id, [newClip.id]));
+      setVideoTool(null);
+      setNotice('Freeze frame added.');
+    } catch {
+      if (mountedRef.current) setError('Could not add the freeze frame.');
+    } finally {
+      if (mountedRef.current) setFreezeBusy(false);
+    }
+  }, [autoCutOpen, autoCutPreviewPlan, autoCutPlan, busy, freezeBusy, freezeDuration, pauseVideo]);
 
   const remove = useCallback(() => {
     const state = useEditorStore.getState();
@@ -3362,7 +3414,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         autoCut ||
         exportClips.length > 1 ||
         exportClips.some((item) => item.backgroundImageUri !== undefined || item.backgroundVideoUri !== undefined) ||
-        exportClips.some((item) => item.speedCurve !== undefined || item.voicePitch !== undefined || item.voiceFilter !== undefined || item.motionBlur !== undefined || item.reverse === true || effectiveClipSpeed(item, exportSpeed) !== 1) ||
+        exportClips.some((item) => item.speedCurve !== undefined || item.voicePitch !== undefined || item.voiceFilter !== undefined || item.motionBlur !== undefined || item.reverse === true || item.freezeFrameUri !== undefined || effectiveClipSpeed(item, exportSpeed) !== 1) ||
         videoSize !== DEFAULT_VIDEO_SIZE ||
         transformMoved ||
         transitionActive;
@@ -5278,7 +5330,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       for (const [index, item] of state.clips.entries()) {
         if (postedStoryClips.current.has(item.id)) continue;
         if (controller.signal.aborted) throw new Error('Cancelled.');
-        const storyDuration = item.end;
+        const storyDuration = item.freezeFrameUri ? clipOutputDuration(item, 1) : item.end;
         const { media: rendered } = await renderMixedSlide(state, index, controller, (value, label) => {
           if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label });
         }, false, releases);
@@ -6240,9 +6292,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
           ] }, previewLook]}
           videoStyle={Platform.OS === 'web' ? styles.webVideoFill : undefined}
-          resizeMode={ResizeMode.COVER} shouldPlay={playing && !reversePlayback} rate={activeClipSpeed}
+          resizeMode={ResizeMode.COVER} shouldPlay={playing && !reversePlayback && !freezePlayback} rate={activeClipSpeed}
           {...(clip.speedCurve ? { progressUpdateIntervalMillis: 50 } : {})}
-          volume={clip.reverse || (voiceUri && !keepOriginalSound) ? 0 : duckedOriginalLevel}
+          volume={clip.reverse || clip.freezeFrameUri || (voiceUri && !keepOriginalSound) ? 0 : duckedOriginalLevel}
           onLoad={() => {
             markMedia(mediaKey, true);
             syncWebVideoSettings();
@@ -6250,10 +6302,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             const resume = resumeWasPlayingRef.current;
             resumePositionRef.current = null;
             resumeWasPlayingRef.current = false;
-            if (at !== null && appActiveRef.current) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(at * 1000), shouldPlay: resume && !clip.reverse }).catch(() => {});
+            if (at !== null && appActiveRef.current) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(at * 1000), shouldPlay: resume && !clip.reverse && !clip.freezeFrameUri }).catch(() => {});
           }}
           onError={() => markMedia(mediaKey, false)}
           onPlaybackStatusUpdate={onPlaybackStatus} /> : null}
+        {appActive && clip.freezeFrameUri ? <Image source={{ uri: clip.freezeFrameUri }} pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { transform: [
+            { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
+            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+          ] }, previewLook]} contentFit="cover" /> : null}
         {appActive && (clip.backgroundImageUri || clip.backgroundVideoUri) && supportsVideoBackground() && (!clip.backgroundVideoUri || supportsVideoBackgroundVideo()) ? <VideoBackgroundPreview
           key={`${clip.id}-${clip.backgroundImageUri ?? ''}-${clip.backgroundVideoUri ?? ''}`} uri={clip.uri} backgroundUri={clip.backgroundImageUri} backgroundVideoUri={clip.backgroundVideoUri} clipStart={clip.start}
           transform={clip.backgroundTransform ?? { scale: 1, x: 0, y: 0 }}
@@ -6365,16 +6422,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     ]}
                     videoStyle={Platform.OS === 'web' ? styles.webVideoFill : undefined}
                     resizeMode={originalPortrait ? ResizeMode.CONTAIN : ResizeMode.COVER}
-                    shouldPlay={playing && (step === 'edit' || postPreview) && !reversePlayback}
+                    shouldPlay={playing && (step === 'edit' || postPreview) && !reversePlayback && !freezePlayback}
                     rate={activeClipSpeed}
                     {...(clip.speedCurve ? { progressUpdateIntervalMillis: 50 } : {})}
-                    volume={clip.reverse || soundOpen ? 0 : duckedOriginalLevel}
+                    volume={clip.reverse || clip.freezeFrameUri || soundOpen ? 0 : duckedOriginalLevel}
                     onLoad={() => {
                       syncWebVideoSettings();
                       markMedia(mediaKey, true);
                       if (!appActiveRef.current || !mountedRef.current) return;
                       const at = resumePositionRef.current;
-                      const shouldResume = resumeWasPlayingRef.current && !clip.reverse;
+                      const shouldResume = resumeWasPlayingRef.current && !clip.reverse && !clip.freezeFrameUri;
                       resumePositionRef.current = null;
                       resumeWasPlayingRef.current = false;
                       if (at !== null) {
@@ -6391,6 +6448,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 ) : (
                   <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000000' }]} pointerEvents="none" />
                 )}
+                {appActive && clip.freezeFrameUri ? <Image source={{ uri: clip.freezeFrameUri }} pointerEvents="none"
+                  style={[StyleSheet.absoluteFill, { transform: [
+                    { translateX: videoTransform.x * previewFrameWidth }, { translateY: videoTransform.y * previewFrameHeight },
+                    { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+                  ] }, previewLook]} contentFit={originalPortrait ? 'contain' : 'cover'} /> : null}
                 {appActive && soundOpen && thumbnails[clip.uri] && (!mediaReady || !playing) ? (
                   <View pointerEvents="none" style={StyleSheet.absoluteFill}>
                     <Image source={{ uri: thumbnails[clip.uri] }} style={StyleSheet.absoluteFill} contentFit="cover" />
@@ -6801,12 +6863,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <GridTool styles={styles} label="Captions" glyph="CC" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
             {clip.type === 'video' ? (
               <>
-                <GridTool styles={styles} label={`Speed ${speed}x`} icon="timer-outline" disabled={busy} onPress={() => openVideoTool('speed')} />
-                <GridTool styles={styles} label="Trim" icon="cut-outline" disabled={busy} onPress={() => openVideoTool('trim')} />
-                <GridTool styles={styles} label="Split" icon="git-merge-outline" disabled={busy} onPress={() => openVideoTool('split')} />
+                <GridTool styles={styles} label={`Speed ${speed}x`} icon="timer-outline" disabled={busy || Boolean(clip.freezeFrameUri)} onPress={() => openVideoTool('speed')} />
+                <GridTool styles={styles} label="Trim" icon="cut-outline" disabled={busy || Boolean(clip.freezeFrameUri)} onPress={() => openVideoTool('trim')} />
+                <GridTool styles={styles} label="Split" icon="git-merge-outline" disabled={busy || Boolean(clip.freezeFrameUri)} onPress={() => openVideoTool('split')} />
                 <GridTool styles={styles} label="Trans" icon="swap-horizontal-outline" disabled={busy} onPress={() => openVideoTool('trans')} />
                 <GridTool styles={styles} label="Time" icon="time-outline" disabled={busy} onPress={() => openVideoTool('time')} />
-                <GridTool styles={styles} label="Reverse" icon="swap-vertical-outline" disabled={busy} onPress={() => openVideoTool('reverse')} />
+                <GridTool styles={styles} label="Reverse" icon="swap-vertical-outline" disabled={busy || Boolean(clip.freezeFrameUri)} onPress={() => openVideoTool('reverse')} />
+                <GridTool styles={styles} label="Freeze" icon="pause-circle-outline" disabled={busy || freezeBusy || Boolean(clip.freezeFrameUri)} onPress={() => { pauseVideo(); openVideoTool('freeze'); }} />
               </>
             ) : null}
             <GridTool styles={styles} label="Download" icon="download-outline" disabled={busy} onPress={() => { setMoreOpen(false); void downloadEdited(); }} />
@@ -6968,6 +7031,23 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 ))}
               </View>
               <Text style={styles.sheetHint}>Fade dips through black, Flash through white, and Zoom pushes in at each cut. All three play in the preview and the exported file.</Text>
+            </>
+          ) : null}
+          {videoTool === 'freeze' ? (
+            <>
+              <View style={styles.sheetReadoutRow}>
+                <Text style={styles.sheetReadout}>Playhead {playhead.toFixed(1)}s</Text>
+                <Text style={styles.sheetReadout}>Hold {freezeDuration}s</Text>
+              </View>
+              <View style={styles.sheetButtonRow}>
+                {FREEZE_DURATIONS.map((value) => (
+                  <ToolButton key={value} label={`${value}s`} accessibilityLabel={`Freeze frame ${value} seconds`} disabled={busy || freezeBusy} selected={freezeDuration === value} onPress={() => setFreezeDuration(value)} />
+                ))}
+              </View>
+              <View style={styles.sheetButtonRow}>
+                <ToolButton label="Add freeze frame" accessibilityLabel="Add freeze frame at playhead" disabled={busy || freezeBusy} onPress={() => { void addFreezeFrameAtPlayhead(); }} />
+              </View>
+              <Text style={styles.sheetHint}>Adds a still frame at the playhead and splits the clip around it. Original audio is muted during the freeze.</Text>
             </>
           ) : null}
           {videoTool === 'reverse' ? (
@@ -8136,7 +8216,7 @@ function TimelineStrip({
         return (
           <View key={`${item.id}-${index}`} pointerEvents="none" style={[styles.sheetTimelineClip, { width: `${share}%` as never }]}>
             <Text style={styles.sheetTimelineLabel} numberOfLines={1}>
-              {item.type === 'photo' ? `Photo ${index + 1}` : `Video ${index + 1}`}
+              {item.freezeFrameUri ? `Freeze ${index + 1}` : item.type === 'photo' ? `Photo ${index + 1}` : `Video ${index + 1}`}
             </Text>
           </View>
         );

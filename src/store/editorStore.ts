@@ -57,6 +57,10 @@ export const PHOTO_CLIP_SECONDS = 3;
 export const FIRST_DRAFT_MIN_CLIPS = 3;
 /** Beat Sync cuts at 120 BPM. */
 export const BEAT_BPM = 120;
+/** Freeze frame hold limits in output seconds. */
+export const MIN_FREEZE_SECONDS = 0.5;
+export const MAX_FREEZE_SECONDS = 10;
+export const DEFAULT_FREEZE_SECONDS = 3;
 
 let sequence = 0;
 function nextId(prefix: string): string {
@@ -69,7 +73,16 @@ export function effectiveClipSpeed(clip: EditorClip, speed: number): number {
     clip.type === 'video' ? clip.editSpeed : undefined);
 }
 
+/** True when a clip holds one still frame instead of playing its source range. */
+export function isFreezeFrameClip(clip: Pick<EditorClip, 'freezeFrameUri'>): boolean {
+  return typeof clip.freezeFrameUri === 'string' && clip.freezeFrameUri.length > 0;
+}
+
 export function clipOutputDuration(clip: EditorClip, speed: number): number {
+  if (isFreezeFrameClip(clip)) {
+    return typeof clip.freezeDuration === 'number' && Number.isFinite(clip.freezeDuration)
+      ? Math.max(0, clip.freezeDuration) : DEFAULT_FREEZE_SECONDS;
+  }
   // Reverse playback uses a constant speed. A curve and reverse cannot be active together.
   const curve = clip.reverse ? null : clipCurveClock(clip, speed);
   if (curve) return curve.durationMs / 1000;
@@ -77,12 +90,14 @@ export function clipOutputDuration(clip: EditorClip, speed: number): number {
 }
 
 export function sourceForClipTime(clip: EditorClip, localSeconds: number, speed: number): number {
+  if (isFreezeFrameClip(clip)) return clip.start;
   if (clip.reverse) return clip.end - localSeconds * effectiveClipSpeed(clip, speed);
   const curve = clipCurveClock(clip, speed);
   return curve ? curve.sourceAtOutput(localSeconds * 1000) / 1000 : clip.start + localSeconds * effectiveClipSpeed(clip, speed);
 }
 
 function outputForClipSource(clip: EditorClip, sourceSeconds: number, speed: number): number {
+  if (isFreezeFrameClip(clip)) return 0;
   if (clip.reverse) return (clip.end - sourceSeconds) / effectiveClipSpeed(clip, speed);
   const curve = clipCurveClock(clip, speed);
   return curve ? curve.atSource(sourceSeconds * 1000).outputMs / 1000 : (sourceSeconds - clip.start) / effectiveClipSpeed(clip, speed);
@@ -221,6 +236,8 @@ export type EditorState = {
   setCurrentClip: (index: number) => void;
   trimActiveClip: (start: number, end: number) => void;
   splitAtPlayhead: () => boolean;
+  /** Insert a still frame at a source time and return the new clip index, or -1. */
+  addFreezeFrame: (clipId: string, sourceSeconds: number, freezeFrameUri: string, duration: number) => number;
   duplicateClip: (index: number) => boolean;
   reorderClip: (from: number, to: number) => void;
   appendVideos: (assets: MediaAsset[]) => void;
@@ -479,7 +496,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   setActiveClipSpeed: (clipId, speed) => {
     const state = get();
     const clip = state.clips[state.currentClip];
-    if (!clip || clip.id !== clipId || clip.type !== 'video' || !Number.isFinite(speed) || speed < 0.25 || speed > 4) return false;
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || isFreezeFrameClip(clip) || !Number.isFinite(speed) || speed < 0.25 || speed > 4) return false;
     if ((clip.editSpeed ?? 1) === speed) return true;
     const start = timelineStartOf(state.clips, state.currentClip, state.speed);
     const local = clamp(state.playhead - start, 0, clipOutputDuration(clip, state.speed));
@@ -496,7 +513,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   setActiveClipCurve: (clipId, points) => {
     const state = get();
     const clip = state.clips[state.currentClip];
-    if (!clip || clip.id !== clipId || clip.type !== 'video' || (points !== null && !Array.isArray(points))) return false;
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || isFreezeFrameClip(clip) || (points !== null && !Array.isArray(points))) return false;
     if (points !== null && clip.reverse) return false;
     const start = timelineStartOf(state.clips, state.currentClip, state.speed);
     const local = clamp(state.playhead - start, 0, clipOutputDuration(clip, state.speed));
@@ -515,7 +532,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   setActiveClipReverse: (clipId, reverse) => {
     const state = get();
     const clip = state.clips[state.currentClip];
-    if (!clip || clip.id !== clipId || clip.type !== 'video' || typeof reverse !== 'boolean') return false;
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || isFreezeFrameClip(clip) || typeof reverse !== 'boolean') return false;
     if (reverse && clip.speedCurve) return false;
     if (Boolean(clip.reverse) === reverse) return true;
     const nextClip: EditorClip = { ...clip };
@@ -529,7 +546,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   setActiveClipVoicePitch: (clipId, pitch) => {
     const state = get();
     const clip = state.clips[state.currentClip];
-    if (!clip || clip.id !== clipId || clip.type !== 'video' ||
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || isFreezeFrameClip(clip) ||
       (pitch !== null && (typeof pitch !== 'number' || !Number.isFinite(pitch) || pitch < 0.5 || pitch > 2))) return false;
     const nextClip: EditorClip = { ...clip };
     if (pitch === null) delete nextClip.voicePitch;
@@ -541,7 +558,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   setActiveClipVoiceFilter: (clipId, filter) => {
     const state = get();
     const clip = state.clips[state.currentClip];
-    if (!clip || clip.id !== clipId || clip.type !== 'video' ||
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || isFreezeFrameClip(clip) ||
       (filter !== null && !['robot', 'megaphone', 'echo', 'vibrato'].includes(filter))) return false;
     const nextClip: EditorClip = { ...clip };
     if (filter === null) delete nextClip.voiceFilter;
@@ -553,7 +570,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   setActiveClipMotionBlur: (clipId, strength) => {
     const state = get();
     const clip = state.clips[state.currentClip];
-    if (!clip || clip.id !== clipId || clip.type !== 'video' ||
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || isFreezeFrameClip(clip) ||
       (strength !== null && (typeof strength !== 'number' || !Number.isFinite(strength) || strength < 0 || strength > 1))) return false;
     const nextClip: EditorClip = { ...clip };
     if (strength === null || strength === 0) delete nextClip.motionBlur;
@@ -564,7 +581,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
 
   setClipBackgroundImage: (clipId, uri) => {
     const clip = get().clips.find((item) => item.id === clipId);
-    if (!clip || clip.type !== 'video') return false;
+    if (!clip || clip.type !== 'video' || isFreezeFrameClip(clip)) return false;
     if (uri !== null && !/^(file|content):\/\//.test(uri)) return false;
     set((state) => ({
       clips: state.clips.map((item) => {
@@ -586,7 +603,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
 
   setClipBackgroundVideo: (clipId, uri) => {
     const clip = get().clips.find((item) => item.id === clipId);
-    if (!clip || clip.type !== 'video') return false;
+    if (!clip || clip.type !== 'video' || isFreezeFrameClip(clip)) return false;
     if (uri !== null && !/^(file|content):\/\//.test(uri)) return false;
     set((state) => ({
       clips: state.clips.map((item) => {
@@ -608,7 +625,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
 
   setClipBackgroundTransform: (clipId, transform) => {
     const clip = get().clips.find((item) => item.id === clipId);
-    if (!clip || clip.type !== 'video' || (!clip.backgroundImageUri && !clip.backgroundVideoUri)) return false;
+    if (!clip || clip.type !== 'video' || isFreezeFrameClip(clip) || (!clip.backgroundImageUri && !clip.backgroundVideoUri)) return false;
     if (transform !== null && (typeof transform.scale !== 'number' || !Number.isFinite(transform.scale) || transform.scale < 0.5 || transform.scale > 1.5 ||
       typeof transform.x !== 'number' || !Number.isFinite(transform.x) || Math.abs(transform.x) > 0.5 ||
       typeof transform.y !== 'number' || !Number.isFinite(transform.y) || Math.abs(transform.y) > 0.5)) return false;
@@ -669,7 +686,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   trimActiveClip: (start, end) => {
     const state = get();
     const current = state.clips[state.currentClip];
-    if (!current) return;
+    if (!current || isFreezeFrameClip(current)) return;
     const newStart = clamp(start, 0, Math.max(0, current.end - MIN_CLIP_SECONDS));
     const newEnd = clamp(end, newStart + MIN_CLIP_SECONDS, current.sourceDuration);
     const clips = state.clips.map((clip, index) =>
@@ -686,7 +703,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   splitAtPlayhead: () => {
     const state = get();
     const clip = state.clips[state.currentClip];
-    if (!clip) return false;
+    if (!clip || isFreezeFrameClip(clip)) return false;
     const startT = timelineStartOf(state.clips, state.currentClip, state.speed);
     const localOutput = state.playhead - startT;
     const clipOutput = clipOutputDuration(clip, state.speed);
@@ -722,6 +739,45 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       isPlaying: false,
     });
     return true;
+  },
+
+  addFreezeFrame: (clipId, sourceSeconds, freezeFrameUri, duration) => {
+    const state = get();
+    const index = state.clips.findIndex((item) => item.id === clipId);
+    const clip = state.clips[index];
+    if (!clip || clip.type !== 'video' || isFreezeFrameClip(clip)) return -1;
+    if (typeof freezeFrameUri !== 'string' || !/^(file|content):\/\//.test(freezeFrameUri)) return -1;
+    if (!Number.isFinite(duration) || duration < MIN_FREEZE_SECONDS || duration > MAX_FREEZE_SECONDS) return -1;
+    if (!Number.isFinite(sourceSeconds)) return -1;
+    const at = clamp(sourceSeconds, clip.start, clip.end);
+    const margin = 0.05;
+    const hasLeft = at - clip.start > margin;
+    const hasRight = clip.end - at > margin;
+    const left: EditorClip | null = hasLeft
+      ? (clip.reverse ? { ...clip, id: nextId('clip'), start: at, end: clip.end } : { ...clip, id: nextId('clip'), end: at })
+      : null;
+    const right: EditorClip | null = hasRight
+      ? (clip.reverse ? { ...clip, id: nextId('clip'), start: clip.start, end: at } : { ...clip, id: nextId('clip'), start: at })
+      : null;
+    const freeze: EditorClip = {
+      id: nextId('clip'), uri: clip.uri, type: 'video', sourceDuration: clip.sourceDuration,
+      width: clip.width, height: clip.height, start: at, end: at,
+      freezeFrameUri, freezeDuration: duration,
+      ...(clip.adjustments ? { adjustments: { ...clip.adjustments } } : {}),
+    };
+    const replacement = [...(left ? [left] : []), freeze, ...(right ? [right] : [])];
+    if (state.clips.length - 1 + replacement.length > 20) return -1;
+    const clips = [...state.clips.slice(0, index), ...replacement, ...state.clips.slice(index + 1)];
+    const freezeIndex = index + (left ? 1 : 0);
+    set({
+      clips,
+      currentClip: freezeIndex,
+      trimStart: at,
+      trimEnd: at,
+      playhead: timelineStartOf(clips, freezeIndex, state.speed),
+      isPlaying: false,
+    });
+    return freezeIndex;
   },
 
   duplicateClip: (index) => {
@@ -825,6 +881,8 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
             voiceFilter: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voiceFilter : undefined,
             motionBlur: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.motionBlur : undefined,
             reverse: type === 'video' && clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.reverse : undefined,
+            freezeFrameUri: undefined,
+            freezeDuration: undefined,
             ...(type === 'video' && clip.backgroundImageUri ? { backgroundImageUri: clip.backgroundImageUri } : { backgroundImageUri: undefined }),
             ...(type === 'video' && clip.backgroundVideoUri ? { backgroundVideoUri: clip.backgroundVideoUri } : { backgroundVideoUri: undefined }),
             ...(type === 'video' && (clip.backgroundImageUri || clip.backgroundVideoUri) && clip.backgroundTransform ? { backgroundTransform: clip.backgroundTransform } : { backgroundTransform: undefined }) }

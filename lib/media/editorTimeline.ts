@@ -119,12 +119,21 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     if (clip.type !== 'video' || !/^(file|content):\/\//.test(clip.uri) || !Number.isFinite(clip.sourceDuration)) {
       throw new Error('Replace missing or unsupported clips with videos from your phone.');
     }
+    const freezeFrame = clip.freezeFrameUri !== undefined;
+    if (freezeFrame && (typeof clip.freezeFrameUri !== 'string' || !/^(file|content):\/\//.test(clip.freezeFrameUri) ||
+      typeof clip.freezeDuration !== 'number' || !Number.isFinite(clip.freezeDuration) ||
+      clip.freezeDuration < 0.5 || clip.freezeDuration > 10)) {
+      throw new Error('Invalid freeze frame.');
+    }
     const hasMappedCurve = timeline.speedCurves && Object.prototype.hasOwnProperty.call(timeline.speedCurves, clip.id);
     const hasClipCurve = clip.speedCurve !== undefined;
     if (hasClipCurve && (!clip.id || clips.filter((item) => item.id === clip.id).length !== 1)) throw new Error('A speed curve clip is missing or duplicated.');
     if (hasMappedCurve && hasClipCurve) throw new Error('A speed curve has conflicting sources.');
     const curvePoints = hasMappedCurve ? timeline.speedCurves?.[clip.id] : clip.speedCurve;
     if ((hasMappedCurve || hasClipCurve) && !Array.isArray(curvePoints)) throw new Error('Invalid speed curve.');
+    if (freezeFrame && (hasMappedCurve || hasClipCurve || clip.reverse || clip.editSpeed !== undefined)) {
+      throw new Error('A freeze frame cannot use speed or reverse.');
+    }
     const hasMappedPitch = timeline.voicePitches && Object.prototype.hasOwnProperty.call(timeline.voicePitches, clip.id);
     const hasClipPitch = clip.voicePitch !== undefined;
     if (hasClipPitch && (!clip.id || clips.filter((item) => item.id === clip.id).length !== 1)) throw new Error('A voice effect clip is missing or duplicated.');
@@ -169,17 +178,17 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     if (hasVoiceFilter && (hasVoicePitch || !['robot', 'megaphone', 'echo', 'vibrato'].includes(voiceFilter as string))) {
       throw new Error('Invalid voice effect filter.');
     }
-    const bounds = curvePoints ? speedCurveBoundsMs(clip.sourceDuration, clip.start, clip.end) : {
+    const bounds = freezeFrame ? { startMs: 0, endMs: Math.round(clip.freezeDuration! * 1000) } : curvePoints ? speedCurveBoundsMs(clip.sourceDuration, clip.start, clip.end) : {
       startMs: Math.round(Math.max(0, clip.start) * 1000), endMs: Math.round(Math.min(clip.sourceDuration, clip.end) * 1000),
     };
     const { startMs, endMs } = bounds;
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs - startMs < 50) {
       throw new Error('A clip has an invalid trim range.');
     }
-    const playbackSpeed = resolvePlaybackSpeed(speed, clip.initialSpeed, clip.editSpeed);
+    const playbackSpeed = freezeFrame ? 1 : resolvePlaybackSpeed(speed, clip.initialSpeed, clip.editSpeed);
     const curve = curvePoints ? makeSpeedCurveExportSchedule(curvePoints, clip.sourceDuration, startMs, endMs,
       speed * (clip.initialSpeed ?? 1) * (clip.editSpeed ?? 1)) : null;
-    totalDurationMs += curve ? curve.durationMs : (endMs - startMs) / playbackSpeed;
+    totalDurationMs += freezeFrame ? endMs - startMs : curve ? curve.durationMs : (endMs - startMs) / playbackSpeed;
     const adjustments = clip.adjustments ?? timeline.adjustments;
     const filterMatrix = videoFilterMatrix(timeline.filterLooks?.[clip.id]);
     const onlineMatrix = timeline.onlineFilterMatrices?.[clip.id];
@@ -189,6 +198,13 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       throw new Error('This filter and adjustment combination is too strong to export. Reduce an adjustment and try again.');
     }
     const detail = videoDetailAdjustments(adjustments);
+    if (freezeFrame) {
+      return {
+        sourceUri: clip.freezeFrameUri as string, startMs: 0, endMs, still: true,
+        ...(colorMatrix ? { colorMatrix } : {}),
+        ...(detail.sharpen || detail.vignette || detail.grain ? { detail } : {}),
+      };
+    }
     const clipVolume = timeline.clipVolumes?.[clip.id] ?? clip.volume;
     if (clipVolume !== undefined && (!Number.isFinite(clipVolume) || clipVolume < 0 || clipVolume > 1)) {
       throw new Error('A clip has an invalid volume.');

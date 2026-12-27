@@ -115,6 +115,10 @@ export type EditorClip = {
   motionBlur?: number;
   /** Play this video clip backward. Missing or false means forward playback. */
   reverse?: boolean;
+  /** Local still image that holds one source frame as a freeze frame clip. */
+  freezeFrameUri?: string;
+  /** Output hold length for a freeze frame clip, in seconds. */
+  freezeDuration?: number;
   /** Natural size of the source file in pixels, when known. */
   width?: number;
   height?: number;
