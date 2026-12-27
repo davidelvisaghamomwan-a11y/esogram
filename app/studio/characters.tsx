@@ -615,7 +615,7 @@ export default function AiCharactersScreen() {
         {notice ? <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{notice}</Text> : null}
         {!busy && !error && managed === null ? <Text style={{ color: theme.textMuted }}>Only Esogram administrators and moderators can create and manage characters.</Text> : null}
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
+        <View style={styles.tabs}>
           {tabs.map((item) => {
             const chosen = effectiveTab === item.key;
             return (
@@ -626,7 +626,7 @@ export default function AiCharactersScreen() {
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
 
   </>;
 
@@ -1295,12 +1295,12 @@ const styles = StyleSheet.create({
   folderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48 },
   folderLabel: { flex: 1, fontSize: 16, fontWeight: '700' },
   badge: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' },
-  tabs: { gap: 8, paddingVertical: 4 },
-  tab: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
-  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  stat: { flexGrow: 1, flexBasis: '22%', minWidth: 72, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 12 },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 4 },
+  tab: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
+  stats: { flexDirection: 'row', flexWrap: 'nowrap', gap: 6 },
+  stat: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 12 },
   statValue: { fontSize: 22, fontWeight: '900' },
-  statLabel: { fontSize: 11, marginTop: 2, fontWeight: '600' },
+  statLabel: { fontSize: 10, marginTop: 2, fontWeight: '600' },
   selectedPhoto: { marginRight: 8, alignItems: 'center', gap: 4 },
   photoControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   postPhoto: { width: '100%', aspectRatio: 1 },

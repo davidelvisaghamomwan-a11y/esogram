@@ -21,7 +21,7 @@ db.exec(`
   ALTER TABLE stories ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE';
 `);
 const objects = new Map();
-const calls = { serp: 0, apify: 0, galleryProfile: 0, galleryExtract: 0 };
+const calls = { serp: 0, apify: 0, galleryProfile: 0, galleryExtract: 0, embed: 0 };
 let providerScenario = 'success';
 const background = [];
 let releaseHighlights;
@@ -75,6 +75,30 @@ globalThis.fetch = async (url, init = {}) => {
     calls.apify += 1;
     return Response.json({ error: { type: 'not-enough-usage-to-run-paid-actor' } }, { status: providerScenario === 'unknown' ? 500 : 402 });
   }
+  if (href.startsWith('https://www.instagram.com/') && href.endsWith('/embed/')) {
+    calls.embed += 1;
+    assert.ok(init.signal instanceof AbortSignal, 'Instagram embed requests have an abort deadline');
+    if (providerScenario !== 'embed') return new Response('missing', { status: 404 });
+    const context = {
+      username: 'sample_public',
+      full_name: 'Sample Public',
+      verified: true,
+      followers_count: 321,
+      profile_pic_url: 'https://cdn.test/avatar.jpg',
+      graphql_media: [{
+        shortcode_media: {
+          id: 'EMBED1',
+          shortcode: 'EMBED1',
+          is_video: false,
+          display_url: 'https://cdn.test/embed.jpg',
+          taken_at_timestamp: 1798000000,
+          edge_media_to_caption: { edges: [{ node: { text: 'Embedded photo' } }] },
+        },
+      }],
+    };
+    const payload = JSON.stringify({ contextJSON: JSON.stringify({ context }) });
+    return new Response(`<html><script>${payload}</script></html>`, { status: 200, headers: { 'content-type': 'text/html' } });
+  }
   if (href === 'https://gallery.test/profile') {
     calls.galleryProfile += 1;
     const body = JSON.parse(init.body);
@@ -83,6 +107,9 @@ globalThis.fetch = async (url, init = {}) => {
     assert.ok(body.limit <= 30, 'profile limit is bounded for speed');
     if (providerScenario === 'failure' || providerScenario === 'unknown') {
       return Response.json({ error: 'internal detail should stay private' }, { status: 502 });
+    }
+    if (providerScenario === 'embed') {
+      return Response.json({ error: 'gallery-dl: Instagram login wall (session rejected or expired).', code: 'instagram_auth_failed' }, { status: 502 });
     }
     if (providerScenario === 'render502') {
       return Response.json({ error: 'gallery-dl: Instagram login wall (session rejected or expired).', code: 'instagram_auth_failed' }, { status: 502 });
@@ -102,7 +129,7 @@ globalThis.fetch = async (url, init = {}) => {
     calls.galleryExtract += 1;
     return Response.json({ items: galleryPosts, count: galleryPosts.length, provider: 'gallery-dl' });
   }
-  if (href === 'https://cdn.test/avatar.jpg' || href.startsWith('https://cdn.test/g') && !href.endsWith('.mp4')) {
+  if (href === 'https://cdn.test/avatar.jpg' || href === 'https://cdn.test/embed.jpg' || href.startsWith('https://cdn.test/g') && !href.endsWith('.mp4')) {
     return new Response(Uint8Array.from([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1]), { headers: { 'content-type': 'image/jpeg' } });
   }
   if (href.endsWith('.mp4')) {
@@ -247,6 +274,24 @@ try {
   });
   assert.equal(renderMalformed.status, 502);
   assert.match(renderMalformed.message, /Gallery service: invalid response/);
+  providerScenario = 'embed';
+  Object.keys(calls).forEach((key) => { calls[key] = 0; });
+  const embedStart = await call('POST', 'admin/ai-characters/import-instagram', {
+    profileUrl: '@sample_public', ownershipConfirmed: true, resumeExisting: true,
+  });
+  assert.equal(embedStart.status, 201, JSON.stringify(embedStart));
+  assert.equal(embedStart.resolver.publicEmbed, true);
+  assert.equal(embedStart.resolver.serpApi, false);
+  assert.equal(embedStart.resolver.galleryDl, false);
+  assert.equal(calls.embed, 1, 'public embed fallback is used when providers fail');
+  let embedJob = embedStart.job;
+  for (let i = 0; embedJob.status === 'running' && i < 6; i += 1) {
+    embedJob = (await call('POST', `admin/ai-characters/import-instagram/${embedJob.id}/step`)).job;
+  }
+  assert.equal(embedJob.status, 'completed', JSON.stringify(embedJob));
+  assert.equal(embedJob.photos, 1);
+  assert.equal(db.prepare("SELECT source_shortcode FROM ai_character_posts WHERE source_shortcode='EMBED1'").get()?.source_shortcode, 'EMBED1');
+  await Promise.all(background);
   console.log('Instagram provider fallback, media save, and duplicate guard checks passed');
 } finally {
   globalThis.fetch = originalFetch;

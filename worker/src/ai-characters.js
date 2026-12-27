@@ -626,6 +626,86 @@ function instaloaderReason(detail) {
   return cleaned ? `instaloader: ${cleaned}` : '';
 }
 
+function instagramEmbedContext(html) {
+  const match = /"contextJSON":"((?:\\.|[^"\\])*)"/.exec(String(html ?? ''));
+  if (!match) return null;
+  try {
+    const decoded = JSON.parse(`"${match[1]}"`);
+    const parsed = JSON.parse(decoded);
+    return parsed?.context && typeof parsed.context === 'object' ? parsed.context : null;
+  } catch {
+    return null;
+  }
+}
+
+function instagramEmbedPageFromHtml(html, requestedUsername) {
+  const context = instagramEmbedContext(html);
+  if (!context || !context.username) return null;
+  const contextUsername = String(context.username).trim().toLowerCase();
+  if (requestedUsername && contextUsername !== requestedUsername) return null;
+  const graphqlMedia = Array.isArray(context.graphql_media) ? context.graphql_media : [];
+  const posts = [];
+  for (const item of graphqlMedia) {
+    const node = item?.shortcode_media && typeof item.shortcode_media === 'object' ? item.shortcode_media : item;
+    if (!node || typeof node !== 'object') continue;
+    const shortcode = String(node.shortcode ?? '').trim();
+    if (!shortcode) continue;
+    const captionEdges = node.edge_media_to_caption?.edges;
+    const caption = Array.isArray(captionEdges)
+      ? captionEdges.map((edge) => edge?.node?.text).filter(Boolean).join('\n').trim()
+      : '';
+    const sidecar = Array.isArray(node.edge_sidecar_to_children?.edges)
+      ? node.edge_sidecar_to_children.edges.map((edge) => edge?.node).filter(Boolean)
+      : [];
+    const displayResources = Array.isArray(node.display_resources) ? [...node.display_resources]
+      .sort((a, b) => Number(b?.config_width ?? 0) - Number(a?.config_width ?? 0)) : [];
+    posts.push({
+      id: String(node.id ?? shortcode),
+      shortcode,
+      is_video: Boolean(node.is_video),
+      display_url: sidecar.length ? undefined : (node.display_url || displayResources[0]?.src || undefined),
+      child_posts: sidecar.length ? sidecar : undefined,
+      taken_at: node.taken_at_timestamp ?? node.taken_at ?? null,
+      caption: caption || undefined,
+      product_type: node.product_type || undefined,
+      video_url: node.video_url || undefined,
+      video_versions: Array.isArray(node.video_versions) ? node.video_versions : undefined,
+    });
+  }
+  return {
+    profile: {
+      username: contextUsername,
+      full_name: context.full_name ?? null,
+      biography: context.biography ?? null,
+      external_url: context.profile_link ?? context.external_url ?? null,
+      profile_pic_url: context.profile_pic_url ?? null,
+      followers: Number(context.followers_count ?? 0),
+      following: 0,
+      is_verified: Boolean(context.verified ?? context.is_verified),
+      has_reels: false,
+    },
+    posts,
+    next: '',
+    provider: 'embed',
+  };
+}
+
+async function instagramPublicEmbedPage(username, deadline) {
+  const endpoint = `https://www.instagram.com/${encodeURIComponent(username)}/embed/`;
+  const response = await fetch(endpoint, {
+    headers: {
+      accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'accept-language': 'en-US,en;q=0.9',
+      'user-agent': 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+    },
+    signal: instagramTimeout(12000, deadline),
+  });
+  if (!response.ok) throw new Error(`Instagram public embed returned ${response.status}.`);
+  const page = instagramEmbedPageFromHtml(await response.text(), username);
+  if (!page) throw new Error('Instagram public embed did not include public profile data.');
+  return page;
+}
+
 async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError, deadline) {
   const statusIsProviderUnavailable = (status, message = '') =>
     [401, 402, 403, 429].includes(status) || status >= 500 ||
@@ -705,6 +785,14 @@ async function serpApiPage(env, username, pageToken, HttpError = InstagramImport
   }
   if (deadline?.aborted) {
     throw new HttpError(504, 'instagram_search_timeout', 'Instagram did not respond in time. Try importing this profile again.');
+  }
+  // Instagram's public profile embed is free and does not need a login. It
+  // returns the profile summary and recent post covers when paid providers are
+  // out of quota and the gallery session has expired. Video files and extra
+  // carousel slides still need Apify or the gallery service.
+  if (!pageToken) {
+    try { return await instagramPublicEmbedPage(username, deadline); }
+    catch { /* Keep the provider failures as the final diagnostic. */ }
   }
   throw new HttpError(502, 'instagram_search_failed', `Could not import this Instagram profile. ${failures.join('. ')}. Check provider accounts and the gallery service, then try again.`);
 }
@@ -1197,11 +1285,11 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
     let apifyFailed = false;
     if (fresh.length) {
       let items = ['apify', 'gallery-dl', 'instaloader'].includes(first.provider) && Array.isArray(first.mediaItems) && first.mediaItems.length ? first.mediaItems : null;
-      if (!items && String(env.APIFY_TOKEN ?? '').trim()) {
+      if (!items && first.provider !== 'embed' && String(env.APIFY_TOKEN ?? '').trim()) {
         try { items = await apifyPosts(env, username, 30); }
         catch { apifyFailed = true; }
       }
-      if ((!Array.isArray(items) || !items.length) && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
+      if (first.provider !== 'embed' && (!Array.isArray(items) || !items.length) && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
         try {
           const fallback = await galleryDlPosts(env, username, 30);
           if (Array.isArray(fallback) && fallback.length) items = fallback;
@@ -2552,7 +2640,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         apifyKey = `ai-character-import/${jobId}/gallery-dl.json`;
         await env.FILES.put(apifyKey, JSON.stringify(first.mediaItems), { httpMetadata: { contentType: 'application/json' } });
       }
-      if (!apifyKey && String(env.APIFY_TOKEN ?? '').trim()) {
+      const publicEmbedUsed = first.provider === 'embed';
+      if (!apifyKey && !publicEmbedUsed && String(env.APIFY_TOKEN ?? '').trim()) {
         try {
           const items = await apifyPosts(env, username, INITIAL_LIMIT, deadline);
           if (items?.length) {
@@ -2563,7 +2652,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           resolverError = `Apify media lookup failed: ${String(error?.message ?? error).slice(0, 140)}`;
         }
       }
-      if (!apifyKey && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
+      if (!apifyKey && !publicEmbedUsed && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
         try {
           const items = await galleryDlPosts(env, username, INITIAL_LIMIT, deadline);
           if (items?.length) {
@@ -2576,7 +2665,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         }
       }
       const resolver = { serpApi: first.provider === 'serpapi', apify: (Boolean(apifyKey) && !galleryDlUsed && !instaloaderUsed) || apifyUsed,
-        galleryDl: galleryDlUsed, instaloader: instaloaderUsed };
+        galleryDl: galleryDlUsed, instaloader: instaloaderUsed, publicEmbed: publicEmbedUsed };
       const timestamp = now();
       const boundary = await instagramBoundary(env, character.id);
       const created = await run(env, `INSERT INTO ai_character_import_jobs
