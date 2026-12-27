@@ -119,6 +119,8 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     if (clip.type !== 'video' || !/^(file|content):\/\//.test(clip.uri) || !Number.isFinite(clip.sourceDuration)) {
       throw new Error('Replace missing or unsupported clips with videos from your phone.');
     }
+    if (clip.mirrorX !== undefined && typeof clip.mirrorX !== 'boolean') throw new Error('Invalid flip setting.');
+    if (clip.mirrorY !== undefined && typeof clip.mirrorY !== 'boolean') throw new Error('Invalid flip setting.');
     const freezeFrame = clip.freezeFrameUri !== undefined;
     if (freezeFrame && (typeof clip.freezeFrameUri !== 'string' || !/^(file|content):\/\//.test(clip.freezeFrameUri) ||
       typeof clip.freezeDuration !== 'number' || !Number.isFinite(clip.freezeDuration) ||
@@ -201,6 +203,8 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     if (freezeFrame) {
       return {
         sourceUri: clip.freezeFrameUri as string, startMs: 0, endMs, still: true,
+        ...(clip.mirrorX ? { flipHorizontal: true } : {}),
+        ...(clip.mirrorY ? { flipVertical: true } : {}),
         ...(colorMatrix ? { colorMatrix } : {}),
         ...(detail.sharpen || detail.vignette || detail.grain ? { detail } : {}),
       };
@@ -212,6 +216,8 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     const noiseReduction = videoNoiseReduction(adjustments);
     return {
       sourceUri: clip.uri, startMs, endMs,
+      ...(clip.mirrorX ? { flipHorizontal: true } : {}),
+      ...(clip.mirrorY ? { flipVertical: true } : {}),
       ...(curve ? { speedCurve: curve.changes } : playbackSpeed !== speed ? { playbackSpeed } : {}),
       ...(hasVoicePitch ? { voicePitch } : {}),
       ...(hasVoiceFilter ? { voiceFilter } : {}),

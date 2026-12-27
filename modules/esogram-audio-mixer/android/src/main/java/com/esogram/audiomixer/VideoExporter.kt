@@ -202,8 +202,10 @@ object VideoExporter {
           val scale = if (options.videoScale.isFinite()) options.videoScale.coerceIn(1.0, 6.0) else 1.0
           val offsetX = if (options.videoOffsetX.isFinite()) options.videoOffsetX.coerceIn(-1.0, 1.0) else 0.0
           val offsetY = if (options.videoOffsetY.isFinite()) options.videoOffsetY.coerceIn(-1.0, 1.0) else 0.0
-          if (scale > 1.0 || offsetX != 0.0 || offsetY != 0.0) {
-            effects.add(FrameTransform(scale.toFloat(), offsetX.toFloat(), offsetY.toFloat()))
+          val flipHorizontal = segment.flipHorizontal
+          val flipVertical = segment.flipVertical
+          if (scale > 1.0 || offsetX != 0.0 || offsetY != 0.0 || flipHorizontal || flipVertical) {
+            effects.add(FrameTransform(scale.toFloat(), offsetX.toFloat(), offsetY.toFloat(), flipHorizontal, flipVertical))
           }
         }
         val backgroundImage = segment.backgroundImageUri
@@ -419,12 +421,17 @@ object VideoExporter {
     private val scale: Float,
     private val offsetX: Float,
     private val offsetY: Float,
+    private val flipHorizontal: Boolean,
+    private val flipVertical: Boolean,
   ) : MatrixTransformation {
     private val matrix = Matrix()
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
       matrix.reset()
-      matrix.postScale(scale, scale)
+      matrix.postScale(
+        if (flipHorizontal) -scale else scale,
+        if (flipVertical) -scale else scale,
+      )
       // NDC coordinates run from -1 to 1. Screen Y points down, so the Y offset flips.
       matrix.postTranslate(offsetX * 2f, -offsetY * 2f)
       return Size(inputWidth, inputHeight)

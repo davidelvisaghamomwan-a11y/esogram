@@ -22,6 +22,9 @@ class VideoSegmentOption : Record {
   @Field var voiceFilter: String? = null
   /** Per-clip motion trail strength from zero to one. */
   @Field var motionBlur: Double? = null
+  /** Mirror this clip left to right or top to bottom. */
+  @Field var flipHorizontal: Boolean = false
+  @Field var flipVertical: Boolean = false
   @Field var backgroundImageUri: String? = null
   /** Local video used behind the person. */
   @Field var backgroundVideoUri: String? = null

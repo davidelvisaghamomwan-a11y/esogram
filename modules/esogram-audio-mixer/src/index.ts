@@ -52,6 +52,9 @@ export type VideoExportSegment = {
   motionBlur?: number;
   /** Play this segment backward. Original audio is muted while reversed. */
   reverse?: boolean;
+  /** Mirror this segment left to right or top to bottom. */
+  flipHorizontal?: boolean;
+  flipVertical?: boolean;
   /** Local photo used behind the person; supported only by updated Android builds. */
   backgroundImageUri?: string;
   /** Local video used behind the person. */
@@ -464,6 +467,14 @@ export function supportsClipReverse(): boolean {
   return NativeMixer?.supportsClipReverse?.() === true;
 }
 
+function validateFlip(segments: readonly { flipHorizontal?: unknown; flipVertical?: unknown }[]): void {
+  if (segments.some((segment) =>
+    (segment.flipHorizontal !== undefined && typeof segment.flipHorizontal !== 'boolean') ||
+    (segment.flipVertical !== undefined && typeof segment.flipVertical !== 'boolean'))) {
+    throw new Error('Invalid flip setting.');
+  }
+}
+
 function validateReverse(segments: readonly { reverse?: unknown }[]): void {
   const reversed = segments.filter((segment) => segment.reverse !== undefined);
   if (reversed.some((segment) => typeof segment.reverse !== 'boolean')) {
@@ -626,6 +637,7 @@ export default {
     validateNoiseReduction(options.segments);
     validateMotionBlur(options.segments);
     validateReverse(options.segments);
+    validateFlip(options.segments);
     if (options.videoLayers?.length && !NativeMixer.supportsVideoLayers?.()) {
       throw new Error('Video overlays require an updated Esogram app.');
     }
@@ -666,6 +678,7 @@ export default {
     validateNoiseReduction(options.segments);
     validateMotionBlur(options.segments);
     validateReverse(options.segments);
+    validateFlip(options.segments);
     return NativeMixer.exportVideo(videoUri, options);
   },
 } satisfies NativeAudioMixer;

@@ -119,6 +119,10 @@ export type EditorClip = {
   freezeFrameUri?: string;
   /** Output hold length for a freeze frame clip, in seconds. */
   freezeDuration?: number;
+  /** Mirror the clip left to right in preview and export. */
+  mirrorX?: boolean;
+  /** Mirror the clip top to bottom in preview and export. */
+  mirrorY?: boolean;
   /** Natural size of the source file in pixels, when known. */
   width?: number;
   height?: number;
