@@ -26,6 +26,9 @@ type Props = {
   onEdit: () => void;
   /** Opens the same Privacy settings sheet used in the editor. */
   onPrivacy?: () => void;
+  /** Own profile only: pin or unpin this post on the profile grid. */
+  pinned?: boolean;
+  onTogglePin?: () => void;
   onDelete: () => void;
   onArchive: () => void;
   /** Administrator or platform moderator: may remove anyone's post. */
@@ -66,6 +69,8 @@ export function PostOptionsModal({
   onInterested,
   onEdit,
   onPrivacy,
+  pinned = false,
+  onTogglePin,
   onDelete,
   onArchive,
   isFavorite,
@@ -99,6 +104,9 @@ export function PostOptionsModal({
             <>
               <Row label="Edit post" onPress={onEdit} />
               {onPrivacy ? <Row label="Privacy settings" onPress={onPrivacy} /> : null}
+              {onTogglePin ? (
+                <Row label={pinned ? 'Unpin from profile' : 'Pin to profile'} onPress={onTogglePin} />
+              ) : null}
               <Row label="Archive" onPress={onArchive} />
               <Row label={labels.deletePost} onPress={onDelete} destructive />
               <Row label="Share to…" onPress={onShare} />
