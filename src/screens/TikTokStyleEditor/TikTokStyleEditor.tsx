@@ -178,6 +178,7 @@ import { TextEditor, type TextEditorPanel } from './TextEditor';
 import { StickerDurationSheet } from './StickerDurationSheet';
 import { EDITOR_TEXT_FONT_ASSETS } from './textEditorConfig';
 import { fitMediaFrame, placeMediaFrame, stableTextEditorWindow } from './textEditorLayout';
+import { COVER_ASPECT, DEFAULT_COVER_CROP, clampCoverCrop, coverCropStyle, dragCoverCrop, pinchCoverCrop, type CoverCrop } from './photoCoverCrop';
 
 type PhotoSize = PhotoRatio;
 
@@ -437,7 +438,22 @@ function clampNumber(value: number, min: number, max: number) {
 }
 type Layer = { color: string; opacity: number } | null;
 /** The cover: a frame of the video, or a picture from the gallery. */
-type CoverChoice = { kind: 'frame' | 'picture'; uri: string } | null;
+type CoverChoice = { kind: 'frame' | 'picture'; uri: string; crop?: CoverCrop; aspect?: number } | null;
+
+/** Natural width / height of a clip, used to keep the cover crop inside the frame. */
+function coverAspectOf(item?: EditorClip) {
+  return item?.width && item.height ? item.width / item.height : undefined;
+}
+
+/** Drag direction and distance for two fingers, in page pixels. */
+function touchDistance(touches: readonly { pageX: number; pageY: number }[]) {
+  if (touches.length < 2) return 0;
+  return Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
+}
+function touchMidpoint(touches: readonly { pageX: number; pageY: number }[]) {
+  if (touches.length < 2) return { x: 0, y: 0 };
+  return { x: (touches[0].pageX + touches[1].pageX) / 2, y: (touches[0].pageY + touches[1].pageY) / 2 };
+}
 
 /** The colour laid over a picture or video for the chosen filter, or null for Normal. */
 function filterLayer(name: FilterName, intensity: number): Layer {
@@ -566,12 +582,126 @@ function overlayDrawOrder(texts: TextOverlay[], stickers: StickerOverlay[]): Ord
 }
 
 /** A cover image with optional text in the middle. Used for the preview and for capture. */
-function CoverArt({ uri, text, color, width, height }: { uri: string; text: string; color: string; width: number; height: number }) {
+function CoverArt({ uri, text, color, width, height, crop, aspect, onCropChange, onInteractChange }: {
+  uri: string; text: string; color: string; width: number; height: number;
+  crop?: CoverCrop; aspect?: number;
+  onCropChange?: (crop: CoverCrop) => void;
+  onInteractChange?: (active: boolean) => void;
+}) {
+  const safeAspect = aspect && aspect > 0 ? aspect : COVER_ASPECT;
+  const cropScale = crop?.scale;
+  const cropX = crop?.x;
+  const cropY = crop?.y;
+  const incoming = clampCoverCrop({
+    scale: cropScale ?? DEFAULT_COVER_CROP.scale,
+    x: cropX ?? DEFAULT_COVER_CROP.x,
+    y: cropY ?? DEFAULT_COVER_CROP.y,
+  }, safeAspect);
+  const [liveCrop, setLiveCrop] = useState<CoverCrop>(incoming);
+  const liveRef = useRef(liveCrop);
+  const startRef = useRef<{ crop: CoverCrop; x: number; y: number; distance: number; midX: number; midY: number; changed: boolean } | null>(null);
+  const touchingRef = useRef(false);
+  const interactive = Boolean(onCropChange);
+  const metrics = useRef({ width, height, aspect: safeAspect, interactive });
+  metrics.current = { width, height, aspect: safeAspect, interactive };
+  const onCropChangeRef = useRef(onCropChange);
+  onCropChangeRef.current = onCropChange;
+  const onInteractRef = useRef(onInteractChange);
+  onInteractRef.current = onInteractChange;
+
+  // A new picture or a restored cover replaces the live crop.
+  useEffect(() => {
+    const next = clampCoverCrop({
+      scale: cropScale ?? DEFAULT_COVER_CROP.scale,
+      x: cropX ?? DEFAULT_COVER_CROP.x,
+      y: cropY ?? DEFAULT_COVER_CROP.y,
+    }, safeAspect);
+    liveRef.current = next;
+    setLiveCrop(next);
+  }, [uri, cropScale, cropX, cropY, safeAspect]);
+
+  const panResponder = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => metrics.current.interactive,
+    onStartShouldSetPanResponderCapture: () => metrics.current.interactive,
+    onMoveShouldSetPanResponder: () => metrics.current.interactive,
+    onMoveShouldSetPanResponderCapture: () => metrics.current.interactive,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: (event) => {
+      if (!metrics.current.interactive) return;
+      const touches = event.nativeEvent.touches;
+      const first = touches[0];
+      const px = first?.pageX ?? event.nativeEvent.pageX;
+      const py = first?.pageY ?? event.nativeEvent.pageY;
+      startRef.current = {
+        crop: liveRef.current, x: px, y: py,
+        distance: touchDistance(touches), midX: touchMidpoint(touches).x, midY: touchMidpoint(touches).y,
+        changed: false,
+      };
+      touchingRef.current = true;
+      onInteractRef.current?.(true);
+    },
+    onPanResponderMove: (event) => {
+      const start = startRef.current;
+      if (!start || !metrics.current.interactive) return;
+      const { width: frameWidth, height: frameHeight, aspect: frameAspect } = metrics.current;
+      const touches = event.nativeEvent.touches;
+      let next: CoverCrop;
+      if (touches.length >= 2) {
+        const distance = touchDistance(touches);
+        const mid = touchMidpoint(touches);
+        if (start.distance <= 0) {
+          // The second finger just landed: start the pinch from the current crop.
+          start.crop = liveRef.current;
+          start.distance = distance;
+          start.midX = mid.x;
+          start.midY = mid.y;
+          return;
+        }
+        next = pinchCoverCrop(start.crop, distance / start.distance, frameAspect);
+        next = dragCoverCrop(next, mid.x - start.midX, mid.y - start.midY, frameWidth, frameHeight, frameAspect);
+      } else {
+        const first = touches[0];
+        const px = first?.pageX ?? event.nativeEvent.pageX;
+        const py = first?.pageY ?? event.nativeEvent.pageY;
+        if (start.distance > 0) {
+          // One finger lifted after a pinch: continue the drag from here.
+          start.crop = liveRef.current;
+          start.x = px;
+          start.y = py;
+          start.distance = 0;
+          start.midX = 0;
+          start.midY = 0;
+          return;
+        }
+        next = dragCoverCrop(start.crop, px - start.x, py - start.y, frameWidth, frameHeight, frameAspect);
+      }
+      const previous = liveRef.current;
+      if (next.scale === previous.scale && next.x === previous.x && next.y === previous.y) return;
+      liveRef.current = next;
+      setLiveCrop(next);
+      start.changed = true;
+    },
+    onPanResponderRelease: () => {
+      const start = startRef.current;
+      if (touchingRef.current) onInteractRef.current?.(false);
+      touchingRef.current = false;
+      if (start?.changed) onCropChangeRef.current?.(liveRef.current);
+      startRef.current = null;
+    },
+    onPanResponderTerminate: () => {
+      const start = startRef.current;
+      if (touchingRef.current) onInteractRef.current?.(false);
+      touchingRef.current = false;
+      if (start?.changed) onCropChangeRef.current?.(liveRef.current);
+      startRef.current = null;
+    },
+  })).current;
+
   return (
-    <View style={{ width, height, backgroundColor: '#000' }}>
-      <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+    <View style={{ width, height, backgroundColor: '#000', overflow: 'hidden' }} {...(interactive ? panResponder.panHandlers : {})}>
+      <Image source={{ uri }} style={[StyleSheet.absoluteFill, { transform: coverCropStyle(liveCrop, width, height) }]} contentFit="cover" />
       {text.trim() ? (
-        <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', padding: width * 0.06 }]}>
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', padding: width * 0.06 }]}>
           <Text style={{ color, fontSize: width * 0.1, fontWeight: '700', textAlign: 'center', textShadowColor: 'rgba(0,0,0,0.5)', textShadowRadius: 6 }}>
             {text}
           </Text>
@@ -1222,6 +1352,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [transitionId, setTransitionId] = useState<TransitionId>('none');
   const [coverOpen, setCoverOpen] = useState(false);
   const [cover, setCover] = useState<CoverChoice>(null);
+  const [coverCropping, setCoverCropping] = useState(false);
   const [coverFrames, setCoverFrames] = useState<{ uri: string; time: number }[]>([]);
   const [coverText, setCoverText] = useState('');
   const [coverColor, setCoverColor] = useState(TEXT_COLORS[0]);
@@ -1461,7 +1592,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setVoiceVolume(draft.voiceover?.volume ?? DEFAULT_VOICE_VOLUME);
       setKeepOriginalSound(draft.voiceover?.keepsOriginal ?? true);
       if (draft.cover) {
-        setCover({ uri: draft.cover.uri, kind: draft.cover.kind });
+        setCover({ uri: draft.cover.uri, kind: draft.cover.kind, crop: draft.cover.crop, aspect: draft.cover.aspect });
         setCoverText(draft.cover.text);
         setCoverColor(draft.cover.color);
       }
@@ -3868,7 +3999,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           setProgress({ value: 0, label: 'Drawing cover' });
           const coverHeight = Math.round((PHOTO_EXPORT_WIDTH * screenHeight) / screenWidth);
           const coverUri = await capturePhoto(
-            <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={screenWidth} height={screenHeight} />,
+            <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={screenWidth} height={screenHeight} crop={cover.crop} aspect={cover.aspect} />,
             screenWidth,
             screenHeight,
             PHOTO_EXPORT_WIDTH,
@@ -3939,7 +4070,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       // One shared export pipeline for Post and Download: every size, tool and overlay is baked here.
       const exported = await exportEditedVideo(state, controller, (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); });
       if (controller.signal.aborted) return;
-      const coverUri = cover ? await captureCoverVideo(<CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />) : null;
+      const coverUri = cover ? await captureCoverVideo(<CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} crop={cover.crop} aspect={cover.aspect} />) : null;
       let renderedUri = exported.uri;
       const result = await publishVideoReel({
         allowLongVideo: true,
@@ -4017,7 +4148,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     try {
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
       if (result.canceled || !result.assets[0]) return;
-      setCover({ kind: 'picture', uri: result.assets[0].uri });
+      const asset = result.assets[0];
+      setCover({ kind: 'picture', uri: asset.uri, aspect: asset.width && asset.height ? asset.width / asset.height : undefined });
     } catch {
       setError('Could not open your pictures.');
     }
@@ -4028,7 +4160,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const coverScrollRef = useRef<ScrollView>(null);
   const openCoverEditor = useCallback(() => {
     coverBackup.current = { cover, text: coverText, color: coverColor, time: coverTimeMs };
-    if (!cover && clips[0]?.type === 'photo') setCover({ kind: 'picture', uri: clips[0].uri });
+    if (!cover && clips[0]?.type === 'photo') setCover({ kind: 'picture', uri: clips[0].uri, aspect: coverAspectOf(clips[0]) });
     setCoverOpen(true);
   }, [clips, cover, coverColor, coverText, coverTimeMs]);
   const cancelCoverEdit = useCallback(() => {
@@ -4040,11 +4172,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setCoverTimeMs(backup.time);
     }
     coverBackup.current = null;
+    setCoverCropping(false);
     Keyboard.dismiss();
     setCoverOpen(false);
   }, []);
   const saveCoverEdit = useCallback(() => {
-    if (!cover && clips[0]?.type === 'photo') setCover({ kind: 'picture', uri: clips[0].uri });
+    if (!cover && clips[0]?.type === 'photo') setCover({ kind: 'picture', uri: clips[0].uri, aspect: coverAspectOf(clips[0]) });
+    setCoverCropping(false);
     coverBackup.current = null;
     Keyboard.dismiss();
     setCoverOpen(false);
@@ -5246,7 +5380,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           setProgress({ value: 0, label: 'Drawing cover' });
           const coverHeight = Math.round((PHOTO_EXPORT_WIDTH * screenHeight) / screenWidth);
           const coverUri = await capturePhoto(
-            <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={screenWidth} height={screenHeight} />,
+            <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={screenWidth} height={screenHeight} crop={cover.crop} aspect={cover.aspect} />,
             screenWidth,
             screenHeight,
             PHOTO_EXPORT_WIDTH,
@@ -5356,7 +5490,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       if (cover && !options.threadId && !options.watermark) {
         setProgress({ value: 85, label: 'Drawing cover' });
         const coverUri = await captureCoverVideo(
-          <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />
+          <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} crop={cover.crop} aspect={cover.aspect} />
         );
         if (controller.signal.aborted) return;
         files.push(coverUri);
@@ -6032,6 +6166,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const coverPhotoClips = clips.map((item, index) => ({ item, index })).filter(({ item }) => item.type === 'photo');
   const currentPhotoUri = coverPhotoClips[0]?.item.uri ?? null;
   const coverPreviewUri = cover?.uri ?? currentPhotoUri;
+  const coverPreviewAspect = cover?.aspect ?? coverAspectOf(coverPhotoClips[0]?.item);
+  const coverCropScale = cover?.crop?.scale ?? 1;
   const visibleStickers = stickers.filter(isVisible);
   const syncPhotoCarousel = (offsetX: number) => {
     const next = Math.round(offsetX / Math.max(1, screenWidth));
@@ -7393,18 +7529,28 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <Text accessibilityRole="header" style={styles.coverEditorTitle}>Edit cover</Text>
             <View style={styles.coverHeaderButton} />
           </View>
-          <ScrollView ref={coverScrollRef} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+          <ScrollView ref={coverScrollRef} scrollEnabled={!coverCropping} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
             contentContainerStyle={[styles.coverEditorContent, { paddingBottom: insetBottom + 14 }]}>
             <View style={styles.coverStage}>
               {coverPreviewUri ? (
                 <View style={[styles.coverCropFrame, { width: coverPreviewWidth, height: Math.round((coverPreviewWidth * 4) / 3) }]}>
                   <CoverArt uri={coverPreviewUri} text={coverText} color={coverColor}
-                    width={coverPreviewWidth} height={Math.round((coverPreviewWidth * 4) / 3)} />
+                    width={coverPreviewWidth} height={Math.round((coverPreviewWidth * 4) / 3)}
+                    crop={cover?.crop} aspect={coverPreviewAspect}
+                    onCropChange={(next) => setCover((current) => current
+                      ? { ...current, crop: next }
+                      : currentPhotoUri ? { kind: 'picture', uri: currentPhotoUri, aspect: coverAspectOf(coverPhotoClips[0]?.item), crop: next } : current)}
+                    onInteractChange={setCoverCropping} />
                   <View pointerEvents="none" style={StyleSheet.absoluteFill}>
                     <View style={[styles.coverCropTag, { top: coverPreviewWidth * 0.05, left: coverPreviewWidth * 0.05 }]}>
                       <Ionicons name="crop-outline" size={12} color={SOLID_WHITE} />
                       <Text style={styles.coverCropTagLabel}>3:4 cover</Text>
                     </View>
+                    {coverCropScale > 1.02 ? (
+                      <View style={[styles.coverCropTag, { top: coverPreviewWidth * 0.05, right: coverPreviewWidth * 0.05, left: undefined }]}>
+                        <Text style={styles.coverCropTagLabel}>{coverCropScale.toFixed(1)}×</Text>
+                      </View>
+                    ) : null}
                     <View style={[styles.coverCorner, styles.coverCornerTL]} />
                     <View style={[styles.coverCorner, styles.coverCornerTR]} />
                     <View style={[styles.coverCorner, styles.coverCornerBL]} />
@@ -7424,7 +7570,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               {!typingCover ? (
                 <View style={styles.coverStageHint}>
                   <Ionicons name="scan-outline" size={14} color={chrome.muted} />
-                  <Text style={styles.coverStageHintText}>3:4 cover preview</Text>
+                  <Text style={styles.coverStageHintText}>{coverPreviewUri ? 'Drag the photo to adjust the cover' : '3:4 cover preview'}</Text>
                 </View>
               ) : null}
             </View>
@@ -7436,7 +7582,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 <View style={styles.coverSheetActions}>
                   {currentPhotoUri && !(cover?.kind === 'picture' && cover.uri === currentPhotoUri) ? (
                     <Pressable accessibilityRole="button" accessibilityLabel="Use current photo" disabled={busy}
-                      onPress={() => setCover({ kind: 'picture', uri: currentPhotoUri })} style={styles.coverTextAction}>
+                      onPress={() => setCover({ kind: 'picture', uri: currentPhotoUri, aspect: coverAspectOf(coverPhotoClips[0]?.item) })} style={styles.coverTextAction}>
                       <Text style={styles.coverTextActionLabel}>Use current photo</Text>
                     </Pressable>
                   ) : null}
@@ -7453,7 +7599,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 {clips[0]?.type === 'video' && !typingCover ? coverFrames.map((frame) => (
                   <Pressable key={frame.time} accessibilityRole="button" accessibilityLabel="Use this frame as the cover"
                     accessibilityState={{ selected: cover?.uri === frame.uri }}
-                    onPress={() => { setCover({ kind: 'frame', uri: frame.uri }); setCoverTimeMs(Math.round(frame.time * 1000)); }}
+                    onPress={() => { setCover({ kind: 'frame', uri: frame.uri, aspect: coverAspectOf(clips[0]) }); setCoverTimeMs(Math.round(frame.time * 1000)); }}
                     style={[styles.coverThumb, cover?.uri === frame.uri && styles.coverThumbSelected]}>
                     <Image source={{ uri: frame.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
                   </Pressable>
@@ -7463,7 +7609,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   return (
                     <Pressable key={`${index}:${item.uri}`} accessibilityRole="button"
                       accessibilityLabel={`Use photo ${index + 1} as the cover`} accessibilityState={{ selected }}
-                      onPress={() => setCover({ kind: 'picture', uri: item.uri })}
+                      onPress={() => setCover({ kind: 'picture', uri: item.uri, aspect: coverAspectOf(item) })}
                       style={[styles.coverThumb, selected && styles.coverThumbSelected]}>
                       <Image source={{ uri: item.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
                     </Pressable>

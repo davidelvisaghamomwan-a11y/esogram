@@ -72,7 +72,7 @@ export type SharedEditorDraft = {
   adjustments?: Partial<VideoAdjustments>;
   soundCues?: TimelineSoundCue[];
   voiceover?: { uri: string; seconds: number; start?: number; sourceStart?: number; volume: number; keepsOriginal: boolean };
-  cover?: { kind: 'frame' | 'picture'; uri: string; text: string; color: string };
+  cover?: { kind: 'frame' | 'picture'; uri: string; text: string; color: string; crop?: { scale: number; x: number; y: number }; aspect?: number };
   autoCutPlan?: AutoCutPlan | null;
   photoBeat?: PhotoBeatDraft | null;
   rotationDeg?: 0 | 90 | 180 | 270;

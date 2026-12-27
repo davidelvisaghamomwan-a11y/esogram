@@ -41,13 +41,13 @@ test('post page gets the selected sound and Edit cover opens the new cover edito
   assert.match(editor, /soundTitle=\{music\?\.title\}/);
   assert.match(composer, /\{soundTitle \? \([\s\S]*?styles\.soundNote/);
   assert.match(editor, /editableCover onCover=\{openCoverEditor\}/);
-  assert.match(editor, /const openCoverEditor = useCallback\(\(\) => \{[\s\S]*?if \(!cover && clips\[0\]\?\.type === 'photo'\) setCover\(\{ kind: 'picture', uri: clips\[0\]\.uri \}\);[\s\S]*?setCoverOpen\(true\)/);
+  assert.match(editor, /const openCoverEditor = useCallback\(\(\) => \{[\s\S]*?if \(!cover && clips\[0\]\?\.type === 'photo'\) setCover\(\{ kind: 'picture', uri: clips\[0\]\.uri[^}]*\}\);[\s\S]*?setCoverOpen\(true\)/);
   assert.match(editor, /coverOpen && !drawing[\s\S]*?styles\.coverEditor[\s\S]*?Edit cover[\s\S]*?CoverArt uri=\{coverPreviewUri\}/);
 });
 
 test('cover editor has crop preview, photo strip, upload, text, colours, Cancel and Save', () => {
   assert.match(editor, /styles\.coverCropFrame[\s\S]*?3:4 cover/);
-  assert.match(editor, /coverPhotoClips\.map[\s\S]*?setCover\(\{ kind: 'picture', uri: item\.uri \}\)/);
+  assert.match(editor, /coverPhotoClips\.map[\s\S]*?setCover\(\{ kind: 'picture', uri: item\.uri[^}]*\}\)/);
   assert.match(editor, /accessibilityLabel="Upload picture"[\s\S]*?onPress=\{uploadCoverPicture\}/);
   assert.match(editor, /placeholder="Add text on cover"/);
   assert.match(editor, /onChangeText=\{setCoverText\}/);
