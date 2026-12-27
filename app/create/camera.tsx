@@ -46,6 +46,7 @@ export default function CreateCameraScreen() {
       </View>
 
       <PickerCamera
+        showClose={false}
         tokens={tokens}
         maxSeconds={config.maxSeconds}
         galleryUri={galleryUri}

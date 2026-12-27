@@ -36,6 +36,12 @@ export type PickerAsset = {
   thumbnail?: string;
   albumId?: string;
   creationTime?: number;
+  /** Camera effect and filter chosen before capture; the editor applies them. */
+  initialFilter?: string;
+  initialFilterIntensity?: number;
+  initialOnlineFilter?: { id: string; name: string; lutText: string; licence: string; attribution: string };
+  initialEffectId?: string;
+  initialEffectStrength?: number;
 };
 
 /** One album row. `count` is the number of assets the device reports. */

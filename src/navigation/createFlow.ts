@@ -164,6 +164,11 @@ export function openPickerCaptureEditor(
     filename: capture.fileName,
     creationTime: capture.creationTime,
     thumbnail: capture.thumbnail,
+    initialFilter: capture.initialFilter as MediaAsset['initialFilter'],
+    initialFilterIntensity: capture.initialFilterIntensity,
+    initialOnlineFilter: capture.initialOnlineFilter,
+    initialEffectId: capture.initialEffectId,
+    initialEffectStrength: capture.initialEffectStrength,
   };
   routeTo('Editor', { assets: [asset], storyMode: options.storyMode }, options.replace === true);
   return true;

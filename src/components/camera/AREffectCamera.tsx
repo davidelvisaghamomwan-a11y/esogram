@@ -183,9 +183,6 @@ export const AREffectCamera = forwardRef<AREffectCameraHandle, Props>(function A
         mixedContentMode="always"
         pointerEvents="none"
         onMessage={onMessage}
-        onLoadEnd={() => {
-          try { webRef.current?.postMessage(JSON.stringify({ type: 'switchCamera', facing: facing === 'front' ? 'user' : 'environment' })); } catch { /* ignore */ }
-        }}
         onError={() => {
           callbacks.current.onTrackingChange?.(false);
           callbacks.current.onError?.('The AR effect view could not load.');

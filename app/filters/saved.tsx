@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { EffectArtwork } from '@/components/effects/EffectArtwork';
 import { useTheme } from '@/lib/theme';
 import { useEffectStore } from '@/store/effectStore';
 import { go, goBack } from '@/utils/navigation';
@@ -46,7 +47,7 @@ export default function SavedEffectsScreen() {
               accessibilityRole="button"
               accessibilityLabel={`Open ${effect.name}`}>
               <View style={[styles.iconBox, { backgroundColor: theme.surface }]}>
-                <Ionicons name="sparkles" size={20} color={theme.text} />
+                <EffectArtwork effect={effect} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.name, { color: theme.text }]}>{effect.name}</Text>
@@ -69,7 +70,7 @@ const styles = StyleSheet.create({
   icon: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '700' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62, paddingHorizontal: 14, borderBottomWidth: StyleSheet.hairlineWidth },
-  iconBox: { width: 44, height: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  iconBox: { width: 44, height: 44, borderRadius: 10, overflow: 'hidden' },
   name: { fontSize: 14, fontWeight: '700' },
   meta: { fontSize: 12, marginTop: 2 },
   empty: { alignItems: 'center', gap: 10, paddingTop: 60 },

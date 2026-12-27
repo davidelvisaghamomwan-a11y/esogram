@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { EffectArtwork } from '@/components/effects/EffectArtwork';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import type { Effect } from '@/lib/mockAll';
@@ -18,8 +19,6 @@ import { go, goBack } from '@/utils/navigation';
 const TABS = ['Trending', 'Saved', 'By Creator'] as const;
 const CATEGORIES: (Effect['category'] | 'All')[] = ['All', 'Beauty', 'Funny', 'World', 'Vintage', 'Light'];
 type Tab = (typeof TABS)[number];
-
-const TINTS = ['#F3D9C6', '#D9E7F2', '#E7DDF3', '#DDF3E4', '#F3E7C9', '#F2D9DE'];
 
 export default function FiltersScreen() {
   const theme = useTheme();
@@ -105,14 +104,14 @@ export default function FiltersScreen() {
           </View>
         ) : (
           <View style={styles.grid}>
-            {list.map((effect, index) => (
+            {list.map((effect) => (
               <View key={effect.id} style={{ width: tile }}>
                 <Pressable
                   onPress={() => go(`/reels/effects/${effect.id}`)}
-                  style={[styles.card, { width: tile, height: tile * 1.15, backgroundColor: TINTS[index % TINTS.length] }]}
+                  style={[styles.card, { width: tile, height: tile * 1.15, backgroundColor: theme.surface }]}
                   accessibilityRole="button"
                   accessibilityLabel={`Open ${effect.name} effect`}>
-                  <Ionicons name="sparkles" size={34} color="#000000" />
+                  <EffectArtwork effect={effect} />
                   <Text style={styles.categoryTag}>{effect.category}</Text>
                 </Pressable>
                 <View style={styles.cardFooter}>
@@ -155,7 +154,7 @@ const styles = StyleSheet.create({
   category: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 },
   categoryText: { fontSize: 12, fontWeight: '600' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  card: { borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  card: { borderRadius: 12, overflow: 'hidden' },
   categoryTag: { position: 'absolute', left: 8, bottom: 8, fontSize: 10, fontWeight: '700', color: 'rgba(0,0,0,0.6)' },
   cardFooter: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 5 },
   name: { fontSize: 13, fontWeight: '700' },

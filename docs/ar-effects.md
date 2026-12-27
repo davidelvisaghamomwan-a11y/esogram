@@ -12,7 +12,7 @@
 ## Effect assets and licences
 
 - Tracker: `facefilter@3.4.3` engine script and `NN_4EXPR_1.json` network, copied from the npm package into `worker/seed/ar/engine/` with `LICENSE-JEELIZ.txt` (Apache-2.0). The engine package is also cached on device once and shared by all effects.
-- All 28 effects are original procedural Canvas effects written for Esogram (`lib/arRuntimeSource.js`), with thumbnails generated from their palettes by `scripts/seed-ar-effects.mjs`. No DeepAR demo effects, no third-party GLB/GLTF models, and no external textures/animations are redistributed. This avoids unverified asset licences and keeps downloads small (~0.8 MB shared engine + model on first effect; manifests/previews are tiny).
+- All 28 effects are original procedural Canvas effects written for Esogram (`lib/arRuntimeSource.js`). Each has its own 256x256 vector artwork in `lib/arEffectArtwork.js` (hearts, neon shades, butterflies/aurora, halo, masks, animals, robot, dragon, frames, rainbow, fireworks and more). `scripts/generate-ar-effect-thumbnails.mjs` writes the bundled PNGs in `assets/ar-effects/`; `scripts/seed-ar-effects.mjs` writes the same artwork for R2/API thumbnails. No DeepAR demo effects, no third-party GLB/GLTF models, and no external textures/animations are redistributed. This avoids unverified asset licences and keeps downloads small (~0.8 MB shared engine + model on first effect; manifests/previews are tiny).
 - Categories (2+ effects each): Trending, New Effects, Face Masks, Animal Effects, Beauty Effects, Funny Faces, 3D Characters, Neon Effects, Magic Effects, Fire and Smoke, Hearts and Particles, Background Effects, Animated Effects, Interactive Effects.
 
 ## Runtime and capture

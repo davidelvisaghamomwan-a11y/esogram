@@ -38,6 +38,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FilterThumbnail } from '@/components/filters/FilterThumbnail';
 import { backToPostCrop, goToPostCaption, peekPostDraft, setPostDraft } from '../navigation/PostFlow';
 import { useCreateStore } from '../../store/createStore';
 import { colors } from '../theme';
@@ -57,6 +58,10 @@ import {
 } from '../utils/filters';
 
 const PREVIEW_FILL = '#1A1A1A';
+const POST_FILTER_THUMBS = new Map(FILTER_PRESETS.map((item) => {
+  const look = computeLook(item.id, 100, DEFAULT_EDITS);
+  return [item.id, { look, overlays: lookOverlays(look) }] as const;
+}));
 const SHAPE_ASPECT: Record<string, number> = {
   original: 4 / 3,
   '1:1': 1,
@@ -312,6 +317,7 @@ export default function PostFilter() {
               contentContainerStyle={styles.filterRow}>
               {FILTER_PRESETS.map((item) => {
                 const active = item.id === filterId;
+                const thumb = POST_FILTER_THUMBS.get(item.id);
                 return (
                   <Pressable
                     key={item.id}
@@ -321,9 +327,14 @@ export default function PostFilter() {
                     accessibilityState={{ selected: active }}
                     accessibilityLabel={`${item.name} filter`}>
                     <View style={[styles.filterRing, active ? styles.filterRingActive : null]}>
-                      <View style={[styles.filterCircle, lookFilterStyle(computeLook(item.id, 100, DEFAULT_EDITS))]}>
-                        {photo?.uri ? <Image source={{ uri: photo.uri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
-                      </View>
+                      <FilterThumbnail
+                        size={56}
+                        borderRadius={28}
+                        look={thumb?.look}
+                        overlays={thumb?.overlays}
+                        noFilter={item.id === 'normal'}
+                        selectedBorderWidth={0}
+                      />
                     </View>
                     <Text
                       style={[styles.filterName, active ? styles.filterNameActive : null]}
@@ -508,15 +519,6 @@ const styles = StyleSheet.create({
   },
   filterRingActive: {
     borderColor: colors.text,
-  },
-  filterCircle: {
-    overflow: 'hidden',
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: PREVIEW_FILL,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
   },
   filterName: {
     color: '#9A9A9A',

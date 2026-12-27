@@ -171,7 +171,9 @@ test('online filters sit in the existing editor and camera filter sheets', () =>
   const camera = fs.readFileSync('src/screens/CameraScreen.tsx', 'utf8');
   assert.match(editor, /<OnlineFiltersPanel/);
   assert.match(editor, /initialOnlineFilter/);
-  assert.match(cameraPicker, /<OnlineFiltersPanel/);
+  assert.match(cameraPicker, /TikTokPickerSheet/);
+  assert.match(cameraPicker, /fetchOnlineFilters/);
+  assert.match(cameraPicker, /downloadOnlineFilterLut/);
   assert.match(cameraPicker, /Online Filters/);
   assert.match(camera, /<CameraFilterPicker/);
   assert.match(camera, /initialOnlineFilter/);

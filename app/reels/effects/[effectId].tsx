@@ -14,6 +14,7 @@ import { useEffect, useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useReelsStore } from '@/store/reelsStore';
 import { effectById, formatCount, reelsUsingEffect, REEL_EFFECTS } from '@/lib/reels';
+import { EffectArtwork } from '@/components/effects/EffectArtwork';
 import { ReelGrid } from '@/components/reels/ReelGrid';
 import { REEL_COLORS, ReelPage, ReelPageHeader } from '@/components/reels/ReelPage';
 import { go } from '@/utils/navigation';
@@ -44,8 +45,8 @@ export default function ReelEffectScreen() {
 
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
-          <View style={[styles.effectIcon, { backgroundColor: `${effect.tint}33` }]}>
-            <Ionicons name={effect.icon as never} size={34} color={effect.tint} />
+          <View style={styles.effectIcon}>
+            <EffectArtwork effect={effect} iconSize={34} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.name}>{effect.name}</Text>
@@ -88,8 +89,8 @@ export default function ReelEffectScreen() {
               style={styles.moreRow}
               accessibilityRole="button"
               accessibilityLabel={`Open the ${item.name} effect`}>
-              <View style={[styles.moreIcon, { backgroundColor: `${item.tint}33` }]}>
-                <Ionicons name={item.icon as never} size={18} color={item.tint} />
+              <View style={styles.moreIcon}>
+                <EffectArtwork effect={item} iconSize={18} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.moreName}>{item.name}</Text>
@@ -111,8 +112,8 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
+    overflow: 'hidden',
+    backgroundColor: REEL_COLORS.surface,
   },
   name: { color: REEL_COLORS.text, fontSize: 18, fontWeight: '700' },
   creator: { color: REEL_COLORS.muted, fontSize: 13, marginTop: 3 },
@@ -155,8 +156,8 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    overflow: 'hidden',
+    backgroundColor: REEL_COLORS.surface,
   },
   moreName: { color: REEL_COLORS.text, fontSize: 14, fontWeight: '600' },
   moreMeta: { color: REEL_COLORS.muted, fontSize: 11, marginTop: 2 },

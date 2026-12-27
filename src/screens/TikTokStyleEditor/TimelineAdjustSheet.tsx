@@ -6,14 +6,14 @@ import {
   Alert, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { FILTER_PRESETS, filterLook } from '@/src/data/editorPresets';
+import { FILTER_PRESETS } from '@/src/data/editorPresets';
+import { FilterThumbnail } from '@/components/filters/FilterThumbnail';
 import type { FilterName } from '@/src/types/create';
 import {
   DEFAULT_VIDEO_ADJUSTMENTS, ENHANCE_PRESET, VIDEO_ADJUSTMENT_KEYS, VIDEO_ADJUSTMENT_PRESETS,
   changedAdjustmentCount, normalizeVideoAdjustments, videoAdjustmentFilterArray,
   videoAdjustmentFilterString, type AdjustmentKey, type VideoAdjustments,
 } from '@/lib/media/videoAdjustments';
-import { lookFilterStyle } from '@/src/utils/filters';
 import { photoAdjustSheetHeight } from './photoSheetLayout';
 
 type Props = {
@@ -59,9 +59,15 @@ const TOOLS: { key: AdjustmentKey; label: string; icon: IconName }[] = [
 
 const signed = (value: number) => (value > 0 ? `+${value}` : `${value}`);
 
-function FilterPreviewImage({ uri, filter, width }: { uri?: string; filter: FilterName; width: number }) {
-  if (!uri) return <View style={[styles.thumbFallback, { width, height: width }]}><Ionicons name="image-outline" size={22} color="#8A8A8A" /></View>;
-  return <Image source={{ uri }} style={[{ width, height: width, borderRadius: 9 }, lookFilterStyle(filterLook(filter, 100)) as object]} contentFit="cover" />;
+function FilterPreviewImage({ filter, width }: { uri?: string; filter: FilterName; width: number }) {
+  return (
+    <FilterThumbnail
+      presetName={filter}
+      noFilter={filter === 'Normal'}
+      size={width}
+      borderRadius={9}
+    />
+  );
 }
 
 function AdjustPresetImage({ uri, values, width }: { uri?: string; values: Partial<VideoAdjustments>; width: number }) {
@@ -342,7 +348,7 @@ export function TimelineAdjustSheet({
               return               <Pressable key={preset.name} accessibilityRole="button" accessibilityLabel={`Filter ${preset.label}`}
                 accessibilityState={{ selected }} onPress={() => onSelectFilter?.(preset.name)} style={styles.filterCell}>
                 <View style={selected && styles.thumbSelected}>
-                  <FilterPreviewImage uri={thumbnailUri} filter={preset.name} width={64} />
+                  <FilterPreviewImage filter={preset.name} width={64} />
                 </View>
                 <Text numberOfLines={1} style={[styles.tileLabel, selected && styles.tileLabelSelected]}>{preset.label}</Text>
               </Pressable>;

@@ -1,5 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -11,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
+import { ArEffectThumbnail } from '@/components/effects/ArEffectThumbnail';
 import { useTheme } from '@/lib/theme';
 import {
   AR_EFFECT_CATEGORY_NAMES,
@@ -59,9 +59,7 @@ function EffectTile({ effect, selected, offline, busy, action, onOpen, onDownloa
       <Pressable accessibilityRole="button" accessibilityLabel={`Use ${effect.name} AR effect`}
         accessibilityState={{ selected, disabled: busy }} disabled={busy} onPress={onOpen} style={styles.cardPreview}>
         <View style={[styles.thumb, { backgroundColor: accent }]}>
-          {effect.thumbnailUrl ? (
-            <Image source={{ uri: effect.thumbnailUrl }} style={StyleSheet.absoluteFill} contentFit="cover" transition={160} cachePolicy="memory-disk" />
-          ) : null}
+          <ArEffectThumbnail effect={effect} fallbackUri={effect.thumbnailUrl} style={StyleSheet.absoluteFill} />
           {busy ? (
             <View style={styles.thumbBusy}>
               <ActivityIndicator color="#fff" size="small" />
@@ -362,9 +360,7 @@ function MiniEffect({ effect, onPress }: { effect: ArEffect; onPress: () => void
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Switch to ${effect.name}`} onPress={onPress} style={styles.miniCell}>
       <View style={[styles.miniThumb, { backgroundColor: effect.palette[0] || theme.surface, borderColor: theme.border }]}>
-        {effect.thumbnailUrl ? (
-          <Image source={{ uri: effect.thumbnailUrl }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
-        ) : null}
+        <ArEffectThumbnail effect={effect} fallbackUri={effect.thumbnailUrl} style={StyleSheet.absoluteFill} />
       </View>
       <Text numberOfLines={1} style={styles.miniLabel}>{effect.name}</Text>
     </Pressable>

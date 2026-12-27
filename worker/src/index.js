@@ -247,8 +247,6 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_moderation_audit_created ON moderation_audit (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_platform_reports_content ON platform_reports (content_type, content_id, status)`,
   `CREATE INDEX IF NOT EXISTS idx_platform_reports_reporter_recent ON platform_reports (reporter_id, created_at DESC)`,
-  `CREATE INDEX IF NOT EXISTS idx_comments_moderation_status ON comments (moderation_status, created_at DESC)`,
-  `CREATE INDEX IF NOT EXISTS idx_comments_post_status ON comments (post_id, moderation_status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_comments_author_recent ON comments (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS comment_moderation_events (id TEXT PRIMARY KEY, comment_id TEXT, user_id TEXT NOT NULL, post_id TEXT, action TEXT NOT NULL, category TEXT, severity TEXT, confidence REAL, provider TEXT, detected INTEGER NOT NULL DEFAULT 0, confirmed INTEGER NOT NULL DEFAULT 0, explanation TEXT, signals_json TEXT NOT NULL DEFAULT '[]', reviewer_id TEXT, review_note TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_comment_mod_events_user ON comment_moderation_events (user_id, created_at DESC)`,
@@ -13384,6 +13382,17 @@ async function arEffectDetailRoute(request, env, params) {
 async function arEffectThumbnailRoute(request, env, params) {
   await ensureArEffectCatalogue(env);
   const row = await arApprovedRow(env, params.id);
+  const catalogue = getArCatalogById().get(row.id);
+  if (catalogue) {
+    return new Response(arEffectThumbnailSvg(catalogue), {
+      headers: {
+        'content-type': 'image/svg+xml; charset=utf-8',
+        'cache-control': 'public, max-age=3600',
+        etag: `"ar-thumb-v2-${catalogue.id}"`,
+        ...CORS,
+      },
+    });
+  }
   const object = row.thumbnail_key ? await env.FILES.get(row.thumbnail_key) : null;
   if (object) {
     const contentType = String(row.thumbnail_key ?? '').endsWith('.svg') ? 'image/svg+xml; charset=utf-8' : 'image/png';
@@ -13391,11 +13400,7 @@ async function arEffectThumbnailRoute(request, env, params) {
       headers: { 'content-type': contentType, 'cache-control': 'public, max-age=86400', etag: object.httpEtag, ...CORS },
     });
   }
-  const catalogue = getArCatalogById().get(row.id);
-  if (!catalogue) throw new HttpError(404, 'thumbnail_not_found', 'No preview is available');
-  return new Response(arEffectThumbnailSvg(catalogue), {
-    headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=300', ...CORS },
-  });
+  throw new HttpError(404, 'thumbnail_not_found', 'No preview is available');
 }
 
 /** GET /api/effects/engine/:file — shared tracker script and light network. */
@@ -13655,8 +13660,9 @@ async function onlineFiltersRoute(request, env) {
   const sources = [...new Set(rows.map((row) => row.source || 'photdev'))].sort();
   const makers = [...new Set(rows.map((row) => row.maker).filter(Boolean))].sort();
   const filtered = rows.filter((row) => {
+    const rowSource = row.source || 'photdev';
     if (category && row.category !== category) return false;
-    if (source && (row.source || 'photdev') !== source) return false;
+    if (source === 'open' ? rowSource === 'photdev' : source && rowSource !== source) return false;
     if (!search) return true;
     return `${row.film} ${row.maker} ${row.medium} ${row.category} ${row.source ?? ''}`.toLowerCase().includes(search);
   });

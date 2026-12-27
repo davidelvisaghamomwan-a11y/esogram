@@ -34,9 +34,10 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { GifSticker, type GifStickerTransform } from '@/components/giphy/GifSticker';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
-import { FilterTray } from '@/components/filters/FilterTray';
+import { FilterThumbnail } from '@/components/filters/FilterThumbnail';
 import { IntensitySlider } from '@/components/filters/IntensitySlider';
-import { FILTER_SAMPLE_MEDIA } from '@/config/filters';
+import { TikTokPickerSheet, type PickerAction, type PickerGridItem, type PickerTab } from '@/components/camera/TikTokPickerSheet';
+import { FILTER_CATEGORIES, FILTER_SAMPLE_MEDIA } from '@/config/filters';
 import { NEUTRAL_PARAMS, filterStyle, scaleParams } from '@/lib/filters';
 import { useFilterStore } from '@/store/filterStore';
 import { gifPreview, type GiphyGif } from '@/lib/giphy';
@@ -133,11 +134,15 @@ export default function CreateReelScreen() {
   const [gifSheet, setGifSheet] = useState(false);
   // The same tray as the story editor, over the reel preview.
   const [filterSheet, setFilterSheet] = useState(false);
+  const [reelFilterTab, setReelFilterTab] = useState('trending');
+  const [reelFilterQuery, setReelFilterQuery] = useState('');
   const reelFilters = useFilterStore((state) => state.storyFilters);
   const reelSelectedId = useFilterStore((state) => state.selectedFilter);
   const reelIntensity = useFilterStore((state) => state.intensity);
+  const reelFilterFavorites = useFilterStore((state) => state.favorites);
   const applyReelFilter = useFilterStore((state) => state.applyFilter);
   const setReelIntensity = useFilterStore((state) => state.setIntensity);
+  const toggleReelFilterFavorite = useFilterStore((state) => state.toggleFavorite);
   const activeReelFilter = reelFilters.find((item) => item.id === reelSelectedId) ?? reelFilters[0];
   const reelParams = scaleParams(activeReelFilter?.params ?? NEUTRAL_PARAMS, reelIntensity);
   const [selectedGifId, setSelectedGifId] = useState<string | null>(null);
@@ -496,6 +501,105 @@ export default function CreateReelScreen() {
       </SafeAreaView>
     );
   }
+
+  const reelFilterThumbSize = Math.max(56, Math.floor((screenWidth - 24 - 18) / 4) - 8);
+  const reelFilterCategoryTabs = FILTER_CATEGORIES
+    .filter((category) => category.id !== 'ALL' && reelFilters.some((item) => item.category === category.id))
+    .map((category) => ({ key: `cat:${category.id}`, label: category.label }));
+  const reelFilterTabs: PickerTab[] = [
+    { key: 'none', icon: 'ban', accessibilityLabel: 'No filter' },
+    { key: 'search', icon: 'search', accessibilityLabel: 'Search filters' },
+    { key: 'saved', icon: 'bookmark', accessibilityLabel: 'Saved filters' },
+    { key: 'trending', label: 'Trending' },
+    ...reelFilterCategoryTabs,
+  ];
+  const reelFilterNeedle = reelFilterTab === 'search' ? reelFilterQuery.trim().toLowerCase() : '';
+  const reelShownFilters = reelFilters.filter((item) => {
+    if (reelFilterTab === 'saved') return item.id !== 'original' && reelFilterFavorites.includes(item.id);
+    if (reelFilterTab === 'search') {
+      if (item.id === 'original') return false;
+      return !reelFilterNeedle || item.name.toLowerCase().includes(reelFilterNeedle);
+    }
+    if (reelFilterTab.startsWith('cat:')) {
+      return item.id !== 'original' && item.category === reelFilterTab.slice(4);
+    }
+    return item.id !== 'original';
+  });
+  const showReelNoFilter = reelFilterTab !== 'saved' && (reelFilterTab !== 'search' || !reelFilterNeedle
+    || 'no filter'.includes(reelFilterNeedle) || 'original'.includes(reelFilterNeedle));
+  const reelFilterItems: PickerGridItem[] = [];
+  if (showReelNoFilter) {
+    reelFilterItems.push({
+      key: 'no-effect',
+      label: 'No filter',
+      selected: (activeReelFilter?.id ?? 'original') === 'original',
+      onPress: () => {
+        const original = reelFilters.find((item) => item.id === 'original');
+        if (original) { applyReelFilter(original.id); setFilter(original.name); }
+      },
+      thumbnail: (
+        <View style={[StyleSheet.absoluteFill, styles.reelFilterThumbCenter]}>
+          <FilterThumbnail size={reelFilterThumbSize} borderRadius={10} selectedBorderWidth={0} noFilter />
+        </View>
+      ),
+    });
+  }
+  for (const item of reelShownFilters) {
+    reelFilterItems.push({
+      key: `filter:${item.id}`,
+      label: item.name,
+      selected: activeReelFilter?.id === item.id,
+      onPress: () => { applyReelFilter(item.id); setFilter(item.name); },
+      thumbnail: (
+        <View style={[StyleSheet.absoluteFill, styles.reelFilterThumbCenter]}>
+          <FilterThumbnail size={reelFilterThumbSize} borderRadius={10} selectedBorderWidth={0}
+            filterParams={scaleParams(item.params, 1)} />
+        </View>
+      ),
+    });
+  }
+  if (reelFilterTab === 'trending' && (!reelFilterNeedle || 'create filter'.includes(reelFilterNeedle))) {
+    reelFilterItems.push({
+      key: 'create-filter',
+      label: 'Create filter',
+      onPress: () => {
+        setFilterSheet(false);
+        go(`/filters/create?uri=${encodeURIComponent(preview.uri || FILTER_SAMPLE_MEDIA)}`);
+      },
+      thumbnail: (
+        <View style={[StyleSheet.absoluteFill, styles.reelFilterCreate]}>
+          <Ionicons name="add" size={28} color="#FFFFFF" />
+        </View>
+      ),
+    });
+  }
+  const getReelFilterActions = (item: PickerGridItem): PickerAction[] => {
+    if (!item.key.startsWith('filter:')) return [];
+    const id = item.key.slice('filter:'.length);
+    const saved = reelFilterFavorites.includes(id);
+    return [{
+      key: 'save',
+      label: saved ? 'Remove from Saved' : 'Save',
+      icon: 'bookmark-outline',
+      onPress: () => { void toggleReelFilterFavorite(id); },
+    }];
+  };
+  const reelFilterTopOverlay = activeReelFilter && activeReelFilter.id !== 'original' ? (
+    <View style={styles.reelFilterTop}>
+      <Text style={styles.reelFilterTopName} numberOfLines={1}>{activeReelFilter.name}</Text>
+      <IntensitySlider value={reelIntensity} onChange={setReelIntensity} surface="story" />
+    </View>
+  ) : null;
+  const changeReelFilterTab = (key: string) => {
+    if (key === 'none') {
+      const original = reelFilters.find((item) => item.id === 'original');
+      if (original) { applyReelFilter(original.id); setFilter(original.name); }
+      setReelFilterTab('none');
+      return;
+    }
+    if (key !== 'search') setReelFilterQuery('');
+    setReelFilterTab(key);
+  };
 
   return (
     <SafeAreaView style={styles.editScreen} edges={['top', 'bottom']}>
@@ -937,33 +1041,22 @@ export default function CreateReelScreen() {
         animationType="slide"
         onRequestClose={() => setFilterSheet(false)}>
         <View style={styles.filterSheetWrap}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setFilterSheet(false)}
-            accessibilityLabel="Close filters"
+          <TikTokPickerSheet
+            visible={filterSheet}
+            onClose={() => setFilterSheet(false)}
+            tabs={reelFilterTabs}
+            activeTab={reelFilterTab}
+            onTabChange={changeReelFilterTab}
+            items={reelFilterItems}
+            searchOpen={reelFilterTab === 'search'}
+            searchValue={reelFilterQuery}
+            onSearchChange={setReelFilterQuery}
+            searchPlaceholder="Search filters"
+            emptyMessage={reelFilterTab === 'saved' ? 'No saved filters yet. Long-press any filter to save it.' : 'No filters found.'}
+            topOverlay={reelFilterTopOverlay}
+            getActions={getReelFilterActions}
+            testID="reel-filter-sheet"
           />
-          <View style={styles.filterSheet}>
-            <Text style={styles.filterSheetTitle}>Filter</Text>
-            {activeReelFilter && activeReelFilter.id !== 'original' ? (
-              <IntensitySlider value={reelIntensity} onChange={setReelIntensity} surface="story" />
-            ) : null}
-            <FilterTray
-              filters={reelFilters}
-              selectedId={activeReelFilter?.id ?? 'original'}
-              intensity={reelIntensity}
-              thumbUri={preview.uri || FILTER_SAMPLE_MEDIA}
-              surface="story"
-              onSelect={(item) => {
-                applyReelFilter(item.id);
-                setFilter(item.name);
-              }}
-              onLongPress={(item) => void useFilterStore.getState().toggleFavorite(item.id)}
-              onCreate={() => {
-                setFilterSheet(false);
-                go(`/filters/create?uri=${encodeURIComponent(preview.uri || FILTER_SAMPLE_MEDIA)}`);
-              }}
-            />
-          </View>
         </View>
       </Modal>
 
@@ -1052,9 +1145,11 @@ const styles = StyleSheet.create({
   durationTextActive: { color: '#000000' },
   // The clip fills every pixel between the header and the tool row.
   preview: { flex: 1, backgroundColor: '#000000', overflow: 'hidden' },
-  filterSheetWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
-  filterSheet: { backgroundColor: '#111111', borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingTop: 12, paddingBottom: 26 },
-  filterSheetTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
+  filterSheetWrap: { flex: 1, justifyContent: 'flex-end' },
+  reelFilterThumbCenter: { alignItems: 'center', justifyContent: 'center' },
+  reelFilterCreate: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#2A2A2E', borderRadius: 10 },
+  reelFilterTop: { alignSelf: 'center', maxWidth: 340, minWidth: 240, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 16, backgroundColor: 'rgba(22,22,25,0.86)', gap: 4 },
+  reelFilterTopName: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', textAlign: 'center' },
   playButton: {
     position: 'absolute',
     left: 12,

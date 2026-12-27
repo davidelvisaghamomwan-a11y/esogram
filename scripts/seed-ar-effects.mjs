@@ -10,98 +10,11 @@
  */
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { deflateSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 import { AR_EFFECTS, AR_ENGINE_FILES, arEffectManifest } from '../lib/arEffectCatalog.js';
-
-
-function crc32(buffer) {
-  let crc = 0xffffffff;
-  for (let i = 0; i < buffer.length; i += 1) {
-    let c = (crc ^ buffer[i]) & 0xff;
-    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    crc = (crc >>> 8) ^ c;
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-function pngChunk(type, data) {
-  const name = Buffer.from(type, 'ascii');
-  const length = Buffer.alloc(4);
-  length.writeUInt32BE(data.length, 0);
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(Buffer.concat([name, data])), 0);
-  return Buffer.concat([length, name, data, crc]);
-}
-function parseHex(hex) {
-  const value = String(hex || '#ffffff').replace('#', '');
-  const full = value.length === 3 ? value.split('').map((c) => c + c).join('') : value.padEnd(6, 'f').slice(0, 6);
-  return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16)];
-}
-/** Generate a small original PNG preview card from the effect palette. */
-function makeThumbnailPng(effect) {
-  const size = 256;
-  const [r0, g0, b0] = parseHex(effect.palette[0]);
-  const [r1, g1, b1] = parseHex(effect.palette[1] || effect.palette[0]);
-  const [r2, g2, b2] = parseHex(effect.palette[2] || '#ffffff');
-  const pixels = Buffer.alloc(size * size * 4);
-  const set = (x, y, r, g, b, a = 255) => {
-    if (x < 0 || y < 0 || x >= size || y >= size) return;
-    const i = (y * size + x) * 4;
-    const alpha = a / 255;
-    pixels[i] = Math.round(pixels[i] * (1 - alpha) + r * alpha);
-    pixels[i + 1] = Math.round(pixels[i + 1] * (1 - alpha) + g * alpha);
-    pixels[i + 2] = Math.round(pixels[i + 2] * (1 - alpha) + b * alpha);
-    pixels[i + 3] = 255;
-  };
-  const cx = 128, cy = 118;
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const d = Math.hypot((x - cx) / size, (y - cy) / size) * 1.6;
-      const t = Math.min(1, d);
-      const mix = t < 0.55 ? t / 0.55 : 0.55 + (t - 0.55) / 0.45;
-      const r = mix < 0.55 ? r1 + (r0 - r1) * (mix / 0.55) : r0 * (1 - (mix - 0.55) / 0.45) * 0.75;
-      const g = mix < 0.55 ? g1 + (g0 - g1) * (mix / 0.55) : g0 * (1 - (mix - 0.55) / 0.45) * 0.75;
-      const b = mix < 0.55 ? b1 + (b0 - b1) * (mix / 0.55) : b0 * (1 - (mix - 0.55) / 0.45) * 0.75;
-      const corner = (x < 16 || x > size - 16 || y < 16 || y > size - 16) ? 0 : 1;
-      set(x, y, r * corner, g * corner, b * corner, 255);
-    }
-  }
-  for (let a = 0; a < Math.PI * 2; a += 0.02) {
-    const x = Math.round(cx + Math.cos(a) * 56);
-    const y = Math.round(cy + Math.sin(a) * 62);
-    for (let dx = -2; dx <= 2; dx += 1) for (let dy = -2; dy <= 2; dy += 1) set(x + dx, y + dy, r2, g2, b2);
-  }
-  for (const side of [-1, 1]) {
-    for (let step = 0; step <= 1; step += 0.02) {
-      const ax = cx + side * (24 + step * 52);
-      const ay = 82 - Math.sin(step * Math.PI) * 46;
-      set(Math.round(ax), Math.round(ay), r2, g2, b2);
-      set(Math.round(ax), Math.round(ay) - 1, r2, g2, b2);
-    }
-    for (let dx = -7; dx <= 7; dx += 1) for (let dy = -7; dy <= 7; dy += 1) {
-      if (dx * dx + dy * dy <= 49) set(cx + side * 21 + dx, cy - 12 + dy, r2, g2, b2);
-    }
-  }
-  for (let a = 0.15; a < Math.PI - 0.15; a += 0.03) {
-    set(Math.round(cx + Math.cos(a) * 24), Math.round(cy + 22 + Math.sin(a) * 15), r2, g2, b2);
-  }
-  const raw = Buffer.alloc((size * 4 + 1) * size);
-  for (let y = 0; y < size; y += 1) {
-    raw[y * (size * 4 + 1)] = 0;
-    pixels.copy(raw, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4);
-  }
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', deflateSync(raw, { level: 9 })),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ]);
-}
+import { arEffectArtworkSvg } from '../lib/arEffectArtwork.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const seeds = join(root, 'worker/seed/ar');
@@ -137,7 +50,11 @@ for (const effect of AR_EFFECTS) {
   const manifestPath = join(dir, 'manifest.json');
   const thumbPath = join(dir, 'thumb.png');
   writeFileSync(manifestPath, JSON.stringify(arEffectManifest(effect), null, 2));
-  writeFileSync(thumbPath, makeThumbnailPng(effect));
+  const thumb = await sharp(Buffer.from(arEffectArtworkSvg(effect)))
+    .resize(512, 512)
+    .png({ compressionLevel: 9 })
+    .toBuffer();
+  writeFileSync(thumbPath, thumb);
   uploads.push({ key: effect.assetKey, file: manifestPath, contentType: 'application/json' });
   uploads.push({ key: effect.thumbnailKey, file: thumbPath, contentType: 'image/png' });
 }
@@ -145,7 +62,7 @@ uploads.push({ key: AR_ENGINE_FILES.script.key, file: join(engineDir, 'jeelizFac
 uploads.push({ key: AR_ENGINE_FILES.network.key, file: join(engineDir, 'NN_4EXPR_1.json'), contentType: 'application/json' });
 uploads.push({ key: AR_ENGINE_FILES.licence.key, file: join(engineDir, 'LICENSE-JEELIZ.txt'), contentType: 'text/plain' });
 
-console.log(`Generated ${AR_EFFECTS.length} manifests, ${AR_EFFECTS.length} thumbnails and 3 engine files.`);
+console.log(`Generated ${AR_EFFECTS.length} manifests, ${AR_EFFECTS.length} unique thumbnails and 3 engine files.`);
 
 if (!upload) {
   console.log('Dry run only. Pass --upload to send these files to R2 bucket esogram.');

@@ -22,7 +22,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -32,10 +32,22 @@ import {
   StyleSheet,
   Text,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { getCameraPreferences, setCameraPreferences, type CameraDefaultMode } from '@/lib/cameraPrefs';
 import { formatDuration, type PickerAsset } from '@/lib/mediaPickerData';
+import { pickerCameraCaptureEdits } from '@/lib/pickerCameraCapture';
 import { PICKER_BLUE, type PickerTokens } from '@/lib/mediaPickerTheme';
+import { cubeToOnlineLook, type OnlineFilter } from '@/lib/onlineFilters';
+import { findReelEffect } from '@/lib/reelEffects';
+import { FILTER_PRESETS, filterLook } from '@/src/data/editorPresets';
+import { lookFilterStyle } from '@/src/utils/filters';
+import { parseCubeLut } from '@/src/utils/lut';
+import type { FilterName } from '@/src/types/create';
+import EffectOverlay from '@/src/components/reel/EffectOverlay';
+import { EffectArtwork } from '@/components/effects/EffectArtwork';
+import { CameraEffectSheet } from '@/src/screens/CameraEffectSheet';
+import CameraFilterPicker from '@/src/screens/CameraFilterPicker';
 
 type Mode = 'photo' | 'video' | 'boomerang';
 type Flash = 'off' | 'auto' | 'on';
@@ -50,6 +62,8 @@ type Props = {
   /** Newest library photo, for the gallery thumbnail. */
   galleryUri: string | null;
   onOpenGallery: () => void;
+  /** Hide the in-camera close button when the host page already has one. */
+  showClose?: boolean;
 };
 
 export function PickerCamera({
@@ -59,6 +73,7 @@ export function PickerCamera({
   onClose,
   galleryUri,
   onOpenGallery,
+  showClose = true,
 }: Props) {
   const [permission, requestPermission] = useCameraPermissions();
   const [facing, setFacing] = useState<'back' | 'front'>('back');
@@ -78,6 +93,12 @@ export function PickerCamera({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [screenFlash, setScreenFlash] = useState(false);
   const [captured, setCaptured] = useState<PickerAsset | null>(null);
+  const [effectId, setEffectId] = useState('normal');
+  const [filter, setFilter] = useState<FilterName>('Normal');
+  const [filterIntensity, setFilterIntensity] = useState(100);
+  const [onlineFilter, setOnlineFilter] = useState<{ filter: OnlineFilter; lutText: string } | null>(null);
+  const [effectsOpen, setEffectsOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const cameraRef = useRef<CameraView>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -149,9 +170,24 @@ export function PickerCamera({
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
   };
 
+  const activeEffect = effectId === 'normal' ? null : findReelEffect(effectId);
+  const captureFilter = filter === 'Normal' ? undefined : filter;
+  const filterPreset = FILTER_PRESETS.find((preset) => preset.name === filter);
+  const onlineLook = useMemo(() => {
+    const text = onlineFilter?.lutText;
+    if (!text) return null;
+    const parsed = parseCubeLut(text);
+    return parsed ? cubeToOnlineLook(parsed, filterIntensity) : null;
+  }, [onlineFilter, filterIntensity]);
+  const previewLook = onlineLook
+    ? lookFilterStyle(onlineLook.look)
+    : captureFilter ? lookFilterStyle(filterLook(filter, filterIntensity)) : undefined;
   const finish = (asset: PickerAsset) => {
     haptic();
-    setCaptured(asset);
+    setCaptured({
+      ...asset,
+      ...pickerCameraCaptureEdits({ filter, filterIntensity, onlineFilter, effectId: activeEffect?.id }),
+    });
   };
 
   /** Photo, after the optional 3s/10s countdown. */
@@ -227,6 +263,8 @@ export function PickerCamera({
   /** Runs the shutter: tap -> photo, hold -> video. */
   const capture = () => {
     if (busyRef.current || countdown !== null || captured) return;
+    setEffectsOpen(false);
+    setFiltersOpen(false);
     if (timer > 0) {
       // Countdown then the action; the shutter ignores a second tap meanwhile.
       let left = timer;
@@ -308,7 +346,18 @@ export function PickerCamera({
     return (
       <View style={styles.root}>
         {captured.type === 'image' ? (
-          <Image source={{ uri: captured.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          <>
+            <View style={[StyleSheet.absoluteFill, previewLook as unknown as ViewStyle]}>
+              <Image source={{ uri: captured.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            </View>
+            {filterPreset && filterPreset.opacity > 0 ? (
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity * (filterIntensity / 100) }]} />
+            ) : null}
+            {onlineLook?.tint ? (
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: onlineLook.tint.color, opacity: onlineLook.tint.opacity }]} />
+            ) : null}
+            {activeEffect ? <EffectOverlay effect={activeEffect} frameWidth={400} strength={100} /> : null}
+          </>
         ) : (
           <View style={[StyleSheet.absoluteFill, styles.videoCard]}>
             <Ionicons name="videocam" size={44} color="#FFFFFF" />
@@ -340,17 +389,35 @@ export function PickerCamera({
   }
 
   const progress = Math.min(1, seconds / Math.max(1, maxSeconds));
+  const sheetShutter = (
+    <Pressable
+      onPress={() => { setEffectsOpen(false); setFiltersOpen(false); if (mode === 'photo') void capture(); }}
+      style={[styles.shutter, { borderColor: '#FFFFFF' }]}
+      accessibilityRole="button"
+      accessibilityLabel={mode === 'photo' ? 'Take photo' : 'Tap to take a photo'}>
+      <View style={mode === 'photo' ? styles.shutterPhoto : styles.shutterVideo} />
+    </Pressable>
+  );
 
   return (
     <View style={styles.root}>
-      <CameraView
-        ref={cameraRef}
-        style={StyleSheet.absoluteFill}
-        facing={facing}
-        flash={mode === 'video' || mode === 'boomerang' ? (flash === 'on' ? 'on' : 'off') : flash}
-        mode={mode === 'photo' ? 'picture' : 'video'}
-        mirror={facing === 'front' && mirrorFrontCamera}
-      />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, previewLook as unknown as ViewStyle]}>
+        <CameraView
+          ref={cameraRef}
+          style={StyleSheet.absoluteFill}
+          facing={facing}
+          flash={mode === 'video' || mode === 'boomerang' ? (flash === 'on' ? 'on' : 'off') : flash}
+          mode={mode === 'photo' ? 'picture' : 'video'}
+          mirror={facing === 'front' && mirrorFrontCamera}
+        />
+      </View>
+      {filterPreset && filterPreset.opacity > 0 ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity * (filterIntensity / 100) }]} />
+      ) : null}
+      {onlineLook?.tint ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: onlineLook.tint.color, opacity: onlineLook.tint.opacity }]} />
+      ) : null}
+      {activeEffect ? <EffectOverlay effect={activeEffect} frameWidth={400} strength={100} /> : null}
 
       {/* Dual: live front camera as a small circle (back camera records). */}
       {dual && facing === 'back' ? (
@@ -376,9 +443,11 @@ export function PickerCamera({
 
       {/* Top: close, flash, settings. */}
       <View style={styles.top}>
-        <Pressable onPress={onClose} style={styles.circle} accessibilityRole="button" accessibilityLabel="Close camera">
-          <Ionicons name="close" size={22} color="#FFFFFF" />
-        </Pressable>
+        {showClose ? (
+          <Pressable onPress={onClose} style={styles.circle} accessibilityRole="button" accessibilityLabel="Close camera">
+            <Ionicons name="close" size={22} color="#FFFFFF" />
+          </Pressable>
+        ) : <View style={styles.circleSpacer} />}
         <View style={styles.topRight}>
           <Pressable
             onPress={() => setFlash(flash === 'off' ? 'auto' : flash === 'auto' ? 'on' : 'off')}
@@ -406,6 +475,39 @@ export function PickerCamera({
         accessibilityLabel={facing === 'back' ? 'Switch to the front camera' : 'Switch to the back camera'}>
         <Ionicons name="camera-reverse-outline" size={22} color="#FFFFFF" />
       </Pressable>
+
+      {/* Effects and filters: the TikTok-style picker for photo and video capture. */}
+      {mode === 'photo' ? (
+        <View style={styles.captureTools}>
+          <Pressable
+            onPress={() => { setFiltersOpen(false); setEffectsOpen((value) => !value); }}
+            style={[styles.captureTool, (activeEffect || (effectId && effectId !== 'normal')) ? styles.captureToolActive : null]}
+            accessibilityRole="button"
+            accessibilityLabel="Camera effects">
+            <Ionicons name="sparkles-outline" size={17} color="#FFFFFF" />
+            <Text style={styles.captureToolText}>Effects</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => { setEffectsOpen(false); setFiltersOpen((value) => !value); }}
+            style={[styles.captureTool, captureFilter || onlineFilter ? styles.captureToolActive : null]}
+            accessibilityRole="button"
+            accessibilityLabel="Camera filters">
+            <Ionicons name="color-filter-outline" size={17} color="#FFFFFF" />
+            <Text style={styles.captureToolText}>Filters</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {activeEffect ? (
+        <View pointerEvents="none" style={styles.effectInfo}>
+          <View style={styles.effectInfoThumb}>
+            <EffectArtwork effect={activeEffect} style={StyleSheet.absoluteFill} />
+          </View>
+          <View style={styles.effectInfoText}>
+            <Text style={styles.effectInfoName} numberOfLines={1}>{activeEffect.name}</Text>
+            <Text style={styles.effectInfoBy} numberOfLines={1}>Created by: Esogram</Text>
+          </View>
+        </View>
+      ) : null}
 
       {/* Countdown number. */}
       {countdown !== null ? (
@@ -502,6 +604,32 @@ export function PickerCamera({
           <Ionicons name="people-outline" size={18} color="#FFFFFF" />
         </Pressable>
       </View>
+
+      {effectsOpen ? (
+        <CameraEffectSheet
+          visible
+          builtinOnly
+          effectId={effectId}
+          onClose={() => setEffectsOpen(false)}
+          onSelectEffect={(id) => setEffectId(id)}
+          onActivate={() => { setEffectsOpen(false); }}
+          floatingAction={sheetShutter}
+        />
+      ) : null}
+      {filtersOpen ? (
+        <CameraFilterPicker
+          selected={onlineFilter ? null : filter}
+          selectedOnlineId={onlineFilter?.filter.id}
+          selectedOnlineName={onlineFilter?.filter.name}
+          intensity={filterIntensity}
+          onSelect={(name) => { setFilter(name); setFilterIntensity(100); setOnlineFilter(null); }}
+          onSelectOnline={(next, lutText) => { setFilter('Normal'); setFilterIntensity(100); setOnlineFilter({ filter: next, lutText }); }}
+          onClearOnline={() => { setFilter('Normal'); setFilterIntensity(100); setOnlineFilter(null); }}
+          onIntensityChange={setFilterIntensity}
+          onClose={() => setFiltersOpen(false)}
+          floatingAction={sheetShutter}
+        />
+      ) : null}
 
       <Modal visible={settingsOpen} transparent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
         <View style={styles.sheetRoot}>
@@ -613,6 +741,23 @@ const styles = StyleSheet.create({
   dualToggle: { position: 'absolute', right: 20, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
   sheetRoot: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: { borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: 16, paddingBottom: 28, gap: 2 },
+  captureTools: { position: 'absolute', top: 62, alignSelf: 'center', flexDirection: 'row', gap: 8 },
+  captureTool: {
+    flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 34,
+    paddingHorizontal: 12, borderRadius: 17, backgroundColor: 'rgba(0,0,0,0.48)',
+  },
+  captureToolActive: { backgroundColor: PICKER_BLUE },
+  captureToolText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  circleSpacer: { width: 44, height: 44 },
+  effectInfo: {
+    position: 'absolute', top: 104, left: 12, maxWidth: 210, flexDirection: 'row',
+    alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingVertical: 6,
+    borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  effectInfoThumb: { width: 42, height: 42, borderRadius: 10, overflow: 'hidden', backgroundColor: '#1C1C1E' },
+  effectInfoText: { flexShrink: 1 },
+  effectInfoName: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  effectInfoBy: { color: 'rgba(255,255,255,0.75)', fontSize: 10, fontWeight: '600' },
   sheetTitle: { fontSize: 16, fontWeight: '700', marginBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48 },
   rowLabel: { fontSize: 15 },

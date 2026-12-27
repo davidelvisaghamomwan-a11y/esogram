@@ -6,6 +6,7 @@
  * slider is 32 high and sits above the tray, and the preview is the full media.
  * Story surfaces are black, post surfaces are white.
  */
+import { Asset } from 'expo-asset';
 import type { Filter, FilterCategory, FilterParams } from '@/lib/filters';
 
 export const FILTER_UI = {
@@ -77,8 +78,9 @@ export const FILTER_CATEGORIES: { id: FilterCategory | 'ALL'; label: string }[] 
   { id: 'CUSTOM', label: 'Custom' },
 ];
 
-/** The image a filter card shows before the user picks their own media. */
-export const FILTER_SAMPLE_MEDIA = 'https://picsum.photos/id/1015/900/1200';
+/** The one local sample photo every filter thumbnail and fallback preview uses. */
+const FILTER_SAMPLE_ASSET = Asset.fromModule(require('@/assets/images/filter-sample.jpg'));
+export const FILTER_SAMPLE_MEDIA = FILTER_SAMPLE_ASSET.localUri ?? FILTER_SAMPLE_ASSET.uri;
 
 export const FILTER_TINT_SWATCHES = [
   { name: 'None', color: 'transparent' },

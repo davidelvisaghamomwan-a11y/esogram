@@ -394,6 +394,81 @@ export function onlineFilterPreviewUri(filter: Pick<OnlineFilter, 'previewUrl'>)
   return /^https?:\/\//i.test(filter.previewUrl) ? filter.previewUrl : `${API_BASE_URL}${filter.previewUrl}`;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Cached thumbnail looks                                                     */
+/* -------------------------------------------------------------------------- */
+
+const THUMB_LOOK_PREFIX = 'esogram.onlineFilters.thumbLook.v1:';
+const memoryLooks = new Map<string, OnlineLook>();
+const pendingLooks = new Map<string, Promise<OnlineLook | null>>();
+const THUMB_LOOK_CONCURRENCY = 3;
+const thumbQueue: (() => void)[] = [];
+let activeThumbLoads = 0;
+
+function normalizeStoredLook(raw: unknown): OnlineLook | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Partial<OnlineLook>;
+  if (!value.look || !Array.isArray(value.matrix) || !Array.isArray(value.swatch)) return null;
+  return value as OnlineLook;
+}
+
+async function cacheOnlineFilterLook(id: string, look: OnlineLook) {
+  memoryLooks.set(id, look);
+  try {
+    await AsyncStorage.setItem(`${THUMB_LOOK_PREFIX}${id}`, JSON.stringify(look));
+  } catch {
+    // Memory cache still serves this session when device storage is full.
+  }
+}
+
+/** Read one generated LUT look without touching the network or recomputing the LUT. */
+export async function getCachedOnlineFilterLook(id: string): Promise<OnlineLook | null> {
+  const memory = memoryLooks.get(id);
+  if (memory) return memory;
+  try {
+    const raw = await AsyncStorage.getItem(`${THUMB_LOOK_PREFIX}${id}`);
+    const parsed = raw ? normalizeStoredLook(JSON.parse(raw)) : null;
+    if (parsed) memoryLooks.set(id, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function runThumbLoad<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      activeThumbLoads += 1;
+      task().then(resolve, reject).finally(() => {
+        activeThumbLoads -= 1;
+        const next = thumbQueue.shift();
+        if (next) next();
+      });
+    };
+    if (activeThumbLoads < THUMB_LOOK_CONCURRENCY) start();
+    else thumbQueue.push(start);
+  });
+}
+
+/** Compute one thumbnail look lazily from its LUT, then cache it for offline scrolling. */
+export async function loadOnlineFilterLook(filter: Pick<OnlineFilter, 'id' | 'lutUrl'>): Promise<OnlineLook | null> {
+  const cached = await getCachedOnlineFilterLook(filter.id);
+  if (cached) return cached;
+  const pending = pendingLooks.get(filter.id);
+  if (pending) return pending;
+  const task = runThumbLoad(async () => {
+    const already = await getCachedOnlineFilterLook(filter.id);
+    if (already) return already;
+    const lut = (await getCachedOnlineFilterLut(filter.id)) ?? (await downloadOnlineFilterLut(filter));
+    if (!lut) return null;
+    const look = cubeToOnlineLook(lut.parsed, 100);
+    await cacheOnlineFilterLook(filter.id, look);
+    return look;
+  }).finally(() => { pendingLooks.delete(filter.id); });
+  pendingLooks.set(filter.id, task);
+  return task;
+}
+
 function normalizeFilterList(raw: unknown): OnlineFilter[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(normalizeFilter).filter((item): item is OnlineFilter => Boolean(item));

@@ -21,7 +21,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type Co
 import * as Clipboard from 'expo-clipboard';
 import { generatePostLink, generateReelLink } from '@/utils/deepLink';
 import { draftAudience, restorePostDetails, type PostDetails, type PostDraftState } from './postDraftState';
-import { ActivityIndicator, Alert, Animated, AppState, Easing, Image as NativeImage, InteractionManager, Keyboard, FlatList, LayoutAnimation, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, UIManager, View, useWindowDimensions, type GestureResponderEvent, type ImageStyle } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, Easing, InteractionManager, Keyboard, FlatList, LayoutAnimation, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, UIManager, View, useWindowDimensions, type GestureResponderEvent, type ImageStyle } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { STORY_TEXT_LIMIT, captionIssue, characterCount, limitTextEdit, mentionsIn } from '@/lib/textLimits';
 import { lightHaptic } from '@/lib/haptics';
@@ -39,7 +39,6 @@ import { Audio, InterruptionModeAndroid, InterruptionModeIOS, ResizeMode, Video,
 import { captureRef } from 'react-native-view-shot';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
-import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
@@ -130,6 +129,7 @@ import { EditorPhotoCrop, type PhotoRatio } from './photoCrop';
 import { TemplateSelector, type EditorSheetMode, type TemplatePreset } from './templateSelector';
 
 import { FisheyeView } from './FisheyeView';
+import { FilterThumbnail } from '@/components/filters/FilterThumbnail';
 import { OnlineFiltersPanel } from './OnlineFiltersPanel';
 import { cubeToOnlineLook, type OnlineFilter, type OnlineLook } from '@/lib/onlineFilters';
 import { parseCubeLut, type ParsedCube } from '@/src/utils/lut';
@@ -520,36 +520,26 @@ function mergeFilterStyles(base: unknown, extra?: unknown): ImageStyle {
   if (Array.isArray(a?.filter) && Array.isArray(b?.filter)) return { filter: [...a.filter, ...b.filter] } as unknown as ImageStyle;
   return (extra ?? base) as ImageStyle;
 }
-const FILTER_PICKER_PRESETS = new Map(FILTER_PRESETS.map((preset) => [preset.name, {
-  preset,
-  look: filterLookStyle(preset.name, 100),
-  tint: preset.tint === 'transparent' ? undefined : withAlpha(preset.tint, preset.opacity),
-}]));
+const FILTER_PICKER_LABELS = new Map(FILTER_PRESETS.map((preset) => [preset.name, preset.label]));
 
-const FilterPickerCard = memo(function FilterPickerCard({ name, cellKey, selected, uri, width, busy, rtl, label, onSelect, styles }: {
-  name: FilterName; cellKey: string; selected: boolean; uri?: string; width: number; busy: boolean; rtl: boolean;
+const FilterPickerCard = memo(function FilterPickerCard({ name, cellKey, selected, width, busy, rtl, label, onSelect, styles }: {
+  name: FilterName; cellKey: string; selected: boolean; width: number; busy: boolean; rtl: boolean;
   label: string; onSelect: (name: FilterName, cellKey: string) => void; styles: EditorStyles;
 }) {
-  const entry = FILTER_PICKER_PRESETS.get(name);
-  if (!entry) return null;
-  const { preset, look, tint } = entry;
+  const presetLabel = FILTER_PICKER_LABELS.get(name);
+  if (!presetLabel) return null;
+  const thumbSize = Math.min(72, width);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${preset.label}`}
+    <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${presetLabel}`}
       accessibilityState={{ selected }} hitSlop={FILTER_PICKER_HIT_SLOP}
-      onPress={() => onSelect(name, cellKey)} disabled={busy} style={[styles.tiktokFilterCell, { width }, rtl && styles.filterRtl]}>
-      <View style={[styles.tiktokFilterThumb, { width, height: width }, selected && styles.tiktokFilterThumbSelected]}>
-        {name === 'Fisheye' && uri ? (
-          <FisheyeView uri={uri} width={width} height={width} style={StyleSheet.absoluteFill} />
-        ) : uri ? (
-          <>
-            <View style={[StyleSheet.absoluteFill, look]}>
-              <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
-            </View>
-            {tint ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tint }]} /> : null}
-          </>
-        ) : <Ionicons name="color-filter" size={26} color={SOLID_WHITE} />}
-      </View>
-      <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.tiktokFilterName, selected && styles.tiktokFilterNameSelected]}>{preset.label}</Text>
+      onPress={() => onSelect(name, cellKey)} disabled={busy} style={[styles.tiktokFilterGridCell, rtl && styles.filterRtl]}>
+      <FilterThumbnail
+        presetName={name}
+        size={thumbSize}
+        borderRadius={12}
+        selected={selected}
+        selectedBorderColor="#FFFFFF"
+      />
     </Pressable>
   );
 });
@@ -1527,8 +1517,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         setSlideFilters(Object.fromEntries(initialClips.flatMap((item, index) => {
           const asset = picked[index];
           const online = asset?.initialOnlineFilter;
-          if (online) return [[item.id, { name: 'Normal' as FilterName, intensity: 100, online }]];
-          return asset?.initialFilter ? [[item.id, { name: asset.initialFilter, intensity: 100 }]] : [];
+          const initialIntensity = Math.max(0, Math.min(100, asset?.initialFilterIntensity ?? 100));
+          if (online) return [[item.id, { name: 'Normal' as FilterName, intensity: initialIntensity, online }]];
+          return asset?.initialFilter ? [[item.id, { name: asset.initialFilter, intensity: initialIntensity }]] : [];
         })));
         setSlideRetouch(Object.fromEntries(initialClips.flatMap((item, index) =>
           item.type === 'photo' && picked[index].initialRetouch ? [[item.id, { ...GLAM_GLOW_RETOUCH }]] : [])));
@@ -1937,19 +1928,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     filterPickerLayout(screenWidth, Math.max(1, screenHeight - keyboardLift), insetTop, keyboardOpen ? 0 : insetBottom);
   const pickerLabels = filterPickerStrings(language.code);
   const pickerRtl = language.code === 'ar';
-  const [filterThumb, setFilterThumb] = useState<{ source: string; uri: string } | null>(null);
-  const filterThumbSource = clip?.type === 'photo' ? clip.uri : clip ? thumbnails[clip.uri] : undefined;
-  useEffect(() => {
-    let live = true;
-    if (!filterPickerVisible || !filterThumbSource || filterThumb?.source === filterThumbSource) return () => { live = false; };
-    NativeImage.getSize(filterThumbSource, (width, height) => {
-      const resize = width >= height ? { width: Math.min(240, width) } : { height: Math.min(240, height) };
-      void manipulateAsync(filterThumbSource, [{ resize }], { compress: 0.8, format: SaveFormat.JPEG })
-        .then((result) => { if (live) setFilterThumb({ source: filterThumbSource, uri: result.uri }); })
-        .catch(() => { if (live) setFilterThumb(null); });
-    }, () => { if (live) setFilterThumb(null); });
-    return () => { live = false; };
-  }, [filterPickerVisible, filterThumbSource, filterThumb?.source]);
+  const activeFilterSection = filterTab === 'Online'
+    ? null
+    : FILTER_SECTIONS.find((section) => section.tab === filterTab) ?? FILTER_SECTIONS[0];
   const selectFilterCard = useCallback((name: FilterName, cellKey: string) => {
     setFilterCell(cellKey);
     if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name, intensity: filterIntensity } }));
@@ -7855,16 +7836,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             />
           ) : (
           <ScrollView
-            ref={filterRowRef}
-            style={[styles.tiktokFilterRowScroll, pickerRtl && styles.filterRtl]}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            onLayout={(event) => { filterRowViewport.current = event.nativeEvent.layout.width; }}
-            onContentSizeChange={(width) => { filterRowContent.current = width; }}
-            onScroll={onFilterRowScroll}
-            onMomentumScrollEnd={releaseFilterTabLock}
-            scrollEventThrottle={16}
-            contentContainerStyle={styles.tiktokFilterRow}>
+            style={[styles.tiktokFilterGrid, pickerRtl && styles.filterRtl]}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.tiktokFilterGridRow}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={pickerLabels.none}
@@ -7872,41 +7846,24 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               accessibilityState={{ selected: filter === 'Normal' && !onlineSelection }}
               onPress={() => { setFilterCell(null); setFilter('Normal'); }}
               disabled={busy}
-              style={[styles.tiktokFilterCell, { width: Math.min(64, filterCardWidth) }, pickerRtl && styles.filterRtl]}>
-              <View style={[styles.tiktokFilterNoneThumb, { width: Math.min(64, filterCardWidth), height: Math.min(64, filterCardWidth) }, filter === 'Normal' && !onlineSelection && styles.tiktokFilterThumbSelected]}>
-                <Ionicons name="ban-outline" size={42} color={SOLID_WHITE} />
-              </View>
+              style={[styles.tiktokFilterGridCell, pickerRtl && styles.filterRtl]}>
+              <FilterThumbnail
+                noFilter
+                size={Math.min(72, filterCardWidth)}
+                borderRadius={12}
+                selected={filter === 'Normal' && !onlineSelection}
+                selectedBorderColor="#FFFFFF"
+              />
             </Pressable>
-            <View
-              style={styles.tiktokFilterDivider}
-              onLayout={(event) => {
-                const { x, width } = event.nativeEvent.layout;
-                filterAnchor.current = x + width;
-              }}
-            />
-            {FILTER_SECTIONS.map((section, sectionIndex) => (
-              <View
-                key={section.tab}
-                style={styles.tiktokFilterGroup}
-                onLayout={(event) => {
-                  const { x, width } = event.nativeEvent.layout;
-                  filterSections.current[section.tab] = { tab: section.tab, start: x, end: x + width };
-                }}>
-                {section.names.map((name) => {
-                  const cellKey = `${section.tab}:${name}`;
-                  const selected = filter === name && (!filterCell || filterCell === cellKey);
-                  return (
-                    <FilterPickerCard key={cellKey} name={name} cellKey={cellKey} selected={selected}
-                      uri={filterThumb && filterThumb.source === filterThumbSource ? filterThumb.uri : undefined}
-                      width={filterCardWidth} busy={busy} rtl={pickerRtl} label={pickerLabels.filter}
-                      onSelect={selectFilterCard} styles={styles} />
-                  );
-                })}
-                {sectionIndex < FILTER_SECTIONS.length - 1 ? (
-                  <View style={styles.tiktokFilterDivider} />
-                ) : null}
-              </View>
-            ))}
+            {activeFilterSection?.names.filter((name) => name !== 'Fisheye').map((name) => {
+              const cellKey = `${activeFilterSection.tab}:${name}`;
+              const selected = filter === name && (!filterCell || filterCell === cellKey);
+              return (
+                <FilterPickerCard key={cellKey} name={name} cellKey={cellKey} selected={selected}
+                  width={filterCardWidth} busy={busy} rtl={pickerRtl} label={pickerLabels.filter}
+                  onSelect={selectFilterCard} styles={styles} />
+              );
+            })}
           </ScrollView>
           )}
           {keyboardOpen ? null : (
@@ -8830,6 +8787,9 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     tiktokFilterPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12, paddingTop: 10, backgroundColor: '#1C1C1E', borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: 'hidden', zIndex: 50, elevation: 50 },
     tiktokFilterTabScroll: { flexGrow: 0, height: 44 },
     tiktokFilterRowScroll: { flexGrow: 0 },
+    tiktokFilterGrid: { flexGrow: 0, maxHeight: 232 },
+    tiktokFilterGridRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', paddingTop: 8, paddingBottom: 4 },
+    tiktokFilterGridCell: { width: '25%', alignItems: 'center', justifyContent: 'center', paddingVertical: 4 },
     filterStrengthRow: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 44, paddingHorizontal: 4 },
     filterStrengthLabel: { color: 'rgba(255,255,255,0.75)', fontSize: 13, fontWeight: '600' },
     filterStrengthSlider: { flex: 1, justifyContent: 'center' },

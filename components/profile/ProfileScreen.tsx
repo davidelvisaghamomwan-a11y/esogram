@@ -20,7 +20,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, Image, Modal, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Image, Modal, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { lightHaptic } from '@/lib/haptics';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -338,6 +338,8 @@ export function ProfileScreen() {
   const [pinSheetItem, setPinSheetItem] = useState<GridItem | null>(null);
   const [profileReelsLoading, setProfileReelsLoading] = useState(false);
   const [profileReelsError, setProfileReelsError] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshToken, setRefreshToken] = useState(0);
   // Tagged tab: other people's posts that carry this account as a tagged
   // person. GET /api/profile/:username/tagged leaves out a removed or hidden tag.
   const [taggedTiles, setTaggedTiles] = useState<GridItem[]>([]);
@@ -448,6 +450,23 @@ export function ProfileScreen() {
     }, [account?.id, isMe, username])
   );
 
+  const handleRefresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshToken((value) => value + 1);
+    const tasks: Promise<unknown>[] = [];
+    if (profileLookupValue) tasks.push(profileQuery.refetch());
+    if (gridEnabled) tasks.push(gridQuery.refetch());
+    if (isMe && account?.id) {
+      tasks.push(refreshOwnBio(username, account.id, () => true).catch(() => {}));
+    }
+    try {
+      await Promise.allSettled(tasks);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [account?.id, gridEnabled, gridQuery, isMe, profileLookupValue, profileQuery, refreshing, username]);
+
   // Each profile/tab starts with 15 tiles; scrolling reveals the next batch.
   useEffect(() => {
     setVisibleGridCount(GRID_PAGE_SIZE);
@@ -554,7 +573,7 @@ export function ProfileScreen() {
       if (isCurrent()) setProfileReelsLoading(false);
     });
     return () => { alive = false; };
-  }, [accountName, loadReels, me, tab]);
+  }, [accountName, loadReels, me, refreshToken, tab]);
 
   const [taggedFocus, setTaggedFocus] = useState(0);
   useFocusEffect(useCallback(() => {
@@ -626,7 +645,7 @@ export function ProfileScreen() {
     return () => {
       alive = false;
     };
-  }, [taggedFocus, accountName, me, tab]);
+  }, [taggedFocus, accountName, me, refreshToken, tab]);
 
   const [accountSheet, setAccountSheet] = useState(false);
   const [safetySheet, setSafetySheet] = useState(false);
@@ -1220,6 +1239,15 @@ export function ProfileScreen() {
         // them only on your own profile.
         stickyHeaderIndices={[isMe && nextLive ? 2 : 1]}
         contentContainerStyle={{ paddingBottom: 48, width: '100%', maxWidth: contentMax, alignSelf: 'center' }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={theme.textMuted}
+            colors={[theme.accent]}
+            progressBackgroundColor={theme.surface}
+          />
+        }
         showsVerticalScrollIndicator={false}
         scrollEventThrottle={250}
         onScroll={({ nativeEvent }) => {

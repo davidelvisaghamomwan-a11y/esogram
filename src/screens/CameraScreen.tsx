@@ -56,8 +56,11 @@ import CameraSoundSheet from './CameraSoundSheet';
 import CameraSoundTrimSheet from './CameraSoundTrimSheet';
 import CameraSoundSearchPage from './CameraSoundSearchPage';
 import PhotoBackgroundReview from './PhotoBackgroundReview';
-import { CameraEffectCarousel, CameraEffectStrip } from './CameraEffects';
-import { ArEffectCarousel, CameraArEffects } from './CameraArEffects';
+import { CameraEffectCarousel } from './CameraEffects';
+import { ArEffectCarousel } from './CameraArEffects';
+import { CameraEffectSheet } from './CameraEffectSheet';
+import { ArEffectThumbnail } from '@/components/effects/ArEffectThumbnail';
+import { EffectArtwork } from '@/components/effects/EffectArtwork';
 import { AREffectCamera, type AREffectCameraHandle, type ArCameraCapture } from '../components/camera/AREffectCamera';
 import { listDownloadedArEffects, loadArEffectPackage, type ArEffect, type ArEffectPackage } from '@/lib/arEffects';
 import { cameraZoom, recordedVideoDuration, remainingCameraSeconds } from './cameraRecording';
@@ -149,7 +152,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [effectStrengthOpen, setEffectStrengthOpen] = useState(false);
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [effectsTray, setEffectsTray] = useState(true);
-  const [effectsTab, setEffectsTab] = useState<'builtin' | 'ar'>('builtin');
+  const [savedEffectIds, setSavedEffectIds] = useState<string[]>([]);
   const [arPackage, setArPackage] = useState<ArEffectPackage | null>(null);
   const [arQuickEffects, setArQuickEffects] = useState<ArEffect[]>([]);
   const [arReady, setArReady] = useState(false);
@@ -166,6 +169,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [speed, setSpeed] = useState<CameraSpeed>(1);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [filter, setFilter] = useState<FilterName>('Normal');
+  const [filterIntensity, setFilterIntensity] = useState(100);
   const [onlineFilter, setOnlineFilter] = useState<{ filter: OnlineFilter; lutText: string } | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [retouch, setRetouch] = useState(false);
@@ -213,6 +217,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const recordingRef = useRef(false);
   const arPackageRef = useRef<ArEffectPackage | null>(null);
   arPackageRef.current = arPackage;
+  const hadArPackageRef = useRef(false);
+  const [arReleased, setArReleased] = useState(true);
   const busyRef = useRef(false);
   const holdRef = useRef(false);
   const mountedRef = useRef(true);
@@ -233,6 +239,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const recordedSeconds = recordLimit - remainingCameraSeconds(recordedClips, recordLimit);
   const compact = height - insets.top - insets.bottom < 630;
   const activeEffect = effectId === 'normal' ? null : findReelEffect(effectId);
+  const activeEffectKey = arPackage?.effect.id ?? activeEffect?.id ?? null;
+  const activeEffectLabel = arPackage?.effect.name ?? (activeEffect ? activeEffect.name : null);
+  const activeSaved = Boolean(activeEffectKey && effectId !== 'normal' && savedEffectIds.includes(activeEffectKey));
   const capturing = recording || countdown !== null || preparingPhoto;
   const textMode = mode === 'text';
   const filterPreset = FILTER_PRESETS.find((preset) => preset.name === filter);
@@ -241,8 +250,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     const text = onlineFilter?.lutText;
     if (!text) return null;
     const parsed = parseCubeLut(text);
-    return parsed ? cubeToOnlineLook(parsed, 100) : null;
-  }, [onlineFilter]);
+    return parsed ? cubeToOnlineLook(parsed, filterIntensity) : null;
+  }, [onlineFilter, filterIntensity]);
   const initialOnlineFilter = useMemo<InitialOnlineFilter | undefined>(() => onlineFilter ? {
     id: onlineFilter.filter.id,
     name: onlineFilter.filter.name,
@@ -254,10 +263,10 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const reviewOnlineLook = useMemo(() => assetOnlineLook(reviewAsset), [reviewAsset]);
   const retouchLayers = retouch ? photoRetouchOverlays(GLAM_GLOW_RETOUCH) : [];
   const previewLook = retouch
-    ? photoLookStyle(filter, 100, GLAM_GLOW_RETOUCH)
+    ? photoLookStyle(filter, filterIntensity, GLAM_GLOW_RETOUCH)
     : onlineLook
       ? lookFilterStyle(onlineLook.look)
-      : captureFilter ? lookFilterStyle(filterLook(filter, 100)) : undefined;
+      : captureFilter ? lookFilterStyle(filterLook(filter, filterIntensity)) : undefined;
 
   /* ------------------------------ Lifecycle ------------------------------- */
 
@@ -340,6 +349,23 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       if (resumeTimer) clearTimeout(resumeTimer);
     };
   }, []);
+
+  // Let the AR WebView release the camera before the native preview opens.
+  // Opening both cameras during the handoff causes Android to report the
+  // camera as busy.
+  useEffect(() => {
+    if (arPackage) {
+      hadArPackageRef.current = true;
+      setArReleased(false);
+      return;
+    }
+    if (!hadArPackageRef.current) return;
+    const timer = setTimeout(() => {
+      hadArPackageRef.current = false;
+      setArReleased(true);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [arPackage]);
 
   // Reset AR readiness when the selected effect or facing changes; the new
   // WebView reports ready once its camera stream opens.
@@ -537,8 +563,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           height: result.height,
           duration: 0,
           creationTime: Date.now(),
-          initialFilter: captureFilter,
-          initialOnlineFilter,
+                      initialFilter: captureFilter,
+            initialFilterIntensity: filterIntensity,
+            initialOnlineFilter,
           initialRetouch: retouch || undefined,
           initialEffectId: activeEffect?.id,
           initialEffectStrength: activeEffect ? effectStrength : undefined,
@@ -651,6 +678,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             height: 1920,
             creationTime: Date.now(),
             initialFilter: captureFilter,
+            initialFilterIntensity: filterIntensity,
             initialOnlineFilter,
             initialRetouch: retouch || undefined,
             initialEffectId: activeEffect?.id,
@@ -878,6 +906,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       return;
     }
     if (!canChangeSettings()) return;
+    if (effectsOpen) setEffectsOpen(false);
+    if (filtersOpen) setFiltersOpen(false);
     if (arPackage) {
       if (!arReady) { setHint('AR camera is getting ready.'); return; }
       lightHaptic();
@@ -1030,16 +1060,19 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const chooseFilter = (name: FilterName) => {
     if (!canChangeSettings()) return;
     setFilter(name);
+    setFilterIntensity(100);
     setOnlineFilter(null);
   };
   const chooseOnlineFilter = (next: OnlineFilter, lutText: string) => {
     if (!canChangeSettings()) return;
     setFilter('Normal');
+    setFilterIntensity(100);
     setOnlineFilter({ filter: next, lutText });
   };
   const clearOnlineFilter = () => {
     if (!canChangeSettings()) return;
     setFilter('Normal');
+    setFilterIntensity(100);
     setOnlineFilter(null);
   };
   const openEffects = () => { if (canChangeSettings()) setEffectsOpen(true); };
@@ -1115,7 +1148,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     setArReady(false);
     setArTracking(false);
     setArPackage(pkg);
-    setEffectsOpen(false);
     setEffectsTray(true);
     setHint(null);
     void refreshArQuickEffects(pkg);
@@ -1126,7 +1158,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     const pkg = await loadArEffectPackage(effect.id);
     if (!pkg) {
       setHint('Download this effect in the AR library before using it.');
-      setEffectsTab('ar');
       setEffectsOpen(true);
       return;
     }
@@ -1173,6 +1204,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
                 onReady={() => { if (mountedRef.current) { setArReady(true); setHint(null); } }}
                 onTrackingChange={(tracking) => { if (mountedRef.current) setArTracking(tracking); }}
                 onError={onArError} />
+            ) : arPackage || !arReleased ? (
+              <View pointerEvents="none" style={StyleSheet.absoluteFill} />
             ) : (
               <View pointerEvents="none" style={[StyleSheet.absoluteFill, previewLook as unknown as ViewStyle]}>
                 <CameraView ref={cameraRef} active={appActive}
@@ -1183,7 +1216,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
               </View>
             )}
             {!arPackage && filterPreset && filterPreset.opacity > 0 ? (
-              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity * (filterIntensity / 100) }]} />
             ) : null}
             {!arPackage && onlineLook?.tint ? (
               <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: onlineLook.tint.color, opacity: onlineLook.tint.opacity }]} />
@@ -1276,6 +1309,22 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             : <View style={styles.tool} />}
         </View>
 
+        {activeEffectLabel && !textMode && !capturing ? (
+          <View pointerEvents="none" style={styles.effectInfo}>
+            <View style={styles.effectInfoThumb}>
+              {arPackage ? (
+                <ArEffectThumbnail effect={arPackage.effect} fallbackUri={arPackage.effect.thumbnailUrl} style={StyleSheet.absoluteFill} />
+              ) : activeEffect ? (
+                <EffectArtwork effect={activeEffect} style={StyleSheet.absoluteFill} />
+              ) : null}
+            </View>
+            <View style={styles.effectInfoText}>
+              <Text style={styles.effectInfoName} numberOfLines={1}>{activeEffectLabel}</Text>
+              <Text style={styles.effectInfoBy} numberOfLines={1}>Created by: Esogram</Text>
+            </View>
+          </View>
+        ) : null}
+
         {!textMode && !capturing ? (
           <ScrollView style={[styles.toolRail, { bottom: compact ? 110 : 135 }]}
             contentContainerStyle={styles.railContent} showsVerticalScrollIndicator={false}>
@@ -1322,7 +1371,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             <CameraTool icon="color-filter-outline" label="Camera filters" selected={Boolean(captureFilter || onlineFilter)}
               onPress={openFilters} />
             <CameraTool icon="sparkles-outline" label="AR effects library" selected={Boolean(arPackage)}
-              onPress={() => { if (canChangeSettings()) { setEffectsTab('ar'); setEffectsOpen(true); } }} />
+              onPress={() => { if (canChangeSettings()) setEffectsOpen(true); }} />
             <CameraTool icon={toolsOpen ? 'chevron-up' : 'chevron-down'} label={toolsOpen ? 'Fewer camera tools' : 'More camera tools'}
               selected={toolsOpen} onPress={() => setToolsOpen((value) => !value)} />
             {toolsOpen ? <>
@@ -1401,7 +1450,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
                 effects={arQuickEffects.some((effect) => effect.id === arPackage.effect.id) ? arQuickEffects : [arPackage.effect, ...arQuickEffects]}
                 selectedId={arPackage.effect.id}
                 onSelect={(effect) => { void switchQuickArEffect(effect); }}
-                onBrowse={() => { if (canChangeSettings()) { setEffectsTab('ar'); setEffectsOpen(true); } }}>
+                onBrowse={() => { if (canChangeSettings()) setEffectsOpen(true); }}>
                 {shutter}
               </ArEffectCarousel>
             ) : (
@@ -1413,6 +1462,13 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           </View>
         </View>
       </View>
+
+      {activeSaved && !textMode ? (
+        <View pointerEvents="none" style={[styles.savedPill, { bottom: Math.round(height * 0.42) + 10 }]}>
+          <Ionicons name="bookmark" size={14} color="#FFD60A" />
+          <Text style={styles.savedPillText}>Saved</Text>
+        </View>
+      ) : null}
 
       <View style={styles.footer}>
         <TouchableOpacity style={styles.galleryThumb} onPress={() => { if (canChangeSettings()) void openGallery(); }}
@@ -1451,9 +1507,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             <View style={[StyleSheet.absoluteFill, reviewOnlineLook
               ? lookFilterStyle(reviewOnlineLook.look) as unknown as ViewStyle
               : reviewAsset.initialRetouch
-                ? photoLookStyle(reviewAsset.initialFilter ?? 'Normal', 100, GLAM_GLOW_RETOUCH) as unknown as ViewStyle
+                ? photoLookStyle(reviewAsset.initialFilter ?? 'Normal', reviewAsset.initialFilterIntensity ?? 100, GLAM_GLOW_RETOUCH) as unknown as ViewStyle
                 : reviewAsset.initialFilter
-                  ? lookFilterStyle(filterLook(reviewAsset.initialFilter, 100)) as unknown as ViewStyle : null]}>
+                  ? lookFilterStyle(filterLook(reviewAsset.initialFilter, reviewAsset.initialFilterIntensity ?? 100)) as unknown as ViewStyle : null]}>
               <Video key={reviewAsset.id} source={{ uri: reviewAsset.uri }} style={StyleSheet.absoluteFill}
                 resizeMode={ResizeMode.CONTAIN} rate={reviewAsset.initialSpeed ?? 1} shouldPlay={appActive} isLooping useNativeControls />
               {reviewOnlineLook?.tint ? (
@@ -1483,38 +1539,17 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         </View>
       </Modal>
       {filtersOpen ? <CameraFilterPicker selected={onlineFilter ? null : filter} selectedOnlineId={onlineFilter?.filter.id}
+        selectedOnlineName={onlineFilter?.filter.name} intensity={filterIntensity} onIntensityChange={setFilterIntensity}
         onSelect={chooseFilter} onSelectOnline={chooseOnlineFilter} onClearOnline={clearOnlineFilter}
-        onClose={() => setFiltersOpen(false)} /> : null}
+        floatingAction={shutter} onClose={() => setFiltersOpen(false)} /> : null}
       {effectsOpen ? (
-        <Sheet visible onClose={() => { setEffectsOpen(false); if (arPackageRef.current) void refreshArQuickEffects(arPackageRef.current); }} title="All effects">
-          <View style={styles.effectsTabRow}>
-            <TouchableOpacity accessibilityRole="tab" accessibilityState={{ selected: effectsTab === 'builtin' }}
-              onPress={() => setEffectsTab('builtin')}
-              style={[styles.effectsTab, { borderBottomColor: effectsTab === 'builtin' ? theme.accent : theme.border }]}>
-              <Text style={{ color: effectsTab === 'builtin' ? theme.text : theme.textMuted, fontWeight: '700' }}>Built-in</Text>
-            </TouchableOpacity>
-            <TouchableOpacity accessibilityRole="tab" accessibilityState={{ selected: effectsTab === 'ar' }}
-              onPress={() => setEffectsTab('ar')}
-              style={[styles.effectsTab, { borderBottomColor: effectsTab === 'ar' ? theme.accent : theme.border }]}>
-              <Text style={{ color: effectsTab === 'ar' ? theme.text : theme.textMuted, fontWeight: '700' }}>AR Library</Text>
-            </TouchableOpacity>
-          </View>
-          {effectsTab === 'ar' ? (
-            <CameraArEffects selectedId={arPackage?.effect.id} onActivate={(pkg) => { void activateArEffect(pkg); }} />
-          ) : (
-            <CameraEffectStrip selected={effectId} onSelect={(id) => { selectEffect(id); setEffectsOpen(false); setEffectsTray(true); }}
-              onPhotoBackground={Platform.OS === 'android' && mode === 'photo' ? () => {
-                setEffectsOpen(false);
-                void choosePhotoBackground();
-              } : undefined}
-              photoBackgroundSelected={Boolean(photoBackground)}
-              onVideoBackground={videoGreenScreen && isVideo ? () => {
-                setEffectsOpen(false);
-                setGreenScreenOpen(true);
-              } : undefined}
-              videoBackgroundSelected={Boolean(videoBackground)} />
-          )}
-        </Sheet>
+        <CameraEffectSheet visible effectId={effectId} arPackageId={arPackage?.effect.id}
+          onClose={() => { setEffectsOpen(false); if (arPackageRef.current) void refreshArQuickEffects(arPackageRef.current); }}
+          onSelectEffect={(id) => selectEffect(id)}
+          onActivate={(pkg) => { void activateArEffect(pkg); }}
+          onDeleted={(id) => { if (arPackageRef.current?.effect.id === id) selectEffect('normal'); }}
+          onSavedIdsChange={setSavedEffectIds}
+          floatingAction={shutter} />
       ) : null}
       {greenScreenOpen ? (
         <Sheet visible onClose={() => setGreenScreenOpen(false)} title="Green screen"
@@ -1690,8 +1725,13 @@ const styles = StyleSheet.create({
   recordedActions: { position: 'absolute', bottom: 170, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 12, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.7)' },
   arBadge: { position: 'absolute', top: 64, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.58)', zIndex: 15, maxWidth: '70%' },
   arBadgeText: { color: colors.text, fontSize: 12, fontWeight: '700' },
-  effectsTabRow: { flexDirection: 'row', marginBottom: 10 },
-  effectsTab: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 2 },
+  effectInfo: { position: 'absolute', top: 62, left: 12, right: 64, flexDirection: 'row', alignItems: 'center', gap: 9, zIndex: 24 },
+  effectInfoThumb: { width: 42, height: 42, borderRadius: 9, overflow: 'hidden', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.85)', backgroundColor: '#2A2A2E' },
+  effectInfoText: { flex: 1, gap: 1 },
+  effectInfoName: { color: '#FFFFFF', fontSize: 17, fontWeight: '800', textShadowColor: 'rgba(0,0,0,0.55)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  effectInfoBy: { color: 'rgba(255,255,255,0.9)', fontSize: 12, fontWeight: '600', textShadowColor: 'rgba(0,0,0,0.55)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  savedPill: { position: 'absolute', left: 14, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: 'rgba(30,30,32,0.78)', zIndex: 66, elevation: 66 },
+  savedPillText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
   recordedButton: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
   backgroundNotice: { position: 'absolute', top: 70, alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.overlaySurface },
   reviewButton: { flexDirection: 'row' },

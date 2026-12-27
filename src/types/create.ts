@@ -44,6 +44,8 @@ export type MediaAsset = {
   /** Edits applied in the picker before entering the editor. */
   initialPhotoRatio?: 'original' | '1:1' | '4:5' | '9:16';
   initialFilter?: FilterName;
+  /** Strength of the chosen filter, 0–100. Missing means full strength. */
+  initialFilterIntensity?: number;
   /** Online LUT chosen in the camera before capture. */
   initialOnlineFilter?: InitialOnlineFilter;
   /** Camera effect chosen before recording. */

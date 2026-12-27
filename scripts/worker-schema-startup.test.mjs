@@ -95,6 +95,27 @@ await (await moduleFor(updated, 'upgrade-original')).ensureSchema(legacyOriginal
 await (await moduleFor(updated, 'upgrade-updated')).ensureSchema(legacyUpdated);
 assert.deepEqual(schema(legacyUpdated.db), schema(legacyOriginal.db), 'legacy upgrades preserve the original migration contract');
 assert.equal(legacyUpdated.db.prepare('SELECT username FROM users WHERE id=?').get('legacy').username, 'legacy-user');
+// Older deployments have a comments table without the moderation columns.
+// The base schema must not create indexes on those columns before the ALTERs.
+const legacyComments = database();
+await (await moduleFor(updated, 'seed-comments')).ensureSchema(legacyComments);
+legacyComments.db.exec(`DROP INDEX IF EXISTS idx_comments_moderation_status;
+  DROP INDEX IF EXISTS idx_comments_post_status;
+  ALTER TABLE comments DROP COLUMN moderation_status;
+  ALTER TABLE comments DROP COLUMN moderation_category;
+  ALTER TABLE comments DROP COLUMN moderation_severity;
+  ALTER TABLE comments DROP COLUMN moderation_confidence;
+  ALTER TABLE comments DROP COLUMN moderation_provider;
+  ALTER TABLE comments DROP COLUMN moderation_reason;
+  ALTER TABLE comments DROP COLUMN moderation_updated_at;`);
+await (await moduleFor(updated, 'upgrade-comments')).ensureSchema(legacyComments);
+const commentColumns = new Set(legacyComments.db.prepare('PRAGMA table_info(comments)').all().map((column) => column.name));
+for (const column of ['moderation_status', 'moderation_category', 'moderation_severity', 'moderation_confidence', 'moderation_provider', 'moderation_reason', 'moderation_updated_at']) {
+  assert.ok(commentColumns.has(column), 'legacy comments gain ' + column);
+}
+for (const index of ['idx_comments_moderation_status', 'idx_comments_post_status']) {
+  assert.ok(legacyComments.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name=?").get(index), 'legacy comments gain ' + index);
+}
 const fallback = database({ failPragma: true });
 const noPragma = await moduleFor(updated, 'fallback');
 await noPragma.ensureSchema(fallback);

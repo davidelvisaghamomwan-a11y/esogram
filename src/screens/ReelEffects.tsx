@@ -25,9 +25,8 @@
  * attached one after the "Replace effect?" confirm. Use Effect attaches
  * { id, name } to the reel draft and returns to ReelUpload.
  */
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -42,15 +41,14 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { EffectArtwork } from '@/components/effects/EffectArtwork';
 import EffectOverlay from '../components/reel/EffectOverlay';
 import {
   fetchReelEffects,
   findReelEffect,
   type ReelEffectItem,
-  type ReelEffectKind,
 } from '@/lib/reelEffects';
 import { useNotificationStore } from '@/store/notificationStore';
-import { editorEffectColors } from '@/lib/theme';
 import {
   peekReelDraft,
   setReelEffect,
@@ -65,39 +63,8 @@ const GRAY = '#9CA3AF';
 const BOX_BG = '#2A2A2A';
 const BOX_BORDER = '#6B7280';
 const SEARCH_BG = '#3A3A3A';
-const NORMAL_GRAY = '#6B7280';
 const BLUE = '#2196F3';
 const DISABLED = '#4B5563';
-
-const GRADIENTS: Record<ReelEffectKind, [string, string]> = {
-  normal: [NORMAL_GRAY, NORMAL_GRAY],
-  sparkle: ['#9333EA', '#A855F7'],
-  glow: ['#EC4899', '#F472B6'],
-  vintage: ['#F97316', '#FBBF24'],
-  blur: ['#2196F3', '#60A5FA'],
-  neon: ['#7C3AED', '#22D3EE'],
-  dreamy: ['#F472B6', '#C084FC'],
-  film: ['#B45309', '#F59E0B'],
-  sunset: [...editorEffectColors.sunsetPreviewGradient],
-  confetti: [...editorEffectColors.confettiPreviewGradient],
-  prism: [...editorEffectColors.prismPreviewGradient],
-  aurora: [...editorEffectColors.auroraPreviewGradient],
-};
-
-const ICONS: Record<ReelEffectKind, keyof typeof MaterialCommunityIcons.glyphMap> = {
-  normal: 'cancel',
-  sparkle: 'star-four-points',
-  glow: 'white-balance-sunny',
-  vintage: 'camera',
-  blur: 'blur',
-  neon: 'lightning-bolt',
-  dreamy: 'moon-waning-crescent',
-  film: 'filmstrip',
-  sunset: 'weather-sunset',
-  confetti: 'party-popper',
-  prism: 'diamond-stone',
-  aurora: 'weather-night',
-};
 
 function flash(message: string) {
   useNotificationStore.getState().flash(message);
@@ -338,7 +305,6 @@ export default function ReelEffects() {
             keyboardShouldPersistTaps="handled">
             {visible.map((item) => {
               const active = selectedEffect.id === item.id;
-              const [from, to] = GRADIENTS[item.kind];
               return (
                 <Pressable
                   key={item.id}
@@ -348,24 +314,9 @@ export default function ReelEffects() {
                   accessibilityState={{ selected: active }}
                   accessibilityLabel={`${item.name} effect`}>
                   <View style={[styles.ring, active ? styles.ringActive : null]}>
-                    <LinearGradient
-                      colors={[from, to]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={styles.circle}>
-                      {item.kind === 'sparkle' ? (
-                        <View style={styles.sparkleIconWrap}>
-                          <Ionicons name="sparkles" size={26} color={WHITE} />
-                          <Ionicons name="star" size={14} color={WHITE} style={styles.sparkleSmall} />
-                        </View>
-                      ) : item.kind === 'glow' ? (
-                        <View style={styles.glowIcon}>
-                          <View style={styles.glowIconCore} />
-                        </View>
-                      ) : (
-                        <MaterialCommunityIcons name={ICONS[item.kind]} size={30} color={WHITE} />
-                      )}
-                    </LinearGradient>
+                    <View style={styles.circle}>
+                      <EffectArtwork effect={item} iconSize={28} />
+                    </View>
                   </View>
                   <Text style={styles.effectLabel} numberOfLines={1}>
                     {item.name}
@@ -534,32 +485,7 @@ const styles = StyleSheet.create({
     width: 62,
     height: 62,
     borderRadius: 31,
-    alignItems: 'center',
-    justifyContent: 'center',
     overflow: 'hidden',
-  },
-  sparkleIconWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sparkleSmall: {
-    position: 'absolute',
-    top: -2,
-    right: -8,
-  },
-  glowIcon: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.85)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  glowIconCore: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: WHITE,
   },
   effectLabel: {
     color: WHITE,

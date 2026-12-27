@@ -229,13 +229,43 @@ test('Worker exposes protected AR effects routes and D1 tables', () => {
   assert.match(migration, /CREATE TABLE IF NOT EXISTS ar_effect_favorites/);
 });
 
+test('all 28 AR effect thumbnails are unique shared artworks in the grid and quick carousel', async () => {
+  const crypto = require('node:crypto');
+  const catalogue = await import('../lib/arEffectCatalog.js');
+  const artwork = await import('../lib/arEffectArtwork.js');
+  assert.equal(catalogue.AR_EFFECTS.length, 28);
+  assert.equal(artwork.AR_EFFECT_ARTWORK_IDS.length, 28);
+  const svgs = new Set();
+  const hashes = new Set();
+  for (const effect of catalogue.AR_EFFECTS) {
+    assert.ok(artwork.AR_EFFECT_ARTWORK_IDS.includes(effect.id), `artwork exists for ${effect.id}`);
+    const svg = catalogue.arEffectThumbnailSvg(effect);
+    assert.match(svg, /width="256"/);
+    assert.ok(!/<text\b/.test(svg), `${effect.id} artwork has no text placeholder`);
+    svgs.add(svg);
+    const file = `assets/ar-effects/${effect.id}.png`;
+    assert.ok(fs.existsSync(file), `${file} exists`);
+    hashes.add(crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'));
+  }
+  assert.equal(svgs.size, 28, 'all 28 SVG artworks are different');
+  assert.equal(hashes.size, 28, 'all 28 PNG thumbnails are different');
+  const screen = fs.readFileSync('src/screens/CameraArEffects.tsx', 'utf8');
+  assert.ok((screen.match(/<ArEffectThumbnail /g) || []).length >= 2, 'grid and quick carousel share the thumbnail');
+  assert.ok(!/<Image\b/.test(screen), 'AR cards do not use a second remote thumbnail image');
+  const shared = fs.readFileSync('lib/effectArtwork.ts', 'utf8');
+  for (const effect of catalogue.AR_EFFECTS) {
+    assert.ok(shared.includes(`'${effect.id}'`), `shared thumbnail maps ${effect.id}`);
+  }
+  assert.match(fs.readFileSync('components/effects/ArEffectThumbnail.tsx', 'utf8'), /effectArtworkSource/);
+  assert.match(fs.readFileSync('scripts/seed-ar-effects.mjs', 'utf8'), /arEffectArtworkSvg/);
+});
+
 test('Camera and editor integration keeps existing camera paths intact', () => {
   const camera = fs.readFileSync('src/screens/CameraScreen.tsx', 'utf8');
   assert.match(camera, /<AREffectCamera/);
-  assert.match(camera, /<CameraArEffects/);
+  assert.match(camera, /<CameraEffectSheet/);
   assert.match(camera, /<ArEffectCarousel/);
   assert.match(camera, /<CameraEffectCarousel/);
-  assert.match(camera, /<CameraEffectStrip/);
   assert.match(camera, /initialArEffectId/);
   assert.match(camera, /openEditorWithAsset\(asset/);
   assert.match(camera, /useIsFocused/);

@@ -1,14 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
+import { FilterThumbnail } from '@/components/filters/FilterThumbnail';
 import {
-  addOnlineFilterFavorite, addOnlineFilterRecent, cubeSwatch, cubeToOnlineLook,
-  downloadOnlineFilterLut, fetchOnlineFilterFavorites, fetchOnlineFilterRecent, fetchOnlineFilters,
-  getCachedOnlineFilterLut, onlineFilterPreviewUri, removeOnlineFilterFavorite,
-  type OnlineFilter, type OnlineFilterPage,
+  addOnlineFilterFavorite, addOnlineFilterRecent, downloadOnlineFilterLut,
+  fetchOnlineFilterFavorites, fetchOnlineFilterRecent, fetchOnlineFilters,
+  getCachedOnlineFilterLook, loadOnlineFilterLook, onlineFilterPreviewUri,
+  removeOnlineFilterFavorite,
+  type OnlineFilter, type OnlineFilterPage, type OnlineLook,
 } from '@/lib/onlineFilters';
 
 type Props = {
@@ -30,6 +31,68 @@ const SOURCE_LABELS: Record<string, string> = {
 };
 const sourceLabel = (source: string) => SOURCE_LABELS[source] ?? source.replace(/[-_]/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
+/** One online card: catalogue image first, otherwise the cached LUT look on the shared sample photo. */
+const OnlineFilterCard = memo(function OnlineFilterCard({
+  filter, selected, compact, busy, favorite, downloading, onPress, onToggleFavorite,
+}: {
+  filter: OnlineFilter;
+  selected: boolean;
+  compact: boolean;
+  busy: boolean;
+  favorite: boolean;
+  downloading: boolean;
+  onPress: (filter: OnlineFilter) => void;
+  onToggleFavorite: (filter: OnlineFilter) => void;
+}) {
+  const previewUri = onlineFilterPreviewUri(filter);
+  const [imageFailed, setImageFailed] = useState(false);
+  const [look, setLook] = useState<OnlineLook | null>(null);
+  const [loadingLook, setLoadingLook] = useState(false);
+  const showPreview = Boolean(previewUri && !imageFailed);
+
+  useEffect(() => {
+    if (showPreview) return;
+    let alive = true;
+    void (async () => {
+      const cached = await getCachedOnlineFilterLook(filter.id);
+      if (!alive) return;
+      if (cached) { setLook(cached); return; }
+      setLoadingLook(true);
+      try {
+        const next = await loadOnlineFilterLook(filter);
+        if (alive && next) setLook(next);
+      } catch {
+        // Keep the untouched sample photo visible when the LUT cannot load.
+      } finally {
+        if (alive) setLoadingLook(false);
+      }
+    })();
+    return () => { alive = false; };
+  }, [filter, showPreview]);
+
+  const thumbSize = compact ? 48 : 72;
+  return (
+    <View style={styles.gridCell}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Online filter ${filter.name} by ${filter.maker}`}
+        accessibilityHint={favorite ? 'Saved' : undefined}
+        accessibilityState={{ selected, disabled: Boolean(busy) }} disabled={busy} onPress={() => onPress(filter)}
+        onLongPress={() => onToggleFavorite(filter)} delayLongPress={320}
+        style={[styles.gridThumbWrap, selected && styles.gridThumbSelected]}>
+        <FilterThumbnail
+          size={thumbSize}
+          borderRadius={compact ? 7 : 10}
+          selected={false}
+          selectedBorderWidth={0}
+          imageUri={showPreview ? previewUri : null}
+          onlineLook={look}
+          loading={downloading || loadingLook}
+          onImageError={() => setImageFailed(true)}
+        />
+      </Pressable>
+    </View>
+  );
+});
+
 /** Online Filters tab body inside the existing TikTok-style filter picker. */
 export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource, compact = false, onSelect, onClear }: Props) {
   const [mode, setMode] = useState<Mode>('all');
@@ -45,9 +108,6 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
   const [error, setError] = useState('');
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState('');
-  const [swatches, setSwatches] = useState<Record<string, string[]>>({});
-  const [offlineIds, setOfflineIds] = useState<Record<string, boolean>>({});
-  const [previewFailed, setPreviewFailed] = useState<Record<string, boolean>>({});
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [reloadToken, setReloadToken] = useState(0);
   const requestId = useRef(0);
@@ -89,31 +149,14 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
           total: filtered.length,
           page: 1,
           limit: 100,
-          categories: categories.length ? categories : Array.from(new Set(list.map((item) => item.category))).sort(),
+          categories: Array.from(new Set(list.map((item) => item.category))).sort(),
           makers: [],
           offline: false,
         };
+        if (result.categories.length) setCategories(result.categories);
       }
       setData(result);
       setStatus('ready');
-      const cachedEntries = await Promise.all(result.filters.map(async (filter) => {
-        const cached = await getCachedOnlineFilterLut(filter.id).catch(() => null);
-        return cached ? [filter.id, cubeSwatch(cached.parsed)] as const : null;
-      }));
-      if (current !== requestId.current) return;
-      const found = cachedEntries.filter((entry): entry is readonly [string, string[]] => Boolean(entry));
-      if (found.length) {
-        setSwatches((previous) => {
-          const next = { ...previous };
-          for (const [id, swatch] of found) next[id] = swatch;
-          return next;
-        });
-        setOfflineIds((previous) => {
-          const next = { ...previous };
-          for (const [id] of found) next[id] = true;
-          return next;
-        });
-      }
     };
     void load().catch((reason: unknown) => {
       if (current !== requestId.current) return;
@@ -122,15 +165,12 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
     });
   }, [debounced, category, page, mode, source, reloadToken]);
 
-  const choose = async (filter: OnlineFilter) => {
+  const choose = useCallback(async (filter: OnlineFilter) => {
     if (busy || downloadingId) return;
     setDownloadError('');
     setDownloadingId(filter.id);
     try {
       const lut = await downloadOnlineFilterLut(filter);
-      const look = cubeToOnlineLook(lut.parsed, intensity);
-      setSwatches((previous) => ({ ...previous, [filter.id]: look.swatch }));
-      setOfflineIds((previous) => ({ ...previous, [filter.id]: true }));
       onSelect(filter, lut.text);
       void addOnlineFilterRecent(filter.id);
     } catch (reason) {
@@ -138,9 +178,9 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
     } finally {
       setDownloadingId(null);
     }
-  };
+  }, [busy, downloadingId, onSelect]);
 
-  const toggleFavorite = async (filter: OnlineFilter) => {
+  const toggleFavorite = useCallback(async (filter: OnlineFilter) => {
     const isFavorite = favoriteIds.includes(filter.id);
     const next = isFavorite
       ? favoriteIds.filter((id) => id !== filter.id)
@@ -151,10 +191,15 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
     if (mode === 'favorites' && isFavorite) {
       setData((previous) => previous ? { ...previous, filters: previous.filters.filter((item) => item.id !== filter.id), total: Math.max(0, previous.total - 1) } : previous);
     }
-  };
+  }, [favoriteIds, mode]);
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
   const selected = data?.filters.find((item) => item.id === selectedId);
+  const thumbSize = compact ? 48 : 72;
+  const listData: Array<{ key: string; filter: OnlineFilter | null }> = [
+    { key: '__original__', filter: null },
+    ...(data?.filters ?? []).map((filter) => ({ key: filter.id, filter })),
+  ];
 
   const chip = (label: string, active: boolean, onPress: () => void, key?: string) => (
     <Pressable key={key ?? label} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={onPress}
@@ -214,60 +259,57 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
           <Text style={styles.stateText}>{mode === 'all' ? 'No online filters match your search.' : 'No saved filters here yet. Tap the heart on a filter to save it.'}</Text>
         </View>
       ) : (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.cards, compact && styles.cardsCompact]}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Original, remove filter" onPress={onClear} disabled={busy}
-            style={[styles.card, compact && styles.cardCompact]}>
-            <View style={[styles.thumb, compact && styles.thumbCompact, styles.noneThumb, !selectedId && styles.thumbSelected]}>
-              <Ionicons name="ban-outline" size={compact ? 28 : 34} color="#FFFFFF" />
-            </View>
-            <Text numberOfLines={1} style={[styles.cardName, compact && styles.cardNameCompact]}>Original</Text>
-          </Pressable>
-          {(data?.filters ?? []).map((filter) => {
-            const isSelected = selectedId === filter.id;
-            const swatch = swatches[filter.id];
-            const loading = downloadingId === filter.id;
-            const previewUri = onlineFilterPreviewUri(filter);
-            const showPreview = Boolean(previewUri && !previewFailed[filter.id]);
-            const isFavorite = favoriteIds.includes(filter.id);
+        <FlatList
+          data={listData}
+          keyExtractor={(item) => item.key}
+          numColumns={4}
+          style={styles.list}
+          showsVerticalScrollIndicator={false}
+          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={[styles.gridContent, compact && styles.cardsCompact]}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          renderItem={({ item }) => {
+            if (!item.filter) {
+              return (
+                <View style={styles.gridCell}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Original, remove filter" onPress={onClear} disabled={busy}
+                    accessibilityState={{ selected: !selectedId }} style={[styles.gridThumbWrap, !selectedId && styles.gridThumbSelected]}>
+                    <FilterThumbnail
+                      size={thumbSize}
+                      borderRadius={compact ? 7 : 10}
+                      selected={false}
+                      selectedBorderWidth={0}
+                      noFilter
+                    />
+                  </Pressable>
+                </View>
+              );
+            }
+            const filter = item.filter;
             return (
-              <View key={filter.id} style={[styles.cardWrap, compact && styles.cardWrapCompact]}>
-                <Pressable accessibilityRole="button" accessibilityLabel={`Online filter ${filter.name} by ${filter.maker}`}
-                  accessibilityState={{ selected: isSelected }} disabled={busy} onPress={() => void choose(filter)} style={[styles.card, compact && styles.cardCompact]}>
-                  <View style={[styles.thumb, compact && styles.thumbCompact, isSelected && styles.thumbSelected, swatch && !showPreview && { backgroundColor: swatch[1] }]}>
-                    {showPreview ? (
-                      <Image source={{ uri: previewUri! }} style={StyleSheet.absoluteFill} contentFit="cover"
-                        onError={() => setPreviewFailed((previous) => ({ ...previous, [filter.id]: true }))} />
-                    ) : swatch ? (
-                      <View style={StyleSheet.absoluteFill}>
-                        <View style={[styles.swatchBand, { backgroundColor: swatch[0] }]} />
-                        <View style={[styles.swatchBand, { backgroundColor: swatch[1] }]} />
-                        <View style={[styles.swatchBand, { backgroundColor: swatch[2] }]} />
-                      </View>
-                    ) : (
-                      <Ionicons name="color-filter" size={24} color="rgba(255,255,255,0.85)" />
-                    )}
-                    {loading ? <View style={styles.loadingOverlay}><ActivityIndicator color="#FFFFFF" /></View> : null}
-                    {offlineIds[filter.id] ? <Ionicons name="cloud-done-outline" size={14} color="#FFFFFF" style={styles.offlineMark} /> : null}
-                  </View>
-                  <Text numberOfLines={1} style={[styles.cardName, compact && styles.cardNameCompact, isSelected && styles.cardNameSelected]}>{filter.name}</Text>
-                </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel={isFavorite ? `Remove ${filter.name} from favourites` : `Save ${filter.name} to favourites`}
-                  accessibilityState={{ selected: isFavorite }} hitSlop={8} onPress={() => void toggleFavorite(filter)} style={styles.heartButton}>
-                  <Ionicons name={isFavorite ? 'heart' : 'heart-outline'} size={14} color={isFavorite ? '#FE2C55' : '#FFFFFF'} />
-                </Pressable>
-              </View>
+              <OnlineFilterCard
+                filter={filter}
+                selected={selectedId === filter.id}
+                compact={compact}
+                busy={Boolean(busy)}
+                favorite={favoriteIds.includes(filter.id)}
+                downloading={downloadingId === filter.id}
+                onPress={(next) => { void choose(next); }}
+                onToggleFavorite={(next) => { void toggleFavorite(next); }}
+              />
             );
-          })}
-          {mode === 'all' && data && page < totalPages ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Load more online filters" onPress={() => setPage((value) => value + 1)}
-              disabled={status === 'loading'} style={[styles.card, compact && styles.cardCompact]}>
-              <View style={[styles.thumb, compact && styles.thumbCompact, styles.moreThumb]}>
+          }}
+          ListFooterComponent={mode === 'all' && data && page < totalPages ? (
+            <View style={styles.gridRow}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Load more online filters" onPress={() => setPage((value) => value + 1)}
+                disabled={status === 'loading'} style={[styles.gridCell, styles.gridThumbWrap, styles.moreThumb]}>
                 {status === 'loading' ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="add" size={28} color="#FFFFFF" />}
-              </View>
-              <Text style={[styles.cardName, compact && styles.cardNameCompact]}>More</Text>
-            </Pressable>
+              </Pressable>
+            </View>
           ) : null}
-        </ScrollView>
+        />
       )}
       {compact ? null : (
         <Text numberOfLines={1} style={styles.credit}>
@@ -294,27 +336,17 @@ const styles = StyleSheet.create({
   chipText: { color: '#C7C7CC', fontSize: 12, fontWeight: '600' },
   chipTextActive: { color: '#111111' },
   chipDivider: { width: 1, height: 16, backgroundColor: '#3A3A3C', marginHorizontal: 2 },
-  cards: { gap: 10, paddingTop: 6, paddingHorizontal: 2, alignItems: 'flex-start' },
-  cardsCompact: { gap: 8, paddingTop: 2 },
-  cardWrap: { width: 68 },
-  cardWrapCompact: { width: 52 },
-  card: { width: 68, alignItems: 'center', gap: 5 },
-  cardCompact: { width: 52, gap: 3 },
-  thumb: {
-    width: 64, height: 64, borderRadius: 9, overflow: 'hidden', backgroundColor: '#2A2A2D',
-    alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent',
+  list: { flexGrow: 0, maxHeight: 220 },
+  gridContent: { paddingTop: 6, paddingBottom: 4 },
+  cardsCompact: { paddingTop: 2 },
+  gridRow: { paddingHorizontal: 2 },
+  gridCell: { width: '25%', alignItems: 'center', justifyContent: 'center', paddingVertical: 4 },
+  gridThumbWrap: { borderRadius: 15, borderWidth: 2, borderColor: 'transparent', padding: 2 },
+  gridThumbSelected: { borderColor: '#FFFFFF' },
+  moreThumb: {
+    height: 72, marginVertical: 4, borderRadius: 10, backgroundColor: '#242426',
+    alignItems: 'center', justifyContent: 'center', borderWidth: 0, padding: 0,
   },
-  thumbCompact: { width: 48, height: 48, borderRadius: 7 },
-  thumbSelected: { borderColor: '#FFFFFF', borderWidth: 3 },
-  noneThumb: { backgroundColor: '#1C1C1E' },
-  moreThumb: { backgroundColor: '#242426' },
-  swatchBand: { flex: 1, width: '100%' },
-  loadingOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
-  offlineMark: { position: 'absolute', right: 3, bottom: 3, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 8, padding: 1 },
-  heartButton: { position: 'absolute', top: 2, right: 2, width: 20, height: 20, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
-  cardName: { color: '#B8B8BE', fontSize: 11, maxWidth: 68 },
-  cardNameCompact: { maxWidth: 52 },
-  cardNameSelected: { color: '#FFFFFF', fontWeight: '700' },
   stateBox: { minHeight: 96, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 20 },
   stateText: { color: '#B8B8BE', fontSize: 13, textAlign: 'center' },
   retryButton: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: '#FFFFFF' },
