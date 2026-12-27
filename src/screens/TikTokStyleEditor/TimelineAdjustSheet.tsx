@@ -14,6 +14,7 @@ import {
   videoAdjustmentFilterString, type AdjustmentKey, type VideoAdjustments,
 } from '@/lib/media/videoAdjustments';
 import { lookFilterStyle } from '@/src/utils/filters';
+import { photoAdjustSheetHeight } from './photoSheetLayout';
 
 type Props = {
   value: VideoAdjustments;
@@ -150,7 +151,7 @@ export function TimelineAdjustSheet({
   const [activeKey, setActiveKey] = useState<AdjustmentKey>('brightness');
   const [appliedAll, setAppliedAll] = useState(false);
   const lastTap = useRef<{ key: AdjustmentKey | null; time: number }>({ key: null, time: 0 });
-  const sheetHeight = photoMode ? Math.max(260, Math.round(height * 0.36)) : Math.max(250, Math.round(height * 0.45));
+  const sheetHeight = photoAdjustSheetHeight(height, insets.top, photoMode);
 
   const live = (next: VideoAdjustments) => {
     const normalized = normalizeVideoAdjustments(next);

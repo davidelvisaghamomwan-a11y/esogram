@@ -17,6 +17,8 @@ type Props = {
   busy?: boolean;
   /** 'open' shows the verified open-source LUTs downloaded by the Worker. */
   initialSource?: string;
+  /** True while the search keyboard is open; hides the footer credit to save height. */
+  compact?: boolean;
   onSelect: (filter: OnlineFilter, lutText: string) => void;
   onClear: () => void;
 };
@@ -29,7 +31,7 @@ const SOURCE_LABELS: Record<string, string> = {
 const sourceLabel = (source: string) => SOURCE_LABELS[source] ?? source.replace(/[-_]/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 /** Online Filters tab body inside the existing TikTok-style filter picker. */
-export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource, onSelect, onClear }: Props) {
+export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource, compact = false, onSelect, onClear }: Props) {
   const [mode, setMode] = useState<Mode>('all');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -156,14 +158,14 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
 
   const chip = (label: string, active: boolean, onPress: () => void, key?: string) => (
     <Pressable key={key ?? label} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={onPress}
-      style={[styles.chip, active && styles.chipActive]}>
+      style={[styles.chip, compact && styles.chipCompact, active && styles.chipActive]}>
       <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
     </Pressable>
   );
 
   return (
-    <View style={styles.container}>
-      <View style={styles.searchRow}>
+    <View style={[styles.container, compact && styles.containerCompact]}>
+      <View style={[styles.searchRow, compact && styles.searchRowCompact]}>
         <Ionicons name="search-outline" size={17} color="#B8B8BE" />
         <TextInput
           value={search}
@@ -212,13 +214,13 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
           <Text style={styles.stateText}>{mode === 'all' ? 'No online filters match your search.' : 'No saved filters here yet. Tap the heart on a filter to save it.'}</Text>
         </View>
       ) : (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.cards, compact && styles.cardsCompact]}>
           <Pressable accessibilityRole="button" accessibilityLabel="Original, remove filter" onPress={onClear} disabled={busy}
-            style={styles.card}>
-            <View style={[styles.thumb, styles.noneThumb, !selectedId && styles.thumbSelected]}>
-              <Ionicons name="ban-outline" size={34} color="#FFFFFF" />
+            style={[styles.card, compact && styles.cardCompact]}>
+            <View style={[styles.thumb, compact && styles.thumbCompact, styles.noneThumb, !selectedId && styles.thumbSelected]}>
+              <Ionicons name="ban-outline" size={compact ? 28 : 34} color="#FFFFFF" />
             </View>
-            <Text numberOfLines={1} style={styles.cardName}>Original</Text>
+            <Text numberOfLines={1} style={[styles.cardName, compact && styles.cardNameCompact]}>Original</Text>
           </Pressable>
           {(data?.filters ?? []).map((filter) => {
             const isSelected = selectedId === filter.id;
@@ -228,10 +230,10 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
             const showPreview = Boolean(previewUri && !previewFailed[filter.id]);
             const isFavorite = favoriteIds.includes(filter.id);
             return (
-              <View key={filter.id} style={styles.cardWrap}>
+              <View key={filter.id} style={[styles.cardWrap, compact && styles.cardWrapCompact]}>
                 <Pressable accessibilityRole="button" accessibilityLabel={`Online filter ${filter.name} by ${filter.maker}`}
-                  accessibilityState={{ selected: isSelected }} disabled={busy} onPress={() => void choose(filter)} style={styles.card}>
-                  <View style={[styles.thumb, isSelected && styles.thumbSelected, swatch && !showPreview && { backgroundColor: swatch[1] }]}>
+                  accessibilityState={{ selected: isSelected }} disabled={busy} onPress={() => void choose(filter)} style={[styles.card, compact && styles.cardCompact]}>
+                  <View style={[styles.thumb, compact && styles.thumbCompact, isSelected && styles.thumbSelected, swatch && !showPreview && { backgroundColor: swatch[1] }]}>
                     {showPreview ? (
                       <Image source={{ uri: previewUri! }} style={StyleSheet.absoluteFill} contentFit="cover"
                         onError={() => setPreviewFailed((previous) => ({ ...previous, [filter.id]: true }))} />
@@ -247,7 +249,7 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
                     {loading ? <View style={styles.loadingOverlay}><ActivityIndicator color="#FFFFFF" /></View> : null}
                     {offlineIds[filter.id] ? <Ionicons name="cloud-done-outline" size={14} color="#FFFFFF" style={styles.offlineMark} /> : null}
                   </View>
-                  <Text numberOfLines={1} style={[styles.cardName, isSelected && styles.cardNameSelected]}>{filter.name}</Text>
+                  <Text numberOfLines={1} style={[styles.cardName, compact && styles.cardNameCompact, isSelected && styles.cardNameSelected]}>{filter.name}</Text>
                 </Pressable>
                 <Pressable accessibilityRole="button" accessibilityLabel={isFavorite ? `Remove ${filter.name} from favourites` : `Save ${filter.name} to favourites`}
                   accessibilityState={{ selected: isFavorite }} hitSlop={8} onPress={() => void toggleFavorite(filter)} style={styles.heartButton}>
@@ -258,42 +260,51 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
           })}
           {mode === 'all' && data && page < totalPages ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Load more online filters" onPress={() => setPage((value) => value + 1)}
-              disabled={status === 'loading'} style={styles.card}>
-              <View style={[styles.thumb, styles.moreThumb]}>
+              disabled={status === 'loading'} style={[styles.card, compact && styles.cardCompact]}>
+              <View style={[styles.thumb, compact && styles.thumbCompact, styles.moreThumb]}>
                 {status === 'loading' ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="add" size={28} color="#FFFFFF" />}
               </View>
-              <Text style={styles.cardName}>More</Text>
+              <Text style={[styles.cardName, compact && styles.cardNameCompact]}>More</Text>
             </Pressable>
           ) : null}
         </ScrollView>
       )}
-      <Text numberOfLines={1} style={styles.credit}>
-        {selected ? `${selected.name} · ${selected.licence.attribution}` : 'Free filters: Striped Purple (MIT) · Slay (CC BY 4.0) · DAEDAL & GTG (CC0) · PhotDev'}
-      </Text>
+      {compact ? null : (
+        <Text numberOfLines={1} style={styles.credit}>
+          {selected ? `${selected.name} · ${selected.licence.attribution}` : 'Free filters: Striped Purple (MIT) · Slay (CC BY 4.0) · DAEDAL & GTG (CC0) · PhotDev'}
+        </Text>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { paddingTop: 6, gap: 6 },
+  containerCompact: { paddingTop: 2, gap: 4 },
   searchRow: {
     marginHorizontal: 2, height: 36, borderRadius: 10, backgroundColor: '#242426',
     flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 8,
   },
+  searchRowCompact: { height: 32 },
   searchInput: { flex: 1, color: '#FFFFFF', fontSize: 14, paddingVertical: 0 },
   chips: { gap: 6, paddingHorizontal: 2, paddingVertical: 2, alignItems: 'center' },
   chip: { paddingHorizontal: 11, height: 28, borderRadius: 14, backgroundColor: '#242426', justifyContent: 'center' },
+  chipCompact: { height: 26, paddingHorizontal: 9 },
   chipActive: { backgroundColor: '#FFFFFF' },
   chipText: { color: '#C7C7CC', fontSize: 12, fontWeight: '600' },
   chipTextActive: { color: '#111111' },
   chipDivider: { width: 1, height: 16, backgroundColor: '#3A3A3C', marginHorizontal: 2 },
   cards: { gap: 10, paddingTop: 6, paddingHorizontal: 2, alignItems: 'flex-start' },
+  cardsCompact: { gap: 8, paddingTop: 2 },
   cardWrap: { width: 68 },
+  cardWrapCompact: { width: 52 },
   card: { width: 68, alignItems: 'center', gap: 5 },
+  cardCompact: { width: 52, gap: 3 },
   thumb: {
     width: 64, height: 64, borderRadius: 9, overflow: 'hidden', backgroundColor: '#2A2A2D',
     alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent',
   },
+  thumbCompact: { width: 48, height: 48, borderRadius: 7 },
   thumbSelected: { borderColor: '#FFFFFF', borderWidth: 3 },
   noneThumb: { backgroundColor: '#1C1C1E' },
   moreThumb: { backgroundColor: '#242426' },
@@ -302,6 +313,7 @@ const styles = StyleSheet.create({
   offlineMark: { position: 'absolute', right: 3, bottom: 3, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 8, padding: 1 },
   heartButton: { position: 'absolute', top: 2, right: 2, width: 20, height: 20, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
   cardName: { color: '#B8B8BE', fontSize: 11, maxWidth: 68 },
+  cardNameCompact: { maxWidth: 52 },
   cardNameSelected: { color: '#FFFFFF', fontWeight: '700' },
   stateBox: { minHeight: 96, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 20 },
   stateText: { color: '#B8B8BE', fontSize: 13, textAlign: 'center' },

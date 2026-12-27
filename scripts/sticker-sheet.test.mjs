@@ -17,8 +17,8 @@ test('sticker sheet is dark and full height without old header, text tabs or sha
 });
 
 test('top icon row and pills keep the TikTok order and use the existing icon library', () => {
-  const row = picker.slice(picker.indexOf('<View style={styles.iconRow}>'), picker.indexOf('<View style={styles.pillRow}>'));
-  const labels = ['Search stickers', 'Favorite stickers', 'Stickers', 'Emoji stickers', 'Seasonal stickers', 'Sparkle stickers'];
+  const row = picker.slice(picker.indexOf('style={styles.iconRowScroll}'), picker.indexOf('<View style={styles.pillRow}>'));
+  const labels = ['Search stickers', 'Favorite stickers', 'Stickers', 'Art stickers', 'Emoji stickers', 'Seasonal stickers', 'Sparkle stickers'];
   let last = -1;
   for (const label of labels) {
     const at = row.indexOf(label);
@@ -46,7 +46,7 @@ test('grid has 4 columns, real time/date, Upload and real sources', () => {
 
 test('tapping GIF, image upload or emoji adds and closes through the existing layer', () => {
   const add = editor.slice(editor.indexOf('const onPickSticker = useCallback'), editor.indexOf('const closeStickerPicker = useCallback'));
-  assert.match(add, /const id = addSticker\('Emoji', label, emoji\);/, 'existing sticker add stays');
-  assert.match(add, /if \(isImageStickerValue\(emoji\)\) updateSticker\(id, \{ kind: 'GIF' \}\);/, 'GIF and upload images use the image sticker kind');
+  assert.match(add, /const kind: StickerKind = stickerKind \?\? 'Emoji';[\s\S]*?const id = addSticker\(kind, label, emoji\);/, 'existing sticker add stays');
+  assert.match(add, /if \(isImageStickerValue\(emoji\)\) updateSticker\(id, \{ kind: 'GIF',/, 'GIF and upload images use the image sticker kind');
   assert.ok(overlays.includes('file:\\/\\/') && overlays.includes('content:\\/\\/') && overlays.includes('data:image\\/'), 'uploaded local images render in the shared overlay');
 });

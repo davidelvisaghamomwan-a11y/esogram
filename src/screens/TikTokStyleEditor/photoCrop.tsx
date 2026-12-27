@@ -5,6 +5,7 @@ import {
   Animated,
   Modal,
   PanResponder,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -700,8 +701,8 @@ export function EditorPhotoCrop({
           </View>
         ) : null}
 
-        {/* Bottom ratio row: icon above label */}
-        <View style={styles.ratioRow}>
+        {/* Bottom ratio row: icon above label; scrolls on narrow phones */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.ratioScroll} contentContainerStyle={styles.ratioRow}>
           {OPTIONS.map((item) => {
             const active = ratio === item.id;
             return (
@@ -719,7 +720,7 @@ export function EditorPhotoCrop({
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
 
         <View style={styles.bottomBar}>
           <Pressable accessibilityRole="button" accessibilityLabel="Cancel crop" onPress={onClose} style={styles.bottomButton}>
@@ -773,7 +774,8 @@ const styles = StyleSheet.create({
   sliderCentre: { position: 'absolute', alignSelf: 'center', width: 24, height: 36, alignItems: 'center', justifyContent: 'center' },
   sliderCentreMark: { width: 2, height: 14, backgroundColor: 'rgba(255,255,255,0.7)' },
   sliderThumb: { position: 'absolute', width: 14, height: 14, borderRadius: 7, marginLeft: -7, backgroundColor: WHITE },
-  ratioRow: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'flex-start', paddingTop: 8 },
+  ratioScroll: { flexGrow: 0 },
+  ratioRow: { flexGrow: 1, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'flex-start', paddingTop: 8, paddingHorizontal: 2 },
   ratioItem: { alignItems: 'center', minWidth: 58, gap: 6 },
   ratioIconSlot: { width: 52, height: 48, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   ratioIconSlotActive: { backgroundColor: '#333333' },

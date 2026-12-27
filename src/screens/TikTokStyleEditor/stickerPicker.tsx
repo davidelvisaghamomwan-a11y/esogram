@@ -17,6 +17,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { EMOJIS, STICKERS } from '@/data/mockStickers';
 import { gifPreview, isGiphyConfigured, searchGifs, trending, trendingStickers, type GiphyGif } from '@/lib/giphy';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
+import { stickerPickerSheetLayout } from './photoSheetLayout';
 import type { StickerKind } from '@/src/types/create';
 
 const LEGACY_EMOJI = [
@@ -151,6 +153,8 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
 }) {
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
+  const keyboardHeight = useKeyboardHeight();
+  const { stripHeight, bottomPadding } = stickerPickerSheetLayout(insets.top, insets.bottom, keyboardHeight > 0);
   const [topTab, setTopTab] = useState<TopTab>('stickers');
   const [gifMode, setGifMode] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -165,7 +169,6 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
   const [weatherOpen, setWeatherOpen] = useState(false);
   const searchInput = useRef<TextInput>(null);
 
-  const stripHeight = Math.max(64, insets.top + 56);
   const tileSize = Math.floor((screenWidth - 20 - 18) / 4);
   const term = query.trim().toLowerCase();
   const configured = isGiphyConfigured();
@@ -386,8 +389,8 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
         onPress={onClose}
         style={[styles.closeStrip, { height: stripHeight }]}
       />
-      <View style={[styles.sheet, { paddingBottom: insets.bottom + 8 }]}>
-        <View style={styles.iconRow}>
+      <View style={[styles.sheet, { paddingBottom: bottomPadding }]}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.iconRowScroll} contentContainerStyle={styles.iconRow}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={searchOpen ? 'Close sticker search' : 'Search stickers'}
@@ -444,7 +447,7 @@ export function EditorStickerPicker({ favorites, onFavorite, onPick, onClose }: 
             style={[styles.iconButton, topTab === 'sparkle' && !gifMode && styles.iconButtonSelected]}>
             <Ionicons name="sparkles" size={25} color="#FFFFFF" />
           </Pressable>
-        </View>
+        </ScrollView>
 
         <View style={styles.pillRow}>
           <Pressable
@@ -685,12 +688,15 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 18,
     overflow: 'hidden',
   },
+  iconRowScroll: { flexGrow: 0 },
   iconRow: {
-    height: 58,
+    minHeight: 58,
+    flexGrow: 1,
     paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 2,
   },
   iconButton: {
     width: 48,

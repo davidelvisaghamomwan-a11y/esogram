@@ -123,6 +123,7 @@ import { clipResumePosition, shouldReleaseEditorMedia } from '@/lib/editorResume
 import { EditorDock, EditorIcon, EDITOR_PINK } from './editorChrome';
 import { EditorWhiteSheet } from './editorSheets';
 import { editorRailLayout } from './editorRailLayout';
+import { attachSheetLayout, filterPanelMaxHeight, PHOTO_RAIL_COLLAPSED_TOOLS, PHOTO_RAIL_EXPANDED_TOOLS, PHOTO_RAIL_TOGGLE_HEIGHT } from './photoSheetLayout';
 import { storyAudienceForPost } from './storyAudience';
 import { EditorStickerPicker } from './stickerPicker';
 import { EditorPhotoCrop, type PhotoRatio } from './photoCrop';
@@ -1796,9 +1797,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const textPhotoBoxHeight = Math.max(1, textScreenHeight - textMediaReserve);
   const textStageHeight = Math.max(160, textScreenHeight - textMediaTop - textMediaReserve);
   const photoBottomAllowance = step === 'post' || textEditing || templatesOpen ? 0 : storyFooterHeight || 150;
-  const filterPickerVisible = panel === 'filters' && step === 'edit' && !drawing && keyboardHeight === 0;
+  const filterPickerVisible = panel === 'filters' && step === 'edit' && !drawing;
+  const keyboardOpen = keyboardHeight > 0;
+  const filterPanelCap = filterPanelMaxHeight(screenHeight, keyboardLift, insetTop);
+  const attachLayout = attachSheetLayout(screenHeight, keyboardLift, insetTop, insetBottom, keyboardOpen);
   const { cardWidth: filterCardWidth, bottomPadding: filterBottomPadding, stageHeight: filterStageHeight } =
-    filterPickerLayout(screenWidth, screenHeight, insetTop, insetBottom);
+    filterPickerLayout(screenWidth, Math.max(1, screenHeight - keyboardLift), insetTop, keyboardOpen ? 0 : insetBottom);
   const pickerLabels = filterPickerStrings(language.code);
   const pickerRtl = language.code === 'ar';
   const [filterThumb, setFilterThumb] = useState<{ source: string; uri: string } | null>(null);
@@ -1886,7 +1890,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const videoStageTop = fullPortraitStage ? 0 : 56 + insetTop;
   // The editor controls and dock hide under the music sheet.
   const railLayout = editorRailLayout(screenHeight - keyboardLift, insetTop, insetBottom, storyFooterHeight,
-    clip?.type === 'video' ? 8 : clip?.type === 'photo' ? (photoRailExpanded ? 13 : 7) : undefined);
+    clip?.type === 'video' ? 8 : clip?.type === 'photo' ? (photoRailExpanded ? PHOTO_RAIL_EXPANDED_TOOLS : PHOTO_RAIL_COLLAPSED_TOOLS) : undefined,
+    clip?.type === 'photo' ? PHOTO_RAIL_TOGGLE_HEIGHT : 0);
   const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen && !templatesOpen;
   const videoStageInset = !fullPortraitStage && (storyFooterVisible || soundOpen || textEditing) ? storyFooterHeight : 0;
   const videoStageHeight = Math.max(1, (textEditing ? textScreenHeight : screenHeight) - (textEditing || soundOpen ? 0 : keyboardLift) - videoStageTop - videoStageInset);
@@ -6851,14 +6856,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     onPress={() => { closeCanvasSheet(); setMoreOpen(true); }} />
                 </>
               ) : null}
-              <Pressable accessibilityRole="button" accessibilityLabel={photoRailExpanded ? 'Show fewer photo tools' : 'Show more photo tools'}
-                accessibilityState={{ expanded: photoRailExpanded }} onPress={() => setPhotoRailExpanded((value) => !value)}
-                hitSlop={8} style={styles.railToggle}>
-                <Ionicons name={photoRailExpanded ? 'chevron-down' : 'chevron-up'} size={20} color="#FFFFFF" />
-              </Pressable>
             </>
           )}
           </ScrollView>
+          {clip.type === 'photo' ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={photoRailExpanded ? 'Show fewer photo tools' : 'Show more photo tools'}
+              accessibilityState={{ expanded: photoRailExpanded }} onPress={() => setPhotoRailExpanded((value) => !value)}
+              hitSlop={8} style={styles.railToggle}>
+              <Ionicons name={photoRailExpanded ? 'chevron-down' : 'chevron-up'} size={20} color="#FFFFFF" />
+            </Pressable>
+          ) : null}
         </Animated.View>
       ) : null}
 
@@ -7410,7 +7417,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               onFavorite={(emoji) => setFavoriteStickers((previous) => previous.includes(emoji) ?
                 previous.filter((value) => value !== emoji) : [...previous, emoji])} />
           ) : (
-            <View style={[styles.attachSheet, { paddingBottom: insetBottom + 16 }]}>
+            <View style={[styles.attachSheet, { paddingBottom: attachLayout.paddingBottom, maxHeight: attachLayout.maxHeight }]}>
               <View style={styles.sheetHeader}>
                 <Text style={styles.attachTitle}>
                   {drawerTab === 'addYours' ? 'Add Yours' : drawerTab === 'mention' ? t.editor.attach.mention : drawerTab === 'poll' ? t.editor.attach.poll : drawerTab === 'link' ? t.editor.attach.link : drawerTab === 'location' ? t.editor.attach.location : t.editor.attach.hashtag}
@@ -7419,6 +7426,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   <Text style={styles.attachDoneLabel}>{t.soundPicker.done}</Text>
                 </Pressable>
               </View>
+              <ScrollView style={styles.attachSheetBody} contentContainerStyle={styles.attachSheetBodyContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               {drawerTab === 'addYours' ? (
                 <>
                   <Text style={styles.attachHint}>Ask people to add their photo or answer your prompt.</Text>
@@ -7448,7 +7456,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     autoCorrect={false}
                     style={styles.attachInput}
                   />
-                  <ScrollView style={{ maxHeight: Math.round(screenHeight * 0.4) }} keyboardShouldPersistTaps="handled">
+                  <View>
                     {Object.values(profileUsers)
                       .map((user) => user.username)
                       .filter((name) => name.toLowerCase().includes(mentionQuery.trim().replace(/^@/, '').toLowerCase()))
@@ -7462,7 +7470,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                         </Pressable>
                       ))}
                     {Object.values(profileUsers).length === 0 ? <Text style={styles.attachHint}>{t.editor.attach.mentionEmpty}</Text> : null}
-                  </ScrollView>
+                  </View>
                 </>
               ) : null}
               {drawerTab === 'poll' ? (
@@ -7495,7 +7503,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 <>
                   <TextInput value={locationQuery} onChangeText={setLocationQuery} placeholder={t.editor.attach.locationHint} placeholderTextColor={chrome.subtle} autoCorrect={false} style={styles.attachInput} />
                   {locationLoading ? <ActivityIndicator color={SOLID_WHITE} style={{ paddingVertical: 12 }} /> : null}
-                  <ScrollView style={{ maxHeight: Math.round(screenHeight * 0.4) }} keyboardShouldPersistTaps="handled">
+                  <View>
                     {locationResults.slice(0, 30).map((place) => (
                       <Pressable key={place.id} accessibilityRole="button" accessibilityLabel={`Add location ${place.name}`}
                         onPress={() => addAttachmentSticker('Location', place.name, '📍')}
@@ -7510,7 +7518,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     {!locationLoading && !locationResults.length ? (
                       <Text style={styles.attachHint}>{locationFailed ? t.editor.attach.locationFailed : t.editor.attach.locationEmpty}</Text>
                     ) : null}
-                  </ScrollView>
+                  </View>
                 </>
               ) : null}
               {drawerTab === 'hashtag' ? (
@@ -7524,6 +7532,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   }} />
                 </>
               ) : null}
+              </ScrollView>
             </View>
           )}
           <ScrollView horizontal showsHorizontalScrollIndicator={false}
@@ -7553,7 +7562,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
       {/* TikTok-style filters panel: solid black, tabs with underline, live rounded-square thumbnails. */}
       {filterPickerVisible ? (
-        <View style={[styles.tiktokFilterPanel, { paddingBottom: filterBottomPadding }]}>
+        <View style={[styles.tiktokFilterPanel, { paddingBottom: keyboardOpen ? 8 : filterBottomPadding, maxHeight: filterPanelCap }]}>
           <ScrollView
             ref={filterTabRowRef}
             style={[styles.tiktokFilterTabScroll, pickerRtl && styles.filterRtl]}
@@ -7593,6 +7602,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               intensity={filterIntensity}
               busy={busy}
               initialSource={clip?.type === 'photo' ? 'open' : undefined}
+              compact={keyboardOpen}
               onSelect={selectOnlineFilter}
               onClear={() => { setFilterCell(null); setFilter('Normal'); }}
             />
@@ -7652,25 +7662,27 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             ))}
           </ScrollView>
           )}
-          <View style={styles.filterStrengthRow}>
-            <Text style={styles.filterStrengthLabel}>Strength</Text>
-            <View style={styles.filterStrengthSlider}>
-              <CustomSlider
-                label="Filter strength"
-                value={filterIntensity}
-                min={0}
-                max={100}
-                disabled={busy || (filter === 'Normal' && !onlineSelection)}
-                trackColor="#48484A"
-                fillColor="#FE2C55"
-                thumbColor="#FFFFFF"
-                onChange={(value) => setFilterIntensity(value)}
-                onInteractionChange={setHistoryGesture}
-                onChangeEnd={(value) => setFilterIntensity(value)}
-              />
+          {keyboardOpen ? null : (
+            <View style={styles.filterStrengthRow}>
+              <Text style={styles.filterStrengthLabel}>Strength</Text>
+              <View style={styles.filterStrengthSlider}>
+                <CustomSlider
+                  label="Filter strength"
+                  value={filterIntensity}
+                  min={0}
+                  max={100}
+                  disabled={busy || (filter === 'Normal' && !onlineSelection)}
+                  trackColor="#48484A"
+                  fillColor="#FE2C55"
+                  thumbColor="#FFFFFF"
+                  onChange={(value) => setFilterIntensity(value)}
+                  onInteractionChange={setHistoryGesture}
+                  onChangeEnd={(value) => setFilterIntensity(value)}
+                />
+              </View>
+              <Text style={styles.filterStrengthValue}>{filterIntensity}%</Text>
             </View>
-            <Text style={styles.filterStrengthValue}>{filterIntensity}%</Text>
-          </View>
+          )}
         </View>
       ) : null}
 
@@ -8722,12 +8734,12 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     postLabel: { color: colors.text, fontSize: 15, fontWeight: '700' },
     postBusy: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
     rightTools: { position: 'absolute', right: 12, width: TOUCH, alignItems: 'flex-end' },
-    rightToolsScroll: { width: TOUCH, flexGrow: 0 },
+    rightToolsScroll: { width: TOUCH, flexGrow: 0, flexShrink: 1 },
     videoRightTools: { width: TOUCH + 18 },
     photoRightTools: { width: 64, right: 6 },
     photoRightToolsScroll: { width: 64 },
     rightToolsContent: { gap: 6 },
-    railToggle: { width: TOUCH, height: 32, alignItems: 'center', justifyContent: 'center' },
+    railToggle: { width: TOUCH, height: 32, marginTop: 6, alignItems: 'center', justifyContent: 'center' },
     addYoursGlyph: { width: 24, height: 24, borderRadius: 5, borderWidth: 1.8, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center', shadowColor: SOLID_BLACK, shadowOpacity: 0.55, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
     topBarSpacer: { width: 46, height: 46 },
     autoCutPill: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: GLASS_CONTROL, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
@@ -8735,7 +8747,9 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     autoCutPillLabel: { color: SOLID_WHITE, fontSize: 14, fontWeight: '700' },
     captionProgressPill: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, minHeight: 36, borderRadius: radius.pill, backgroundColor: GLASS_CONTROL, zIndex: 70, elevation: 70 },
     captionProgressText: { color: SOLID_WHITE, fontSize: 13, fontWeight: '600' },
-    attachSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: chrome.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 16, paddingTop: 18, gap: 10, zIndex: 72, elevation: 72 },
+    attachSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: chrome.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 16, paddingTop: 18, gap: 10, zIndex: 72, elevation: 72, overflow: 'hidden' },
+    attachSheetBody: { flexGrow: 0, flexShrink: 1 },
+    attachSheetBodyContent: { gap: 10, paddingBottom: 2 },
     attachTabs: { position: 'absolute', left: 0, right: 0, zIndex: 95, elevation: 95 },
     attachTabsContent: { flexGrow: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
     attachTab: { minHeight: 34, paddingHorizontal: 14, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.55)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
