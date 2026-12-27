@@ -89,7 +89,8 @@ test('sticker picker tabs scroll sideways and the sheet gives room to the keyboa
 
 test('crop ratios, adjust sheet and remaining photo sheets fit small screens', () => {
   assert.equal(cropRatioRowFitsWidth(320), false, '320px phones scroll the ratio row instead of clipping it');
-  assert.equal(cropRatioRowFitsWidth(360), true);
+  assert.equal(cropRatioRowFitsWidth(360), false, 'seven crop ratios scroll on 360px phones');
+  assert.equal(cropRatioRowFitsWidth(430), true, 'seven crop ratios fit a standard 430px phone');
   assert.match(crop, /<ScrollView horizontal[^>]*styles\.ratioScroll[^>]*styles\.ratioRow/);
   assert.match(adjust, /photoAdjustSheetHeight\(height, insets\.top, photoMode\)/);
   for (const height of [480, 568, 640, 932]) {

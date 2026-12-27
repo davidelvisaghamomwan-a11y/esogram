@@ -25,18 +25,21 @@ import {
   togglePictureZoom,
   type CropPicture,
 } from './cropGestures';
+import {
+  CROP_RATIO_OPTIONS,
+  RATIO_VALUES,
+  cropRatioIconSize,
+  rotatedCropRatio,
+  type FixedPhotoRatio,
+  type PhotoRatio,
+} from './photoCropRatios';
+
+export type { PhotoRatio } from './photoCropRatios';
 
 const MIN_FRAME = 80;
 /** Invisible grab area (dp) around each corner bracket and edge tick. */
 const HANDLE_TOUCH = 48;
-export type PhotoRatio = 'original' | 'freeform' | '3:4' | '9:16' | '1:1' | '4:5';
-const RATIO_VALUES: Record<Exclude<PhotoRatio, 'original' | 'freeform'>, number> = {
-  '3:4': 3 / 4,
-  '9:16': 9 / 16,
-  '1:1': 1,
-  // Older drafts can still carry 4:5. It is not in the crop row.
-  '4:5': 4 / 5,
-};
+const OPTIONS = CROP_RATIO_OPTIONS;
 export type PhotoCropTransform = {
   scale: number;
   x: number;
@@ -47,14 +50,6 @@ export type PhotoCropTransform = {
   /** Width / height of the frame for a Freeform crop. */
   aspect?: number;
 };
-
-const OPTIONS: { id: PhotoRatio; label: string }[] = [
-  { id: 'original', label: 'Original' },
-  { id: 'freeform', label: 'Freeform' },
-  { id: '3:4', label: '3:4' },
-  { id: '9:16', label: '9:16' },
-  { id: '1:1', label: '1:1' },
-];
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -77,7 +72,7 @@ function touchMidpoint(touches: readonly NativeTouchEvent[]): { x: number; y: nu
   };
 }
 
-/** Ratio icon drawn with views: Original, Freeform, 3:4, 9:16, 1:1. */
+/** Ratio icon drawn with views: Original, Freeform, 3:4, 1:1, 4:5, 9:16, 16:9. */
 function RatioIcon({ id }: { id: PhotoRatio }) {
   if (id === 'original') {
     return <View style={styles.iconOriginal}><View style={styles.iconOriginalInner} /></View>;
@@ -92,8 +87,7 @@ function RatioIcon({ id }: { id: PhotoRatio }) {
       </View>
     );
   }
-  const size = id === '1:1' ? { width: 26, height: 26 } : id === '3:4' ? { width: 21, height: 28 } : { width: 16, height: 28 };
-  return <View style={[styles.iconRect, size]} />;
+  return <View style={[styles.iconRect, cropRatioIconSize(id)]} />;
 }
 
 export function EditorPhotoCrop({
@@ -111,7 +105,7 @@ export function EditorPhotoCrop({
 }) {
   const { top, bottom } = useSafeAreaInsets();
   const { width: screenW } = useWindowDimensions();
-  const [ratio, setRatio] = useState<PhotoRatio>(value === '4:5' || OPTIONS.some((o) => o.id === value) ? value : 'original');
+  const [ratio, setRatio] = useState<PhotoRatio>(OPTIONS.some((o) => o.id === value) ? value : 'original');
   const [straightenOpen, setStraightenOpen] = useState(false);
   const [rotation, setRotation] = useState(transform.rotation ?? 0);
   const [flipX, setFlipX] = useState(Boolean(transform.flipX));
@@ -517,8 +511,8 @@ export function EditorPhotoCrop({
       frameRef.current = next;
       return;
     }
-    // Fixed ratio: 3:4 becomes 4:3 style (mirror the ratio), 9:16 becomes 16:9.
-    const aspect = 1 / RATIO_VALUES[mode as Exclude<PhotoRatio, 'original' | 'freeform'>];
+    // Fixed ratio: a 90 degree turn swaps width and height (9:16 becomes 16:9, 4:5 becomes 5:4).
+    const aspect = rotatedCropRatio(mode as FixedPhotoRatio);
     let w = img.w - 24;
     let h = w / aspect;
     if (h > img.h - 24) { h = img.h - 24; w = h * aspect; }
@@ -776,7 +770,7 @@ const styles = StyleSheet.create({
   sliderThumb: { position: 'absolute', width: 14, height: 14, borderRadius: 7, marginLeft: -7, backgroundColor: WHITE },
   ratioScroll: { flexGrow: 0 },
   ratioRow: { flexGrow: 1, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'flex-start', paddingTop: 8, paddingHorizontal: 2 },
-  ratioItem: { alignItems: 'center', minWidth: 58, gap: 6 },
+  ratioItem: { alignItems: 'center', minWidth: 54, gap: 6 },
   ratioIconSlot: { width: 52, height: 48, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   ratioIconSlotActive: { backgroundColor: '#333333' },
   ratioLabel: { color: WHITE, fontSize: 13, fontWeight: '500' },
