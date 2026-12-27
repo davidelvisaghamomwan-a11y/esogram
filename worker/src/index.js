@@ -1,5 +1,7 @@
 import { OPEN_LUT_SOURCES } from './online-lut-sources.js';
 import { AR_ENGINE_FILES, AR_EFFECTS, AR_EFFECT_CATEGORIES, arEffectManifest, arEffectThumbnailSvg } from '../../lib/arEffectCatalog.js';
+import { d1AdminRoutes } from './d1-admin.js';
+import { r2AdminRoutes } from './r2-admin.js';
 import { AUTO_MUSIC_SCHEMA, pruneAutoMusic, readAutoMusicDismissal, recommendAutoMusic, saveAutoMusicDismissal } from './auto-music.js';
 import { bindAiFollowAdmin } from './ai-admin-follow.js';
 import { queueAiCommentReply } from './ai-comments.js';
@@ -14981,6 +14983,8 @@ async function requirePlatformAdmin(request, env) {
 }
 
 const ROUTES = [
+  ...d1AdminRoutes({ requireAdmin, json, HttpError }),
+  ...r2AdminRoutes({ requireAdmin, json }),
   ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, requirePlatformAdmin, adminEmail: ADMIN_EMAIL, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, generateImage: openaiCharacterImage, inBackground }),
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
