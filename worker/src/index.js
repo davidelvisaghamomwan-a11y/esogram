@@ -62,7 +62,8 @@ function error(res) {
   if (res instanceof HttpError) {
     return json({ error: { code: res.code, message: res.message, ...(res.details && typeof res.details === 'object' ? res.details : {}) } }, res.status);
   }
-  console.error('unhandled', res);
+  // Log the real message and stack so a 500 can be traced to its cause.
+  console.error('unhandled', String(res?.message ?? res), res?.stack ?? '');
   return json({ error: { code: 'internal', message: 'Something went wrong' } }, 500);
 }
 
