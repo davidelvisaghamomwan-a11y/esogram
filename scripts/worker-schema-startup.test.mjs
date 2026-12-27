@@ -78,7 +78,8 @@ assert.equal(fresh.db.prepare('SELECT username FROM users WHERE id=?').get('u').
 async function legacyDatabase(name) {
   const fixture = database();
   await (await moduleFor(updated, `seed-${name}`)).ensureSchema(fixture);
-  fixture.db.exec(`ALTER TABLE ai_characters DROP COLUMN instagram_checked_at;
+  fixture.db.exec(`DROP INDEX IF EXISTS idx_posts_preview_key;
+    ALTER TABLE ai_characters DROP COLUMN instagram_checked_at;
     ALTER TABLE stories DROP COLUMN photo_x;
     ALTER TABLE posts DROP COLUMN preview_key;
     ALTER TABLE users ADD COLUMN password_hash TEXT;

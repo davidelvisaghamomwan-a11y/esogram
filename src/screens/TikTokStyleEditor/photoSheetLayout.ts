@@ -45,7 +45,9 @@ export function photoAdjustSheetHeight(height: number, insetTop: number, photoMo
   return Math.min(desired, available);
 }
 
-/** Photo crop ratio row: five items fit a 320px phone; narrower widths scroll sideways. */
+/** Photo crop ratio row: seven items fit a standard 430px phone; narrower widths scroll sideways. */
+export const CROP_RATIO_ITEM_WIDTH = 54;
+export const CROP_RATIO_ITEM_COUNT = 7;
 export function cropRatioRowFitsWidth(width: number) {
-  return width - 32 >= 5 * 58;
+  return width - 32 >= CROP_RATIO_ITEM_COUNT * CROP_RATIO_ITEM_WIDTH;
 }
