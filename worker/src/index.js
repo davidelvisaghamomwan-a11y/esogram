@@ -665,10 +665,9 @@ async function addRankingSignals(env, viewerId, rows) {
 
 // Score the full eligible inventory in bounded D1 reads. A chronological
 // key is only a scan cursor: it never sets the order of the response.
-/** Newest candidates scored per ranked page request, so one request has bounded work. */
-const RANKED_CANDIDATE_LIMIT = 1000;
-
 async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
+  // Newest candidates scored per ranked page request, so one request has bounded work.
+  const RANKED_CANDIDATE_LIMIT = 1000;
   const id = viewer.id;
   const [profile, followRows, followerRows] = await Promise.all([
     getRankingProfile(env, id),
