@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 // Run the real Worker handlers against an in-memory D1 database.
 const workerSource = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
-let source = `const AI_CHARACTER_SCHEMA = [];\nconst characterCount = (value) => Array.from(String(value)).length;\nconst COMMENT_LIMIT = 2200;\nconst hashtagPattern = /#[a-z]+/g;\nconst mentionsIn = () => [];\nconst captionIssue = () => null;\n` + workerSource.replace(/^import .*?;\n/gm, '');
+let source = `import { screenCommentText, combineModerationDecisions, createCommentModerationPipeline, containsHiddenWord, sanitizeHiddenWords, moderationCategoryLabel } from ${JSON.stringify(new URL('../worker/src/comment-moderation.js', import.meta.url).href)};\nconst AI_CHARACTER_SCHEMA = [];\nconst characterCount = (value) => Array.from(String(value)).length;\nconst COMMENT_LIMIT = 2200;\nconst hashtagPattern = /#[a-z]+/g;\nconst mentionsIn = () => [];\nconst captionIssue = () => null;\n` + workerSource.replace(/^import .*?;\n/gm, '');
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);

@@ -23,6 +23,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -56,6 +57,11 @@ import type { PickedMedia } from '@/lib/uploads';
 import { go } from '@/utils/navigation';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { translateText } from '@/lib/api';
+import {
+  fetchHiddenComments,
+  restoreCommentRequest,
+  type HiddenCommentRow,
+} from '@/lib/commentApi';
 import { deviceLanguage } from '@/lib/liveTranslationApi';
 import { guessLanguage } from '@/lib/languageGuess';
 import { useLanguage } from '@/lib/i18n';
@@ -102,7 +108,7 @@ export function CommentSheet({
   const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
   const globalHideOffensive = useSettingsStore((state) => state.hideOffensiveComments);
 
-  const addComment = useCommentStore((state) => state.addComment);
+  const submitComment = useCommentStore((state) => state.submitComment);
   const likeComment = useCommentStore((state) => state.likeComment);
   const deleteComment = useCommentStore((state) => state.deleteComment);
   const pinComment = useCommentStore((state) => state.pinComment);
@@ -159,6 +165,10 @@ export function CommentSheet({
   const [moderationComment, setModerationComment] = useState<Comment | null>(null);
   const [expandedSheet, setExpandedSheet] = useState(false);
   const canModerate = useStaffStore((state) => state.hasAccess === true);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+  const [hiddenRows, setHiddenRows] = useState<HiddenCommentRow[]>([]);
+  const [hiddenLoading, setHiddenLoading] = useState(false);
+  const [hiddenError, setHiddenError] = useState('');
 
   useEffect(() => {
     if (visible) void useStaffStore.getState().check();
@@ -222,35 +232,86 @@ export function CommentSheet({
     return () => clearTimeout(timer);
   }, [commentsLoaded, highlightIndex, highlightRootId]);
 
+  const loadHidden = async () => {
+    setHiddenLoading(true);
+    setHiddenError('');
+    try {
+      setHiddenRows(await fetchHiddenComments(postId));
+    } catch (error) {
+      setHiddenError(error instanceof Error ? error.message : 'Could not load hidden comments');
+    } finally {
+      setHiddenLoading(false);
+    }
+  };
+
+  const openHiddenComments = () => {
+    setHiddenOpen(true);
+    void loadHidden();
+  };
+
+  const restoreHidden = async (row: HiddenCommentRow) => {
+    const result = await restoreCommentRequest(row.id);
+    if (!result.ok) {
+      show(result.message || 'Could not restore comment');
+      return;
+    }
+    show('Comment restored');
+    await loadHidden();
+    void reloadComments();
+  };
+
+  const removeHidden = async (row: HiddenCommentRow) => {
+    await deleteComment(row.id);
+    show('Comment removed');
+    await loadHidden();
+    void reloadComments();
+  };
+
   /**
    * Posts the comment. A picked picture goes to R2 first, and the comment text
    * keeps only the public address, so every device shows the same photo.
+   * The Worker screens every comment before it can become public; warnings
+   * keep the draft so the author can edit it.
    */
   const send = async (text: string = draft, photo?: PickedMedia | null) => {
     if (!guardRestrictedAction('comment')) return;
     if (sending) return;
     const body = text.trim();
     if (!body && !photo) return;
-    let pictureUrl: string | null = null;
-    if (photo) {
-      setSending(true);
-      const uploaded = await uploadCommentPicture(photo);
-      setSending(false);
-      if (!uploaded.ok) {
-        show(uploaded.message);
+    setSending(true);
+    try {
+      let pictureUrl: string | null = null;
+      if (photo) {
+        const uploaded = await uploadCommentPicture(photo);
+        if (!uploaded.ok) {
+          show(uploaded.message);
+          return;
+        }
+        pictureUrl = uploaded.url;
+      }
+      // Replies always attach to the top-level comment, so the thread stays one level deep.
+      const parentId = replyTo ? replyTo.parentId ?? replyTo.id : null;
+      // Like Instagram, a reply starts with the @username it answers, which notifies them.
+      const mention = replyTo && !body.startsWith(`@${replyTo.username}`) ? `@${replyTo.username} ` : '';
+      const result = await submitComment(postId, withPictureToken(mention + body, pictureUrl), parentId);
+      if (!result.ok) {
+        const message = result.code === 'comment_restricted'
+          ? `${result.message || 'Commenting is temporarily restricted.'} Open Settings > Comments to appeal.`
+          : result.message || 'Could not post comment. Try again.';
+        show(message);
         return;
       }
-      pictureUrl = uploaded.url;
+      setDraft('');
+      setReplyTo(null);
+      if (result.hidden || result.held) {
+        show(result.message || 'Your comment is pending review.');
+        void reloadComments();
+      } else {
+        show(replyTo ? 'Reply posted' : 'Comment posted');
+      }
+    } finally {
+      setSending(false);
     }
-    // Replies always attach to the top-level comment, so the thread stays one level deep.
-    const parentId = replyTo ? replyTo.parentId ?? replyTo.id : null;
-    // Like Instagram, a reply starts with the @username it answers, which notifies them.
-    const mention = replyTo && !body.startsWith(`@${replyTo.username}`) ? `@${replyTo.username} ` : '';
-    const created = addComment(postId, withPictureToken(mention + body, pictureUrl), parentId);
-    if (!created) return;
-    setDraft('');
-    setReplyTo(null);
-    show(replyTo ? 'Reply posted' : 'Comment posted');
   };
 
   /** Copy closes the menu and copies only the comment text. */
@@ -616,6 +677,15 @@ export function CommentSheet({
                 <Ionicons name="chevron-down" size={15} color={theme.text} />
               </Pressable>
             </View>
+            {isPostOwner || canModerate ? (
+              <Pressable
+                onPress={openHiddenComments}
+                style={styles.iconButton}
+                accessibilityRole="button"
+                accessibilityLabel="Hidden comments">
+                <Ionicons name="eye-off-outline" size={19} color={theme.textMuted} />
+              </Pressable>
+            ) : null}
             {isPostOwner ? (
               <Pressable
                 onPress={() => go(`/post/${postId}/comment-settings`)}
@@ -788,6 +858,53 @@ export function CommentSheet({
         />
       ) : null}
 
+      <Sheet visible={hiddenOpen} onClose={() => setHiddenOpen(false)} title="Hidden comments">
+        {hiddenLoading ? (
+          <View style={{ padding: 20, alignItems: 'center' }}>
+            <ActivityIndicator color={theme.textMuted} />
+          </View>
+        ) : hiddenError ? (
+          <View style={{ padding: 16, gap: 10 }}>
+            <Text style={{ color: theme.danger }}>{hiddenError}</Text>
+            <Pressable onPress={() => void loadHidden()} accessibilityRole="button">
+              <Text style={{ color: theme.accent, fontWeight: '700' }}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : hiddenRows.length === 0 ? (
+          <Text style={{ color: theme.textMuted, padding: 16 }}>
+            No comments are hidden on this post.
+          </Text>
+        ) : (
+          <ScrollView style={{ maxHeight: 380 }} contentContainerStyle={{ paddingBottom: 12 }}>
+            {hiddenRows.map((row) => (
+              <View key={row.id} style={[styles.hiddenRow, { borderBottomColor: theme.border }]}>
+                <Text style={[styles.hiddenAuthor, { color: theme.text }]} numberOfLines={1}>
+                  {row.username}
+                </Text>
+                <Text style={[styles.hiddenBody, { color: theme.text }]}>{row.body}</Text>
+                <Text style={[styles.hiddenReason, { color: theme.textMuted }]}>{row.reason}</Text>
+                <View style={styles.hiddenActions}>
+                  {row.can_restore ? (
+                    <Pressable
+                      onPress={() => void restoreHidden(row)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Restore comment by ${row.username}`}>
+                      <Text style={[styles.hiddenAction, { color: theme.accent }]}>Restore</Text>
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    onPress={() => void removeHidden(row)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove comment by ${row.username}`}>
+                    <Text style={[styles.hiddenAction, { color: theme.danger }]}>Remove</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+        )}
+      </Sheet>
+
       <Notice message={notice} />
       {postAuthor ? (
         <GiftSheet
@@ -875,6 +992,12 @@ export function useComment(id: string | undefined) {
 }
 
 const styles = StyleSheet.create({
+  hiddenRow: { paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, gap: 4 },
+  hiddenAuthor: { fontSize: 13, fontWeight: '700' },
+  hiddenBody: { fontSize: 14, lineHeight: 19 },
+  hiddenReason: { fontSize: 11 },
+  hiddenActions: { flexDirection: 'row', gap: 18, paddingTop: 4 },
+  hiddenAction: { fontSize: 13, fontWeight: '700' },
   flex: { flex: 1 },
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },

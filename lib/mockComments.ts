@@ -56,10 +56,11 @@ export const DEFAULT_COMMENT_SETTINGS: CommentSettings = {
 export type CommentSort = 'top' | 'newest';
 
 export const COMMENT_REPORT_REASONS = [
+  { value: 'hate', label: 'Hate speech', body: 'Attacks a person or group because of race, ethnicity, tribe, religion or identity.' },
+  { value: 'bullying', label: 'Bullying', body: 'Targeted insults or humiliation of a person.' },
+  { value: 'harassment', label: 'Harassment', body: 'Repeated or unwanted attacks on a person.' },
+  { value: 'threats', label: 'Threats', body: 'Threats of violence or intimidation.' },
   { value: 'spam', label: 'Spam', body: 'Repeated ads, links or fake engagement.' },
-  { value: 'harassment', label: 'Harassment', body: 'Insults, threats or targeted attacks.' },
-  { value: 'hate', label: 'Hate speech', body: 'Attacks a person or group.' },
-  { value: 'false', label: 'False information', body: 'Claims that are not true.' },
   { value: 'other', label: 'Something else', body: 'Tell us what is wrong.' },
 ] as const;
 

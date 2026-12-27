@@ -31,12 +31,24 @@ import {
   postComment,
   postReply,
   reportCommentRequest,
+  savePostCommentFilters,
   setCommentingOff,
 } from '@/lib/commentApi';
 import { useProfileStore } from '@/store/profileStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 const STORAGE_KEY = 'instaclone.comments.v1';
+
+export type CommentSubmitResult = {
+  ok: boolean;
+  message?: string;
+  code?: string;
+  status?: number;
+  offline?: boolean;
+  comment?: Comment | null;
+  hidden?: boolean;
+  held?: boolean;
+};
 
 type Persisted = {
   comments: Comment[];
@@ -54,6 +66,14 @@ type CommentState = Persisted & {
     _username?: string,
     resource?: 'posts' | 'reels'
   ) => Comment | null;
+  /** Awaits Worker moderation so the sheet can keep a warned draft for editing. */
+  submitComment: (
+    postId: string,
+    text: string,
+    parentId?: string | null,
+    _username?: string,
+    resource?: 'posts' | 'reels'
+  ) => Promise<CommentSubmitResult>;
   deleteComment: (id: string, reason?: string, note?: string) => Promise<boolean>;
   /** Merges Worker comment rows for one post, keeping local pending rows. */
   mergeServerComments: (postId: string, incoming: Comment[], mode?: 'replace' | 'append') => void;
@@ -241,20 +261,132 @@ export const useCommentStore = create<CommentState>((set, get) => ({
     };
     set({ comments: [...get().comments, comment] });
     save({ comments: get().comments, settings: get().settings });
-    if (!parentId && resource === 'posts') {
-      // The post's preview reads the profile store, so keep one list visible.
-      profile.addComment(postId, body);
-    }
-    // Save to the canonical comments table. When the Worker answers with the
-    // stored row, swap the optimistic id for the server id so reopen and reply
-    // routes point at the same row.
+    // Save to the canonical comments table. A moderation warning/block or a
+    // held/hidden result removes the optimistic row so it never looks public.
     const write = parentId
       ? postReply(postId, parentId, body, resource)
       : postComment(postId, body, null, resource);
+    const dropOptimistic = () => {
+      const rows = get().comments.filter((row) => row.id !== comment.id);
+      set({ comments: rows });
+      save({ comments: rows, settings: get().settings });
+    };
     void write.then((result) => {
-      if (!result.ok || !result.row) return;
+      if (!result.ok) {
+        if (result.offline && ![403, 409, 422, 429].includes(Number(result.status ?? 0))) {
+          if (!parentId && resource === 'posts') profile.addComment(postId, body);
+          return;
+        }
+        dropOptimistic();
+        return;
+      }
+      const status = result.moderationStatus ?? result.row?.moderation_status ?? 'visible';
+      if (status !== 'visible' || result.hidden || result.held) {
+        dropOptimistic();
+        return;
+      }
+      if (!result.row) {
+        if (!parentId && resource === 'posts') profile.addComment(postId, body);
+        return;
+      }
       const savedId = typeof result.row.id === 'string' ? result.row.id : '';
-      if (!savedId || savedId === comment.id) return;
+      if (savedId && savedId !== comment.id) {
+        const rows = get().comments.map((row) => {
+          if (row.id === comment.id) {
+            return {
+              ...row,
+              id: savedId,
+              userId: result.row?.user_id ?? result.row?.author_id ?? row.userId,
+              createdAt: result.row?.created_at ?? row.createdAt,
+              parentId: result.row?.parent_id ?? row.parentId,
+              serverSynced: true,
+            };
+          }
+          if (row.parentId === comment.id) return { ...row, parentId: savedId };
+          return row;
+        });
+        set({ comments: rows });
+        save({ comments: rows, settings: get().settings });
+      } else {
+        const rows = get().comments.map((row) =>
+          row.id === comment.id ? { ...row, serverSynced: true } : row
+        );
+        set({ comments: rows });
+        save({ comments: rows, settings: get().settings });
+      }
+      if (!parentId && resource === 'posts') profile.addComment(postId, body);
+    }).catch(() => {
+      dropOptimistic();
+    });
+    return comment;
+  },
+
+  submitComment: async (postId, text, parentId = null, _username, resource = 'posts') => {
+    if (!guardRestrictedAction('comment')) {
+      return { ok: false, message: 'Commenting is restricted on this account.' };
+    }
+    const body = text.trim();
+    if (!body) return { ok: false, message: 'Write something first.' };
+    const profile = useProfileStore.getState();
+    const comment: Comment = {
+      id: makeId(),
+      postId,
+      parentId: parentId ? get().comments.find((row) => row.id === parentId)?.parentId ?? parentId : null,
+      username: profile.me,
+      text: body,
+      isVerified: Boolean(profile.users[profile.me]?.isVerified),
+      createdAt: new Date().toISOString(),
+      likedBy: [],
+      pinned: false,
+      hidden: false,
+      reported: false,
+    };
+    set({ comments: [...get().comments, comment] });
+    save({ comments: get().comments, settings: get().settings });
+    const dropOptimistic = () => {
+      const rows = get().comments.filter((row) => row.id !== comment.id);
+      set({ comments: rows });
+      save({ comments: rows, settings: get().settings });
+    };
+    let result;
+    try {
+      result = parentId
+        ? await postReply(postId, parentId, body, resource)
+        : await postComment(postId, body, null, resource);
+    } catch {
+      dropOptimistic();
+      return { ok: false, offline: true, message: 'No connection' };
+    }
+    if (!result.ok) {
+      if (result.offline && ![403, 409, 422, 429].includes(Number(result.status ?? 0))) {
+        if (!parentId && resource === 'posts') profile.addComment(postId, body);
+        return { ok: true, comment };
+      }
+      dropOptimistic();
+      return {
+        ok: false,
+        message: result.message || 'Could not post comment',
+        code: result.code,
+        status: result.status,
+        offline: result.offline,
+      };
+    }
+    const status = result.moderationStatus ?? result.row?.moderation_status ?? 'visible';
+    if (status !== 'visible' || result.hidden || result.held) {
+      dropOptimistic();
+      return {
+        ok: true,
+        comment: null,
+        hidden: Boolean(result.hidden || status === 'hidden'),
+        held: Boolean(result.held || status === 'pending'),
+        message: status === 'hidden'
+          ? 'Comment posted, but hidden by comment filters.'
+          : 'Your comment is held for moderation review.',
+      };
+    }
+    const savedId = typeof result.row?.id === 'string' ? result.row.id : '';
+    let saved: Comment = comment;
+    if (savedId && savedId !== comment.id) {
       const rows = get().comments.map((row) => {
         if (row.id === comment.id) {
           return {
@@ -271,8 +403,17 @@ export const useCommentStore = create<CommentState>((set, get) => ({
       });
       set({ comments: rows });
       save({ comments: rows, settings: get().settings });
-    }).catch(() => {});
-    return comment;
+      saved = rows.find((row) => row.id === savedId) ?? { ...comment, id: savedId, serverSynced: true };
+    } else {
+      const rows = get().comments.map((row) =>
+        row.id === comment.id ? { ...row, serverSynced: true } : row
+      );
+      set({ comments: rows });
+      save({ comments: rows, settings: get().settings });
+      saved = rows.find((row) => row.id === comment.id) ?? comment;
+    }
+    if (!parentId && resource === 'posts') profile.addComment(postId, body);
+    return { ok: true, comment: saved };
   },
 
   deleteComment: async (id, reason, note) => {
@@ -377,6 +518,13 @@ export const useCommentStore = create<CommentState>((set, get) => ({
     set({ settings });
     save({ comments: get().comments, settings });
     if (patch.disabled !== undefined) fire(setCommentingOff(postId, patch.disabled));
+    if (patch.hideOffensive !== undefined || patch.filterReported !== undefined || patch.allowFrom !== undefined) {
+      const serverPatch: { hideOffensive?: boolean; filterReported?: boolean; allowFrom?: 'everyone' | 'followers' | 'nobody' } = {};
+      if (patch.hideOffensive !== undefined) serverPatch.hideOffensive = patch.hideOffensive;
+      if (patch.filterReported !== undefined) serverPatch.filterReported = patch.filterReported;
+      if (patch.allowFrom !== undefined) serverPatch.allowFrom = patch.allowFrom;
+      fire(savePostCommentFilters(postId, serverPatch));
+    }
   },
 
   reset: () => {

@@ -222,6 +222,30 @@ Legacy AI replies stored only in `ai_character_replies` are copied into `comment
 
 Needs: D1 `comments`, `notifications`; R2 not required for text comments.
 
+### Anti-hate comment protection (added — Worker + Moderator Center)
+
+Comments are screened on the Worker before visibility. A fast local screen runs first; contextual AI runs only when the fast screen asks for it (optional `OPENAI_API_KEY`, Workers AI `env.AI` fallback). Decisions are structured (`category`, `severity`, `confidence`, `recommendedAction`, `detected`, `confirmed`, `explanation`); authors and ordinary viewers never receive scores, AI explanations or reporter identities.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/posts/:id/comments` | Existing route, now moderated server-side. Outcomes: created `CommentRow` (`moderation_status`: `visible` or `hidden`), `pending`/held (`held: true`), or `422` `comment_warning` (draft kept, editable), `422` `comment_blocked` (blocked + temporary restriction) and `403` `comment_restricted` (active restriction). Spoofed client moderation fields are ignored. |
+| PATCH | `/api/posts/:id/comment-filters` | Owner-only post filter: `hideOffensive` (default true), `filterReported`, `allowFrom` (`everyone`, `followers`). |
+| POST | `/api/posts/:id/comments/off` | Owner-only `{ off }` shortcut that sets `allow_comments`. |
+| GET | `/api/posts/:id/comments/hidden` | Post/reel owner or staff. Lists auto-hidden comments with generic reasons only (`can_restore`); no AI scores. |
+| POST | `/api/comments/:id/restore` | Owner may restore `hidden` comments; staff may restore hidden, pending or blocked comments. |
+| POST | `/api/comments/:id/report` | Comment report with reasons `hate`, `bullying`, `harassment`, `threats`, `spam`, `other`. One open/reviewing report per reporter and comment (duplicate returns `200 { duplicate: true, report }`); daily report flood limit; reporter identity stays confidential. High-priority reasons notify moderators. |
+| GET | `/api/account/comment-restriction` | Signed-in user's current comment restriction, if any, and latest appeal status. |
+| POST | `/api/account/comment-appeals` | One appeal per enforcement (`reason` 10–2000 characters); retry returns `409`. |
+| GET | `/api/moderation/comments` | Moderator-only queue (`?status=all\|pending\|blocked\|hidden\|reported\|visible`) with counts, author, structured decision data and reports. |
+| PATCH | `/api/moderation/comments/:id` | Moderator-only `{ action: approve\|restore\|remove, note? }`; duplicate/invalid transitions return `409`. |
+| GET | `/api/moderation/comment-appeals` | Moderator-only comment restriction appeal queue (`?status=`). |
+| PATCH | `/api/moderation/comment-appeals/:id` | Moderator-only `{ decision: approve\|reject, note? }`; approval revokes the active restriction. |
+| GET | `/api/moderation/users/:id/comment-history` | Moderator-only violation history, restrictions, appeals, comments and reports. |
+
+Policy: `comments.moderation_status` is `visible` (default), `hidden` (auto-hidden by creator/offensive filters), `pending` (held for review), `blocked` (severe, awaiting moderator) or `removed` (moderator delete with `deleted_at`). All public reads, counts and previews use `COALESCE(moderation_status,'visible')='visible'`. Repeat enforcement: warning first where appropriate, second warning or held comment within 30 days restricts commenting for 24 hours, severe blocks restrict immediately (72 hours high, 7 days critical); three serious blocks extend the restriction to 30 days and record an `account_escalation` event for moderator review, without automatic permanent banning. Appeals are reviewed by moderators and audited in `moderation_audit`. Existing `user_settings` keys `commentKeywords`, `hideOffensiveComments` and `commentsFrom` are validated and cached. Fail-safe: borderline/high-risk comments stay held or blocked when AI is unavailable; no silent publish.
+
+Needs: D1 tables/columns in `worker/migrations/0006_comment_protection.sql` (plus `worker/schema.sql`), existing `platform_reports`, `moderation_audit`, `moderation_enforcements`, `account_appeals`; R2 not required. Optional AI keys are the existing `OPENAI_API_KEY` / Workers AI binding; no new required secrets.
+
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:d8f3695da6d3f992c6f3f3af95289a2bf7719a4094aaf6240602c79647bf499c -->

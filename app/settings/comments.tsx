@@ -116,6 +116,12 @@ export default function CommentSettingsScreen() {
           icon="alert-circle-outline"
           onPress={() => go('/settings/restricted')}
         />
+        <SettingsRow
+          title="Commenting restrictions & appeals"
+          subtitle="View a temporary comment restriction and appeal it"
+          icon="shield-checkmark-outline"
+          onPress={() => go('/settings/comment-appeal')}
+        />
       </SettingsGroup>
       <SettingsNote text="You can turn off comments on one post from the post's ... menu without changing this setting." />
 

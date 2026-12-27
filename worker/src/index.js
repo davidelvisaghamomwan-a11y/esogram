@@ -13,6 +13,7 @@ import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckou
 import { hasReusableEdits, parseReusableEditorTemplate } from '../../lib/media/reusableEditorTemplate.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
+import { screenCommentText, combineModerationDecisions, createCommentModerationPipeline, containsHiddenWord, sanitizeHiddenWords, moderationCategoryLabel } from './comment-moderation.js';
 import { ensureRankingSchema, recordRankingSignal, getRankingProfile, resetRankingPreferences, removeRankingTopic, deleteRankingUserData, rankHomeRows, rankReels, rankExploreRows, rankSuggestedPeople, scoreCandidate, topicsFromPost, isCarouselPost, saveOnboarding, saveLocale, rankColdStartExplore, INTEREST_CATEGORIES, normalizeInterests, rowMatchesLocation, detectLanguage } from './ranking.js';
 import { buildReelIntelligencePrompt, buildTasteVector, collaborativeCandidateIds, collaborativePostScores, fallbackReelIntelligence, parseReelIntelligenceResponse, rankTasteNeighbors } from './reel-intelligence.js';
 
@@ -40,10 +41,11 @@ const CORS = {
 };
 
 class HttpError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, details = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -58,7 +60,7 @@ function json(data, status = 200) {
 
 function error(res) {
   if (res instanceof HttpError) {
-    return json({ error: { code: res.code, message: res.message } }, res.status);
+    return json({ error: { code: res.code, message: res.message, ...(res.details && typeof res.details === 'object' ? res.details : {}) } }, res.status);
   }
   console.error('unhandled', res);
   return json({ error: { code: 'internal', message: 'Something went wrong' } }, 500);
@@ -153,7 +155,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS audio_saves (audio_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (audio_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
-  `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, parent_id TEXT, created_at TEXT NOT NULL, deleted_at TEXT, moderation_status TEXT NOT NULL DEFAULT 'visible', moderation_category TEXT, moderation_severity TEXT, moderation_confidence REAL, moderation_provider TEXT, moderation_reason TEXT, moderation_updated_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS notification_migration_markers (name TEXT PRIMARY KEY, completed_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS comment_likes (comment_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (comment_id, user_id))`,
   `CREATE INDEX IF NOT EXISTS idx_comment_likes_comment ON comment_likes (comment_id)`,
@@ -243,6 +245,18 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_platform_reports_status ON platform_reports (status, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS moderation_audit (id TEXT PRIMARY KEY, moderator_id TEXT NOT NULL, target_user_id TEXT, report_id TEXT, action TEXT NOT NULL, reason TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_moderation_audit_created ON moderation_audit (created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_platform_reports_content ON platform_reports (content_type, content_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_platform_reports_reporter_recent ON platform_reports (reporter_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_comments_moderation_status ON comments (moderation_status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_comments_post_status ON comments (post_id, moderation_status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_comments_author_recent ON comments (user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS comment_moderation_events (id TEXT PRIMARY KEY, comment_id TEXT, user_id TEXT NOT NULL, post_id TEXT, action TEXT NOT NULL, category TEXT, severity TEXT, confidence REAL, provider TEXT, detected INTEGER NOT NULL DEFAULT 0, confirmed INTEGER NOT NULL DEFAULT 0, explanation TEXT, signals_json TEXT NOT NULL DEFAULT '[]', reviewer_id TEXT, review_note TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_comment_mod_events_user ON comment_moderation_events (user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_comment_mod_events_comment ON comment_moderation_events (comment_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_comment_mod_events_action ON comment_moderation_events (action, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS comment_restriction_appeals (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, enforcement_id TEXT NOT NULL UNIQUE, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, reviewed_by TEXT, reviewed_at TEXT, review_note TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_comment_restriction_appeals_status ON comment_restriction_appeals (status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_comment_restriction_appeals_user ON comment_restriction_appeals (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS moderation_enforcements (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, moderator_id TEXT NOT NULL, action TEXT NOT NULL, reason TEXT NOT NULL, expires_at TEXT, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS account_appeals (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, enforcement_id TEXT NOT NULL UNIQUE, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', front_key TEXT NOT NULL, back_key TEXT NOT NULL, evidence_key TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, reviewed_by TEXT, reviewed_at TEXT, review_note TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_account_appeals_status ON account_appeals (status, created_at DESC)`,
@@ -363,6 +377,21 @@ async function initializeSchema(env) {
   // One threaded comment table for people and AI characters. Older rows have
   // no parent; the backfill below fills old AI reply chains once per database.
   await addColumn('ALTER TABLE comments ADD COLUMN parent_id TEXT');
+  await addColumn("ALTER TABLE comments ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'visible'");
+  await addColumn('ALTER TABLE comments ADD COLUMN moderation_category TEXT');
+  await addColumn('ALTER TABLE comments ADD COLUMN moderation_severity TEXT');
+  await addColumn('ALTER TABLE comments ADD COLUMN moderation_confidence REAL');
+  await addColumn('ALTER TABLE comments ADD COLUMN moderation_provider TEXT');
+  await addColumn('ALTER TABLE comments ADD COLUMN moderation_reason TEXT');
+  await addColumn('ALTER TABLE comments ADD COLUMN moderation_updated_at TEXT');
+  for (const sql of [
+    'CREATE INDEX IF NOT EXISTS idx_comments_moderation_status ON comments (moderation_status, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_comments_post_status ON comments (post_id, moderation_status, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_comments_author_recent ON comments (user_id, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_platform_reports_content ON platform_reports (content_type, content_id, status)',
+    'CREATE INDEX IF NOT EXISTS idx_platform_reports_reporter_recent ON platform_reports (reporter_id, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_moderation_enforcements_active ON moderation_enforcements (user_id, action, status, expires_at)',
+  ]) await env.DB.prepare(sql).run().catch(() => {});
   await addColumn("ALTER TABLE photdev_filters ADD COLUMN source TEXT NOT NULL DEFAULT 'photdev'");
   await addColumn('ALTER TABLE photdev_filters ADD COLUMN source_url TEXT');
   await addColumn('ALTER TABLE photdev_filters ADD COLUMN source_file_url TEXT');
@@ -640,6 +669,8 @@ async function initializeSchema(env) {
   await ensureRankingSchema(env);
   await env.DB.batch(AUTO_MUSIC_SCHEMA.map((sql) => env.DB.prepare(sql)));
   await ensureCommentUnification(env).catch((error) => console.error('comment thread backfill skipped', error));
+  // Older comment rows predate moderation_status; keep them public.
+  await env.DB.prepare("UPDATE comments SET moderation_status = 'visible' WHERE moderation_status IS NULL").run().catch(() => {});
 }
 
 /** Join stored AI labels onto raw posts for ranking; never returned as API fields. */
@@ -1762,10 +1793,383 @@ async function assertCanViewPost(env, postId, viewerId) {
   return post;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Comment protection: screening, hidden words, restrictions and history      */
+/* -------------------------------------------------------------------------- */
+
+const COMMENT_MOD_MAX_PER_5_MIN = 15;
+const COMMENT_REPORT_MAX_PER_DAY = 30;
+const COMMENT_VIOLATION_WINDOW_MS = 30 * 86_400_000;
+const COMMENT_CACHE = new WeakMap();
+
+function commentCacheMap(env) {
+  if (!env || typeof env !== 'object') return new Map();
+  let map = COMMENT_CACHE.get(env);
+  if (!map) {
+    map = new Map();
+    COMMENT_CACHE.set(env, map);
+  }
+  return map;
+}
+
+function commentCacheGet(env, key) {
+  const hit = commentCacheMap(env).get(key);
+  if (!hit) return undefined;
+  if (hit.expiresAt <= Date.now()) {
+    commentCacheMap(env).delete(key);
+    return undefined;
+  }
+  return hit.value;
+}
+
+function commentCacheSet(env, key, value, ttlMs = 30_000) {
+  const map = commentCacheMap(env);
+  if (map.size > 600) map.clear();
+  map.set(key, { value, expiresAt: Date.now() + ttlMs });
+  return value;
+}
+
+function invalidateCommentCache(env, userId) {
+  const map = commentCacheMap(env);
+  if (!userId) {
+    map.clear();
+    return;
+  }
+  for (const key of [...map.keys()]) {
+    if (key.startsWith(`user:${userId}:`) || key.startsWith(`post:${userId}:`)) map.delete(key);
+  }
+}
+
+function parseSettingValue(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  try { return JSON.parse(value); } catch { return value; }
+}
+
+/** Cached account-level comment settings (hidden words, offensive filter, audience). */
+async function commentUserSettings(env, userId) {
+  const cacheKey = `user:${userId}:comment-settings`;
+  const cached = commentCacheGet(env, cacheKey);
+  if (cached) return cached;
+  const rows = await all(env,
+    "SELECT key, value FROM user_settings WHERE user_id = ? AND key IN ('commentKeywords','hideOffensiveComments','commentsFrom')",
+    userId).catch(() => []);
+  const map = new Map(rows.map((row) => [row.key, parseSettingValue(row.value, null)]));
+  const rawKeywords = map.get('commentKeywords');
+  const keywords = sanitizeHiddenWords(Array.isArray(rawKeywords) ? rawKeywords : []);
+  const hideOffensiveValue = map.get('hideOffensiveComments');
+  const hideOffensive = hideOffensiveValue === undefined || hideOffensiveValue === null ? true : hideOffensiveValue !== false && hideOffensiveValue !== 'false';
+  const commentsFromRaw = String(map.get('commentsFrom') ?? 'everyone').toLowerCase();
+  const commentsFrom = ['everyone', 'followers', 'off'].includes(commentsFromRaw) ? commentsFromRaw : 'everyone';
+  return commentCacheSet(env, cacheKey, { keywords, hideOffensive, commentsFrom });
+}
+
+/** Creator-controlled per-post filters. Defaults keep the offensive filter on. */
+async function postCommentFilter(env, ownerId, postId) {
+  const cacheKey = `post:${ownerId}:${postId}`;
+  const cached = commentCacheGet(env, cacheKey);
+  if (cached) return cached;
+  const row = await one(env, 'SELECT value FROM user_settings WHERE user_id = ? AND key = ?', ownerId, `commentFilter:${postId}`).catch(() => null);
+  const parsed = parseSettingValue(row?.value, {}) || {};
+  const allowFromRaw = String(parsed.allowFrom ?? 'everyone').toLowerCase();
+  const filter = {
+    hideOffensive: parsed.hideOffensive !== false && parsed.hideOffensive !== 'false',
+    filterReported: parsed.filterReported !== false && parsed.filterReported !== 'false',
+    allowFrom: ['everyone', 'followers', 'nobody'].includes(allowFromRaw) ? allowFromRaw : 'everyone',
+  };
+  return commentCacheSet(env, cacheKey, filter);
+}
+
+async function filterCommentRowsForViewer(env, viewerId, rows) {
+  if (!viewerId || !rows.length) return rows;
+  const { keywords } = await commentUserSettings(env, viewerId);
+  if (!keywords.length) return rows;
+  return rows.filter((row) => row.user_id === viewerId || !containsHiddenWord(row.body, keywords));
+}
+
+/**
+ * Run the fast local screen and, only when needed, the provider-independent
+ * contextual AI pipeline. On AI outage the fast decision is kept fail-safe.
+ */
+async function moderateCommentForWorker(env, input) {
+  const hasProvider = Boolean(env.OPENAI_API_KEY || env.AI);
+  if (!hasProvider) {
+    const fast = screenCommentText(input.text);
+    const decision = combineModerationDecisions(fast, null, { aiAvailable: false, providerName: 'local-failsafe' });
+    return { ...decision, provider: 'local-failsafe', aiAvailable: false };
+  }
+  const pipeline = createCommentModerationPipeline({
+    providerName: env.OPENAI_API_KEY ? 'openai-gpt-4o+workers-ai-fallback' : 'cloudflare-workers-ai',
+    complete: (system, prompt) => openaiText(env, system, prompt, 450),
+  });
+  const decision = await pipeline.moderate(input);
+  if (!decision.aiAvailable) {
+    return {
+      ...decision,
+      provider: 'local-failsafe-ai-outage',
+      failSafe: decision.recommendedAction !== 'allow',
+    };
+  }
+  return decision;
+}
+
+async function recordCommentEvent(env, event) {
+  const id = event.id ?? crypto.randomUUID();
+  const createdAt = event.createdAt ?? now();
+  await run(env,
+    `INSERT INTO comment_moderation_events
+      (id, comment_id, user_id, post_id, action, category, severity, confidence, provider,
+       detected, confirmed, explanation, signals_json, reviewer_id, review_note, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id,
+    event.commentId ?? null,
+    event.userId,
+    event.postId ?? null,
+    event.action,
+    event.category ?? null,
+    event.severity ?? null,
+    Number.isFinite(Number(event.confidence)) ? Number(event.confidence) : null,
+    event.provider ?? null,
+    event.detected ? 1 : 0,
+    event.confirmed ? 1 : 0,
+    String(event.explanation ?? '').slice(0, 600),
+    JSON.stringify(Array.isArray(event.signals) ? event.signals.slice(0, 16) : []),
+    event.reviewerId ?? null,
+    event.reviewNote ? String(event.reviewNote).slice(0, 1000) : null,
+    createdAt
+  );
+  return id;
+}
+
+async function countRecentCommentViolations(env, userId, sinceIso = new Date(Date.now() - COMMENT_VIOLATION_WINDOW_MS).toISOString()) {
+  const row = await one(env,
+    "SELECT COUNT(*) AS count FROM comment_moderation_events WHERE user_id = ? AND created_at >= ? AND action IN ('warned','held','blocked')",
+    userId, sinceIso);
+  return Number(row?.count ?? 0);
+}
+
+async function countRecentSeriousViolations(env, userId, sinceIso = new Date(Date.now() - COMMENT_VIOLATION_WINDOW_MS).toISOString()) {
+  const row = await one(env,
+    "SELECT COUNT(*) AS count FROM comment_moderation_events WHERE user_id = ? AND created_at >= ? AND action = 'blocked' AND severity IN ('high','critical')",
+    userId, sinceIso);
+  return Number(row?.count ?? 0);
+}
+
+async function activeCommentRestriction(env, userId) {
+  const rows = await all(env,
+    "SELECT id, action, reason, expires_at, status, created_at FROM moderation_enforcements WHERE user_id = ? AND action = 'restrict' AND status = 'active' ORDER BY created_at DESC LIMIT 10",
+    userId);
+  const current = Date.now();
+  return rows.find((row) => !row.expires_at || Date.parse(row.expires_at) > current) ?? null;
+}
+
+async function createCommentRestriction(env, userId, { hours, reason, category = 'hate_speech', severity = 'high', commentId = null, postId = null, actorId = 'automated' }) {
+  const existing = await activeCommentRestriction(env, userId);
+  if (existing) return existing;
+  const id = crypto.randomUUID();
+  const createdAt = now();
+  const expiresAt = new Date(Date.now() + Math.max(1, hours) * 3_600_000).toISOString();
+  const storedReason = String(reason ?? 'Automated comment protection').slice(0, 500);
+  await run(env,
+    'INSERT INTO moderation_enforcements (id, user_id, moderator_id, action, reason, expires_at, status, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    id, userId, actorId, 'restrict', storedReason, expiresAt, 'active', createdAt);
+  await recordCommentEvent(env, {
+    commentId, userId, postId, action: 'restricted', category, severity, confidence: 1,
+    provider: 'automated', detected: true, confirmed: true, explanation: storedReason, createdAt,
+  });
+  return { id, action: 'restrict', reason: storedReason, expires_at: expiresAt, status: 'active', created_at: createdAt };
+}
+
+function commentRestrictedError(restriction) {
+  return new HttpError(403, 'comment_restricted',
+    'Your account is temporarily restricted from commenting. You can appeal this restriction in Settings.',
+    { moderation: { action: 'restricted', expires_at: restriction?.expires_at ?? null, appeal_available: true } });
+}
+
+function commentWarningError() {
+  return new HttpError(422, 'comment_warning',
+    'Your comment may break our community rules. Edit it before posting.',
+    { moderation: { action: 'warn', editable: true } });
+}
+
+function commentBlockedError(restricted = false) {
+  return new HttpError(422, 'comment_blocked',
+    'This comment cannot be posted because it may violate our community rules.',
+    { moderation: { action: 'block', appeal_available: Boolean(restricted) } });
+}
+
+async function insertCommentRecord(env, { id, postId, userId, body, parentId, createdAt, status, decision, reason }) {
+  await run(env,
+    `INSERT INTO comments
+      (id, post_id, user_id, body, parent_id, created_at, moderation_status, moderation_category,
+       moderation_severity, moderation_confidence, moderation_provider, moderation_reason, moderation_updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, postId, userId, body, parentId, createdAt, status,
+    decision.category === 'none' ? null : decision.category,
+    decision.severity === 'none' ? null : decision.severity,
+    Number.isFinite(Number(decision.confidence)) ? Number(decision.confidence) : null,
+    String(decision.provider ?? 'local').slice(0, 80),
+    String(reason ?? decision.explanation ?? '').slice(0, 600),
+    createdAt
+  );
+}
+
+function commentPostRow(request, env, user, { id, postId, text, parentId, createdAt, moderationStatus = 'visible' }) {
+  return {
+    id,
+    post_id: postId,
+    user_id: user.id,
+    author_id: user.id,
+    username: user.username,
+    display_name: user.display_name ?? user.username,
+    avatar_url: user.avatar_key ? (mediaUrl(request, user.avatar_key, env) ?? '') : '',
+    is_verified: Number(user.is_verified ?? 0),
+    is_ai: Number(user.is_ai ?? 0),
+    body: text,
+    text,
+    parent_id: parentId,
+    created_at: createdAt,
+    like_count: 0,
+    liked_by_me: false,
+    pinned: false,
+    moderation_status: moderationStatus,
+    ...(moderationStatus === 'hidden' ? { hidden: true } : null),
+    ...(moderationStatus === 'pending' ? { held: true } : null),
+  };
+}
+
+async function commentOwnerCanReceive(env, ownerId, commenterId, postFilter, ownerSettings) {
+  if (ownerId === commenterId) return { ok: true };
+  const ownerAudience = String(ownerSettings?.commentsFrom ?? 'everyone');
+  const postAudience = String(postFilter?.allowFrom ?? 'everyone');
+  if (ownerAudience === 'off' || postAudience === 'nobody') {
+    return { ok: false, code: 'comments_disabled', message: 'Comments are turned off for this post' };
+  }
+  const needsFollower = ownerAudience === 'followers' || postAudience === 'followers';
+  if (!needsFollower) return { ok: true };
+  const follows = await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', commenterId, ownerId);
+  if (!follows) return { ok: false, code: 'commenting_limited', message: 'The author has limited who can comment.' };
+  return { ok: true };
+}
+
+async function savePostCommentFilters(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const post = await one(env, 'SELECT id, user_id FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!post) throw new HttpError(404, 'post_unavailable', 'This post is private or unavailable');
+  if (post.user_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the post owner can change comment filters');
+  const current = await postCommentFilter(env, user.id, post.id);
+  const hideOffensive = body.hideOffensive !== undefined ? body.hideOffensive : body.hide_offensive;
+  const filterReported = body.filterReported !== undefined ? body.filterReported : body.filter_reported;
+  const allowFrom = String(body.allowFrom ?? body.allow_from ?? current.allowFrom);
+  if (!['everyone', 'followers', 'nobody'].includes(allowFrom)) {
+    throw new HttpError(400, 'invalid_comment_filter', 'Invalid comment audience');
+  }
+  const next = {
+    hideOffensive: typeof hideOffensive === 'boolean' ? hideOffensive : current.hideOffensive,
+    filterReported: typeof filterReported === 'boolean' ? filterReported : current.filterReported,
+    allowFrom,
+  };
+  await run(env,
+    `INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    user.id, `commentFilter:${post.id}`, JSON.stringify(next), now());
+  invalidateCommentCache(env, user.id);
+  return json({ saved: true, filter: next });
+}
+
+async function setPostCommentsOff(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const post = await one(env, 'SELECT id, user_id FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!post) throw new HttpError(404, 'post_unavailable', 'This post is private or unavailable');
+  if (post.user_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the post owner can change commenting');
+  const off = body.off === true || body.off === 1 || body.off === 'true';
+  await run(env, 'UPDATE posts SET allow_comments = ? WHERE id = ?', off ? 0 : 1, post.id);
+  return json({ saved: true, off, allow_comments: off ? 0 : 1 });
+}
+
+function hiddenReasonLabel(row, staff = false) {
+  const status = String(row.moderation_status ?? '');
+  if (status === 'hidden') {
+    return row.moderation_category === 'hidden_word' || row.moderation_category === 'hidden_words'
+      ? 'Hidden by comment filters'
+      : 'Hidden by the offensive-word filter';
+  }
+  if (status === 'pending') return 'Held for moderation review';
+  if (status === 'blocked') return 'Blocked pending moderator review';
+  return staff ? String(row.moderation_category ?? 'Reviewed') : 'Hidden';
+}
+
+async function listHiddenComments(request, env, params) {
+  const user = await requireUser(request, env);
+  const post = await one(env, 'SELECT id, user_id, allow_comments FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!post) throw new HttpError(404, 'post_unavailable', 'This post is private or unavailable');
+  const staff = await isStaffAccount(env, user.email);
+  const owner = post.user_id === user.id;
+  if (!staff && !owner) throw new HttpError(403, 'forbidden', 'Only the post owner or a moderator can see hidden comments');
+  const statuses = staff ? ['hidden', 'pending', 'blocked'] : ['hidden'];
+  const placeholders = statuses.map(() => '?').join(',');
+  const rows = await all(env,
+    `SELECT c.id, c.post_id, c.user_id, c.body, c.parent_id, c.created_at,
+            c.moderation_status, c.moderation_category,
+            COALESCE(u.username, 'unknown') AS username, u.display_name, u.avatar_key
+       FROM comments c LEFT JOIN users u ON u.id = c.user_id
+      WHERE c.post_id = ? AND c.deleted_at IS NULL AND c.moderation_status IN (${placeholders})
+      ORDER BY c.created_at DESC, c.id DESC LIMIT 200`,
+    post.id, ...statuses);
+  return json({
+    comments: rows.map((row) => ({
+      id: row.id,
+      post_id: row.post_id,
+      user_id: row.user_id,
+      username: row.username,
+      display_name: row.display_name ?? row.username,
+      avatar_url: row.avatar_key ? (mediaUrl(request, row.avatar_key, env) ?? '') : '',
+      body: row.body,
+      text: row.body,
+      parent_id: row.parent_id ?? null,
+      created_at: row.created_at,
+      status: row.moderation_status,
+      reason: hiddenReasonLabel(row, staff),
+      can_restore: row.moderation_status === 'hidden' || staff,
+    })),
+  });
+}
+
+async function restoreComment(request, env, params) {
+  const user = await requireUser(request, env);
+  const comment = await one(env,
+    `SELECT c.id, c.post_id, c.user_id, c.moderation_status, c.moderation_category, c.deleted_at, p.user_id AS post_owner
+       FROM comments c JOIN posts p ON p.id = c.post_id WHERE c.id = ?`, params.id);
+  if (!comment || comment.deleted_at) throw new HttpError(404, 'not_found', 'No such comment');
+  const staff = await isStaffAccount(env, user.email);
+  const owner = comment.post_owner === user.id;
+  if (!staff && !(owner && comment.moderation_status === 'hidden')) {
+    throw new HttpError(403, 'forbidden', 'You cannot restore this comment');
+  }
+  const ts = now();
+  const result = await run(env,
+    "UPDATE comments SET moderation_status = 'visible', moderation_updated_at = ? WHERE id = ? AND deleted_at IS NULL AND moderation_status = ?",
+    ts, comment.id, comment.moderation_status);
+  if (!Number(result?.meta?.changes ?? 0)) throw new HttpError(409, 'already_moderated', 'This comment was already reviewed');
+  await recordCommentEvent(env, {
+    commentId: comment.id, userId: comment.user_id, postId: comment.post_id, action: 'restored',
+    category: comment.moderation_category, explanation: staff ? 'Restored by moderator' : 'Restored by post owner',
+    reviewerId: user.id, reviewNote: null, createdAt: ts,
+  });
+  if (staff) {
+    await run(env,
+      'INSERT INTO moderation_audit (id, moderator_id, target_user_id, action, reason, created_at) VALUES (?,?,?,?,?,?)',
+      crypto.randomUUID(), user.id, comment.user_id, 'comment_restored',
+      `Restored comment ${comment.id} on post ${comment.post_id}`, ts);
+  }
+  return json({ restored: true, id: comment.id });
+}
+
 // A character can have a comment before its mirrored user row is restored.
 const COMMENT_AUTHORS = `LEFT JOIN users cu ON cu.id = c.user_id
   LEFT JOIN ai_characters ac ON ac.id = c.user_id`;
-const VISIBLE_COMMENT = `c.deleted_at IS NULL AND (
+const VISIBLE_COMMENT = `c.deleted_at IS NULL AND COALESCE(c.moderation_status, 'visible') = 'visible' AND (
   (ac.id IS NOT NULL AND ac.active = 1) OR (ac.id IS NULL AND cu.id IS NOT NULL)
 )`;
 // Likes, the viewer's own like and the one pinned comment travel with every row.
@@ -1868,7 +2272,7 @@ async function commentsFor(env, postIds, request, viewerId) {
   if (resolvedViewer === undefined) {
     resolvedViewer = request ? await currentUser(request, env).then((user) => user?.id ?? null).catch(() => null) : null;
   }
-  const rows = await commentRowsForPostIds(env, postIds, resolvedViewer ?? null);
+  const rows = await filterCommentRowsForViewer(env, resolvedViewer ?? null, await commentRowsForPostIds(env, postIds, resolvedViewer ?? null));
   for (const row of rows) {
     const list = grouped.get(row.post_id) ?? [];
     list.push(request ? mapCommentRow(request, env, row) : {
@@ -3906,7 +4310,7 @@ async function listComments(request, env, params) {
   if (Number(post.allow_comments ?? 1) === 0) return empty();
   const viewerId = viewer?.id ?? null;
   if (!paged) {
-    const rows = await commentRowsForPostIds(env, [params.id], viewerId);
+    const rows = await filterCommentRowsForViewer(env, viewerId, await commentRowsForPostIds(env, [params.id], viewerId));
     return json(rows.map((row) => mapCommentRow(request, env, row)));
   }
   const limit = Math.min(100, Math.max(1, Number(limitRaw) || 30));
@@ -3921,8 +4325,9 @@ async function listComments(request, env, params) {
     } catch { cursor = null; }
   }
   const page = await commentPageRows(env, params.id, viewerId, { limit, cursor });
+  const visibleRows = await filterCommentRowsForViewer(env, viewerId, page.rows);
   return json({
-    comments: page.rows.map((row) => mapCommentRow(request, env, row)),
+    comments: visibleRows.map((row) => mapCommentRow(request, env, row)),
     next_cursor: page.hasMore && page.last
       ? btoa(JSON.stringify({ created_at: page.last.created_at, id: page.last.id }))
       : null,
@@ -3965,32 +4370,170 @@ async function addComment(request, env, params) {
   if (!text) throw new HttpError(400, 'empty_comment', 'Write something first');
   const post = await assertCanViewPost(env, params.id, user.id);
   if (Number(post.allow_comments ?? 1) === 0) throw new HttpError(403, 'comments_disabled', 'Comments are turned off for this post');
+
+  // Creator-controlled comment audience and hidden-word filters.
+  const ownerSettings = await commentUserSettings(env, post.user_id);
+  const postFilter = await postCommentFilter(env, post.user_id, params.id);
+  const audience = await commentOwnerCanReceive(env, post.user_id, user.id, postFilter, ownerSettings);
+  if (!audience.ok) throw new HttpError(403, audience.code, audience.message);
+
+  // Temporary restriction from repeated or serious comment violations.
+  const restriction = await activeCommentRestriction(env, user.id);
+  if (restriction) throw commentRestrictedError(restriction);
+
+  // Cheap abuse controls before any moderation work: flood and exact repeats.
+  const recentCount = await one(env,
+    'SELECT COUNT(*) AS count FROM comments WHERE user_id = ? AND created_at > ? AND deleted_at IS NULL',
+    user.id, new Date(Date.now() - 5 * 60_000).toISOString());
+  if (Number(recentCount?.count ?? 0) >= COMMENT_MOD_MAX_PER_5_MIN) {
+    throw new HttpError(429, 'comment_rate_limited', 'You are commenting too fast. Wait a few minutes and try again.');
+  }
+  const storedText = text.slice(0, 2000);
+  const duplicate = await one(env,
+    'SELECT id FROM comments WHERE user_id = ? AND post_id = ? AND lower(trim(body)) = lower(trim(?)) AND created_at > ? AND deleted_at IS NULL LIMIT 1',
+    user.id, params.id, storedText, new Date(Date.now() - 10 * 60_000).toISOString());
+  if (duplicate) throw new HttpError(409, 'duplicate_comment', 'You already posted this comment.');
+
   // A reply is stored flat under its top-level comment, matching the app's
-  // one-level thread model. A parent must belong to this same post.
+  // one-level thread model. A parent must be publicly visible on this post.
   const requestedParent = String(body.parent_id ?? body.parentId ?? body.reply_to_id ?? '').trim();
   let parentId = null;
   let parent = null;
   if (requestedParent) {
     parent = await one(env,
-      'SELECT id, post_id, parent_id, user_id FROM comments WHERE id = ? AND deleted_at IS NULL',
+      "SELECT id, post_id, parent_id, user_id, body FROM comments WHERE id = ? AND deleted_at IS NULL AND COALESCE(moderation_status, 'visible') = 'visible'",
       requestedParent);
     if (!parent || parent.post_id !== params.id) {
       throw new HttpError(400, 'invalid_parent', 'The comment you replied to is no longer available');
     }
     parentId = parent.parent_id ?? parent.id;
   }
+
+  // Fast local screen first, then contextual AI only when a signal needs it.
+  const decision = await moderateCommentForWorker(env, {
+    text: storedText,
+    parentText: parent?.body ?? '',
+  });
+  let action = decision.recommendedAction;
+  // Spam is held/quarantined rather than offered as an editable warning.
+  if (decision.category === 'spam' && action === 'warn') action = 'hold';
+
   const id = crypto.randomUUID();
   const createdAt = now();
-  await run(
-    env,
-    'INSERT INTO comments (id, post_id, user_id, body, parent_id, created_at) VALUES (?,?,?,?,?,?)',
-    id,
-    params.id,
-    user.id,
-    text.slice(0, 2000),
-    parentId,
-    createdAt
-  );
+  const priorViolations = await countRecentCommentViolations(env, user.id);
+
+  if (action === 'warn') {
+    await recordCommentEvent(env, {
+      commentId: null, userId: user.id, postId: params.id, action: 'warned',
+      category: decision.category, severity: decision.severity, confidence: decision.confidence,
+      provider: decision.provider, detected: decision.detected, confirmed: false,
+      explanation: decision.explanation, signals: decision.signals, createdAt,
+    });
+    // First violation is a warning; a second within 30 days restricts commenting.
+    if (priorViolations >= 1) {
+      const restrictionNow = await createCommentRestriction(env, user.id, {
+        hours: 24,
+        reason: `Automated comment protection: repeated warning (${moderationCategoryLabel(decision.category)})`,
+        category: decision.category, severity: decision.severity, postId: params.id,
+      });
+      throw commentRestrictedError(restrictionNow);
+    }
+    throw commentWarningError();
+  }
+
+  if (action === 'hold') {
+    // Borderline or AI-unavailable content is stored but never made public.
+    await insertCommentRecord(env, {
+      id, postId: params.id, userId: user.id, body: storedText, parentId, createdAt,
+      status: 'pending', decision, reason: decision.explanation,
+    });
+    await recordCommentEvent(env, {
+      commentId: id, userId: user.id, postId: params.id, action: 'held',
+      category: decision.category, severity: decision.severity, confidence: decision.confidence,
+      provider: decision.provider, detected: decision.detected, confirmed: false,
+      explanation: decision.explanation, signals: decision.signals, createdAt,
+    });
+    if (priorViolations >= 2) {
+      const restrictionNow = await createCommentRestriction(env, user.id, {
+        hours: 24,
+        reason: `Automated comment protection: repeated held comments (${moderationCategoryLabel(decision.category)})`,
+        category: decision.category, severity: decision.severity, commentId: id, postId: params.id,
+      });
+      throw commentRestrictedError(restrictionNow);
+    }
+    return json(commentPostRow(request, env, user, {
+      id, postId: params.id, text: storedText, parentId, createdAt, moderationStatus: 'pending',
+    }), 201);
+  }
+
+  if (action === 'block') {
+    // Severe hate or credible threats: block from public view, keep the row
+    // for moderator review, restrict temporarily and escalate repeat abuse.
+    await insertCommentRecord(env, {
+      id, postId: params.id, userId: user.id, body: storedText, parentId, createdAt,
+      status: 'blocked', decision, reason: decision.explanation,
+    });
+    await recordCommentEvent(env, {
+      commentId: id, userId: user.id, postId: params.id, action: 'blocked',
+      category: decision.category, severity: decision.severity, confidence: decision.confidence,
+      provider: decision.provider, detected: true,
+      confirmed: Boolean(decision.confirmed || decision.severity === 'critical' || decision.severity === 'high'),
+      explanation: decision.explanation, signals: decision.signals, createdAt,
+    });
+    const seriousPrior = await countRecentSeriousViolations(env, user.id);
+    const hours = decision.severity === 'critical' ? 168 : 72;
+    let restrictionNow = await createCommentRestriction(env, user.id, {
+      hours,
+      reason: `Automated comment protection: ${moderationCategoryLabel(decision.category)} (${decision.severity} severity)`,
+      category: decision.category, severity: decision.severity, commentId: id, postId: params.id,
+    });
+    if (seriousPrior >= 2) {
+      // Persistent serious abuse: extend the temporary restriction and flag
+      // the account for moderator review. Never auto-ban permanently.
+      const escalatedUntil = new Date(Date.now() + 30 * 86_400_000).toISOString();
+      await run(env,
+        "UPDATE moderation_enforcements SET expires_at = ?, reason = ? WHERE id = ? AND status = 'active'",
+        escalatedUntil,
+        `Automated comment protection: repeated serious violations; ${moderationCategoryLabel(decision.category)} (${decision.severity} severity); escalated for moderator review`,
+        restrictionNow.id);
+      await recordCommentEvent(env, {
+        commentId: id, userId: user.id, postId: params.id, action: 'account_escalation',
+        category: decision.category, severity: decision.severity, confidence: decision.confidence,
+        provider: decision.provider, detected: true, confirmed: true,
+        explanation: 'Repeated serious comment violations; temporary restriction extended for 30 days and account flagged for moderator review. No permanent ban was applied automatically.',
+        signals: decision.signals, createdAt,
+      });
+      restrictionNow = { ...restrictionNow, expires_at: escalatedUntil };
+    }
+    throw commentBlockedError(Boolean(restrictionNow));
+  }
+
+  // Safe to publish, possibly hidden by creator filters / offensive-word filter.
+  const hiddenByWord = containsHiddenWord(storedText, ownerSettings.keywords);
+  const hiddenByOffensive = decision.offensive && postFilter.hideOffensive !== false && user.id !== post.user_id;
+  const hidden = hiddenByWord || hiddenByOffensive;
+  const status = hidden ? 'hidden' : 'visible';
+  const hiddenReason = hiddenByWord
+    ? 'Hidden by post comment filters'
+    : hiddenByOffensive ? 'Hidden by the offensive-word filter' : decision.explanation;
+  const storedDecision = hidden
+    ? { ...decision, category: hiddenByWord ? 'hidden_word' : 'offensive_word', severity: 'low', confidence: 1, provider: 'filters' }
+    : decision;
+  await insertCommentRecord(env, {
+    id, postId: params.id, userId: user.id, body: storedText, parentId, createdAt,
+    status, decision: storedDecision, reason: hiddenReason,
+  });
+  if (hidden) {
+    await recordCommentEvent(env, {
+      commentId: id, userId: user.id, postId: params.id, action: 'hidden',
+      category: storedDecision.category, severity: 'low', confidence: 1, provider: 'filters',
+      detected: true, confirmed: false, explanation: hiddenReason, signals: decision.signals, createdAt,
+    });
+    return json(commentPostRow(request, env, user, {
+      id, postId: params.id, text: storedText, parentId, createdAt, moderationStatus: 'hidden',
+    }), 201);
+  }
+
   await saveEngagement(env, user.id, params.id, 'comment');
   // A comment on the owner's post notifies the post owner once. A direct
   // reply also notifies the parent comment author, unless that person is the
@@ -4004,27 +4547,9 @@ async function addComment(request, env, params) {
     userId: user.id, body: text, timestamp: createdAt }).catch((error) => {
     console.error('AI reply was not queued', error?.name ?? 'Error');
   });
-  return json(
-    {
-      id,
-      post_id: params.id,
-      user_id: user.id,
-      author_id: user.id,
-      username: user.username,
-      display_name: user.display_name ?? user.username,
-      avatar_url: user.avatar_key ? (mediaUrl(request, user.avatar_key, env) ?? '') : '',
-      is_verified: Number(user.is_verified ?? 0),
-      is_ai: Number(user.is_ai ?? 0),
-      body: text,
-      text,
-      parent_id: parentId,
-      created_at: createdAt,
-      like_count: 0,
-      liked_by_me: false,
-      pinned: false,
-    },
-    201
-  );
+  return json(commentPostRow(request, env, user, {
+    id, postId: params.id, text: storedText, parentId, createdAt, moderationStatus: 'visible',
+  }), 201);
 }
 
 /** DELETE /api/comments/:id — the author, post owner or staff can remove it. */
@@ -7903,18 +8428,23 @@ async function removePlatformModerator(request, env, params) {
 }
 async function moderationOverview(request, env) {
   const moderator = await requireModerator(request, env);
-  const [open, reviewing, resolved, urgent, recent, aiPending, aiBlocked] = await Promise.all([
+  const [open, reviewing, resolved, urgent, recent, aiPending, aiBlocked, commentPending, commentBlocked, commentHidden, commentReported, commentAppeals] = await Promise.all([
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='open'"),
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='reviewing'"),
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='resolved'"),
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE priority='high' AND status NOT IN ('resolved','dismissed')"),
     all(env, `SELECT r.id,r.content_type,r.reason,r.status,r.priority,r.created_at, p.username AS reporter_username,t.username AS target_username FROM platform_reports r LEFT JOIN users p ON p.id=r.reporter_id LEFT JOIN users t ON t.id=r.target_user_id ORDER BY r.created_at DESC LIMIT 8`),
     one(env, "SELECT COUNT(*) AS count FROM ai_moderation_items WHERE status='review'"),
-    one(env, "SELECT COUNT(*) AS count FROM ai_moderation_items WHERE status='blocked'")
+    one(env, "SELECT COUNT(*) AS count FROM ai_moderation_items WHERE status='blocked'"),
+    one(env, "SELECT COUNT(*) AS count FROM comments WHERE deleted_at IS NULL AND moderation_status='pending'").catch(() => ({ count: 0 })),
+    one(env, "SELECT COUNT(*) AS count FROM comments WHERE deleted_at IS NULL AND moderation_status='blocked'").catch(() => ({ count: 0 })),
+    one(env, "SELECT COUNT(*) AS count FROM comments WHERE deleted_at IS NULL AND moderation_status='hidden'").catch(() => ({ count: 0 })),
+    one(env, "SELECT COUNT(DISTINCT c.id) AS count FROM comments c JOIN platform_reports r ON r.content_type='comment' AND r.content_id=c.id WHERE c.deleted_at IS NULL AND r.status IN ('open','reviewing')").catch(() => ({ count: 0 })),
+    one(env, "SELECT COUNT(*) AS count FROM comment_restriction_appeals WHERE status='pending'").catch(() => ({ count: 0 })),
   ]);
   const email = normalizedEmail(moderator.email);
   const role = String(moderator.role ?? '').toLowerCase();
-  return json({is_admin: email === ADMIN_EMAIL || role === 'admin',counts:{open:Number(open?.count??0),reviewing:Number(reviewing?.count??0),resolved:Number(resolved?.count??0),urgent:Number(urgent?.count??0),ai_pending:Number(aiPending?.count??0),ai_blocked:Number(aiBlocked?.count??0)},recent_reports:recent});
+  return json({is_admin: email === ADMIN_EMAIL || role === 'admin',counts:{open:Number(open?.count??0),reviewing:Number(reviewing?.count??0),resolved:Number(resolved?.count??0),urgent:Number(urgent?.count??0),ai_pending:Number(aiPending?.count??0),ai_blocked:Number(aiBlocked?.count??0),comment_pending:Number(commentPending?.count??0),comment_blocked:Number(commentBlocked?.count??0),comment_hidden:Number(commentHidden?.count??0),comment_reported:Number(commentReported?.count??0),comment_appeals:Number(commentAppeals?.count??0)},recent_reports:recent});
 }
 
 function moderationAiReportRow(row) {
@@ -8059,17 +8589,84 @@ async function moderationReportDetail(request, env, params) {
   if (source === 'ai' && !preview.media_url && mediaKey) preview.media_url = mediaUrl(request, mediaKey, env);
   return json({ report: { ...report, source, content_preview: preview } });
 }
-async function createPlatformReport(request, env) {
-  const user = await requireUser(request, env);
-  const body = await request.json().catch(() => ({}));
-  const contentTypes = ['user', 'post', 'reel', 'comment', 'message', 'live', 'story', 'hashtag'];
-  const reasons = ['spam', 'harassment', 'hate', 'nudity', 'violence', 'scam', 'impersonation', 'self_harm', 'false_info', 'intellectual_property', 'other'];
-  if (!contentTypes.includes(body.content_type) || !reasons.includes(body.reason)) {
+async function notifyModeratorsOfReport(env, report) {
+  try {
+    const moderators = await all(env,
+      `SELECT DISTINCT u.id FROM users u
+        WHERE lower(u.email) = lower(?)
+           OR lower(COALESCE(u.role, '')) IN ('admin', 'moderator')
+           OR EXISTS (SELECT 1 FROM platform_moderators m WHERE m.user_id = u.id OR lower(m.email) = lower(u.email))
+        LIMIT 50`,
+      ADMIN_EMAIL);
+    for (const moderator of moderators) {
+      const tokens = await all(env,
+        `SELECT pt.token FROM push_tokens pt WHERE pt.user_id = ?
+          AND (pt.session_id IS NULL OR EXISTS (SELECT 1 FROM auth_sessions s WHERE s.id = pt.session_id
+            AND s.revoked_at IS NULL AND datetime(s.last_active_at) > datetime('now','-90 days')))`,
+        moderator.id);
+      const list = tokens.map((row) => row.token).filter(Boolean);
+      if (!list.length) continue;
+      const body = report.priority === 'high'
+        ? 'New urgent report needs moderator review.'
+        : 'New report needs moderator review.';
+      const data = {
+        type: 'moderation', id: report.id, screen: 'activity',
+        reportId: report.id, postId: report.content_id ?? '', target: 'moderation',
+      };
+      const expoTokens = list.filter(isExpoPushToken);
+      const fcmTokens = list.filter((token) => !isExpoPushToken(token));
+      if (expoTokens.length) void sendExpoPush(env, moderator.id, expoTokens, body, data).catch(() => {});
+      if (fcmTokens.length) void sendFcmPush(env, moderator.id, fcmTokens, body, data).catch(() => {});
+    }
+  } catch {
+    // Notifications must never make a report fail.
+  }
+}
+
+async function createReportRecord(request, env, user, body) {
+  const contentTypes = ['user', 'post', 'reel', 'comment', 'message', 'live', 'story', 'hashtag', 'audio'];
+  const reasonAliases = { hate_speech: 'hate', threat: 'threats', false: 'false_info', bullying_harassment: 'bullying' };
+  const rawReason = String(body.reason ?? '').toLowerCase();
+  const reason = reasonAliases[rawReason] ?? rawReason;
+  const reasons = ['spam', 'harassment', 'bullying', 'threats', 'hate', 'nudity', 'violence', 'scam', 'impersonation', 'self_harm', 'false_info', 'intellectual_property', 'other'];
+  if (!contentTypes.includes(body.content_type) || !reasons.includes(reason)) {
     throw new HttpError(400, 'invalid_report', 'Invalid report type or reason');
   }
   const contentType = String(body.content_type);
   let contentId = body.content_id !== undefined && body.content_id !== null ? String(body.content_id) : null;
   let target = body.target_user_id ? String(body.target_user_id) : null;
+  let commentRow = null;
+
+  if (contentType === 'comment') {
+    if (!contentId) throw new HttpError(400, 'invalid_report', 'Choose a comment to report');
+    commentRow = await one(env,
+      `SELECT c.id, c.user_id, c.post_id, c.deleted_at, COALESCE(c.moderation_status, 'visible') AS moderation_status,
+              p.deleted_at AS post_deleted
+         FROM comments c LEFT JOIN posts p ON p.id = c.post_id WHERE c.id = ?`, contentId);
+    if (!commentRow || commentRow.deleted_at || commentRow.post_deleted || commentRow.moderation_status !== 'visible') {
+      throw new HttpError(404, 'content_unavailable', 'This comment is no longer available');
+    }
+    await assertCanViewPost(env, commentRow.post_id, user.id).catch(() => {
+      throw new HttpError(404, 'content_unavailable', 'This comment is no longer available');
+    });
+    if (commentRow.user_id === user.id) throw new HttpError(400, 'cannot_report_own', 'You cannot report your own comment.');
+    target = commentRow.user_id;
+    contentId = commentRow.id;
+  }
+
+  // Duplicate-report protection: one open report per reporter and item.
+  const existing = await one(env,
+    "SELECT id, status, created_at FROM platform_reports WHERE reporter_id = ? AND content_type = ? AND content_id IS ? AND status IN ('open','reviewing') LIMIT 1",
+    user.id, contentType, contentId);
+  if (existing) {
+    return json({ report: { id: existing.id, status: existing.status, created_at: existing.created_at }, duplicate: true }, 200);
+  }
+  const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+  const recent = await one(env, 'SELECT COUNT(*) AS count FROM platform_reports WHERE reporter_id = ? AND created_at > ?', user.id, dayAgo);
+  if (Number(recent?.count ?? 0) >= COMMENT_REPORT_MAX_PER_DAY) {
+    throw new HttpError(429, 'report_rate_limited', 'You have sent too many reports today. Try again later.');
+  }
+
   // Fill in the reported account from the content itself so every report is
   // useful in User investigations, even when the client only knows a username
   // or a post, comment, story, message or live ID.
@@ -8083,9 +8680,6 @@ async function createPlatformReport(request, env) {
     } else if (contentType === 'post' || contentType === 'reel') {
       const post = await one(env, 'SELECT user_id FROM posts WHERE id = ?', contentId);
       if (post?.user_id) target = post.user_id;
-    } else if (contentType === 'comment') {
-      const comment = await one(env, 'SELECT user_id FROM comments WHERE id = ?', contentId);
-      if (comment?.user_id) target = comment.user_id;
     } else if (contentType === 'story') {
       const story = await one(env, `SELECT s.id, s.user_id FROM stories s JOIN users u ON u.id = s.user_id
         WHERE s.id = ? OR lower(u.username) = lower(?) ORDER BY s.created_at DESC LIMIT 1`, contentId, contentId);
@@ -8106,14 +8700,40 @@ async function createPlatformReport(request, env) {
     throw new HttpError(404, 'target_not_found', 'Reported user not found');
   }
   const id = crypto.randomUUID(), timestamp = now();
-  const priority = body.priority === 'high' || ['violence', 'self_harm'].includes(body.reason) ? 'high' : 'normal';
-  await run(env,
+  const priority = body.priority === 'high' || ['violence', 'self_harm', 'hate', 'harassment', 'bullying', 'threats'].includes(reason) ? 'high' : 'normal';
+  const insert = await run(env,
     `INSERT INTO platform_reports (id,reporter_id,target_user_id,content_type,content_id,reason,details,status,priority,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,'open',?,?,?)`,
-    id, user.id, target, contentType, contentId, body.reason,
-    String(body.details ?? '').slice(0, 3000), priority, timestamp, timestamp);
+     SELECT ?,?,?,?,?,?,?,'open',?,?,?
+      WHERE NOT EXISTS (SELECT 1 FROM platform_reports WHERE reporter_id = ? AND content_type = ? AND content_id IS ? AND status IN ('open','reviewing'))`,
+    id, user.id, target, contentType, contentId, reason,
+    String(body.details ?? '').slice(0, 3000), priority, timestamp, timestamp,
+    user.id, contentType, contentId);
+  if (!Number(insert?.meta?.changes ?? 0)) {
+    const raced = await one(env,
+      "SELECT id, status, created_at FROM platform_reports WHERE reporter_id = ? AND content_type = ? AND content_id IS ? AND status IN ('open','reviewing') LIMIT 1",
+      user.id, contentType, contentId);
+    if (raced) return json({ report: { id: raced.id, status: raced.status, created_at: raced.created_at }, duplicate: true }, 200);
+  }
+  void notifyModeratorsOfReport(env, { id, priority, content_type: contentType, content_id: contentId, reason });
   return json({ report: { id, status: 'open', created_at: timestamp } }, 201);
 }
+
+async function createPlatformReport(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  return createReportRecord(request, env, user, body);
+}
+
+async function reportCommentEndpoint(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  return createReportRecord(request, env, user, {
+    ...body,
+    content_type: 'comment',
+    content_id: params.id,
+  });
+}
+
 async function updatePlatformReport(request,env,params){
   const mod=await requireModerator(request,env),b=await request.json().catch(()=>({})),r=await one(env,'SELECT * FROM platform_reports WHERE id=?',params.id);
   if(!r) throw new HttpError(404,'not_found','Report not found');
@@ -8128,9 +8748,10 @@ async function moderationUsers(request,env){
   await requireModerator(request,env); const q=new URL(request.url).searchParams.get('q')?.trim()||'';
   const users=await all(env,`SELECT u.id,u.username,u.email,u.display_name,u.location,u.created_at,
     (SELECT COUNT(*) FROM platform_reports r WHERE r.target_user_id=u.id) AS report_count,
-    (SELECT e.action FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS latest_enforcement,
-    (SELECT e.reason FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS enforcement_reason,
-    (SELECT e.expires_at FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS enforcement_expires_at
+    (SELECT COUNT(*) FROM comment_moderation_events e WHERE e.user_id=u.id AND e.action IN ('warned','held','blocked','restricted')) AS comment_violation_count,
+    (SELECT e.action FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('warning','restrict','suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS latest_enforcement,
+    (SELECT e.reason FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('warning','restrict','suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS enforcement_reason,
+    (SELECT e.expires_at FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('warning','restrict','suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS enforcement_expires_at
     FROM users u ${q?'WHERE lower(u.username) LIKE ? OR lower(u.email) LIKE ? OR u.id=?':''}
     ORDER BY report_count DESC,u.created_at DESC LIMIT 100`,...(q?[`%${q.toLowerCase()}%`,`%${q.toLowerCase()}%`,q]:[]));
   return json({users});
@@ -8149,9 +8770,253 @@ async function enforceUser(request,env,params){
     if (!Number.isFinite(parsed) || parsed <= Date.now()) throw new HttpError(400,'invalid_expiry','Suspension expiry must be a future date');
     expiresAt = new Date(parsed).toISOString();
   }
+  if (action === 'restrict') {
+    if (b.expires_at != null && b.expires_at !== '') {
+      const parsed = Date.parse(String(b.expires_at));
+      if (!Number.isFinite(parsed) || parsed <= Date.now()) throw new HttpError(400,'invalid_expiry','Restriction expiry must be a future date');
+      expiresAt = new Date(parsed).toISOString();
+    } else {
+      // Temporary by default: a comment restriction lasts 24 hours unless the
+      // moderator specifies another future expiry (max 30 days via duration_hours).
+      const requestedHours = Number(b.duration_hours ?? b.durationHours ?? 24);
+      const hours = Number.isFinite(requestedHours) && requestedHours > 0 ? Math.min(requestedHours, 24 * 30) : 24;
+      expiresAt = new Date(Date.now() + hours * 3_600_000).toISOString();
+    }
+  }
   const ts=now(); await run(env,'INSERT INTO moderation_enforcements (id,user_id,moderator_id,action,reason,expires_at,status,created_at) VALUES (?,?,?,?,?,?,?,?)',crypto.randomUUID(),target.id,mod.id,action,reason,expiresAt,action==='restore'?'revoked':'active',ts);
+  if (action === 'restore') {
+    await run(env, "UPDATE moderation_enforcements SET status='revoked' WHERE user_id=? AND action='restrict' AND status='active'", target.id).catch(() => {});
+  }
   await run(env,'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',crypto.randomUUID(),mod.id,target.id,action,reason,ts);
   return json({success:true,action,expires_at:expiresAt},201);
+}
+
+/* Comment moderation dashboard and appeals -------------------------------- */
+
+async function moderationComments(request, env) {
+  await requireModerator(request, env);
+  const url = new URL(request.url);
+  const status = String(url.searchParams.get('status') ?? 'all').toLowerCase();
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 100) || 100));
+  let where = 'c.deleted_at IS NULL';
+  if (status === 'pending') where += " AND c.moderation_status = 'pending'";
+  else if (status === 'blocked') where += " AND c.moderation_status = 'blocked'";
+  else if (status === 'hidden') where += " AND c.moderation_status = 'hidden'";
+  else if (status === 'reported') where += " AND EXISTS(SELECT 1 FROM platform_reports r WHERE r.content_type='comment' AND r.content_id=c.id AND r.status IN ('open','reviewing'))";
+  else if (status === 'visible') where += " AND COALESCE(c.moderation_status,'visible') = 'visible'";
+  else if (status === 'all') where += " AND (COALESCE(c.moderation_status,'visible') != 'visible' OR EXISTS(SELECT 1 FROM platform_reports r WHERE r.content_type='comment' AND r.content_id=c.id AND r.status IN ('open','reviewing')))";
+  else throw new HttpError(400, 'invalid_status', 'Invalid moderation queue filter');
+
+  const rows = await all(env,
+    `SELECT c.id, c.post_id, c.user_id, c.body, c.parent_id, c.created_at, c.deleted_at,
+            COALESCE(c.moderation_status, 'visible') AS moderation_status,
+            c.moderation_category, c.moderation_severity, c.moderation_confidence,
+            c.moderation_provider, c.moderation_reason, c.moderation_updated_at,
+            COALESCE(u.username, 'unknown') AS author_username, u.email AS author_email,
+            u.display_name AS author_display_name, p.user_id AS post_owner_id,
+            (SELECT COUNT(*) FROM platform_reports r WHERE r.content_type='comment' AND r.content_id=c.id AND r.status IN ('open','reviewing')) AS open_report_count,
+            (SELECT GROUP_CONCAT(DISTINCT r.reason) FROM platform_reports r WHERE r.content_type='comment' AND r.content_id=c.id AND r.status IN ('open','reviewing')) AS report_reasons
+       FROM comments c
+       LEFT JOIN users u ON u.id = c.user_id
+       LEFT JOIN posts p ON p.id = c.post_id
+      WHERE ${where}
+      ORDER BY CASE c.moderation_severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, c.created_at DESC
+      LIMIT ?`,
+    limit);
+  const [pending, blocked, hidden, reported, appeals] = await Promise.all([
+    one(env, "SELECT COUNT(*) AS count FROM comments WHERE deleted_at IS NULL AND moderation_status='pending'"),
+    one(env, "SELECT COUNT(*) AS count FROM comments WHERE deleted_at IS NULL AND moderation_status='blocked'"),
+    one(env, "SELECT COUNT(*) AS count FROM comments WHERE deleted_at IS NULL AND moderation_status='hidden'"),
+    one(env, "SELECT COUNT(DISTINCT c.id) AS count FROM comments c JOIN platform_reports r ON r.content_type='comment' AND r.content_id=c.id WHERE c.deleted_at IS NULL AND r.status IN ('open','reviewing')"),
+    one(env, "SELECT COUNT(*) AS count FROM comment_restriction_appeals WHERE status='pending'"),
+  ]);
+  return json({
+    comments: rows.map((row) => ({
+      ...row,
+      category_label: moderationCategoryLabel(row.moderation_category),
+      report_reasons: row.report_reasons ? String(row.report_reasons).split(',').filter(Boolean) : [],
+    })),
+    counts: {
+      pending: Number(pending?.count ?? 0),
+      blocked: Number(blocked?.count ?? 0),
+      hidden: Number(hidden?.count ?? 0),
+      reported: Number(reported?.count ?? 0),
+      appeals: Number(appeals?.count ?? 0),
+    },
+  });
+}
+
+async function moderationCommentAction(request, env, params) {
+  const moderator = await requireModerator(request, env);
+  const body = await request.json().catch(() => ({}));
+  const action = String(body.action ?? '').toLowerCase();
+  if (!['approve', 'restore', 'remove'].includes(action)) {
+    throw new HttpError(400, 'invalid_action', 'Choose approve, restore or remove');
+  }
+  const noteRaw = String(body.note ?? body.reason ?? '').trim().slice(0, 1000);
+  const note = noteRaw || `Moderator ${action} comment`;
+  const comment = await one(env, 'SELECT * FROM comments WHERE id = ?', params.id);
+  if (!comment) throw new HttpError(404, 'not_found', 'No such comment');
+  const ts = now();
+  if (action === 'remove') {
+    const result = await run(env,
+      "UPDATE comments SET deleted_at = ?, moderation_status = 'removed', moderation_updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+      ts, ts, comment.id);
+    if (!Number(result?.meta?.changes ?? 0)) throw new HttpError(409, 'already_moderated', 'This comment was already removed');
+    await run(env, 'DELETE FROM comment_pins WHERE comment_id = ?', comment.id).catch(() => {});
+    await run(env,
+      'INSERT INTO moderation_audit (id, moderator_id, target_user_id, action, reason, created_at) VALUES (?,?,?,?,?,?)',
+      crypto.randomUUID(), moderator.id, comment.user_id, 'comment_removed', note, ts);
+    await recordCommentEvent(env, {
+      commentId: comment.id, userId: comment.user_id, postId: comment.post_id, action: 'removed',
+      category: comment.moderation_category, severity: comment.moderation_severity,
+      explanation: note, reviewerId: moderator.id, reviewNote: note, createdAt: ts, detected: true, confirmed: true,
+    });
+    return json({ success: true, action: 'remove', id: comment.id });
+  }
+  if (comment.deleted_at) throw new HttpError(409, 'already_removed', 'This comment was removed; it cannot be approved.');
+  const current = String(comment.moderation_status ?? 'visible');
+  if (current === 'visible') throw new HttpError(409, 'already_moderated', 'This comment is already visible');
+  const result = await run(env,
+    "UPDATE comments SET moderation_status = 'visible', moderation_updated_at = ? WHERE id = ? AND deleted_at IS NULL AND moderation_status = ?",
+    ts, comment.id, current);
+  if (!Number(result?.meta?.changes ?? 0)) throw new HttpError(409, 'already_moderated', 'This comment was already reviewed');
+  const auditAction = action === 'restore' ? 'comment_restored' : 'comment_approved';
+  const eventAction = action === 'restore' ? 'restored' : 'approved';
+  await run(env,
+    'INSERT INTO moderation_audit (id, moderator_id, target_user_id, action, reason, created_at) VALUES (?,?,?,?,?,?)',
+    crypto.randomUUID(), moderator.id, comment.user_id, auditAction, note, ts);
+  await recordCommentEvent(env, {
+    commentId: comment.id, userId: comment.user_id, postId: comment.post_id, action: eventAction,
+    category: comment.moderation_category, severity: comment.moderation_severity,
+    explanation: note, reviewerId: moderator.id, reviewNote: note, createdAt: ts, detected: true, confirmed: false,
+  });
+  return json({ success: true, action, id: comment.id });
+}
+
+async function moderationUserCommentHistory(request, env, params) {
+  await requireModerator(request, env);
+  const user = await one(env, 'SELECT id, username, display_name, email, created_at FROM users WHERE id = ?', params.id);
+  if (!user) throw new HttpError(404, 'not_found', 'Account not found');
+  const [events, enforcements, appeals, comments, reports] = await Promise.all([
+    all(env, `SELECT e.*, c.body AS comment_body FROM comment_moderation_events e LEFT JOIN comments c ON c.id = e.comment_id WHERE e.user_id = ? ORDER BY e.created_at DESC LIMIT 100`, user.id),
+    all(env, 'SELECT * FROM moderation_enforcements WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', user.id),
+    all(env, `SELECT a.*, e.reason AS enforcement_reason, e.expires_at AS enforcement_expires_at, e.status AS enforcement_status
+                FROM comment_restriction_appeals a LEFT JOIN moderation_enforcements e ON e.id = a.enforcement_id
+               WHERE a.user_id = ? ORDER BY a.created_at DESC LIMIT 50`, user.id),
+    all(env, 'SELECT id, post_id, body, created_at, deleted_at, moderation_status, moderation_category, moderation_severity FROM comments WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', user.id),
+    all(env, `SELECT r.id, r.reason, r.status, r.priority, r.content_type, r.content_id, r.created_at,
+                     p.username AS reporter_username
+                FROM platform_reports r LEFT JOIN users p ON p.id = r.reporter_id
+               WHERE r.target_user_id = ? ORDER BY r.created_at DESC LIMIT 50`, user.id),
+  ]);
+  return json({
+    user,
+    events: events.map((event) => ({
+      ...event,
+      signals: (() => { try { return JSON.parse(event.signals_json || '[]'); } catch { return []; } })(),
+    })),
+    enforcements,
+    appeals,
+    comments,
+    reports,
+  });
+}
+
+async function moderationCommentAppeals(request, env) {
+  await requireModerator(request, env);
+  const status = String(new URL(request.url).searchParams.get('status') ?? 'pending').toLowerCase();
+  if (!['pending', 'approved', 'rejected', 'all'].includes(status)) {
+    throw new HttpError(400, 'invalid_status', 'Invalid appeal filter');
+  }
+  const where = status === 'all' ? '' : 'WHERE a.status = ?';
+  const params = status === 'all' ? [] : [status];
+  const appeals = await all(env,
+    `SELECT a.*, u.username, u.email, e.action AS enforcement_action, e.reason AS enforcement_reason,
+            e.expires_at AS enforcement_expires_at, e.status AS enforcement_status, e.created_at AS enforcement_created_at
+       FROM comment_restriction_appeals a
+       LEFT JOIN users u ON u.id = a.user_id
+       LEFT JOIN moderation_enforcements e ON e.id = a.enforcement_id
+       ${where}
+      ORDER BY a.created_at DESC LIMIT 200`,
+    ...params);
+  return json({ appeals });
+}
+
+async function decideCommentAppeal(request, env, params) {
+  const moderator = await requireModerator(request, env);
+  const body = await request.json().catch(() => ({}));
+  const decision = String(body.decision ?? body.status ?? '').toLowerCase();
+  const approve = ['approve', 'approved', 'accept', 'grant'].includes(decision);
+  const reject = ['reject', 'rejected', 'deny', 'decline'].includes(decision);
+  if (!approve && !reject) throw new HttpError(400, 'invalid_decision', 'Choose approve or reject');
+  const appeal = await one(env, 'SELECT * FROM comment_restriction_appeals WHERE id = ?', params.id);
+  if (!appeal) throw new HttpError(404, 'not_found', 'Appeal not found');
+  if (appeal.status !== 'pending') throw new HttpError(409, 'already_reviewed', 'This appeal was already reviewed');
+  const note = String(body.note ?? body.review_note ?? '').trim().slice(0, 1000);
+  const ts = now();
+  const status = approve ? 'approved' : 'rejected';
+  const result = await run(env,
+    "UPDATE comment_restriction_appeals SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
+    status, moderator.id, ts, note || null, ts, appeal.id);
+  if (!Number(result?.meta?.changes ?? 0)) throw new HttpError(409, 'already_reviewed', 'This appeal was already reviewed');
+  if (approve) {
+    await run(env,
+      "UPDATE moderation_enforcements SET status = 'revoked', expires_at = ? WHERE id = ? AND status = 'active'",
+      ts, appeal.enforcement_id).catch(() => {});
+  }
+  await run(env,
+    'INSERT INTO moderation_audit (id, moderator_id, target_user_id, action, reason, created_at) VALUES (?,?,?,?,?,?)',
+    crypto.randomUUID(), moderator.id, appeal.user_id, `comment_restriction_appeal_${status}`,
+    note || `Comment restriction appeal ${status}`, ts);
+  await recordCommentEvent(env, {
+    userId: appeal.user_id, action: approve ? 'appeal_approved' : 'appeal_rejected', category: 'appeal',
+    explanation: note || `Comment restriction appeal ${status}`, reviewerId: moderator.id,
+    reviewNote: note, createdAt: ts, detected: true, confirmed: !approve,
+  });
+  return json({ success: true, status });
+}
+
+async function myCommentRestriction(request, env) {
+  const user = await requireUser(request, env);
+  const restriction = await activeCommentRestriction(env, user.id);
+  const appeal = await one(env,
+    `SELECT id, status, reason, created_at, reviewed_at, review_note
+       FROM comment_restriction_appeals WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`, user.id);
+  return json({
+    restricted: Boolean(restriction),
+    restriction: restriction ? {
+      id: restriction.id, reason: restriction.reason,
+      expires_at: restriction.expires_at, created_at: restriction.created_at,
+    } : null,
+    appeal: appeal ?? null,
+  });
+}
+
+async function submitCommentRestrictionAppeal(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const reason = String(body.reason ?? '').trim();
+  if (reason.length < 10 || reason.length > 1000) {
+    throw new HttpError(400, 'invalid_appeal', 'Explain why you are appealing in 10–1000 characters.');
+  }
+  const restriction = await activeCommentRestriction(env, user.id);
+  if (!restriction) throw new HttpError(400, 'no_active_restriction', 'There is no active comment restriction to appeal.');
+  const existing = await one(env, 'SELECT id FROM comment_restriction_appeals WHERE enforcement_id = ?', restriction.id);
+  if (existing) throw new HttpError(409, 'appeal_exists', 'You already appealed this restriction.');
+  const id = crypto.randomUUID();
+  const ts = now();
+  const result = await run(env,
+    `INSERT INTO comment_restriction_appeals (id, user_id, enforcement_id, reason, status, created_at, updated_at)
+     SELECT ?,?,?,?,'pending',?,?
+      WHERE NOT EXISTS (SELECT 1 FROM comment_restriction_appeals WHERE enforcement_id = ?)`,
+    id, user.id, restriction.id, reason, ts, ts, restriction.id);
+  if (!Number(result?.meta?.changes ?? 0)) throw new HttpError(409, 'appeal_exists', 'You already appealed this restriction.');
+  await recordCommentEvent(env, {
+    userId: user.id, action: 'appeal_submitted', category: 'appeal',
+    explanation: 'User submitted a comment restriction appeal', createdAt: ts, detected: true, confirmed: false,
+  });
+  return json({ appeal: { id, status: 'pending', created_at: ts } }, 201);
 }
 
 /* Account disablement and appeals ----------------------------------------- */
@@ -8962,6 +9827,34 @@ async function saveSetting(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const key = String(params.key ?? '');
   if (!/^[a-z0-9-]{1,40}$/i.test(key)) throw new HttpError(400, 'invalid_key', 'Bad setting name');
+  if (key === 'commentKeywords') {
+    if (!Array.isArray(body.value)) throw new HttpError(400, 'invalid_settings', 'Hidden words must be a list.');
+    const clean = sanitizeHiddenWords(body.value);
+    await run(env,
+      `INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      user.id, key, JSON.stringify(clean), now());
+    invalidateCommentCache(env, user.id);
+    return json({ saved: true, key, value: clean });
+  }
+  if (key === 'hideOffensiveComments') {
+    if (typeof body.value !== 'boolean') throw new HttpError(400, 'invalid_settings', 'Offensive comment filter must be true or false.');
+    await run(env,
+      `INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      user.id, key, JSON.stringify(body.value), now());
+    invalidateCommentCache(env, user.id);
+    return json({ saved: true, key, value: body.value });
+  }
+  if (key === 'commentsFrom') {
+    if (!['everyone', 'followers', 'off'].includes(body.value)) throw new HttpError(400, 'invalid_settings', 'Invalid comment audience.');
+    await run(env,
+      `INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      user.id, key, JSON.stringify(body.value), now());
+    invalidateCommentCache(env, user.id);
+    return json({ saved: true, key, value: body.value });
+  }
   // Account privacy is enforced by feed, profile and story queries, so keep it
   // on the users row rather than only recording a client preference.
   if (key === 'privateAccount') {
@@ -15625,6 +16518,19 @@ const ROUTES = [
   ['GET', /^\/api\/posts\/(?<id>[^/]+)$/, getPost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/seen$/, markPostSeen],
+  ['GET', /^\/api\/posts\/(?<id>[^/]+)\/comments\/hidden$/, listHiddenComments],
+  ['GET', /^\/api\/reels\/(?<id>[^/]+)\/comments\/hidden$/, listHiddenComments],
+  ['POST', /^\/api\/posts\/(?<id>[^/]+)\/comments\/off$/, setPostCommentsOff],
+  ['PATCH', /^\/api\/posts\/(?<id>[^/]+)\/comment-filters$/, savePostCommentFilters],
+  ['POST', /^\/api\/comments\/(?<id>[^/]+)\/report$/, reportCommentEndpoint],
+  ['POST', /^\/api\/comments\/(?<id>[^/]+)\/restore$/, restoreComment],
+  ['GET', /^\/api\/account\/comment-restriction$/, myCommentRestriction],
+  ['POST', /^\/api\/account\/comment-appeals$/, submitCommentRestrictionAppeal],
+  ['GET', /^\/api\/moderation\/comments$/, moderationComments],
+  ['PATCH', /^\/api\/moderation\/comments\/(?<id>[^/]+)$/, moderationCommentAction],
+  ['GET', /^\/api\/moderation\/comment-appeals$/, moderationCommentAppeals],
+  ['PATCH', /^\/api\/moderation\/comment-appeals\/(?<id>[^/]+)$/, decideCommentAppeal],
+  ['GET', /^\/api\/moderation\/users\/(?<id>[^/]+)\/comment-history$/, moderationUserCommentHistory],
   ['POST', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['DELETE', /^\/api\/comments\/(?<id>[^/]+)\/like$/, likeComment],
   ['POST', /^\/api\/comments\/(?<id>[^/]+)\/pin$/, pinComment],

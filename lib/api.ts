@@ -2081,7 +2081,7 @@ export type PlatformReportInput = {
   content_type: 'user' | 'post' | 'reel' | 'comment' | 'message' | 'live' | 'story' | 'hashtag';
   content_id?: string;
   target_user_id?: string;
-  reason: 'spam' | 'harassment' | 'hate' | 'nudity' | 'violence' | 'scam' | 'impersonation' | 'self_harm' | 'false_info' | 'intellectual_property' | 'other';
+  reason: 'spam' | 'harassment' | 'bullying' | 'threats' | 'hate' | 'nudity' | 'violence' | 'scam' | 'impersonation' | 'self_harm' | 'false_info' | 'intellectual_property' | 'other';
   details?: string;
 };
 

@@ -26,8 +26,9 @@ import { goBack } from '@/utils/navigation';
 const API_REASON: Record<CommentReportReason, PlatformReportInput['reason']> = {
   spam: 'spam',
   harassment: 'harassment',
+  bullying: 'bullying',
+  threats: 'threats',
   hate: 'hate',
-  false: 'false_info',
   other: 'other',
 };
 

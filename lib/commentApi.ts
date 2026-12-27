@@ -27,6 +27,9 @@ export type CommentApiRow = {
   like_count?: number | null;
   liked_by_me?: boolean | number | null;
   pinned?: boolean | number | null;
+  moderation_status?: 'visible' | 'hidden' | 'pending' | 'blocked' | 'removed' | string;
+  hidden?: boolean;
+  held?: boolean;
 };
 
 export type CommentPage = {
@@ -35,10 +38,10 @@ export type CommentPage = {
 };
 
 export type CommentResult =
-  | { ok: true; row?: CommentApiRow | null }
-  | { ok: false; offline: boolean; message: string };
+  | { ok: true; row?: CommentApiRow | null; hidden?: boolean; held?: boolean; moderationStatus?: string }
+  | { ok: false; offline: boolean; message: string; code?: string; status?: number };
 
-type FailureResult = { ok: false; offline: boolean; message: string };
+type FailureResult = { ok: false; offline: boolean; message: string; code?: string; status?: number };
 
 function failure(error: unknown): FailureResult {
   if (error instanceof ApiError) {
@@ -46,6 +49,8 @@ function failure(error: unknown): FailureResult {
       ok: false,
       offline: error.status === 404 || error.status === 405,
       message: error.message,
+      ...(error.code ? { code: error.code } : {}),
+      status: error.status,
     };
   }
   return { ok: false, offline: true, message: 'No connection' };
@@ -167,7 +172,14 @@ export async function postComment(
         }),
       }
     );
-    return { ok: true, row };
+    const status = row?.moderation_status;
+    return {
+      ok: true,
+      row,
+      moderationStatus: status,
+      hidden: row?.hidden === true || status === 'hidden',
+      held: row?.held === true || status === 'pending',
+    };
   } catch (error) {
     return failure(error);
   }
@@ -229,5 +241,79 @@ export function setCommentingOff(postId: string, off: boolean): Promise<CommentR
   return send(`/api/posts/${encodeURIComponent(postId)}/comments/off`, {
     method: 'POST',
     body: JSON.stringify({ off }),
+  });
+}
+
+/** PATCH /api/posts/:id/comment-filters — creator-controlled comment filters. */
+export async function savePostCommentFilters(
+  postId: string,
+  patch: { hideOffensive?: boolean; filterReported?: boolean; allowFrom?: 'everyone' | 'followers' | 'nobody' }
+): Promise<CommentResult> {
+  try {
+    await apiRequest(`/api/posts/${encodeURIComponent(postId)}/comment-filters`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    return { ok: true };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export type HiddenCommentRow = {
+  id: string;
+  post_id: string;
+  user_id?: string;
+  username: string;
+  display_name?: string | null;
+  avatar_url?: string | null;
+  body: string;
+  text?: string;
+  parent_id?: string | null;
+  created_at: string;
+  status: 'hidden' | 'pending' | 'blocked' | string;
+  reason: string;
+  can_restore: boolean;
+};
+
+/** GET /api/posts/:id/comments/hidden — post owner or staff only. */
+export async function fetchHiddenComments(
+  postId: string,
+  resource: CommentResource = 'posts'
+): Promise<HiddenCommentRow[]> {
+  const read = async (kind: CommentResource) => {
+    const data = await apiRequest<{ comments?: HiddenCommentRow[] }>(
+      `/api/${kind}/${encodeURIComponent(postId)}/comments/hidden`
+    );
+    return Array.isArray(data?.comments) ? data.comments : [];
+  };
+  if (resource === 'posts') return read('posts');
+  try {
+    return await read('reels');
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 405)) throw error;
+    return read('posts');
+  }
+}
+
+/** POST /api/comments/:id/restore — post owner (filter-hidden) or moderator. */
+export function restoreCommentRequest(commentId: string): Promise<CommentResult> {
+  return send(`/api/comments/${encodeURIComponent(commentId)}/restore`, { method: 'POST' });
+}
+
+export type CommentRestrictionStatus = {
+  restricted: boolean;
+  restriction: { id: string; reason: string; expires_at: string | null; created_at: string } | null;
+  appeal: { id: string; status: string; reason: string; created_at: string; reviewed_at?: string | null; review_note?: string | null } | null;
+};
+
+export function fetchCommentRestriction(): Promise<CommentRestrictionStatus> {
+  return apiRequest<CommentRestrictionStatus>('/api/account/comment-restriction');
+}
+
+export async function submitCommentRestrictionAppeal(reason: string): Promise<{ appeal: { id: string; status: string; created_at: string } }> {
+  return apiRequest('/api/account/comment-appeals', {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
   });
 }
