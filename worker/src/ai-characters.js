@@ -1303,11 +1303,11 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
     let apifyFailed = false;
     if (fresh.length) {
       let items = ['apify', 'gallery-dl', 'instaloader'].includes(first.provider) && Array.isArray(first.mediaItems) && first.mediaItems.length ? first.mediaItems : null;
-      if (!items && first.provider !== 'embed' && String(env.APIFY_TOKEN ?? '').trim()) {
+      if (!items && String(env.APIFY_TOKEN ?? '').trim()) {
         try { items = await apifyPosts(env, username, 30); }
         catch { apifyFailed = true; }
       }
-      if (first.provider !== 'embed' && (!Array.isArray(items) || !items.length) && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
+      if ((!Array.isArray(items) || !items.length) && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
         try {
           const fallback = await galleryDlPosts(env, username, 30);
           if (Array.isArray(fallback) && fallback.length) items = fallback;
@@ -2659,7 +2659,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         await env.FILES.put(apifyKey, JSON.stringify(first.mediaItems), { httpMetadata: { contentType: 'application/json' } });
       }
       const publicEmbedUsed = first.provider === 'embed';
-      if (!apifyKey && !publicEmbedUsed && String(env.APIFY_TOKEN ?? '').trim()) {
+      if (!apifyKey && String(env.APIFY_TOKEN ?? '').trim()) {
         try {
           const items = await apifyPosts(env, username, INITIAL_LIMIT, deadline);
           if (items?.length) {
@@ -2670,7 +2670,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           resolverError = `Apify media lookup failed: ${String(error?.message ?? error).slice(0, 140)}`;
         }
       }
-      if (!apifyKey && !publicEmbedUsed && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
+      if (!apifyKey && String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()) {
         try {
           const items = await galleryDlPosts(env, username, INITIAL_LIMIT, deadline);
           if (items?.length) {
