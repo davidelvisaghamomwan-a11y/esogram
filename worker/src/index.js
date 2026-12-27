@@ -90,7 +90,7 @@ async function run(env, sql, ...args) {
 
 const SCHEMA = [
   ...AI_CHARACTER_SCHEMA,
-  `CREATE TABLE IF NOT EXISTS home_feed_snapshots (viewer_id TEXT PRIMARY KEY, body TEXT NOT NULL, built_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS home_page_cache (viewer_id TEXT PRIMARY KEY, body TEXT NOT NULL, built_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, advertiser_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT, media_url TEXT NOT NULL, media_type TEXT NOT NULL CHECK(media_type IN ('IMAGE','VIDEO')), cta_type TEXT NOT NULL CHECK(cta_type IN ('LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE')), cta_url TEXT NOT NULL, target_audience_json TEXT NOT NULL DEFAULT '{}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, bid_cents INTEGER NOT NULL CHECK(bid_cents > 0), pricing TEXT NOT NULL CHECK(pricing IN ('CPM','CPC')), placement TEXT NOT NULL CHECK(placement IN ('FEED','REELS','STORY','EXPLORE')), status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','PENDING_REVIEW','ACTIVE','PAUSED','ENDED','REJECTED')), start_at TEXT, end_at TEXT, impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'ADVERTISER', advertiser_label TEXT, advertiser_avatar_key TEXT, media_key TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_delivery ON ads(status, placement, start_at, end_at)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_owner ON ads(advertiser_id, created_at DESC)`,
@@ -4223,15 +4223,21 @@ async function homeFromSnapshot(request, env, url) {
   }
   const viewer = await currentUser(request, env);
   if (!viewer) return null;
-  const row = await one(env, 'SELECT body, built_at FROM home_feed_snapshots WHERE viewer_id = ?', viewer.id);
+  // A cache problem must never fail the feed: on any error, build it fresh.
+  let row = null;
+  try {
+    row = await one(env, 'SELECT body, built_at FROM home_page_cache WHERE viewer_id = ?', viewer.id);
+  } catch (err) {
+    console.error('home snapshot read failed', String(err?.message ?? err));
+  }
   if (row && Date.now() - Number(row.built_at) < HOME_SNAPSHOT_TTL_MS) {
     return new Response(row.body, { headers: { 'content-type': JSON_CT, 'cache-control': 'no-store', ...CORS } });
   }
   const fresh = await home(request, env);
   if (fresh.ok) {
-    const body = await fresh.clone().text();
     try {
-      await run(env, 'INSERT OR REPLACE INTO home_feed_snapshots (viewer_id, body, built_at) VALUES (?,?,?)', viewer.id, body, Date.now());
+      const body = await fresh.clone().text();
+      await run(env, 'INSERT OR REPLACE INTO home_page_cache (viewer_id, body, built_at) VALUES (?,?,?)', viewer.id, body, Date.now());
     } catch (err) {
       console.error('home snapshot save failed', String(err?.message ?? err));
     }
@@ -4241,7 +4247,7 @@ async function homeFromSnapshot(request, env, url) {
 
 async function clearHomeSnapshots(env) {
   try {
-    await run(env, 'DELETE FROM home_feed_snapshots');
+    await run(env, 'DELETE FROM home_page_cache');
   } catch (err) {
     console.error('home snapshot clear failed', String(err?.message ?? err));
   }
