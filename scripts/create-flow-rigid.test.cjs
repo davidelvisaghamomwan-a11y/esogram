@@ -69,7 +69,8 @@ assert.match(editor, /if \(!mediaReady\) return;/, 'Next and Your Story ignore p
 
 const dock = read('src/screens/TikTokStyleEditor/editorChrome.tsx');
 assert.match(dock, /const locked = busy \|\| disabled;/, 'dock locks actions while media loads');
-assert.match(dock, /accessibilityLabel="Your Story" onPress=\{onStory\} disabled=\{locked\}/, 'Your Story is disabled until media loads');
+assert.match(dock, /accessibilityLabel=\{storyLabel\} onPress=\{onStory\} disabled=\{locked\}/, 'Your Story is disabled until media loads');
+assert.doesNotMatch(dock, /accessibilityLabel="Edit video"/, 'the dock has no Edit button');
 assert.match(dock, /accessibilityLabel="Next" onPress=\{onNext\} disabled=\{locked\}/, 'Next is disabled until media loads');
 
 console.log('Rigid Create flow checks passed: gallery > editor only; capture > editor; selector/Ready-to-edit removed; preview loading guards added.');

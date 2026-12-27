@@ -194,7 +194,6 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
   }, [favoriteIds, mode]);
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
-  const selected = data?.filters.find((item) => item.id === selectedId);
   const thumbSize = compact ? 48 : 72;
   const listData: Array<{ key: string; filter: OnlineFilter | null }> = [
     { key: '__original__', filter: null },
@@ -311,11 +310,6 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource,
           ) : null}
         />
       )}
-      {compact ? null : (
-        <Text numberOfLines={1} style={styles.credit}>
-          {selected ? `${selected.name} · ${selected.licence.attribution}` : 'Free filters: Striped Purple (MIT) · Slay (CC BY 4.0) · DAEDAL & GTG (CC0) · PhotDev'}
-        </Text>
-      )}
     </View>
   );
 }
@@ -352,5 +346,4 @@ const styles = StyleSheet.create({
   retryButton: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: '#FFFFFF' },
   retryText: { color: '#111111', fontSize: 12, fontWeight: '700' },
   downloadError: { color: '#FF9A9A', fontSize: 12, paddingHorizontal: 4 },
-  credit: { color: '#6E6E73', fontSize: 10, paddingHorizontal: 4, paddingTop: 2 },
 });

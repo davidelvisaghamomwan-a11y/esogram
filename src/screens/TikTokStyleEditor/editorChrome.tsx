@@ -12,7 +12,7 @@ type Icon = ComponentProps<typeof Ionicons>['name'];
 
 export const EDITOR_PINK = '#FF2856';
 
-export function EditorIcon({ label, icon, glyph, iconNode, onPress, disabled, selected, rail, railTitle }: {
+export function EditorIcon({ label, icon, glyph, iconNode, onPress, disabled, selected, rail, railTitle, iconOnly }: {
   label: string;
   icon?: Icon;
   glyph?: string;
@@ -22,6 +22,8 @@ export function EditorIcon({ label, icon, glyph, iconNode, onPress, disabled, se
   selected?: boolean;
   rail?: boolean;
   railTitle?: string;
+  /** Keeps the icon size but hides the text label, like the TikTok video rail. */
+  iconOnly?: boolean;
 }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }}
@@ -30,13 +32,13 @@ export function EditorIcon({ label, icon, glyph, iconNode, onPress, disabled, se
       {iconNode ? iconNode : icon ? <Ionicons name={icon} size={railTitle ? 22 : rail ? 30 : 27} color={rail ? chrome.text : selected ? EDITOR_PINK : chrome.text} style={styles.shadow} /> : (
         <Text style={[styles.glyph, styles.shadow]}>{glyph}</Text>
       )}
-      {railTitle ? <Text numberOfLines={1} style={[styles.railTitle, styles.shadow]}>{railTitle}</Text> : null}
+      {railTitle && !iconOnly ? <Text numberOfLines={1} style={[styles.railTitle, styles.shadow]}>{railTitle}</Text> : null}
     </Pressable>
   );
 }
 
 export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet, busy, disabled = false, avatar, bottom, onToggle, onAdd,
-  onSelect, onDelete, onStory, onNext, onLayout, children, trayToggle = true, showTray = true, transparent = false, storySelected = false, photo = false }: {
+  onSelect, onDelete, onStory, onNext, onLayout, children, trayToggle = true, showTray = true, transparent = false, storySelected = false, photo = false, video = false, storyLabel = 'Your Story' }: {
   clips: EditorClip[];
   thumbnails: Record<string, string>;
   current: number;
@@ -63,6 +65,9 @@ export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet
   showTray?: boolean;
   transparent?: boolean;
   storySelected?: boolean;
+  /** Video edit screen uses the dark Story pill and the Next arrow. */
+  video?: boolean;
+  storyLabel?: string;
 }) {
   const locked = busy || disabled;
   return (
@@ -99,16 +104,17 @@ export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet
         </ScrollView>
       ) : null}
       <View style={styles.actions}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Your Story" onPress={onStory} disabled={locked}
-          accessibilityState={{ disabled: locked }} style={[styles.publish, styles.story, photo && styles.publishPhoto, locked && styles.disabled]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={storyLabel} onPress={onStory} disabled={locked}
+          accessibilityState={{ disabled: locked }} style={[styles.publish, styles.story, video && styles.storyDark, photo && styles.publishPhoto, locked && styles.disabled]}>
           {avatar ? <Image source={{ uri: avatar }} style={styles.avatar} contentFit="cover" /> : (
-            <Ionicons name="person-circle-outline" size={27} color="#171717" />
+            <Ionicons name="person-circle-outline" size={27} color={video ? '#FFFFFF' : '#171717'} />
           )}
-          <Text style={[styles.buttonText, styles.storyText]}>Your Story</Text>
+          <Text style={[styles.buttonText, styles.storyText, video && styles.videoText]}>{storyLabel}</Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Next" onPress={onNext} disabled={locked}
           accessibilityState={{ disabled: locked }} style={[styles.publish, styles.next, photo && styles.publishPhoto, locked && styles.disabled]}>
           <Text style={styles.buttonText}>Next</Text>
+          {video ? <Ionicons name="arrow-forward" size={18} color={chrome.text} /> : null}
         </Pressable>
       </View>
     </View>
@@ -135,8 +141,10 @@ const styles = StyleSheet.create({
   publish: { flex: 1, borderRadius: 32, minHeight: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 },
   publishPhoto: { borderRadius: 10 },
   story: { backgroundColor: '#FFFFFF' },
+  storyDark: { backgroundColor: chrome.surfaceRaised },
   next: { backgroundColor: chrome.primary },
   avatar: { width: 28, height: 28, borderWidth: 2, borderColor: '#27C8ED', borderRadius: 15 },
   buttonText: { color: chrome.text, fontFamily: fonts2026.sansSemiBold, fontSize: 15, fontWeight: '600' },
   storyText: { color: chrome.actionText },
+  videoText: { color: chrome.text },
 });

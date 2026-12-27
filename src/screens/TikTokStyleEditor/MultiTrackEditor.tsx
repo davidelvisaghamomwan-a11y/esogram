@@ -84,7 +84,7 @@ const tools: { id: Tool; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'overlay', icon: 'layers-outline' },
 ];
 const hitSlop = { top: 8, bottom: 8, left: 6, right: 6 };
-const TRIM_HANDLE_W = 22;
+const TRIM_HANDLE_W = 24;
 /** Width taken by the add-clip button after the last clip. */
 const ADD_SLOT_WIDTH = 48;
 const frameCache = new Map<string, string[]>();
@@ -164,7 +164,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const names = labels[language.code as keyof typeof labels] ?? labels.en;
   const editNames = editLabels[language.code as keyof typeof editLabels] ?? editLabels.en;
   const [expanded, setExpanded] = useState(false);
-  const [editMode, setEditMode] = useState(false);
+  const [editMode, setEditMode] = useState(true);
   const [editNotice, setEditNotice] = useState('');
   const [splitting, setSplitting] = useState(false);
   const [voiceClipId, setVoiceClipId] = useState<string | null>(null);
@@ -191,9 +191,14 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const [pinching, setPinching] = useState(false);
   const minPps = timelineMinPixelsPerSecond(total, trackWidth);
   const maxPps = Math.max(minPps, timelineMaxPixelsPerSecond(trackWidth));
-  const defaultPps = timelineDefaultPixelsPerSecond(total, trackWidth);
+  // Keep the same scale when a clip is trimmed, so its edge moves with the finger and can be extended again.
+  const untrimmedTotal = clips.reduce((sum, item) => sum + Math.max(
+    clipOutputDuration(item, speed),
+    (item.type === 'video' ? item.sourceDuration : item.end) / Math.max(0.25, Math.abs(effectiveClipSpeed(item, speed))),
+  ), 0);
+  const defaultPps = timelineDefaultPixelsPerSecond(Math.max(total, untrimmedTotal), trackWidth);
   const pixelsPerSecond = zoom === 'default'
-    ? Math.max(minPps, Math.min(maxPps, defaultPps))
+    ? Math.max(0.02, Math.min(maxPps, defaultPps))
     : zoom === 'fit'
       ? minPps
       : clampTimelinePixelsPerSecond(zoom, total, trackWidth);
@@ -424,8 +429,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const previewWidth = curveCustomOpen ? previewHeight * 9 / 16 : captionSheet || renderMagic || adjustSheetOpen ? width : standardPreview.width;
   const sheetOverlayOpen = Boolean(captionSheet || renderMagic || adjustSheetOpen);
   const hideTimelineChrome = Boolean(adjustSheetOpen || captionSheet);
-  const trimLeftX = (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX - TRIM_HANDLE_W / 2;
-  const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0);
+  const trimLeftX = (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX;
+  const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0) - TRIM_HANDLE_W;
   const playheadX = playhead * pixelsPerSecond - scrollX;
 
   const clipWidths = clips.map((clip) => Math.max(1, clipOutputDuration(clip, speed) * pixelsPerSecond));
@@ -463,11 +468,11 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
 
   return <View style={[styles.root, { paddingTop: captionSheet ? 8 : insets.top, paddingBottom: Math.max(insets.bottom, captionSheet ? 4 : 12) + 8 }]}>
     {captionSheet ? null : speedClipId ? <View style={styles.speedTopGap} /> : <View style={[styles.header, compact && styles.compactBar]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={hitSlop} onPress={onBack} style={styles.headerButton}>
-        <Ionicons name="chevron-back" size={27} color="#FFFFFF" />
+      <Pressable accessibilityRole="button" accessibilityLabel="Cancel" hitSlop={hitSlop} onPress={onBack} style={styles.headerButton}>
+        <Text style={styles.headerText}>Cancel</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Next" hitSlop={hitSlop} onPress={onNext} style={[styles.headerButton, styles.next]}>
-        <Ionicons name="arrow-forward" size={24} color="#FFFFFF" />
+      <Pressable accessibilityRole="button" accessibilityLabel="Save" hitSlop={hitSlop} onPress={onNext} style={styles.headerButton}>
+        <Text style={styles.headerText}>Save</Text>
       </Pressable>
     </View>}
     <View style={[styles.preview, { width: previewWidth, height: previewHeight }, sheetOverlayOpen && styles.adjustPreview, speedClipId && styles.speedPreview]}>
@@ -589,17 +594,17 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
           </ScrollView>
         </GestureDetector>
         <View pointerEvents="none" style={[styles.playhead, { left: playheadX - 1 }]} />
-        {editMode && activeClip?.type === 'video' ? <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-          <View accessibilityRole="adjustable" accessibilityLabel="Trim clip start" {...leftTrimPan.panHandlers}
+        {activeClip?.type === 'video' ? <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+          <View accessibilityRole="adjustable" accessibilityLabel="Trim clip start" accessibilityHint="Drag left or right to shorten or lengthen the start of the clip" {...leftTrimPan.panHandlers}
             style={[styles.trimHandle, { left: trimLeftX, top: 29 }]}>
             <View style={styles.trimGrip} />
           </View>
-          <View accessibilityRole="adjustable" accessibilityLabel="Trim clip end" {...rightTrimPan.panHandlers}
+          <View accessibilityRole="adjustable" accessibilityLabel="Trim clip end" accessibilityHint="Drag left or right to shorten or lengthen the end of the clip" {...rightTrimPan.panHandlers}
             style={[styles.trimHandle, { left: trimRightX, top: 29 }]}>
             <View style={styles.trimGrip} />
           </View>
         </View> : null}
-        {editMode && activeClip?.type === 'video' ? <View pointerEvents="none" style={styles.trimDuration}>
+        {activeClip?.type === 'video' ? <View pointerEvents="none" style={styles.trimDuration}>
           <Text style={styles.trimDurationText}>{formatDuration(clipOutputDuration(activeClip, speed))}</Text>
         </View> : null}
       </View>
@@ -620,21 +625,11 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         { id: 'delete', icon: 'trash-outline', name: editNames[2] },
         { id: 'voice', icon: 'mic-outline', name: editNames[3] },
         { id: 'motion', icon: 'walk-outline', name: editNames[4] },
-        { id: 'left', icon: 'arrow-back-outline', name: editNames[8] },
-        { id: 'right', icon: 'arrow-forward-outline', name: editNames[9] },
       ] as const).map((item) => {
-        const moveDisabled = !onReorderClip || clips.length <= 1 || (item.id === 'left' && currentClip <= 0) || (item.id === 'right' && currentClip >= clips.length - 1);
-        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : item.id === 'left' || item.id === 'right' ? moveDisabled : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
+        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
         return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ disabled }} disabled={disabled}
           onPress={() => {
             if (splitPending.current) return;
-            if (item.id === 'left' || item.id === 'right') {
-              if (!onReorderClip) return;
-              const next = item.id === 'left' ? currentClip - 1 : currentClip + 1;
-              if (next >= 0 && next < clips.length) onReorderClip(currentClip, next);
-              setEditNotice('');
-              return;
-            }
             if (item.id === 'delete') {
               if (activeClip && onDelete(activeClip.id)) setEditNotice('');
               return;
@@ -668,7 +663,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
               .finally(() => { splitPending.current = false; setSplitting(false); });
           }} style={[styles.editTool, { width: toolWidth }]}>
           <Ionicons name={item.icon} color={disabled ? chrome.subtle : chrome.text} size={23} />
-          <Text numberOfLines={2} style={[styles.toolText, disabled && styles.editToolLabelDisabled]}>{item.name}</Text>
+          <Text numberOfLines={1} style={[styles.toolText, styles.editToolText, disabled && styles.editToolLabelDisabled]}>{item.name}</Text>
         </Pressable>;
       })}
     </ScrollView> : <FlatList horizontal data={canAddVideoOverlay ? tools : tools.filter((item) => item.id !== 'overlay')} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]}
@@ -692,9 +687,9 @@ const styles = StyleSheet.create({
   header: { height: 48, paddingHorizontal: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   speedTopGap: { height: 24 },
   compactBar: { height: 42 },
-  headerButton: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
-  next: { backgroundColor: chrome.primary, borderRadius: 12 },
-  preview: { alignSelf: 'center', borderRadius: 12, overflow: 'hidden', backgroundColor: '#171717' },
+  headerButton: { minWidth: TOUCH_TARGET, height: TOUCH_TARGET, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+  headerText: { color: '#FFFFFF', fontSize: 17, fontWeight: '600' },
+  preview: { alignSelf: 'center', borderRadius: 2, borderWidth: 1, borderColor: '#FFFFFF', overflow: 'hidden', backgroundColor: '#171717' },
   speedPreview: { borderRadius: 0, borderWidth: 1, borderColor: chrome.text },
   adjustPreview: { alignSelf: 'stretch', borderRadius: 0 },
   hiddenSheetContent: { display: 'none' },
@@ -731,14 +726,15 @@ const styles = StyleSheet.create({
   captionClipSelected: { backgroundColor: '#3B9CFF' },
   captionClipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
   playhead: { position: 'absolute', top: 20, bottom: 0, width: 2, backgroundColor: '#FFFFFF' },
-  trimHandle: { position: 'absolute', width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 4, elevation: 4 },
+  trimHandle: { position: 'absolute', width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 6, elevation: 6, borderWidth: 1, borderColor: 'rgba(0,0,0,0.28)' },
   trimGrip: { width: 4, height: 26, borderRadius: 2, backgroundColor: chrome.primary },
   trimDuration: { position: 'absolute', top: 2, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(18,18,18,0.85)' },
   trimDurationText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },
   dock: { flexGrow: 0, maxHeight: 80 },
   dockContent: { gap: 6, paddingHorizontal: 12, paddingTop: 6 },
   editDock: { paddingHorizontal: 12, alignItems: 'center' },
-  editTool: { minHeight: TOUCH_TARGET, height: 68, justifyContent: 'center', alignItems: 'center', gap: 3, paddingHorizontal: 2 },
+  editTool: { minHeight: TOUCH_TARGET, height: 68, justifyContent: 'center', alignItems: 'center', gap: 3, paddingHorizontal: 0 },
+  editToolText: { fontSize: 9.5, lineHeight: 12 },
   editToolLabelDisabled: { color: chrome.subtle },
   editNotice: { color: chrome.muted, fontSize: 12, textAlign: 'center', paddingHorizontal: 12 },
   tool: { height: 58, borderRadius: 10, backgroundColor: chrome.control, justifyContent: 'center', alignItems: 'center', gap: 4, paddingHorizontal: 4 },

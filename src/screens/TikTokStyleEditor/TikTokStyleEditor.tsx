@@ -1836,7 +1836,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [filterTabBoxes, setFilterTabBoxes] = useState<Record<string, { x: number; width: number }>>({});
   const filterUnderlineX = useRef(new Animated.Value(0)).current;
   const [filterCell, setFilterCell] = useState<string | null>(null);
-  const railSections = (): FilterRailSection[] => (['Trending', ...FILTER_TABS, 'Online'] as const)
+  const railSections = (): FilterRailSection[] => (['Trending', 'Online', ...FILTER_TABS] as const)
     .map((tab) => filterSections.current[tab])
     .filter((section): section is FilterRailSection => Boolean(section));
   const filterRowOffset = useRef(0);
@@ -2006,7 +2006,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const videoStageTop = fullPortraitStage ? 0 : 56 + insetTop;
   // The editor controls and dock hide under the music sheet.
   const railLayout = editorRailLayout(screenHeight - keyboardLift, insetTop, insetBottom, storyFooterHeight,
-    clip?.type === 'video' ? 8 : clip?.type === 'photo' ? (photoRailExpanded ? PHOTO_RAIL_EXPANDED_TOOLS : PHOTO_RAIL_COLLAPSED_TOOLS) : undefined,
+    clip?.type === 'video' ? 9 : clip?.type === 'photo' ? (photoRailExpanded ? PHOTO_RAIL_EXPANDED_TOOLS : PHOTO_RAIL_COLLAPSED_TOOLS) : undefined,
     clip?.type === 'photo' ? PHOTO_RAIL_TOGGLE_HEIGHT : 0);
   const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen && !templatesOpen;
   const videoStageInset = !fullPortraitStage && (storyFooterVisible || soundOpen || textEditing) ? storyFooterHeight : 0;
@@ -6952,28 +6952,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             scrollEnabled showsVerticalScrollIndicator={false} nestedScrollEnabled>
           {clip.type === 'video' ? (
             <>
-              <EditorIcon rail railTitle="Share" label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setError(null); setNotice(null); setShareOpen(true); }} />
-              <EditorIcon rail railTitle={t.editor.rotate.label} label={t.editor.rotate.label} icon="refresh-outline" disabled={templatesOpen || busy} onPress={rotateVideo} />
-              <EditorIcon rail railTitle="Crop" label="Crop" icon="crop-outline" selected={videoSizeOpen} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); if (!videoSizeOpen) setVideoSizeOpen(true); }} />
-              <EditorIcon rail label="Edit clips" railTitle="Edit" icon="cut-outline" selected={videoTool === 'trim'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); savePreviewHandoff(playing); setTimelineHistoryStarted(true); setMultiTrackOpen(true); }} />
-              <EditorIcon rail railTitle="Text" label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
-              <EditorIcon rail railTitle="Stickers" label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setDrawerTab('stickers'); setReplaceStickerId(null); setPanel('stickers'); }} />
-              <EditorIcon rail railTitle="Filters" label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
-              <EditorIcon rail railTitle="Effects" label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
-              {supportsVideoBackground() ? <EditorIcon rail railTitle="Green screen" label={clip.backgroundImageUri || clip.backgroundVideoUri ? 'Change green-screen background' : 'Green screen'}
-                icon="images-outline" selected={greenScreenOpen || Boolean(clip.backgroundImageUri || clip.backgroundVideoUri)} disabled={templatesOpen || busy}
-                onPress={() => { closeCanvasSheet(); setGreenScreenOpen(true); }} /> : null}
-              <EditorIcon rail railTitle="Templates" label="Templates" icon="albums-outline" selected={templatesOpen} disabled={busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
-              <EditorIcon rail railTitle="Voiceover" label="Voiceover" icon="mic-outline" selected={voiceOpen} disabled={templatesOpen || busy} onPress={() => openVoiceover()} />
-              <EditorIcon rail railTitle="Captions" label="Captions" glyph="CC" selected={captionsOpen} disabled={templatesOpen || busy} onPress={() => {
-                if (clip?.type === 'video') {
-                  closeCanvasSheet();
-                  savePreviewHandoff(playing);
-                  setTimelineHistoryStarted(true);
-                  setMultiTrackOpen(true);
-                }
-                openCaptions();
-              }} />
+              <EditorIcon rail iconOnly railTitle="Save" label="Save edited video" icon="download-outline" disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); void downloadEdited(); }} />
+              <EditorIcon rail iconOnly railTitle="Templates" label="Templates" icon="film-outline" selected={templatesOpen} disabled={busy}
+                onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
+              <EditorIcon rail iconOnly railTitle="Text" label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
+              <EditorIcon rail iconOnly railTitle="Stickers" label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setDrawerTab('stickers'); setReplaceStickerId(null); setPanel('stickers'); }} />
+              <EditorIcon rail iconOnly railTitle="Effects" label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
+              <EditorIcon rail iconOnly railTitle="Filters" label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
+              <EditorIcon rail iconOnly railTitle="More" label="More video tools" icon="add" disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); setMoreOpen(true); }} />
+              <EditorIcon rail iconOnly railTitle="Voiceover" label="Voiceover" icon="mic-outline" selected={voiceOpen} disabled={templatesOpen || busy} onPress={() => openVoiceover()} />
+              <EditorIcon rail iconOnly railTitle="More" label="Show more video tools" icon="chevron-down" disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); setMoreOpen(true); }} />
             </>
           ) : (
             <>
@@ -7111,6 +7102,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <GridTool styles={styles} label="Captions" glyph="CC" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
             {clip.type === 'video' ? (
               <>
+                <GridTool styles={styles} label={t.editor.autocut.pill} icon="sparkles-outline" disabled={busy} onPress={() => { setMoreOpen(false); openAutoCut(); }} />
                 <GridTool styles={styles} label={`Speed ${speed}x`} icon="timer-outline" disabled={busy || Boolean(clip.freezeFrameUri)} onPress={() => openVideoTool('speed')} />
                 <GridTool styles={styles} label="Trim" icon="cut-outline" disabled={busy || Boolean(clip.freezeFrameUri)} onPress={() => openVideoTool('trim')} />
                 <GridTool styles={styles} label="Split" icon="git-merge-outline" disabled={busy || Boolean(clip.freezeFrameUri)} onPress={() => openVideoTool('split')} />
@@ -7120,6 +7112,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 <GridTool styles={styles} label="Freeze" icon="pause-circle-outline" disabled={busy || freezeBusy || Boolean(clip.freezeFrameUri)} onPress={() => { pauseVideo(); openVideoTool('freeze'); }} />
                 <GridTool styles={styles} label="Flip" icon="git-compare-outline" disabled={busy} onPress={() => { pauseVideo(); openVideoTool('flip'); }} />
                 <GridTool styles={styles} label="Animation" icon="sparkles-outline" disabled={busy} onPress={() => { pauseVideo(); openVideoTool('anim'); }} />
+                <GridTool styles={styles} label="Share" icon="arrow-redo-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setError(null); setNotice(null); setShareOpen(true); }} />
+                <GridTool styles={styles} label={t.editor.rotate.label} icon="refresh-outline" disabled={busy} onPress={rotateVideo} />
+                <GridTool styles={styles} label="Crop" icon="crop-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setVideoSizeOpen(true); }} />
+                {supportsVideoBackground() ? <GridTool styles={styles} label="Green screen" icon="images-outline" disabled={busy} onPress={() => { setMoreOpen(false); closeCanvasSheet(); setGreenScreenOpen(true); }} /> : null}
               </>
             ) : null}
             <GridTool styles={styles} label="Download" icon="download-outline" disabled={busy} onPress={() => { setMoreOpen(false); void downloadEdited(); }} />
@@ -7816,13 +7812,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               const { x, width } = event.nativeEvent.layout;
               filterAnchor.current = x + width;
             }} />
-            {(['Trending', ...FILTER_TABS, 'Online'] as const).map((tab, tabIndex) => {
+            {(['Trending', 'Online', ...FILTER_TABS] as const).map((tab) => {
               const active = filterTab === tab;
+              const tabLabel = tab === 'Online' ? 'Online Filters' : tab === 'Trending' ? pickerLabels.tabs[0] : pickerLabels.tabs[FILTER_TABS.indexOf(tab) + 1];
               return (
                 <Pressable
                   key={tab}
                   accessibilityRole="tab"
-                  accessibilityLabel={tab === 'Online' ? 'Online Filters' : pickerLabels.tabs[tabIndex]}
+                  accessibilityLabel={tabLabel}
                   hitSlop={FILTER_PICKER_HIT_SLOP}
                   accessibilityState={{ selected: active }}
                   onPress={() => pickFilterTab(tab)}
@@ -7835,7 +7832,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   }}
                   disabled={busy}
                   style={[styles.tiktokFilterTab, pickerRtl && styles.filterRtl]}>
-                  <Text style={[styles.tiktokFilterTabText, active && styles.tiktokFilterTabTextActive]}>{tab === 'Online' ? 'Online Filters' : pickerLabels.tabs[tabIndex]}</Text>
+                  <Text style={[styles.tiktokFilterTabText, active && styles.tiktokFilterTabTextActive]}>{tabLabel}</Text>
                 </Pressable>
               );
             })}
@@ -8348,6 +8345,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           showTray={storySelected || clip.type === 'photo' || videoTool === 'trim'}
           disabled={!mediaReady} avatar={avatar} transparent={fullPortraitStage} photo={clip.type === 'photo'} bottom={insetBottom} onLayout={setStoryFooterHeight}
           collapseSheet={templatesOpen}
+          video={clip.type === 'video'}
+          storyLabel={clip.type === 'video' ? 'Story' : 'Your Story'}
           onToggle={() => {
             if (templatesOpen) setTemplatesOpen(false);
             else setTrayExpanded((value) => !value);
@@ -8372,14 +8371,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             void postStory(storyAudience);
           }} onNext={goNext}>
           {storySelected && storyCutNotice(clip.type, clip.sourceDuration) ? <Text accessibilityLiveRegion="polite" style={styles.filterName}>{storyCutNotice(clip.type, clip.sourceDuration)}</Text> : null}
-          {clip.type === 'video' && !busy && !storySelected ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={t.editor.autocut.pill}
-              accessibilityState={{ selected: Boolean(autoCutPlan) }}
-              onPress={openAutoCut} style={[styles.autoCutPill, autoCutPlan && styles.autoCutPillActive]}>
-              <Ionicons name="sparkles" size={16} color="#FFFFFF" />
-              <Text style={styles.autoCutPillLabel}>{t.editor.autocut.pill}</Text>
-            </Pressable>
-          ) : null}
           {editorFontError ? <Text accessibilityRole="alert" style={styles.editorError}>Could not load text fonts. Reopen the editor to try again.</Text> : null}
           {mediaState.status === 'error' ? <Text accessibilityRole="alert" style={styles.editorError}>Could not load this media. Go back and choose it again.</Text> : null}
           {error ? <Text accessibilityRole="alert" style={styles.editorError}>{error}</Text> : null}

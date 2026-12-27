@@ -2,35 +2,35 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
 const editor = fs.readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
+const chrome = fs.readFileSync('src/screens/TikTokStyleEditor/editorChrome.tsx', 'utf8');
 const slice = (start, end) => {
   const from = editor.indexOf(start);
+  assert.ok(from >= 0, `Missing editor block: ${start}`);
   const to = editor.indexOf(end, from);
-  assert.ok(from >= 0 && to > from, `Missing editor block: ${start}`);
+  assert.ok(to > from, `Missing editor block end: ${end}`);
   return editor.slice(from, to);
 };
 
-/* Top bar: [X] [wide music pill] [Next], with no download circle. */
-const topBar = slice('<View style={styles.topBar}', '{/* Photo carousel');
-const editTopBar = topBar.slice(topBar.indexOf("step === 'edit' ? ("), topBar.indexOf(') : music ? ('));
-assert.match(topBar, /accessibilityLabel=\{step === 'edit' \? 'Close editor' : 'Back to editing'\}/, 'close button stays on the left');
-assert.match(topBar, /accessibilityLabel="Next"[\s\S]*?<Text style=\{styles\.topPrimaryLabel\}>Next<\/Text>/, 'Next stays at the right');
-assert.ok(!editTopBar.includes('downloadEdited'), 'edit top bar has no download action');
+/* Top bar: [Back] [Add sound pill] [Settings], like the TikTok reference. */
+const topBar = slice("{!drawing && !textEditing && step === 'edit' && !soundOpen && panel !== 'stickers' ? (", '{soundOpen ? <View');
+assert.match(topBar, /<EditorIcon label="Back" icon="chevron-back" onPress=\{requestClose\} \/>/, 'back arrow stays on the left');
+assert.match(topBar, /accessibilityLabel=\{music \? `Change music, \$\{music\.title\}` : 'Add sound'\}/, 'sound pill opens the picker');
+assert.match(topBar, /\{music \? music\.title : 'Add sound'\}/, 'sound pill shows the song title or Add sound');
+assert.match(topBar, /numberOfLines=\{1\} ellipsizeMode="tail"/, 'song title stays on one line');
+assert.match(topBar, /accessibilityLabel="Remove music" onPress=\{removeSound\}/, 'the X removes the chosen song');
+assert.match(topBar, /clip\.type === 'photo'\s*\?\s*<View style=\{styles\.topBarSpacer\} \/>\s*:\s*<EditorIcon label="Settings" icon="settings-outline"/, 'video shows the settings gear and photo hides it');
+assert.ok(!topBar.includes('Next'), 'Next lives in the bottom dock, not the top bar');
+assert.ok(!topBar.includes('downloadEdited'), 'the top bar has no download action');
 assert.ok(!editor.includes('Download edited media'), 'download circle is removed from the top bar');
-assert.match(editTopBar, /styles\.soundButton, styles\.soundPill, styles\.soundPillWide/, 'music pill fills the free space between close and Next');
-assert.match(editTopBar, /styles\.soundButton, styles\.soundPillWide/, 'Add music pill also fills the free space');
-assert.ok(!/style=\{styles\.soundButton\}/.test(editTopBar), 'edit-step sound pills do not keep the narrow width');
 
-assert.match(editor, /topBar: \{[^}]*gap: 8/, 'top bar has an even gap between children');
-assert.match(editor, /topActions: \{[^}]*flexShrink: 0/, 'Next action column cannot be squeezed');
-assert.match(editor, /publishButton: \{[^}]*flexShrink: 0/, 'Next button cannot be squeezed or cut');
-assert.match(editor, /iconButton: \{[^}]*flexShrink: 0/, 'close button keeps its full size');
-assert.match(editor, /soundButton: \{[^}]*flexShrink: 1/, 'the sound button can shrink instead of pushing Next');
-assert.match(editor, /soundPillWide: \{ flex: 1, maxWidth: '100%', minWidth: 0 \}/, 'wide music pill takes all free width');
-assert.match(editor, /soundNameButton: \{ flex: 1, minWidth: 0,/, 'song name area fills the pill');
-assert.match(editor, /marqueeViewport: \{ flex: 1, minWidth: 0, overflow: 'hidden' \}/, 'long title is clipped inside the pill only');
+assert.match(editor, /topBar: \{[^}]*justifyContent: 'space-between'/, 'top bar spreads back, sound pill and gear');
+assert.match(editor, /soundPillWrap: \{[^}]*flex: 1[^}]*minWidth: 0/, 'sound pill area takes the free width');
+assert.match(editor, /soundPill: \{[^}]*maxWidth: '100%'[^}]*height: TOUCH[^}]*borderRadius: 24/, 'sound pill is a rounded capsule');
+assert.match(editor, /soundPillMain: \{[^}]*flexShrink: 1[^}]*minWidth: 0/, 'sound pill main area can shrink');
+assert.match(editor, /soundPillTitle: \{[^}]*flexShrink: 1[^}]*minWidth: 0/, 'long song title is clipped inside the pill');
 
-/* Download lives in the More sheet and uses the same download function. */
-const moreSheet = slice('{/* More: solid white bottom sheet', '{/* Video Size sheet');
+/* Download and the extra video tools live in the More sheet. */
+const moreSheet = slice('{/* Existing timeline and authoring tools remain available under Settings. */}', '{/* Crop choices overlay');
 assert.match(
   moreSheet,
   /<GridTool styles=\{styles\} label="Download" icon="download-outline" disabled=\{busy\} onPress=\{\(\) => \{ setMoreOpen\(false\); void downloadEdited\(\); \}\} \/>/,
@@ -38,72 +38,54 @@ assert.match(
 );
 assert.equal((editor.match(/label="Download"/g) || []).length, 1, 'only the More sheet has the Download tool');
 assert.ok(editor.includes('const downloadEdited = useCallback'), 'the same downloadEdited function is kept');
-
-/* Active music turns the note and title red and scrolls a long title. */
-const marquee = slice('function ScrollingTitle(', 'export type TikTokStyleEditorProps');
-assert.match(marquee, /const canScroll = active && viewportWidth > 0 && textWidth > viewportWidth \+ 1/, 'only a title wider than the pill scrolls');
-assert.match(marquee, /Animated\.delay\(MARQUEE_START_PAUSE_MS\)/, 'marquee pauses briefly at the start');
-assert.match(marquee, /easing: Easing\.linear/, 'marquee scrolls at a smooth linear speed');
-assert.match(marquee, /toValue: -travel/, 'marquee moves by one title width plus the gap');
-assert.match(marquee, /toValue: 0,\s+duration: 1/, 'marquee returns to the start for the next loop');
-assert.match(marquee, /resetBeforeIteration: true/, 'marquee loops back seamlessly');
-assert.match(marquee, /Animated\.loop\(/, 'marquee uses a loop');
-assert.match(marquee, /translateX\.setValue\(0\)/, 'title returns to the start when inactive');
-assert.ok((marquee.match(/\{text\}/g) || []).length >= 2, 'two title copies make the loop seamless');
-assert.match(marquee, /numberOfLines=\{1\}/, 'title stays on one line');
-assert.match(marquee, /onLayout=\{\(event\) => \{[\s\S]*?setViewportWidth/, 'measure the pill viewport');
-assert.match(marquee, /onLayout=\{\(event\) => \{[\s\S]*?setTextWidth/, 'measure the natural title width');
-
-assert.match(editor, /const musicActive = Boolean\(music\) && musicLive && !musicMuted;/, 'music is active only while the chosen song plays');
-assert.match(editTopBar, /<Ionicons name=\{musicMuted \? 'volume-mute' : 'musical-notes'\} size=\{20\} color=\{musicActive \? colors\.danger : SOLID_BLACK\} \/>/, 'music note turns red when active and black when inactive');
-assert.match(
-  editTopBar,
-  /<ScrollingTitle\s+text=\{music\.title\}\s+active=\{musicActive\}\s+color=\{musicActive \? colors\.danger : SOLID_BLACK\}/,
-  'song name turns red when active and black when inactive'
-);
-assert.match(
-  editTopBar,
-  /accessibilityLabel=\{`Change sound, \$\{music\.title\}`\}[\s\S]*?setSoundOpen\(true\)/,
-  'tapping the pill still opens the music picker'
-);
-
-/* Video and chosen music keep playing while the listed tools are open. */
-const musicLive = slice('const musicLive =', '// The top pill is red');
-for (const flag of ['textEditing', 'captionsOpen', 'coverOpen', 'moreOpen', 'videoSizeOpen', 'panel', 'busy']) {
-  assert.ok(!musicLive.includes(flag), `music stays live with ${flag}`);
-}
-assert.match(musicLive, /clip\?\.type === 'video' \? playing : true/, 'music follows the video play state');
-
-const rail = slice('{/* Right tool rail', '{/* More: solid white bottom sheet');
-assert.ok(!rail.includes('pauseVideo'), 'Text, Stickers, Filters, Effects and More do not pause the video');
-for (const label of ['Add text', 'Add sticker', 'Filters', 'Effects', 'More tools']) {
-  assert.ok(rail.includes(`accessibilityLabel="${label}"`), `${label} button is present`);
-}
-
-const dock = slice('{/* Keep the video dock out of the layout', '{/* Drawing bar');
-assert.ok(!dock.includes('pauseVideo'), 'opening Video Size does not pause the video');
-assert.match(dock, /accessibilityLabel=\{`Video size \$\{videoSize\}`\}[\s\S]*?setVideoSizeOpen\(true\)/, 'Video Size button opens the size sheet');
-
+assert.match(moreSheet, /label="Share" icon="arrow-redo-outline"/, 'Share moved into More with the other extra video tools');
+assert.match(editor, /label=\{t\.editor\.autocut\.pill\}[^>]*onPress=\{\(\) => \{ setMoreOpen\(false\); openAutoCut\(\); \}\}/, 'AutoCut stays reachable in More');
 assert.ok(!/label="Download"[^\n]*pauseVideo/.test(moreSheet), 'Download in More does not pause the video');
 assert.ok(!/label="Cover"[^\n]*pauseVideo/.test(moreSheet), 'Cover from More does not pause the video');
 assert.ok(!/label="Captions"[^\n]*pauseVideo/.test(moreSheet), 'Captions from More do not pause the video');
 assert.match(editor, /if \(tool === 'trim' \|\| tool === 'split'\) pauseVideo\(\);/, 'only Trim and Split hold a paused frame');
 
+/* Right tool rail follows the TikTok video order without pausing playback. */
+const rail = slice("{step === 'edit' && !drawing && !textEditing && !soundOpen && !filterPickerVisible ? (", '{/* Existing timeline and authoring tools');
+assert.ok(!rail.includes('pauseVideo'), 'rail tools do not pause the video');
+for (const label of ['Add text', 'Stickers', 'Filters', 'Effects', 'More video tools']) {
+  assert.ok(rail.includes(`label="${label}"`), `${label} button is present`);
+}
+const videoRail = rail.slice(rail.indexOf("{clip.type === 'video' ? ("), rail.indexOf(') : (', rail.indexOf("{clip.type === 'video' ? (")));
+const railOrder = ['Save', 'Templates', 'Text', 'Stickers', 'Effects', 'Filters', 'More', 'Voiceover'].map((title) => videoRail.indexOf(`railTitle="${title}"`));
+assert.ok(railOrder.every((index) => index >= 0), 'all TikTok video rail icons are present');
+assert.deepEqual([...railOrder].sort((a, b) => a - b), railOrder, 'video rail follows the TikTok reference order');
+assert.match(videoRail, /rail iconOnly railTitle="Save"/, 'video rail icons are icon-only like the reference');
+
+/* Video bottom dock has Story and Next, no Edit, and both buttons are wired. */
+const dock = slice('!autoCutOpen ? <EditorDock', 'onStory={() => {');
+assert.ok(!dock.includes('pauseVideo'), 'the dock setup does not pause the video');
+assert.match(dock, /video=\{clip\.type === 'video'\}/, 'video dock uses the video button style');
+assert.doesNotMatch(dock, /onEdit=|accessibilityLabel="Edit video"/, 'the Edit button is removed from the dock');
+assert.match(chrome, /accessibilityLabel=\{storyLabel\} onPress=\{onStory\}/, 'Story button calls onStory');
+assert.match(chrome, /accessibilityLabel="Next" onPress=\{onNext\}/, 'Next button calls onNext');
+assert.match(chrome, /video && styles\.storyDark/, 'video Story pill is dark');
+assert.match(chrome, /video \? <Ionicons name="arrow-forward"/, 'video Next pill has the arrow');
+assert.match(editor, /onStory=\{\(\) => \{[\s\S]*?if \(!storySelected\) \{[\s\S]*?setStorySelected\(true\);\s*return;\s*\}\s*void postStory\(storyAudience\);/, 'Story selects then posts the Story');
+assert.match(editor, /onNext=\{goNext\}/, 'Next opens the post step');
+
+/* The video stays mounted and follows the play state. */
+assert.match(editor, /const onCanvasPress = \(\) => \{[\s\S]*?if \(clip\?\.type === 'video'\) togglePlay\(\);/, 'tapping a video toggles pause and play');
+assert.match(editor, /accessibilityLabel=\{canvasSheetOpen \? 'Close editor sheet' : playing \? 'Pause video' : 'Play video'\}[\s\S]*?onPress=\{onCanvasPress\}/, 'the video preview has the play and pause label');
 assert.match(
   editor,
-  /accessibilityLabel=\{playing \? 'Pause video' : 'Play video'\}\s+onPress=\{togglePlay\}/,
-  'tapping the video toggles pause and play'
-);
-assert.match(
-  editor,
-  /<Video[\s\S]*?shouldPlay=\{playing\}[\s\S]*?progressUpdateIntervalMillis=\{100\}[\s\S]*?onPlaybackStatusUpdate=\{onPlaybackStatus\}/,
+  /<Video[\s\S]*?shouldPlay=\{playing && \(step === 'edit' \|\| postPreview\) && !reversePlayback && !freezePlayback\}[\s\S]*?onPlaybackStatusUpdate=\{onPlaybackStatus\}/,
   'the video stays mounted and follows the play state'
 );
 
 const playback = slice('const onPlaybackStatus = useCallback', 'const togglePlay = useCallback');
-assert.match(playback, /status\.didJustFinish && playing/, 'an untrimmed clip loops at its last frame');
-assert.match(playback, /setPositionAsync\(Math\.max\(0, trimStart\) \* 1000\)/, 'a single clip loops back to its trimmed start');
-assert.match(playback, /\.then\(\(\) => player\.playAsync\(\)\)/, 'looping restarts playback without stopping');
+assert.match(playback, /playingRef\.current && \(status\.didJustFinish \|\|/, 'an untrimmed clip loops at its last frame');
+assert.match(playback, /setStatusAsync\(\{ positionMillis: previewStart \* 1000, shouldPlay: true \}\)/, 'a clip loops back to its trimmed start');
 assert.match(playback, /setPlaying\(true\)/, 'the preview stays in the playing state after a loop');
+assert.match(playback, /setPlayhead\(timelineAtSource\(clips, state\.currentClip, Math\.max\(trimStart, position\), speed\)\)/, 'playhead follows the video position');
+
+const toggle = slice('const togglePlay = useCallback', 'const pauseVideo = useCallback');
+assert.match(toggle, /if \(playing\) \{[\s\S]*?setPlaying\(false\)[\s\S]*?pauseAsync\(\)/, 'Play toggles pause when playing');
+assert.match(toggle, /setPlaying\(true\);[\s\S]*?playAsync\(\)/, 'Play toggles play when paused');
 
 console.log('Editor top bar and playback checks passed');

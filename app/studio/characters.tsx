@@ -15,8 +15,20 @@ import { cancelAiUpload, enqueueAiPost, resumeAiUploads, retryAiUpload } from '@
 import { useAiUploadStore } from '@/store/aiUploadStore';
 import { AiCharacterPostBrowser } from '@/components/AiCharacterPostBrowser';
 import { groupCharacterProfiles, isCharacterFolderOpen, toggleOpenCharacterFolder } from '@/lib/characterProfileFolders';
+import { parseInstagramProfileInputs } from '@/lib/instagramProfileInput';
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
+
+type ImportResolverInfo = { serpApi: boolean; apify: boolean; galleryDl: boolean; instaloader?: boolean };
+type InstagramImportBatchItem = {
+  input: string;
+  username: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  job?: InstagramImportJob;
+  profile?: InstagramImportProfile;
+  resolver?: ImportResolverInfo;
+  error?: string;
+};
 
 type CenterTab = 'overview' | 'create' | 'compose' | 'posts' | 'schedule' | 'highlights';
 const STAFF_TABS: { key: CenterTab; label: string }[] = [
@@ -64,7 +76,8 @@ export default function AiCharactersScreen() {
   const [instagramOwnershipConfirmed, setInstagramOwnershipConfirmed] = useState(false);
   const [connectUrls, setConnectUrls] = useState<Record<string, string>>({});
   const [importJob, setImportJob] = useState<InstagramImportJob | null>(null);
-  const [importResolver, setImportResolver] = useState<{ serpApi: boolean; apify: boolean; galleryDl: boolean; instaloader?: boolean } | null>(null);
+  const [importBatch, setImportBatch] = useState<InstagramImportBatchItem[] | null>(null);
+  const [importResolver, setImportResolver] = useState<ImportResolverInfo | null>(null);
   const [importedCharacterId, setImportedCharacterId] = useState('');
   const [brief, setBrief] = useState('');
   const [draft, setDraft] = useState('');
@@ -245,82 +258,171 @@ export default function AiCharactersScreen() {
     );
   }
   async function importInstagramProfile() {
-    const match = instagramUrl.trim().match(/(?:instagram\.com\/)([A-Za-z0-9._]{1,30})/i);
-    const username = (match?.[1] ?? instagramUrl.trim().replace(/^@+/, '')).replace(/^@+/, '');
-    if (!username) throw new Error('Enter a valid Instagram profile link.');
-    if (!instagramOwnershipConfirmed) throw new Error('Confirm that you own this profile or have permission to create its AI representation.');
-    const existingJob = importJob?.status === 'running' ? importJob : null;
-    let job: InstagramImportJob;
-    let profile: InstagramImportProfile;
-    let resolver = importResolver;
-    let characterId: string;
+    if (!instagramOwnershipConfirmed) throw new Error('Confirm that you own these profiles or have permission to create their AI representations.');
+    const resumable = importBatch?.some((item) => item.status === 'running' || item.status === 'pending') ? importBatch : null;
+    const parsed = resumable ? null : parseInstagramProfileInputs(instagramUrl);
+    let batch: InstagramImportBatchItem[] = resumable
+      ? resumable.map((item) => ({ ...item }))
+      : (parsed ?? []).map((item) => ({ input: item.input, username: item.username, status: 'pending' as const }));
+    if (!batch.length) throw new Error('Enter at least one Instagram profile link.');
+    const multi = batch.length > 1;
     const interrupted = (problem: unknown) => {
       if (problem instanceof ApiError && problem.status < 500) return problem;
       return new Error('The Instagram import was interrupted. Select Continue import to pick up from the last saved progress.');
     };
-    if (existingJob) {
-      // A step may have finished even if the phone lost its response. Read
-      // the saved cursor before asking the Worker to process another batch.
-      try {
-        ({ job } = await aiCharacters.instagramImportStatus(existingJob.id));
-      } catch (problem) {
-        throw interrupted(problem);
-      }
-      profile = instagramProfile ?? job.profile ?? { username };
-      characterId = job.characterId;
-    } else {
+    if (!resumable) {
       setImportJob(null);
       setImportResolver(null);
       setImportedCharacterId('');
       setInstagramProfile(null);
+      setImportBatch(batch);
+    }
+    const completed: { username: string; job: InstagramImportJob; resolver?: ImportResolverInfo }[] = [];
+    const failures: string[] = [];
+    let lastJob: InstagramImportJob | null = null;
+    let lastProfile: InstagramImportProfile | null = null;
+    let lastResolver: ImportResolverInfo | null = null;
+    let lastCharacterId = '';
+    const addCompleted = (item: InstagramImportBatchItem) => {
+      if (!item.job) return;
+      const username = item.profile?.username ?? item.job.username ?? item.username;
+      completed.push({ username, job: item.job, resolver: item.resolver });
+      lastJob = item.job;
+      if (item.profile) lastProfile = item.profile;
+      if (item.resolver) lastResolver = item.resolver;
+      if (item.job.characterId) lastCharacterId = item.job.characterId;
+    };
+    for (let index = 0; index < batch.length; index += 1) {
+      const item = batch[index];
+      if (item.status === 'completed') {
+        addCompleted(item);
+        continue;
+      }
+      if (item.status === 'failed') {
+        failures.push(`@${item.username}: ${item.error ?? 'Import failed.'}`);
+        continue;
+      }
+      batch[index] = { ...item, status: 'running', error: undefined };
+      batch = [...batch];
+      setImportBatch(batch);
+      let job: InstagramImportJob | null = item.job?.status === 'running' ? item.job : null;
+      let profile: InstagramImportProfile = item.profile ?? job?.profile ?? { username: item.username };
+      let resolver: ImportResolverInfo | null = item.resolver ?? lastResolver;
+      let characterId = item.job?.characterId ?? '';
+      if (job) {
+        // A step may have finished even if the phone lost its response. Read
+        // the saved cursor before asking the Worker to process another batch.
+        try {
+          ({ job } = await aiCharacters.instagramImportStatus(job.id));
+        } catch (problem) {
+          const error = interrupted(problem);
+          batch[index] = { ...batch[index], status: 'running', error: message(error) };
+          setImportBatch([...batch]);
+          throw error;
+        }
+        profile = item.profile ?? instagramProfile ?? job.profile ?? { username: item.username };
+        characterId = job.characterId;
+      } else {
+        setInstagramProfile(null);
+        try {
+          const started = await aiCharacters.startInstagramImport(item.input, true, true);
+          job = started.job;
+          profile = started.profile ?? job.profile ?? { username: item.username };
+          characterId = started.character.id;
+          resolver = started.resolver;
+          setInstagramProfile({ ...profile, isPrivate: false });
+          setImportResolver(resolver);
+          setName(profile.fullName?.trim() || profile.username);
+          setHandle(started.character.handle);
+          const profileBrief = [
+            'Original AI character created from public profile information of an Instagram account. Do not claim to be the real account owner; imported posts keep their original captions and credit their source.',
+            `Instagram profile: @${profile.username}`,
+            `Display name: ${profile.fullName || profile.username}`,
+            `Bio: ${profile.bio || 'No public bio'}`,
+            `Followers: ${profile.followers ?? 'unknown'}`,
+          ].join('\n').slice(0, 3000);
+          setConcept(profileBrief);
+          setBio((profile.bio || '').slice(0, 240));
+        } catch (problem) {
+          if (problem instanceof ApiError && problem.status >= 400 && problem.status < 500) {
+            const error = message(problem);
+            batch[index] = { ...batch[index], status: 'failed', error };
+            setImportBatch([...batch]);
+            failures.push(`@${item.username}: ${error}`);
+            continue;
+          }
+          batch[index] = { ...batch[index], status: 'pending', error: message(problem) };
+          setImportBatch([...batch]);
+          if (problem instanceof ApiError) throw problem;
+          throw new Error('Could not reach Esogram to start the import. Select Continue import to try again.');
+        }
+      }
+      if (!job) {
+        failures.push(`@${item.username}: Import could not start.`);
+        continue;
+      }
+      batch[index] = { ...batch[index], status: 'running', job, profile, resolver: resolver ?? undefined, error: undefined };
+      batch = [...batch];
+      setImportJob(job);
+      setImportBatch(batch);
       try {
-        const started = await aiCharacters.startInstagramImport(instagramUrl.trim(), true, true);
-        job = started.job;
-        profile = started.profile ?? job.profile ?? { username };
-        characterId = started.character.id;
-        resolver = started.resolver;
-        setInstagramProfile({ ...profile, isPrivate: false });
-        setImportResolver(resolver);
-        setImportJob(job);
-        setName(profile.fullName?.trim() || profile.username);
-        setHandle(started.character.handle);
-        const profileBrief = [
-          'Original AI character created from public profile information of an Instagram account. Do not claim to be the real account owner; imported posts keep their original captions and credit their source.',
-          `Instagram profile: @${profile.username}`,
-          `Display name: ${profile.fullName || profile.username}`,
-          `Bio: ${profile.bio || 'No public bio'}`,
-          `Followers: ${profile.followers ?? 'unknown'}`,
-        ].join('\n').slice(0, 3000);
-        setConcept(profileBrief);
-        setBio((profile.bio || '').slice(0, 240));
+        for (let step = 0; step < 300 && job.status === 'running'; step += 1) {
+          ({ job } = await aiCharacters.instagramImportStep(job.id));
+          batch[index] = { ...batch[index], job };
+          batch = [...batch];
+          setImportJob(job);
+          setImportBatch(batch);
+          if (job.done || job.status !== 'running') break;
+        }
       } catch (problem) {
-        if (problem instanceof ApiError) throw problem;
-        throw new Error('Could not reach Esogram to start the import. Try the same profile again to resume any saved import.');
+        const error = interrupted(problem);
+        batch[index] = { ...batch[index], status: 'running', job, error: message(error) };
+        setImportBatch([...batch]);
+        throw error;
       }
-    }
-    try {
-      for (let step = 0; step < 300 && job.status === 'running'; step += 1) {
-        ({ job } = await aiCharacters.instagramImportStep(job.id));
-        setImportJob(job);
-        if (job.done || job.status !== 'running') break;
+      lastJob = job;
+      lastProfile = profile;
+      if (resolver) lastResolver = resolver;
+      if (characterId) lastCharacterId = characterId;
+      if (job.status === 'completed') {
+        batch[index] = { ...batch[index], status: 'completed', job, error: undefined };
+        addCompleted(batch[index]);
+      } else {
+        const error = `Import stopped at page ${job.page}. ${job.resolverError ?? job.lastError ?? 'Try the import again.'}`;
+        batch[index] = { ...batch[index], status: 'failed', job, error };
+        failures.push(`@${profile.username}: ${error}`);
       }
-    } catch (problem) {
-      throw interrupted(problem);
+      batch = [...batch];
+      setImportBatch(batch);
     }
-    setImportJob(job);
-    setImportedCharacterId(characterId);
-    setActor(characterId);
-    setPostsJump({ id: characterId });
-    setPostsRevision((value) => value + 1);
-    setOpen(null);
-    setReplies(null);
-    await load(characterId).catch(() => {});
-    if (job.status !== 'completed') {
-      throw new Error(`Import stopped at page ${job.page}. ${job.resolverError ?? job.lastError ?? 'Try the import again.'}`);
+    if (lastJob) setImportJob(lastJob);
+    if (lastProfile) setInstagramProfile({ ...lastProfile, isPrivate: false });
+    if (lastResolver) setImportResolver(lastResolver);
+    if (lastCharacterId) {
+      setImportedCharacterId(lastCharacterId);
+      setActor(lastCharacterId);
+      setPostsJump({ id: lastCharacterId });
+      setPostsRevision((value) => value + 1);
+      setOpen(null);
+      setReplies(null);
+      await load(lastCharacterId).catch(() => {});
     }
-    setNotice(`Imported @${profile.username}: profile picture ${job.avatarImported ? 'saved' : 'not available'}, ${job.photos} photos, ${job.carousels} carousels, ${job.videos} videos and ${job.reels} Reels. ${job.skipped} unavailable, ${job.failed} failed.`);
-    if (resolver && !resolver.apify && !resolver.galleryDl && !resolver.instaloader) {
-      setNotice(`Imported @${profile.username}: profile picture ${job.avatarImported ? 'saved' : 'not available'}, ${job.photos} photos, ${job.carousels} carousels, ${job.videos} videos and ${job.reels} Reels. ${job.skipped} unavailable, ${job.failed} failed. Full carousel slides and video files need APIFY_TOKEN or the optional gallery-dl service; only provider-returned media was imported.`);
+    if (!completed.length) {
+      throw new Error(failures.length ? `No profiles were imported. ${failures.join(' | ')}` : 'No profiles were imported.');
+    }
+    const completionText = (username: string, job: InstagramImportJob, resolver?: ImportResolverInfo) => {
+      const base = `Imported @${username}: profile picture ${job.avatarImported ? 'saved' : 'not available'}, ${job.photos} photos, ${job.carousels} carousels, ${job.videos} videos and ${job.reels} Reels. ${job.skipped} unavailable, ${job.failed} failed.`;
+      return resolver && !resolver.apify && !resolver.galleryDl && !resolver.instaloader
+        ? `${base} Full carousel slides and video files need APIFY_TOKEN or the optional gallery-dl service; only provider-returned media was imported.`
+        : base;
+    };
+    if (!multi) {
+      const only = completed[0];
+      setNotice(completionText(only.username, only.job, only.resolver));
+    } else {
+      const successText = `Imported ${completed.length} of ${batch.length} profiles: ${completed.map((entry) => `@${entry.username} (${entry.job.photos} photos, ${entry.job.carousels} carousels, ${entry.job.videos} videos, ${entry.job.reels} Reels)`).join(', ')}.`;
+      const failureText = failures.length ? ` Failed: ${failures.join(' | ')}` : '';
+      setNotice(`${successText}${failureText}`);
     }
     goTab('posts');
   }
@@ -862,14 +964,24 @@ export default function AiCharactersScreen() {
         {effectiveTab === 'create' && managed !== null && (
           <>
             <View style={box}>
-              <Text style={[styles.heading, { color: theme.text }]}>Import an Instagram profile</Text>
-              <Text style={{ color: theme.textMuted }}>Import up to 30 recent public posts total: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. The character stays connected to this profile and new public posts are fetched automatically and scheduled one post per day. Character stories never auto-update with post captions — only text written directly on a story is allowed. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
-              {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportResolver(null); setImportedCharacterId(''); }, 300)}
+              <Text style={[styles.heading, { color: theme.text }]}>Import Instagram profiles</Text>
+              <Text style={{ color: theme.textMuted }}>Import up to 5 public Instagram profiles at once. Put one link per line. Each profile imports up to 30 recent public posts total: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. Each character stays connected to its profile and new public posts are fetched automatically and scheduled one post per day. Character stories never auto-update with post captions — only text written directly on a story is allowed. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
+              {input('Instagram profile links (up to 5)', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportBatch(null); setImportResolver(null); setImportedCharacterId(''); }, 1500, true)}
               <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
                 <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
-                <Text style={[styles.grow, { color: theme.textMuted }]}>I own this account or have permission to create its AI representation.</Text>
+                <Text style={[styles.grow, { color: theme.textMuted }]}>I own these accounts or have permission to create their AI representations.</Text>
               </Pressable>
-              {button(importJob?.status === 'running' ? (busy ? 'Importing…' : 'Continue import') : 'Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
+              {button(importJob?.status === 'running' || importBatch?.some((item) => item.status === 'running' || item.status === 'pending') ? (busy ? 'Importing…' : 'Continue import') : 'Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
+              {importBatch && importBatch.length > 1 ? (
+                <View style={[box, { backgroundColor: theme.background }]}>
+                  <Text style={{ color: theme.text, fontWeight: '600' }}>Import queue · {importBatch.filter((item) => item.status === 'completed').length} of {importBatch.length} complete</Text>
+                  {importBatch.map((item, index) => (
+                    <Text key={`${item.username}-${index}`} accessibilityLiveRegion="polite" style={{ color: item.status === 'failed' ? theme.danger : theme.textMuted }}>
+                      {`${index + 1}. @${item.username} · ${item.status}${item.job ? ` · ${item.job.imported} imported of ${item.job.seen} reviewed` : ''}${item.error ? ` · ${item.error}` : ''}`}
+                    </Text>
+                  ))}
+                </View>
+              ) : null}
               {importJob ? (
                 <View style={[box, { backgroundColor: theme.background }]}>
                   <Text style={{ color: theme.text, fontWeight: '600' }}>Import progress · @{importJob.username}</Text>
@@ -883,7 +995,7 @@ export default function AiCharactersScreen() {
                   {importJob.resolverError ? <Text style={{ color: theme.textMuted }}>{importJob.resolverError}</Text> : null}
                 </View>
               ) : null}
-              {instagramProfile ? <Text style={{ color: theme.textMuted }}>{importJob?.status === 'completed' ? `Imported @${instagramProfile.username}.` : `Previewing @${instagramProfile.username}.`}</Text> : null}
+              {instagramProfile && (!importBatch || importBatch.length === 1) ? <Text style={{ color: theme.textMuted }}>{importJob?.status === 'completed' ? `Imported @${instagramProfile.username}.` : `Previewing @${instagramProfile.username}.`}</Text> : null}
             </View>
 
             <View style={box}>
@@ -909,7 +1021,7 @@ export default function AiCharactersScreen() {
                 setNotice('Character created.');
                 goTab('overview');
                 setOpenLetter(groupCharacterProfiles([character])[0]?.letter ?? null);
-              }), !name.trim() || !handle.trim() || !bio.trim()) : <Text style={{ color: theme.text }}>This character was created by the profile import. Its imported posts are listed in Posts.</Text>}
+              }), !name.trim() || !handle.trim() || !bio.trim()) : <Text style={{ color: theme.text }}>{importBatch && importBatch.length > 1 ? 'These characters were created by the profile import. Their imported posts are listed in Posts.' : 'This character was created by the profile import. Its imported posts are listed in Posts.'}</Text>}
             </View>
           </>
         )}

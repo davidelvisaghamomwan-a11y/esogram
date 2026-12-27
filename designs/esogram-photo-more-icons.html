@@ -1,0 +1,219 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Esogram — More Sheet Icons</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:#0b0b0d;color:#fff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif}
+#board{width:1800px;padding:40px 40px 48px;background:#0b0b0d}
+.head{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:28px}
+h1{margin:0;font-size:34px;letter-spacing:-.7px}
+.sub{margin:8px 0 0;color:#9b9ba4;font-size:14px}
+.badge{font-size:11px;font-weight:700;letter-spacing:.4px;color:#FE2C55;background:rgba(254,44,85,.14);padding:7px 11px;border-radius:8px;text-transform:uppercase}
+.layout{display:grid;grid-template-columns:430px 1fr;gap:38px;align-items:start}
+
+/* Phone */
+.phone{width:430px;height:932px;position:relative;overflow:hidden;background:#000;border-radius:26px;border:1px solid rgba(255,255,255,.12);box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.status{height:26px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;color:#fff;font-size:12.5px;font-weight:700;position:relative;z-index:30}
+.status .icons{display:flex;gap:5px;align-items:center}
+.photo{position:absolute;inset:0;background:linear-gradient(160deg,#d9a16e 0%,#dec08b 28%,#f8dfa5 52%,#e9b09b 72%,#6e6aa7 100%)}
+.photo:before{content:"";position:absolute;right:95px;top:165px;width:150px;height:150px;border-radius:50%;background:rgba(255,245,215,.52)}
+.photo:after{content:"";position:absolute;left:-70px;bottom:290px;width:260px;height:260px;border-radius:48% 52% 42% 58%;background:#4a2d29;box-shadow:90px 26px 0 8px #3b2421, -35px 90px 0 18px #5d7198}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.25)}
+.sheet{position:absolute;left:0;right:0;bottom:44px;background:#161618;border-radius:24px 24px 0 0;padding:10px 18px 22px;z-index:5;box-shadow:0 -12px 40px rgba(0,0,0,.5)}
+.handle{width:38px;height:4px;border-radius:2px;background:#5a5a60;margin:0 auto 10px}
+.sheetHead{height:44px;display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.sheetTitle{font-size:20px;font-weight:700;letter-spacing:-.2px}
+.roundbtn{width:38px;height:38px;border-radius:19px;background:rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#fff}
+.moreGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.moreTool{height:92px;border-radius:14px;background:#242428;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:12px;color:#eee;font-weight:600;position:relative}
+.moreTool svg{width:26px;height:26px;display:block}
+.moreTool.new{outline:2px solid #FE2C55}
+.newBadge{position:absolute;top:-8px;right:-5px;background:#FE2C55;font-size:8px;font-weight:800;padding:3px 5px;border-radius:5px;letter-spacing:.3px}
+.helper{font-size:11.5px;color:#86868e;line-height:17px;margin-top:16px}
+.homebar{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);width:136px;height:4px;border-radius:2px;background:#e5e5ea;z-index:9}
+
+/* Cards */
+.cards{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+.card{background:#161619;border:1px solid rgba(255,255,255,.09);border-radius:20px;padding:22px 22px 20px;display:flex;flex-direction:column;gap:12px}
+.cardHead{display:flex;align-items:center;gap:14px}
+.ico{width:54px;height:54px;border-radius:14px;background:#242428;display:flex;align-items:center;justify-content:center;flex:none;border:1px solid rgba(255,255,255,.08)}
+.ico svg{width:27px;height:27px;display:block}
+.ico.pink{background:rgba(254,44,85,.14);border-color:rgba(254,44,85,.35)}
+.titleWrap{min-width:0}
+.name{font-size:20px;font-weight:700;line-height:1.1;display:flex;align-items:center;gap:8px}
+.newPill{font-size:8px;font-weight:800;background:#FE2C55;color:#fff;border-radius:5px;padding:3px 5px;letter-spacing:.3px}
+.kicker{font-size:11px;color:#8e8e96;margin-top:4px;letter-spacing:.2px;text-transform:uppercase;font-weight:700}
+.func{font-size:13.5px;line-height:20px;color:#d6d6dc;background:rgba(255,255,255,.04);border-radius:12px;padding:11px 13px}
+.func b{color:#fff}
+.insideLabel{font-size:10.5px;font-weight:800;letter-spacing:.7px;color:#FE2C55;text-transform:uppercase;margin-top:2px}
+ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
+li{font-size:12.5px;line-height:18px;color:#b9b9c2;padding-left:15px;position:relative}
+li:before{content:"";position:absolute;left:0;top:7px;width:5px;height:5px;border-radius:50%;background:#6b6b75}
+li b{color:#f1f1f4;font-weight:600}
+.subList{margin-top:5px;display:flex;flex-direction:column;gap:4px}
+.subList span{font-size:11.5px;line-height:16px;color:#8f8f99;padding-left:10px;border-left:2px solid #33333a}
+.note{font-size:11px;line-height:16px;color:#86868e;border-top:1px solid rgba(255,255,255,.07);padding-top:10px;margin-top:auto}
+</style></head><body><div id="board">
+<div class="head">
+  <div><h1>Photo Editor — More Sheet Icons</h1><div class="sub">Every icon in the More sheet, what sits inside it, and what it does.</div></div>
+  <div class="badge">6 tools · photo editor</div>
+</div>
+<div class="layout">
+
+  <div class="phone">
+    <div class="photo"></div><div class="dim"></div>
+    <div class="status"><span>9:41</span><span class="icons">
+      <svg width="17" height="12" viewBox="0 0 17 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#fff"/><rect x="4.5" y="6" width="3" height="6" rx="1" fill="#fff"/><rect x="9" y="3" width="3" height="9" rx="1" fill="#fff"/><rect x="13.5" y="0" width="3" height="12" rx="1" fill="#fff"/></svg>
+      <svg width="25" height="12" viewBox="0 0 25 12"><rect x=".6" y=".6" width="21" height="10.8" rx="3" fill="none" stroke="#fff" stroke-opacity=".7"/><rect x="2.2" y="2.2" width="16" height="7.6" rx="1.7" fill="#fff"/><path d="M23.4 4.2 L23.4 7.8" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </span></div>
+    <div class="sheet">
+      <div class="handle"></div>
+      <div class="sheetHead">
+        <div class="roundbtn"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M5 9 L12 16 L19 9" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div class="sheetTitle">More</div>
+        <div class="roundbtn">Done</div>
+      </div>
+      <div class="moreGrid">
+        <div class="moreTool">
+          <svg viewBox="0 0 24 24"><path d="M4 20 L8.5 19 L19 8.5 C19.8 7.7 19.8 6.4 19 5.6 L18.4 5 C17.6 4.2 16.3 4.2 15.5 5 L5 15.5 Z" fill="#FF7A59"/><path d="M14 6.5 L17.5 10" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><path d="M4 20 L7.6 19.2" stroke="#FFB199" stroke-width="1.8" stroke-linecap="round"/></svg>
+          Draw
+        </div>
+        <div class="moreTool">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M5 17 L9.5 12.8 L12.8 15.6 L15.5 13 L19 16.5"/></svg>
+          Cover
+        </div>
+        <div class="moreTool">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11 C5 15 8 18 12 18 C16 18 19 15 19 11"/><path d="M12 18 V21 M8.5 21 H15.5"/></svg>
+          Voiceover
+        </div>
+        <div class="moreTool">
+          <span style="font-size:22px;font-weight:800;letter-spacing:-.5px;line-height:26px">CC</span>
+          Captions
+        </div>
+        <div class="moreTool">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 V15"/><path d="M7.5 10.5 L12 15 L16.5 10.5"/><path d="M4.5 19.5 H19.5"/></svg>
+          Download
+        </div>
+        <div class="moreTool new">
+          <span class="newBadge">NEW</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 13.5a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V19.6a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3.4a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.56-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1.03-1.56V3.4a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.56 1.03h.15a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.56 1.03Z"/></svg>
+          Settings
+        </div>
+      </div>
+      <div class="helper">Photo tools live under the rail chevron. Settings moved here from the top bar.</div>
+    </div>
+    <div class="homebar"></div>
+  </div>
+
+  <div class="cards">
+
+    <div class="card">
+      <div class="cardHead">
+        <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 20 L8.5 19 L19 8.5 C19.8 7.7 19.8 6.4 19 5.6 L18.4 5 C17.6 4.2 16.3 4.2 15.5 5 L5 15.5 Z" fill="#FF7A59"/><path d="M14 6.5 L17.5 10" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><path d="M4 20 L7.6 19.2" stroke="#FFB199" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+        <div class="titleWrap"><div class="name">Draw</div><div class="kicker">Freehand brush</div></div>
+      </div>
+      <div class="func"><b>What it does:</b> Draw on the photo or video with your finger. The strokes stay on the preview and in the exported file.</div>
+      <div class="insideLabel">Inside Draw</div>
+      <ul>
+        <li><b>Colour swatches</b> — pick the brush colour.</li>
+        <li><b>Brush size slider</b> — make the line thin or thick.</li>
+        <li><b>Undo</b> — remove the last stroke.</li>
+        <li><b>Clear</b> — remove all strokes.</li>
+        <li><b>Done</b> — close the brush bar and keep the drawing.</li>
+      </ul>
+      <div class="note">Works on photos and videos. Drawing sits over the picture.</div>
+    </div>
+
+    <div class="card">
+      <div class="cardHead">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M5 17 L9.5 12.8 L12.8 15.6 L15.5 13 L19 16.5"/></svg></div>
+        <div class="titleWrap"><div class="name">Cover</div><div class="kicker">Cover photo editor</div></div>
+      </div>
+      <div class="func"><b>What it does:</b> Choose and edit the cover image that shows before people open your post.</div>
+      <div class="insideLabel">Inside Cover</div>
+      <ul>
+        <li><b>3:4 cover preview</b> — drag and pinch to crop the image.</li>
+        <li><b>Frame strip</b> (video) or <b>photo strip</b> (photo carousel) — pick the cover picture.</li>
+        <li><b>Upload</b> — choose a picture from your phone.</li>
+        <li><b>Add text on cover</b> — up to 60 characters.</li>
+        <li><b>Text colour swatches</b> — change the cover text colour.</li>
+        <li><b>Use current photo / Reset cover</b>.</li>
+        <li><b>Cancel / Save cover</b> — Cancel puts back the old cover.</li>
+      </ul>
+      <div class="note">The cover is 3:4. A zoom tag shows when you zoom in.</div>
+    </div>
+
+    <div class="card">
+      <div class="cardHead">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11 C5 15 8 18 12 18 C16 18 19 15 19 11"/><path d="M12 18 V21 M8.5 21 H15.5"/></svg></div>
+        <div class="titleWrap"><div class="name">Voiceover</div><div class="kicker">Voice record</div></div>
+      </div>
+      <div class="func"><b>What it does:</b> Record a voice track over your video. You can mix it with the original sound.</div>
+      <div class="insideLabel">Inside Voiceover</div>
+      <ul>
+        <li><b>Timer and progress bar</b> — shows the voiceover length up to 60 seconds.</li>
+        <li><b>Record button</b> — tap or hold to record; tap to stop; tap again to record again.</li>
+        <li><b>Play / Pause</b> — listen to the recording.</li>
+        <li><b>Delete</b> — remove the voiceover.</li>
+        <li><b>Keep original sound</b> — keep or mute the video sound.</li>
+        <li><b>Voiceover volume</b> — slider from 0 to 100.</li>
+        <li><b>Android: Import audio</b> and <b>Import audio from video</b> — replace the voiceover, up to 60 seconds.</li>
+        <li><b>Cancel / Done</b>.</li>
+      </ul>
+      <div class="note">Photo mode shows: “Voiceover is added to videos only.”</div>
+    </div>
+
+    <div class="card">
+      <div class="cardHead">
+        <div class="ico"><span style="font-size:23px;font-weight:800;letter-spacing:-.6px;line-height:26px">CC</span></div>
+        <div class="titleWrap"><div class="name">Captions</div><div class="kicker">Auto captions</div></div>
+      </div>
+      <div class="func"><b>What it does:</b> Make captions from the original sound and voiceover. Then edit the lines and change the caption style.</div>
+      <div class="insideLabel">Inside Captions</div>
+      <ul>
+        <li><b>Language picker</b>.</li>
+        <li><b>Generate captions</b> — shows progress, then adds timed caption lines.</li>
+        <li><b>Caption lines</b> — tap to edit, split, merge, or delete. Long press for line tools.</li>
+        <li><b>Style</b> — font, colour, background, size (Small / Medium / Large), position (Top / Middle / Bottom), word highlight on/off and highlight colour.</li>
+        <li><b>Remove filler words</b>.</li>
+        <li><b>Bulk edit</b> — select lines, Select all, Clear all captions, Delete selected.</li>
+        <li><b>Cancel / Done</b>.</li>
+      </ul>
+      <div class="note">Captions follow the sound. Word highlight colours the word while it is spoken.</div>
+    </div>
+
+    <div class="card">
+      <div class="cardHead">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 V15"/><path d="M7.5 10.5 L12 15 L16.5 10.5"/><path d="M4.5 19.5 H19.5"/></svg></div>
+        <div class="titleWrap"><div class="name">Download</div><div class="kicker">Export and save</div></div>
+      </div>
+      <div class="func"><b>What it does:</b> Export the edited photo(s) or video with all edits and the chosen music, then save the file to your device.</div>
+      <div class="insideLabel">Inside Download</div>
+      <ul>
+        <li><b>Uses the same export as Post</b> — filters, text, stickers, drawings, captions, effects, crop, speed, voiceover and music stay in the file.</li>
+        <li><b>Saves to your device</b> — photo files or one video file.</li>
+        <li><b>Progress label</b> — shows “Exporting” while it works.</li>
+        <li><b>No post is made</b> — it only saves the file.</li>
+      </ul>
+      <div class="note">Share thread attachments also use this export.</div>
+    </div>
+
+    <div class="card">
+      <div class="cardHead">
+        <div class="ico pink"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 13.5a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V19.6a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3.4a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.56-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1.03-1.56V3.4a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.56 1.03h.15a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.56 1.03Z"/></svg></div>
+        <div class="titleWrap"><div class="name">Settings <span class="newPill">NEW</span></div><div class="kicker">Post privacy and labels</div></div>
+      </div>
+      <div class="func"><b>What it does:</b> Set who can see the post, control comments and reuse, and add content labels. This moved here from the top bar.</div>
+      <div class="insideLabel">Inside Settings</div>
+      <ul>
+        <li><b>Who can view this post</b> — Everyone, Friends, Subscribers, Only you.</li>
+        <li><b>Friends</b> — opens the list of followers you follow back.</li>
+        <li><b>Video privacy</b> — Allow comments; Allow reuse of content (Duet, Stitch, stickers, add to Story).</li>
+        <li><b>Content disclosure</b> — Promote a brand / product / service:<div class="subList"><span>My own brand → adds “Paid partnership”</span><span>Third-party brand → adds “Promotional content”</span></div></li>
+        <li><b>AI-generated content</b> — switch on to add an “AI-generated” label. Learn more opens a help page.</li>
+        <li><b>Close (X)</b> — closes the Settings sheet.</li>
+      </ul>
+      <div class="note">New to this sheet. It used to be the gear in the top bar.</div>
+    </div>
+
+  </div>
+</div>
+</div></body></html>

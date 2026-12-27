@@ -1,0 +1,67 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;background:#000;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif}
+.phone{width:430px;height:932px;position:relative;overflow:hidden;background:#000}
+.status{height:24px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;color:#fff;font-size:12.5px;font-weight:700;letter-spacing:.1px}
+.status .icons{display:flex;align-items:center;gap:5px}
+.header{height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;color:#fff;font-size:16px;font-weight:600}
+.preview{width:236px;height:420px;margin:6px auto 0;border:1.5px solid #fff;border-radius:2px;background:linear-gradient(160deg,#8d6cf2 0%,#7657e8 55%,#5f43d6 100%);overflow:hidden;position:relative}
+.preview:after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 60% 35%,rgba(255,255,255,.18),transparent 55%)}
+.transport{height:34px;margin-top:12px;padding:0 16px;display:flex;align-items:center;justify-content:space-between;color:#fff}
+.time{font-size:12px;font-weight:500;letter-spacing:.2px;min-width:80px}
+.transport .center{position:absolute;left:50%;transform:translateX(-50%);display:flex;gap:4px}
+.transport .right{display:flex;align-items:center;gap:16px}
+.transport svg{display:block}
+.timeline{position:relative;margin-top:6px}
+.ruler{display:flex;justify-content:space-between;padding:0 24px;color:#a9a9ae;font-size:10px;font-weight:600}
+.ruler span{position:relative;padding-top:5px}
+.ruler span:before{content:"";position:absolute;top:0;left:50%;width:1px;height:4px;background:#77777c}
+.clip{margin:5px 16px 0;height:54px;border-radius:8px;background:linear-gradient(90deg,#8a64ee,#7654e3);border:2px solid #fff;position:relative;overflow:hidden}
+.trim{position:absolute;top:0;bottom:0;width:22px;background:#fff;border-radius:8px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(0,0,0,.28);z-index:3}
+.trim.left{left:0}.trim.right{right:0}
+.trim span{width:4px;height:26px;border-radius:2px;background:#FF2856}
+.tools{position:absolute;left:10px;right:10px;bottom:34px;display:grid;grid-template-columns:repeat(6,1fr);align-items:start}
+.tool{height:68px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#fff;font-size:9.5px;font-weight:500;white-space:nowrap}
+.tool svg{display:block}
+.playhead{position:absolute;left:20%;top:16px;bottom:-52px;width:2px;background:#fff;z-index:4}
+.playhead:before{content:"";position:absolute;top:0;left:-4px;width:10px;height:10px;border-radius:50%;background:#fff}
+.playmark{position:absolute;right:84px;top:31px;background:#1c1c1e;color:#fff;font-size:10px;font-weight:600;padding:2px 6px;border-radius:9px;z-index:5}
+.music{margin:8px 16px 0;height:38px;border-radius:10px;background:#a6c8ff;display:flex;align-items:center;gap:9px;padding:0 10px;color:#151515;font-size:11px;font-weight:600}
+.music svg{flex:none}
+.tools{position:absolute;left:10px;right:10px;bottom:34px;display:grid;grid-template-columns:repeat(6,1fr);align-items:start}
+.tool{height:68px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#fff;font-size:9.5px;font-weight:500;white-space:nowrap}
+.tool svg{display:block}
+.homebar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:136px;height:4px;border-radius:2px;background:#e5e5ea;z-index:20}
+</style></head><body><div class="phone">
+<div class="status"><span>9:41</span><span class="icons">
+<svg width="17" height="12" viewBox="0 0 17 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#fff"/><rect x="4.5" y="6" width="3" height="6" rx="1" fill="#fff"/><rect x="9" y="3" width="3" height="9" rx="1" fill="#fff"/><rect x="13.5" y="0" width="3" height="12" rx="1" fill="#fff"/></svg>
+<svg width="16" height="12" viewBox="0 0 16 12"><path d="M8 11.2 L10.2 8.6 C9.5 8 8.8 7.7 8 7.7 C7.2 7.7 6.5 8 5.8 8.6 Z" fill="#fff"/><path d="M3.8 6.6 C5.1 5.4 6.5 4.8 8 4.8 C9.5 4.8 10.9 5.4 12.2 6.6" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M1.5 4.2 C3.4 2.4 5.6 1.5 8 1.5 C10.4 1.5 12.6 2.4 14.5 4.2" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+<svg width="25" height="12" viewBox="0 0 25 12"><rect x=".6" y=".6" width="21" height="10.8" rx="3" fill="none" stroke="#fff" stroke-opacity=".7"/><rect x="2.2" y="2.2" width="16" height="7.6" rx="1.7" fill="#fff"/><path d="M23.4 4.2 L23.4 7.8" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>
+</span></div>
+<div class="header"><span>Cancel</span><span>Save</span></div>
+<div class="preview"></div>
+<div class="transport">
+  <span class="time">0:00 / 0:06</span>
+  <span class="center"><svg width="24" height="24" viewBox="0 0 24 24"><rect x="7" y="5" width="3.5" height="14" rx="1" fill="#fff"/><rect x="13.5" y="5" width="3.5" height="14" rx="1" fill="#fff"/></svg></span>
+  <span class="right">
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 L4 12 L9 17"/><path d="M4 12 H15 C18 12 20 14 20 17 C20 19 19 20 18 21"/></svg>
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7 L20 12 L15 17"/><path d="M20 12 H9 C6 12 4 14 4 17 C4 19 5 20 6 21"/></svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9 V4 H9 M20 9 V4 H15 M4 15 V20 H9 M20 15 V20 H15"/></svg>
+  </span>
+</div>
+<div class="timeline">
+  <div class="ruler"><span>0:00</span><span>0:01</span><span>0:02</span><span>0:03</span><span>0:04</span><span>0:05</span><span>0:06</span></div>
+  <div class="clip"><div class="trim left"><span></span></div><div class="trim right"><span></span></div></div>
+  <div class="playhead"></div>
+  <div class="playmark">0:01</div>
+  <div class="music"><svg width="15" height="15" viewBox="0 0 24 24"><path d="M9 18.2 C9 19.7 7.6 21 6 21 C4.4 21 3 19.8 3 18.4 C3 17 4.4 16 6 16 C6.5 16 7 16.1 7.4 16.3 L7.4 5.2 L19 3 L19 15.8 C19 17.3 17.6 18.6 16 18.6 C14.4 18.6 13 17.4 13 16 C13 14.6 14.4 13.6 16 13.6 C16.5 13.6 17 13.7 17.4 13.9 L17.4 7.1 L9 8.7 Z" fill="#151515"/></svg>Stephanno - Spur</div>
+</div>
+<div class="tools">
+  <div class="tool" style="justify-content:flex-start;padding-top:14px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9 L12 16 L19 9"/></svg></div>
+  <div class="tool"><svg width="24" height="24" viewBox="0 0 24 24"><rect x="5" y="4" width="4" height="16" rx="1" fill="#fff"/><rect x="15" y="4" width="4" height="16" rx="1" fill="#fff"/><path d="M11 12 H13" stroke="#fff" stroke-width="2"/></svg><span>Split</span></div>
+  <div class="tool"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16 A8 8 0 1 1 20 16"/><path d="M12 13 L16 9"/><circle cx="12" cy="14" r="1.6" fill="#fff" stroke="none"/></svg><span>Speed</span></div>
+  <div class="tool"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7 H20"/><path d="M9 7 V5 H15 V7"/><path d="M6 7 L7 20 H17 L18 7"/><path d="M10 11 V16 M14 11 V16"/></svg><span>Delete</span></div>
+  <div class="tool"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11 C5 15 8 18 12 18 C16 18 19 15 19 11"/><path d="M12 18 V21 M8.5 21 H15.5"/></svg><span>Voice effect</span></div>
+  <div class="tool"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="4.5" r="2"/><path d="M12 8 L11 13 L12 20"/><path d="M11 13 L7 17 L5 20"/><path d="M11 11 L16 12 L19 15"/><path d="M12 8 L8 10"/></svg><span>Motion blur</span></div>
+</div>
+<div class="homebar"></div>
+</div></body></html>
