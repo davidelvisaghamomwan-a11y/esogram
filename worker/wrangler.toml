@@ -14,6 +14,8 @@ crons = ["*/5 * * * *"]
 
 [vars]
 CLOUDFLARE_ACCOUNT_ID = "deca4dcd6bb93b2b6344e01eefb3a1e5"
+# Prefer the self-hosted gallery-dl service after SerpApi fails, before Apify.
+INSTAGRAM_PREFER_SELF_HOSTED = "true"
 
 [[d1_databases]]
 binding = "DB"

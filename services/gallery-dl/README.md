@@ -43,10 +43,8 @@ Never put this token in Expo environment variables, the mobile app, or Git.
 
 ## Deployment branch
 
-The Render service `esogram-instagram-extractor` deploys from
-`feature/gallery-dl-instagram-fallback`. Keep that branch fast-forwarded to
-`main` after extractor changes, or change Render to deploy `main`, so Render
-never runs old extractor code.
+The Render service `esogram-instagram-extractor` deploys from `main`.
+Keep extractor changes on `main` so Render never runs old extractor code.
 
 ## Local development
 
