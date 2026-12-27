@@ -512,6 +512,7 @@ _SAMPLE_STORY = {
 
 class EndpointTests(unittest.TestCase):
     def setUp(self):
+        app._INSTAGRAM_RATE_LIMIT_COOLDOWNS.clear()
         self.env = patch.dict("os.environ", {"GALLERY_DL_TOKEN": "test-token"}, clear=True)
         self.env.start()
         self.server = _EndpointServer()
