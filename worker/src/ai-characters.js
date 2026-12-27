@@ -2658,6 +2658,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         apifyKey = `ai-character-import/${jobId}/gallery-dl.json`;
         await env.FILES.put(apifyKey, JSON.stringify(first.mediaItems), { httpMetadata: { contentType: 'application/json' } });
       }
+      // Public embed is a metadata fallback, not a reason to skip paid/self-hosted media resolvers.
       const publicEmbedUsed = first.provider === 'embed';
       if (!apifyKey && String(env.APIFY_TOKEN ?? '').trim()) {
         try {
