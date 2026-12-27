@@ -312,19 +312,6 @@ const SCHEMA = [
   // order, so a multi-photo upload stays one post and not many.
   `CREATE TABLE IF NOT EXISTS post_media (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, position INTEGER NOT NULL, image_key TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'image', poster_key TEXT, thumb_key TEXT, preview_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_post_media_post ON post_media (post_id, position)`,
-  // /media/<key> looks up the owning row by each stored key on every request,
-  // including every byte-range request of a video. Without these indexes each
-  // lookup scans the whole posts table.
-  `CREATE INDEX IF NOT EXISTS idx_posts_image_key ON posts (image_key)`,
-  `CREATE INDEX IF NOT EXISTS idx_posts_poster_key ON posts (poster_key)`,
-  `CREATE INDEX IF NOT EXISTS idx_posts_thumb_key ON posts (thumb_key)`,
-  `CREATE INDEX IF NOT EXISTS idx_posts_preview_key ON posts (preview_key)`,
-  `CREATE INDEX IF NOT EXISTS idx_posts_low_key ON posts (low_key)`,
-  `CREATE INDEX IF NOT EXISTS idx_post_media_image_key ON post_media (image_key)`,
-  `CREATE INDEX IF NOT EXISTS idx_post_media_poster_key ON post_media (poster_key)`,
-  `CREATE INDEX IF NOT EXISTS idx_post_media_thumb_key ON post_media (thumb_key)`,
-  `CREATE INDEX IF NOT EXISTS idx_post_media_preview_key ON post_media (preview_key)`,
-  `CREATE INDEX IF NOT EXISTS idx_stories_media_key ON stories (media_key)`,
 ];
 
 let schemaReady = false;
@@ -618,6 +605,23 @@ async function initializeSchema(env) {
   )
     .run()
     .catch(() => {});
+  // /media/<key> looks up the owning row by each stored key on every request,
+  // including every byte-range request of a video. These columns are added by
+  // the migrations above, so their indexes must be created after them.
+  for (const sql of [
+    'CREATE INDEX IF NOT EXISTS idx_posts_image_key ON posts (image_key)',
+    'CREATE INDEX IF NOT EXISTS idx_posts_poster_key ON posts (poster_key)',
+    'CREATE INDEX IF NOT EXISTS idx_posts_thumb_key ON posts (thumb_key)',
+    'CREATE INDEX IF NOT EXISTS idx_posts_preview_key ON posts (preview_key)',
+    'CREATE INDEX IF NOT EXISTS idx_posts_low_key ON posts (low_key)',
+    'CREATE INDEX IF NOT EXISTS idx_post_media_image_key ON post_media (image_key)',
+    'CREATE INDEX IF NOT EXISTS idx_post_media_poster_key ON post_media (poster_key)',
+    'CREATE INDEX IF NOT EXISTS idx_post_media_thumb_key ON post_media (thumb_key)',
+    'CREATE INDEX IF NOT EXISTS idx_post_media_preview_key ON post_media (preview_key)',
+    'CREATE INDEX IF NOT EXISTS idx_stories_media_key ON stories (media_key)',
+  ]) {
+    await env.DB.prepare(sql).run().catch(() => {});
+  }
   // The D1 password sign-in is gone. Try to drop its column: where D1 refuses
   // (older SQLite), the column stays and `insertUser` fills it with ''.
   if (!knownColumns.has('users') || knownColumns.get('users').has('password_hash')) {
