@@ -748,21 +748,17 @@ async function getTasteNeighbors(env, viewerId, profile) {
 }
 
 /** Collaborative score per candidate post from similar viewers' positive signals. */
-async function similarSignalRowsForPosts(env, neighbors, postIds, nowIso) {
-  if (!neighbors.length || !postIds.length) return [];
-  const cutoff = new Date(Date.parse(nowIso) - 30 * 86400000).toISOString();
-  return all(env,
+async function similarUsersForPosts(env, neighbors, postIds, nowIso) {
+  if (!neighbors.length || !postIds.length) return {};
+  const nowMs = Date.parse(nowIso);
+  const cutoff = new Date(nowMs - 30 * 86400000).toISOString();
+  const rows = await all(env,
     `SELECT post_id, user_id, signal, value, created_at FROM ranking_signals
       WHERE user_id IN (SELECT value FROM json_each(?))
         AND post_id IN (SELECT value FROM json_each(?))
         AND created_at >= ? LIMIT 3000`,
     JSON.stringify(neighbors.map((item) => item.userId)), JSON.stringify(postIds), cutoff).catch(() => []);
-}
-
-async function similarUsersForPosts(env, neighbors, postIds, nowIso) {
-  if (!neighbors.length || !postIds.length) return {};
-  const rows = await similarSignalRowsForPosts(env, neighbors, postIds, nowIso);
-  return collaborativePostScores(rows, neighbors, Date.parse(nowIso));
+  return collaborativePostScores(rows, neighbors, nowMs);
 }
 
 // Score the full eligible inventory in bounded D1 reads. A chronological
@@ -811,7 +807,7 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
       (SELECT language FROM reel_intelligence ri WHERE ri.post_id = p.id) AS ai_language`;
   const candidateWhere = `${VISIBLE_POSTS}${visibility}`;
   const candidateBinds = () => [id, ...visiblePostParams(id), ...params];
-  const scorePool = async (pool, similarUserScores) => {
+  const scorePool = async (pool) => {
     if (!pool.length) return;
     for (const row of pool) consideredIds.add(row.id);
     const enriched = pool.map(({ stats_json, ai_topics_json, ai_hashtags_json, ai_visual_tags_json, ai_audio_tags_json, ...row }) => ({
@@ -824,6 +820,7 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
       is_following: row.user_id === id || follows.has(row.user_id),
       is_mutual: follows.has(row.user_id) && followers.has(row.user_id),
     }));
+    const similarUserScores = await similarUsersForPosts(env, tasteNeighbors, pool.map((row) => row.id), now);
     const options = { limit: batchSize, now, scoreOrder: true, diversify: false, similarUserScores };
     const scored = home ? rankHomeRows(enriched, profile, options) : rankReels(enriched, profile, options);
     for (const row of scored.rows) {
@@ -834,22 +831,16 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
       });
     }
   };
-  // One D1 read for the whole newest-first window (same rows and order as the
-  // old page-by-page cursor), split into the same batchSize pools in code.
-  const windowRows = await all(env, `${candidateColumns}${candidateWhere}
+  for (;;) {
+    const pool = await all(env, `${candidateColumns}${candidateWhere}
+      ${after ? 'AND (p.created_at, p.id) < (?, ?)' : ''}
       ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-    ...candidateBinds(), RANKED_CANDIDATE_LIMIT);
-  const pools = [];
-  for (let i = 0; i < windowRows.length; i += batchSize) pools.push(windowRows.slice(i, i + batchSize));
-  // Similar-viewer signals for every pool are read in parallel, then pools are
-  // scored in the original order, so results match the sequential loop.
-  const similarRowsByPool = await Promise.all(pools.map((pool) =>
-    similarSignalRowsForPosts(env, tasteNeighbors, pool.map((row) => row.id), now)));
-  for (let i = 0; i < pools.length; i += 1) {
-    const pool = pools[i];
-    const similarUserScores = collaborativePostScores(similarRowsByPool[i], tasteNeighbors, nowMs);
-    await scorePool(pool, similarUserScores);
+      ...candidateBinds(), ...(after ? [after.created_at, after.id] : []), batchSize);
+    if (!pool.length) break;
+    await scorePool(pool);
     scanned += pool.length;
+    if (pool.length < batchSize || scanned >= RANKED_CANDIDATE_LIMIT) break;
+    after = pool[pool.length - 1];
   }
   // Multi-source candidates: recent scan plus followed creators, trending
   // reels and reels liked by viewers with similar taste (bounded extra reads).
@@ -880,7 +871,7 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
       AND p.id IN (SELECT value FROM json_each(?))
       ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
       ...candidateBinds(), JSON.stringify(extraIds), CANDIDATE_EXTRA_LIMIT);
-    await scorePool(extraPool, await similarUsersForPosts(env, tasteNeighbors, extraPool.map((row) => row.id), now));
+    await scorePool(extraPool);
   }
   rankedRows.sort((a, b) => (home ? Number(a.seen) - Number(b.seen) : 0) || b.score - a.score ||
     (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
