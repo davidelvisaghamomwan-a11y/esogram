@@ -444,6 +444,69 @@ def gallery_dl_records(username, limit):
     return records
 
 
+
+def _gallery_dl_rs_base_command():
+    """Build the independent Rust extractor command.
+
+    It is anonymous by default. Existing Instagram cookies are used only when
+    GALLERY_DL_RS_USE_COOKIES=true is explicitly configured on the service.
+    """
+    command = ["gallery-dl-rs", "--extractor", "native", "-j"]
+    cookie_file = None
+    if os.environ.get("GALLERY_DL_RS_USE_COOKIES", "").strip().lower() in ("1", "true", "yes"):
+        cookie_file = write_cookie_file()
+        if cookie_file:
+            command += ["--cookies", cookie_file]
+    config = os.environ.get("GALLERY_DL_RS_CONFIG", "").strip()
+    if config:
+        command += ["--config", config]
+    return command, cookie_file
+
+
+def _run_gallery_dl_rs(command, timeout, cookie_file):
+    try:
+        return subprocess.run(
+            command, capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        raise ProviderError("instagram_timeout", "gallery-dl-rs: extraction timed out.", 504)
+    finally:
+        _remove_cookie_file(cookie_file)
+
+
+def _gallery_dl_rs_result_records(result):
+    records, queued, errors = parse_gallery_dl_output(result.stdout)
+    if errors and not records:
+        raise classify_provider_error("gallery-dl-rs", " ".join(errors))
+    if result.returncode != 0 and not records:
+        detail = ((result.stderr or "")[-500:]
+                  or "gallery-dl-rs could not extract this profile.")
+        raise classify_provider_error("gallery-dl-rs", detail)
+    return records, queued
+
+
+def gallery_dl_rs_records(username, limit):
+    """Extract public profile posts using gallery-dl-rs, with no cookies by default."""
+    if not USERNAME_RE.fullmatch(username):
+        raise ProviderError("invalid_request", "Invalid Instagram username.", 400)
+    timeout = int(os.environ.get(
+        "GALLERY_DL_RS_TIMEOUT_SECONDS",
+        os.environ.get("GALLERY_DL_TIMEOUT_SECONDS", "150")))
+    records = []
+    # The native extractor exposes paginated posts and reels routes separately.
+    for tab in ("posts", "reels"):
+        command, cookie_file = _gallery_dl_rs_base_command()
+        command += ["--post-range", f"1-{limit}",
+                    f"https://www.instagram.com/{username}/{tab}/"]
+        result = _run_gallery_dl_rs(command, timeout, cookie_file)
+        found, _queued = _gallery_dl_rs_result_records(result)
+        if found:
+            records.extend(found)
+            break
+    if records:
+        _GALLERY_PROFILE_HINT_CACHE[username.lower()] = records[:20]
+    return records
+
+
 def instaloader_loader():
     """Build an Instaloader instance with the optional authorized cookies."""
     import instaloader
@@ -533,6 +596,9 @@ def _extract_with_providers(prefix, providers):
             items = fetch()
         except ProviderError as error:
             failures.append(error)
+            # Do not hammer Instagram through another extractor after a 429.
+            if error.code == "instagram_rate_limited":
+                break
             continue
         except Exception as error:
             failures.append(classify_provider_error(provider, str(error)[:300]))
@@ -560,14 +626,33 @@ def _extract_with_providers(prefix, providers):
     raise ProviderError(code, f"{prefix}. {summary}", status)
 
 
+_INSTAGRAM_RATE_LIMIT_COOLDOWNS = {}
+
+
 def extract_with_fallback(username, limit):
-    return _extract_with_providers(
-        "All extraction providers failed",
-        (
-            ("gallery-dl", lambda: normalize_records(gallery_dl_records(username, limit))[:limit]),
-            ("instaloader", lambda: normalize_records(instaloader_records(username, limit))[:limit]),
-        ),
-    )
+    key = username.lower()
+    cooldown_until = _INSTAGRAM_RATE_LIMIT_COOLDOWNS.get(key, 0)
+    if cooldown_until > time.time():
+        remaining = max(1, int(cooldown_until - time.time()))
+        raise ProviderError(
+            "instagram_rate_limited",
+            f"Instagram rate-limit cooldown is active for this profile ({remaining}s remaining).",
+            429,
+        )
+    try:
+        result = _extract_with_providers(
+            "All extraction providers failed",
+            (
+                ("gallery-dl-rs", lambda: normalize_records(gallery_dl_rs_records(username, limit))[:limit]),
+                ("gallery-dl", lambda: normalize_records(gallery_dl_records(username, limit))[:limit]),
+                ("instaloader", lambda: normalize_records(instaloader_records(username, limit))[:limit]),
+            ),
+        )
+        return result
+    except ProviderError as error:
+        if error.code == "instagram_rate_limited":
+            _INSTAGRAM_RATE_LIMIT_COOLDOWNS[key] = time.time() + 600
+        raise
 
 
 def instaloader_profile(username):
@@ -948,7 +1033,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "provider": "gallery-dl",
                 "service": "EsogramGalleryDL/1.1",
-                "providers": ["gallery-dl", "instaloader"],
+                "providers": ["gallery-dl-rs", "gallery-dl", "instaloader"],
                 "endpoints": ["/extract", "/profile", "/stories", "/highlights"],
                 "cookies": bool(cookie_values()),
                 "config": bool(os.environ.get("GALLERY_DL_CONFIG", "").strip()),
