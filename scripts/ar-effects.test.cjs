@@ -264,7 +264,7 @@ test('Camera and editor integration keeps existing camera paths intact', () => {
   const camera = fs.readFileSync('src/screens/CameraScreen.tsx', 'utf8');
   assert.match(camera, /<AREffectCamera/);
   assert.match(camera, /<CameraEffectSheet/);
-  assert.match(camera, /<ArEffectCarousel/);
+  assert.match(camera, /onSelectAr=/);
   assert.match(camera, /<CameraEffectCarousel/);
   assert.match(camera, /initialArEffectId/);
   assert.match(camera, /openEditorWithAsset\(asset/);

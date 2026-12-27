@@ -57,12 +57,11 @@ import CameraSoundTrimSheet from './CameraSoundTrimSheet';
 import CameraSoundSearchPage from './CameraSoundSearchPage';
 import PhotoBackgroundReview from './PhotoBackgroundReview';
 import { CameraEffectCarousel } from './CameraEffects';
-import { ArEffectCarousel } from './CameraArEffects';
 import { CameraEffectSheet } from './CameraEffectSheet';
 import { ArEffectThumbnail } from '@/components/effects/ArEffectThumbnail';
 import { EffectArtwork } from '@/components/effects/EffectArtwork';
 import { AREffectCamera, type AREffectCameraHandle, type ArCameraCapture } from '../components/camera/AREffectCamera';
-import { listDownloadedArEffects, loadArEffectPackage, type ArEffect, type ArEffectPackage } from '@/lib/arEffects';
+import { downloadArEffect, loadArEffectPackage, type ArEffect, type ArEffectPackage } from '@/lib/arEffects';
 import { cameraZoom, recordedVideoDuration, remainingCameraSeconds } from './cameraRecording';
 import { cameraModeName, cameraModes, type CameraMode } from './cameraCaptureModes';
 import { findReelEffect } from '@/lib/reelEffects';
@@ -152,9 +151,10 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [effectStrengthOpen, setEffectStrengthOpen] = useState(false);
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [effectsTray, setEffectsTray] = useState(true);
+  const [specialEffect, setSpecialEffect] = useState<'gold-coast' | null>(null);
+  const [quickArBusyId, setQuickArBusyId] = useState<string | null>(null);
   const [savedEffectIds, setSavedEffectIds] = useState<string[]>([]);
   const [arPackage, setArPackage] = useState<ArEffectPackage | null>(null);
-  const [arQuickEffects, setArQuickEffects] = useState<ArEffect[]>([]);
   const [arReady, setArReady] = useState(false);
   const [arTracking, setArTracking] = useState(false);
   const isFocused = useIsFocused();
@@ -373,14 +373,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     if (!arPackage) return;
     setArReady(false);
     setArTracking(false);
-    const active = arPackage;
-    void listDownloadedArEffects().then((saved) => {
-      if (!mountedRef.current) return;
-      const hasActive = saved.some((effect) => effect.id === active.effect.id);
-      setArQuickEffects(hasActive ? saved : [{ ...active.effect, favourited: active.effect.favourited }, ...saved]);
-    }).catch(() => {
-      if (mountedRef.current) setArQuickEffects([active.effect]);
-    });
   }, [arPackage, facing]);
 
   // Ask for camera and microphone once, when the screen opens. The camera
@@ -1059,18 +1051,21 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const openFilters = () => { if (canChangeSettings()) setFiltersOpen(true); };
   const chooseFilter = (name: FilterName) => {
     if (!canChangeSettings()) return;
+    setSpecialEffect(null);
     setFilter(name);
     setFilterIntensity(100);
     setOnlineFilter(null);
   };
   const chooseOnlineFilter = (next: OnlineFilter, lutText: string) => {
     if (!canChangeSettings()) return;
+    setSpecialEffect(null);
     setFilter('Normal');
     setFilterIntensity(100);
     setOnlineFilter({ filter: next, lutText });
   };
   const clearOnlineFilter = () => {
     if (!canChangeSettings()) return;
+    setSpecialEffect(null);
     setFilter('Normal');
     setFilterIntensity(100);
     setOnlineFilter(null);
@@ -1118,6 +1113,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const selectEffect = (id: string) => {
     if (!canChangeSettings()) return;
     if (clipsRef.current.length) { setHint('Finish your clips before changing effects.'); return; }
+    setSpecialEffect(null);
     if (arPackageRef.current) {
       try { arRef.current?.cleanup(); } catch { /* AR view is closing. */ }
       setArPackage(null);
@@ -1129,17 +1125,44 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     if (id === 'normal') setEffectStrengthOpen(false);
   };
 
-  const refreshArQuickEffects = async (active: ArEffectPackage) => {
-    const saved = await listDownloadedArEffects().catch(() => [] as ArEffect[]);
-    if (!mountedRef.current) return;
-    const hasActive = saved.some((effect) => effect.id === active.effect.id);
-    setArQuickEffects(hasActive ? saved : [{ ...active.effect, favourited: active.effect.favourited }, ...saved]);
+  const selectGoldCoast = (id: string) => {
+    if (id !== 'gold-coast' || !canChangeSettings()) return;
+    if (clipsRef.current.length) { setHint('Finish your clips before changing effects.'); return; }
+    if (arPackageRef.current) {
+      try { arRef.current?.cleanup(); } catch { /* AR view is closing. */ }
+      setArPackage(null);
+      setArReady(false);
+      setArTracking(false);
+      cameraReadyRef.current = false;
+    }
+    setEffectId('normal');
+    setEffectStrengthOpen(false);
+    setSpecialEffect('gold-coast');
+    setFilter('Los Angeles');
+    setFilterIntensity(100);
+    setOnlineFilter(null);
+  };
+
+  const chooseQuickArEffect = async (effect: ArEffect) => {
+    if (!canChangeSettings() || clipsRef.current.length) return;
+    if (quickArBusyId) return;
+    setQuickArBusyId(effect.id);
+    try {
+      const pkg = (await loadArEffectPackage(effect.id)) ?? (await downloadArEffect(effect));
+      if (!mountedRef.current) return;
+      await activateArEffect(pkg);
+    } catch (reason) {
+      if (mountedRef.current) setHint(reason instanceof Error ? reason.message : 'The effect could not be opened.');
+    } finally {
+      if (mountedRef.current) setQuickArBusyId(null);
+    }
   };
 
   const activateArEffect = async (pkg: ArEffectPackage) => {
     if (!canChangeSettings()) return;
     if (clipsRef.current.length) { setHint('Finish your clips before changing effects.'); return; }
     if (arPendingTimer.current) { clearTimeout(arPendingTimer.current); arPendingTimer.current = null; }
+    setSpecialEffect(null);
     setEffectId('normal');
     setEffectStrengthOpen(false);
     setFilter('Normal');
@@ -1149,26 +1172,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     setArTracking(false);
     setArPackage(pkg);
     setEffectsTray(true);
-    setHint(null);
-    void refreshArQuickEffects(pkg);
-  };
-
-  const switchQuickArEffect = async (effect: ArEffect) => {
-    if (!canChangeSettings() || arPackage?.effect.id === effect.id) return;
-    const pkg = await loadArEffectPackage(effect.id);
-    if (!pkg) {
-      setHint('Download this effect in the AR library before using it.');
-      setEffectsOpen(true);
-      return;
-    }
-    setEffectId('normal');
-    setEffectStrengthOpen(false);
-    setFilter('Normal');
-    setOnlineFilter(null);
-    setRetouch(false);
-    setArReady(false);
-    setArTracking(false);
-    setArPackage(pkg);
     setHint(null);
   };
 
@@ -1226,6 +1229,12 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
                 style={[StyleSheet.absoluteFill, { backgroundColor: overlay.color, opacity: overlay.opacity }]} />
             )) : null}
             {!arPackage && activeEffect ? <EffectOverlay effect={activeEffect} frameWidth={width} strength={effectStrength} /> : null}
+            {!arPackage && specialEffect === 'gold-coast' ? (
+              <View pointerEvents="none" style={styles.goldCoastSticker}>
+                <Ionicons name="location" size={14} color="#FFFFFF" />
+                <Text style={styles.goldCoastStickerText}>Gold Coast</Text>
+              </View>
+            ) : null}
             {arPackage && appActive && !capturing ? (
               <View pointerEvents="none" style={styles.arBadge}>
                 <Ionicons name={arTracking ? 'sparkles' : 'hourglass-outline'} size={14} color={colors.text} />
@@ -1445,20 +1454,18 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           ) : null}
           <View style={[styles.captureRow, compact && styles.captureRowCompact]}>
             {recording || recordedClips.length > 0 ? <RecordingRing progress={(recording ? recordSeconds : recordedSeconds) / recordLimit} /> : null}
-            {arPackage ? (
-              <ArEffectCarousel
-                effects={arQuickEffects.some((effect) => effect.id === arPackage.effect.id) ? arQuickEffects : [arPackage.effect, ...arQuickEffects]}
-                selectedId={arPackage.effect.id}
-                onSelect={(effect) => { void switchQuickArEffect(effect); }}
-                onBrowse={() => { if (canChangeSettings()) setEffectsOpen(true); }}>
-                {shutter}
-              </ArEffectCarousel>
-            ) : (
-              <CameraEffectCarousel selected={effectId} onSelect={selectEffect} narrow={width < 340}
-                showEffects={!capturing && !textMode && effectsTray}>
-                {shutter}
-              </CameraEffectCarousel>
-            )}
+            <CameraEffectCarousel
+              selected={effectId}
+              selectedArId={arPackage?.effect.id}
+              selectedSpecialId={specialEffect}
+              loadingArId={quickArBusyId}
+              onSelect={selectEffect}
+              onSelectAr={(effect) => { void chooseQuickArEffect(effect); }}
+              onSelectSpecial={selectGoldCoast}
+              narrow={width < 340}
+              showEffects={!capturing && !textMode && effectsTray}>
+              {shutter}
+            </CameraEffectCarousel>
           </View>
         </View>
       </View>
@@ -1544,7 +1551,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         floatingAction={shutter} onClose={() => setFiltersOpen(false)} /> : null}
       {effectsOpen ? (
         <CameraEffectSheet visible effectId={effectId} arPackageId={arPackage?.effect.id}
-          onClose={() => { setEffectsOpen(false); if (arPackageRef.current) void refreshArQuickEffects(arPackageRef.current); }}
+          onClose={() => { setEffectsOpen(false); }}
           onSelectEffect={(id) => selectEffect(id)}
           onActivate={(pkg) => { void activateArEffect(pkg); }}
           onDeleted={(id) => { if (arPackageRef.current?.effect.id === id) selectEffect('normal'); }}
@@ -1705,6 +1712,12 @@ const styles = StyleSheet.create({
   modeActive: { backgroundColor: '#FFFFFF' },
   modeLabel: { color: colors.text, fontWeight: '700', fontSize: 13, textShadowColor: '#333333', textShadowRadius: 3 },
   modeLabelActive: { color: '#181818', textShadowRadius: 0 },
+  goldCoastSticker: {
+    position: 'absolute', bottom: 188, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 5,
+    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: 'rgba(17,94,170,0.82)',
+    borderWidth: 1, borderColor: 'rgba(255,224,138,0.9)',
+  },
+  goldCoastStickerText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', fontStyle: 'italic' },
   captureRow: { alignItems: 'center', justifyContent: 'center', height: 92 },
   captureRowCompact: { height: 72 },
   capture: { width: 72, height: 72, borderRadius: 36, borderColor: '#FFFFFF', borderWidth: 4, alignItems: 'center', justifyContent: 'center' },
@@ -1712,7 +1725,7 @@ const styles = StyleSheet.create({
   shutterEffect: { width: '88%', height: '88%', borderRadius: 36, backgroundColor: '#3B3544', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   tapPreview: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', paddingBottom: 74 },
   tapLabel: { color: colors.text, fontSize: 17, fontWeight: '700', textShadowColor: '#333333', textShadowRadius: 4 },
-  captureInner: { width: '88%', height: '88%', borderRadius: 36, backgroundColor: '#FFFFFF' },
+  captureInner: { width: '88%', height: '88%', borderRadius: 36, backgroundColor: '#FE2C55' },
   captureVideo: { backgroundColor: colors.danger },
   captureStop: { width: 28, height: 28, borderRadius: 6, backgroundColor: colors.danger },
   ring: { position: 'absolute', width: 88, height: 88, alignItems: 'center', justifyContent: 'center' },
