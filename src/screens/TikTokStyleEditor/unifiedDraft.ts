@@ -195,6 +195,7 @@ export function draftPublishMetadata(draft: EditorDraft): Record<string, unknown
           start_ms: Math.round(effect.start * 1000), end_ms: Math.round(effect.end * 1000),
         })) } : {}),
         ...(segment.motionBlur !== undefined ? { motion_blur: segment.motionBlur } : {}),
+        ...(segment.reverse ? { reverse: true } : {}),
         ...(segment.backgroundImageUri ? { background_image_uri: segment.backgroundImageUri } : {}),
         ...(segment.backgroundVideoUri ? { background_video_uri: segment.backgroundVideoUri } : {}),
         ...(segment.backgroundTransform ? { background_transform: segment.backgroundTransform } : {}),

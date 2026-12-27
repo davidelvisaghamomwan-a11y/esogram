@@ -50,6 +50,8 @@ export type VideoExportSegment = {
   voiceFilter?: VideoVoiceFilter;
   /** Per-clip motion blur strength, gated until Android playback and export are verified. */
   motionBlur?: number;
+  /** Play this segment backward. Original audio is muted while reversed. */
+  reverse?: boolean;
   /** Local photo used behind the person; supported only by updated Android builds. */
   backgroundImageUri?: string;
   /** Local video used behind the person. */
@@ -155,6 +157,7 @@ type NativeAudioMixer = {
   setFourEffectPreview?(player: VideoPlayer, strength: number): Promise<void>;
   supportsMotionBlur?(): boolean;
   setMotionBlurPreview?(player: VideoPlayer, strength: number): Promise<void>;
+  supportsClipReverse?(): boolean;
   supportsVideoBackground?(): boolean;
   supportsNoiseReduction?(): boolean;
   supportsVideoBackgroundVideo?(): boolean;
@@ -456,6 +459,21 @@ export function supportsMotionBlur(): boolean {
   return NativeMixer?.supportsMotionBlur?.() === true && typeof NativeMixer?.setMotionBlurPreview === 'function';
 }
 
+/** Reverse timeline export is gated until the native reverse pass is verified on device. */
+export function supportsClipReverse(): boolean {
+  return NativeMixer?.supportsClipReverse?.() === true;
+}
+
+function validateReverse(segments: readonly { reverse?: unknown }[]): void {
+  const reversed = segments.filter((segment) => segment.reverse !== undefined);
+  if (reversed.some((segment) => typeof segment.reverse !== 'boolean')) {
+    throw new Error('Invalid reverse setting.');
+  }
+  if (reversed.some((segment) => segment.reverse) && !NativeMixer?.supportsClipReverse?.()) {
+    throw new Error('Update Esogram to save or post reversed clips.');
+  }
+}
+
 export async function setMotionBlurPreview(player: VideoPlayer, strength: number): Promise<void> {
   if (!Number.isFinite(strength) || strength < 0 || strength > 1) throw new Error('Invalid motion blur strength.');
   if (!supportsMotionBlur() || !NativeMixer?.setMotionBlurPreview) throw new Error('Motion blur preview is not available in this build.');
@@ -607,6 +625,7 @@ export default {
     validateVideoBackground(options.segments);
     validateNoiseReduction(options.segments);
     validateMotionBlur(options.segments);
+    validateReverse(options.segments);
     if (options.videoLayers?.length && !NativeMixer.supportsVideoLayers?.()) {
       throw new Error('Video overlays require an updated Esogram app.');
     }
@@ -646,6 +665,7 @@ export default {
     validateVideoBackground(options.segments);
     validateNoiseReduction(options.segments);
     validateMotionBlur(options.segments);
+    validateReverse(options.segments);
     return NativeMixer.exportVideo(videoUri, options);
   },
 } satisfies NativeAudioMixer;

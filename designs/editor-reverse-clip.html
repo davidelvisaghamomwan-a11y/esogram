@@ -1,0 +1,51 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;background:#08080b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.phone{width:430px;height:932px;position:relative;overflow:hidden;background:#111}
+.scene{position:absolute;left:0;right:0;top:0;bottom:0;background:radial-gradient(circle at 70% 22%,rgba(255,190,120,.35),transparent 26%),linear-gradient(180deg,#243a58 0%,#6d4e70 52%,#201b32 100%)}
+.sun{position:absolute;left:278px;top:128px;width:92px;height:92px;border-radius:50%;background:#ffe7ad;box-shadow:0 0 55px rgba(255,214,145,.8)}
+.hills{position:absolute;left:0;right:0;bottom:310px;height:230px;background:#2a2342;clip-path:polygon(0 100%,0 68%,18% 38%,36% 62%,56% 20%,78% 52%,100% 30%,100% 100%)}
+.hills2{position:absolute;left:0;right:0;bottom:310px;height:160px;background:#1b1730;clip-path:polygon(0 100%,0 72%,26% 42%,48% 68%,72% 38%,100% 64%,100% 100%)}
+.person{position:absolute;left:50%;top:300px;transform:translateX(-50%);width:170px;text-align:center;filter:drop-shadow(0 12px 18px rgba(0,0,0,.3))}
+.phead{width:64px;height:72px;border-radius:30px 30px 26px 26px;background:#9b6b54;border-top:14px solid #2d2520;margin:0 auto}
+.body{width:126px;height:180px;border-radius:52px 52px 0 0;background:#a7a7b0;margin:-4px auto 0}
+.topbar{position:absolute;top:24px;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:0 22px;color:#fff;font-size:22px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.35)}
+.topbar .done{font-size:16px}
+.badge{position:absolute;left:24px;top:76px;display:flex;align-items:center;gap:7px;padding:8px 13px;border-radius:18px;background:rgba(10,10,16,.62);border:1px solid rgba(255,255,255,.25);color:#fff;font-size:12px;font-weight:800;letter-spacing:.2px}
+.badge .tri{display:inline-block;transform:rotate(180deg);font-size:11px}
+.timelineWrap{position:absolute;left:0;right:0;bottom:330px;padding:0 18px}
+.track{position:relative;height:58px;border-radius:12px;background:#1b1b21;overflow:hidden;border:1px solid #2b2b33}
+.track .clip{position:absolute;top:8px;height:42px;border-radius:8px;background:linear-gradient(90deg,#ff8f6b,#c66d9f);display:flex;align-items:center;justify-content:center;gap:5px;color:#fff;font-size:10.5px;font-weight:800;letter-spacing:.2px}
+.track .clip.rev{left:8px;width:170px;border:1.5px solid #fff;box-shadow:0 0 0 2px rgba(255,255,255,.16)}
+.track .clip.forward{left:184px;width:220px;background:linear-gradient(90deg,#6c7dff,#4a58c8);opacity:.85}
+.track .clip.rev .arrow{display:inline-block;transform:rotate(180deg);font-size:11px}
+.playhead{position:absolute;left:128px;top:4px;bottom:4px;width:2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.35);border-radius:2px}
+.playhead::before{content:'';position:absolute;left:-4px;top:-1px;width:10px;height:10px;border-radius:50%;background:#fff}
+.sheet{position:absolute;left:0;right:0;bottom:0;height:330px;background:#111114;border-radius:26px 26px 0 0;border-top:1px solid #2c2c31;padding:10px 18px 18px;box-shadow:0 -12px 32px rgba(0,0,0,.35)}
+.handle{width:36px;height:4px;border-radius:2px;background:#5c5c63;margin:0 auto 12px}
+.sheetHead{display:flex;align-items:center;gap:11px;margin-bottom:14px;position:relative}
+.sheetHead .ico{width:38px;height:38px;border-radius:19px;background:#fff;color:#111;display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:900}
+.sheetHead .title b{display:block;color:#fff;font-size:17px;line-height:1.1}
+.sheetHead .title small{display:block;color:#9b9ba1;font-size:11px;margin-top:3px}
+.sheetHead .done{position:absolute;right:0;top:50%;transform:translateY(-50%);color:#fff;font-size:13px;font-weight:800;padding:8px 12px;border-radius:16px;background:#232328}
+.readout{display:flex;justify-content:space-between;color:#c9c9d0;font-size:12px;font-weight:700;margin-bottom:10px}
+.readout b{color:#fff}
+.toggle{display:flex;gap:10px;margin-bottom:12px}
+.toggle .opt{flex:1;height:46px;border-radius:12px;background:#1b1b21;border:1px solid #2c2c33;color:#bdbdc6;display:flex;align-items:center;justify-content:center;gap:7px;font-size:14px;font-weight:800}
+.toggle .opt.on{background:#fff;color:#111;border-color:#fff}
+.toggle .revArrow{display:inline-block;transform:rotate(180deg)}
+.hint{color:#a9a9b2;font-size:11.5px;line-height:1.45;text-align:center;margin-top:4px}
+.bar{position:absolute;bottom:7px;left:50%;transform:translateX(-50%);width:136px;height:4px;border-radius:2px;background:#d8d8dd}
+</style></head><body><div class="phone"><div class="scene"></div><div class="sun"></div><div class="hills"></div><div class="hills2"></div><div class="person"><div class="phead"></div><div class="body"></div></div>
+<div class="topbar"><span>✕</span><span class="done">Done</span></div>
+<div class="badge"><span class="tri">▶</span>Reverse · Clip 1</div>
+<div class="timelineWrap"><div class="track">
+<div class="clip rev"><span class="arrow">▶</span>Clip 1 · Reverse</div>
+<div class="clip forward">▶ Clip 2</div>
+<div class="playhead"></div>
+</div></div>
+<div class="sheet"><div class="handle"></div>
+<div class="sheetHead"><div class="ico">⇄</div><div class="title"><b>Reverse</b><small>Clip 1 of 2 · 3.0s</small></div><div class="done">Done</div></div>
+<div class="readout"><span>Direction <b>Reverse</b></span><span>Clip <b>3.0s</b></span></div>
+<div class="toggle"><div class="opt">▶ Forward</div><div class="opt on"><span class="revArrow">▶</span>Reverse</div></div>
+<div class="hint">Reverse plays this clip backward. Original clip audio is muted on reversed clips.<br>Reset the speed curve first to reverse.</div>
+<div class="bar"></div></div></div></body></html>

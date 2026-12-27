@@ -60,7 +60,7 @@ import { localSlideLayers, mixedSlideSpan } from '@/lib/media/mixedPost';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { mixTimelineSoundEffects } from '@/lib/media/mixTimelineSoundEffects';
 import { normalizeSoundCues, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsFourEffect, supportsMotionBlur, supportsSpeedCurve, supportsVideoAdjustments, supportsVideoBackground, supportsVideoBackgroundTransform, supportsVideoBackgroundVideo, supportsVideoLayers, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
+import AudioMixer, { probeVideoAudio, readAudioEnvelope, supportsClipReverse, supportsFourEffect, supportsMotionBlur, supportsSpeedCurve, supportsVideoAdjustments, supportsVideoBackground, supportsVideoBackgroundTransform, supportsVideoBackgroundVideo, supportsVideoLayers, supportsVoiceFilter, supportsVoicePitch } from '@esogram/audio-mixer';
 import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, restorePhotoBeatDraft, PHOTO_MUSIC_MAX_SECONDS } from '@/lib/media/photoMusic';
 import { DEFAULT_PHOTO_RETOUCH, GLAM_GLOW_RETOUCH, normalizePhotoRetouch, photoRetouchOverlays, type PhotoRetouch } from '@/lib/media/photoRetouch';
 import { photoAdjustmentDetail, photoAdjustmentOverlays, photoAdjustmentStyle } from '@/lib/media/photoAdjustments';
@@ -71,6 +71,7 @@ import { uploadMessageFile, uploadStoryMedia, validateMedia } from '@/lib/upload
 import { assertNoUnsupportedSpeedCurves } from '@/lib/media/curveAvailability';
 import { assertNoUnsupportedVoiceEffects } from '@/lib/media/voiceEffectAvailability';
 import { assertNoUnsupportedMotionBlur } from '@/lib/media/motionBlurAvailability';
+import { assertNoUnsupportedReverse } from '@/lib/media/reverseAvailability';
 import { clipCurveClock } from '@/lib/media/clipCurveTiming';
 import { createCurveRateController, startCurveStatusPolling } from '@/lib/media/curvePreviewClock';
 import { fetchThreads, postThreadMedia, type ThreadRow } from '@/lib/dmApi';
@@ -388,13 +389,14 @@ const TRANSITIONS: { id: TransitionId; label: string }[] = [
 /** Each transition ramps in over half this time before a cut, then out after it. */
 const TRANSITION_HALF_SECONDS = 0.2;
 /** The video tools that open a bottom editor from More. */
-type VideoTool = 'trim' | 'split' | 'trans' | 'time' | 'speed';
+type VideoTool = 'trim' | 'split' | 'trans' | 'time' | 'speed' | 'reverse';
 const VIDEO_TOOL_TITLES: Record<VideoTool, string> = {
   trim: 'Trim',
   split: 'Split',
   trans: 'Trans',
   time: 'Time',
   speed: 'Speed',
+  reverse: 'Reverse',
 };
 const VIDEO_SIZE_PREFERENCE = 'esogram.editor.videoSize.v1';
 const isDefaultPortraitAspect = (ratio: number | null) =>
@@ -1581,6 +1583,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const activeClipSpeed = currentAutoCut && currentAutoCut.presetId !== 'original'
     ? currentAutoCut.segments[0]?.playbackRate ?? clipSpeed
     : clipSpeed;
+  const reversePlayback = Boolean(clip?.type === 'video' && clip.reverse && !clip.speedCurve);
+  const reversePreviewActive = Boolean(reversePlayback && appActive && playing && (step === 'edit' || postPreview) &&
+    !(currentAutoCut && currentAutoCut.presetId !== 'original'));
   const syncWebVideoSettings = useCallback(() => {
     if (Platform.OS === 'web') {
       // Expo AV's web view does not apply the rate or volume props to the HTML video.
@@ -2091,6 +2096,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       }
       // Ignore late status events from the clip that was just left.
       if (state.currentClip !== currentClip || state.clips[currentClip]?.id !== clip?.id) return;
+      // The reverse preview loop owns the playhead and source seeks; the native player stays paused.
+      if (reversePlayback && playingRef.current) return;
       const position = (status.positionMillis ?? 0) / 1000;
       if (clip?.speedCurve && status.isPlaying && playingRef.current) {
         const clock = clipCurveClock(clip, speed);
@@ -2173,7 +2180,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       // Loading, buffering and loop seeks can report isPlaying=false without a pause request.
       setPlayhead(timelineAtSource(clips, state.currentClip, Math.max(trimStart, position), speed));
     },
-    [autoCutOpen, autoCutPreviewPlan, clip, clips, currentClip, mixedPost, multiTrackOpen, playbackKey, setPlayhead, speed, storySelected, trimEnd, trimStart]
+    [autoCutOpen, autoCutPreviewPlan, clip, clips, currentClip, mixedPost, multiTrackOpen, playbackKey, reversePlayback, setPlayhead, speed, storySelected, trimEnd, trimStart]
   );
 
   useEffect(() => {
@@ -2196,6 +2203,66 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     };
   }, [appActive, clip?.id, clip?.speedCurve, multiTrackOpen, onPlaybackStatus, playing, postPreview, step]);
 
+  // ExoPlayer cannot play backward. Step the reversed clip on the timeline and seek
+  // the paused player to each source frame. This preview loop runs at a steady frame step.
+  useEffect(() => {
+    if (!reversePreviewActive || !clip || clip.type !== 'video') return;
+    const player = videoRef.current;
+    if (!player) return;
+    const state = useEditorStore.getState();
+    const clipStart = timelineStartOf(state.clips, state.currentClip, state.speed);
+    const duration = Math.max(0.001, clipOutputDuration(clip, state.speed));
+    const clipEnd = clipStart + duration;
+    const startPlayhead = state.playhead < clipStart || state.playhead >= clipEnd - 0.001 ? clipStart : state.playhead;
+    const startWall = Date.now();
+    let stopped = false;
+    let seeking = false;
+    let lastSource = Number.NaN;
+    void player.pauseAsync().catch(() => {});
+    const tick = () => {
+      if (stopped) return;
+      const current = useEditorStore.getState();
+      if (!appActiveRef.current || !playingRef.current || current.clips[current.currentClip]?.id !== clip.id) return;
+      const local = startPlayhead - clipStart + (Date.now() - startWall) / 1000;
+      if (local >= duration - 0.001) {
+        stopped = true;
+        clearInterval(timer);
+        const nextIndex = current.currentClip + 1 < current.clips.length ? current.currentClip + 1 : 0;
+        const next = current.clips[nextIndex];
+        if (!next) return;
+        if (nextIndex === current.currentClip) {
+          current.setPlayhead(clipStart);
+          setPlaybackCycle((value) => value + 1);
+          return;
+        }
+        const nextTarget = next.type === 'video' ? sourceForClipTime(next, 0, current.speed) : 0;
+        resumePositionRef.current = nextTarget;
+        resumeWasPlayingRef.current = true;
+        current.setCurrentClip(nextIndex);
+        setPlaying(true);
+        if (next.type === 'video' && !next.reverse && clip.uri === next.uri) {
+          void player.setStatusAsync({ positionMillis: Math.round(nextTarget * 1000), shouldPlay: true }).catch(() => {});
+        }
+        return;
+      }
+      current.setPlayhead(clipStart + local);
+      if (seeking) return;
+      const source = sourceForClipTime(clip, local, current.speed);
+      if (Math.abs(source - lastSource) < 0.002) return;
+      lastSource = source;
+      seeking = true;
+      void player.setStatusAsync({ positionMillis: Math.round(source * 1000), shouldPlay: false })
+        .catch(() => {})
+        .finally(() => { seeking = false; });
+    };
+    const timer = setInterval(tick, 80);
+    tick();
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [reversePreviewActive, clip, currentClip, playbackCycle, speed]);
+
   const togglePlay = useCallback(() => {
     const player = videoRef.current;
     if (resumePositionRef.current !== null) resumeWasPlayingRef.current = !playing;
@@ -2204,9 +2271,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       void player?.pauseAsync().catch(() => {});
     } else {
       setPlaying(true);
-      void player?.playAsync().catch(() => {});
+      if (!reversePlayback) void player?.playAsync().catch(() => {});
     }
-  }, [playing]);
+  }, [playing, reversePlayback]);
 
   const pauseVideo = useCallback(() => {
     cancelBeatPostPreview();
@@ -2258,6 +2325,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const previewAutoCut = useCallback((preset: AutoCutPresetId) => {
     if (clip?.type !== 'video') return;
     if (preset !== 'original' && clip.speedCurve) { setError('Reset the speed curve before applying AutoCut.'); return; }
+    if (preset !== 'original' && clip.reverse) { setError('Turn off Reverse before applying AutoCut.'); return; }
     const plan = buildAutoCutPlanForRange(preset, clip.start * 1000, Math.min(clip.end, clip.sourceDuration) * 1000);
     if (!plan) { setError('Choose a valid video range before using AutoCut.'); return; }
     setError(null);
@@ -2267,11 +2335,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     // The song and timed cues must restart when the selected clip restarts.
     setPlaybackCycle((value) => value + 1);
     void videoRef.current?.setStatusAsync({ positionMillis: plan.segments[0].startMs, shouldPlay: true }).catch(() => {});
-  }, [clip?.id, clip?.sourceDuration, clip?.start, clip?.end, clip?.type, clip?.speedCurve]);
+  }, [clip?.id, clip?.sourceDuration, clip?.start, clip?.end, clip?.type, clip?.speedCurve, clip?.reverse]);
 
   const applyAutoCut = useCallback((preset: AutoCutPresetId) => {
     if (clip?.type !== 'video') return;
     if (preset !== 'original' && clip.speedCurve) { setError('Reset the speed curve before applying AutoCut.'); return; }
+    if (preset !== 'original' && clip.reverse) { setError('Turn off Reverse before applying AutoCut.'); return; }
     const plan = buildAutoCutPlanForRange(preset, clip.start * 1000, Math.min(clip.end, clip.sourceDuration) * 1000);
     if (!plan) { setError('Choose a valid video range before using AutoCut.'); return; }
     setAutoCutPlan(preset === 'original' ? null : { ...plan, clipId: clip.id });
@@ -2883,7 +2952,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const parts = after.clips.slice(after.currentClip - 1, after.currentClip + 1);
       playingRef.current = false;
       pauseVideo();
-      resumePositionRef.current = after.clips[after.currentClip]?.start ?? null;
+      const rightClip = after.clips[after.currentClip];
+      resumePositionRef.current = rightClip ? sourceForClipTime(rightClip, 0, after.speed) : null;
       resumeWasPlayingRef.current = false;
       setSlideFilters((previous) => inheritClipFilter(previous, source.id, parts.map((part) => part.id)));
       setError(null);
@@ -2953,6 +3023,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (combined < 0.25 || combined > 4) return false;
     return state.setActiveClipSpeed(id, value);
   }, []);
+
+  const changeClipReverse = useCallback((id: string, reverse: boolean): boolean => {
+    const state = useEditorStore.getState();
+    const current = state.clips[state.currentClip];
+    if (!current || current.id !== id || current.type !== 'video') return false;
+    if (reverse && current.speedCurve) { setError('Reset the speed curve before reversing this clip.'); return false; }
+    const plan = autoCutForClip(autoCutOpen ? autoCutPreviewPlan : autoCutPlan, current.id);
+    if (reverse && plan && plan.presetId !== 'original') { setError('Reset AutoCut before reversing this clip.'); return false; }
+    if (!state.setActiveClipReverse(id, reverse)) { setError('Could not change the clip direction.'); return false; }
+    setError(null);
+    return true;
+  }, [autoCutOpen, autoCutPreviewPlan, autoCutPlan]);
 
   const remove = useCallback(() => {
     const state = useEditorStore.getState();
@@ -3215,6 +3297,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       assertNoUnsupportedSpeedCurves(state.clips, supportsSpeedCurve());
       assertNoUnsupportedVoiceEffects(state.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(state.clips, supportsMotionBlur());
+      assertNoUnsupportedReverse(state.clips, supportsClipReverse());
       const original = state.clips[0];
       // AutoCut is applied on export: trim the active clip to the plan window and
       // use the preset playback rate. Mixed carousel slides keep their own trim.
@@ -3279,7 +3362,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         autoCut ||
         exportClips.length > 1 ||
         exportClips.some((item) => item.backgroundImageUri !== undefined || item.backgroundVideoUri !== undefined) ||
-        exportClips.some((item) => item.speedCurve !== undefined || item.voicePitch !== undefined || item.voiceFilter !== undefined || item.motionBlur !== undefined || effectiveClipSpeed(item, exportSpeed) !== 1) ||
+        exportClips.some((item) => item.speedCurve !== undefined || item.voicePitch !== undefined || item.voiceFilter !== undefined || item.motionBlur !== undefined || item.reverse === true || effectiveClipSpeed(item, exportSpeed) !== 1) ||
         videoSize !== DEFAULT_VIDEO_SIZE ||
         transformMoved ||
         transitionActive;
@@ -3618,6 +3701,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       assertNoUnsupportedSpeedCurves(state.clips, supportsSpeedCurve());
       assertNoUnsupportedVoiceEffects(state.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(state.clips, supportsMotionBlur());
+      assertNoUnsupportedReverse(state.clips, supportsClipReverse());
       const metadata = { title: '', linkUrl: postDetails.linkUrl,
         highQualityUpload: postDetails.moreOptions.highQualityUpload };
       const finishPost = async (id: string | undefined, files: string[], reel: boolean) => {
@@ -4987,6 +5071,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       assertNoUnsupportedSpeedCurves(state.clips, supportsSpeedCurve());
       assertNoUnsupportedVoiceEffects(state.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(state.clips, supportsMotionBlur());
+      assertNoUnsupportedReverse(state.clips, supportsClipReverse());
       const allPhotos = state.clips.every((item) => item.type === 'photo');
       const allVideos = state.clips.every((item) => item.type === 'video');
       if (!allPhotos && (!allVideos || state.createType === 'post')) {
@@ -5188,6 +5273,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       assertNoUnsupportedSpeedCurves(original.clips, supportsSpeedCurve());
       assertNoUnsupportedVoiceEffects(original.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(original.clips, supportsMotionBlur());
+      assertNoUnsupportedReverse(original.clips, supportsClipReverse());
       const state = { ...original, clips: original.clips.map(storyClip), speed: 1, autoCutPlan: null };
       for (const [index, item] of state.clips.entries()) {
         if (postedStoryClips.current.has(item.id)) continue;
@@ -6154,9 +6240,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
           ] }, previewLook]}
           videoStyle={Platform.OS === 'web' ? styles.webVideoFill : undefined}
-          resizeMode={ResizeMode.COVER} shouldPlay={playing} rate={activeClipSpeed}
+          resizeMode={ResizeMode.COVER} shouldPlay={playing && !reversePlayback} rate={activeClipSpeed}
           {...(clip.speedCurve ? { progressUpdateIntervalMillis: 50 } : {})}
-          volume={voiceUri && !keepOriginalSound ? 0 : duckedOriginalLevel}
+          volume={clip.reverse || (voiceUri && !keepOriginalSound) ? 0 : duckedOriginalLevel}
           onLoad={() => {
             markMedia(mediaKey, true);
             syncWebVideoSettings();
@@ -6164,7 +6250,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             const resume = resumeWasPlayingRef.current;
             resumePositionRef.current = null;
             resumeWasPlayingRef.current = false;
-            if (at !== null && appActiveRef.current) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(at * 1000), shouldPlay: resume }).catch(() => {});
+            if (at !== null && appActiveRef.current) void videoRef.current?.setStatusAsync({ positionMillis: Math.round(at * 1000), shouldPlay: resume && !clip.reverse }).catch(() => {});
           }}
           onError={() => markMedia(mediaKey, false)}
           onPlaybackStatusUpdate={onPlaybackStatus} /> : null}
@@ -6279,16 +6365,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     ]}
                     videoStyle={Platform.OS === 'web' ? styles.webVideoFill : undefined}
                     resizeMode={originalPortrait ? ResizeMode.CONTAIN : ResizeMode.COVER}
-                    shouldPlay={playing && (step === 'edit' || postPreview)}
+                    shouldPlay={playing && (step === 'edit' || postPreview) && !reversePlayback}
                     rate={activeClipSpeed}
                     {...(clip.speedCurve ? { progressUpdateIntervalMillis: 50 } : {})}
-                    volume={soundOpen ? 0 : duckedOriginalLevel}
+                    volume={clip.reverse || soundOpen ? 0 : duckedOriginalLevel}
                     onLoad={() => {
                       syncWebVideoSettings();
                       markMedia(mediaKey, true);
                       if (!appActiveRef.current || !mountedRef.current) return;
                       const at = resumePositionRef.current;
-                      const shouldResume = resumeWasPlayingRef.current;
+                      const shouldResume = resumeWasPlayingRef.current && !clip.reverse;
                       resumePositionRef.current = null;
                       resumeWasPlayingRef.current = false;
                       if (at !== null) {
@@ -6720,6 +6806,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 <GridTool styles={styles} label="Split" icon="git-merge-outline" disabled={busy} onPress={() => openVideoTool('split')} />
                 <GridTool styles={styles} label="Trans" icon="swap-horizontal-outline" disabled={busy} onPress={() => openVideoTool('trans')} />
                 <GridTool styles={styles} label="Time" icon="time-outline" disabled={busy} onPress={() => openVideoTool('time')} />
+                <GridTool styles={styles} label="Reverse" icon="swap-vertical-outline" disabled={busy} onPress={() => openVideoTool('reverse')} />
               </>
             ) : null}
             <GridTool styles={styles} label="Download" icon="download-outline" disabled={busy} onPress={() => { setMoreOpen(false); void downloadEdited(); }} />
@@ -6881,6 +6968,21 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 ))}
               </View>
               <Text style={styles.sheetHint}>Fade dips through black, Flash through white, and Zoom pushes in at each cut. All three play in the preview and the exported file.</Text>
+            </>
+          ) : null}
+          {videoTool === 'reverse' ? (
+            <>
+              <View style={styles.sheetReadoutRow}>
+                <Text style={styles.sheetReadout}>{clip.reverse ? 'Reverse' : 'Forward'}</Text>
+                <Text style={styles.sheetReadout}>Clip {clipSeconds.toFixed(1)}s</Text>
+              </View>
+              <View style={styles.sheetButtonRow}>
+                <ToolButton label="Forward" accessibilityLabel="Play clip forward" disabled={busy} selected={!clip.reverse}
+                  onPress={() => { if (changeClipReverse(clip.id, false)) pauseVideo(); }} />
+                <ToolButton label="Reverse" accessibilityLabel="Reverse clip" disabled={busy} selected={Boolean(clip.reverse)}
+                  onPress={() => { if (changeClipReverse(clip.id, true)) pauseVideo(); }} />
+              </View>
+              <Text style={styles.sheetHint}>Reverse plays this clip backward. Original clip audio is muted. Saving reversed clips needs the next app update. Reset the speed curve before reversing.</Text>
             </>
           ) : null}
           {videoTool === 'time' ? (

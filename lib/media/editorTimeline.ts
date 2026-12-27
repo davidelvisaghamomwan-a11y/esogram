@@ -140,6 +140,8 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     if (hasMappedFilter && hasClipFilter) throw new Error('A voice effect has conflicting sources.');
     const hasVoiceFilter = hasMappedFilter || hasClipFilter;
     const voiceFilter = hasMappedFilter ? timeline.voiceFilters?.[clip.id] : clip.voiceFilter;
+    if (clip.reverse !== undefined && typeof clip.reverse !== 'boolean') throw new Error('Invalid reverse setting.');
+    if (clip.reverse && curvePoints) throw new Error('Remove the speed curve before reversing a clip.');
     if (clip.motionBlur !== undefined && (!clip.id || clips.filter((item) => item.id === clip.id).length !== 1 ||
       typeof clip.motionBlur !== 'number' || !Number.isFinite(clip.motionBlur) || clip.motionBlur < 0 || clip.motionBlur > 1)) {
       throw new Error('Invalid motion blur strength.');
@@ -197,7 +199,7 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
       ...(curve ? { speedCurve: curve.changes } : playbackSpeed !== speed ? { playbackSpeed } : {}),
       ...(hasVoicePitch ? { voicePitch } : {}),
       ...(hasVoiceFilter ? { voiceFilter } : {}),
-      ...(clipVolume !== undefined ? { volume: clipVolume } : {}),
+      ...(clip.reverse ? { volume: 0, reverse: true } : clipVolume !== undefined ? { volume: clipVolume } : {}),
       ...(clip.motionBlur !== undefined ? { motionBlur: clip.motionBlur } : {}),
       ...(clip.backgroundImageUri !== undefined ? { backgroundImageUri: clip.backgroundImageUri } : {}),
       ...(clip.backgroundVideoUri !== undefined ? { backgroundVideoUri: clip.backgroundVideoUri } : {}),

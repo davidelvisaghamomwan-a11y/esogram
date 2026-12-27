@@ -113,6 +113,8 @@ export type EditorClip = {
   voiceFilter?: VideoVoiceFilter;
   /** Source clip motion blur strength, between zero and one. */
   motionBlur?: number;
+  /** Play this video clip backward. Missing or false means forward playback. */
+  reverse?: boolean;
   /** Natural size of the source file in pixels, when known. */
   width?: number;
   height?: number;

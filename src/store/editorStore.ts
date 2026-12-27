@@ -70,17 +70,20 @@ export function effectiveClipSpeed(clip: EditorClip, speed: number): number {
 }
 
 export function clipOutputDuration(clip: EditorClip, speed: number): number {
-  const curve = clipCurveClock(clip, speed);
+  // Reverse playback uses a constant speed. A curve and reverse cannot be active together.
+  const curve = clip.reverse ? null : clipCurveClock(clip, speed);
   if (curve) return curve.durationMs / 1000;
   return (clip.end - clip.start) / effectiveClipSpeed(clip, speed);
 }
 
 export function sourceForClipTime(clip: EditorClip, localSeconds: number, speed: number): number {
+  if (clip.reverse) return clip.end - localSeconds * effectiveClipSpeed(clip, speed);
   const curve = clipCurveClock(clip, speed);
   return curve ? curve.sourceAtOutput(localSeconds * 1000) / 1000 : clip.start + localSeconds * effectiveClipSpeed(clip, speed);
 }
 
 function outputForClipSource(clip: EditorClip, sourceSeconds: number, speed: number): number {
+  if (clip.reverse) return (clip.end - sourceSeconds) / effectiveClipSpeed(clip, speed);
   const curve = clipCurveClock(clip, speed);
   return curve ? curve.atSource(sourceSeconds * 1000).outputMs / 1000 : (sourceSeconds - clip.start) / effectiveClipSpeed(clip, speed);
 }
@@ -201,6 +204,8 @@ export type EditorState = {
   setSpeed: (speed: number) => void;
   setActiveClipSpeed: (clipId: string, speed: number) => boolean;
   setActiveClipCurve: (clipId: string, points: readonly SpeedCurvePoint[] | null) => boolean;
+  /** Turn reverse playback on or off for the active video clip. */
+  setActiveClipReverse: (clipId: string, reverse: boolean) => boolean;
   setActiveClipVoicePitch: (clipId: string, pitch: number | null) => boolean;
   setActiveClipVoiceFilter: (clipId: string, filter: VideoVoiceFilter | null) => boolean;
   setActiveClipMotionBlur: (clipId: string, strength: number | null) => boolean;
@@ -492,6 +497,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     const state = get();
     const clip = state.clips[state.currentClip];
     if (!clip || clip.id !== clipId || clip.type !== 'video' || (points !== null && !Array.isArray(points))) return false;
+    if (points !== null && clip.reverse) return false;
     const start = timelineStartOf(state.clips, state.currentClip, state.speed);
     const local = clamp(state.playhead - start, 0, clipOutputDuration(clip, state.speed));
     const source = sourceForClipTime(clip, local, state.speed);
@@ -504,6 +510,20 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       set({ clips, playhead, isPlaying: false });
       return true;
     } catch { return false; }
+  },
+
+  setActiveClipReverse: (clipId, reverse) => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || typeof reverse !== 'boolean') return false;
+    if (reverse && clip.speedCurve) return false;
+    if (Boolean(clip.reverse) === reverse) return true;
+    const nextClip: EditorClip = { ...clip };
+    if (reverse) nextClip.reverse = true;
+    else delete nextClip.reverse;
+    const clips = state.clips.map((item, index) => index === state.currentClip ? nextClip : item);
+    set({ clips, isPlaying: false, playhead: clamp(state.playhead, 0, timelineDuration(clips, state.speed)) });
+    return true;
   },
 
   setActiveClipVoicePitch: (clipId, pitch) => {
@@ -680,8 +700,13 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     ) {
       return false;
     }
-    const left: EditorClip = { ...clip, id: nextId('clip'), end: splitSource };
-    const right: EditorClip = { ...clip, id: nextId('clip'), start: splitSource };
+    // A reversed clip plays from end to start, so its timeline left half owns the later source range.
+    const left: EditorClip = clip.reverse
+      ? { ...clip, id: nextId('clip'), start: splitSource, end: clip.end }
+      : { ...clip, id: nextId('clip'), end: splitSource };
+    const right: EditorClip = clip.reverse
+      ? { ...clip, id: nextId('clip'), start: clip.start, end: splitSource }
+      : { ...clip, id: nextId('clip'), start: splitSource };
     const clips = [
       ...state.clips.slice(0, state.currentClip),
       left,
@@ -799,6 +824,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
             voicePitch: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voicePitch : undefined,
             voiceFilter: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.voiceFilter : undefined,
             motionBlur: clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.motionBlur : undefined,
+            reverse: type === 'video' && clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.reverse : undefined,
             ...(type === 'video' && clip.backgroundImageUri ? { backgroundImageUri: clip.backgroundImageUri } : { backgroundImageUri: undefined }),
             ...(type === 'video' && clip.backgroundVideoUri ? { backgroundVideoUri: clip.backgroundVideoUri } : { backgroundVideoUri: undefined }),
             ...(type === 'video' && (clip.backgroundImageUri || clip.backgroundVideoUri) && clip.backgroundTransform ? { backgroundTransform: clip.backgroundTransform } : { backgroundTransform: undefined }) }
