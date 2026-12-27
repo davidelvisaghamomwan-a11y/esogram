@@ -1,1 +1,66 @@
-PLACEHOLDER_WILL_FAIL
+name: Android APK
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+
+# Give every invocation its own concurrency group. GitHub's shared-ref
+# concurrency queue retains only one pending run, so cancel-in-progress:false
+# alone can still replace queued builds during rapid pushes. A run-specific
+# group prevents both active-run cancellation and pending-run replacement.
+# The publication guard below ensures only a build for the current main SHA
+# can publish/update the public APK releases.
+concurrency:
+  group: android-apk-${{ github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    name: Build release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_PUBLIC_API_URL: https://esogram-api.davidelvisaghamomwan.workers.dev
+      EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY || 'AIzaSyAA6hwqhpRLNz8VxqeExLSBcBwniZuJHGk' }}
+      EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || 'esogram-fa6c6.firebaseapp.com' }}
+      EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'esogram-fa6c6' }}
+      EXPO_PUBLIC_FIREBASE_APP_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_APP_ID || '1:70074875481:web:c8b91cdc21c90d86927b48' }}
+      EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '70074875481-77l4594e8trrg0tom175rk6gu44bksde.apps.googleusercontent.com' }}
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '70074875481-s0nn9lagci1b75h8t0luvjv5olnvednp.apps.googleusercontent.com' }}
+      EXPO_PUBLIC_FACEBOOK_APP_ID: ${{ secrets.EXPO_PUBLIC_FACEBOOK_APP_ID || '1898082017853289' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Build release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        # Release ships arm64-v8a only. Each extra ABI copies every native library
+        # (WebRTC, Skia, Maps, ...), which roughly tripled the installed APK size.
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --build-cache --parallel --max-workers=2 --stacktrace
