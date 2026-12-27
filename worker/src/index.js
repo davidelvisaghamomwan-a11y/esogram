@@ -12352,8 +12352,9 @@ async function onlineFiltersRoute(request, env) {
   const sources = [...new Set(rows.map((row) => row.source || 'photdev'))].sort();
   const makers = [...new Set(rows.map((row) => row.maker).filter(Boolean))].sort();
   const filtered = rows.filter((row) => {
+    const rowSource = row.source || 'photdev';
     if (category && row.category !== category) return false;
-    if (source && (row.source || 'photdev') !== source) return false;
+    if (source === 'open' ? rowSource === 'photdev' : source && rowSource !== source) return false;
     if (!search) return true;
     return `${row.film} ${row.maker} ${row.medium} ${row.category} ${row.source ?? ''}`.toLowerCase().includes(search);
   });

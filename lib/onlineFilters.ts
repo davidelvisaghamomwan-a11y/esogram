@@ -140,10 +140,10 @@ function filterCached(all: OnlineFilter[], search: string, category: string, pag
 }
 
 /** Catalogue page from the Worker; falls back to the last cached catalogue offline. */
-export async function fetchOnlineFilters(input: { search?: string; category?: string; page?: number; limit?: number } = {}): Promise<OnlineFilterPage> {
+export async function fetchOnlineFilters(input: { search?: string; category?: string; page?: number; limit?: number; source?: string } = {}): Promise<OnlineFilterPage> {
   const search = (input.search ?? '').trim().slice(0, 80);
   const category = (input.category ?? '').trim().slice(0, 60);
-  const source = ((input as { source?: string }).source ?? '').trim().slice(0, 40);
+  const source = (input.source ?? '').trim().slice(0, 40);
   const page = Math.max(1, Math.floor(input.page ?? 1));
   const limit = Math.max(1, Math.min(48, Math.floor(input.limit ?? 24)));
   if (isApiConfigured) {

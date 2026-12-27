@@ -15,19 +15,27 @@ type Props = {
   selectedId?: string;
   intensity: number;
   busy?: boolean;
+  /** 'open' shows the verified open-source LUTs downloaded by the Worker. */
+  initialSource?: string;
   onSelect: (filter: OnlineFilter, lutText: string) => void;
   onClear: () => void;
 };
 
 type Mode = 'all' | 'favorites' | 'recent';
-const PAGE_SIZE = 24;
+const PAGE_SIZE = 48;
+const SOURCE_LABELS: Record<string, string> = {
+  open: 'Open LUTs', photdev: 'PhotDev', stripedpurple: 'Striped Purple', daedal: 'DAEDAL', slay: 'Slay', gtg: 'GTG',
+};
+const sourceLabel = (source: string) => SOURCE_LABELS[source] ?? source.replace(/[-_]/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 /** Online Filters tab body inside the existing TikTok-style filter picker. */
-export function OnlineFiltersPanel({ selectedId, intensity, busy, onSelect, onClear }: Props) {
+export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource, onSelect, onClear }: Props) {
   const [mode, setMode] = useState<Mode>('all');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const [category, setCategory] = useState('');
+  const [source, setSource] = useState(() => (initialSource ?? '').trim());
+  const [sources, setSources] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<OnlineFilterPage | null>(null);
   const [categories, setCategories] = useState<string[]>([]);
@@ -47,7 +55,7 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, onSelect, onCl
     return () => clearTimeout(timer);
   }, [search]);
 
-  useEffect(() => { setPage(1); }, [debounced, category, mode]);
+  useEffect(() => { setPage(1); }, [debounced, category, mode, source]);
 
   useEffect(() => {
     void fetchOnlineFilterFavorites().then((filters) => setFavoriteIds(filters.map((item) => item.id)));
@@ -60,15 +68,17 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, onSelect, onCl
     const load = async () => {
       let result: OnlineFilterPage;
       if (mode === 'all') {
-        result = await fetchOnlineFilters({ search: debounced, category, page, limit: PAGE_SIZE });
+        result = await fetchOnlineFilters({ search: debounced, category, source, page, limit: PAGE_SIZE });
         if (current !== requestId.current) return;
         if (result.categories.length) setCategories(result.categories);
+        if (result.sources?.length) setSources(result.sources);
       } else {
         const list = mode === 'favorites' ? await fetchOnlineFilterFavorites() : await fetchOnlineFilterRecent();
         if (current !== requestId.current) return;
         const needle = debounced.toLowerCase();
         const filtered = list.filter((item) => {
           if (category && item.category !== category) return false;
+          if (source === 'open' ? item.source === 'photdev' : source && item.source !== source) return false;
           if (!needle) return true;
           return `${item.name} ${item.maker} ${item.source} ${item.category}`.toLowerCase().includes(needle);
         });
@@ -108,7 +118,7 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, onSelect, onCl
       setError(reason instanceof Error ? reason.message : 'Could not load online filters.');
       setStatus('error');
     });
-  }, [debounced, category, page, mode, reloadToken]);
+  }, [debounced, category, page, mode, source, reloadToken]);
 
   const choose = async (filter: OnlineFilter) => {
     if (busy || downloadingId) return;
@@ -175,6 +185,9 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, onSelect, onCl
         {chip('All', mode === 'all', () => setMode('all'))}
         {chip('Favourites', mode === 'favorites', () => setMode('favorites'))}
         {chip('Recent', mode === 'recent', () => setMode('recent'))}
+        {sources.length ? <View style={styles.chipDivider} /> : null}
+        {sources.some((item) => item !== 'photdev') ? chip('Open LUTs', source === 'open', () => setSource(source === 'open' ? '' : 'open'), 'open') : null}
+        {sources.map((item) => chip(sourceLabel(item), source === item, () => setSource(source === item ? '' : item), item))}
         {category ? <View style={styles.chipDivider} /> : null}
         {categories.map((item) => chip(item, category === item, () => setCategory(category === item ? '' : item), item))}
       </ScrollView>
@@ -255,7 +268,7 @@ export function OnlineFiltersPanel({ selectedId, intensity, busy, onSelect, onCl
         </ScrollView>
       )}
       <Text numberOfLines={1} style={styles.credit}>
-        {selected ? `${selected.name} · ${selected.licence.attribution}` : 'Free filters: PhotDev · Striped Purple (MIT) · Slay (CC BY 4.0) · DAEDAL & GTG (CC0)'}
+        {selected ? `${selected.name} · ${selected.licence.attribution}` : 'Free filters: Striped Purple (MIT) · Slay (CC BY 4.0) · DAEDAL & GTG (CC0) · PhotDev'}
       </Text>
     </View>
   );

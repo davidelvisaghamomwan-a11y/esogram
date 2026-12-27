@@ -1,0 +1,293 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;background:#070707;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#fff}
+.phone{width:430px;height:932px;position:relative;overflow:hidden;background:#000;flex:none}
+.status{height:24px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;color:#fff;font-size:12.5px;font-weight:700}
+.status .icons{display:flex;gap:5px;align-items:center}
+.photoframe{position:absolute;inset:0;background:#000}
+.photoframe svg{display:block;width:100%;height:100%}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.35)}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#161618;border-radius:22px 22px 0 0;padding:10px 14px 26px;z-index:4;box-shadow:0 -12px 40px rgba(0,0,0,.45)}
+.sheetGlass{background:rgba(14,14,14,.88);border-radius:24px 24px 0 0}
+.handle{width:38px;height:4px;border-radius:2px;background:#5a5a60;margin:0 auto 8px}
+.sheetHead{height:40px;display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.sheetTitle{font-size:17px;font-weight:700}
+.roundbtn{width:34px;height:34px;border-radius:17px;background:rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;font-size:16px;color:#fff}
+.tabs{display:flex;gap:10px;overflow:hidden;padding:8px 2px 10px;border-bottom:1px solid rgba(255,255,255,.08)}
+.tab{font-size:11.5px;font-weight:600;color:#a9a9b0;white-space:nowrap;position:relative;padding-bottom:7px}
+.tab.on{color:#fff}
+.tab.on:after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:1px;background:#fff}
+.search{margin-top:10px;height:38px;border-radius:10px;background:#26262a;display:flex;align-items:center;gap:8px;padding:0 12px;color:#8e8e96;font-size:13px}
+.chips{display:flex;gap:7px;overflow:hidden;margin:10px 0 2px}
+.chip{height:30px;padding:0 12px;border-radius:8px;background:#26262a;display:flex;align-items:center;font-size:12px;font-weight:600;color:#ddd;white-space:nowrap;flex:none}
+.chip.on{background:#FE2C55;color:#fff}
+.chipDiv{width:1px;height:20px;background:rgba(255,255,255,.15);flex:none;align-self:center}
+.filters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.fcard{text-align:center}
+.fthumb{height:74px;border-radius:8px;overflow:hidden;position:relative;border:2px solid transparent;background:#333}
+.fthumb.on{border-color:#fff}
+.fthumb svg{width:100%;height:100%;display:block}
+.fname{font-size:10.5px;color:#d5d5da;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fsrc{font-size:9px;color:#85858d;margin-top:1px}
+.strength{display:flex;align-items:center;gap:12px;margin-top:12px;font-size:12px;color:#b9b9c0}
+.track{flex:1;height:3px;border-radius:2px;background:#48484a;position:relative}
+.track i{position:absolute;left:0;top:0;bottom:0;width:70%;border-radius:2px;background:#FE2C55}
+.track b{position:absolute;top:-6px;left:70%;width:15px;height:15px;border-radius:50%;background:#fff}
+.attr{font-size:10px;color:#7d7d85;margin-top:9px;line-height:14px}
+/* crop */
+.cropTop{position:absolute;top:24px;left:0;right:0;height:50px;display:flex;align-items:center;justify-content:space-between;padding:0 12px}
+.cropTitle{font-size:15px;font-weight:700}
+.cropIcons{display:flex;gap:16px;font-size:12px;color:#fff;align-items:center}
+.cropTool{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10px;color:#ddd}
+.cropFrame{position:absolute;left:38px;top:132px;width:354px;height:470px;border:1.5px solid #fff;overflow:hidden}
+.cropFrame svg{width:100%;height:100%;display:block}
+.gridline{position:absolute;background:rgba(255,255,255,.5)}
+.cropBottom{position:absolute;left:0;right:0;bottom:0;background:#000;padding:12px 14px 28px}
+.ratios{display:flex;gap:8px;justify-content:center;margin-bottom:16px}
+.ratio{min-width:54px;height:34px;padding:0 12px;border-radius:8px;background:#222226;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:#ddd}
+.ratio.on{background:#fff;color:#111}
+.cropButtons{display:flex;gap:10px}
+.cbtn{flex:1;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;background:#252529;color:#fff}
+.cbtn.primary{background:#FE2C55}
+/* adjust + retouch */
+.toolValue{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin:8px 4px 2px;color:#e5e5ea}
+.toolValue span:last-child{color:#a9a9b0;font-variant-numeric:tabular-nums}
+.circles{display:flex;gap:16px;overflow:hidden;padding:14px 2px 2px}
+.circleItem{width:58px;flex:none;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:10.5px;color:#b9b9c0;text-align:center}
+.circle{width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;font-size:18px}
+.circleItem.on{color:#fff}
+.circleItem.on .circle{background:#fff;color:#111}
+/* stickers + add yours */
+.attachTabs{display:flex;gap:7px;overflow:hidden;padding:10px 12px;justify-content:center;position:absolute;left:0;right:0;bottom:292px;z-index:5}
+.attachTab{height:34px;padding:0 13px;border-radius:17px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.18);display:flex;align-items:center;font-size:12.5px;font-weight:600;color:#fff;white-space:nowrap;flex:none}
+.attachTab.on{background:#FE2C55;border-color:#FE2C55}
+.pickerHead{display:flex;gap:18px;align-items:center;padding:2px 2px 10px;font-size:14px;font-weight:700;color:#c9c9cf}
+.pickerHead .on{color:#fff;border-bottom:2px solid #fff;padding-bottom:6px}
+.emojiGrid{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-top:6px}
+.emoji{height:38px;border-radius:8px;background:#242428;display:flex;align-items:center;justify-content:center;font-size:21px}
+.stickerPreview{position:absolute;left:150px;top:250px;background:#fff;color:#111;border-radius:12px;padding:12px 16px;font-size:19px;font-weight:800;box-shadow:0 4px 14px rgba(0,0,0,.35);transform:rotate(-4deg);display:flex;gap:8px;align-items:center}
+.stickerPreview small{font-weight:600;font-size:10px;background:#111;color:#fff;border-radius:8px;padding:2px 5px}
+.promptCard{border:3px solid #fff;border-radius:14px;padding:10px 14px;background:rgba(0,0,0,.35);display:flex;align-items:center;gap:10px;color:#fff;font-size:15px;font-weight:700;position:absolute;left:98px;top:272px;transform:rotate(-2deg)}
+.promptCard b{font-size:23px;font-weight:500}
+.attachHint{font-size:12.5px;color:#a9a9b0;line-height:18px;margin:4px 0 10px}
+.attachInput{height:48px;border-radius:12px;background:#27272b;padding:0 12px;display:flex;align-items:center;font-size:15px;color:#fff;margin-bottom:12px}
+.pinkBtn{height:46px;border-radius:10px;background:#FE2C55;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:#fff}
+.photoMini{position:absolute;left:56px;top:116px;width:318px;height:330px;border-radius:8px;overflow:hidden}
+.photoMini svg{width:100%;height:100%;display:block}
+/* text */
+.textEditor{position:absolute;inset:0;background:#161618;padding:32px 18px 34px;display:flex;flex-direction:column;justify-content:space-between}
+.textTop{display:flex;justify-content:space-between;align-items:center}
+.textDone{height:36px;padding:0 14px;border-radius:18px;background:rgba(255,255,255,.12);display:flex;align-items:center;font-size:13px;font-weight:700}
+.textCanvas{flex:1;display:flex;align-items:center;justify-content:center}
+.bigText{font-family:Georgia,serif;font-size:40px;font-weight:700;text-shadow:0 2px 4px rgba(0,0,0,.5);transform:rotate(-2deg)}
+.textBar{background:#222226;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:12px}
+.fontRow{display:flex;gap:8px;overflow:hidden}
+.fontChip{padding:8px 12px;border-radius:8px;background:#2e2e33;font-size:13px;font-weight:600;white-space:nowrap}
+.fontChip.on{background:#fff;color:#111}
+.swatches{display:flex;gap:9px;align-items:center}
+.sw{width:24px;height:24px;border-radius:50%;border:2px solid transparent}
+.sw.on{border-color:#fff}
+.optionRow{display:flex;gap:8px;flex-wrap:wrap}
+.opt{height:34px;padding:0 12px;border-radius:8px;background:#2e2e33;display:flex;align-items:center;font-size:12px;color:#ddd}
+.opt.on{background:#fff;color:#111;font-weight:700}
+/* effects, templates, more */
+.effectGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
+.effect{border-radius:12px;overflow:hidden;background:#242428;position:relative;height:112px}
+.effect svg{width:100%;height:100%;display:block}
+.effect span{position:absolute;left:8px;bottom:6px;font-size:11px;font-weight:700;text-shadow:0 1px 3px #000}
+.templates{display:flex;gap:12px;overflow:hidden;padding:8px 2px 4px}
+.tcard{width:138px;flex:none;border-radius:12px;overflow:hidden;background:#222226;position:relative}
+.tcard svg{display:block;width:100%;height:210px}
+.tcard div{padding:8px 10px 10px;font-size:12px;font-weight:700}
+.tcard small{display:block;color:#9b9ba3;font-weight:500;font-size:10px;margin-top:2px}
+.moreGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px}
+.moreTool{height:78px;border-radius:12px;background:#242428;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:11px;color:#eee;font-weight:600}
+.moreTool .ico{font-size:21px;line-height:22px}
+.moreTool.new{outline:2px solid #FE2C55}
+.badgeNew{position:absolute;top:-6px;right:-4px;background:#FE2C55;font-size:8px;padding:2px 4px;border-radius:5px}
+.bar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:136px;height:4px;border-radius:2px;background:#e5e5ea;z-index:9}
+/* board */
+#board{width:956px;padding:36px 34px 46px;background:#0d0d0f}
+.boardHead{margin-bottom:26px}
+.boardHead h1{font-size:28px;margin:0 0 6px;letter-spacing:-.4px}
+.boardHead p{margin:0;color:#9b9ba4;font-size:14px}
+.boardGrid{display:grid;grid-template-columns:430px 430px;gap:30px 28px}
+.cell{display:flex;flex-direction:column;gap:10px}
+.cellLabel{font-size:14px;font-weight:700;color:#f3f3f5;display:flex;align-items:center;gap:8px}
+.cellLabel span{font-size:10px;font-weight:700;color:#FE2C55;background:rgba(254,44,85,.14);padding:3px 7px;border-radius:6px}
+.cell .phone{border-radius:18px;border:1px solid rgba(255,255,255,.12)}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7b06b"/><stop offset=".45" stop-color="#f58e86"/><stop offset=".72" stop-color="#b676a8"/><stop offset="1" stop-color="#4d5a95"/></linearGradient>
+<linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd6a3"/><stop offset=".25" stop-color="#e99f8f"/><stop offset=".7" stop-color="#6d7db1"/><stop offset="1" stop-color="#343f6c"/></linearGradient>
+<linearGradient id="shirt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7f1e6"/><stop offset="1" stop-color="#d8cdbd"/></linearGradient>
+<radialGradient id="sun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff8df"/><stop offset=".55" stop-color="#ffe0a1"/><stop offset="1" stop-color="#ffb357" stop-opacity="0"/></radialGradient>
+<symbol id="seaside" viewBox="0 0 400 500">
+<rect width="400" height="500" fill="url(#sky)"/>
+<circle cx="286" cy="158" r="104" fill="url(#sun)"/><circle cx="286" cy="158" r="42" fill="#fff7de"/>
+<path d="M0 236 C62 218 112 226 162 236 C212 246 260 240 306 230 C348 221 378 226 400 232 L400 300 L0 300 Z" fill="#6e5b93" opacity=".55"/>
+<path d="M0 262 L400 250 L400 380 L0 398 Z" fill="url(#sea)"/>
+<path d="M0 300 C48 292 82 302 128 298 C180 293 222 304 272 298 C330 291 365 297 400 292" fill="none" stroke="#ffe1b5" stroke-width="2" opacity=".55"/>
+<path d="M0 354 C64 346 112 358 170 350 C236 341 286 355 346 347 C368 344 384 346 400 344" fill="none" stroke="#f8e6d6" stroke-width="1.3" opacity=".28"/>
+<path d="M0 424 L400 408 L400 500 L0 500 Z" fill="#4f4039"/><path d="M0 438 L400 420 L400 444 L0 464 Z" fill="#695347"/><path d="M0 474 L400 452 L400 500 L0 500 Z" fill="#3b302b"/>
+<g>
+<path d="M50 252 C40 232 54 214 74 216 C78 198 104 192 118 208 C140 198 162 214 156 236 C176 244 176 270 160 282 C166 308 150 328 132 330 C128 350 102 360 86 346 C64 350 46 324 50 300 C36 290 38 264 50 252 Z" fill="#382522"/>
+<path d="M82 300 C82 264 104 244 132 244 C160 244 182 264 182 300 C182 336 160 358 132 358 C104 358 82 336 82 300 Z" fill="#b97a5d"/>
+<path d="M84 298 C82 264 104 242 132 242 C160 242 182 264 180 298 C160 286 132 282 108 288 C98 291 90 294 84 298 Z" fill="#2f1d1b"/>
+<ellipse cx="106" cy="302" rx="19" ry="14" fill="#201615"/><ellipse cx="158" cy="302" rx="19" ry="14" fill="#201615"/><path d="M122 302 L142 302" stroke="#201615" stroke-width="5"/>
+<ellipse cx="104" cy="300" rx="11" ry="8" fill="#3e2a27"/><ellipse cx="160" cy="300" rx="11" ry="8" fill="#3e2a27"/>
+<path d="M116 333 C124 343 142 343 152 333" stroke="#8e4d43" stroke-width="4" stroke-linecap="round" fill="none"/>
+<path d="M124 358 L140 358 L138 392 L126 392 Z" fill="#a9674e"/>
+<path d="M78 394 C86 376 108 370 132 370 C156 370 178 376 186 394 L204 500 L60 500 Z" fill="url(#shirt)"/>
+<path d="M106 384 C116 398 148 398 158 384" stroke="#c9b8a6" stroke-width="3" fill="none"/>
+<path d="M72 402 C54 424 48 460 44 500 L78 500 C78 464 84 438 96 420 Z" fill="#b97a5d"/>
+<path d="M192 402 C210 424 216 460 220 500 L186 500 C186 464 180 438 168 420 Z" fill="#b97a5d"/>
+<path d="M300 72 C306 64 316 66 318 74 C326 68 338 74 334 84" fill="none" stroke="#5b3c5f" stroke-width="2.4" stroke-linecap="round" opacity=".75"/>
+</g></symbol>
+</defs></svg>
+<div id="board">
+<div class="boardHead"><h1>Esogram Photo Editor — Sheet Mockups</h1><p>TikTok-style photo rail, Add Yours prompt, open-source LUT filters, and all existing photo sheets preserved.</p></div>
+<div class="boardGrid" id="grid"></div>
+</div>
+<script>
+const ART = (view='20 0 360 480') => `<svg viewBox="${view}" preserveAspectRatio="xMidYMid slice"><use href="#seaside"/></svg>`;
+const TINT = (filter) => `<svg viewBox="20 0 360 480" preserveAspectRatio="xMidYMid slice" style="filter:${filter}"><use href="#seaside"/></svg>`;
+const status = `<div class="status"><span>9:41</span><span class="icons">
+<svg width="17" height="12" viewBox="0 0 17 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#fff"/><rect x="4.5" y="6" width="3" height="6" rx="1" fill="#fff"/><rect x="9" y="3" width="3" height="9" rx="1" fill="#fff"/><rect x="13.5" y="0" width="3" height="12" rx="1" fill="#fff"/></svg>
+<svg width="25" height="12" viewBox="0 0 25 12"><rect x=".6" y=".6" width="21" height="10.8" rx="3" fill="none" stroke="#fff" stroke-opacity=".7"/><rect x="2.2" y="2.2" width="16" height="7.6" rx="1.7" fill="#fff"/><path d="M23.4 4.2 L23.4 7.8" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg></span></div>`;
+const bar = `<div class="bar"></div>`;
+const photoBg = `<div class="photoframe">${ART()}</div>`;
+const dim = `<div class="dim"></div>`;
+const icon = (d, size=20, sw=2) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const chevDown = `<svg width="22" height="22" viewBox="0 0 24 24"><path d="M5 9 L12 16 L19 9" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+const filters = `<div class="phone" id="sheet-filters">
+${photoBg}${dim}${status}
+<div class="sheet" style="padding-bottom:22px">
+  <div class="handle"></div>
+  <div class="sheetHead"><div class="roundbtn">${chevDown}</div><div class="sheetTitle">Filters</div><div class="roundbtn" style="font-size:12px;font-weight:700">Done</div></div>
+  <div class="tabs"><div class="tab">Trending</div><div class="tab">Portrait</div><div class="tab">Landscape</div><div class="tab">Food</div><div class="tab">Retro</div><div class="tab">B&amp;W</div><div class="tab on">Online Filters</div></div>
+  <div class="search">${icon('<circle cx="11" cy="11" r="7"/><path d="M20 20 L16.5 16.5"/>',15)} Search free filters</div>
+  <div class="chips"><div class="chip">All</div><div class="chip">Favourites</div><div class="chip">Recent</div><div class="chipDiv"></div><div class="chip on">Open LUTs</div><div class="chip">Striped Purple</div><div class="chip">DAEDAL</div><div class="chip">Slay</div><div class="chip">GTG</div><div class="chip">PhotDev</div></div>
+  <div class="filters">
+    <div class="fcard"><div class="fthumb on">${TINT('contrast(1.08) saturate(1.15)')}</div><div class="fname">Striped Purple 01</div><div class="fsrc">Striped Purple</div></div>
+    <div class="fcard"><div class="fthumb">${TINT('sepia(.28) saturate(1.1)')}</div><div class="fname">DAEDAL Soft Film</div><div class="fsrc">DAEDAL</div></div>
+    <div class="fcard"><div class="fthumb">${TINT('hue-rotate(-12deg) saturate(1.3) brightness(1.05)')}</div><div class="fname">Slay Golden</div><div class="fsrc">Slay</div></div>
+    <div class="fcard"><div class="fthumb">${TINT('grayscale(.25) contrast(1.1) brightness(.98)')}</div><div class="fname">GTG Warm</div><div class="fsrc">GTG</div></div>
+  </div>
+  <div class="strength">Strength<div class="track"><i></i><b></b></div><span>70</span></div>
+  <div class="attr">63 open-source LUTs shown first: Striped Purple (39) · DAEDAL (16) · Slay (5) · GTG (3) · licence shown per filter</div>
+</div>${bar}</div>`;
+
+const crop = `<div class="phone" id="sheet-crop">
+<div style="position:absolute;inset:0;background:#000"></div>${status}
+<div class="cropTop"><div class="roundbtn">${icon('<path d="M6 6 L18 18 M18 6 L6 18"/>',18)}</div><div class="cropTitle">Crop</div>
+<div class="cropIcons"><div class="cropTool">${icon('<path d="M4 12 H20"/><path d="M8 8 L4 12 L8 16"/>',19)}<span>Straighten</span></div><div class="cropTool">${icon('<path d="M12 3 V21"/><path d="M3 12 H21"/><path d="M8 7 L5 12 L8 17"/><path d="M16 7 L19 12 L16 17"/>',19)}<span>Mirror</span></div><div class="cropTool">${icon('<path d="M20 12 A8 8 0 1 1 17.6 6.4"/><path d="M20 4 V8 H16"/>',19)}<span>Rotate</span></div></div></div>
+<div class="cropFrame">${ART()}<div class="gridline" style="left:33.33%;top:0;bottom:0;width:1px"></div><div class="gridline" style="left:66.66%;top:0;bottom:0;width:1px"></div><div class="gridline" style="top:33.33%;left:0;right:0;height:1px"></div><div class="gridline" style="top:66.66%;left:0;right:0;height:1px"></div></div>
+<div class="cropBottom"><div class="ratios"><div class="ratio on">Original</div><div class="ratio">1:1</div><div class="ratio">4:5</div><div class="ratio">9:16</div><div class="ratio">16:9</div></div>
+<div class="cropButtons"><div class="cbtn">Cancel</div><div class="cbtn">Reset</div><div class="cbtn primary">Save</div></div></div>${bar}</div>`;
+
+const adjustTabs = [['☀','Brightness',1],['◐','Contrast',0],['◉','Saturation',0],['♨','Warmth',0],['◈','Tint',0],['◌','Fade',0],['▲','Highlights',0],['▼','Shadows',0],['✦','Sharpen',0],['⬤','Vignette',0],['▦','Grain',0],['◕','HSL',0]];
+const adjust = `<div class="phone" id="sheet-adjust">
+${photoBg}${status}
+<div class="sheet sheetGlass" style="bottom:74px;padding-bottom:20px">
+  <div class="handle"></div>
+  <div class="sheetHead"><div class="roundbtn">${chevDown}</div><div class="sheetTitle">Adjust</div><div class="roundbtn">${icon('<path d="M20 12 A8 8 0 1 1 17.6 6.4"/><path d="M20 4 V8 H16"/>',17)}</div></div>
+  <div class="toolValue"><span>Brightness</span><span>+24</span></div>
+  <div style="padding:10px 4px 2px"><div class="track" style="height:3px;background:#48484a"><i style="width:62%;background:#fff"></i><b style="left:62%;background:#fff"></b></div></div>
+  <div class="circles">${adjustTabs.map(([g,n,on])=>`<div class="circleItem ${on?'on':''}"><div class="circle">${g}</div><span>${n}</span></div>`).join('')}</div>
+</div>${bar}</div>`;
+
+const retouchTabs = [['◯','Smooth',1],['◇','Clearance',0],['◐','Contrast',0],['▭','Tooth',0],['◉','Foundation',0]];
+const retouch = `<div class="phone" id="sheet-retouch">
+${photoBg}${status}
+<div class="sheet sheetGlass" style="bottom:74px;padding-bottom:20px">
+  <div class="handle"></div>
+  <div class="sheetHead"><div class="roundbtn">${chevDown}</div><div class="sheetTitle">Retouch</div><div class="roundbtn">${icon('<path d="M20 12 A8 8 0 1 1 17.6 6.4"/><path d="M20 4 V8 H16"/>',17)}</div></div>
+  <div class="toolValue"><span>Smooth</span><span>35</span></div>
+  <div style="padding:10px 4px 2px"><div class="track" style="height:3px;background:rgba(255,255,255,.25)"><i style="width:35%;background:#fff"></i><b style="left:35%;background:#fff"></b></div></div>
+  <div class="circles" style="justify-content:space-between;gap:8px">${retouchTabs.map(([g,n,on])=>`<div class="circleItem ${on?'on':''}"><div class="circle">${g}</div><span>${n}</span></div>`).join('')}</div>
+</div>${bar}</div>`;
+
+const stickers = `<div class="phone" id="sheet-stickers">
+${photoBg}${status}
+<div class="stickerPreview">🌅 <span>Golden hour</span> <small>+</small></div>
+<div class="attachTabs"><div class="attachTab on">Stickers</div><div class="attachTab">Add Yours</div><div class="attachTab">Mention</div><div class="attachTab">Poll</div><div class="attachTab">Link</div><div class="attachTab">Hashtag</div></div>
+<div class="sheet" style="bottom:74px;height:270px;padding-bottom:16px">
+  <div class="pickerHead"><span class="on">Stickers</span><span>Art</span><span>Emoji</span><span>GIF</span><span style="margin-left:auto;font-size:12px;font-weight:600;color:#ddd">Done</span></div>
+  <div class="emojiGrid">${['😍','🔥','✨','🥰','😂','😎','🌅','💖','🙌','👀','💫','🎉','🌊','☀️','📸','💬','⭐','🦋','🌈','🫶','💯'].map(e=>`<div class="emoji">${e}</div>`).join('')}</div>
+</div>${bar}</div>`;
+
+const addYours = `<div class="phone" id="sheet-add-yours">
+${photoBg}${status}
+<div class="promptCard"><b>+</b><span>Add yours: Share your golden hour</span></div>
+<div class="attachTabs"><div class="attachTab">Stickers</div><div class="attachTab on">Add Yours</div><div class="attachTab">Mention</div><div class="attachTab">Poll</div><div class="attachTab">Link</div><div class="attachTab">Hashtag</div></div>
+<div class="sheet" style="bottom:74px;padding-bottom:18px">
+  <div class="sheetHead" style="height:34px"><div class="sheetTitle">Add Yours</div><div style="font-size:13px;font-weight:700;color:#ddd">Done</div></div>
+  <div class="attachHint">Ask people to add their photo or answer your prompt.</div>
+  <div class="attachInput">Share your golden hour</div>
+  <div class="pinkBtn">Add to photo</div>
+</div>${bar}</div>`;
+
+const text = `<div class="phone" id="sheet-text">
+<div class="textEditor">${status}
+  <div class="textTop"><div class="textDone">Cancel</div><div style="font-size:15px;font-weight:700">Text</div><div class="textDone">Done</div></div>
+  <div class="textCanvas"><div class="bigText">Golden hour</div></div>
+  <div class="textBar">
+    <div class="fontRow"><div class="fontChip on">Classic</div><div class="fontChip">Serif</div><div class="fontChip">Typewriter</div><div class="fontChip">Hand</div></div>
+    <div class="swatches"><div class="sw on" style="background:#fff"></div><div class="sw" style="background:#FE2C55"></div><div class="sw" style="background:#FFD400"></div><div class="sw" style="background:#25F4EE"></div><div class="sw" style="background:#8B5CF6"></div><div class="sw" style="background:#111;border-color:#555"></div></div>
+    <div class="optionRow"><div class="opt on">Left</div><div class="opt">Center</div><div class="opt">Right</div><div class="opt">Background</div></div>
+  </div>
+</div>${bar}</div>`;
+
+const effects = `<div class="phone" id="sheet-effects">
+${photoBg}${dim}${status}
+<div class="sheet" style="bottom:74px;padding-bottom:18px">
+  <div class="handle"></div>
+  <div class="sheetHead"><div class="roundbtn">${chevDown}</div><div class="sheetTitle">Effects</div><div class="roundbtn" style="font-size:12px;font-weight:700">Done</div></div>
+  <div class="effectGrid">
+    <div class="effect">${TINT('hue-rotate(15deg) saturate(1.3)')}<span>Vintage</span></div>
+    <div class="effect">${TINT('contrast(1.25) saturate(.8)')}<span>Noir</span></div>
+    <div class="effect">${TINT('hue-rotate(-20deg) brightness(1.08)')}<span>Dreamy</span></div>
+    <div class="effect">${TINT('sepia(.45)')}<span>Old Film</span></div>
+    <div class="effect">${TINT('saturate(1.6) contrast(1.1)')}<span>Vivid</span></div>
+    <div class="effect">${TINT('blur(.4px) brightness(1.1)')}<span>Glow</span></div>
+  </div>
+</div>${bar}</div>`;
+
+const templates = `<div class="phone" id="sheet-templates">
+${photoBg}${dim}${status}
+<div class="sheet" style="bottom:74px;padding-bottom:18px">
+  <div class="handle"></div>
+  <div class="sheetHead"><div class="roundbtn">${chevDown}</div><div class="sheetTitle">Templates</div><div class="roundbtn" style="font-size:12px;font-weight:700">Done</div></div>
+  <div class="templates">
+    <div class="tcard" style="outline:2px solid #FE2C55"><div style="position:relative">${ART()}<div style="position:absolute;left:0;right:0;bottom:16px;text-align:center;font-family:Georgia,serif;font-size:20px;font-weight:700">Golden</div></div><div>Golden Hour<small>1 photo</small></div></div>
+    <div class="tcard"><div style="position:relative">${TINT('sepia(.35) contrast(1.05)')}<div style="position:absolute;left:0;right:0;top:18px;text-align:center;font-size:13px;font-weight:800;letter-spacing:2px">SUMMER</div></div><div>Summer Postcard<small>1 photo</small></div></div>
+    <div class="tcard"><div style="position:relative">${TINT('grayscale(.8) contrast(1.15)')}</div><div>Mono Diary<small>2 photos</small></div></div>
+  </div>
+  <div style="font-size:11px;color:#8e8e96;margin-top:10px">Templates adapt to the current photo and keep your edits reversible.</div>
+</div>${bar}</div>`;
+
+const moreTools = [['✏️','Draw',0],['🖼','Cover',0],['🎙','Voiceover',0],['CC','Captions',0],['⬇','Download',0],['⚙','Settings',1]];
+const more = `<div class="phone" id="sheet-more">
+${photoBg}${dim}${status}
+<div class="sheet" style="bottom:74px;padding-bottom:18px">
+  <div class="handle"></div>
+  <div class="sheetHead"><div class="roundbtn">${chevDown}</div><div class="sheetTitle">More</div><div class="roundbtn" style="font-size:12px;font-weight:700">Done</div></div>
+  <div class="moreGrid">${moreTools.map(([g,n,isNew])=>`<div class="moreTool ${isNew?'new':''}" style="position:relative"><span class="ico">${g}</span><span>${n}</span>${isNew?'<span class="badgeNew">NEW</span>':''}</div>`).join('')}</div>
+  <div style="font-size:11px;color:#8e8e96;margin-top:12px">Photo tools live under the rail chevron. Settings moved here from the top bar.</div>
+</div>${bar}</div>`;
+
+const sheets = [
+  ['filters','Filters sheet','Online Filters · Open LUTs first',filters],
+  ['crop','Crop sheet','Straighten · Mirror · Rotate · Ratios',crop],
+  ['adjust','Adjust sheet','12 tools · photo variant',adjust],
+  ['retouch','Retouch sheet','Smooth · Clearance · Contrast · Tooth · Foundation',retouch],
+  ['stickers','Stickers sheet','Stickers tab now includes Add Yours',stickers],
+  ['add-yours','Add Yours sheet','NEW prompt card sticker',addYours],
+  ['text','Text sheet','Fonts · colours · placement',text],
+  ['effects','Effects sheet','Effect previews',effects],
+  ['templates','Templates sheet','Photo templates',templates],
+  ['more','More sheet','Settings moved here · NEW',more],
+];
+document.getElementById('grid').innerHTML = sheets.map(([id,label,tag,html])=>`<div class="cell"><div class="cellLabel">${label}${tag.includes('NEW')?'<span>NEW</span>':''}</div>${html}<div style="font-size:11px;color:#8a8a92;margin-top:-4px">${tag}</div></div>`).join('');
+</script></body></html>

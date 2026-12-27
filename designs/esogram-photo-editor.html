@@ -1,0 +1,130 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;background:#000;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.phone{width:430px;height:932px;position:relative;overflow:hidden;background:#000}
+.status{height:24px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;color:#fff;font-size:12.5px;font-weight:700;letter-spacing:.1px}
+.status .icons{display:flex;align-items:center;gap:5px}
+.topbar{height:50px;position:relative;display:flex;align-items:center;padding:0 8px;background:#000}
+.back{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#fff}
+.soundpill{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);height:42px;border-radius:21px;background:#29292b;display:flex;align-items:center;max-width:236px;overflow:hidden}
+.soundmain{display:flex;align-items:center;gap:7px;padding:0 11px 0 12px;min-width:0}
+.soundtitle{color:#fff;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pilldivider{width:1px;height:18px;background:rgba(255,255,255,.28);flex:none}
+.pillclose{width:38px;height:42px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none}
+.stage{position:absolute;top:74px;left:0;width:430px;height:573px;background:#000;overflow:hidden}
+.photoframe{width:430px;height:573px;overflow:hidden;background:#000;position:relative}
+.photoframe svg{display:block;width:100%;height:100%}
+.rail{position:absolute;right:7px;top:8px;display:flex;flex-direction:column;align-items:center;gap:5px;z-index:4}
+.railtem{width:54px;display:flex;flex-direction:column;align-items:center;gap:2px;color:#fff;filter:drop-shadow(0 1px 3px rgba(0,0,0,.65));text-align:center}
+.railtem svg{width:25px;height:25px;display:block}
+.railtem .aa{font-size:23px;line-height:25px;font-weight:700;letter-spacing:-1px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.railtem .lbl{font-size:10.5px;line-height:12px;font-weight:700;letter-spacing:.1px;text-shadow:0 1px 3px rgba(0,0,0,.65)}
+.railmore{margin-top:2px;width:54px;height:22px;display:flex;align-items:center;justify-content:center;color:#fff;filter:drop-shadow(0 1px 3px rgba(0,0,0,.65))}
+.tray{position:absolute;left:0;right:0;top:647px;bottom:0;background:#000;display:flex;flex-direction:column;align-items:center}
+.traytoggle{height:30px;display:flex;align-items:center;justify-content:center;color:#fff}
+.thumbs{display:flex;align-items:center;justify-content:center;gap:4px;height:52px;margin-top:2px}
+.thumb{width:48px;height:48px;border-radius:5px;overflow:hidden;border:2px solid transparent;background:#272729;flex:none}
+.thumb.on{border-color:#fff}
+.thumb svg{width:100%;height:100%;display:block}
+.thumb.add{display:flex;align-items:center;justify-content:center;color:#fff;background:#2a2a2c}
+.actions{position:absolute;left:12px;right:12px;bottom:27px;display:flex;gap:8px}
+.publish{flex:1;height:48px;border-radius:10px;display:flex;align-items:center;justify-content:center;gap:7px;font-size:15px;font-weight:600}
+.story{background:#fff;color:#111}
+.next{background:#FE2C55;color:#fff}
+.avatar{width:28px;height:28px;border-radius:15px;overflow:hidden;background:#8b6f5a;flex:none}
+.avatar svg{display:block;width:100%;height:100%}
+.bar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:136px;height:4px;border-radius:2px;background:#e5e5ea}
+</style></head><body><div class="phone">
+<svg width="0" height="0" style="position:absolute"><defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7b06b"/><stop offset=".45" stop-color="#f58e86"/><stop offset=".72" stop-color="#b676a8"/><stop offset="1" stop-color="#4d5a95"/></linearGradient>
+<linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd6a3"/><stop offset=".25" stop-color="#e99f8f"/><stop offset=".7" stop-color="#6d7db1"/><stop offset="1" stop-color="#343f6c"/></linearGradient>
+<linearGradient id="shirt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7f1e6"/><stop offset="1" stop-color="#d8cdbd"/></linearGradient>
+<radialGradient id="sun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff8df"/><stop offset=".55" stop-color="#ffe0a1"/><stop offset="1" stop-color="#ffb357" stop-opacity="0"/></radialGradient>
+<symbol id="seaside" viewBox="0 0 400 500">
+<rect width="400" height="500" fill="url(#sky)"/>
+<circle cx="286" cy="158" r="104" fill="url(#sun)"/><circle cx="286" cy="158" r="42" fill="#fff7de"/>
+<path d="M0 236 C62 218 112 226 162 236 C212 246 260 240 306 230 C348 221 378 226 400 232 L400 300 L0 300 Z" fill="#6e5b93" opacity=".55"/>
+<path d="M0 262 L400 250 L400 380 L0 398 Z" fill="url(#sea)"/>
+<path d="M0 300 C48 292 82 302 128 298 C180 293 222 304 272 298 C330 291 365 297 400 292" fill="none" stroke="#ffe1b5" stroke-width="2" opacity=".55"/>
+<path d="M0 326 C56 318 92 330 150 324 C214 317 266 330 326 322 C356 318 382 320 400 317" fill="none" stroke="#fff0d2" stroke-width="1.6" opacity=".38"/>
+<path d="M0 354 C64 346 112 358 170 350 C236 341 286 355 346 347 C368 344 384 346 400 344" fill="none" stroke="#f8e6d6" stroke-width="1.3" opacity=".28"/>
+<path d="M0 424 L400 408 L400 500 L0 500 Z" fill="#4f4039"/>
+<path d="M0 438 L400 420 L400 444 L0 464 Z" fill="#695347"/>
+<path d="M0 474 L400 452 L400 500 L0 500 Z" fill="#3b302b"/>
+<path d="M0 432 L400 414" stroke="#8d6e5a" stroke-width="5" opacity=".55"/>
+<path d="M0 468 L400 447" stroke="#8d6e5a" stroke-width="4" opacity=".4"/>
+<g>
+<path d="M42 284 C28 252 46 220 82 214 C126 207 158 236 154 280 C151 316 138 338 118 350 C92 366 56 346 42 284 Z" fill="#2c1d1c"/>
+<path d="M50 252 C40 232 54 214 74 216 C78 198 104 192 118 208 C140 198 162 214 156 236 C176 244 176 270 160 282 C166 308 150 328 132 330 C128 350 102 360 86 346 C64 350 46 324 50 300 C36 290 38 264 50 252 Z" fill="#382522"/>
+<path d="M82 300 C82 264 104 244 132 244 C160 244 182 264 182 300 C182 336 160 358 132 358 C104 358 82 336 82 300 Z" fill="#b97a5d"/>
+<path d="M84 298 C82 264 104 242 132 242 C160 242 182 264 180 298 C160 286 132 282 108 288 C98 291 90 294 84 298 Z" fill="#2f1d1b"/>
+<ellipse cx="106" cy="302" rx="19" ry="14" fill="#201615"/><ellipse cx="158" cy="302" rx="19" ry="14" fill="#201615"/>
+<path d="M122 302 L142 302" stroke="#201615" stroke-width="5"/>
+<path d="M112 302 C114 298 118 297 122 300" stroke="#c38b6d" stroke-width="2" fill="none" opacity=".6"/>
+<ellipse cx="104" cy="300" rx="11" ry="8" fill="#3e2a27"/><ellipse cx="160" cy="300" rx="11" ry="8" fill="#3e2a27"/>
+<path d="M116 333 C124 343 142 343 152 333" stroke="#8e4d43" stroke-width="4" stroke-linecap="round" fill="none"/>
+<path d="M124 358 L140 358 L138 392 L126 392 Z" fill="#a9674e"/>
+<path d="M78 394 C86 376 108 370 132 370 C156 370 178 376 186 394 L204 500 L60 500 Z" fill="url(#shirt)"/>
+<path d="M106 384 C116 398 148 398 158 384" stroke="#c9b8a6" stroke-width="3" fill="none"/>
+<path d="M72 402 C54 424 48 460 44 500 L78 500 C78 464 84 438 96 420 Z" fill="#b97a5d"/>
+<path d="M192 402 C210 424 216 460 220 500 L186 500 C186 464 180 438 168 420 Z" fill="#b97a5d"/>
+<path d="M52 418 C68 398 90 390 112 390" stroke="#f3d7bd" stroke-width="4" fill="none" opacity=".35"/>
+<path d="M300 72 C306 64 316 66 318 74 C326 68 338 74 334 84" fill="none" stroke="#5b3c5f" stroke-width="2.4" stroke-linecap="round" opacity=".75"/>
+<path d="M338 96 C342 90 350 92 351 98 C357 94 365 98 362 105" fill="none" stroke="#5b3c5f" stroke-width="2" stroke-linecap="round" opacity=".6"/>
+</g>
+</symbol>
+</defs></svg>
+<div class="status"><span>9:41</span><span class="icons">
+<svg width="17" height="12" viewBox="0 0 17 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#fff"/><rect x="4.5" y="6" width="3" height="6" rx="1" fill="#fff"/><rect x="9" y="3" width="3" height="9" rx="1" fill="#fff"/><rect x="13.5" y="0" width="3" height="12" rx="1" fill="#fff"/></svg>
+<svg width="16" height="12" viewBox="0 0 16 12"><path d="M8 11.2 L10.2 8.6 C9.5 8 8.8 7.7 8 7.7 C7.2 7.7 6.5 8 5.8 8.6 Z" fill="#fff"/><path d="M3.8 6.6 C5.1 5.4 6.5 4.8 8 4.8 C9.5 4.8 10.9 5.4 12.2 6.6" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M1.5 4.2 C3.4 2.4 5.6 1.5 8 1.5 C10.4 1.5 12.6 2.4 14.5 4.2" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+<svg width="25" height="12" viewBox="0 0 25 12"><rect x=".6" y=".6" width="21" height="10.8" rx="3" fill="none" stroke="#fff" stroke-opacity=".7"/><rect x="2.2" y="2.2" width="16" height="7.6" rx="1.7" fill="#fff"/><path d="M23.4 4.2 L23.4 7.8" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>
+</span></div>
+<div class="topbar">
+  <div class="back"><svg width="27" height="27" viewBox="0 0 24 24"><path d="M15 4 L7 12 L15 20" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <div class="soundpill">
+    <div class="soundmain"><svg width="17" height="17" viewBox="0 0 24 24"><path d="M9 18.2 C9 19.7 7.6 21 6 21 C4.4 21 3 19.8 3 18.4 C3 17 4.4 16 6 16 C6.5 16 7 16.1 7.4 16.3 L7.4 5.2 L19 3 L19 15.8 C19 17.3 17.6 18.6 16 18.6 C14.4 18.6 13 17.4 13 16 C13 14.6 14.4 13.6 16 13.6 C16.5 13.6 17 13.7 17.4 13.9 L17.4 7.1 L9 8.7 Z" fill="#fff"/></svg><span class="soundtitle">Golden Hour</span></div>
+    <div class="pilldivider"></div>
+    <div class="pillclose"><svg width="17" height="17" viewBox="0 0 24 24"><path d="M6 6 L18 18 M18 6 L6 18" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg></div>
+  </div>
+</div>
+<div class="stage">
+  <div class="photoframe"><svg viewBox="20 0 360 480" preserveAspectRatio="xMidYMid slice"><use href="#seaside"/></svg></div>
+  <div class="rail">
+    <div class="railtem"><span class="aa">Aa</span><span class="lbl">Text</span></div>
+    <div class="railtem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linejoin="round"><path d="M4 7 A3 3 0 0 1 7 4 H17 A3 3 0 0 1 20 7 V13 L13 20 H7 A3 3 0 0 1 4 17 Z"/><path d="M20 13 L13 20" opacity=".65"/><circle cx="9" cy="10.5" r="1" fill="#fff" stroke="none"/><circle cx="15" cy="10.5" r="1" fill="#fff" stroke="none"/><path d="M8.8 14.6 C10 16 11 16.6 12 16.6 C13 16.6 14 16 15.2 14.6" stroke-linecap="round"/></svg>
+      <span class="lbl">Stickers</span>
+    </div>
+    <div class="railtem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="9" cy="9" r="5.2"/><circle cx="15" cy="9" r="5.2"/><circle cx="12" cy="15" r="5.2"/></svg>
+      <span class="lbl">Filters</span>
+    </div>
+    <div class="railtem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3 V17 A2 2 0 0 0 9 19 H21"/><path d="M3 7 H17 A2 2 0 0 1 19 9 V21"/></svg>
+      <span class="lbl">Crop</span>
+    </div>
+    <div class="railtem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8.2 V15.8 M8.2 12 H15.8"/></svg>
+      <span class="lbl">Add Yours</span>
+    </div>
+    <div class="railtem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 V14"/><path d="M7.5 9.8 L12 14.3 L16.5 9.8"/><path d="M4 16 V18 A2 2 0 0 0 6 20 H18 A2 2 0 0 0 20 18 V16"/></svg>
+      <span class="lbl">Save</span>
+    </div>
+    <div class="railmore"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15 L12 8 L19 15"/></svg></div>
+  </div>
+</div>
+<div class="tray">
+  <div class="traytoggle"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M5 9 L12 16 L19 9" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <div class="thumbs">
+    <div class="thumb on"><svg viewBox="20 0 360 480"><use href="#seaside"/></svg></div>
+    <div class="thumb"><svg viewBox="60 0 400 500"><use href="#seaside"/></svg></div>
+    <div class="thumb"><svg viewBox="20 120 360 480"><use href="#seaside"/></svg></div>
+    <div class="thumb add"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M12 4 V20 M4 12 H20" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/></svg></div>
+  </div>
+  <div class="actions">
+    <div class="publish story"><div class="avatar"><svg viewBox="0 0 40 40"><rect width="40" height="40" fill="#d8a37d"/><circle cx="20" cy="16" r="8" fill="#f1c7a5"/><path d="M10 16 C10 6 30 6 30 16 C28 12 12 12 10 16 Z" fill="#3a241d"/><path d="M5 40 C7 28 33 28 35 40 Z" fill="#5d6b8b"/></svg></div>Your Story</div>
+    <div class="publish next">Next</div>
+  </div>
+  <div class="bar"></div>
+</div>
+</div></body></html>

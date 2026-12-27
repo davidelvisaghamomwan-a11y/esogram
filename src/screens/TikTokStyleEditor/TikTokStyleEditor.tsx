@@ -367,7 +367,7 @@ type DeletedOverlay =
   | { kind: 'text'; item: TextOverlay; index: number }
   | { kind: 'sticker'; item: StickerOverlay; index: number };
 type Panel = 'stickers' | 'filters' | 'effects' | null;
-type AttachTab = 'stickers' | 'mention' | 'poll' | 'link' | 'location' | 'hashtag';
+type AttachTab = 'stickers' | 'addYours' | 'mention' | 'poll' | 'link' | 'location' | 'hashtag';
 type EditorRotation = 0 | 90 | 180 | 270;
 type CaptionStatus = 'idle' | 'generating' | 'ready' | 'error';
 
@@ -1152,6 +1152,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const onMotionPreviewReady = useCallback((ready: boolean) => setMotionPreviewReady(ready), []);
   const [moreOpen, setMoreOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [photoRailExpanded, setPhotoRailExpanded] = useState(false);
+  const [addYoursPrompt, setAddYoursPrompt] = useState('');
   const [shareOpen, setShareOpen] = useState(false);
   const [shareQuery, setShareQuery] = useState('');
   const [shareSearch, setShareSearch] = useState(false);
@@ -1883,7 +1885,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     (textEditing || (!soundOpen && !videoTool && keyboardLift === 0));
   const videoStageTop = fullPortraitStage ? 0 : 56 + insetTop;
   // The editor controls and dock hide under the music sheet.
-  const railLayout = editorRailLayout(screenHeight - keyboardLift, insetTop, insetBottom, storyFooterHeight, clip?.type === 'video' ? 8 : undefined);
+  const railLayout = editorRailLayout(screenHeight - keyboardLift, insetTop, insetBottom, storyFooterHeight,
+    clip?.type === 'video' ? 8 : clip?.type === 'photo' ? (photoRailExpanded ? 13 : 7) : undefined);
   const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen && !templatesOpen;
   const videoStageInset = !fullPortraitStage && (storyFooterVisible || soundOpen || textEditing) ? storyFooterHeight : 0;
   const videoStageHeight = Math.max(1, (textEditing ? textScreenHeight : screenHeight) - (textEditing || soundOpen ? 0 : keyboardLift) - videoStageTop - videoStageInset);
@@ -6627,7 +6630,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 ) : null}
               </View>
             </View>
-          <EditorIcon label="Settings" icon="settings-outline" onPress={() => { closeCanvasSheet(); setSettingsOpen(true); }} disabled={busy} />
+          {clip.type === 'photo'
+            ? <View style={styles.topBarSpacer} />
+            : <EditorIcon label="Settings" icon="settings-outline" onPress={() => { closeCanvasSheet(); setSettingsOpen(true); }} disabled={busy} />}
         </View>
       ) : null}
       {soundOpen ? <View pointerEvents="none" style={{ height: 56 + insetTop }} /> : null}
@@ -6786,8 +6791,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       {step === 'edit' && !drawing && !textEditing && !soundOpen && !filterPickerVisible ? (
         <Animated.View pointerEvents={templatesOpen || autoCutOpen ? 'none' : 'box-none'}
           aria-hidden={templatesOpen || autoCutOpen} accessibilityElementsHidden={templatesOpen || autoCutOpen} importantForAccessibility={templatesOpen || autoCutOpen ? 'no-hide-descendants' : 'auto'}
-          style={[styles.rightTools, clip.type === 'video' && styles.videoRightTools, { top: railLayout.top, height: railLayout.height, opacity: railOpacity }, settingsOpen && styles.hiddenChrome]}>
-          <ScrollView style={[styles.rightToolsScroll, clip.type === 'video' && styles.videoRightTools]} contentContainerStyle={styles.rightToolsContent}
+          style={[styles.rightTools, clip.type === 'video' && styles.videoRightTools, clip.type === 'photo' && styles.photoRightTools, { top: railLayout.top, height: railLayout.height, opacity: railOpacity }, settingsOpen && styles.hiddenChrome]}>
+          <ScrollView style={[styles.rightToolsScroll, clip.type === 'video' && styles.videoRightTools, clip.type === 'photo' && styles.photoRightToolsScroll]} contentContainerStyle={styles.rightToolsContent}
             scrollEnabled showsVerticalScrollIndicator={false} nestedScrollEnabled>
           {clip.type === 'video' ? (
             <>
@@ -6816,17 +6821,41 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             </>
           ) : (
             <>
-              <EditorIcon rail label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setError(null); setNotice(null); setShareOpen(true); }} />
-              <EditorIcon rail label="Templates" icon="albums-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
-              <EditorIcon rail label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
-              <EditorIcon rail label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { setReplaceStickerId(null); openPanel('stickers'); }} />
-              <EditorIcon rail label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
-              <EditorIcon rail label="Adjust" icon="options-outline" selected={photoAdjustOpen} disabled={templatesOpen || busy}
-                onPress={() => { const wasOpen = photoAdjustOpen; closeCanvasSheet(); setPhotoAdjustOpen(!wasOpen); }} />
-              <EditorIcon rail label="Retouch" icon="color-wand-outline" selected={retouchOpen} disabled={templatesOpen || busy}
-                onPress={() => { const wasOpen = retouchOpen; closeCanvasSheet(); setRetouchOpen(!wasOpen); }} />
-              <EditorIcon rail label="Crop" icon="crop-outline" disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setPhotoCropOpen(true); }} />
-              <EditorIcon rail label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
+              <EditorIcon rail railTitle="Text" label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady}
+                onPress={() => { closeCanvasSheet(); onAddText(); }} />
+              <EditorIcon rail railTitle="Stickers" label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); setDrawerTab('stickers'); setReplaceStickerId(null); openPanel('stickers'); }} />
+              <EditorIcon rail railTitle="Filters" label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy}
+                onPress={() => openPanel('filters')} />
+              <EditorIcon rail railTitle="Crop" label="Crop" icon="crop-outline" disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); setPhotoCropOpen(true); }} />
+              <EditorIcon rail railTitle="Add Yours" label="Add Yours"
+                iconNode={<View style={styles.addYoursGlyph}><Ionicons name="add" size={20} color="#FFFFFF" /></View>}
+                disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); setReplaceStickerId(null); setDrawerTab('addYours'); openPanel('stickers'); }} />
+              <EditorIcon rail railTitle="Save" label="Save edited photo" icon="download-outline" disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); void downloadEdited(); }} />
+              {photoRailExpanded ? (
+                <>
+                  <EditorIcon rail railTitle="Adjust" label="Adjust" icon="options-outline" selected={photoAdjustOpen} disabled={templatesOpen || busy}
+                    onPress={() => { const wasOpen = photoAdjustOpen; closeCanvasSheet(); setPhotoAdjustOpen(!wasOpen); }} />
+                  <EditorIcon rail railTitle="Retouch" label="Retouch" icon="color-wand-outline" selected={retouchOpen} disabled={templatesOpen || busy}
+                    onPress={() => { const wasOpen = retouchOpen; closeCanvasSheet(); setRetouchOpen(!wasOpen); }} />
+                  <EditorIcon rail railTitle="Effects" label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy}
+                    onPress={() => openPanel('effects')} />
+                  <EditorIcon rail railTitle="Templates" label="Templates" icon="albums-outline" selected={templatesOpen} disabled={templatesOpen || busy}
+                    onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
+                  <EditorIcon rail railTitle="Share" label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy}
+                    onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setError(null); setNotice(null); setShareOpen(true); }} />
+                  <EditorIcon rail railTitle="More" label="More tools" icon="ellipsis-horizontal" disabled={templatesOpen || busy}
+                    onPress={() => { closeCanvasSheet(); setMoreOpen(true); }} />
+                </>
+              ) : null}
+              <Pressable accessibilityRole="button" accessibilityLabel={photoRailExpanded ? 'Show fewer photo tools' : 'Show more photo tools'}
+                accessibilityState={{ expanded: photoRailExpanded }} onPress={() => setPhotoRailExpanded((value) => !value)}
+                hitSlop={8} style={styles.railToggle}>
+                <Ionicons name={photoRailExpanded ? 'chevron-down' : 'chevron-up'} size={20} color="#FFFFFF" />
+              </Pressable>
             </>
           )}
           </ScrollView>
@@ -6936,6 +6965,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               </>
             ) : null}
             <GridTool styles={styles} label="Download" icon="download-outline" disabled={busy} onPress={() => { setMoreOpen(false); void downloadEdited(); }} />
+            <GridTool styles={styles} label="Settings" icon="settings-outline" disabled={busy} onPress={() => { setMoreOpen(false); closeCanvasSheet(); setSettingsOpen(true); }} />
           </View>
         </SwipeSheet>
       ) : null}
@@ -7383,12 +7413,31 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             <View style={[styles.attachSheet, { paddingBottom: insetBottom + 16 }]}>
               <View style={styles.sheetHeader}>
                 <Text style={styles.attachTitle}>
-                  {drawerTab === 'mention' ? t.editor.attach.mention : drawerTab === 'poll' ? t.editor.attach.poll : t.editor.attach.link}
+                  {drawerTab === 'addYours' ? 'Add Yours' : drawerTab === 'mention' ? t.editor.attach.mention : drawerTab === 'poll' ? t.editor.attach.poll : drawerTab === 'link' ? t.editor.attach.link : drawerTab === 'location' ? t.editor.attach.location : t.editor.attach.hashtag}
                 </Text>
                 <Pressable accessibilityRole="button" accessibilityLabel={t.soundPicker.done} onPress={closeStickerPicker} style={styles.attachDone}>
                   <Text style={styles.attachDoneLabel}>{t.soundPicker.done}</Text>
                 </Pressable>
               </View>
+              {drawerTab === 'addYours' ? (
+                <>
+                  <Text style={styles.attachHint}>Ask people to add their photo or answer your prompt.</Text>
+                  <TextInput
+                    value={addYoursPrompt}
+                    onChangeText={setAddYoursPrompt}
+                    placeholder="Add yours…"
+                    placeholderTextColor={chrome.subtle}
+                    maxLength={80}
+                    style={styles.attachInput}
+                  />
+                  <ToolButton label="Add to photo" disabled={busy || !addYoursPrompt.trim()} onPress={() => {
+                    const prompt = addYoursPrompt.trim();
+                    if (!prompt) return;
+                    addAttachmentSticker('Question', `Add yours: ${prompt}`, '+');
+                    setAddYoursPrompt('');
+                  }} />
+                </>
+              ) : null}
               {drawerTab === 'mention' ? (
                 <>
                   <TextInput
@@ -7480,7 +7529,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           <ScrollView horizontal showsHorizontalScrollIndicator={false}
             style={[styles.attachTabs, { top: insetTop + 8 }]} contentContainerStyle={styles.attachTabsContent}>
             {([
-              { id: 'stickers', label: t.editor.attach.stickers }, { id: 'mention', label: t.editor.attach.mention },
+              { id: 'stickers', label: t.editor.attach.stickers }, { id: 'addYours', label: 'Add Yours' },
+              { id: 'mention', label: t.editor.attach.mention },
               { id: 'poll', label: t.editor.attach.poll }, { id: 'link', label: t.editor.attach.link },
               { id: 'location', label: t.editor.attach.location }, { id: 'hashtag', label: t.editor.attach.hashtag },
             ] as const).map(({ id: tab, label }) => {
@@ -7538,10 +7588,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               style={[styles.tiktokFilterUnderline, { width: filterTabBoxes[filterTab]?.width ?? 0, transform: [{ translateX: filterUnderlineX }] }]} />
           </ScrollView>
           {filterTab === 'Online' ? (
-            <OnlineFiltersPanel
+                          <OnlineFiltersPanel
               selectedId={onlineSelection?.id}
               intensity={filterIntensity}
               busy={busy}
+              initialSource={clip?.type === 'photo' ? 'open' : undefined}
               onSelect={selectOnlineFilter}
               onClear={() => { setFilterCell(null); setFilter('Normal'); }}
             />
@@ -8060,7 +8111,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           trayToggle={storySelected || clip.type === 'photo' || videoTool === 'trim'}
           storySelected={storySelected}
           showTray={storySelected || clip.type === 'photo' || videoTool === 'trim'}
-          disabled={!mediaReady} avatar={avatar} transparent={fullPortraitStage} bottom={insetBottom} onLayout={setStoryFooterHeight}
+          disabled={!mediaReady} avatar={avatar} transparent={fullPortraitStage} photo={clip.type === 'photo'} bottom={insetBottom} onLayout={setStoryFooterHeight}
           collapseSheet={templatesOpen}
           onToggle={() => {
             if (templatesOpen) setTemplatesOpen(false);
@@ -8673,7 +8724,12 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     rightTools: { position: 'absolute', right: 12, width: TOUCH, alignItems: 'flex-end' },
     rightToolsScroll: { width: TOUCH, flexGrow: 0 },
     videoRightTools: { width: TOUCH + 18 },
+    photoRightTools: { width: 64, right: 6 },
+    photoRightToolsScroll: { width: 64 },
     rightToolsContent: { gap: 6 },
+    railToggle: { width: TOUCH, height: 32, alignItems: 'center', justifyContent: 'center' },
+    addYoursGlyph: { width: 24, height: 24, borderRadius: 5, borderWidth: 1.8, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center', shadowColor: SOLID_BLACK, shadowOpacity: 0.55, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
+    topBarSpacer: { width: 46, height: 46 },
     autoCutPill: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: GLASS_CONTROL, borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
     autoCutPillActive: { backgroundColor: EDITOR_PINK, borderColor: EDITOR_PINK },
     autoCutPillLabel: { color: SOLID_WHITE, fontSize: 14, fontWeight: '700' },

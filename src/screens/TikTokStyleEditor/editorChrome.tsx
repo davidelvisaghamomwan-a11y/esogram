@@ -12,10 +12,11 @@ type Icon = ComponentProps<typeof Ionicons>['name'];
 
 export const EDITOR_PINK = '#FF2856';
 
-export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, rail, railTitle }: {
+export function EditorIcon({ label, icon, glyph, iconNode, onPress, disabled, selected, rail, railTitle }: {
   label: string;
   icon?: Icon;
   glyph?: string;
+  iconNode?: ReactNode;
   onPress: () => void;
   disabled?: boolean;
   selected?: boolean;
@@ -26,7 +27,7 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, ra
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }}
       onPress={onPress} disabled={disabled} hitSlop={rail ? { top: 10, bottom: 10, left: 10, right: 10 } : undefined}
       style={[styles.icon, rail && styles.tool, railTitle && styles.labeledTool, disabled && styles.disabled]}>
-      {icon ? <Ionicons name={icon} size={railTitle ? 22 : rail ? 30 : 27} color={rail ? chrome.text : selected ? EDITOR_PINK : chrome.text} style={styles.shadow} /> : (
+      {iconNode ? iconNode : icon ? <Ionicons name={icon} size={railTitle ? 22 : rail ? 30 : 27} color={rail ? chrome.text : selected ? EDITOR_PINK : chrome.text} style={styles.shadow} /> : (
         <Text style={[styles.glyph, styles.shadow]}>{glyph}</Text>
       )}
       {railTitle ? <Text numberOfLines={1} style={[styles.railTitle, styles.shadow]}>{railTitle}</Text> : null}
@@ -35,7 +36,7 @@ export function EditorIcon({ label, icon, glyph, onPress, disabled, selected, ra
 }
 
 export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet, busy, disabled = false, avatar, bottom, onToggle, onAdd,
-  onSelect, onDelete, onStory, onNext, onLayout, children, trayToggle = true, showTray = true, transparent = false, storySelected = false }: {
+  onSelect, onDelete, onStory, onNext, onLayout, children, trayToggle = true, showTray = true, transparent = false, storySelected = false, photo = false }: {
   clips: EditorClip[];
   thumbnails: Record<string, string>;
   current: number;
@@ -44,6 +45,8 @@ export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet
   busy: boolean;
   /** True until the active media has loaded; disables Your Story and Next. */
   disabled?: boolean;
+  /** Photo carousel uses the TikTok black tray and rounded rectangle buttons. */
+  photo?: boolean;
   avatar?: string;
   bottom: number;
   onToggle: () => void;
@@ -63,7 +66,7 @@ export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet
 }) {
   const locked = busy || disabled;
   return (
-    <View pointerEvents={transparent ? "box-none" : "auto"} style={[styles.dock, transparent && styles.clearDock, { paddingBottom: bottom + 8 }]} onLayout={(e) => onLayout(e.nativeEvent.layout.height)}>
+    <View pointerEvents={transparent ? "box-none" : "auto"} style={[styles.dock, transparent && styles.clearDock, photo && styles.dockPhoto, { paddingBottom: bottom + 8 }]} onLayout={(e) => onLayout(e.nativeEvent.layout.height)}>
       {children}
       {trayToggle ? (
         <View style={styles.toggle}>
@@ -97,14 +100,14 @@ export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet
       ) : null}
       <View style={styles.actions}>
         <Pressable accessibilityRole="button" accessibilityLabel="Your Story" onPress={onStory} disabled={locked}
-          accessibilityState={{ disabled: locked }} style={[styles.publish, styles.story, locked && styles.disabled]}>
+          accessibilityState={{ disabled: locked }} style={[styles.publish, styles.story, photo && styles.publishPhoto, locked && styles.disabled]}>
           {avatar ? <Image source={{ uri: avatar }} style={styles.avatar} contentFit="cover" /> : (
             <Ionicons name="person-circle-outline" size={27} color="#171717" />
           )}
           <Text style={[styles.buttonText, styles.storyText]}>Your Story</Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Next" onPress={onNext} disabled={locked}
-          accessibilityState={{ disabled: locked }} style={[styles.publish, styles.next, locked && styles.disabled]}>
+          accessibilityState={{ disabled: locked }} style={[styles.publish, styles.next, photo && styles.publishPhoto, locked && styles.disabled]}>
           <Text style={styles.buttonText}>Next</Text>
         </Pressable>
       </View>
@@ -122,6 +125,7 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.5 },
   clearDock: { backgroundColor: 'transparent', borderTopWidth: 0 },
   dock: { marginTop: 'auto', backgroundColor: chrome.dock, borderTopWidth: StyleSheet.hairlineWidth, borderColor: chrome.hairline, paddingHorizontal: 14, gap: 6 },
+  dockPhoto: { backgroundColor: '#000000', borderTopWidth: 0 },
   toggle: { alignItems: 'center' },
   slides: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 8, paddingHorizontal: 6 },
   thumb: { width: TOUCH_TARGET, height: TOUCH_TARGET, borderRadius: 10, backgroundColor: chrome.control, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: 2, borderColor: 'transparent' },
@@ -129,6 +133,7 @@ const styles = StyleSheet.create({
   thumbSelected: { borderColor: '#FFFFFF' },
   actions: { flexDirection: 'row', gap: 8, paddingTop: 7 },
   publish: { flex: 1, borderRadius: 32, minHeight: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 },
+  publishPhoto: { borderRadius: 10 },
   story: { backgroundColor: '#FFFFFF' },
   next: { backgroundColor: chrome.primary },
   avatar: { width: 28, height: 28, borderWidth: 2, borderColor: '#27C8ED', borderRadius: 15 },
