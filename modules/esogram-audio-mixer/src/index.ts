@@ -111,6 +111,9 @@ export type VideoExportOptions = {
   overlays?: VideoExportOverlay[];
 };
 
+export type ClipAnimationType = 'Zoom in' | 'Zoom out' | 'Pulse' | 'Bounce' | 'Shake';
+export type ClipAnimationWindow = { startMs: number; endMs: number; type: ClipAnimationType };
+
 export type TimelineExportOptions = {
   /** Column-major RGBA matrix applied before timeline overlays. */
   colorMatrix?: number[];
@@ -137,6 +140,8 @@ export type TimelineExportOptions = {
   magicDriftStrength?: number;
   /** Four effect windows in output time. Strength is between zero and one. */
   fourEffectWindows?: { startMs: number; endMs: number; strength: number }[];
+  /** Output-time windows that animate the base video with a clip animation. */
+  clipAnimations?: ClipAnimationWindow[];
 };
 
 type NativeAudioMixer = {
@@ -161,6 +166,7 @@ type NativeAudioMixer = {
   supportsMotionBlur?(): boolean;
   setMotionBlurPreview?(player: VideoPlayer, strength: number): Promise<void>;
   supportsClipReverse?(): boolean;
+  supportsClipAnimation?(): boolean;
   supportsVideoBackground?(): boolean;
   supportsNoiseReduction?(): boolean;
   supportsVideoBackgroundVideo?(): boolean;
@@ -467,6 +473,16 @@ export function supportsClipReverse(): boolean {
   return NativeMixer?.supportsClipReverse?.() === true;
 }
 
+function validateClipAnimations(windows: readonly ClipAnimationWindow[] | undefined): void {
+  if (!windows?.length) return;
+  if (!supportsClipAnimation()) throw new Error('Clip animations need the latest Esogram Android app.');
+  const types = ['Zoom in', 'Zoom out', 'Pulse', 'Bounce', 'Shake'];
+  if (windows.some((window) => !window || !types.includes(window.type) || !Number.isFinite(window.startMs) ||
+      !Number.isFinite(window.endMs) || window.startMs < 0 || window.endMs <= window.startMs)) {
+    throw new Error('Invalid clip animation.');
+  }
+}
+
 function validateFlip(segments: readonly { flipHorizontal?: unknown; flipVertical?: unknown }[]): void {
   if (segments.some((segment) =>
     (segment.flipHorizontal !== undefined && typeof segment.flipHorizontal !== 'boolean') ||
@@ -500,6 +516,10 @@ export async function setFourEffectPreview(player: VideoPlayer, strength: number
 
 export function supportsVideoDetailAdjustments(): boolean {
   return NativeMixer?.supportsVideoDetailAdjustments?.() === true;
+}
+
+export function supportsClipAnimation(): boolean {
+  return NativeMixer?.supportsClipAnimation?.() === true;
 }
 
 export function isAudioMixerAvailable(): boolean {
@@ -638,6 +658,7 @@ export default {
     validateMotionBlur(options.segments);
     validateReverse(options.segments);
     validateFlip(options.segments);
+    validateClipAnimations(options.clipAnimations);
     if (options.videoLayers?.length && !NativeMixer.supportsVideoLayers?.()) {
       throw new Error('Video overlays require an updated Esogram app.');
     }

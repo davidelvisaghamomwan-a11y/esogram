@@ -83,6 +83,12 @@ class FourEffectWindow : Record {
   @Field var strength: Double = 1.0
 }
 
+class ClipAnimationOption : Record {
+  @Field var startMs: Double = 0.0
+  @Field var endMs: Double = 0.0
+  @Field var type: String = "None"
+}
+
 class VideoExportOptions : Record {
   @Field var segments: List<VideoSegmentOption>? = null
   @Field var overlays: List<VideoOverlayOption>? = null
@@ -105,4 +111,5 @@ class VideoExportOptions : Record {
   @Field var magicZoomStrength: Double = 0.0
   @Field var magicDriftStrength: Double = 0.0
   @Field var fourEffectWindows: List<FourEffectWindow>? = null
+  @Field var clipAnimations: List<ClipAnimationOption>? = null
 }

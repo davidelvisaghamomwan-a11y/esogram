@@ -77,6 +77,7 @@ class AudioMixerModule : Module() {
     Function("supportsMotionBlur") { true }
     // Reverse export needs a native pre-pass; keep the JS feature gated until then.
     Function("supportsClipReverse") { false }
+    Function("supportsClipAnimation") { true }
     AsyncFunction("setMotionBlurPreview") Coroutine { videoPlayer: VideoPlayer, strength: Double ->
       require(strength.isFinite() && strength in 0.0..1.0) { "Invalid motion blur strength." }
       withContext(Dispatchers.Main) {

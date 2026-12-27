@@ -199,6 +199,7 @@ export function draftPublishMetadata(draft: EditorDraft): Record<string, unknown
         ...(segment.freezeFrameUri ? { freeze_frame_uri: segment.freezeFrameUri, freeze_duration: segment.freezeDuration ?? 3 } : {}),
         ...(segment.mirrorX ? { mirror_x: true } : {}),
         ...(segment.mirrorY ? { mirror_y: true } : {}),
+        ...(segment.animation && segment.animation !== 'None' ? { clip_animation: segment.animation } : {}),
         ...(segment.backgroundImageUri ? { background_image_uri: segment.backgroundImageUri } : {}),
         ...(segment.backgroundVideoUri ? { background_video_uri: segment.backgroundVideoUri } : {}),
         ...(segment.backgroundTransform ? { background_transform: segment.backgroundTransform } : {}),

@@ -126,6 +126,13 @@ object VideoExporter {
       promise.reject("ERR_VIDEO_EXPORT", "Invalid Four effect timing.", null)
       return
     }
+    val clipAnimations = options.clipAnimations.orEmpty()
+    val clipAnimationTypes = setOf("Zoom in", "Zoom out", "Pulse", "Bounce", "Shake")
+    if (clipAnimations.any { !it.startMs.isFinite() || !it.endMs.isFinite() || it.startMs < 0 ||
+        it.endMs <= it.startMs || it.endMs > outputDurationMs + 1.0 || it.type !in clipAnimationTypes }) {
+      promise.reject("ERR_VIDEO_EXPORT", "Invalid clip animation.", null)
+      return
+    }
 
     val overlays = mutableListOf<TextureOverlay>()
     val bitmapCache = HashMap<String, Bitmap>()
@@ -291,6 +298,12 @@ object VideoExporter {
         }
       })
       val compositionEffects = mutableListOf<Effect>()
+      if (clipAnimations.isNotEmpty()) {
+        val windows = clipAnimations.map {
+          ClipAnimationWindow((it.startMs * 1000.0).toLong(), (it.endMs * 1000.0).toLong(), it.type)
+        }.sortedBy { it.startUs }
+        compositionEffects.add(ClipAnimationTransform(windows))
+      }
       val zoomCenters = options.punchZoomCentersMs.orEmpty()
         .filter { it.isFinite() && it >= 0.0 }
         .map { (it * 1000.0).toLong() }
@@ -373,6 +386,50 @@ object VideoExporter {
         promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not start video export.", error)
       }
     }
+  }
+
+  private data class ClipAnimationWindow(val startUs: Long, val endUs: Long, val type: String)
+
+  /** Applies each clip's motion animation over its own output-time window. */
+  private class ClipAnimationTransform(private val windows: List<ClipAnimationWindow>) : MatrixTransformation {
+    private val matrix = Matrix()
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size = Size(inputWidth, inputHeight)
+
+    override fun getMatrix(presentationTimeUs: Long): Matrix {
+      matrix.reset()
+      val window = windows.firstOrNull { presentationTimeUs >= it.startUs && presentationTimeUs < it.endUs }
+        ?: return matrix
+      val span = (window.endUs - window.startUs).coerceAtLeast(1L).toDouble()
+      val t = ((presentationTimeUs - window.startUs).toDouble() / span).coerceIn(0.0, 1.0)
+      var scale = 1.0
+      var offsetX = 0.0
+      var offsetY = 0.0
+      when (window.type) {
+        "Zoom in" -> scale = 1.0 + 0.12 * easeInOut(t)
+        "Zoom out" -> scale = 1.12 - 0.12 * easeInOut(t)
+        "Pulse" -> scale = 1.0 + 0.06 * (0.5 - 0.5 * kotlin.math.cos(t * Math.PI * 4.0))
+        "Bounce" -> {
+          val decay = (1.0 - t) * (1.0 - t)
+          scale = 1.0 + 0.12 * decay * kotlin.math.abs(kotlin.math.cos(t * Math.PI * 3.0))
+        }
+        "Shake" -> {
+          val decay = 1.0 - t
+          scale = 1.08
+          offsetX = 0.018 * decay * kotlin.math.sin(t * Math.PI * 12.0)
+          offsetY = 0.012 * decay * kotlin.math.cos(t * Math.PI * 10.0)
+        }
+      }
+      if (scale != 1.0 || offsetX != 0.0 || offsetY != 0.0) {
+        matrix.postScale(scale.toFloat(), scale.toFloat())
+        matrix.postTranslate((offsetX * 2.0).toFloat(), (-offsetY * 2.0).toFloat())
+      }
+      return matrix
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = false
+
+    private fun easeInOut(value: Double): Double = value * value * (3.0 - 2.0 * value)
   }
 
   /** Smoothly zooms the composited frame around each AutoCut punch-zoom cut time. */

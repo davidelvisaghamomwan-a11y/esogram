@@ -1,3 +1,5 @@
+import type { ClipAnimation } from '@/src/types/create';
+
 /**
  * The editor settings a post was made with, saved on the post as `editor_data`.
  * Only what the editor actually has is written: filter, strength, text and
@@ -110,7 +112,7 @@ export type EditorDataSource = {
   /** Video zoom and position inside the frame, as shares of the frame size. */
   videoTransform?: { scale: number; x: number; y: number };
   /** The clips in order: what each one is and which part of its source is used, in seconds. */
-  clips: { type: string; start: number; end: number; sourceDuration: number }[];
+  clips: { type: string; start: number; end: number; sourceDuration: number; animation?: ClipAnimation }[];
 };
 
 /** Four decimals are plenty for a 1080 px frame and keep the saved JSON small. */
@@ -142,6 +144,7 @@ export function buildEditorData(state: EditorDataSource): Record<string, unknown
       start: clip.start,
       end: clip.end,
       source_duration: clip.sourceDuration,
+      ...(clip.animation && clip.animation !== 'None' ? { animation: clip.animation } : {}),
     })),
     drawings: state.drawings.map((stroke) => ({
       color: stroke.color,

@@ -26,6 +26,7 @@ import type {
   AudioTrack,
   CaptionStyle,
   CaptionWord,
+  ClipAnimation,
   CreateType,
   EditorClip,
   EditorDraft,
@@ -221,6 +222,8 @@ export type EditorState = {
   setActiveClipCurve: (clipId: string, points: readonly SpeedCurvePoint[] | null) => boolean;
   /** Turn reverse playback on or off for the active video clip. */
   setActiveClipReverse: (clipId: string, reverse: boolean) => boolean;
+  /** Set or clear the motion animation for the active video clip. */
+  setActiveClipAnimation: (clipId: string, animation: ClipAnimation) => boolean;
   /** Mirror the active video clip on the horizontal or vertical axis. */
   setActiveClipMirror: (clipId: string, axis: 'x' | 'y', mirrored: boolean) => boolean;
   setActiveClipVoicePitch: (clipId: string, pitch: number | null) => boolean;
@@ -542,6 +545,19 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     else delete nextClip.reverse;
     const clips = state.clips.map((item, index) => index === state.currentClip ? nextClip : item);
     set({ clips, isPlaying: false, playhead: clamp(state.playhead, 0, timelineDuration(clips, state.speed)) });
+    return true;
+  },
+
+  setActiveClipAnimation: (clipId, animation) => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    const valid = ['None', 'Zoom in', 'Zoom out', 'Pulse', 'Bounce', 'Shake'];
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || !valid.includes(animation)) return false;
+    if ((clip.animation ?? 'None') === animation) return true;
+    const nextClip: EditorClip = { ...clip };
+    if (animation === 'None') delete nextClip.animation;
+    else nextClip.animation = animation;
+    set({ clips: state.clips.map((item, index) => index === state.currentClip ? nextClip : item), isPlaying: false });
     return true;
   },
 
@@ -900,6 +916,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
             freezeDuration: undefined,
             mirrorX: type === 'video' && clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.mirrorX : undefined,
             mirrorY: type === 'video' && clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.mirrorY : undefined,
+            animation: type === 'video' && clip.uri === uri && clip.type === type && clip.sourceDuration === length ? clip.animation : undefined,
             ...(type === 'video' && clip.backgroundImageUri ? { backgroundImageUri: clip.backgroundImageUri } : { backgroundImageUri: undefined }),
             ...(type === 'video' && clip.backgroundVideoUri ? { backgroundVideoUri: clip.backgroundVideoUri } : { backgroundVideoUri: undefined }),
             ...(type === 'video' && (clip.backgroundImageUri || clip.backgroundVideoUri) && clip.backgroundTransform ? { backgroundTransform: clip.backgroundTransform } : { backgroundTransform: undefined }) }

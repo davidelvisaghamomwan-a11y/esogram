@@ -3,6 +3,7 @@ import { MAX_SOUND_CUES, MAX_SOUND_DURATION_MS, TIMELINE_SOUND_EFFECTS } from '@
 import { musicDuckingWindow, musicGainAt } from '@/lib/media/musicDucking';
 import { MagicArtwork, MagicSheet } from './MagicSheet';
 import { buildMagicPlan, magicFrame, NO_MAGIC } from './magicStyles';
+import { CLIP_ANIMATIONS, clipAnimationFrame } from '@/lib/media/clipAnimations';
 import { useIsFocused } from '@react-navigation/native';
 /**
  * TikTok-style media editor. Opened from the Create flow for videos, one photo,
@@ -390,7 +391,7 @@ const TRANSITIONS: { id: TransitionId; label: string }[] = [
 /** Each transition ramps in over half this time before a cut, then out after it. */
 const TRANSITION_HALF_SECONDS = 0.2;
 /** The video tools that open a bottom editor from More. */
-type VideoTool = 'trim' | 'split' | 'trans' | 'time' | 'speed' | 'reverse' | 'freeze' | 'flip';
+type VideoTool = 'trim' | 'split' | 'trans' | 'time' | 'speed' | 'reverse' | 'freeze' | 'flip' | 'anim';
 const VIDEO_TOOL_TITLES: Record<VideoTool, string> = {
   trim: 'Trim',
   split: 'Split',
@@ -400,6 +401,7 @@ const VIDEO_TOOL_TITLES: Record<VideoTool, string> = {
   reverse: 'Reverse',
   freeze: 'Freeze',
   flip: 'Flip',
+  anim: 'Animation',
 };
 const FREEZE_DURATIONS = [1, 2, 3];
 const VIDEO_SIZE_PREFERENCE = 'esogram.editor.videoSize.v1';
@@ -1472,6 +1474,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   }, [picked]);
 
   const clip = clips[currentClip];
+  const animationFrame = clip
+    ? clipAnimationFrame(clip.animation, (playhead - timelineStartOf(clips, currentClip, speed)) / Math.max(0.001, clipOutputDuration(clip, speed)))
+    : { scale: 1, x: 0, y: 0 };
   const [audioTracks, setAudioTracks] = useState<Record<string, boolean>>({});
   const videoSources = JSON.stringify([...new Set(clips.filter((item) => item.type === 'video' && !item.initialMuted).map((item) => item.uri))]);
   useEffect(() => {
@@ -3088,6 +3093,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       if (mountedRef.current) setFreezeBusy(false);
     }
   }, [autoCutOpen, autoCutPreviewPlan, autoCutPlan, busy, freezeBusy, freezeDuration, pauseVideo]);
+
+  const changeClipAnimation = useCallback((id: string, animation: NonNullable<typeof clip>['animation']): boolean => {
+    const state = useEditorStore.getState();
+    const current = state.clips[state.currentClip];
+    if (!current || current.id !== id || current.type !== 'video') return false;
+    if (!state.setActiveClipAnimation(id, animation ?? 'None')) {
+      setError('Could not change the clip animation.');
+      return false;
+    }
+    setError(null);
+    return true;
+  }, []);
 
   const changeClipMirror = useCallback((id: string, axis: 'x' | 'y', mirrored: boolean): boolean => {
     const state = useEditorStore.getState();
@@ -6095,8 +6112,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         onCancel={() => setPanel(null)} videoStyle={(frameWidth, frameHeight) => ({
           ...previewLook,
           transform: [
-            { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
-            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale },
+            { translateX: (videoTransform.x + animationFrame.x) * frameWidth }, { translateY: (videoTransform.y + animationFrame.y) * frameHeight },
+            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * animationFrame.scale },
             ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
           ],
         })}
@@ -6302,8 +6319,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       renderPreview={(frameWidth, frameHeight) => <>
         {appActive ? <Video key={clip.id} ref={videoRef} source={videoPlayerSource}
           style={[StyleSheet.absoluteFill, { transform: [
-            { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
-            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+            { translateX: (videoTransform.x + animationFrame.x) * frameWidth }, { translateY: (videoTransform.y + animationFrame.y) * frameHeight },
+            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale * animationFrame.scale },
             ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
           ] }, previewLook]}
           videoStyle={Platform.OS === 'web' ? styles.webVideoFill : undefined}
@@ -6323,8 +6340,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           onPlaybackStatusUpdate={onPlaybackStatus} /> : null}
         {appActive && clip.freezeFrameUri ? <Image source={{ uri: clip.freezeFrameUri }} pointerEvents="none"
           style={[StyleSheet.absoluteFill, { transform: [
-            { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
-            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+            { translateX: (videoTransform.x + animationFrame.x) * frameWidth }, { translateY: (videoTransform.y + animationFrame.y) * frameHeight },
+            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale * animationFrame.scale },
             ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
           ] }, previewLook]} contentFit="cover" /> : null}
         {appActive && (clip.backgroundImageUri || clip.backgroundVideoUri) && supportsVideoBackground() && (!clip.backgroundVideoUri || supportsVideoBackgroundVideo()) ? <VideoBackgroundPreview
@@ -6332,22 +6349,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           transform={clip.backgroundTransform ?? { scale: 1, x: 0, y: 0 }}
           position={sourceAtTimeline(clips, playhead, speed).source} playing={playing} rate={activeClipSpeed}
           onError={onGreenScreenPreviewError} style={{ transform: [
-            { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
-            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+            { translateX: (videoTransform.x + animationFrame.x) * frameWidth }, { translateY: (videoTransform.y + animationFrame.y) * frameHeight },
+            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale * animationFrame.scale },
             ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
           ] }} /> : null}
         {appActive && panel !== 'effects' && (Platform.OS === 'web' || supportsFourEffect()) && clipEffects(clip, fallbackEffect).some((effect) => effect.id === 'four') ? <FourVideoPreview uri={clip.uri}
           position={sourceAtTimeline(clips, playhead, speed).source} playing={playing} rate={activeClipSpeed}
           strength={visibleEffect?.id === 'four' ? visibleEffectStrength : 0} onError={onFourPreviewError} style={{ transform: [
-            { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
-            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+            { translateX: (videoTransform.x + animationFrame.x) * frameWidth }, { translateY: (videoTransform.y + animationFrame.y) * frameHeight },
+            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale * animationFrame.scale },
             ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
           ] }} /> : null}
         {appActive && motionValue > 0 && supportsMotionBlur() ? <FourVideoPreview mode="motionBlur" uri={clip.uri}
           position={sourceAtTimeline(clips, playhead, speed).source} playing={playing} rate={activeClipSpeed}
           strength={motionValue * 100} onError={onMotionPreviewError} onReadyChange={onMotionPreviewReady} style={{ transform: [
-            { translateX: videoTransform.x * frameWidth }, { translateY: videoTransform.y * frameHeight },
-            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+            { translateX: (videoTransform.x + animationFrame.x) * frameWidth }, { translateY: (videoTransform.y + animationFrame.y) * frameHeight },
+            { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale * animationFrame.scale },
             ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
           ] }} /> : null}
         {visibleEffect?.id === 'four' && fourPreviewError ? <Text accessibilityRole="alert" style={styles.message}>Could not preview this effect.</Text> : null}
@@ -6432,10 +6449,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       StyleSheet.absoluteFill,
                       {
                         transform: [
-                          { translateX: videoTransform.x * previewFrameWidth },
-                          { translateY: videoTransform.y * previewFrameHeight },
+                          { translateX: (videoTransform.x + animationFrame.x) * previewFrameWidth },
+                          { translateY: (videoTransform.y + animationFrame.y) * previewFrameHeight },
                           { rotate: `${rotationDeg}deg` },
-                          { scale: videoTransform.scale * magicMotion.scale },
+                          { scale: videoTransform.scale * magicMotion.scale * animationFrame.scale },
                           ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
                         ],
                       },
@@ -6470,8 +6487,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 )}
                 {appActive && clip.freezeFrameUri ? <Image source={{ uri: clip.freezeFrameUri }} pointerEvents="none"
                   style={[StyleSheet.absoluteFill, { transform: [
-                    { translateX: videoTransform.x * previewFrameWidth }, { translateY: videoTransform.y * previewFrameHeight },
-                    { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+                    { translateX: (videoTransform.x + animationFrame.x) * previewFrameWidth }, { translateY: (videoTransform.y + animationFrame.y) * previewFrameHeight },
+                    { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale * animationFrame.scale },
             ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
                   ] }, previewLook]} contentFit={originalPortrait ? 'contain' : 'cover'} /> : null}
                 {appActive && soundOpen && thumbnails[clip.uri] && (!mediaReady || !playing) ? (
@@ -6487,24 +6504,24 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               position={sourceAtTimeline(clips, playhead, speed).source} playing={playing && (step === 'edit' || postPreview)}
               rate={activeClipSpeed} fit={originalPortrait ? 'contain' : 'cover'} onError={onGreenScreenPreviewError}
               style={{ transform: [
-                { translateX: videoTransform.x * previewFrameWidth }, { translateY: videoTransform.y * previewFrameHeight },
-                { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+                { translateX: (videoTransform.x + animationFrame.x) * previewFrameWidth }, { translateY: (videoTransform.y + animationFrame.y) * previewFrameHeight },
+                { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale * animationFrame.scale },
             ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
               ] }} /> : null}
             {appActive && panel !== 'effects' && (Platform.OS === 'web' || supportsFourEffect()) && clipEffects(clip, fallbackEffect).some((effect) => effect.id === 'four') ? <FourVideoPreview uri={clip.uri}
               position={sourceAtTimeline(clips, playhead, speed).source} playing={playing && (step === 'edit' || postPreview)}
               rate={activeClipSpeed} fit={originalPortrait ? 'contain' : 'cover'}
               strength={visibleEffect?.id === 'four' ? visibleEffectStrength : 0} onError={onFourPreviewError} style={{ transform: [
-                { translateX: videoTransform.x * previewFrameWidth }, { translateY: videoTransform.y * previewFrameHeight },
-                { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+                { translateX: (videoTransform.x + animationFrame.x) * previewFrameWidth }, { translateY: (videoTransform.y + animationFrame.y) * previewFrameHeight },
+                { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale * animationFrame.scale },
             ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
               ] }} /> : null}
             {appActive && (clip.motionBlur ?? 0) > 0 && supportsMotionBlur() ? <FourVideoPreview mode="motionBlur" uri={clip.uri}
               position={sourceAtTimeline(clips, playhead, speed).source} playing={playing && (step === 'edit' || postPreview)}
               rate={activeClipSpeed} fit={originalPortrait ? 'contain' : 'cover'}
               strength={(clip.motionBlur ?? 0) * 100} onError={onMotionPreviewError} style={{ transform: [
-                { translateX: videoTransform.x * previewFrameWidth }, { translateY: videoTransform.y * previewFrameHeight },
-                { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale },
+                { translateX: (videoTransform.x + animationFrame.x) * previewFrameWidth }, { translateY: (videoTransform.y + animationFrame.y) * previewFrameHeight },
+                { rotate: `${rotationDeg}deg` }, { scale: videoTransform.scale * magicMotion.scale * animationFrame.scale },
             ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
               ] }} /> : null}
             {visibleEffect?.id === 'four' && fourPreviewError ? <Text accessibilityRole="alert" style={styles.message}>Could not preview this effect.</Text> : null}
@@ -6895,6 +6912,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 <GridTool styles={styles} label="Reverse" icon="swap-vertical-outline" disabled={busy || Boolean(clip.freezeFrameUri)} onPress={() => openVideoTool('reverse')} />
                 <GridTool styles={styles} label="Freeze" icon="pause-circle-outline" disabled={busy || freezeBusy || Boolean(clip.freezeFrameUri)} onPress={() => { pauseVideo(); openVideoTool('freeze'); }} />
                 <GridTool styles={styles} label="Flip" icon="git-compare-outline" disabled={busy} onPress={() => { pauseVideo(); openVideoTool('flip'); }} />
+                <GridTool styles={styles} label="Animation" icon="sparkles-outline" disabled={busy} onPress={() => { pauseVideo(); openVideoTool('anim'); }} />
               </>
             ) : null}
             <GridTool styles={styles} label="Download" icon="download-outline" disabled={busy} onPress={() => { setMoreOpen(false); void downloadEdited(); }} />
@@ -7071,6 +7089,21 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   onPress={() => { if (changeClipMirror(clip.id, 'y', !clip.mirrorY)) pauseVideo(); }} />
               </View>
               <Text style={styles.sheetHint}>Flip mirrors this clip in the preview and the exported video. Horizontal swaps left and right. Vertical swaps top and bottom.</Text>
+            </>
+          ) : null}
+          {videoTool === 'anim' ? (
+            <>
+              <View style={styles.sheetReadoutRow}>
+                <Text style={styles.sheetReadout}>Animation {clip.animation && clip.animation !== 'None' ? clip.animation : 'None'}</Text>
+                <Text style={styles.sheetReadout}>Clip {clipSeconds.toFixed(1)}s</Text>
+              </View>
+              <View style={styles.sheetButtonRow}>
+                {CLIP_ANIMATIONS.map((item) => (
+                  <ToolButton key={item.id} label={item.label} accessibilityLabel={`Clip animation ${item.label}`} disabled={busy}
+                    selected={(clip.animation ?? 'None') === item.id} onPress={() => { if (changeClipAnimation(clip.id, item.id)) pauseVideo(); }} />
+                ))}
+              </View>
+              <Text style={styles.sheetHint}>The animation moves this clip across its full length. Zoom in and Zoom out push slowly. Pulse and Bounce move in and out. Shake adds a quick wobble.</Text>
             </>
           ) : null}
           {videoTool === 'freeze' ? (

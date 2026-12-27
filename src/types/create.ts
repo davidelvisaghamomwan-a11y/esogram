@@ -123,6 +123,8 @@ export type EditorClip = {
   mirrorX?: boolean;
   /** Mirror the clip top to bottom in preview and export. */
   mirrorY?: boolean;
+  /** Motion animation across this video clip; missing or None means no animation. */
+  animation?: ClipAnimation;
   /** Natural size of the source file in pixels, when known. */
   width?: number;
   height?: number;
@@ -148,6 +150,7 @@ export type TextFont = import('@/src/screens/TikTokStyleEditor/textEditorConfig'
 
 export type OverlayAnimation = 'None' | 'Fade In' | 'Pop' | 'Slide' | 'Bounce' | 'Fade' | 'Typewriter' | 'Glow';
 export type TextAnimation = 'None' | 'Fade' | 'Typewriter' | 'Bounce' | 'Glow';
+export type ClipAnimation = 'None' | 'Zoom in' | 'Zoom out' | 'Pulse' | 'Bounce' | 'Shake';
 export type TextBackground = 'none' | 'solid' | 'outline' | 'translucent';
 
 /**

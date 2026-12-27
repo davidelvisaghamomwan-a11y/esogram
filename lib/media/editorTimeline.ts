@@ -115,12 +115,16 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     if (!id || clips.filter((clip) => clip.id === id).length !== 1) throw new Error('A voice effect clip is missing or duplicated.');
   }
   let totalDurationMs = 0;
+  const clipAnimations: { startMs: number; endMs: number; type: 'Zoom in' | 'Zoom out' | 'Pulse' | 'Bounce' | 'Shake' }[] = [];
   const segments = clips.map((clip) => {
     if (clip.type !== 'video' || !/^(file|content):\/\//.test(clip.uri) || !Number.isFinite(clip.sourceDuration)) {
       throw new Error('Replace missing or unsupported clips with videos from your phone.');
     }
     if (clip.mirrorX !== undefined && typeof clip.mirrorX !== 'boolean') throw new Error('Invalid flip setting.');
     if (clip.mirrorY !== undefined && typeof clip.mirrorY !== 'boolean') throw new Error('Invalid flip setting.');
+    if (clip.animation !== undefined && !['None', 'Zoom in', 'Zoom out', 'Pulse', 'Bounce', 'Shake'].includes(clip.animation)) {
+      throw new Error('Invalid clip animation.');
+    }
     const freezeFrame = clip.freezeFrameUri !== undefined;
     if (freezeFrame && (typeof clip.freezeFrameUri !== 'string' || !/^(file|content):\/\//.test(clip.freezeFrameUri) ||
       typeof clip.freezeDuration !== 'number' || !Number.isFinite(clip.freezeDuration) ||
@@ -190,7 +194,14 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     const playbackSpeed = freezeFrame ? 1 : resolvePlaybackSpeed(speed, clip.initialSpeed, clip.editSpeed);
     const curve = curvePoints ? makeSpeedCurveExportSchedule(curvePoints, clip.sourceDuration, startMs, endMs,
       speed * (clip.initialSpeed ?? 1) * (clip.editSpeed ?? 1)) : null;
-    totalDurationMs += freezeFrame ? endMs - startMs : curve ? curve.durationMs : (endMs - startMs) / playbackSpeed;
+    const clipOutputMs = freezeFrame ? endMs - startMs : curve ? curve.durationMs : (endMs - startMs) / playbackSpeed;
+    const clipStartOutputMs = totalDurationMs;
+    totalDurationMs += clipOutputMs;
+    if (clip.animation && clip.animation !== 'None') {
+      clipAnimations.push({
+        startMs: Math.round(clipStartOutputMs), endMs: Math.round(totalDurationMs), type: clip.animation,
+      });
+    }
     const adjustments = clip.adjustments ?? timeline.adjustments;
     const filterMatrix = videoFilterMatrix(timeline.filterLooks?.[clip.id]);
     const onlineMatrix = timeline.onlineFilterMatrices?.[clip.id];
@@ -247,6 +258,7 @@ export function makeTimelineExportPlan(timeline: Timeline, overlays: TimelineOve
     Number.isFinite(value) ? Math.max(-limit, Math.min(limit, value as number)) : 0;
   const options: TimelineExportOptions = {
     segments, width, height, speed,
+    ...(clipAnimations.length ? { clipAnimations } : {}),
     ...(videoLayers.length ? { videoLayers } : {}),
     maxFrameRate: exportSettings.frameRate,
     cameraVolume: Math.max(0, Math.min(1, timeline.cameraVolume / 100)),
