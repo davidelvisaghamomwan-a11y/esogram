@@ -66,3 +66,5 @@ screenshots/
 # Screenshots taken while checking the UI
 .checks/
 .expo-web.log
+
+worker/seed/ar/generated/

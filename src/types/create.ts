@@ -48,6 +48,9 @@ export type MediaAsset = {
   initialOnlineFilter?: InitialOnlineFilter;
   /** Camera effect chosen before recording. */
   initialEffectId?: string;
+  /** Online AR effect already drawn into the captured pixels by the camera. */
+  initialArEffectId?: string;
+  initialArEffectName?: string;
   /** Strength of the camera effect, 0–100. Missing means full strength. */
   initialEffectStrength?: number;
   /** Text composed on a camera text card; edits continue in the shared editor. */

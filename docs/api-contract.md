@@ -2170,3 +2170,17 @@ Client: `lib/onlineFilters.ts`. UI: `src/screens/TikTokStyleEditor/OnlineFilters
 - `POST /api/online-filters/favorite` body `{ filterId }`, `DELETE /api/online-filters/favorite/:id`, `GET /api/online-filters/favorites` — account favourites.
 - `POST /api/online-filters/recent` body `{ filterId }`, `GET /api/online-filters/recent` — last 50 used filters per account.
 - Outbound fetches are limited to `api.phot.dev` and pinned `raw.githubusercontent.com`/`github.com` release URLs from `worker/src/online-lut-sources.js`. Open-source imports: Striped Purple `stripedpurple/color-grading-luts` (MIT, 39 files; 10 files with conflicting “All Rights Reserved” headers excluded), Slay Camera LUTs (CC BY 4.0, attribution required), DAEDAL Cinematic and Film & Mono packs (CC0 1.0), GTG Color Grading (CC0 1.0).
+
+## AR Effects Library — built
+
+Client: `lib/arEffects.ts`. Runtime: `lib/arEffectsRuntime.ts` + `lib/arRuntimeSource.js`, shown by `src/components/camera/AREffectCamera.tsx`. UI: `src/screens/CameraArEffects.tsx` inside the camera "All effects" sheet (AR Library tab) and the AR quick carousel. Worker code is in `worker/src/index.js`; catalogue definitions are in `lib/arEffectCatalog.js`. D1 tables: `ar_effects`, `ar_effect_favorites`, `ar_effect_downloads`; R2 keys: `effects/<id>/manifest.json`, `effects/<id>/thumb.png`, and `effects/engine/jeelizFaceFilter.js`, `effects/engine/NN_4EXPR_1.json`, `effects/engine/LICENSE-JEELIZ.txt`.
+
+- `GET /api/effects?category=&search=&page=1&limit=24` returns approved AR effects with preview and download URLs. `favourited` reflects the signed-in caller when a Firebase token is supplied.
+- `GET /api/effects/categories` returns the 14 fixed categories with counts.
+- `GET /api/effects/:id` returns one effect plus its manifest.
+- `GET /api/effects/:id/thumbnail` returns the small PNG preview from R2 (falls back to a generated SVG only if the R2 preview is missing). Preview first; the tracker engine is not sent here.
+- `GET /api/effects/:id/download` returns the effect manifest and engine URLs and records the download (with user id when signed in, otherwise null + platform).
+- `POST /api/effects/:id/favourite`, `DELETE /api/effects/:id/favourite` — sign-in required (`401 unauthorized`); writes only that caller's row. `GET /api/effects/favorites` — sign-in required; returns that caller's favourites.
+- `GET /api/effects/engine/:file` serves only the allow-listed Jeeliz Apache-2.0 engine files from R2.
+- Catalogue rows are seeded idempotently on first request (and by `worker/migrations/0004_ar_effects.sql`). R2 seed command: `node scripts/seed-ar-effects.mjs --upload`.
+- Licence: Jeeliz FaceFilter 3.4.3 is Apache-2.0 (free commercial use per upstream); all 28 effects are Esogram original procedural Canvas effects. No DeepAR SDK or paid/MAU-licensed asset is used. See `docs/ar-effects.md`.
