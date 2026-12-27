@@ -692,18 +692,36 @@ function instagramEmbedPageFromHtml(html, requestedUsername) {
 
 async function instagramPublicEmbedPage(username, deadline) {
   const endpoint = `https://www.instagram.com/${encodeURIComponent(username)}/embed/`;
-  const response = await fetch(endpoint, {
-    headers: {
-      accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'accept-language': 'en-US,en;q=0.9',
-      'user-agent': 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-    },
-    signal: instagramTimeout(12000, deadline),
-  });
-  if (!response.ok) throw new Error(`Instagram public embed returned ${response.status}.`);
-  const page = instagramEmbedPageFromHtml(await response.text(), username);
-  if (!page) throw new Error('Instagram public embed did not include public profile data.');
-  return page;
+  // Instagram serves a login page to normal browser user agents from cloud
+  // networks. Its public embed data is still available to link crawlers.
+  const userAgents = [
+    'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
+  ];
+  let lastError = null;
+  for (const userAgent of userAgents) {
+    if (deadline?.aborted) break;
+    try {
+      const response = await fetch(endpoint, {
+        headers: {
+          accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'accept-language': 'en-US,en;q=0.9',
+          'user-agent': userAgent,
+        },
+        signal: instagramTimeout(12000, deadline),
+      });
+      if (!response.ok) {
+        lastError = new Error(`Instagram public embed returned ${response.status}.`);
+        continue;
+      }
+      const page = instagramEmbedPageFromHtml(await response.text(), username);
+      if (page) return page;
+      lastError = new Error('Instagram public embed did not include public profile data.');
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError ?? new Error('Instagram public embed did not include public profile data.');
 }
 
 async function serpApiPage(env, username, pageToken, HttpError = InstagramImportError, deadline) {

@@ -78,6 +78,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (href.startsWith('https://www.instagram.com/') && href.endsWith('/embed/')) {
     calls.embed += 1;
     assert.ok(init.signal instanceof AbortSignal, 'Instagram embed requests have an abort deadline');
+    const userAgent = String(init.headers?.['user-agent'] ?? '');
+    assert.match(userAgent, /Googlebot|facebookexternalhit/, 'embed requests use a crawler user agent');
     if (providerScenario !== 'embed') return new Response('missing', { status: 404 });
     const context = {
       username: 'sample_public',
