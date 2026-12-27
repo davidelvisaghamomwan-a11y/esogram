@@ -35,6 +35,9 @@ type Props = {
   onFollow: () => void;
   onEdit: () => void;
   onPrivacy?: () => void;
+  /** Own profile Reels viewer: pin or unpin this reel on the profile grid. */
+  pinned?: boolean;
+  onTogglePin?: () => void;
   onArchive: () => void;
   onDelete: () => void;
   /** The sound state, so the mute tap that left the top bar still exists. */
@@ -65,6 +68,8 @@ export function ReelOptionsSheet({
   onFollow,
   onEdit,
   onPrivacy,
+  pinned = false,
+  onTogglePin,
   onArchive,
   onDelete,
   muted,
@@ -92,6 +97,13 @@ export function ReelOptionsSheet({
               icon={<Ionicons name="lock-closed-outline" size={21} color="#FFFFFF" />}
               label="Privacy settings"
               onPress={onPrivacy}
+            />
+          ) : null}
+          {onTogglePin ? (
+            <ReelSheetRow
+              icon={<Ionicons name="pin-outline" size={21} color="#FFFFFF" />}
+              label={pinned ? 'Unpin from profile' : 'Pin to profile'}
+              onPress={onTogglePin}
             />
           ) : null}
           <ReelSheetRow
