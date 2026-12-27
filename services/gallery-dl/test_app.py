@@ -617,3 +617,43 @@ class EndpointTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GalleryDlRsProviderTests(unittest.TestCase):
+    def test_rust_extractor_is_anonymous_by_default_and_parses_profile_media(self):
+        payload = json.dumps([
+            [3, "https://scontent.cdninstagram.com/photo.jpg", {
+                "post_shortcode": "RUST123",
+                "post_id": "123",
+                "post_url": "https://www.instagram.com/p/RUST123/",
+                "display_url": "https://scontent.cdninstagram.com/photo.jpg",
+                "extension": "jpg",
+            }]
+        ])
+        completed = subprocess.CompletedProcess(
+            args=["gallery-dl-rs"], returncode=0, stdout=payload, stderr="")
+        with patch.dict(os.environ, {}, clear=True), patch.object(
+            app.subprocess, "run", return_value=completed
+        ) as run:
+            rows = app.gallery_dl_rs_records("public_creator", 25)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["post_shortcode"], "RUST123")
+        command = run.call_args.args[0]
+        self.assertEqual(command[0], "gallery-dl-rs")
+        self.assertIn("--extractor", command)
+        self.assertIn("native", command)
+        self.assertIn("https://www.instagram.com/public_creator/posts/", command)
+        self.assertNotIn("--cookies", command)
+
+    def test_rate_limit_stops_provider_fallback(self):
+        with patch.object(app, "gallery_dl_rs_records", side_effect=ProviderError(
+            "instagram_rate_limited", "Instagram rate limit reached.", 429
+        )), patch.object(app, "gallery_dl_records") as legacy, patch.object(
+            app, "instaloader_records"
+        ) as instaloader:
+            app._INSTAGRAM_RATE_LIMIT_COOLDOWNS.clear()
+            with self.assertRaises(ProviderError) as raised:
+                app.extract_with_fallback("rate_limited_profile", 10)
+        self.assertEqual(raised.exception.code, "instagram_rate_limited")
+        legacy.assert_not_called()
+        instaloader.assert_not_called()
