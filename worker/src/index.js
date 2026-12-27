@@ -7471,7 +7471,12 @@ async function serveMedia(request, env, params) {
           : 'private, no-store'
   );
   // HEAD asks for the headers only: a player probes the size before it streams.
-  const body = request.method === 'HEAD' ? null : object.body;
+  let body = request.method === 'HEAD' ? null : object.body;
+  // AI character files are small. Read them fully before answering so no
+  // storage stream is left running after the response goes out.
+  if (body && kind === 'ai-character' && object.size <= 15 * 1024 * 1024) {
+    body = await object.arrayBuffer();
+  }
   // `range` also describes a full read, so the 206 answer needs a real request
   // range as well.
   if (range && object.range) {
