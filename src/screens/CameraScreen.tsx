@@ -17,6 +17,7 @@ import { GLAM_GLOW_RETOUCH, photoLookStyle, photoRetouchOverlays } from '@/lib/m
 import { supportsPersonPhotoTransform, supportsVideoBackground, supportsVideoBackgroundVideo, type PersonTransform } from '@esogram/audio-mixer';
 import { getGalleryAssets } from '@/src/lib/galleryLibrary';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import {
   ActivityIndicator,
   Alert,
@@ -56,6 +57,9 @@ import CameraSoundTrimSheet from './CameraSoundTrimSheet';
 import CameraSoundSearchPage from './CameraSoundSearchPage';
 import PhotoBackgroundReview from './PhotoBackgroundReview';
 import { CameraEffectCarousel, CameraEffectStrip } from './CameraEffects';
+import { ArEffectCarousel, CameraArEffects } from './CameraArEffects';
+import { AREffectCamera, type AREffectCameraHandle, type ArCameraCapture } from '../components/camera/AREffectCamera';
+import { listDownloadedArEffects, loadArEffectPackage, type ArEffect, type ArEffectPackage } from '@/lib/arEffects';
 import { cameraZoom, recordedVideoDuration, remainingCameraSeconds } from './cameraRecording';
 import { cameraModeName, cameraModes, type CameraMode } from './cameraCaptureModes';
 import { findReelEffect } from '@/lib/reelEffects';
@@ -145,6 +149,12 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [effectStrengthOpen, setEffectStrengthOpen] = useState(false);
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [effectsTray, setEffectsTray] = useState(true);
+  const [effectsTab, setEffectsTab] = useState<'builtin' | 'ar'>('builtin');
+  const [arPackage, setArPackage] = useState<ArEffectPackage | null>(null);
+  const [arQuickEffects, setArQuickEffects] = useState<ArEffect[]>([]);
+  const [arReady, setArReady] = useState(false);
+  const [arTracking, setArTracking] = useState(false);
+  const isFocused = useIsFocused();
   const [toolsOpen, setToolsOpen] = useState(false);
   const [zoom, setZoom] = useState(0);
   const [grid, setGrid] = useState(false);
@@ -171,6 +181,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [appActive, setAppActive] = useState(true);
 
   const cameraRef = useRef<CameraView>(null);
+  const arRef = useRef<AREffectCameraHandle>(null);
+  const arPendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const photoReviewRef = useRef<MediaAsset | null>(null);
   const photoReviewSessionRef = useRef<PhotoBackgroundSession | null>(null);
   const clipsRef = useRef<MediaAsset[]>([]);
@@ -199,6 +211,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const recordTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const countdownTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordingRef = useRef(false);
+  const arPackageRef = useRef<ArEffectPackage | null>(null);
+  arPackageRef.current = arPackage;
   const busyRef = useRef(false);
   const holdRef = useRef(false);
   const mountedRef = useRef(true);
@@ -250,12 +264,15 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   useEffect(() => {
     mountedRef.current = true;
     const camera = cameraRef.current;
+    const arHandle = arRef;
     return () => {
       mountedRef.current = false;
       if (holdTimer.current) clearTimeout(holdTimer.current);
       if (recordTimer.current) clearInterval(recordTimer.current);
       if (countdownTimer.current) clearInterval(countdownTimer.current);
       if (recordingRef.current) camera?.stopRecording();
+      if (arPendingTimer.current) clearTimeout(arPendingTimer.current);
+      try { arHandle.current?.cleanup(); } catch { /* AR view is unmounting. */ }
       const abandoned = photoReviewRef.current;
       photoReviewRef.current = null;
       const session = photoReviewSessionRef.current;
@@ -314,14 +331,31 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       holdRef.current = false;
       setCountdown(null);
       if (recordingRef.current) {
-        try { cameraRef.current?.stopRecording(); } catch { /* Camera already closing. */ }
+        try { if (arPackageRef.current) arRef.current?.stopRecording(); else cameraRef.current?.stopRecording(); } catch { /* Camera already closing. */ }
       }
+      try { arRef.current?.cleanup(); } catch { /* AR view is closing. */ }
     });
     return () => {
       subscription.remove();
       if (resumeTimer) clearTimeout(resumeTimer);
     };
   }, []);
+
+  // Reset AR readiness when the selected effect or facing changes; the new
+  // WebView reports ready once its camera stream opens.
+  useEffect(() => {
+    if (!arPackage) return;
+    setArReady(false);
+    setArTracking(false);
+    const active = arPackage;
+    void listDownloadedArEffects().then((saved) => {
+      if (!mountedRef.current) return;
+      const hasActive = saved.some((effect) => effect.id === active.effect.id);
+      setArQuickEffects(hasActive ? saved : [{ ...active.effect, favourited: active.effect.favourited }, ...saved]);
+    }).catch(() => {
+      if (mountedRef.current) setArQuickEffects([active.effect]);
+    });
+  }, [arPackage, facing]);
 
   // Ask for camera and microphone once, when the screen opens. The camera
   // still opens when only the camera is allowed; the microphone is asked in
@@ -456,6 +490,25 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   /* ------------------------------- Photo ---------------------------------- */
 
   const takePhoto = async () => {
+    if (typeof arPackage !== 'undefined' && arPackage) {
+      if (typeof arRef === 'undefined' || !arRef.current || busyRef.current) return;
+      if (typeof arReady !== 'undefined' && !arReady) { setHint('AR camera is getting ready.'); return; }
+      busyRef.current = true;
+      setPreparingPhoto(true);
+      setHint(null);
+      arRef.current.capturePhoto();
+      if (typeof arPendingTimer !== 'undefined') {
+        if (arPendingTimer.current) clearTimeout(arPendingTimer.current);
+        arPendingTimer.current = setTimeout(() => {
+          busyRef.current = false;
+          if (mountedRef.current) {
+            setPreparingPhoto(false);
+            setHint('The AR camera did not respond. Try again.');
+          }
+        }, 12_000);
+      }
+      return;
+    }
     if (!cameraRef.current || busyRef.current) return;
     busyRef.current = true;
     const generation = captureGeneration.current;
@@ -516,6 +569,39 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   /* ------------------------------- Video ---------------------------------- */
 
   const startRecording = async () => {
+    if (typeof arPackage !== 'undefined' && arPackage && typeof arRef !== 'undefined') {
+      if (!arRef.current || recordingRef.current || busyRef.current) return;
+      if (typeof arReady !== 'undefined' && !arReady) { setHint('AR camera is getting ready.'); return; }
+      if (!micPermission?.granted) { setHint('Microphone permission is needed to record video.'); return; }
+      const isSequence = typeof mode === 'number';
+      if (isSequence && clipsRef.current.length >= 20) { setHint('You can record up to 20 clips.'); return; }
+      const used = isSequence ? recordLimit - remainingCameraSeconds(clipsRef.current, recordLimit) : 0;
+      const requestedLimit = isSequence ? remainingCameraSeconds(clipsRef.current, recordLimit) : recordLimit;
+      const limit = Math.min(requestedLimit, 60);
+      if (limit < MIN_RECORD_SECONDS) { setHint('Recording limit reached. Review or remove a clip.'); return; }
+      recordingRef.current = true;
+      setRecording(true);
+      setRecordSeconds(0);
+      setHint(null);
+      startedAt.current = Date.now();
+      if (recordTimer.current) clearInterval(recordTimer.current);
+      recordTimer.current = setInterval(() => {
+        const elapsed = (Date.now() - startedAt.current) / 1000;
+        setRecordSeconds(Math.min(limit, used + elapsed));
+        if (elapsed >= limit) arRef.current?.stopRecording();
+      }, 100);
+      arRef.current.startRecording();
+      if (typeof arPendingTimer !== 'undefined') {
+        if (arPendingTimer.current) clearTimeout(arPendingTimer.current);
+        arPendingTimer.current = setTimeout(() => {
+          if (!recordingRef.current) return;
+          recordingRef.current = false;
+          if (recordTimer.current) { clearInterval(recordTimer.current); recordTimer.current = null; }
+          if (mountedRef.current) { setRecording(false); setRecordSeconds(0); setHint('The AR camera did not start recording. Try again.'); }
+        }, 12_000);
+      }
+      return;
+    }
     if (!cameraRef.current || recordingRef.current || busyRef.current) return;
     if (!micPermission?.granted) {
       setHint('Microphone permission is needed to record video.');
@@ -597,6 +683,81 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     }
   };
 
+  const onArPhoto = (capture: ArCameraCapture) => {
+    if (arPendingTimer.current) { clearTimeout(arPendingTimer.current); arPendingTimer.current = null; }
+    busyRef.current = false;
+    if (!mountedRef.current) return;
+    setPreparingPhoto(false);
+    setGalleryUri(capture.uri);
+    setHint(null);
+    const asset: MediaAsset = {
+      id: `camera-${Date.now()}`,
+      uri: capture.uri,
+      type: 'photo',
+      width: capture.width || 720,
+      height: capture.height || 1280,
+      duration: 0,
+      creationTime: Date.now(),
+      initialArEffectId: arPackage?.effect.id,
+      initialArEffectName: arPackage?.effect.name,
+    };
+    openEditorWithAsset(asset);
+  };
+
+  const onArVideo = (capture: ArCameraCapture) => {
+    if (arPendingTimer.current) { clearTimeout(arPendingTimer.current); arPendingTimer.current = null; }
+    const elapsed = Math.max(0, (Date.now() - startedAt.current) / 1000);
+    const measured = capture.durationMs && capture.durationMs > 0 ? capture.durationMs / 1000 : elapsed;
+    if (recordTimer.current) { clearInterval(recordTimer.current); recordTimer.current = null; }
+    if (!mountedRef.current) return;
+    recordingRef.current = false;
+    busyRef.current = false;
+    setRecording(false);
+    setRecordSeconds(0);
+    if (measured < MIN_RECORD_SECONDS) {
+      Alert.alert('Too short', 'Record at least one second of video.');
+      if (capture.uri.startsWith('file://')) void deleteAsync(capture.uri, { idempotent: true }).catch(() => {});
+      return;
+    }
+    const isSequence = typeof mode === 'number';
+    const limit = Math.min(recordLimit, 60);
+    setGalleryUri(capture.uri);
+    setHint(null);
+    const asset: MediaAsset = {
+      id: `camera-${Date.now()}-${clipsRef.current.length}`,
+      uri: capture.uri,
+      type: 'video',
+      duration: measured,
+      ...(measured > limit ? { trim: { start: 0, end: limit } } : {}),
+      width: capture.width || 720,
+      height: capture.height || 1280,
+      creationTime: Date.now(),
+      initialArEffectId: arPackage?.effect.id,
+      initialArEffectName: arPackage?.effect.name,
+      initialSpeed: isSequence ? speed : undefined,
+    };
+    if (isSequence) {
+      clipsRef.current = [...clipsRef.current, asset];
+      setRecordedClips(clipsRef.current);
+    } else {
+      openEditorWithAsset(asset, speed);
+    }
+  };
+
+  const onArError = (message: string) => {
+    if (arPendingTimer.current) { clearTimeout(arPendingTimer.current); arPendingTimer.current = null; }
+    busyRef.current = false;
+    if (recordingRef.current) {
+      recordingRef.current = false;
+      if (recordTimer.current) { clearInterval(recordTimer.current); recordTimer.current = null; }
+      if (mountedRef.current) { setRecording(false); setRecordSeconds(0); }
+    }
+    if (mountedRef.current) {
+      setPreparingPhoto(false);
+      setHint(message || 'The AR effect could not continue. Try another effect or the regular camera.');
+    }
+  };
+
   // Tap takes a photo. Hold records a video. Switching capture type rebinds
   // the camera, so the pending action runs when the camera is ready again.
   const onCameraReady = () => {
@@ -670,7 +831,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         setHint('Remove the photo background to record a video.');
         return;
       }
-      if (captureModeRef.current === 'video') {
+      if (arPackage) {
+        runCountdown(() => { if (holdRef.current && !recordingRef.current) void startRecording(); });
+      } else if (captureModeRef.current === 'video') {
         runCountdown(() => { if (holdRef.current) void startRecording(); });
       } else {
         pendingVideoRef.current = true;
@@ -691,7 +854,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     if (!longPressRef.current) return;
     if (recordingRef.current) {
       lastReleaseRef.current = Date.now();
-      cameraRef.current?.stopRecording();
+      if (arPackage) arRef.current?.stopRecording();
+      else cameraRef.current?.stopRecording();
     } else {
       cancelCountdown();
       if (mode === 'photo') switchCaptureMode('picture');
@@ -709,10 +873,17 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     if (mode === 'text') { void openTextEditor(); return; }
     if (longPressRef.current || Date.now() - lastReleaseRef.current < 500) return;
     if (typeof mode === 'number' && recordingRef.current) {
-      cameraRef.current?.stopRecording();
+      if (arPackage) arRef.current?.stopRecording();
+      else cameraRef.current?.stopRecording();
       return;
     }
     if (!canChangeSettings()) return;
+    if (arPackage) {
+      if (!arReady) { setHint('AR camera is getting ready.'); return; }
+      lightHaptic();
+      runCountdown(() => { if (typeof mode === 'number') void startRecording(); else void takePhoto(); });
+      return;
+    }
     if (typeof mode === 'number') {
       if (!cameraReadyRef.current) { setHint('Camera is getting ready.'); return; }
       lightHaptic();
@@ -914,9 +1085,62 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const selectEffect = (id: string) => {
     if (!canChangeSettings()) return;
     if (clipsRef.current.length) { setHint('Finish your clips before changing effects.'); return; }
+    if (arPackageRef.current) {
+      try { arRef.current?.cleanup(); } catch { /* AR view is closing. */ }
+      setArPackage(null);
+      setArReady(false);
+      setArTracking(false);
+      cameraReadyRef.current = false;
+    }
     setEffectId(id);
     if (id === 'normal') setEffectStrengthOpen(false);
   };
+
+  const refreshArQuickEffects = async (active: ArEffectPackage) => {
+    const saved = await listDownloadedArEffects().catch(() => [] as ArEffect[]);
+    if (!mountedRef.current) return;
+    const hasActive = saved.some((effect) => effect.id === active.effect.id);
+    setArQuickEffects(hasActive ? saved : [{ ...active.effect, favourited: active.effect.favourited }, ...saved]);
+  };
+
+  const activateArEffect = async (pkg: ArEffectPackage) => {
+    if (!canChangeSettings()) return;
+    if (clipsRef.current.length) { setHint('Finish your clips before changing effects.'); return; }
+    if (arPendingTimer.current) { clearTimeout(arPendingTimer.current); arPendingTimer.current = null; }
+    setEffectId('normal');
+    setEffectStrengthOpen(false);
+    setFilter('Normal');
+    setOnlineFilter(null);
+    setRetouch(false);
+    setArReady(false);
+    setArTracking(false);
+    setArPackage(pkg);
+    setEffectsOpen(false);
+    setEffectsTray(true);
+    setHint(null);
+    void refreshArQuickEffects(pkg);
+  };
+
+  const switchQuickArEffect = async (effect: ArEffect) => {
+    if (!canChangeSettings() || arPackage?.effect.id === effect.id) return;
+    const pkg = await loadArEffectPackage(effect.id);
+    if (!pkg) {
+      setHint('Download this effect in the AR library before using it.');
+      setEffectsTab('ar');
+      setEffectsOpen(true);
+      return;
+    }
+    setEffectId('normal');
+    setEffectStrengthOpen(false);
+    setFilter('Normal');
+    setOnlineFilter(null);
+    setRetouch(false);
+    setArReady(false);
+    setArTracking(false);
+    setArPackage(pkg);
+    setHint(null);
+  };
+
   const shutter = (
     <TouchableOpacity style={[styles.capture, compact && styles.captureCompact]}
       disabled={preparingText || (textMode && !text.trim())}
@@ -938,25 +1162,44 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       <View style={styles.canvas} {...(Platform.OS !== 'web' ? pinchResponder.panHandlers : {})}>
         {!textMode ? (
           <>
-            <View pointerEvents="none" style={[StyleSheet.absoluteFill, previewLook as unknown as ViewStyle]}>
-              <CameraView ref={cameraRef} active={appActive}
-                style={StyleSheet.absoluteFill} facing={facing}
-                flash={!isVideo && rearLight ? photoFlash : 'off'}
-                enableTorch={isVideo && rearLight && videoLight}
-                zoom={zoom} mode={captureMode} onCameraReady={onCameraReady} mirror={facing === 'front'} />
-            </View>
-            {filterPreset && filterPreset.opacity > 0 ? (
+            {arPackage && appActive && isFocused ? (
+              <AREffectCamera ref={arRef} pkg={arPackage}
+                facing={facing === 'front' ? 'front' : 'back'}
+                style={StyleSheet.absoluteFill}
+                onPhoto={onArPhoto} onVideo={onArVideo}
+                onRecordingChange={(active) => {
+                  if (active && arPendingTimer.current) { clearTimeout(arPendingTimer.current); arPendingTimer.current = null; }
+                }}
+                onReady={() => { if (mountedRef.current) { setArReady(true); setHint(null); } }}
+                onTrackingChange={(tracking) => { if (mountedRef.current) setArTracking(tracking); }}
+                onError={onArError} />
+            ) : (
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, previewLook as unknown as ViewStyle]}>
+                <CameraView ref={cameraRef} active={appActive}
+                  style={StyleSheet.absoluteFill} facing={facing}
+                  flash={!isVideo && rearLight ? photoFlash : 'off'}
+                  enableTorch={isVideo && rearLight && videoLight}
+                  zoom={zoom} mode={captureMode} onCameraReady={onCameraReady} mirror={facing === 'front'} />
+              </View>
+            )}
+            {!arPackage && filterPreset && filterPreset.opacity > 0 ? (
               <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
             ) : null}
-            {onlineLook?.tint ? (
+            {!arPackage && onlineLook?.tint ? (
               <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: onlineLook.tint.color, opacity: onlineLook.tint.opacity }]} />
             ) : null}
-            {retouchLayers.map((overlay, index) => (
+            {!arPackage ? retouchLayers.map((overlay, index) => (
               <View key={`camera-retouch-${index}`} pointerEvents="none"
                 style={[StyleSheet.absoluteFill, { backgroundColor: overlay.color, opacity: overlay.opacity }]} />
-            ))}
-            {activeEffect ? <EffectOverlay effect={activeEffect} frameWidth={width} strength={effectStrength} /> : null}
-            {grid ? (
+            )) : null}
+            {!arPackage && activeEffect ? <EffectOverlay effect={activeEffect} frameWidth={width} strength={effectStrength} /> : null}
+            {arPackage && appActive && !capturing ? (
+              <View pointerEvents="none" style={styles.arBadge}>
+                <Ionicons name={arTracking ? 'sparkles' : 'hourglass-outline'} size={14} color={colors.text} />
+                <Text style={styles.arBadgeText} numberOfLines={1}>{arPackage.effect.name}</Text>
+              </View>
+            ) : null}
+            {!arPackage && grid ? (
               <View pointerEvents="none" style={StyleSheet.absoluteFill}>
                 {(['33.33%', '66.66%'] as const).map((position) => (
                   <View key={position} style={StyleSheet.absoluteFill}>
@@ -966,7 +1209,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
                 ))}
               </View>
             ) : null}
-            {activeEffect && mode === 'photo' && !capturing ? (
+            {!arPackage && activeEffect && mode === 'photo' && !capturing ? (
               <TouchableOpacity style={styles.tapPreview} accessibilityRole="button" accessibilityLabel="Tap screen to take a photo"
                 onPress={() => { longPressRef.current = false; onCapturePress(); }}>
                 <Text style={styles.tapLabel}>Tap screen</Text>
@@ -1078,6 +1321,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
               onPress={() => { if (canChangeSettings()) setRetouch((value) => !value); }} />
             <CameraTool icon="color-filter-outline" label="Camera filters" selected={Boolean(captureFilter || onlineFilter)}
               onPress={openFilters} />
+            <CameraTool icon="sparkles-outline" label="AR effects library" selected={Boolean(arPackage)}
+              onPress={() => { if (canChangeSettings()) { setEffectsTab('ar'); setEffectsOpen(true); } }} />
             <CameraTool icon={toolsOpen ? 'chevron-up' : 'chevron-down'} label={toolsOpen ? 'Fewer camera tools' : 'More camera tools'}
               selected={toolsOpen} onPress={() => setToolsOpen((value) => !value)} />
             {toolsOpen ? <>
@@ -1151,10 +1396,20 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           ) : null}
           <View style={[styles.captureRow, compact && styles.captureRowCompact]}>
             {recording || recordedClips.length > 0 ? <RecordingRing progress={(recording ? recordSeconds : recordedSeconds) / recordLimit} /> : null}
-            <CameraEffectCarousel selected={effectId} onSelect={selectEffect} narrow={width < 340}
-              showEffects={!capturing && !textMode && effectsTray}>
-              {shutter}
-            </CameraEffectCarousel>
+            {arPackage ? (
+              <ArEffectCarousel
+                effects={arQuickEffects.some((effect) => effect.id === arPackage.effect.id) ? arQuickEffects : [arPackage.effect, ...arQuickEffects]}
+                selectedId={arPackage.effect.id}
+                onSelect={(effect) => { void switchQuickArEffect(effect); }}
+                onBrowse={() => { if (canChangeSettings()) { setEffectsTab('ar'); setEffectsOpen(true); } }}>
+                {shutter}
+              </ArEffectCarousel>
+            ) : (
+              <CameraEffectCarousel selected={effectId} onSelect={selectEffect} narrow={width < 340}
+                showEffects={!capturing && !textMode && effectsTray}>
+                {shutter}
+              </CameraEffectCarousel>
+            )}
           </View>
         </View>
       </View>
@@ -1231,18 +1486,34 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         onSelect={chooseFilter} onSelectOnline={chooseOnlineFilter} onClearOnline={clearOnlineFilter}
         onClose={() => setFiltersOpen(false)} /> : null}
       {effectsOpen ? (
-        <Sheet visible onClose={() => setEffectsOpen(false)} title="All effects">
-          <CameraEffectStrip selected={effectId} onSelect={(id) => { selectEffect(id); setEffectsOpen(false); setEffectsTray(true); }}
-            onPhotoBackground={Platform.OS === 'android' && mode === 'photo' ? () => {
-              setEffectsOpen(false);
-              void choosePhotoBackground();
-            } : undefined}
-            photoBackgroundSelected={Boolean(photoBackground)}
-            onVideoBackground={videoGreenScreen && isVideo ? () => {
-              setEffectsOpen(false);
-              setGreenScreenOpen(true);
-            } : undefined}
-            videoBackgroundSelected={Boolean(videoBackground)} />
+        <Sheet visible onClose={() => { setEffectsOpen(false); if (arPackageRef.current) void refreshArQuickEffects(arPackageRef.current); }} title="All effects">
+          <View style={styles.effectsTabRow}>
+            <TouchableOpacity accessibilityRole="tab" accessibilityState={{ selected: effectsTab === 'builtin' }}
+              onPress={() => setEffectsTab('builtin')}
+              style={[styles.effectsTab, { borderBottomColor: effectsTab === 'builtin' ? theme.accent : theme.border }]}>
+              <Text style={{ color: effectsTab === 'builtin' ? theme.text : theme.textMuted, fontWeight: '700' }}>Built-in</Text>
+            </TouchableOpacity>
+            <TouchableOpacity accessibilityRole="tab" accessibilityState={{ selected: effectsTab === 'ar' }}
+              onPress={() => setEffectsTab('ar')}
+              style={[styles.effectsTab, { borderBottomColor: effectsTab === 'ar' ? theme.accent : theme.border }]}>
+              <Text style={{ color: effectsTab === 'ar' ? theme.text : theme.textMuted, fontWeight: '700' }}>AR Library</Text>
+            </TouchableOpacity>
+          </View>
+          {effectsTab === 'ar' ? (
+            <CameraArEffects selectedId={arPackage?.effect.id} onActivate={(pkg) => { void activateArEffect(pkg); }} />
+          ) : (
+            <CameraEffectStrip selected={effectId} onSelect={(id) => { selectEffect(id); setEffectsOpen(false); setEffectsTray(true); }}
+              onPhotoBackground={Platform.OS === 'android' && mode === 'photo' ? () => {
+                setEffectsOpen(false);
+                void choosePhotoBackground();
+              } : undefined}
+              photoBackgroundSelected={Boolean(photoBackground)}
+              onVideoBackground={videoGreenScreen && isVideo ? () => {
+                setEffectsOpen(false);
+                setGreenScreenOpen(true);
+              } : undefined}
+              videoBackgroundSelected={Boolean(videoBackground)} />
+          )}
         </Sheet>
       ) : null}
       {greenScreenOpen ? (
@@ -1417,6 +1688,10 @@ const styles = StyleSheet.create({
   effectStrengthSlider: { flex: 1 },
   effectStrengthClose: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
   recordedActions: { position: 'absolute', bottom: 170, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 12, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.7)' },
+  arBadge: { position: 'absolute', top: 64, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.58)', zIndex: 15, maxWidth: '70%' },
+  arBadgeText: { color: colors.text, fontSize: 12, fontWeight: '700' },
+  effectsTabRow: { flexDirection: 'row', marginBottom: 10 },
+  effectsTab: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 2 },
   recordedButton: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'center', justifyContent: 'center' },
   backgroundNotice: { position: 'absolute', top: 70, alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.overlaySurface },
   reviewButton: { flexDirection: 'row' },

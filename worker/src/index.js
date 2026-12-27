@@ -1,4 +1,5 @@
 import { OPEN_LUT_SOURCES } from './online-lut-sources.js';
+import { AR_ENGINE_FILES, AR_EFFECTS, AR_EFFECT_CATEGORIES, arEffectManifest, arEffectThumbnailSvg } from '../../lib/arEffectCatalog.js';
 import { AUTO_MUSIC_SCHEMA, pruneAutoMusic, readAutoMusicDismissal, recommendAutoMusic, saveAutoMusicDismissal } from './auto-music.js';
 import { bindAiFollowAdmin } from './ai-admin-follow.js';
 import { queueAiCommentReply } from './ai-comments.js';
@@ -106,6 +107,14 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS photdev_cache (cache_key TEXT PRIMARY KEY, expires_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS online_filter_favorites (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, filter_id TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(user_id, filter_id))`,
   `CREATE INDEX IF NOT EXISTS idx_online_filter_favorites_user ON online_filter_favorites(user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS ar_effects (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', category TEXT NOT NULL, kind TEXT NOT NULL, style TEXT NOT NULL, palette TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', is_new INTEGER NOT NULL DEFAULT 0, trending_rank INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1, engine TEXT NOT NULL DEFAULT 'jeeliz-facefilter', engine_version TEXT NOT NULL DEFAULT '3.4.3', thumbnail_key TEXT, asset_key TEXT, status TEXT NOT NULL DEFAULT 'approved', licence_name TEXT NOT NULL DEFAULT '', licence_url TEXT, commercial_use TEXT NOT NULL DEFAULT '', attribution TEXT NOT NULL DEFAULT '', attribution_required INTEGER NOT NULL DEFAULT 0, interactive INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_ar_effects_category ON ar_effects(status, category, sort_order)`,
+  `CREATE INDEX IF NOT EXISTS idx_ar_effects_trending ON ar_effects(status, trending_rank, sort_order)`,
+  `CREATE TABLE IF NOT EXISTS ar_effect_favorites (user_id TEXT NOT NULL, effect_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, effect_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_ar_effect_favorites_user ON ar_effect_favorites(user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS ar_effect_downloads (id TEXT PRIMARY KEY, user_id TEXT, effect_id TEXT NOT NULL, platform TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_ar_effect_downloads_user ON ar_effect_downloads(user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_ar_effect_downloads_effect ON ar_effect_downloads(effect_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS online_filter_recents (user_id TEXT NOT NULL, filter_id TEXT NOT NULL, used_at TEXT NOT NULL, PRIMARY KEY(user_id, filter_id))`,
   `CREATE INDEX IF NOT EXISTS idx_online_filter_recents_user ON online_filter_recents(user_id, used_at DESC)`,
   `CREATE TABLE IF NOT EXISTS giphy_favorites (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, gif_id TEXT NOT NULL, gif_url TEXT NOT NULL, gif_mp4 TEXT, preview_url TEXT, title TEXT, is_sticker INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, UNIQUE(user_id, gif_id))`,
@@ -11920,6 +11929,233 @@ async function removeFollowerByUsername(request, env, params) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* AR Effects Library — Jeeliz FaceFilter engine + Esogram original effects   */
+/* -------------------------------------------------------------------------- */
+
+const AR_CATALOG_BY_ID = new Map(AR_EFFECTS.map((effect) => [effect.id, effect]));
+
+function parseJsonArray(value) {
+  try {
+    const parsed = JSON.parse(value ?? '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Seed the approved catalogue into D1 without overwriting editorial changes. */
+async function ensureArEffectCatalogue(env) {
+  const count = await one(env, 'SELECT COUNT(*) AS count FROM ar_effects');
+  if (Number(count?.count ?? 0) >= AR_EFFECTS.length) return;
+  const timestamp = now();
+  const statements = AR_EFFECTS.map((effect) => env.DB.prepare(
+    `INSERT OR IGNORE INTO ar_effects
+      (id, name, description, category, kind, style, palette, tags, is_new, trending_rank, sort_order, version, engine, engine_version, thumbnail_key, asset_key, status, licence_name, licence_url, commercial_use, attribution, attribution_required, interactive, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    effect.id, effect.name, effect.description, effect.category, effect.kind, effect.style,
+    JSON.stringify(effect.palette), JSON.stringify(effect.tags), effect.isNew ? 1 : 0, effect.trendingRank,
+    effect.sortOrder, effect.version, effect.engine, effect.engineVersion, effect.thumbnailKey, effect.assetKey,
+    effect.licence.name, effect.licence.sourceUrl, effect.licence.commercialUse, effect.licence.attribution,
+    effect.licence.attributionRequired ? 1 : 0, effect.interactive ? 1 : 0, timestamp, timestamp,
+  ));
+  await env.DB.batch(statements);
+}
+
+function arPublicEffect(row, favourited = false) {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description ?? '',
+    category: row.category,
+    kind: row.kind,
+    style: row.style,
+    palette: parseJsonArray(row.palette),
+    tags: parseJsonArray(row.tags),
+    isNew: Boolean(row.is_new),
+    trendingRank: Number(row.trending_rank ?? 0),
+    sortOrder: Number(row.sort_order ?? 0),
+    version: Number(row.version ?? 1),
+    engine: row.engine,
+    engineVersion: row.engine_version,
+    interactive: Boolean(row.interactive),
+    thumbnailUrl: `/api/effects/${encodeURIComponent(row.id)}/thumbnail`,
+    downloadUrl: `/api/effects/${encodeURIComponent(row.id)}/download`,
+    favourited: Boolean(favourited),
+    licence: {
+      name: row.licence_name,
+      sourceUrl: row.licence_url,
+      commercialUse: row.commercial_use,
+      attribution: row.attribution,
+      attributionRequired: Boolean(row.attribution_required),
+    },
+  };
+}
+
+async function arFavouriteIdSet(env, userId) {
+  if (!userId) return new Set();
+  const rows = await all(env, 'SELECT effect_id FROM ar_effect_favorites WHERE user_id = ?', userId);
+  return new Set(rows.map((row) => row.effect_id));
+}
+
+async function arApprovedRow(env, id) {
+  const row = await one(env, "SELECT * FROM ar_effects WHERE id = ? AND status = 'approved'", id);
+  if (!row) throw new HttpError(404, 'effect_not_found', 'That AR effect is not available');
+  return row;
+}
+
+/** GET /api/effects?category=&search=&page=1&limit=24 */
+async function arEffectsRoute(request, env) {
+  await ensureArEffectCatalogue(env);
+  const url = new URL(request.url);
+  const category = (url.searchParams.get('category') ?? '').trim();
+  const search = (url.searchParams.get('search') ?? '').trim().toLowerCase();
+  const page = Math.max(1, Math.floor(Number(url.searchParams.get('page') ?? 1) || 1));
+  const limit = Math.min(60, Math.max(1, Math.floor(Number(url.searchParams.get('limit') ?? 24) || 24)));
+  const where = ["status = 'approved'"];
+  const args = [];
+  if (category) { where.push('category = ?'); args.push(category); }
+  if (search) {
+    where.push("(lower(name) LIKE ? OR lower(description) LIKE ? OR lower(tags) LIKE ? OR lower(category) LIKE ?)");
+    const like = `%${search}%`;
+    args.push(like, like, like, like);
+  }
+  const whereSql = where.join(' AND ');
+  const orderSql = category === 'Trending'
+    ? 'trending_rank ASC, sort_order ASC'
+    : 'sort_order ASC';
+  const [rows, countRow] = await Promise.all([
+    all(env, `SELECT * FROM ar_effects WHERE ${whereSql} ORDER BY ${orderSql} LIMIT ? OFFSET ?`, ...args, limit, (page - 1) * limit),
+    one(env, `SELECT COUNT(*) AS count FROM ar_effects WHERE ${whereSql}`, ...args),
+  ]);
+  const viewer = await currentUser(request, env).catch(() => null);
+  const favourites = await arFavouriteIdSet(env, viewer?.id);
+  return json({
+    effects: rows.map((row) => arPublicEffect(row, favourites.has(row.id))),
+    total: Number(countRow?.count ?? 0),
+    page,
+    limit,
+    category: category || null,
+    categories: AR_EFFECT_CATEGORIES,
+  });
+}
+
+/** GET /api/effects/categories */
+async function arEffectCategoriesRoute(request, env) {
+  await ensureArEffectCatalogue(env);
+  const rows = await all(env, "SELECT category, COUNT(*) AS count FROM ar_effects WHERE status = 'approved' GROUP BY category");
+  const counts = Object.fromEntries(rows.map((row) => [row.category, Number(row.count)]));
+  return json({
+    categories: AR_EFFECT_CATEGORIES.map((name) => ({ name, count: counts[name] ?? 0 })),
+    total: AR_EFFECT_CATEGORIES.reduce((sum, name) => sum + (counts[name] ?? 0), 0),
+  });
+}
+
+/** GET /api/effects/favorites — the signed-in user's favourite AR effects. */
+async function arEffectFavoritesRoute(request, env) {
+  const user = await requireUser(request, env);
+  await ensureArEffectCatalogue(env);
+  const rows = await all(env,
+    `SELECT e.* FROM ar_effect_favorites f JOIN ar_effects e ON e.id = f.effect_id
+     WHERE f.user_id = ? AND e.status = 'approved' ORDER BY f.created_at DESC`, user.id);
+  return json({ effects: rows.map((row) => arPublicEffect(row, true)) });
+}
+
+/** GET /api/effects/:id */
+async function arEffectDetailRoute(request, env, params) {
+  await ensureArEffectCatalogue(env);
+  const row = await arApprovedRow(env, params.id);
+  const viewer = await currentUser(request, env).catch(() => null);
+  const favourite = viewer
+    ? await one(env, 'SELECT 1 AS ok FROM ar_effect_favorites WHERE user_id = ? AND effect_id = ?', viewer.id, row.id)
+    : null;
+  const catalogue = AR_CATALOG_BY_ID.get(row.id);
+  return json({ effect: arPublicEffect(row, Boolean(favourite)), manifest: catalogue ? arEffectManifest(catalogue) : null });
+}
+
+/** GET /api/effects/:id/thumbnail — preview first, assets only on download. */
+async function arEffectThumbnailRoute(request, env, params) {
+  await ensureArEffectCatalogue(env);
+  const row = await arApprovedRow(env, params.id);
+  const object = row.thumbnail_key ? await env.FILES.get(row.thumbnail_key) : null;
+  if (object) {
+    const contentType = String(row.thumbnail_key ?? '').endsWith('.svg') ? 'image/svg+xml; charset=utf-8' : 'image/png';
+    return new Response(object.body, {
+      headers: { 'content-type': contentType, 'cache-control': 'public, max-age=86400', etag: object.httpEtag, ...CORS },
+    });
+  }
+  const catalogue = AR_CATALOG_BY_ID.get(row.id);
+  if (!catalogue) throw new HttpError(404, 'thumbnail_not_found', 'No preview is available');
+  return new Response(arEffectThumbnailSvg(catalogue), {
+    headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=300', ...CORS },
+  });
+}
+
+/** GET /api/effects/engine/:file — shared tracker script and light network. */
+async function arEffectEngineRoute(request, env, params) {
+  const file = Object.values(AR_ENGINE_FILES).find((entry) => entry.name === params.file);
+  if (!file) throw new HttpError(404, 'not_found', 'No such engine file');
+  const object = await env.FILES.get(file.key);
+  if (!object) throw new HttpError(404, 'not_found', 'Engine asset is not uploaded yet');
+  return new Response(object.body, {
+    headers: { 'content-type': `${file.contentType}; charset=utf-8`, 'cache-control': 'public, max-age=604800', etag: object.httpEtag, ...CORS },
+  });
+}
+
+/** GET /api/effects/:id/download — manifest + engine URLs; records the download. */
+async function arEffectDownloadRoute(request, env, params) {
+  await ensureArEffectCatalogue(env);
+  const row = await arApprovedRow(env, params.id);
+  const catalogue = AR_CATALOG_BY_ID.get(row.id);
+  let manifest = catalogue ? arEffectManifest(catalogue) : null;
+  const object = row.asset_key ? await env.FILES.get(row.asset_key) : null;
+  if (object) {
+    try { manifest = JSON.parse(await object.text()); } catch { /* fall back to the D1 catalogue manifest */ }
+  }
+  if (!manifest) throw new HttpError(404, 'manifest_not_found', 'No effect package is available');
+  const viewer = await currentUser(request, env).catch(() => null);
+  const url = new URL(request.url);
+  await run(env,
+    'INSERT INTO ar_effect_downloads (id, user_id, effect_id, platform, version, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    crypto.randomUUID(), viewer?.id ?? null, row.id,
+    (url.searchParams.get('platform') ?? request.headers.get('x-esogram-platform') ?? 'unknown').slice(0, 40),
+    Number(row.version ?? 1), now());
+  const favourite = viewer
+    ? await one(env, 'SELECT 1 AS ok FROM ar_effect_favorites WHERE user_id = ? AND effect_id = ?', viewer.id, row.id)
+    : null;
+  return json({
+    effect: arPublicEffect(row, Boolean(favourite)),
+    manifest,
+    engine: {
+      name: row.engine,
+      version: row.engine_version,
+      scriptUrl: '/api/effects/engine/jeelizFaceFilter.js',
+      networkUrl: '/api/effects/engine/NN_4EXPR_1.json',
+      licenceUrl: '/api/effects/engine/LICENSE-JEELIZ.txt',
+    },
+    licence: manifest.licence ?? arPublicEffect(row).licence,
+  });
+}
+
+/** POST /api/effects/:id/favourite */
+async function arEffectFavouriteSaveRoute(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureArEffectCatalogue(env);
+  const row = await arApprovedRow(env, params.id);
+  await run(env, 'INSERT OR IGNORE INTO ar_effect_favorites (user_id, effect_id, created_at) VALUES (?, ?, ?)', user.id, row.id, now());
+  return json({ favourited: true, effectId: row.id });
+}
+
+/** DELETE /api/effects/:id/favourite */
+async function arEffectFavouriteRemoveRoute(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureArEffectCatalogue(env);
+  const row = await arApprovedRow(env, params.id);
+  await run(env, 'DELETE FROM ar_effect_favorites WHERE user_id = ? AND effect_id = ?', user.id, row.id);
+  return json({ favourited: false, effectId: row.id });
+}
+
+/* -------------------------------------------------------------------------- */
 /* Online filters — PhotDev + verified open-source LUT collections in D1/R2   */
 /* -------------------------------------------------------------------------- */
 
@@ -14754,6 +14990,15 @@ const ROUTES = [
   ['POST', /^\/api\/online-filters\/recent$/, onlineFilterRecentSaveRoute],
   ['GET', /^\/api\/online-filters\/(?<id>[^/]+)\/preview$/, photdevPreviewRoute],
   ['GET', /^\/api\/online-filters\/(?<id>[^/]+)\/lut$/, photdevLutResponse],
+  ['GET', /^\/api\/effects$/, arEffectsRoute],
+  ['GET', /^\/api\/effects\/categories$/, arEffectCategoriesRoute],
+  ['GET', /^\/api\/effects\/favou?rites$/, arEffectFavoritesRoute],
+  ['GET', /^\/api\/effects\/engine\/(?<file>[a-zA-Z0-9._-]+)$/, arEffectEngineRoute],
+  ['GET', /^\/api\/effects\/(?<id>[^/]+)\/thumbnail$/, arEffectThumbnailRoute],
+  ['GET', /^\/api\/effects\/(?<id>[^/]+)\/download$/, arEffectDownloadRoute],
+  ['POST', /^\/api\/effects\/(?<id>[^/]+)\/favou?rite$/, arEffectFavouriteSaveRoute],
+  ['DELETE', /^\/api\/effects\/(?<id>[^/]+)\/favou?rite$/, arEffectFavouriteRemoveRoute],
+  ['GET', /^\/api\/effects\/(?<id>[^/]+)$/, arEffectDetailRoute],
   ['GET', /^\/api\/giphy\/trending$/, giphyTrendingRoute],
   ['GET', /^\/api\/giphy\/search$/, giphySearchRoute],
   ['GET', /^\/api\/giphy\/categories$/, giphyCategoriesRoute],
