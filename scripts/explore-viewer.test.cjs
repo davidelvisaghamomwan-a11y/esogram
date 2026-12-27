@@ -43,6 +43,8 @@ const feedVideo = loadModule('store/feedVideoStore.ts', {
 const reelLib = loadModule('lib/reels.ts', {
   './api': { ApiError: class ApiError extends Error {}, mediaUrl: (key) => (key ? `https://api.test/media/${key}` : ''), apiRequest: async () => ({}) },
   './config': { isApiConfigured: true },
+  './postPrivacy': { postPrivacyLabels: () => [] },
+  './postDescription': { postDescription: (caption, title) => caption || title || '' },
 });
 
 function post(id, username, type) {

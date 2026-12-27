@@ -348,7 +348,7 @@ async function initializeSchema(env) {
     });
   } catch { /* Run every ALTER below if the schema cannot be inspected. */ }
   const addColumn = async (sql) => {
-    const match = /^ALTER TABLE ([a-z_]+) ADD COLUMN ([a-z_]+)/i.exec(sql);
+    const match = /^ALTER TABLE ([a-z0-9_]+) ADD COLUMN ([a-z0-9_]+)/i.exec(sql);
     const columns = match ? knownColumns.get(match[1].toLowerCase()) : null;
     if (columns?.has(match[2])) return;
     await env.DB.prepare(sql).run().then(() => {
@@ -11932,7 +11932,11 @@ async function removeFollowerByUsername(request, env, params) {
 /* AR Effects Library — Jeeliz FaceFilter engine + Esogram original effects   */
 /* -------------------------------------------------------------------------- */
 
-const AR_CATALOG_BY_ID = new Map(AR_EFFECTS.map((effect) => [effect.id, effect]));
+let arCatalogById;
+function getArCatalogById() {
+  arCatalogById ??= new Map(AR_EFFECTS.map((effect) => [effect.id, effect]));
+  return arCatalogById;
+}
 
 function parseJsonArray(value) {
   try {
@@ -12069,7 +12073,7 @@ async function arEffectDetailRoute(request, env, params) {
   const favourite = viewer
     ? await one(env, 'SELECT 1 AS ok FROM ar_effect_favorites WHERE user_id = ? AND effect_id = ?', viewer.id, row.id)
     : null;
-  const catalogue = AR_CATALOG_BY_ID.get(row.id);
+  const catalogue = getArCatalogById().get(row.id);
   return json({ effect: arPublicEffect(row, Boolean(favourite)), manifest: catalogue ? arEffectManifest(catalogue) : null });
 }
 
@@ -12084,7 +12088,7 @@ async function arEffectThumbnailRoute(request, env, params) {
       headers: { 'content-type': contentType, 'cache-control': 'public, max-age=86400', etag: object.httpEtag, ...CORS },
     });
   }
-  const catalogue = AR_CATALOG_BY_ID.get(row.id);
+  const catalogue = getArCatalogById().get(row.id);
   if (!catalogue) throw new HttpError(404, 'thumbnail_not_found', 'No preview is available');
   return new Response(arEffectThumbnailSvg(catalogue), {
     headers: { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=300', ...CORS },
@@ -12106,7 +12110,7 @@ async function arEffectEngineRoute(request, env, params) {
 async function arEffectDownloadRoute(request, env, params) {
   await ensureArEffectCatalogue(env);
   const row = await arApprovedRow(env, params.id);
-  const catalogue = AR_CATALOG_BY_ID.get(row.id);
+  const catalogue = getArCatalogById().get(row.id);
   let manifest = catalogue ? arEffectManifest(catalogue) : null;
   const object = row.asset_key ? await env.FILES.get(row.asset_key) : null;
   if (object) {
@@ -12165,7 +12169,11 @@ const PHOTDEV_CACHE_MS = 24 * 60 * 60 * 1000;
 const PHOTDEV_MAX_LUT_BYTES = 14 * 1024 * 1024;
 const PHOTDEV_MAX_ZIP_BYTES = 10 * 1024 * 1024;
 const OPEN_LUT_SOURCE_MARKER = 'open-luts-v2';
-const OPEN_SOURCE_BY_ID = new Map(OPEN_LUT_SOURCES.map((entry) => [entry.id, entry]));
+let openSourceById;
+function getOpenSourceById() {
+  openSourceById ??= new Map(OPEN_LUT_SOURCES.map((entry) => [entry.id, entry]));
+  return openSourceById;
+}
 const OPEN_SOURCE_HOSTS = new Set(['raw.githubusercontent.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
 const PHOTDEV_SCANS_ATTRIBUTION = 'Film Scans pack derived from RawTherapee Film Simulation Collection by Pat David, Pavlov Dmitry and Michael Ezra (CC BY-SA 4.0)';
 const PHOTDEV_REVIEW_ATTRIBUTION = 'PhotDev by Stas Kulesh';
@@ -12515,7 +12523,7 @@ async function photdevLutResponse(request, env, params) {
   if (!task) {
     task = (async () => {
       if (isOpen) {
-        const entry = OPEN_SOURCE_BY_ID.get(row.id);
+        const entry = getOpenSourceById().get(row.id);
         if (!entry) throw new HttpError(404, 'not_found', 'This filter source is not in the approved catalogue.');
         if (!approved) throw new HttpError(403, 'not_approved', 'This filter licence is not approved for download.');
         const result = await fetchOpenLut(entry);
@@ -12549,7 +12557,7 @@ async function photdevPreviewRoute(request, env, params) {
   let id = String(params?.id ?? '');
   try { id = decodeURIComponent(id); } catch { /* keep raw id */ }
   const row = await one(env, 'SELECT * FROM photdev_filters WHERE id = ?', id.slice(0, 120));
-  const entry = OPEN_SOURCE_BY_ID.get(id);
+  const entry = getOpenSourceById().get(id);
   if (!row || !entry?.previewUrl) throw new HttpError(404, 'not_found', 'No preview image for this filter.');
   const key = `online-previews/${row.id}`;
   if (env.FILES) {
