@@ -333,17 +333,30 @@ const SCHEMA = [
 let schemaReady = false;
 let schemaInitialization = null;
 
-function ensureSchema(env) {
-  if (schemaReady) return Promise.resolve();
-  if (!schemaInitialization) {
-    schemaInitialization = initializeSchema(env).then(() => {
-      schemaReady = true;
-    }, (error) => {
-      schemaInitialization = null;
-      throw error;
-    });
+async function ensureSchema(env) {
+  if (schemaReady) return;
+  // A setup started by a request that was cancelled can never finish, and every
+  // later request would wait on it forever. If it has not finished in time, a
+  // fresh setup starts from the current request.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (!schemaInitialization) {
+      schemaInitialization = initializeSchema(env).then(() => {
+        schemaReady = true;
+      }, (error) => {
+        schemaInitialization = null;
+        throw error;
+      });
+    }
+    let timer;
+    const stuck = await Promise.race([
+      schemaInitialization.then(() => false),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(true), 15000); }),
+    ]);
+    clearTimeout(timer);
+    if (!stuck) return;
+    schemaInitialization = null;
   }
-  return schemaInitialization;
+  throw new Error('Database setup did not finish');
 }
 
 async function initializeSchema(env) {
