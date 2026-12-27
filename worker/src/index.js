@@ -843,7 +843,7 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
     similarUsersForPosts(env, tasteNeighbors, pool.map((row) => row.id), now)));
   for (let i = 0; i < pools.length; i += 1) {
     await scorePool(pools[i], similarScoresByPool[i]);
-    scanned += pools[i].length;
+    scanned += pool.length;
   }
   // Multi-source candidates: recent scan plus followed creators, trending
   // reels and reels liked by viewers with similar taste (bounded extra reads).
