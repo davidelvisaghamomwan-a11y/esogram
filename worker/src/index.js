@@ -612,7 +612,6 @@ async function initializeSchema(env) {
     'CREATE INDEX IF NOT EXISTS idx_posts_image_key ON posts (image_key)',
     'CREATE INDEX IF NOT EXISTS idx_posts_poster_key ON posts (poster_key)',
     'CREATE INDEX IF NOT EXISTS idx_posts_thumb_key ON posts (thumb_key)',
-    'CREATE INDEX IF NOT EXISTS idx_posts_preview_key ON posts (preview_key)',
     'CREATE INDEX IF NOT EXISTS idx_posts_low_key ON posts (low_key)',
     'CREATE INDEX IF NOT EXISTS idx_post_media_image_key ON post_media (image_key)',
     'CREATE INDEX IF NOT EXISTS idx_post_media_poster_key ON post_media (poster_key)',
