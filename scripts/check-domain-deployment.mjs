@@ -72,6 +72,13 @@ export async function verifyCanonicalRedirects(fetchImpl = fetch) {
       signal: AbortSignal.timeout(10000),
     });
     const location = response.headers.get('location');
+    if (response.status === 301 && source === 'http://www.esogram.com/' && location === 'https://www.esogram.com/') {
+      // Cloudflare may upgrade HTTP to HTTPS before the Worker redirects www to the apex.
+      const next = await fetchImpl(location, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+      const nextLocation = next.headers.get('location');
+      if (next.status === 301 && nextLocation === target) continue;
+      throw new Error(source + ' must return HTTP 301 to ' + target + ' (got ' + response.status + ', ' + location + ' then ' + next.status + ', ' + nextLocation + ')');
+    }
     if (response.status !== 301 || location !== target) {
       throw new Error(source + ' must return HTTP 301 to ' + target + ' (got ' + response.status + ', ' + location + ')');
     }

@@ -78,6 +78,21 @@ test('redirects HTTP and www website aliases to HTTPS apex', async () => {
   assert.deepEqual(seen, [...expectedRedirects.keys()]);
 });
 
+test('accepts an HTTPS upgrade hop on the HTTP www alias before the apex redirect', async () => {
+  const redirects = new Map([
+    ['http://esogram.com/', 'https://esogram.com/'],
+    ['http://www.esogram.com/', 'https://www.esogram.com/'],
+    ['https://www.esogram.com/', 'https://esogram.com/'],
+  ]);
+  const seen = [];
+  await verifyCanonicalRedirects(async (url, options) => {
+    assert.equal(options.redirect, 'manual');
+    seen.push(url);
+    return Response.redirect(redirects.get(url), 301);
+  });
+  assert.deepEqual(seen, ['http://esogram.com/', 'http://www.esogram.com/', 'https://www.esogram.com/', 'https://www.esogram.com/']);
+});
+
 test('rejects a public alias that does not redirect to the canonical host', async () => {
   await assert.rejects(
     verifyCanonicalRedirects(async () => new Response('ok', { status: 200 })),
