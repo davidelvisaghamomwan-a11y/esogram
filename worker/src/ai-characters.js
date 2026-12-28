@@ -584,6 +584,27 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
     }
   } catch { /* Reposting is best effort. */ }
 
+  // Best-effort R2 maintenance: remove expired temporary data exports (>7d)
+  // and stale Instagram import JSON caches (>1d). Bounded to 100 objects per prefix.
+  if (env.FILES?.list && env.FILES?.delete) {
+    try {
+      const nowMs = Date.parse(timestamp);
+      const prefixes = [
+        { prefix: 'exports/', maxAgeMs: 7 * 24 * 60 * 60 * 1000 },
+        { prefix: 'ai-character-import/', maxAgeMs: 24 * 60 * 60 * 1000 },
+      ];
+      for (const { prefix, maxAgeMs } of prefixes) {
+        const page = await env.FILES.list({ prefix, limit: 100 });
+        for (const obj of page?.objects ?? []) {
+          const uploadedMs = obj.uploaded ? new Date(obj.uploaded).getTime() : 0;
+          if (uploadedMs > 0 && nowMs - uploadedMs > maxAgeMs) {
+            await env.FILES.delete(obj.key).catch(() => {});
+          }
+        }
+      }
+    } catch { /* R2 cleanup is best effort. */ }
+  }
+
   return summary;
 }
 
