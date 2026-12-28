@@ -26,12 +26,9 @@ async function brightDataDataset(env, datasetId, input, options = {}) {
     signal,
   });
   const payload = await response.json().catch(() => null);
-  if (response.status === 200) {
-    if (Array.isArray(payload)) return payload;
-    if (Array.isArray(payload?.data)) return payload.data;
-    throw new Error('Bright Data returned an invalid dataset response.');
-  }
-  if (response.status !== 202 || !payload?.snapshot_id) {
+  if (response.status === 200 && Array.isArray(payload)) return payload;
+  if (response.status === 200 && Array.isArray(payload?.data)) return payload.data;
+  if (!([200, 202].includes(response.status) && payload?.snapshot_id)) {
     const detail = payload?.message || payload?.error || payload?.error_message || '';
     throw new Error(`Bright Data returned ${response.status}${detail ? `: ${String(detail).slice(0, 180)}` : '.'}`);
   }
@@ -61,15 +58,15 @@ function firstString(...values) {
 function mediaUrls(value) {
   if (!Array.isArray(value)) return [];
   return value.map(item => typeof item === 'string' ? item : firstString(item?.url, item?.video_url, item?.src))
-    .filter(value => typeof value === 'string' && /^https?:\\/\\//i.test(value));
+    .filter(value => typeof value === 'string' && /^https?:\/\//i.test(value));
 }
 function normalizeBrightDataPost(row) {
   const url = firstString(row?.url, row?.post_url, row?.permalink);
-  const shortcode = firstString(row?.shortcode, row?.shortCode, url?.match(/\\/(?:p|reel|reels|tv)\\/([A-Za-z0-9_-]+)/i)?.[1], row?.id);
+  const shortcode = firstString(row?.shortcode, row?.shortCode, url?.match(/\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i)?.[1], row?.id);
   if (!shortcode) return null;
   const photos = [...new Set([...mediaUrls(row?.photos), ...mediaUrls(row?.images), ...mediaUrls(row?.carousel_media)])];
   const videos = [...new Set([...mediaUrls(row?.videos), ...mediaUrls(row?.video), ...mediaUrls(row?.video_url ? [row.video_url] : [])])];
-  const isReel = /\\/reels?\\//i.test(url ?? '') || String(row?.post_type ?? row?.type ?? '').toLowerCase() === 'reel';
+  const isReel = /\/reels?\//i.test(url ?? '') || String(row?.post_type ?? row?.type ?? '').toLowerCase() === 'reel';
   const isVideo = videos.length > 0 || Boolean(row?.is_video) || isReel;
   const images = photos.length ? photos : mediaUrls([row?.display_url, row?.thumbnail_url, row?.cover_url]);
   const children = [
