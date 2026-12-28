@@ -90,6 +90,7 @@ async function run(env, sql, ...args) {
 
 const SCHEMA = [
   ...AI_CHARACTER_SCHEMA,
+  `CREATE TABLE IF NOT EXISTS home_page_cache (viewer_id TEXT PRIMARY KEY, body TEXT NOT NULL, built_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, advertiser_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT, media_url TEXT NOT NULL, media_type TEXT NOT NULL CHECK(media_type IN ('IMAGE','VIDEO')), cta_type TEXT NOT NULL CHECK(cta_type IN ('LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE')), cta_url TEXT NOT NULL, target_audience_json TEXT NOT NULL DEFAULT '{}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, bid_cents INTEGER NOT NULL CHECK(bid_cents > 0), pricing TEXT NOT NULL CHECK(pricing IN ('CPM','CPC')), placement TEXT NOT NULL CHECK(placement IN ('FEED','REELS','STORY','EXPLORE')), status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','PENDING_REVIEW','ACTIVE','PAUSED','ENDED','REJECTED')), start_at TEXT, end_at TEXT, impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'ADVERTISER', advertiser_label TEXT, advertiser_avatar_key TEXT, media_key TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_delivery ON ads(status, placement, start_at, end_at)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_owner ON ads(advertiser_id, created_at DESC)`,
@@ -299,6 +300,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS verified_subscriptions (user_id TEXT PRIMARY KEY, plan TEXT NOT NULL, payment_method TEXT, last4 TEXT, status TEXT NOT NULL DEFAULT 'active', started_at TEXT NOT NULL, cancelled_at TEXT)`,
   // Discover People: who hid a suggestion.
   `CREATE TABLE IF NOT EXISTS suggested_dismissals (user_id TEXT NOT NULL, dismissed_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, dismissed_id))`,
+  // Following feed impressions: one row per viewer and post they have seen.
+  `CREATE TABLE IF NOT EXISTS user_seen_posts (user_id TEXT NOT NULL, post_id TEXT NOT NULL, first_seen_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, PRIMARY KEY (user_id, post_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_user_seen_posts_user_last ON user_seen_posts (user_id, last_seen_at)`,
   // Calls: one row per call. The history reads the same row.
   `CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT NOT NULL, recipient_id TEXT, peer_username TEXT, peer_avatar TEXT, type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT, ended_at TEXT, duration INTEGER NOT NULL DEFAULT 0, direction TEXT NOT NULL, participants TEXT, created_by_me INTEGER NOT NULL DEFAULT 1, thumbnail TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS call_signals (id TEXT PRIMARY KEY, call_id TEXT NOT NULL, sender_id TEXT NOT NULL, recipient_id TEXT NOT NULL, signal_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, consumed_at TEXT)`,
@@ -335,19 +339,29 @@ const SCHEMA = [
 ];
 
 let schemaReady = false;
-let schemaInitialization = null;
+// The setup state is plain data, never a promise. A promise made by one request
+// cannot be awaited by another: when the first request ends, Cloudflare rejects
+// it for every request still waiting on it. So the first request runs the setup,
+// and the others check back on this flag with their own short timers.
+let schemaSetup = { running: false, startedAt: 0 };
+const SCHEMA_SETUP_STALE_MS = 15000;
 
-function ensureSchema(env) {
-  if (schemaReady) return Promise.resolve();
-  if (!schemaInitialization) {
-    schemaInitialization = initializeSchema(env).then(() => {
-      schemaReady = true;
-    }, (error) => {
-      schemaInitialization = null;
-      throw error;
-    });
+async function ensureSchema(env) {
+  while (!schemaReady) {
+    const stale = !schemaSetup.running || Date.now() - schemaSetup.startedAt > SCHEMA_SETUP_STALE_MS;
+    if (stale) {
+      schemaSetup = { running: true, startedAt: Date.now() };
+      try {
+        await initializeSchema(env);
+        schemaReady = true;
+      } catch (error) {
+        schemaSetup = { running: false, startedAt: 0 };
+        throw error;
+      }
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  return schemaInitialization;
 }
 
 async function initializeSchema(env) {
@@ -4053,6 +4067,42 @@ async function getUserPosts(request, env, params) {
   });
 }
 
+/**
+ * GET /api/posts/counts?ids=a,b,c — the live numbers for posts on screen.
+ * Same visibility and comment rules as the feed, so a count here matches a
+ * full reload. Light on purpose: it returns numbers only, never post bodies.
+ */
+const LIVE_COUNT_MAX_IDS = 50;
+async function postCounts(request, env) {
+  const viewer = await currentUser(request, env);
+  const viewerId = viewer?.id ?? '';
+  const ids = [...new Set(String(new URL(request.url).searchParams.get('ids') ?? '')
+    .split(',').map((id) => id.trim()).filter(Boolean))].slice(0, LIVE_COUNT_MAX_IDS);
+  if (!ids.length) return json({ counts: {} });
+  const rows = await all(
+    env,
+    `SELECT p.id,
+        (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
+        CASE WHEN COALESCE(p.allow_comments, 1) = 0 THEN 0 ELSE
+          (SELECT COUNT(*) FROM comments c ${COMMENT_AUTHORS} WHERE c.post_id = p.id AND ${VISIBLE_COMMENT}) END AS comment_count,
+        EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me
+      ${VISIBLE_POSTS}
+        AND p.id IN (${ids.map(() => '?').join(',')})`,
+    viewerId,
+    ...visiblePostParams(viewerId),
+    ...ids
+  );
+  const counts = {};
+  for (const row of rows) {
+    counts[row.id] = {
+      likes: Number(row.like_count ?? 0),
+      comments: Number(row.comment_count ?? 0),
+      liked: Boolean(row.liked_by_me),
+    };
+  }
+  return json({ counts });
+}
+
 async function getPost(request, env, params) {
   const viewer = await currentUser(request, env);
   return json({ post: await postPayload(request, env, params.id, viewer?.id ?? null) });
@@ -4288,6 +4338,51 @@ async function home(request, env) {
   });
 }
 
+// A signed-in viewer's first For You page is kept for a few minutes so a quick
+// reopen is served from one row. Every write runs inside its own request, so
+// nothing outlives the response.
+const HOME_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
+// Any write that changes what the home feed shows (likes, comments, saves,
+// reposts, edits) clears the saved copy, so a reopen never shows old numbers.
+const HOME_INVALIDATING_PATH = /^\/api\/(block\/|mute\/|follow\/|users\/[^/]+\/follow$|followers\/|posts\/[^/]+$|posts\/[^/]+\/(like|save|comments|repost)$|comments\/[^/]+(\/(like|report|restore|pin))?$)/;
+
+async function homeFromSnapshot(request, env, url) {
+  if (url.searchParams.has('cursor') || (url.searchParams.get('view') ?? 'for_you') !== 'for_you' ||
+      (url.searchParams.get('limit') ?? '10') !== '10') {
+    return null;
+  }
+  const viewer = await currentUser(request, env);
+  if (!viewer) return null;
+  // A cache problem must never fail the feed: on any error, build it fresh.
+  let row = null;
+  try {
+    row = await one(env, 'SELECT body, built_at FROM home_page_cache WHERE viewer_id = ?', viewer.id);
+  } catch (err) {
+    console.error('home snapshot read failed', String(err?.message ?? err));
+  }
+  if (row && Date.now() - Number(row.built_at) < HOME_SNAPSHOT_TTL_MS) {
+    return new Response(row.body, { headers: { 'content-type': JSON_CT, 'cache-control': 'no-store', ...CORS } });
+  }
+  const fresh = await home(request, env);
+  if (fresh.ok) {
+    try {
+      const body = await fresh.clone().text();
+      await run(env, 'INSERT OR REPLACE INTO home_page_cache (viewer_id, body, built_at) VALUES (?,?,?)', viewer.id, body, Date.now());
+    } catch (err) {
+      console.error('home snapshot save failed', String(err?.message ?? err));
+    }
+  }
+  return fresh;
+}
+
+async function clearHomeSnapshots(env) {
+  try {
+    await run(env, 'DELETE FROM home_page_cache');
+  } catch (err) {
+    console.error('home snapshot clear failed', String(err?.message ?? err));
+  }
+}
+
 /** POST /api/posts/:id/seen — records that this viewer saw the post. */
 async function markPostSeen(request, env, params) {
   const user = await requireUser(request, env);
@@ -4300,6 +4395,203 @@ async function markPostSeen(request, env, params) {
     now()
   );
   return json({ seen: true });
+}
+
+const FOLLOWING_FRESH_WINDOW_MS = 72 * 60 * 60 * 1000;
+const FOLLOWING_TIER_NAMES = ['unseen_latest', 'unseen_random', 'seen_fallback'];
+const FOLLOWING_CANDIDATE_LIMIT = 500;
+
+function seededFollowingRank(userId, seed, postId) {
+  const input = `${userId}:${seed}:${postId}`;
+  let hash = 2166136261;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function decodeFollowingCursor(value) {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(atob(String(value)));
+    if (parsed?.v !== 1) return null;
+    if (!FOLLOWING_TIER_NAMES.includes(parsed.tier)) return null;
+    const offset = Number(parsed.offset);
+    if (!Number.isFinite(offset) || offset < 0) return null;
+    return {
+      tier: parsed.tier,
+      offset: Math.min(5000, Math.floor(offset)),
+      seed: typeof parsed.seed === 'string' ? parsed.seed.slice(0, 128) : '',
+      cutoff: Number.isFinite(Number(parsed.cutoff)) ? Number(parsed.cutoff) : Date.now() - FOLLOWING_FRESH_WINDOW_MS,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function encodeFollowingCursor(state) {
+  return btoa(JSON.stringify({ v: 1, ...state }));
+}
+
+function parseExcludeIds(raw) {
+  const values = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string' && raw.trim()
+      ? raw.split(',')
+      : [];
+  const ids = new Set();
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    const id = value.trim();
+    if (!id || id.length > 128) continue;
+    ids.add(id);
+    if (ids.size >= 1000) break;
+  }
+  return ids;
+}
+
+/** Records viewport impressions for the Following feed ranking. */
+async function markFeedSeen(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  if (!Array.isArray(body?.postIds)) {
+    throw new HttpError(400, 'invalid_post_ids', 'postIds must be an array');
+  }
+  const ids = [];
+  const seen = new Set();
+  for (const value of body.postIds) {
+    if (typeof value !== 'string') continue;
+    const id = value.trim();
+    if (!id || id.length > 128 || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+    if (ids.length >= 200) break;
+  }
+  if (!ids.length) return json({ ok: true, recorded: 0 });
+  const timestamp = Date.now();
+  const sql = `INSERT INTO user_seen_posts (user_id, post_id, first_seen_at, last_seen_at)
+    VALUES (?,?,?,?)
+    ON CONFLICT(user_id, post_id) DO UPDATE SET last_seen_at = excluded.last_seen_at`;
+  const statements = ids.map((id) => env.DB.prepare(sql).bind(user.id, id, timestamp, timestamp));
+  try {
+    if (typeof env.DB.batch === 'function') {
+      for (let index = 0; index < statements.length; index += 50) {
+        await env.DB.batch(statements.slice(index, index + 50));
+      }
+    } else {
+      for (const entry of statements) await entry.run();
+    }
+  } catch {
+    for (const entry of statements) await entry.run();
+  }
+  return json({ ok: true, recorded: ids.length });
+}
+
+/**
+ * GET/POST /api/feed/following
+ *
+ * Three tiers in strict order: unseen fresh videos newest first, unseen older
+ * videos in a stable per-(viewer, sessionSeed) shuffle, then seen videos
+ * oldest-seen first only when the unseen tiers cannot fill the page.
+ */
+async function followingFeed(request, env) {
+  const viewer = await requireUser(request, env);
+  const url = new URL(request.url);
+  const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+  const cursorValue = body?.cursor ?? url.searchParams.get('cursor');
+  const cursor = decodeFollowingCursor(cursorValue);
+  const requestedLimit = Number(body?.limit ?? url.searchParams.get('limit') ?? 10);
+  const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
+    ? Math.min(Math.floor(requestedLimit), 30)
+    : 10;
+  const rawSeed = body?.sessionSeed ?? url.searchParams.get('sessionSeed') ?? '';
+  const seed = String(cursor?.seed || rawSeed || 'default').slice(0, 128);
+  const cutoff = cursor?.cutoff ?? Date.now() - FOLLOWING_FRESH_WINDOW_MS;
+  const cutoffIso = new Date(cutoff).toISOString();
+  const excludeIds = parseExcludeIds(body?.excludeIds ?? url.searchParams.get('excludeIds'));
+
+  const scope = ` AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
+    AND (p.user_id = ? OR COALESCE(p.hide_from_feed, 0) = 0)
+    AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = p.user_id) OR (b.blocked_id = ? AND b.blocker_id = p.user_id))
+    AND NOT EXISTS (SELECT 1 FROM user_mutes m WHERE m.muter_id = ? AND m.muted_id = p.user_id AND m.mute_posts = 1)
+    `;
+  const scopeParams = [viewer.id, viewer.id, viewer.id, viewer.id, viewer.id, viewer.id];
+
+  const [freshRows, olderRows, seenRows] = await Promise.all([
+    all(env,
+      `${POST_SELECT}${scope}
+       AND NOT EXISTS (SELECT 1 FROM user_seen_posts s WHERE s.user_id = ? AND s.post_id = p.id)
+       AND p.created_at >= ?
+       ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer.id), ...scopeParams, viewer.id, cutoffIso, FOLLOWING_CANDIDATE_LIMIT),
+    all(env,
+      `${POST_SELECT}${scope}
+       AND NOT EXISTS (SELECT 1 FROM user_seen_posts s WHERE s.user_id = ? AND s.post_id = p.id)
+       AND p.created_at < ?
+       ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer.id), ...scopeParams, viewer.id, cutoffIso, FOLLOWING_CANDIDATE_LIMIT),
+    all(env,
+      `${POST_SELECT}${scope}
+       AND EXISTS (SELECT 1 FROM user_seen_posts s WHERE s.user_id = ? AND s.post_id = p.id)
+       ORDER BY (SELECT s.last_seen_at FROM user_seen_posts s WHERE s.user_id = ? AND s.post_id = p.id) ASC, p.created_at DESC, p.id DESC LIMIT ?`,
+      ...postSelectParams(viewer.id), ...scopeParams, viewer.id, viewer.id, FOLLOWING_CANDIDATE_LIMIT),
+  ]);
+
+  const keep = (row) => !excludeIds.has(row.id);
+  const tier1 = freshRows.filter(keep);
+  const tier2 = olderRows.filter(keep).sort((first, second) => {
+    const a = seededFollowingRank(viewer.id, seed, first.id);
+    const b = seededFollowingRank(viewer.id, seed, second.id);
+    return a - b || (first.id < second.id ? -1 : first.id > second.id ? 1 : 0);
+  });
+  const tier3 = seenRows.filter(keep);
+  const tiers = [tier1, tier2, tier3];
+
+  let tierIndex = cursor ? Math.max(0, FOLLOWING_TIER_NAMES.indexOf(cursor.tier)) : 0;
+  let offset = cursor ? cursor.offset : 0;
+  const rows = [];
+  const tiersUsed = [];
+  let next = null;
+  while (tierIndex < tiers.length && rows.length < limit) {
+    const list = tiers[tierIndex];
+    const available = Math.max(0, list.length - offset);
+    if (available === 0) {
+      tierIndex += 1;
+      offset = 0;
+      continue;
+    }
+    const take = Math.min(limit - rows.length, available);
+    rows.push(...list.slice(offset, offset + take));
+    if (!tiersUsed.includes(FOLLOWING_TIER_NAMES[tierIndex])) tiersUsed.push(FOLLOWING_TIER_NAMES[tierIndex]);
+    offset += take;
+    if (offset < list.length) {
+      // The page filled while this tier still has items.
+      if (rows.length >= limit) {
+        next = { tier: FOLLOWING_TIER_NAMES[tierIndex], offset, seed, cutoff };
+      }
+      break;
+    }
+    tierIndex += 1;
+    offset = 0;
+    if (rows.length >= limit) {
+      for (let index = tierIndex; index < tiers.length; index += 1) {
+        if (tiers[index].length > 0) {
+          next = { tier: FOLLOWING_TIER_NAMES[index], offset: 0, seed, cutoff };
+          break;
+        }
+      }
+      break;
+    }
+  }
+
+  const items = (await mapPosts(request, env, rows, viewer.id)).map((post) => ({ ...post, source: 'followingUser' }));
+  return json({
+    items,
+    nextCursor: next ? encodeFollowingCursor(next) : null,
+    tiersUsed,
+    exhaustedUnseen: !next || next.tier === 'seen_fallback',
+  });
 }
 
 async function likePost(request, env, params) {
@@ -7596,7 +7888,21 @@ async function serveMedia(request, env, params) {
           : 'private, no-store'
   );
   // HEAD asks for the headers only: a player probes the size before it streams.
-  const body = request.method === 'HEAD' ? null : object.body;
+  let body = request.method === 'HEAD' ? null : object.body;
+  if (kind === 'ai-character') {
+    console.log('ai-character media', JSON.stringify({
+      method: request.method,
+      range: request.headers.get('range'),
+      size: object.size,
+      pieceLength: object.range?.length ?? null,
+      contentType: object.httpMetadata?.contentType ?? null,
+    }));
+  }
+  // AI character files are small. Read them fully before answering so no
+  // storage stream is left running after the response goes out.
+  if (body && kind === 'ai-character' && object.size <= 15 * 1024 * 1024) {
+    body = await object.arrayBuffer();
+  }
   // `range` also describes a full read, so the 206 answer needs a real request
   // range as well.
   if (range && object.range) {
@@ -16871,6 +17177,9 @@ const ROUTES = [
   ['GET', /^\/api\/follow\/requests\/sent$/, listSentFollowRequests],
   ['GET', /^\/api\/notifications\/follow-requests$/, listFollowRequests],
   ['GET', /^\/api\/home$/, home],
+  ['GET', /^\/api\/feed\/following$/, followingFeed],
+  ['POST', /^\/api\/feed\/following$/, followingFeed],
+  ['POST', /^\/api\/feed\/seen$/, markFeedSeen],
   ['GET', /^\/api\/hashtags\/suggestions$/, hashtagSuggestions],
   ['GET', /^\/api\/hashtags\/followed$/, followedHashtags],
   ['GET', /^\/api\/hashtags\/(?<tag>[^/]+)$/, hashtagFeed],
@@ -16879,6 +17188,7 @@ const ROUTES = [
   ['POST', /^\/api\/hashtags\/(?<tag>[^/]+)\/mute$/, muteHashtag],
   ['DELETE', /^\/api\/hashtags\/(?<tag>[^/]+)\/mute$/, muteHashtag],
   ['GET', /^\/api\/saved$/, listSavedPosts],
+  ['GET', /^\/api\/posts\/counts$/, postCounts],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)$/, getPost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/seen$/, markPostSeen],
@@ -17251,12 +17561,15 @@ export default {
       const websiteHost = url.hostname === 'esogram.com' || url.hostname === 'www.esogram.com';
       const backendPath = url.pathname === '/api' || url.pathname.startsWith('/api/') ||
         url.pathname === '/media' || url.pathname.startsWith('/media/');
-      // Consolidate public website URLs on the canonical apex host without
-      // changing API or media traffic that may still use the www hostname.
-      if (url.hostname === 'www.esogram.com' && !backendPath &&
-          (request.method === 'GET' || request.method === 'HEAD')) {
+      // Serve public pages only from the canonical HTTPS apex host.
+      // Keep API/media routes on either hostname untouched for older clients.
+      if (websiteHost && !backendPath &&
+          (request.method === 'GET' || request.method === 'HEAD') &&
+          (url.protocol !== 'https:' || url.hostname !== 'esogram.com')) {
         const canonicalUrl = new URL(request.url);
+        canonicalUrl.protocol = 'https:';
         canonicalUrl.hostname = 'esogram.com';
+        canonicalUrl.port = '';
         return Response.redirect(canonicalUrl.toString(), 301);
       }
       if (websiteHost && !backendPath && (request.method === 'GET' || request.method === 'HEAD') && env.ASSETS) {
@@ -17303,11 +17616,19 @@ export default {
           }
         }
       }
+      if (request.method === 'GET' && url.pathname === '/api/home') {
+        const snapshot = await homeFromSnapshot(request, env, url);
+        if (snapshot) return snapshot;
+      }
       for (const [method, pattern, handler] of ROUTES) {
         if (method !== request.method) continue;
         const match = pattern.exec(url.pathname);
         if (!match) continue;
-        return await handler(request, env, match.groups ?? {});
+        const response = await handler(request, env, match.groups ?? {});
+        if (request.method !== 'GET' && response.ok && HOME_INVALIDATING_PATH.test(url.pathname)) {
+          await clearHomeSnapshots(env);
+        }
+        return response;
       }
       return json({ error: { code: 'not_found', message: 'No such endpoint' } }, 404);
     } catch (res) {

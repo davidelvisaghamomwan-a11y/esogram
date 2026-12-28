@@ -41,6 +41,8 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
+      - name: Test Bright Data Instagram provider
+        run: npm run test:brightdata-instagram
       - name: Test saved login and biometrics
         run: node --test scripts/account-snapshot-persistence.test.cjs scripts/saved-login-persistence.test.cjs scripts/secure-auth-storage.test.cjs scripts/biometric-firebase-sdk.test.cjs scripts/biometric-login-flow.test.cjs scripts/biometric-login.test.cjs
       - name: Test account verification and logout
@@ -56,7 +58,7 @@ jobs:
       - name: ESLint
         run: npm run lint
       - name: Test startup and Google sign-in
-        run: node --test scripts/startup-google.test.cjs scripts/google-auth-flow.test.cjs scripts/startup-splash.test.cjs scripts/android-home-launch.test.cjs scripts/android-home-background.test.cjs scripts/launch-clean-state.test.mjs
+        run: node --test scripts/startup-google.test.cjs scripts/google-auth-flow.test.cjs scripts/startup-splash.test.cjs scripts/android-home-launch.test.cjs scripts/android-home-background.test.cjs scripts/launch-clean-state.test.mjs scripts/background-resume.test.mjs
       - name: AI character generation and scheduling tests
         run: node scripts/ai-characters.test.mjs && node scripts/ai-characters-social.test.mjs && node scripts/ai-character-automation.test.mjs && node scripts/character-profile-folders.test.mjs && node scripts/comment-unification.test.mjs && node scripts/profile-post-count.test.mjs && node scripts/profile-pins.test.cjs
       - name: For You ranking tests

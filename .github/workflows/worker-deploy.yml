@@ -130,9 +130,10 @@ jobs:
           // Both public hosts must serve the website and the release association
           // while continuing to route API traffic to this Worker.
           const { readFileSync } = await import('node:fs');
-          const { verifyDomainDeployment, verifySupportDeployment } = await import('./scripts/check-domain-deployment.mjs');
+          const { verifyDomainDeployment, verifyCanonicalRedirects, verifySupportDeployment } = await import('./scripts/check-domain-deployment.mjs');
           const expectedLinks = JSON.parse(readFileSync('public/.well-known/assetlinks.json', 'utf8'));
           const { verifySeoDeployment } = await import('./scripts/check-seo-deployment.mjs');
+          await verifyCanonicalRedirects();
           for (const host of ['https://esogram.com', 'https://www.esogram.com']) {
             await verifyDomainDeployment(host, expectedLinks);
             await verifySeoDeployment(host);

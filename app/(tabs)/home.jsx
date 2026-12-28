@@ -63,7 +63,9 @@ import {
   fetchDeliveredAds,
   recordAdEvent,
 } from '@/lib/api';
-import { isFeedApiConfigured, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { createFeedSessionSeed, isFeedApiConfigured, loadFollowingFeedPage, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { readLocalSeenFeedIds, recordFeedImpressions } from '@/lib/feedSeen';
+import { isHeldByLocalChange, markLocalLikeChange, useLiveCounts } from '@/lib/liveCounts';
 import { fetchAllFollowingRemote } from '@/lib/followApi';
 import { readCachedAi, readCachedHome, syncHomeCache, writeCachedAi, writeCachedHome } from '@/lib/feedCache';
 import { takeAndroidHomePage, takeAndroidHomeProfile } from '@/lib/androidHomeLaunch';
@@ -349,11 +351,31 @@ const Home = () => {
   const feedViewReadyRef = useRef(feedViewReady);
   feedViewReadyRef.current = feedViewReady;
   const refreshHomeOnResume = useRef(() => {});
+  // Following feed seed: new on cold start and on explicit refresh.
+  const followingSeedRef = useRef(createFeedSessionSeed());
+  const [seenFeedIds, setSeenFeedIds] = useState([]);
+  const seenFeedIdsRef = useRef(seenFeedIds);
+  seenFeedIdsRef.current = seenFeedIds;
 
   useEffect(() => { seenHashtagPosts.current = null; setNewHashtagPosts(0); }, [me]);
+  // Local seen cache: keeps seen videos out of the unseen tiers on re-entry.
+  useEffect(() => {
+    let alive = true;
+    if (!me) {
+      setSeenFeedIds([]);
+      return () => { alive = false; };
+    }
+    void readLocalSeenFeedIds(me).then((ids) => {
+      if (!alive || !ids.length) return;
+      setSeenFeedIds((previous) => Array.from(new Set([...ids, ...previous])));
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [me]);
   useEffect(() => {
     if (feedOwner.current.username === me && feedOwner.current.id === suggestionOwnerId) return;
     feedOwner.current = { username: me, id: suggestionOwnerId };
+    followingSeedRef.current = createFeedSessionSeed();
+    setSeenFeedIds([]);
     setPosts([]);
     setStartupPreview(null);
     queuedHome.current = null;
@@ -378,6 +400,15 @@ const Home = () => {
   useEffect(() => {
     if (!visibleId) setStartedVideoId(null);
   }, [visibleId]);
+  // Marks posts as seen locally and queues one batch for the Worker.
+  const recordSeenIds = useCallback((ids) => {
+    if (!me || !ids.length) return;
+    recordFeedImpressions(me, ids);
+    setSeenFeedIds((previous) => {
+      const next = Array.from(new Set([...previous, ...ids]));
+      return next.length === previous.length ? previous : next;
+    });
+  }, [me]);
 
   const showNote = useCallback((message) => {
     setNote(message);
@@ -474,7 +505,13 @@ const Home = () => {
       }).catch(() => {});
     }
     try {
-      const pageRequest = (options?.signal ? null : takeAndroidHomePage(feedView, PAGE_SIZE)) ?? loadHomeFeed(null, PAGE_SIZE, feedView, options?.signal);
+      const pageRequest = feedView === 'following'
+        ? loadFollowingFeedPage({ cursor: null, limit: PAGE_SIZE, sessionSeed: followingSeedRef.current, excludeIds: seenFeedIdsRef.current })
+        : (options?.signal ? null : takeAndroidHomePage(feedView, PAGE_SIZE)) ?? loadHomeFeed(null, PAGE_SIZE, feedView, options?.signal);
+      // The ranked Following feed has no story row, so the bubbles come from the normal Following home page.
+      const followingStoryRequest = feedView === 'following'
+        ? loadHomeFeed(null, PAGE_SIZE, 'following', options?.signal).catch(() => null)
+        : null;
       const storySync = options?.signal ? Promise.resolve() : useStoryStore.getState().syncFromServer().catch(() => {});
       if (!options?.signal) {
         void fetchLiveSessions().catch(() => []).then((liveNow) => {
@@ -485,13 +522,14 @@ const Home = () => {
         });
       }
       const page = await pageRequest;
+      const storyPage = followingStoryRequest ? await followingStoryRequest : page;
       networkDone = !page.error;
       if (!isCurrent()) return;
       const safePosts = Array.isArray(page?.posts) ? page.posts.filter((post) => post && typeof post.id === 'string' && post.author && typeof post.author.username === 'string' && Array.isArray(post.media)) : [];
       const hashtagIds = safePosts.filter((post) => post.source === 'followedHashtag').map((post) => post.id);
       if (feedView === 'forYou' && !page.error && seenHashtagPosts.current) setNewHashtagPosts(hashtagIds.filter((id) => !seenHashtagPosts.current.has(id)).length);
       if (feedView === 'forYou' && !page.error) seenHashtagPosts.current = new Set(hashtagIds);
-      const safeStories = Array.isArray(page?.stories) ? page.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : [];
+      const safeStories = Array.isArray(storyPage?.stories) ? storyPage.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : [];
       const filtered = safePosts.filter((post) => !hiddenPostIds.includes(post.id));
       let nextPosts = filtered;
       const focusId = feedView === 'forYou' ? focusTargetRef.current : null;
@@ -778,6 +816,8 @@ const Home = () => {
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     setSuggestedRefresh((value) => value + 1);
+    // A pull-to-refresh is a new session: new random order for Following.
+    followingSeedRef.current = createFeedSessionSeed();
     try {
       await Promise.all([
         loadFirstPage(),
@@ -795,7 +835,15 @@ const Home = () => {
     if (!cursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await loadHomeFeed(cursor, PAGE_SIZE, feedView);
+      const page = feedView === 'following'
+        ? await loadFollowingFeedPage({
+          cursor,
+          limit: PAGE_SIZE,
+          sessionSeed: followingSeedRef.current,
+          // Skip what was seen and what is already on screen.
+          excludeIds: [...seenFeedIdsRef.current, ...postsOnScreen.current.map((post) => post.id)],
+        })
+        : await loadHomeFeed(cursor, PAGE_SIZE, feedView);
       setPosts((current) => {
         const existing = new Set(current.map((post) => post.id));
         const incoming = page.posts.filter(
@@ -814,6 +862,7 @@ const Home = () => {
   const handleToggleLike = useCallback(async (post) => {
     if (!guardRestrictedAction('like')) return;
     const liked = !post.likedByMe;
+    markLocalLikeChange(post.id);
     setPosts((current) =>
       current.map((item) =>
         item.id === post.id
@@ -992,6 +1041,24 @@ const Home = () => {
   );
   // The dropdown decides which posts reach the list; blocked, muted and gone
   // accounts are filtered out first, as before.
+  // Live counts: likes and comments on the loaded posts refresh every 15 s.
+  // Only posts whose numbers actually moved are replaced, so the list does
+  // not redraw when nothing changed.
+  const applyLiveCounts = useCallback((counts) => {
+    setPosts((current) => {
+      let changed = false;
+      const next = current.map((post) => {
+        const live = counts[post.id];
+        if (!live || isHeldByLocalChange(post.id)) return post;
+        if (post.likes === live.likes && Boolean(post.likedByMe) === live.liked && post.liveCommentCount === live.comments) return post;
+        changed = true;
+        return { ...post, likes: live.likes, likedByMe: live.liked, liveCommentCount: live.comments };
+      });
+      return changed ? next : current;
+    });
+  }, []);
+  const liveCountIds = useMemo(() => posts.map((post) => post.id), [posts]);
+  useLiveCounts(liveCountIds, applyLiveCounts);
   const feedPosts = useMemo(() => {
     // A caption edited from this screen is newer than the page that loaded it.
     const withEdits = posts.map((post) =>
@@ -1114,6 +1181,17 @@ const Home = () => {
     }, 60);
     return () => clearTimeout(timer);
   }, [focusTargetId, feedListItems, feedView]);
+  // A post counts as seen after it stays on screen for 1.5 seconds.
+  const visibleFeedPostId = useMemo(() => (
+    feedView === 'following' && visibleId && feedListItems.some((row) => row.type === 'post' && row.post.id === visibleId)
+      ? visibleId
+      : null
+  ), [feedView, feedListItems, visibleId]);
+  useEffect(() => {
+    if (!visibleFeedPostId || !me) return undefined;
+    const timer = setTimeout(() => recordSeenIds([visibleFeedPostId]), 1500);
+    return () => clearTimeout(timer);
+  }, [visibleFeedPostId, me, recordSeenIds]);
   const cachedPhotos = feedView === 'forYou' && startupPreview?.owner === suggestionOwnerId
     ? (startupPreview?.photos ?? []).filter(({ id, username }) =>
         !hiddenPostIds.includes(id) && !pendingDeleteIds.includes(id) && !blockedUsers.includes(username) &&

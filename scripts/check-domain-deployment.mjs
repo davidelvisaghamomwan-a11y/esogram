@@ -58,3 +58,22 @@ export async function verifySupportDeployment(origin, fetchImpl = fetch) {
     }
   }
 }
+
+/** Require all public website aliases to redirect to the HTTPS apex host. */
+export async function verifyCanonicalRedirects(fetchImpl = fetch) {
+  const cases = [
+    ['http://esogram.com/', 'https://esogram.com/'],
+    ['http://www.esogram.com/', 'https://esogram.com/'],
+    ['https://www.esogram.com/', 'https://esogram.com/'],
+  ];
+  for (const [source, target] of cases) {
+    const response = await fetchImpl(source, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+    });
+    const location = response.headers.get('location');
+    if (response.status !== 301 || location !== target) {
+      throw new Error(source + ' must return HTTP 301 to ' + target + ' (got ' + response.status + ', ' + location + ')');
+    }
+  }
+}

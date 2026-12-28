@@ -13,8 +13,11 @@ const findPage = (route) => {
 const requireMatch = (html, pattern, label) => { if (!pattern.test(html)) fail('Missing ' + label); };
 
 const home = findPage('/').html;
-requireMatch(home, /<title>Esogram/, 'homepage title');
-requireMatch(home, /<meta name="description" content="Esogram is a social networking app/, 'homepage description');
+requireMatch(home, /<title>Esogram Social Network/, 'homepage title');
+requireMatch(home, /<meta name="description" content="Esogram is an independent social networking platform created by David Elvis Aghamomwan/, 'homepage description');
+requireMatch(home, /Esogram — a social network for sharing moments and connecting/, 'server-rendered public homepage introduction');
+requireMatch(home, /About Esogram/, 'homepage public About link');
+requireMatch(home, /Privacy policy/, 'homepage public Privacy Policy link');
 requireMatch(home, /<link rel="canonical" href="https:\/\/esogram\.com\/"/, 'homepage canonical');
 requireMatch(home, /property="og:title"/, 'Open Graph title');
 requireMatch(home, /property="og:description"/, 'Open Graph description');

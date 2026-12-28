@@ -1,6 +1,0 @@
-{
-  "name": "Esogram",
-  "description": "Web client connected live to the Esogram social platform API — browse the home feed, stories, explore grid, vertical reels, search, and creator profiles.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

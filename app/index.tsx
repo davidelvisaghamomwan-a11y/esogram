@@ -11,7 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
@@ -50,6 +50,8 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { confirm } from '@/utils/confirm';
 import { goReplace } from '@/utils/navigation';
 import { restoreAndroidHome } from '@/lib/androidHomeLaunch';
+import { launchedFromDeepLink, readBackgroundResume } from '@/lib/backgroundResume';
+import { ensureLaunchCleanup } from '@/lib/launchCleanup';
 import { auth, authPersistenceReady, restoreSavedLoginPersistence } from '@/lib/firebase';
 import { dobProblem, isoFromParts, partsFromISO, type DobParts } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
@@ -149,6 +151,13 @@ export default function App() {
     return true;
   };
 
+  const coldStartDestination = async (): Promise<string> => {
+    await ensureLaunchCleanup();
+    if (Platform.OS === 'web' || reactivateMode || cancelDeletionMode) return '/home';
+    if (await launchedFromDeepLink()) return '/home';
+    return (await readBackgroundResume(auth?.currentUser?.uid ?? '')) ?? '/home';
+  };
+
   // Restore an existing Firebase session before showing the login form.
   // This keeps users signed in across force-closes and device restarts.
   useEffect(() => {
@@ -204,19 +213,24 @@ export default function App() {
               profile = null;
             }
             if (!active) return;
-            if (needsEmailVerification) {
+            if (needsEmailVerification && !profile?.emailVerified) {
               // The Worker confirms the email by code, so its flag is the truth.
-              router.replace(profile?.emailVerified ? '/home' : '/verify-email');
+              router.replace('/verify-email');
               return;
             }
-            router.replace('/home');
+            const destination = profile ? await coldStartDestination() : '/home';
+            if (!active) return;
+            router.replace(destination as never);
             return;
           }
         }
         const profile = await (Platform.OS === 'android' && !reactivateMode && !cancelDeletionMode
           ? restoreAndroidHome(fetchSessionUser, () => active)
           : fetchSessionUser());
-        if (active && profile) router.replace('/home');
+        if (active && profile) {
+          const destination = await coldStartDestination();
+          if (active) router.replace(destination as never);
+        }
       } catch (err) {
         // A temporary network/server failure must not erase the saved Firebase session.
         // A 403 disabled/suspended account is not temporary: open the reason page.
@@ -695,6 +709,25 @@ export default function App() {
           />
         </View>
 
+        {Platform.OS === 'web' ? (
+          <View style={styles.publicIntro}>
+            <Text accessibilityRole="header" style={styles.publicTitle}>
+              Esogram — a social network for sharing moments and connecting.
+            </Text>
+            <Text style={styles.publicDescription}>
+              Esogram is an independent social networking platform created by David Elvis Aghamomwan.
+              Share photos and videos, publish Stories and Reels, discover creators, and connect
+              through direct messages and live experiences.
+            </Text>
+            <View style={styles.publicLinks}>
+              <Link href="/about" style={styles.publicLink}>About Esogram</Link>
+              <Link href="/help" style={styles.publicLink}>Help centre</Link>
+              <Link href="/privacy-policy" style={styles.publicLink}>Privacy policy</Link>
+              <Link href="/terms-of-service" style={styles.publicLink}>Terms of service</Link>
+            </View>
+          </View>
+        ) : null}
+
         {!twoFactorPrompt && !linking ? (
           <>
             <View style={styles.field}>
@@ -941,6 +974,39 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   logo: {
     alignSelf: 'center',
     marginBottom: 26,
+  },
+  publicIntro: {
+    width: '100%',
+    maxWidth: 620,
+    alignSelf: 'center',
+    marginBottom: 24,
+    gap: 10,
+  },
+  publicTitle: {
+    color: theme.text,
+    fontSize: 20,
+    lineHeight: 27,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  publicDescription: {
+    color: theme.textMuted,
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'center',
+  },
+  publicLinks: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    columnGap: 16,
+    rowGap: 8,
+    marginTop: 4,
+  },
+  publicLink: {
+    color: theme.accent,
+    fontSize: 13,
+    fontWeight: '600',
   },
   field: {
     flexDirection: 'row',
