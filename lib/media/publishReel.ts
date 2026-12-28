@@ -177,10 +177,11 @@ async function publishVideoReelInner(input: {
     hd = await makeReelVariantVideo(uploadInput, 720, { signal: input.signal });
   } catch (error) {
     if (input.signal.aborted) throw error;
+    throw new Error('This video could not be converted to a playable format. Please try again.');
   }
-  // Fail closed: never publish the unconverted original as the reel's main file.
-  if (!hd) throw new Error('This video could not be converted to a playable format. Please try again.');
-  highQuality = hd;
+  // A build without an encoder (web) keeps the original. If the encoder exists
+  // and fails, makeReelVariantVideo throws and the reel is not published.
+  if (hd) highQuality = hd;
   try {
     lowQuality = (await makeReelVariantVideo(uploadInput, 360, { signal: input.signal })) ?? (await makeLowQualityVideo(uploadInput, { signal: input.signal }));
   } catch (error) {

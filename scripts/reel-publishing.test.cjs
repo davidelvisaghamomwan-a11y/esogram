@@ -15,6 +15,7 @@ const transpile = (path, mocks) => {
 };
 let calls = [];
 let failUpload = false;
+let failVariant = false;
 let generatedPoster = null;
 let produceVariants = false;
 const picked = { uri: 'local-video', kind: 'video', fileName: 'video.mp4', mimeType: 'video/mp4', width: 720, height: 1280, fileSize: 1024, durationMs: 5000 };
@@ -22,6 +23,7 @@ const mocks = {
   '@/lib/media/musicDucking': { musicDuckingWindow: () => undefined },
   '@/lib/api': { createPost: async (input) => { calls.push(['create', input]); return { row: { id: 'server-id' }, mocked: false }; } },
   '@/lib/media': { DEFAULT_QUALITY: 'balanced', makeReelVariantVideo: async (media, quality) => {
+    if (failVariant) throw new Error('encoder failed');
     if (!produceVariants) return null;
     calls.push(['variant', media.uri, quality]);
     return { ...media, uri: `variant-${quality}`, fileName: `variant-${quality}.mp4` };
@@ -75,6 +77,10 @@ const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1
   assert.equal(calls.at(-1)[1].lowKey, 'post/user/variant-360.mp4');
   produceVariants = false;
 
+  calls = []; failVariant = true;
+  await assert.rejects(() => publishVideoReel(base), /could not be converted/);
+  assert.ok(!calls.some((c) => c[0] === 'upload' || c[0] === 'create'), 'failed encoder must not publish the original');
+  failVariant = false;
   calls = []; failUpload = true;
   await assert.rejects(() => publishVideoReel(base), /network error/);
   assert.ok(!calls.some((c) => c[0] === 'create'), 'failed upload must not publish a row');

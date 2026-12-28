@@ -516,7 +516,7 @@ export async function makeReelVariantVideo(
       (progress) => options.onProgress?.('compressing', progress)
     );
     cancellationId = null;
-    if (!uri || uri === media.uri) return null;
+    if (!uri || uri === media.uri) throw new Error('The video encoder did not create a new file.');
     if (options.signal?.aborted) throw new Error('cancelled');
     const target = fitWithin(media.width, media.height, maxDimension);
     return {
@@ -529,10 +529,10 @@ export async function makeReelVariantVideo(
       fileSize: await localFileSize(uri),
       durationMs: media.durationMs,
     };
-  } catch {
+  } catch (error) {
     cancellationId = null;
     if (options.signal?.aborted) throw new Error('cancelled');
-    return null;
+    throw error;
   }
 }
 
