@@ -2396,11 +2396,12 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const tags = await characterTags(env, params.id, postId, validatePostCaption(rawBody, HttpError), now());
       const body = tags.caption;
       const scheduledAt = Object.prototype.hasOwnProperty.call(input, 'scheduledAt') ? scheduledTime(input.scheduledAt) : null;
-      await findCharacter(env, params.id);
+      const character = await findCharacter(env, params.id);
       // The admin may credit a catalogue track already mixed into the video.
       const track = typeof input.audioId === 'string' ? input.audioId.trim() : '';
-      const title = typeof input.audioName === 'string' ? input.audioName.trim().slice(0, 160) : '';
-      const artist = typeof input.audioArtist === 'string' ? input.audioArtist.trim().slice(0, 160) : '';
+      let title = typeof input.audioName === 'string' ? input.audioName.trim().slice(0, 160) : '';
+      let artist = typeof input.audioArtist === 'string' ? input.audioArtist.trim().slice(0, 160) : '';
+      let audioTrackId = track;
 
       const namespace = scheduledAt ? 'ai-scheduled' : 'ai-character';
       const cleanupKeys = new Set();
@@ -2502,6 +2503,14 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         if (track && (!isVideo || !/^[A-Za-z0-9-]{1,96}$/.test(track) || track.startsWith('audio-original-') || !title || !artist)) {
           throw invalid('A video soundtrack needs a catalogue track ID, name and artist.');
         }
+        // An uploaded AI video carries its own music. When the admin gives song
+        // details (without an existing catalogue track), register that music as
+        // this post's original track so the editor sound picker lists it.
+        if (isVideo && !track && (title || artist)) {
+          audioTrackId = `audio-original-${postId}`;
+          title = title || 'Original audio';
+          artist = artist || character?.name || character?.handle || 'AI character';
+        }
         if (scheduledAt) {
           scheduledTime(scheduledAt); // Uploads can finish after the selected time.
           const result = await run(env, `INSERT INTO ai_character_scheduled_posts
@@ -2509,7 +2518,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
             SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
           postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null,
           isVideo ? 'video' : 'image', scheduledAt, now(), posterKey, coverThumb, coverPreview, lowKey,
-          thumbKeysJson, previewKeysJson, mediaMetadataJson, track || null, title || null, artist || null, params.id);
+          thumbKeysJson, previewKeysJson, mediaMetadataJson,
+          audioTrackId || null, audioTrackId ? title : (title || null), audioTrackId ? artist : (artist || null), params.id);
           if (!changed(result)) throw missing();
           cleanupKeys.clear();
           return json({ id: postId, scheduled_at: scheduledAt }, 201);
@@ -2523,7 +2533,11 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
             SELECT p.id, p.character_id, COALESCE(p.media_key, ''), p.poster_key, p.thumb_key, p.preview_key, p.low_key,
               CASE WHEN COALESCE(p.media_key, '') = '' THEN 'text' ELSE p.media_type END,
               NULLIF(p.body, ''), p.created_at, CASE WHEN COALESCE(p.media_key, '') = '' THEN 1 ELSE 0 END, ?, ?, ?, 0
-            FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`).bind(track || null, title || null, artist || null, postId),
+            FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`).bind(
+              audioTrackId || null,
+              audioTrackId ? title : (title || null),
+              audioTrackId ? artist : (artist || null),
+              postId),
           ...tags.statements,
         ]);
         if (!changed(result)) throw missing();

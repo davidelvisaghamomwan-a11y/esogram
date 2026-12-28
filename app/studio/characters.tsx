@@ -1083,11 +1083,10 @@ export default function AiCharactersScreen() {
                       {button('Remove post video', () => { setVideo(null); setAudioId(''); setAudioName(''); setAudioArtist(''); }, false, false, true)}
                     </View> : null}
                     {video ? <>
-                      {input('Soundtrack ID (optional; already mixed into video)', audioId, setAudioId, 96)}
-                      {audioId.trim() ? <>
-                        {input('Song name', audioName, setAudioName, 160)}
-                        {input('Artist', audioArtist, setAudioArtist, 160)}
-                      </> : null}
+                      <Text style={{ color: theme.textMuted }}>Music in this video is added to the Esogram music catalog automatically. Song details are optional.</Text>
+                      {input('Song name (optional)', audioName, setAudioName, 160)}
+                      {input('Artist (optional)', audioArtist, setAudioArtist, 160)}
+                      {input('Existing catalogue track ID (optional)', audioId, setAudioId, 96)}
                     </> : null}
                     <View style={styles.actions}>
                       {button('Post now', () => setScheduleEnabled(false), false, !scheduleEnabled)}
@@ -1131,7 +1130,9 @@ export default function AiCharactersScreen() {
                       photos,
                       video,
                       scheduledAt: when ?? null,
-                      soundtrack: video && audioId.trim() ? { audioId, audioName, audioArtist } : undefined,
+                      soundtrack: video && (audioId.trim() || audioName.trim() || audioArtist.trim())
+                        ? { audioId, audioName, audioArtist }
+                        : undefined,
                       previewUri: photos[0]?.uri ?? null,
                     });
                     resetComposer();

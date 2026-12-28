@@ -187,3 +187,32 @@ test('editor wires the freeze tool, still preview and still export metadata', ()
   const native = fs.readFileSync('modules/esogram-audio-mixer/android/src/main/java/com/esogram/audiomixer/VideoExporter.kt', 'utf8');
   assert.match(native, /if \(segment\.still\) mediaBuilder\.setImageDurationMs/);
 });
+
+test('split and freeze keep one AutoCut clip id, and discard clears the plan', () => {
+  store.getState().initEditor([asset('one')], 'reel');
+  const originalId = store.getState().clips[0].id;
+  store.getState().setAutoCutPlan({ presetId: 'fast_punch', maxDurationMs: 15000, clipId: originalId, segments: [
+    { id: 'a', startMs: 0, endMs: 4000, playbackRate: 1, transition: 'cut' },
+    { id: 'b', startMs: 4000, endMs: 8000, playbackRate: 1, transition: 'punch_zoom' },
+  ] });
+  // A split at 0.1s on a 8s clip must be allowed and must keep the original id once.
+  store.getState().setPlayhead(0.1);
+  assert.equal(store.getState().splitAtPlayhead(), true);
+  let state = store.getState();
+  assert.equal(state.clips.length, 2);
+  assert.equal(state.clips.filter((clip) => clip.id === originalId).length, 1);
+  // The AutoCut id moves to the larger half so a tiny 0.1s clip does not get the plan.
+  assert.ok(state.clips.some((clip) => clip.id === originalId && clip.start === 0.1 && clip.end === 8));
+  // Freezing the right half creates three clips; the AutoCut id stays unique.
+  const main = state.clips.find((clip) => clip.id === originalId);
+  assert.equal(store.getState().addFreezeFrame(main.id, 2, 'file:///freeze.jpg', 2), 2);
+  state = store.getState();
+  assert.equal(state.clips.length, 4);
+  assert.equal(state.clips.filter((clip) => clip.id === originalId).length, 1);
+  // Deleting the AutoCut clip clears the plan instead of breaking export.
+  const planId = state.autoCutPlan.clipId;
+  const planIndex = state.clips.findIndex((clip) => clip.id === planId);
+  store.getState().setCurrentClip(planIndex);
+  assert.equal(store.getState().discardClip(planIndex), true);
+  assert.equal(store.getState().autoCutPlan, null);
+});

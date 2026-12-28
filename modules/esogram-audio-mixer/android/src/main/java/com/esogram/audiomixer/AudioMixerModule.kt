@@ -75,8 +75,7 @@ class AudioMixerModule : Module() {
     }
     Function("supportsFourEffect") { true }
     Function("supportsMotionBlur") { true }
-    // Reverse export needs a native pre-pass; keep the JS feature gated until then.
-    Function("supportsClipReverse") { false }
+    Function("supportsClipReverse") { true }
     Function("supportsClipAnimation") { true }
     Function("supportsMusicFade") { true }
     AsyncFunction("setMotionBlurPreview") Coroutine { videoPlayer: VideoPlayer, strength: Double ->

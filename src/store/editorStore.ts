@@ -51,7 +51,7 @@ import { clamp } from '../utils/format';
 /** A clip can never be trimmed shorter than this. */
 export const MIN_CLIP_SECONDS = 0.5;
 /** A split needs at least this much video on both sides of the playhead. */
-export const SPLIT_MARGIN_SECONDS = 0.2;
+export const SPLIT_MARGIN_SECONDS = 0.05;
 /** A photo acts as a 3 second clip on the timeline. */
 export const PHOTO_CLIP_SECONDS = 3;
 /** First Draft needs at least this many clips. */
@@ -749,12 +749,18 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       return false;
     }
     // A reversed clip plays from end to start, so its timeline left half owns the later source range.
+    // Keep one clip id so an AutoCut plan still finds exactly one clip. Put the
+    // id on the larger half, so a split near the start does not apply the plan to
+    // a tiny clip.
+    const leftDuration = clip.reverse ? clip.end - splitSource : splitSource - clip.start;
+    const rightDuration = clip.reverse ? splitSource - clip.start : clip.end - splitSource;
+    const keepIdOnLeft = state.autoCutPlan?.clipId !== clip.id || leftDuration >= rightDuration;
     const left: EditorClip = clip.reverse
-      ? { ...clip, id: nextId('clip'), start: splitSource, end: clip.end }
-      : { ...clip, id: nextId('clip'), end: splitSource };
+      ? { ...clip, id: keepIdOnLeft ? clip.id : nextId('clip'), start: splitSource, end: clip.end }
+      : { ...clip, id: keepIdOnLeft ? clip.id : nextId('clip'), end: splitSource };
     const right: EditorClip = clip.reverse
-      ? { ...clip, id: nextId('clip'), start: clip.start, end: splitSource }
-      : { ...clip, id: nextId('clip'), start: splitSource };
+      ? { ...clip, id: keepIdOnLeft ? nextId('clip') : clip.id, start: clip.start, end: splitSource }
+      : { ...clip, id: keepIdOnLeft ? nextId('clip') : clip.id, start: splitSource };
     const clips = [
       ...state.clips.slice(0, state.currentClip),
       left,
@@ -784,11 +790,12 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     const margin = 0.05;
     const hasLeft = at - clip.start > margin;
     const hasRight = clip.end - at > margin;
+    const keepIdOnRight = !hasLeft;
     const left: EditorClip | null = hasLeft
-      ? (clip.reverse ? { ...clip, id: nextId('clip'), start: at, end: clip.end } : { ...clip, id: nextId('clip'), end: at })
+      ? (clip.reverse ? { ...clip, id: keepIdOnRight ? nextId('clip') : clip.id, start: at, end: clip.end } : { ...clip, id: keepIdOnRight ? nextId('clip') : clip.id, end: at })
       : null;
     const right: EditorClip | null = hasRight
-      ? (clip.reverse ? { ...clip, id: nextId('clip'), start: clip.start, end: at } : { ...clip, id: nextId('clip'), start: at })
+      ? (clip.reverse ? { ...clip, id: keepIdOnRight ? clip.id : nextId('clip'), start: clip.start, end: at } : { ...clip, id: keepIdOnRight ? clip.id : nextId('clip'), start: at })
       : null;
     const freeze: EditorClip = {
       id: nextId('clip'), uri: clip.uri, type: 'video', sourceDuration: clip.sourceDuration,
@@ -883,8 +890,10 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       start: remapTime(item.start),
       end: remapTime(item.end),
     })).filter((item) => item.end - item.start > 0.001);
+    const removedId = state.clips[index].id;
     set({
       clips,
+      ...(state.autoCutPlan?.clipId === removedId ? { autoCutPlan: null } : {}),
       texts: remap(state.texts),
       stickers: remap(state.stickers),
       captions: remap(state.captions),
@@ -923,6 +932,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
         : clip
     );
     const next: Partial<EditorState> = { clips, isPlaying: false };
+    if (state.autoCutPlan?.clipId === current.id) next.autoCutPlan = null;
     if (index === state.currentClip) {
       next.trimStart = 0;
       next.trimEnd = length;

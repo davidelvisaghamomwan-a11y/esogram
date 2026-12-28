@@ -144,6 +144,11 @@ object VideoExporter {
 
     val overlays = mutableListOf<TextureOverlay>()
     val bitmapCache = HashMap<String, Bitmap>()
+    val reverseTempFiles = mutableListOf<File>()
+    fun cleanupReverseFiles() {
+      reverseTempFiles.forEach { runCatching { it.delete() } }
+      reverseTempFiles.clear()
+    }
     try {
       options.overlays.orEmpty().forEach { overlay ->
         val frames = overlay.frames.orEmpty().mapNotNull { frame ->
@@ -192,6 +197,23 @@ object VideoExporter {
 
     val composition: Composition
     try {
+      // Reverse is not a Media3 time effect. Turn each reversed source range
+      // into a short silent backward MP4 before the normal export pass.
+      segments.forEach { segment ->
+        if (!segment.still && segment.reverse && segment.speedCurve == null) {
+          val sourceUri = segment.sourceUri ?: videoUri ?: throw IllegalStateException("Choose a video clip to reverse.")
+          val playback = segment.playbackSpeed ?: speed
+          val temp = File(context.cacheDir, "esogram-reverse-${UUID.randomUUID()}.mp4")
+          val durationMs = ReverseVideo.create(context, sourceUri, segment.startMs, segment.endMs, playback, temp)
+          reverseTempFiles.add(temp)
+          segment.sourceUri = Uri.fromFile(temp).toString()
+          segment.startMs = 0.0
+          segment.endMs = durationMs.toDouble()
+          segment.playbackSpeed = 1.0
+          segment.volume = 0.0
+          segment.reverse = false
+        }
+      }
       val editedItems = segments.mapIndexed { index, segment ->
         val mediaBuilder = MediaItem.Builder()
           .setUri(Uri.parse(segment.sourceUri ?: requireNotNull(videoUri)))
@@ -356,6 +378,7 @@ object VideoExporter {
       composition = builder.build()
     } catch (error: Throwable) {
       bitmapCache.values.forEach { it.recycle() }
+      cleanupReverseFiles()
       promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not prepare the timeline.", error)
       return
     }
@@ -369,6 +392,7 @@ object VideoExporter {
           .addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
               bitmapCache.values.forEach { it.recycle() }
+              cleanupReverseFiles()
               if (!outputFile.exists() || outputFile.length() <= 0L) {
                 outputFile.delete()
                 promise.reject("ERR_VIDEO_EXPORT", "The exported video is empty.", null)
@@ -389,6 +413,7 @@ object VideoExporter {
               exportException: ExportException,
             ) {
               bitmapCache.values.forEach { it.recycle() }
+              cleanupReverseFiles()
               outputFile.delete()
               Log.e("VideoExporter", "Export failed (${exportException.errorCodeName})", exportException)
               val message = exportException.message ?: "Video export failed"
@@ -400,6 +425,7 @@ object VideoExporter {
         transformer.start(composition, outputFile.absolutePath)
       } catch (error: Throwable) {
         bitmapCache.values.forEach { it.recycle() }
+        cleanupReverseFiles()
         outputFile.delete()
         promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not start video export.", error)
       }

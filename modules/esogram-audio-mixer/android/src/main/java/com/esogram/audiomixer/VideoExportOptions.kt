@@ -16,6 +16,8 @@ class VideoSegmentOption : Record {
   @Field var endMs: Double = 0.0
   @Field var playbackSpeed: Double? = null
   @Field var speedCurve: List<VideoSpeedChangeOption>? = null
+  /** Play this source range backward. Original audio is muted while reversed. */
+  @Field var reverse: Boolean = false
   /** Original-audio level for this clip only, from zero to one. */
   @Field var volume: Double? = null
   @Field var voicePitch: Double? = null

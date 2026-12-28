@@ -173,5 +173,9 @@ test('editor wires the reverse tool, preview loop and export guard', () => {
   assert.match(moduleSource, /export function supportsClipReverse\(\)/);
   assert.match(moduleSource, /validateReverse\(options\.segments\)/);
   const native = fs.readFileSync('modules/esogram-audio-mixer/android/src/main/java/com/esogram/audiomixer/AudioMixerModule.kt', 'utf8');
-  assert.match(native, /Function\("supportsClipReverse"\) \{ false \}/);
+  assert.match(native, /Function\("supportsClipReverse"\) \{ true \}/);
+  const exporter = fs.readFileSync('modules/esogram-audio-mixer/android/src/main/java/com/esogram/audiomixer/VideoExporter.kt', 'utf8');
+  assert.match(exporter, /ReverseVideo\.create\(/);
+  const reversePass = fs.readFileSync('modules/esogram-audio-mixer/android/src/main/java/com/esogram/audiomixer/ReverseVideo.kt', 'utf8');
+  assert.match(reversePass, /object ReverseVideo/);
 });

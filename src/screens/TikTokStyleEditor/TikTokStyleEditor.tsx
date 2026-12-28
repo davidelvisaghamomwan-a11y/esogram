@@ -32,6 +32,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { randomUUID } from 'expo-crypto';
 import * as MediaLibrary from 'expo-media-library';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -1461,8 +1462,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [voicePlaying, setVoicePlaying] = useState(false);
   const [voiceVolume, setVoiceVolume] = useState(DEFAULT_VOICE_VOLUME);
   const [keepOriginalSound, setKeepOriginalSound] = useState(true);
-  const voicePress = useRef<{ startedAt: number; wasRecording: boolean; pending: Promise<void> }>({
+  const voicePress = useRef<{ startedAt: number; releasedAt: number; wasRecording: boolean; pending: Promise<void> }>({
     startedAt: 0,
+    releasedAt: 0,
     wasRecording: false,
     pending: Promise.resolve(),
   });
@@ -1543,6 +1545,32 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setSelectedVideoOverlay(null);
     setSoundCues(normalizeSoundCues(draft?.soundCues));
     setAdjustments(normalizeVideoAdjustments(draft?.adjustments));
+    // A new pick starts clean. Never carry overlays, drawings, captions or
+    // audio from the previous editing session into fresh media.
+    if (!draft) {
+      setStrokes([]);
+      setCaptions([]);
+      setEditingCaption(null);
+      setSelectedCaptionId(null);
+      setCaptionStatus('idle');
+      setCaptionError(null);
+      setCaptionNotice(null);
+      setCaptionLanguage('auto');
+      setCaptionStyle({ ...DEFAULT_CAPTION_STYLE });
+      setVoiceUri(null);
+      setVoiceStart(0);
+      setVoiceSourceStart(0);
+      setVoiceDurationSec(0);
+      setVoiceSeconds(0);
+      setVoiceError(null);
+      setKeepOriginalSound(true);
+      setMusic(null);
+      setMusicMuted(false);
+      setMusicVolume(null);
+      setAutoCutPlan(null);
+      setAutoCutPreset('original');
+      setAutoCutPreviewPlan(null);
+    }
     if (draft) {
       const index = Math.max(0, Math.min(draft.clips.length - 1, draft.currentClip));
       useEditorStore.setState({ clips: draft.clips, texts: draft.texts, stickers: draft.stickers, speed: draft.speed, autoCutPlan: draft.autoCutPlan ?? null });
@@ -3787,7 +3815,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         }
         if (controller.signal.aborted) throw new Error('Cancelled.');
         report(12, 'Rendering timeline');
-        rendered = await renderEditorTimeline(timeline, overlays);
+        // The native encoder has no progress callback. Move the label forward
+        // while it works so a slow software export does not look stuck at 12%.
+        let tick = 12;
+        const progressTimer = setInterval(() => {
+          if (controller.signal.aborted) return;
+          tick = Math.min(90, tick + 1);
+          report(tick, 'Rendering timeline');
+        }, 1000);
+        try {
+          rendered = await renderEditorTimeline(timeline, overlays);
+        } finally {
+          clearInterval(progressTimer);
+        }
         if (controller.signal.aborted) {
           await deleteEditorTemp(rendered.uri);
           throw new Error('Cancelled.');
@@ -3903,7 +3943,19 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     }
     const permission = await MediaLibrary.requestPermissionsAsync(true);
     if (!permission.granted) throw new Error('Allow photo access to download.');
-    for (const file of files) await MediaLibrary.saveToLibraryAsync(file);
+    for (const file of files) {
+      const ext = /\.mp4(?:$|[?#])/i.test(file) ? 'mp4' : /\.png(?:$|[?#])/i.test(file) ? 'png' : 'jpg';
+      // A content:// picker URI or a temp path without a clear extension makes
+      // Android MediaStore guess the wrong collection. Copy to a clean cache
+      // file name first, then save that file to the gallery.
+      const clean = `${FileSystem.cacheDirectory}esogram-save-${Date.now()}-${randomUUID()}.${ext}`;
+      try {
+        await FileSystem.copyAsync({ from: file, to: clean });
+        await MediaLibrary.saveToLibraryAsync(clean);
+      } finally {
+        await FileSystem.deleteAsync(clean, { idempotent: true }).catch(() => {});
+      }
+    }
   }, []);
 
   const post = useCallback(async (unlockClean?: (files: string[]) => void) => {
@@ -4885,6 +4937,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const lifecycleRef = useRef<(active: boolean) => void>(() => {});
   lifecycleRef.current = (nextActive) => {
     if (appActiveRef.current === nextActive) return;
+    // The Android microphone permission dialog briefly pauses the activity.
+    // Keep the Voiceover screen open so recording can start once it closes.
+    if (!nextActive && voiceStartPending.current) return;
     appActiveRef.current = nextActive;
     if (!nextActive) { timelineSeekVersion.current += 1; pendingTimelineSeek.current = null; setVideoStatus(null); }
     setAppActive(nextActive);
@@ -5055,13 +5110,17 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const onVoicePressIn = useCallback(() => {
     const wasRecording = voiceRecordingRef.current;
     const pending = wasRecording ? Promise.resolve() : startVoice();
-    voicePress.current = { startedAt: Date.now(), wasRecording, pending };
+    voicePress.current = { startedAt: Date.now(), releasedAt: 0, wasRecording, pending };
   }, [startVoice]);
 
   const onVoicePressOut = useCallback(async () => {
+    // Read the release time before awaiting mic setup. A permission dialog can
+    // take longer than VOICE_HOLD_MS; that wait is not a long press.
+    const releasedAt = Date.now();
+    voicePress.current.releasedAt = releasedAt;
     const { startedAt, wasRecording, pending } = voicePress.current;
     await pending;
-    const held = Date.now() - startedAt >= VOICE_HOLD_MS;
+    const held = releasedAt - startedAt >= VOICE_HOLD_MS;
     if (wasRecording || held) await stopVoice();
   }, [stopVoice]);
 
@@ -7406,7 +7465,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 <ToolButton label="Reverse" accessibilityLabel="Reverse clip" disabled={busy} selected={Boolean(clip.reverse)}
                   onPress={() => { if (changeClipReverse(clip.id, true)) pauseVideo(); }} />
               </View>
-              <Text style={styles.sheetHint}>Reverse plays this clip backward. Original clip audio is muted. Saving reversed clips needs the next app update. Reset the speed curve before reversing.</Text>
+              <Text style={styles.sheetHint}>Reverse plays and saves this clip backward. Original clip audio is muted. Reset the speed curve before reversing.</Text>
             </>
           ) : null}
           {videoTool === 'time' ? (

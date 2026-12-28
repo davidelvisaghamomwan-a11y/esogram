@@ -3046,6 +3046,7 @@ async function aiCharacterMusicTracks(env, limit = 25, query = '') {
           AND COALESCE(p.moderation_status, 'approved') = 'approved'
           AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
           AND COALESCE(u.is_ai, 0) = 1
+          AND (COALESCE(p.audio_track_id, '') = '' OR p.audio_track_id LIKE 'audio-original-%')
           AND EXISTS (SELECT 1 FROM ai_characters c WHERE c.id = p.user_id AND c.active = 1)
           ${q ? "AND (COALESCE(p.audio_title, '') LIKE ? OR COALESCE(p.audio_artist, '') LIKE ? OR u.username LIKE ?)" : ''}
         ORDER BY (COALESCE(p.audio_title, '') <> '' AND lower(p.audio_title) <> 'original audio') DESC, p.created_at DESC

@@ -277,6 +277,28 @@ if (preview) {
   assert.equal(db.prepare("SELECT owner_id FROM original_audio WHERE id=?").get(entry.audio_id).owner_id, a.id);
   await call('DELETE', `${postPath}/${original.id}`);
 
+  // An AI video with its own music and optional song details is catalogued as
+  // an original track so the editor sound picker can list and stream it.
+  const namedForm = new FormData();
+  namedForm.append('body', 'Video with named music');
+  namedForm.append('audioName', 'Midnight Bloom');
+  namedForm.append('audioArtist', 'AI Singer');
+  namedForm.append('video', new Blob([new Uint8Array([0, 0, 0, 8])], { type: 'video/mp4' }), 'named.mp4');
+  const namedResponse = await dispatch(new Request(`https://example.test/api/${admin}/${a.id}/posts`, {
+    method: 'POST', headers: { 'x-test-admin': 'verified' }, body: namedForm,
+  }));
+  assert.equal(namedResponse.status, 201);
+  const named = await namedResponse.json();
+  assert.deepEqual(
+    Object.values(db.prepare('SELECT audio_track_id, audio_title, audio_artist FROM posts WHERE id=?').get(named.id)),
+    [`audio-original-${named.id}`, 'Midnight Bloom', 'AI Singer'],
+  );
+  const namedEntry = (await feed()).posts.find(item => item.id === named.id);
+  assert.equal(namedEntry.audio_id, `audio-original-${named.id}`);
+  assert.equal(namedEntry.audio_name, 'Midnight Bloom');
+  assert.equal(namedEntry.audio_artist, 'AI Singer');
+  await call('DELETE', `${postPath}/${named.id}`);
+
   const videoForm = new FormData();
   videoForm.append('body', 'Scheduled video');
   videoForm.append('scheduledAt', scheduleFor);

@@ -1,0 +1,88 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;background:#07070b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#fff}
+.board{width:2340px;height:850px;padding:44px 50px;background:radial-gradient(circle at 12% 0%,rgba(255,120,90,.18),transparent 32%),radial-gradient(circle at 90% 8%,rgba(108,125,255,.2),transparent 34%),#08080c}
+.head{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:30px}
+.head h1{margin:0;font-size:38px;letter-spacing:-.8px}.head p{margin:8px 0 0;color:#9c9ca8;font-size:16px}
+.pill{padding:10px 18px;border-radius:999px;background:#17171e;border:1px solid #2d2d37;color:#cfcfd8;font-size:13px;font-weight:700}
+.row{display:flex;gap:26px}
+.phone{width:336px;height:650px;border-radius:32px;border:1px solid #2b2b35;background:#111116;position:relative;overflow:hidden;box-shadow:0 22px 50px rgba(0,0,0,.45);flex:none}
+.scene{height:192px;position:relative;background:radial-gradient(circle at 72% 28%,rgba(255,203,131,.6),transparent 22%),linear-gradient(180deg,#273d63,#734f72 55%,#201b33)}
+.scene .sun{position:absolute;left:220px;top:42px;width:50px;height:50px;border-radius:50%;background:#ffe7ad;box-shadow:0 0 30px rgba(255,214,145,.8)}
+.scene .hill{position:absolute;left:0;right:0;bottom:0;height:92px;background:#1c1830;clip-path:polygon(0 100%,0 58%,22% 26%,44% 58%,68% 18%,100% 56%,100% 100%)}
+.top{position:absolute;top:14px;left:16px;right:16px;display:flex;justify-content:space-between;font-size:13px;font-weight:800;text-shadow:0 1px 4px rgba(0,0,0,.4)}
+.badge{position:absolute;left:14px;bottom:12px;padding:6px 10px;border-radius:14px;background:rgba(8,8,14,.7);border:1px solid rgba(255,255,255,.2);font-size:10px;font-weight:800}
+.body{padding:14px 14px 0}
+.title{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:800;margin-bottom:4px}
+.dot{width:9px;height:9px;border-radius:50%;background:#5be38f;box-shadow:0 0 10px rgba(91,227,143,.8)}
+.sub{color:#9898a4;font-size:10.5px;line-height:1.35;margin-bottom:10px}
+.card{background:#191920;border:1px solid #2a2a34;border-radius:14px;padding:11px;margin-bottom:9px}
+.card.dark{background:#14141a}
+.track{height:38px;border-radius:9px;background:#0e0e13;border:1px solid #292933;position:relative;overflow:hidden;margin-bottom:7px}
+.clip{position:absolute;top:5px;bottom:5px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:8.5px;font-weight:800;letter-spacing:.2px}
+.c1{left:5px;width:98px;background:linear-gradient(90deg,#ff8b67,#c76a9d)}
+.c2{left:110px;width:104px;background:linear-gradient(90deg,#6b7dff,#4a58c8)}
+.c3{left:221px;width:66px;background:linear-gradient(90deg,#40c9a2,#23967b)}
+.cut{position:absolute;top:0;bottom:0;width:1.5px;background:#fff;left:109px}.cut.b{left:220px}
+.ph{position:absolute;left:75px;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.3)}
+.vrow{display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#c4c4ce;padding:4px 0}.vrow b{color:#fff}
+.wave{display:flex;align-items:center;gap:3px;height:38px;padding:0 4px}.wave i{display:block;width:3px;border-radius:2px;background:#ff6c5c}
+.wave i:nth-child(3n){height:22px}.wave i:nth-child(3n+1){height:12px}.wave i:nth-child(3n+2){height:29px}
+.btn{height:36px;border-radius:10px;background:#fff;color:#111;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;margin-top:7px}
+.btn.ghost{background:#22222b;color:#d7d7df;border:1px solid #34343f}
+.btn.rec{background:#ff6c5c;color:#fff}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:999px;font-size:9px;font-weight:800;background:rgba(91,227,143,.13);border:1px solid rgba(91,227,143,.35);color:#7ff0aa;margin-bottom:8px}
+.chip.blue{background:rgba(108,125,255,.14);border-color:rgba(108,125,255,.38);color:#aeb8ff}
+.slider{height:4px;border-radius:2px;background:#34343f;position:relative;margin:10px 0 12px}.slider::before{content:'';position:absolute;left:0;top:0;bottom:0;width:62%;border-radius:2px;background:#fff}.slider::after{content:'';position:absolute;left:62%;top:-4px;width:12px;height:12px;border-radius:50%;background:#fff}
+.tabrow{display:flex;gap:6px;margin-bottom:9px}.tab{flex:1;text-align:center;padding:7px 0;border-radius:9px;background:#191920;border:1px solid #2b2b35;font-size:10px;font-weight:800;color:#aaa}.tab.on{background:#fff;color:#111;border-color:#fff}
+.clean .scene{filter:saturate(.9)}.clean .badge{display:none}
+.hint{font-size:9.5px;color:#a6a6b1;text-align:center;line-height:1.35;margin-top:6px}
+.musicrow{display:flex;align-items:center;gap:9px}.cover{width:36px;height:36px;border-radius:9px;background:linear-gradient(135deg,#ff8f6b,#6c7dff);flex:none}
+.musicrow .meta{flex:1;min-width:0}.musicrow b{display:block;font-size:11px}.musicrow small{color:#92929f;font-size:9.5px}
+.auto{font-size:8.5px;font-weight:800;color:#7ff0aa;background:rgba(91,227,143,.12);padding:4px 7px;border-radius:999px;border:1px solid rgba(91,227,143,.3)}
+.arrow{display:flex;align-items:center;justify-content:center;color:#81818e;font-size:26px;flex:none;width:36px;padding-top:290px}
+.foot{position:absolute;left:0;right:0;bottom:10px;display:flex;justify-content:center}.bar{width:110px;height:4px;border-radius:2px;background:#3b3b45}
+.tag{position:absolute;right:12px;top:202px;padding:4px 8px;border-radius:999px;background:#1d1d25;border:1px solid #34343f;font-size:8.5px;font-weight:800;color:#bdbdc8}
+</style></head><body><div class="board">
+<div class="head"><div><h1>Video editor QA fixes</h1><p>Voiceover, clean starts, Reverse export, AutoCut, Split, Fade + AI video music catalog</p></div><div class="pill">Android · release build verified</div></div>
+<div class="row">
+  <div class="phone"><div class="scene"><div class="sun"></div><div class="hill"></div><div class="top"><span>✕</span><span>Next</span></div><div class="badge">Voiceover</div></div><div class="body">
+    <div class="title"><span class="dot"></span>Voiceover recording</div><div class="sub">Tap Start recording, talk, then tap Stop. The take is saved on the timeline.</div>
+    <div class="card"><div class="vrow"><span>Recording</span><b>0:04</b></div><div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="btn rec">Stop recording</div></div>
+    <div class="card dark"><div class="vrow"><span>Clip audio</span><b>0.8×</b></div><div class="track"><div class="clip c2">Voiceover take</div><div class="ph" style="left:150px"></div></div><div class="hint">Mic permission dialog no longer closes the panel.</div></div>
+    <div class="btn ghost">Replace recording</div>
+  </div><div class="foot"><div class="bar"></div></div><div class="tag">Fix 1</div></div>
+  <div class="arrow">→</div>
+
+  <div class="phone"><div class="scene"><div class="sun"></div><div class="hill"></div><div class="top"><span>✕</span><span>Next</span></div><div class="badge">Reverse · Clip 1</div></div><div class="body">
+    <div class="title"><span class="dot"></span>Reverse saves + Download finishes</div><div class="sub">Reverse builds a silent backward clip in the export pass. The saved file lands in the gallery.</div>
+    <div class="card"><div class="vrow"><span>Direction</span><b>Reverse</b></div><div class="track"><div class="clip c1">◀ Clip 1 · Reverse</div><div class="clip c2">▶ Clip 2</div></div><div class="hint">No “next app update” warning.</div></div>
+    <div class="card dark"><div class="vrow"><span>Rendering timeline</span><b>100%</b></div><div class="slider"></div><div class="rrow" style="display:flex;justify-content:space-between;font-size:10px;color:#c4c4ce"><span>Saved to gallery</span><b style="color:#7ff0aa">Done</b></div></div>
+    <div class="btn">Download again</div><div class="btn ghost">Share to External app</div>
+  </div><div class="foot"><div class="bar"></div></div><div class="tag">Fix 2 + 3</div></div>
+  <div class="arrow">→</div>
+
+  <div class="phone"><div class="scene"><div class="sun"></div><div class="hill"></div><div class="top"><span>✕</span><span>Next</span></div><div class="badge">AutoCut · Fast punch</div></div><div class="body">
+    <div class="title"><span class="dot"></span>AutoCut survives later edits</div><div class="sub">Split and trim keep one clip with the AutoCut ID. Export works after more edits.</div>
+    <div class="card"><div class="vrow"><span>Timeline</span><b>3 clips</b></div><div class="track"><div class="clip c1" style="width:70px;left:5px">Punch</div><div class="clip c2" style="width:68px;left:82px">Trimmed</div><div class="clip c3" style="width:82px;left:157px">Split</div><div class="cut" style="left:81px"></div><div class="cut b" style="left:156px"></div></div><div class="hint">AutoCut clip found once.</div></div>
+    <div class="card dark"><div class="chip">✓ Export ready</div><div class="vrow"><span>External app</span><b>Opening…</b></div><div class="vrow"><span>Download</span><b>Saved</b></div></div>
+    <div class="btn">Download</div>
+  </div><div class="foot"><div class="bar"></div></div><div class="tag">Fix 4</div></div>
+  <div class="arrow">→</div>
+
+  <div class="phone clean"><div class="scene"><div class="sun"></div><div class="hill"></div><div class="top"><span>✕</span><span>Next</span></div></div><div class="body">
+    <div class="title"><span class="dot"></span>Clean start + Split + Fade</div><div class="sub">New video opens with no old pills, stickers or drawings. Split works at 0.1s. Fade opens Fade controls.</div>
+    <div class="card dark"><div class="chip blue">New video · clean timeline</div><div class="hint">“+ Add yours” and heart sticker are gone.</div></div>
+    <div class="card"><div class="vrow"><span>Playhead</span><b>0:00.1 / 0:01.3</b></div><div class="track"><div class="clip c1" style="left:5px;width:46px">0.1s</div><div class="clip c2" style="left:56px;width:186px">1.2s</div><div class="cut" style="left:55px"></div><div class="ph" style="left:44px"></div></div><div class="hint">Split creates 2 clips.</div></div>
+    <div class="tabrow"><div class="tab">Volume</div><div class="tab on">Fade</div><div class="tab">Speed</div></div>
+    <div class="card"><div class="vrow"><span>Fade in</span><b>1.0s</b></div><div class="slider"></div><div class="vrow"><span>Fade out</span><b>1.5s</b></div><div class="slider"></div></div>
+      </div><div class="foot"><div class="bar"></div></div><div class="tag">Fix 5 + 6 + 7</div></div>
+  <div class="arrow">→</div>
+
+  <div class="phone"><div class="scene"><div class="sun"></div><div class="hill"></div><div class="top"><span>✕</span><span>Next</span></div><div class="badge">AI video · with music</div></div><div class="body">
+    <div class="title"><span class="dot"></span>AI video music joins the catalog</div><div class="sub">Upload an AI character video with music. Its soundtrack is added to the Esogram music catalog automatically.</div>
+    <div class="card"><div class="chip">Auto-added original audio</div><div class="musicrow"><div class="cover"></div><div class="meta"><b>Midnight Bloom</b><small>AI Singer · 0:15</small></div><span class="auto">In catalog</span></div></div>
+    <div class="card dark"><div class="vrow"><span>Editor sound picker</span><b>Trending</b></div><div class="musicrow" style="margin-bottom:7px"><div class="cover" style="background:linear-gradient(135deg,#40c9a2,#6c7dff)"></div><div class="meta"><b>Midnight Bloom</b><small>AI Singer · Auto-added</small></div></div><div class="musicrow"><div class="cover" style="background:linear-gradient(135deg,#ffcf73,#ff6c5c)"></div><div class="meta"><b>Emulator AI Song</b><small>AI Emu Star · Auto-added</small></div></div></div>
+    <div class="hint">Search and streaming work for every AI video with music. Song name and artist are optional.</div>
+  </div><div class="foot"><div class="bar"></div></div><div class="tag">Music catalog</div></div>
+</div>
+</div></body></html>
