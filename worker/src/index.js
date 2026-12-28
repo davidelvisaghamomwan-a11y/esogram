@@ -17357,12 +17357,15 @@ export default {
       const websiteHost = url.hostname === 'esogram.com' || url.hostname === 'www.esogram.com';
       const backendPath = url.pathname === '/api' || url.pathname.startsWith('/api/') ||
         url.pathname === '/media' || url.pathname.startsWith('/media/');
-      // Consolidate public website URLs on the canonical apex host without
-      // changing API or media traffic that may still use the www hostname.
-      if (url.hostname === 'www.esogram.com' && !backendPath &&
-          (request.method === 'GET' || request.method === 'HEAD')) {
+      // Serve public pages only from the canonical HTTPS apex host.
+      // Keep API/media routes on either hostname untouched for older clients.
+      if (websiteHost && !backendPath &&
+          (request.method === 'GET' || request.method === 'HEAD') &&
+          (url.protocol !== 'https:' || url.hostname !== 'esogram.com')) {
         const canonicalUrl = new URL(request.url);
+        canonicalUrl.protocol = 'https:';
         canonicalUrl.hostname = 'esogram.com';
+        canonicalUrl.port = '';
         return Response.redirect(canonicalUrl.toString(), 301);
       }
       if (websiteHost && !backendPath && (request.method === 'GET' || request.method === 'HEAD') && env.ASSETS) {
