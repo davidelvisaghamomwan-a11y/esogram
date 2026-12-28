@@ -12978,7 +12978,8 @@ async function reelViewerExtras(env, request, ids) {
 async function listReels(request, env) {
   const viewer = await currentUser(request, env);
   const url = new URL(request.url);
-  const page = Math.max(1, Math.min(500, Number(url.searchParams.get('page') ?? 1) || 1));
+  const pageParam = url.searchParams.get('page') ?? url.searchParams.get('cursor') ?? 1;
+  const page = Math.max(1, Math.min(500, Number(pageParam) || 1));
   const limit = Math.max(1, Math.min(20, Number(url.searchParams.get('limit') ?? 5) || 5));
   const viewerId = viewer?.id ?? '';
   let rows;
@@ -12996,6 +12997,11 @@ async function listReels(request, env) {
       (page - 1) * limit
     );
     nextCursor = rows.length === limit ? String(page + 1) : null;
+    // Signed-out Reels pages keep the SQL LIMIT/OFFSET boundary above so paging
+    // never skips or duplicates rows, then rank and space creators within each page.
+    if (rows.length > 1) {
+      rows = rankReels(rows, {}, { limit: rows.length, scoreOrder: true, now: now() }).rows;
+    }
   }
   const extras = await reelViewerExtras(env, request, rows.map((row) => row.id));
   return json({
@@ -13322,7 +13328,8 @@ async function listAudioReels(request, env, params) {
   if (!audio) throw new HttpError(404, 'audio_not_found', 'No such audio');
   const viewerId = viewer?.id ?? '';
   const url = new URL(request.url);
-  const page = Math.max(1, Math.min(500, Number(url.searchParams.get('page') ?? 1) || 1));
+  const pageParam = url.searchParams.get('page') ?? url.searchParams.get('cursor') ?? 1;
+  const page = Math.max(1, Math.min(500, Number(pageParam) || 1));
   const limit = Math.max(1, Math.min(30, Number(url.searchParams.get('limit') ?? AUDIO_PAGE_SIZE) || AUDIO_PAGE_SIZE));
   const rows = await all(
     env,
